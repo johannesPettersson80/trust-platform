@@ -94,6 +94,98 @@ fn pairing_names_only_requested_permissions() {
 }
 
 #[test]
+fn large_string_snapshot_survives_fragmented_reads() {
+    // OIP sends every initial value in one event, even when the JSON alone exceeds 1 MiB.
+    let mut hello = hello_json("plant", SOURCE, true, true);
+    hello["program"]["variables"] = json!(1100);
+    let text = "a".repeat(1024);
+    let values: std::collections::BTreeMap<_, _> = (0..1100)
+        .map(|n| (format!("Line.S{n}"), text.as_str()))
+        .collect();
+    let snapshot = json!({"time": 0.01, "scan": 1, "values": values});
+    let fixture = format!("event: hello\ndata: {hello}\n\nevent: values\ndata: {snapshot}\n\n");
+    let input = std::io::BufReader::with_capacity(257, Cursor::new(fixture));
+    let mut reader = StreamReader::new(input, identity());
+    assert!(matches!(
+        reader.next_event(),
+        Ok(Some(StreamEvent::Hello(_)))
+    ));
+    let Some(StreamEvent::Values { values, scan, .. }) =
+        reader.next_event().expect("full first snapshot")
+    else {
+        panic!("no snapshot");
+    };
+    assert_eq!(scan, 1);
+    assert_eq!(values.len(), 1100);
+    assert_eq!(values["Line.S0"], text);
+    assert_eq!(reader.observations().values["Line.S1099"], text);
+    assert_eq!(reader.next_event(), Ok(None));
+    assert!(reader.observations().values.is_empty());
+}
+
+#[test]
+fn oversized_data_clears_observations() {
+    // Test the exact boundary without allocating a maximum-size production snapshot.
+    let update = values_line();
+    let bytes = update
+        .lines()
+        .nth(1)
+        .unwrap()
+        .strip_prefix("data:")
+        .unwrap()
+        .len();
+    let fixture = hello_line("plant", SOURCE) + &update + &update;
+    let mut reader = StreamReader::new(Cursor::new(fixture), identity());
+    reader.next_event().unwrap();
+    reader.next_event_bounded(bytes).expect("exact limit");
+    assert_eq!(reader.observations().values["level"], 42.5);
+    assert!(matches!(
+        reader.next_event_bounded(bytes - 1),
+        Err(LiveLinkError::Protocol(_))
+    ));
+    assert_eq!(reader.observations(), &Observations::default());
+}
+
+#[test]
+fn malformed_or_truncated_event_clears_the_previous_scan() {
+    let update = values_line();
+    for ending in [
+        update.trim_end(),
+        update.strip_suffix('\n').unwrap(),
+        "event: values\ndata: {\n\n",
+        "event: values\ndata: {} {}\n\n",
+        "event: values\ndata: {}\ndata: {}\n\n",
+    ] {
+        let fixture = hello_line("plant", SOURCE) + &update + ending;
+        let input = std::io::BufReader::with_capacity(1, Cursor::new(fixture));
+        let mut reader = StreamReader::new(input, identity());
+        reader.next_event().unwrap();
+        reader.next_event().unwrap();
+        assert_eq!(reader.observations().values["level"], 42.5);
+        assert!(matches!(
+            reader.next_event(),
+            Err(LiveLinkError::Protocol(_))
+        ));
+        assert_eq!(reader.observations(), &Observations::default());
+    }
+}
+
+#[test]
+fn crlf_snapshot() {
+    let events = hello_line("plant", SOURCE) + &values_line();
+    let mut reader = StreamReader::new(Cursor::new(events.replace('\n', "\r\n")), identity());
+    assert!(matches!(
+        reader.next_event(),
+        Ok(Some(StreamEvent::Hello(_)))
+    ));
+    assert!(matches!(
+        reader.next_event(),
+        Ok(Some(StreamEvent::Values { scan: 7, .. }))
+    ));
+    assert_eq!(reader.observations().values["level"], 42.5);
+}
+
+#[test]
 fn new_hello_discards_old_values() {
     let fixture = format!(
         "{}{}{}",

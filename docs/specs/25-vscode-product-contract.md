@@ -2439,7 +2439,11 @@ or a disconnected stream must never leave the old value in the editor. Samples c
 simulation time and a scan number. They are an observation stream, unsuitable as a
 lossless replay of IEC 61131-3 §6.8.2 task releases.
 
-The first values event is a snapshot. Later events replace only the values they name.
+The first values event is a snapshot. A single event may contain all 5,000 watched
+names and their values, including escaped strings. The client must read a complete
+snapshot even when its JSON line exceeds the request body's 1 MiB limit. It bounds
+the stream separately and clears observations if a line exceeds that bound or
+an event ends prematurely. Later events replace only the values they name.
 Missing names lose their values. The current hello supplies the initial forced names.
 An inventory identifies one program and its list of named variables and types.
 

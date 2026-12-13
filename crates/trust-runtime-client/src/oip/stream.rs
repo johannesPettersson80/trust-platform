@@ -3,12 +3,18 @@
 //! module; a new hello, a disconnect and any malformed event clear them, so no stale value stays.
 
 use std::collections::BTreeMap;
-use std::io::BufRead;
+use std::io::{self, BufRead, BufReader, Read};
 
 use serde_json::Value;
 
-use super::transport::MAX_STREAM_LINE;
 use super::{Hello, LiveLinkError, ProgramIdentity, State};
+
+// A snapshot can fill all 5,000 names with text. Each UTF-16 code unit in a name
+// (1,000) or a value (32,767) can take six bytes in JSON. Allow separators, the
+// envelope and other fields. This is a byte counter, never a buffer allocation.
+const MAX_FIELD_BYTES: usize = 1024 * 1024;
+const MAX_DATA_BYTES: usize =
+    super::MAX_STREAM_NAMES * (6 * (1_000 + 32_767) + 8) + MAX_FIELD_BYTES;
 
 /// What the stream has shown: its latest hello and the events after it.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -84,9 +90,16 @@ impl<R: BufRead> Reader<R> {
     /// [`LiveLinkError::Program`] for a hello or values of another module, OIP's error event, and
     /// a transport failure.
     pub fn next_event(&mut self) -> Result<Option<Event>, LiveLinkError> {
-        match self.read_event() {
+        self.next_event_bounded(MAX_DATA_BYTES)
+    }
+
+    pub(super) fn next_event_bounded(
+        &mut self,
+        limit: usize,
+    ) -> Result<Option<Event>, LiveLinkError> {
+        match self.read_event(limit) {
             Ok(Some((name, data))) => {
-                let result = self.dispatch(&name, &data);
+                let result = self.dispatch(&name, data);
                 if result.is_err() {
                     self.clear();
                 }
@@ -103,9 +116,7 @@ impl<R: BufRead> Reader<R> {
         }
     }
 
-    fn dispatch(&mut self, name: &str, data: &str) -> Result<Option<Event>, LiveLinkError> {
-        let value: Value = serde_json::from_str(data)
-            .map_err(|_| LiveLinkError::Protocol("invalid stream JSON".into()))?;
+    fn dispatch(&mut self, name: &str, mut value: Value) -> Result<Option<Event>, LiveLinkError> {
         let event = match name {
             "hello" => {
                 let hello = Hello::from_json(&value)?;
@@ -132,7 +143,12 @@ impl<R: BufRead> Reader<R> {
                     .get("scan")
                     .and_then(Value::as_u64)
                     .ok_or_else(|| LiveLinkError::Protocol("values has no scan".into()))?;
-                let values = values(&value)?;
+                let Some(Value::Object(entries)) = value.get_mut("values").map(Value::take) else {
+                    return Err(LiveLinkError::Protocol(
+                        "values has no values object".into(),
+                    ));
+                };
+                let values: BTreeMap<_, _> = entries.into_iter().collect();
                 self.observations.time = Some(time);
                 self.observations.scan = Some(scan);
                 self.observations.values.extend(values.clone());
@@ -167,11 +183,17 @@ impl<R: BufRead> Reader<R> {
         Ok(Some(event))
     }
 
-    fn read_event(&mut self) -> Result<Option<(String, String)>, LiveLinkError> {
+    fn read_event(&mut self, limit: usize) -> Result<Option<(String, Value)>, LiveLinkError> {
         let mut name = None;
         let mut data = None;
         loop {
-            let Some(line) = read_line(&mut self.input)? else {
+            let mut line = Vec::new();
+            // Read only the prefix until we know if this is the potentially large data line.
+            (&mut self.input)
+                .take(5)
+                .read_until(b'\n', &mut line)
+                .map_err(|error| transport(&error))?;
+            if line.is_empty() {
                 return if name.is_none() && data.is_none() {
                     Ok(None)
                 } else {
@@ -179,7 +201,29 @@ impl<R: BufRead> Reader<R> {
                         "OIP's stream ended inside an event".into(),
                     ))
                 };
-            };
+            }
+            if line == b"data:" {
+                if data.is_some() {
+                    return Err(LiveLinkError::Protocol("OIP's data is not one line".into()));
+                }
+                data = Some(read_data(&mut self.input, limit)?);
+                continue;
+            }
+            if !line.ends_with(b"\n") {
+                (&mut self.input)
+                    .take((MAX_FIELD_BYTES - line.len() + 1) as u64)
+                    .read_until(b'\n', &mut line)
+                    .map_err(|error| transport(&error))?;
+            }
+            if line.len() > MAX_FIELD_BYTES {
+                return Err(LiveLinkError::Protocol("an SSE field is too long".into()));
+            }
+            let line = std::str::from_utf8(&line)
+                .map_err(|_| LiveLinkError::Protocol("an SSE line is not UTF-8".into()))?;
+            let line = line.strip_suffix('\n').ok_or_else(|| {
+                LiveLinkError::Protocol("OIP's stream ended inside a field".into())
+            })?;
+            let line = line.strip_suffix('\r').unwrap_or(line);
             if line.is_empty() {
                 if name.is_none() && data.is_none() {
                     continue;
@@ -191,21 +235,13 @@ impl<R: BufRead> Reader<R> {
                     data.ok_or_else(|| LiveLinkError::Protocol("an SSE event has no data".into()))?;
                 return Ok(Some((name, data)));
             }
-            if line.starts_with(':') {
-                continue;
-            }
-            let (field, value) = line.split_once(':').unwrap_or((line.as_str(), ""));
-            let value = value.strip_prefix(' ').unwrap_or(value);
-            match field {
-                "event" if name.replace(value.to_owned()).is_some() => {
+            if let Some(value) = line.strip_prefix("event:") {
+                let value = value.strip_prefix(' ').unwrap_or(value);
+                if name.replace(value.to_owned()).is_some() {
                     return Err(LiveLinkError::Protocol(
                         "an SSE event names itself twice".into(),
                     ));
                 }
-                "data" if data.replace(value.to_owned()).is_some() => {
-                    return Err(LiveLinkError::Protocol("OIP's data is not one line".into()));
-                }
-                _ => {}
             }
         }
     }
@@ -215,42 +251,58 @@ impl<R: BufRead> Reader<R> {
     }
 }
 
-fn read_line<R: BufRead>(reader: &mut R) -> Result<Option<String>, LiveLinkError> {
-    let mut bytes = Vec::new();
-    loop {
-        let available = reader
-            .fill_buf()
-            .map_err(|error| LiveLinkError::Transport {
+fn transport(error: &io::Error) -> LiveLinkError {
+    LiveLinkError::Transport {
+        message: error.to_string(),
+    }
+}
+
+// Give serde_json EOF at the first newline. It can then validate the entire
+// payload without retaining its escaped representation or eating the next event.
+struct DataLine<'a, R> {
+    input: &'a mut R,
+    remaining: usize,
+    ended: bool,
+}
+
+impl<R: BufRead> Read for DataLine<'_, R> {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        if self.ended || output.is_empty() {
+            return Ok(0);
+        }
+        let bytes = self.input.fill_buf()?;
+        let chunk = &bytes[..bytes.len().min(output.len()).min(self.remaining + 1)];
+        let end = chunk.iter().position(|&b| b == b'\n');
+        let count = end.unwrap_or(chunk.len());
+        if count > self.remaining {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "OIP data line too long",
+            ));
+        }
+        output[..count].copy_from_slice(&chunk[..count]);
+        self.ended = end.is_some();
+        self.remaining -= count;
+        self.input.consume(count + usize::from(self.ended));
+        Ok(count)
+    }
+}
+
+fn read_data<R: BufRead>(input: &mut R, limit: usize) -> Result<Value, LiveLinkError> {
+    let line = DataLine {
+        input,
+        remaining: limit,
+        ended: false,
+    };
+    serde_json::from_reader(BufReader::new(line)).map_err(|error| {
+        if error.is_io() && error.io_error_kind() != Some(io::ErrorKind::InvalidData) {
+            LiveLinkError::Transport {
                 message: error.to_string(),
-            })?;
-        if available.is_empty() {
-            if bytes.is_empty() {
-                return Ok(None);
             }
-            break;
+        } else {
+            LiveLinkError::Protocol("invalid or oversized OIP stream JSON".into())
         }
-        let end = available.iter().position(|&byte| byte == b'\n');
-        let take = end.unwrap_or(available.len());
-        if bytes.len() + take > MAX_STREAM_LINE {
-            return Err(LiveLinkError::Protocol(format!(
-                "an SSE line is longer than {MAX_STREAM_LINE} bytes"
-            )));
-        }
-        bytes.extend_from_slice(&available[..take]);
-        reader.consume(take + usize::from(end.is_some()));
-        if end.is_some() {
-            break;
-        }
-    }
-    if bytes.last() == Some(&b'\n') {
-        bytes.pop();
-        if bytes.last() == Some(&b'\r') {
-            bytes.pop();
-        }
-    }
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|_| LiveLinkError::Protocol("an SSE line is not UTF-8".into()))
+    })
 }
 
 fn number(value: &Value, field: &str) -> Result<f64, LiveLinkError> {
@@ -258,17 +310,6 @@ fn number(value: &Value, field: &str) -> Result<f64, LiveLinkError> {
         .get(field)
         .and_then(Value::as_f64)
         .ok_or_else(|| LiveLinkError::Protocol(format!("values has no number {field}")))
-}
-
-fn values(value: &Value) -> Result<BTreeMap<String, Value>, LiveLinkError> {
-    let object = value
-        .get("values")
-        .and_then(Value::as_object)
-        .ok_or_else(|| LiveLinkError::Protocol("values has no values object".into()))?;
-    Ok(object
-        .iter()
-        .map(|(name, value)| (name.clone(), value.clone()))
-        .collect())
 }
 
 fn names(value: &Value) -> Result<Vec<String>, LiveLinkError> {

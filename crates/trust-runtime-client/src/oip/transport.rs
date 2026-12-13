@@ -12,9 +12,6 @@ use super::{LiveLinkError, Reply, ENDPOINT};
 /// The longest answer that a request other than the stream reads: 8 MiB.
 const MAX_REPLY_BYTES: u64 = 8 * 1024 * 1024;
 
-/// The longest SSE line that the stream reads, newline included: 1 MiB.
-pub(super) const MAX_STREAM_LINE: usize = 1024 * 1024;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Method {
     Get,
