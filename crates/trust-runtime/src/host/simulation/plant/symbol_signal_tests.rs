@@ -101,13 +101,15 @@ fn a_global_of_a_namespace_commands_the_plant_and_receives_its_feedback() {
     assert!((value(harness.runtime(), "GVL_IO.Measurement") - 19.0).abs() < 1e-12);
 }
 
-/// A plant converts a program variable of an integer type, `REAL` or `LREAL`, whatever its number
-/// (an `LINT` past 2^53, a `LREAL` that is no number), and no `BOOL`, time, string, character or
-/// enumeration's value (Specification 46 §13.1: `BOOL`, character, string, aggregate and reference
-/// commands are invalid). Catches a type that the plant's reads and writes refuse told as one that
-/// it converts, and a value's number counted in place of its type.
+/// A plant converts a program variable of an integer type, a bit string, `REAL` or `LREAL`,
+/// whatever its number (an `LINT` past 2^53, an `LWORD` at its largest, a `LREAL` that is no
+/// number), and no `BOOL`, time, string, character or enumeration's value (Specification 46 §13.1:
+/// integer, bit-string, `REAL` and `LREAL` values are converted; `BOOL`, character, string,
+/// aggregate and reference commands are invalid). Catches a type that the plant's reads and writes
+/// refuse told as one that it converts, a bit string that they convert told as one that they
+/// refuse, and a value's number counted in place of its type.
 #[test]
-fn a_plant_converts_a_variable_of_an_integer_type_real_or_lreal() {
+fn a_plant_converts_a_variable_of_an_integer_or_bit_string_type_real_or_lreal() {
     use crate::value::{Duration, EnumValue, Value};
     let numbers = [
         Value::SInt(-1),
@@ -118,6 +120,10 @@ fn a_plant_converts_a_variable_of_an_integer_type_real_or_lreal() {
         Value::UInt(0),
         Value::UDInt(0),
         Value::ULInt(u64::MAX),
+        Value::Byte(0),
+        Value::Word(0),
+        Value::DWord(0),
+        Value::LWord(u64::MAX),
         Value::Real(0.5),
         Value::LReal(f64::NAN),
     ];

@@ -3349,19 +3349,19 @@ that its easier to read them".)
     function block instance; a producer names a function block instance of a
     program instance, as `Program.Instance`. ``;
   - a plant's command source or feedback target that names a variable whose
-    value the plant does not convert to a number or from one (specification
-    46 §13.1, §13.2), such as a `BOOL`, a string, a time, an enumeration's
-    value, a structure or an array: ``A plant converts only an integer,
-    `REAL` or `LREAL`, and `Main.Label` is none.``; after `pid:`, what is
-    no instance of the Control library's `PID`, as the runtime tells it (an
-    instance of `Control.PID` or of a block derived from it, or of a block
-    named `PID` with the members `ParametersValue` and `StateValue`), such
-    as a variable, a program instance or an instance of another block:
+    value the plant does not convert to a number or from one (specification 46
+    §13.1, §13.2), such as a `BOOL`, a string, a time, an enumeration's value, a
+    structure or an array: ``A plant converts only an integer, a bit string,
+    `REAL` or `LREAL`, and `Main.Label` is none.``; after `pid:`, what is no
+    instance of the Control library's `PID`, as the runtime tells it (an
+    instance of `Control.PID` or of a block derived from it, or of a block named
+    `PID` with the members `ParametersValue` and `StateValue`), such as a
+    variable, a program instance or an instance of another block:
     `` `Main.Speed` is no instance of the Control library's `PID`. ``; and an
-    instance of the Control library's `PID` without the members that hold
-    the measurement, from a library older than the plants' extension:
-    `` `Main.TIC101` is a `PID` without the simulation members
-    `HeldMeasurement` and `MeasurementHeld`. ``;
+    instance of the Control library's `PID` without the members that hold the
+    measurement, from a library older than the plants' extension:
+    `` `Main.TIC101` is a `PID` without the simulation members `HeldMeasurement`
+    and `MeasurementHeld`. ``;
   - not a write rule's `path`, nor a plant's command source or feedback
     target, that goes on to a property of the instance of a function block or
     a class (`Main.V1.Setpoint`): the runtime HMI writes, and a plant reads

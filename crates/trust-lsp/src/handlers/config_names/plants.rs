@@ -20,7 +20,10 @@ pub(super) fn value_refusal(
 ) -> Option<String> {
     let value = starting_value(&paths.declaration_types(), paths.type_of(full)?)?;
     (!plant_converts(&value)).then(|| {
-        format!("A plant converts only an integer, `REAL` or `LREAL`, and `{text}` is none.")
+        format!(
+            "A plant converts only an integer, a bit string, `REAL` or `LREAL`, and `{text}` is \
+             none."
+        )
     })
 }
 
