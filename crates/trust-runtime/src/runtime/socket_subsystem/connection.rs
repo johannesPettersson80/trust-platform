@@ -23,7 +23,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use trust_runtime_core::sockets::cause::Failure;
 use trust_runtime_core::sockets::client::{Carried, Ends, Event};
-use trust_runtime_core::sockets::traffic::Direction;
+use trust_runtime_core::sockets::traffic::{Direction, Limits};
 use trust_runtime_core::sockets::{AddressCheck, NameCheck, SocketAllowList};
 
 use super::os_errors::{self, Doing};
@@ -138,11 +138,9 @@ pub(super) struct Connection {
 /// What a connection did since the scan last took it, as the runtime closes it (§8 items 2 and 3).
 #[derive(Default)]
 pub(super) struct Last {
-    /// What it did, its events and its bytes, in order.
+    /// What it did, its events and its bytes, and for a server's first block the clients its port
+    /// turned away (§5 item 1), in order.
     pub(super) happened: Vec<Happened>,
-    /// For a server's first block: the clients its port turned away (§5 item 1), each with its
-    /// time in microseconds since 1970.
-    pub(super) turned_away: Vec<(Ends, u64)>,
     /// The bytes it, or the last one, carried each way.
     pub(super) carried: Carried,
 }
@@ -170,8 +168,9 @@ struct State {
     open: bool,
     /// The send the scan handed over, with its number, until the connection takes it.
     outgoing: Option<(u32, Vec<u8>)>,
-    /// What the connection did since the scan last took it, its events and its bytes, in order
-    /// (§8 items 2 and 3).
+    /// What the connection did since the scan last took it, its events and its bytes, and for a
+    /// server's first block the clients its port turned away, in order (§5 item 1, §8 items 2 and
+    /// 3).
     happened: Vec<Happened>,
     /// The bytes that arrived, in order, which the block has not taken.
     incoming: VecDeque<u8>,
@@ -179,15 +178,37 @@ struct State {
     carried: Carried,
     /// When the next attempt comes, after a failed attempt or an end (§9).
     next_attempt: Option<std::time::Instant>,
-    /// For a server's first block: the clients its port turned away since the scan last took
-    /// them, which its link records (§5 item 1), each with its time.
-    turned_away: Vec<(Ends, u64)>,
+    /// For a server's block: the wake of its port's task, which may wait for the scan to take what
+    /// the port's blocks did (§8 item 3).
+    port_wake: Option<Arc<Notify>>,
 }
 
 impl State {
     /// Notes `event`, which happened now.
     fn event(&mut self, event: Event) {
         self.happened.push(Happened::Event(event, utc_us()));
+    }
+
+    /// Notes `ends`, a client that the server's port turned away now, which this block's link
+    /// records (§5 item 1).
+    fn turned_away(&mut self, ends: Ends) {
+        self.happened.push(Happened::TurnedAway(ends, utc_us()));
+    }
+
+    /// Whether what the connection did since the scan last took it holds what the block's
+    /// traffic keeps, 4,096 pieces or 64 KiB of bytes (§8 item 3). Until the scan takes it, the
+    /// connection then makes no attempt, and its port takes no client and makes no attempt to
+    /// listen; what an open connection reads meanwhile stays within what its block has not taken
+    /// (`RECEIVE_LIMIT`).
+    fn waiting_full(&self) -> bool {
+        let keeps = Limits::COMPUTER;
+        self.happened.len() >= keeps.pieces
+            || self
+                .happened
+                .iter()
+                .map(Happened::byte_count)
+                .sum::<usize>()
+                >= keeps.bytes
     }
 
     /// Notes `data`, which went `direction` now, in `cycle` (§8 item 3).
@@ -222,7 +243,7 @@ impl Shared {
                 incoming: VecDeque::new(),
                 carried: Carried::default(),
                 next_attempt: None,
-                turned_away: Vec::new(),
+                port_wake: None,
             }),
             wake: Notify::new(),
             cycle,
@@ -255,6 +276,24 @@ impl Shared {
     /// Ends once the scan closed the connection.
     async fn closed(&self) {
         while !self.closing() {
+            self.wake.notified().await;
+        }
+    }
+
+    /// Waits until what the connection did since the scan last took it has room for more
+    /// ([`State::waiting_full`]): true, or false once the scan closed the connection.
+    async fn room(&self) -> bool {
+        loop {
+            {
+                let state = self.lock();
+                if state.closing {
+                    return false;
+                }
+                if !state.waiting_full() {
+                    return true;
+                }
+            }
+            // A wake between the read and this wait is kept for it (`Notify::notify_one`).
             self.wake.notified().await;
         }
     }
@@ -355,41 +394,64 @@ impl Connection {
             .or_else(|| self.shared.lock().next_attempt)
     }
 
-    /// What the connection did since the last call, its events and its bytes, in order.
+    /// What the connection did since the last call, in order. A connection, or its port, that
+    /// waited for room for more goes on ([`State::waiting_full`]).
     pub(super) fn take_happened(&self) -> Vec<Happened> {
-        std::mem::take(&mut self.shared.lock().happened)
+        let mut state = self.shared.lock();
+        let full = state.waiting_full();
+        let happened = std::mem::take(&mut state.happened);
+        let port_wake = if full { state.port_wake.clone() } else { None };
+        drop(state);
+        if full {
+            self.shared.wake.notify_one();
+            if let Some(port_wake) = port_wake {
+                port_wake.notify_one();
+            }
+        }
+        happened
     }
 
-    /// The events of what the connection did since the last call, in order; its bytes are dropped.
+    /// The events of what the connection did since the last call, in order; its bytes and the
+    /// clients its port turned away are dropped.
     #[cfg(test)]
     pub(super) fn take_events(&self) -> Vec<Event> {
         self.take_happened()
             .into_iter()
             .filter_map(|happened| match happened {
                 Happened::Event(event, _) => Some(event),
-                Happened::Bytes(_) => None,
+                Happened::Bytes(_) | Happened::TurnedAway(..) => None,
             })
             .collect()
     }
 
-    /// The clients a server's port turned away since the last call, when this block records them
-    /// (§5 item 1), each with its time.
-    pub(super) fn take_turned_away(&self) -> Vec<(Ends, u64)> {
-        std::mem::take(&mut self.shared.lock().turned_away)
+    /// How many pieces wait for the scan: what the connection did since the scan last took it.
+    #[cfg(test)]
+    pub(super) fn waiting(&self) -> usize {
+        self.shared.lock().happened.len()
+    }
+
+    /// Whether what waits for the scan holds what the block's traffic keeps
+    /// ([`State::waiting_full`]).
+    #[cfg(test)]
+    pub(super) fn waiting_full(&self) -> bool {
+        self.shared.lock().waiting_full()
     }
 
     /// Closes the connection and gives what it did since the scan last took it. That is taken in
     /// the same step as the close, under one lock, so that nothing the connection does after the
-    /// close counts (§8 item 2).
+    /// close counts (§8 item 2). A port that waited for room on the block goes on (§8 item 3).
     pub(super) fn close(self) -> Last {
         let mut state = self.shared.lock();
         state.closing = true;
         let last = Last {
             happened: std::mem::take(&mut state.happened),
-            turned_away: std::mem::take(&mut state.turned_away),
             carried: state.carried,
         };
+        let port_wake = state.port_wake.clone();
         drop(state);
+        if let Some(port_wake) = port_wake {
+            port_wake.notify_one();
+        }
         last
     }
 
@@ -421,7 +483,16 @@ impl Drop for Connection {
 /// end said it would (§9).
 async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>) {
     let mut lookup = Lookup::default();
-    while let Some(timing) = shared.next_timing() {
+    loop {
+        // While the debugger holds the program, what the connection did waits for the scan after
+        // it; once that holds what the block's traffic keeps, the next attempt waits for that
+        // scan too (§8 item 3).
+        if !shared.room().await {
+            return;
+        }
+        let Some(timing) = shared.next_timing() else {
+            return;
+        };
         let allowed = allow.current();
         let attempt = tokio::select! {
             () = shared.closed() => return,

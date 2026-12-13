@@ -450,10 +450,9 @@ impl Block {
             .connection
             .take()
             .map_or_else(Last::default, Connection::close);
-        let carried = last.carried;
-        self.note_last(last, now);
+        self.note_happened(last.happened, now);
         let time_us = utc_us();
-        for record in self.history.finish(now, carried) {
+        for record in self.history.finish(now, last.carried) {
             self.to_keep.push(Kept::Event(record.clone(), time_us));
             self.records.push(record);
         }
@@ -461,21 +460,10 @@ impl Block {
         self.records
     }
 
-    /// Notes at `now` what the block's connection did since the scan last took it: its events and
-    /// its bytes, then the clients its port turned away (§5 item 1, §8 items 2 and 3). The events,
-    /// for the block's rules.
-    fn note_last(&mut self, last: Last, now: u64) -> Vec<Event> {
-        let events = self.note_happened(last.happened, now);
-        for (ends, time_us) in last.turned_away {
-            self.history.turned_away(ends, now);
-            self.place_records(now, time_us);
-        }
-        events
-    }
-
-    /// Notes at `now` what the block's connection did, in order: its link notes each event, whose
-    /// records the traffic keeps at the event's time, and the traffic keeps each piece of bytes
-    /// (§8 items 2 and 3). The events, for the block's rules.
+    /// Notes at `now` what the block's connection did since the scan last took it, in the order it
+    /// happened: its link notes each event and each client its port turned away, whose records the
+    /// traffic keeps at their time, and the traffic keeps each piece of bytes (§5 item 1, §8 items
+    /// 2 and 3). The events, for the block's rules.
     fn note_happened(&mut self, happened: Vec<Happened>, now: u64) -> Vec<Event> {
         let mut events = Vec::new();
         for item in happened {
@@ -484,6 +472,10 @@ impl Block {
                     self.history.note(&event, now);
                     self.place_records(now, time_us);
                     events.push(event);
+                }
+                Happened::TurnedAway(ends, time_us) => {
+                    self.history.turned_away(ends, now);
+                    self.place_records(now, time_us);
                 }
                 Happened::Bytes(bytes) => self.to_keep.push(Kept::Bytes(bytes)),
             }
@@ -545,7 +537,6 @@ impl Block {
             Some(connection) if kept => {
                 let last = Last {
                     happened: connection.take_happened(),
-                    turned_away: connection.take_turned_away(),
                     carried: connection.carried(),
                 };
                 self.connection = Some(connection);
@@ -554,9 +545,8 @@ impl Block {
             Some(connection) => connection.close(),
             None => Last::default(),
         };
-        let carried = last.carried;
-        let earlier = self.note_last(last, now);
-        self.history.order(&order, now, carried);
+        let earlier = self.note_happened(last.happened, now);
+        self.history.order(&order, now, last.carried);
         // A close the order makes is the program's, at the scan's time (§8 item 3).
         self.place_records(now, utc_us());
         let mut ports_changed = self.serves && !kept;
@@ -585,15 +575,7 @@ impl Block {
                 ports_changed |= self.serves;
             }
             let happened = connection.take_happened();
-            let turned_away = connection.take_turned_away();
-            let later = self.note_last(
-                Last {
-                    happened,
-                    turned_away,
-                    carried: Carried::default(),
-                },
-                now,
-            );
+            let later = self.note_happened(happened, now);
             let earlier = if kept { earlier } else { Vec::new() };
             for event in earlier.into_iter().chain(later) {
                 self.client.note(event);

@@ -1,10 +1,10 @@
-//! The ports the servers listen on (specification 49 §3 item 5, §5 item 1, §8 item 2), driven as
-//! the scan drives them, against clients the test connects on this computer. Each test names the
-//! wrong behaviour it catches; the server's rules themselves are the core's, tested there.
-//! Another socket can take a port the test chose before the listener binds it: the test then runs
-//! again on fresh ports ([`on_free_ports`]).
+//! The ports the servers listen on (specification 49 §3 item 5, §5 item 1, §8 items 2 and 3),
+//! driven as the scan drives them, against clients the test connects on this computer. Each test
+//! names the wrong behaviour it catches; the server's rules themselves are the core's, tested
+//! there. Another socket can take a port the test chose before the listener binds it: the test
+//! then runs again on fresh ports ([`on_free_ports`]).
 
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener as HeldPort, TcpStream as Client};
 use std::sync::Arc;
 use std::thread;
@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 
 use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::{Ends, Event};
+use trust_runtime_core::sockets::traffic::Direction;
 use trust_runtime_core::sockets::{ListenEntry, SocketAllowList};
 
-use super::super::{AllowList, Connection, Network, Timing};
+use super::super::{AllowList, Connection, Happened, Network, Timing};
 use super::Listeners;
 
 const RETRY: Duration = Duration::from_millis(200);
@@ -405,6 +406,201 @@ fn a_failed_port_waits_the_others_retry_time_once_the_block_with_the_shortest_le
         assert!(
             !events.contains(&Event::Listening),
             "no attempt within the RetryTime of the block that left: {events:?}"
+        );
+        Ok(())
+    });
+}
+
+/// Waits until `pieces` wait in `block` for the scan, within 10 s.
+fn waiting(block: &Connection, pieces: usize) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while block.waiting() < pieces {
+        assert!(
+            Instant::now() < deadline,
+            "{} of {pieces} pieces wait",
+            block.waiting()
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Reads `client` to its end within 5 s, which the port's close gives at once (§5 item 1).
+fn closed_at_once(client: &mut Client) {
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("a read timeout");
+    let read = client.read_to_end(&mut Vec::new());
+    assert!(
+        matches!(&read, Ok(0))
+            || matches!(&read, Err(error) if error.kind() == ErrorKind::ConnectionReset),
+        "the port closes the client at once: {read:?}"
+    );
+}
+
+/// Specification 49 §5 item 1 and §8 item 3, worked by hand: the port's one block serves a
+/// client, which sends `one`; a second client is turned away; the first sends `two`. The block's
+/// connection gives what it did in that order, `connected`, `one`, the client turned away, `two`,
+/// with times that do not run backward.
+///
+/// Catches the clients turned away kept apart from the connection's events and bytes and added
+/// after them, which put `two` before the client turned away before it and made the times of the
+/// traffic run backward.
+#[test]
+fn a_client_turned_away_sits_in_its_place_among_the_bytes_of_the_served_client() {
+    on_free_ports(|| {
+        let port = free_port();
+        let allow = shared(allowing(&[port]));
+        let mut network = Network::default();
+        let mut listeners = Listeners::default();
+        let first = Connection::serving(&network, timing());
+        listeners.set([("127.0.0.1", port, &first, RETRY)]);
+        listeners.start(&mut network, &allow);
+        listening(&first, port)?;
+        let mut served = Client::connect(("127.0.0.1", port)).expect("the first client connects");
+        served.write_all(b"one").expect("`one` goes");
+        waiting(&first, 2);
+        let mut turned = Client::connect(("127.0.0.1", port)).expect("the second client connects");
+        closed_at_once(&mut turned);
+        waiting(&first, 3);
+        served.write_all(b"two").expect("`two` goes");
+        waiting(&first, 4);
+
+        let local = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+        let happened = first.take_happened();
+        let [Happened::Event(Event::Connected(connected), opened), Happened::Bytes(one), Happened::TurnedAway(away, refused), Happened::Bytes(two)] =
+            &happened[..]
+        else {
+            panic!("connected, one, the client turned away, two: {happened:?}");
+        };
+        assert_eq!(
+            (*connected, *away),
+            (
+                Ends {
+                    local,
+                    peer: address_of(&served),
+                },
+                Ends {
+                    local,
+                    peer: address_of(&turned),
+                },
+            )
+        );
+        assert_eq!(
+            (one.direction, &one.data[..], two.direction, &two.data[..]),
+            (Direction::In, &b"one"[..], Direction::In, &b"two"[..])
+        );
+        let times = [*opened, one.time_us, *refused, two.time_us];
+        assert!(
+            times.is_sorted(),
+            "the times in the order it happened: {times:?}"
+        );
+        Ok(())
+    });
+}
+
+/// Specification 49 §8 item 3, worked by hand: a block's traffic keeps 4,096 pieces on a
+/// computer. The port's one block serves a client, so each further client is turned away and
+/// recorded by it, one piece each. While no scan takes what the block's connection did, as while
+/// the debugger holds the program, the port turns 4,096 clients away and takes no 4,097th: that
+/// client stays open in the system's queue until the scan takes the 4,096, and is then turned
+/// away in turn.
+///
+/// Catches a port that goes on taking clients while nothing takes what its blocks did, so that
+/// what waits grows without end; one that stops at more or fewer pieces than the traffic keeps;
+/// and one that takes no client again once the scan took them.
+#[test]
+fn a_port_whose_block_holds_what_its_traffic_keeps_takes_no_client_until_the_scan_takes_it() {
+    const KEEPS: usize = 4_096;
+    on_free_ports(|| {
+        let port = free_port();
+        let allow = shared(allowing(&[port]));
+        let mut network = Network::default();
+        let mut listeners = Listeners::default();
+        let first = Connection::serving(&network, timing());
+        listeners.set([("127.0.0.1", port, &first, RETRY)]);
+        listeners.start(&mut network, &allow);
+        listening(&first, port)?;
+        let _served = Client::connect(("127.0.0.1", port)).expect("the served client connects");
+        events_until(&first, |event| matches!(event, Event::Connected(_)));
+        assert_eq!(first.waiting(), 0, "the scan took what the block did");
+
+        for _ in 0..KEEPS {
+            let mut client = Client::connect(("127.0.0.1", port)).expect("a client connects");
+            closed_at_once(&mut client);
+        }
+        waiting(&first, KEEPS);
+        let mut held = Client::connect(("127.0.0.1", port)).expect("one more client connects");
+        held.set_read_timeout(Some(Duration::from_millis(500)))
+            .expect("a read timeout");
+        let read = held.read(&mut [0u8; 1]);
+        assert!(
+            matches!(
+                &read,
+                Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+            ),
+            "the port does not take the client: {read:?}"
+        );
+        assert_eq!(first.waiting(), KEEPS, "nothing more waits");
+
+        let taken = first.take_happened();
+        assert_eq!(taken.len(), KEEPS);
+        assert!(
+            taken
+                .iter()
+                .all(|item| matches!(item, Happened::TurnedAway(..))),
+            "the clients turned away"
+        );
+        closed_at_once(&mut held);
+        waiting(&first, 1);
+        Ok(())
+    });
+}
+
+/// Specification 49 §5 item 1 and §8 item 3: a port that waits for the scan to take what a block
+/// did goes on once the scan closes that block, as when it switches the block off. Worked by hand:
+/// the first of two blocks serves a client that sends 64 KiB, so what waits for it holds what its
+/// traffic keeps; a new client waits, and the second block, which is free, does not get it; the
+/// scan closes the first block, and the second serves the new client.
+///
+/// Catches a port that hands the second block the client it was already accepting when the first
+/// block filled, and a close that empties what waits for the block without waking its port, which
+/// would then take no client again.
+#[test]
+fn a_port_that_waits_for_a_block_goes_on_once_the_scan_closes_it() {
+    on_free_ports(|| {
+        let port = free_port();
+        let allow = shared(allowing(&[port]));
+        let mut network = Network::default();
+        let mut listeners = Listeners::default();
+        let first = Connection::serving(&network, timing());
+        let second = Connection::serving(&network, timing());
+        listeners.set([
+            ("127.0.0.1", port, &first, RETRY),
+            ("127.0.0.1", port, &second, RETRY),
+        ]);
+        listeners.start(&mut network, &allow);
+        listening(&first, port)?;
+        events_until(&second, |event| *event == Event::Listening);
+        let mut filling = Client::connect(("127.0.0.1", port)).expect("the first client connects");
+        events_until(&first, |event| matches!(event, Event::Connected(_)));
+        filling.write_all(&[0x5a; 64 * 1024]).expect("64 KiB go");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !first.waiting_full() {
+            assert!(Instant::now() < deadline, "64 KiB wait for the first block");
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        let held = Client::connect(("127.0.0.1", port)).expect("the next client connects");
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(second.waiting(), 0, "the port takes no client meanwhile");
+        drop(first.close());
+        let events = events_until(&second, |event| matches!(event, Event::Connected(_)));
+        assert!(
+            events.contains(&Event::Connected(Ends {
+                local: Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)),
+                peer: address_of(&held),
+            })),
+            "the second block serves the client: {events:?}"
         );
         Ok(())
     });
