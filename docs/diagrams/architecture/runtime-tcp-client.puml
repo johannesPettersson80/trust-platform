@@ -94,11 +94,11 @@ linkSubsystem --> linkInstance : writes outputs
 observer --> eventStore
 stopping --> eventStore
 restart --> eventStore
-socketSubsystem --> connection : open / send / receive / drop\ntake what happened, in order
-socketSubsystem --> trafficStore : keep(link, pieces) before each scan,\nand at a stop; retain(links) as it finds the blocks
+socketSubsystem --> connection : open / send / receive /\ntake_happened / drop
+socketSubsystem --> trafficStore : keep / retain
 trafficStore --> trafficRules
 commTraffic --> trafficStore : part(link, after)
-scanCount --> socketSubsystem : set_cycle after each scan;\n0 at a restart or an online change
+scanCount --> socketSubsystem : set_cycle
 connection --> networkThread : spawns its task
 networkThread --> allowList : check before each attempt
 networkThread --> osErrors
