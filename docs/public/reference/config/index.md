@@ -148,8 +148,8 @@ an array's elements, `Main.Levels[1]`, as well as the variables (see [runtime.to
 An `include` entry chooses what the historian records only while `mode = "allowlist"`: it is underlined when it records
 nothing, ``No variable that the historian can record matches `Main.Lvl*`: the historian records nothing for it.``, and
 while `mode` is `all`, the default, its hover adds that the historian records every variable. A program that holds more
-than 100,000 values, counting each value of a variable, member or element and each instance, shows no list for
-`include`.
+than 100,000 values, counting each value of a variable, member or element, each element as one at least, and each
+instance, shows no list for `include`.
 
 As you type in these files, VS Code suggests what the place takes, from the same descriptions; `Ctrl+Space` asks for
 the suggestions at any place:

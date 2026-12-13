@@ -8,6 +8,8 @@
 mod causes;
 #[path = "tcp_client/config_set.rs"]
 mod config_set;
+#[path = "tcp_client/events.rs"]
+mod events;
 #[path = "tcp_client/exchange.rs"]
 mod exchange;
 #[cfg(target_os = "linux")]
@@ -15,6 +17,8 @@ mod exchange;
 mod keep_alive;
 #[path = "tcp_client/lifecycle.rs"]
 mod lifecycle;
+#[path = "tcp_client/links.rs"]
+mod links;
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
 #[path = "tcp_client/sending.rs"]

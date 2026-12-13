@@ -11,7 +11,7 @@ title truST Native Execution (specification 44): Build, Image, the Chip's and th
 
 package "Engineering computer: trust-runtime build" as buildPkg #LightYellow {
     component "trust-hir\nrecorded types and resolved symbols\n(FileAnalysis)" as hir
-    component "host/native/front + model + classes\nlayout of areas, instances, tasks,\nbindings, class ids, starting memory" as model
+    component "host/native/front + prepare (§3.1)\nchecked declarations, model, statement ids,\narea layout, instances, tasks and bindings" as model
     component "host/native/lower + emit + dispatch\none Rust crate per program; calls bound\nby class id; no unsafe in generated code" as generator
     component "host/native/recursion\ncall graph of the generated crate;\na call into its own cycle takes one\nfrom Cx.depth (§6.4)" as recursion
     component "pinned rustc + rust-lld\n(toolchain bundle, §4.6)\nstatic PIE, no relocations" as toolchain
@@ -27,7 +27,7 @@ package "Engineering computer: trust-runtime build" as buildPkg #LightYellow {
     artifact "deployment-record.<triple>.bin (version 4)\nversion 44.1, tasks, process image,\nruntime.toml + io.toml, the image's crates,\nthe flight recorder's cycles" as record
     component "trust-dev test\ntest programs as instances without a task;\neach test: cold start, run_instance once" as testRunner
     hir --> model
-    model --> generator
+    model --> generator : layout, entry ABI, memory helpers
     generator --> recursion : call graph
     recursion --> generator : again, with the recursive calls
     buildSetting ..> generator

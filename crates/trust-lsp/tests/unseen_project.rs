@@ -100,7 +100,7 @@ impl LanguageServer {
 
     /// The codes of the diagnostics that a pull for `uri` answers in a full report; `None` for any
     /// other answer. The server answers a read that a later change overtakes with an error
-    /// (`ContentModified`), which proves nothing, so the caller asks again.
+    /// (`ServerCancelled`, specification 14 §6.2.6), which proves nothing, so the caller asks again.
     fn codes(&mut self, uri: &str) -> Option<Vec<String>> {
         let report = self.request(
             "textDocument/diagnostic",

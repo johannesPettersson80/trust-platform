@@ -475,15 +475,18 @@ Work reaches `main` in small pull requests, and CI is the only gate:
   pull request opens and on request after later pushes, and its findings are
   fixed in the same pull request;
 - before each push the author runs the compile check of the changed crates and
-  the focused tests of what changed and of what uses it; the full suites
-  (`just test-all`, the VS Code suites, the documentation checks and, for a
-  version change, the release rehearsal) run in CI on every push;
+  the focused tests of what changed and of what uses it; CI runs the quick tier
+  on a pull request and the full suites (the tests on every system, the VS Code
+  suites, the packaged journeys and, for a version change, the release
+  rehearsal) on `main` after every merge and on a pull request that asks for
+  them ("Pull-request tiers", below);
 - the acceptance journeys of the shipped user paths (the PID walkthrough,
   Identify from Auto, the walkthrough's experiments and F23's runtime
   connection) run in CI on the packaged extension: on the linux-x64 package
-  that a pull request changing the packages builds, and on the rehearsal's and
-  the release's package before anything is published (specification 24,
-  "Release rehearsal on pull requests");
+  that a full-tier pull request changing the packages builds and that the
+  nightly run builds from `main`, and on the rehearsal's and the release's
+  package before anything is published (specification 24, "Release rehearsal
+  on pull requests");
 - a pull request merges at its exact head when every required check is green
   and the review has no open finding. There is no merge queue (owner, 1 November
   2026: the repository stays under the personal account, and GitHub gives the
@@ -530,6 +533,67 @@ refuses the merges its `check-merge` refused, so their code was removed
 (5 November 2026). `release_candidate_guard.py` keeps the pre-push check,
 `collect-failures` (every failed job log of a pull request), `verify-release`
 and the post-merge audit.
+
+### Pull-request tiers
+
+Owner decision, 12 December 2026: a pull request runs quick checks, and the
+full suite runs once the change reaches `main`, as professional projects with
+long suites do. Before, every pull request ran every job: in #1187's CI run of
+12 December 2026 the 21 jobs waited 4 to 103 minutes for a runner, ten of them
+more than an hour, and the Test jobs on macOS and Windows then ran 139 and 120
+minutes.
+
+A pull request runs the **quick tier** unless it asks for the full tier:
+
+- CI's Tier, Format, Clippy, the three shards of the Linux Test job
+  (`Test (ubuntu-latest, shard 1)` to `shard 3`), Architecture Safety,
+  Documentation, MP-001 Parity, Supply Chain, Version Release Guard and Release
+  Gate Report jobs;
+- the Verification Gate, and the workflows whose `changes` job finds their area
+  changed (Render Diagrams, Docs Captures, Docs Pages and Web IDE Performance),
+  as before;
+- the Release workflow's plan, which rehearses a version change or a change to
+  the release machinery as before (specification 24) and otherwise skips the
+  jobs after it.
+
+The **full tier** adds the Test job's shards on macOS and Windows, the portable core
+and firmware builds, Linux ARMv7, Conformance, MSRV, Browser Analysis Gates,
+HMI Screen Tests, the VS Code extension and Editor Expansion; Salsa Hardening's
+Memory Regression Gate and Fuzz Smoke; and, for a pull request that changes
+what the packages hold, the Release workflow's linux-x64 package with the
+acceptance journeys on it (specification 24). It runs for every push to
+`main`, every merge group and every manual run, and for a pull request that:
+
+1. changes the workspace version from the version where it branched: a
+   release, whose rehearsal the release promotes;
+2. changes a path of `.github/paths/full-ci.txt`: the workflows and the
+   scripts that choose, plan and report their checks, and `Cargo.lock`,
+   `rust-toolchain.toml` and the cargo configuration, whose changes break other
+   systems first; or
+3. carries the label `full-ci`, which its author adds for a change whose risk
+   lies on another system or in the packaged extension, such as code for one
+   system only or a change to a user journey.
+
+CI's first job, `Tier`, and Salsa Hardening's ask `scripts/ci_tier.py`, which
+compares the pull request's head with its base over the full history as the
+`changes` jobs do; the Release workflow's plan applies the same rules
+(`scripts/release_plan.py`). The label counts from the event that starts the
+run: a pull request opened with it, or the next push after it was added. A job
+of the full tier is skipped on a quick run. GitHub reports a skipped job to
+branch protection as passed, so `.github/required-checks.txt` stays as it is;
+the Release Gate Report requires the gate markers and the success of the quick
+tier's jobs on a quick run and of every job on a full run, and fails a job of
+the full tier that ran and did not pass. A failed or missing tier decision
+runs the full tier: the full tier's jobs run when the Tier job did not
+succeed, and the Release Gate Report reads a missing decision as the full tier
+and fails on the failed Tier job.
+
+After a merge, `main`'s CI and Salsa Hardening's two gates run the full tier,
+one run at a time as before ("Pull-request checks and change detection"). Every
+night the Release workflow builds `main`'s linux-x64 package and runs the
+acceptance journeys on it (03:23 UTC), and Salsa Hardening runs Miri and the
+extended fuzzing as before (02:00 UTC). A failure in any of them is fixed
+before anything else merges, as a red `main` is.
 
 ### Acceptance journeys on the packaged extension
 
@@ -794,12 +858,12 @@ contract:
   so that a process that cannot load a library fails instead of waiting on a
   message box. The job runs the script's self-test before the build, and the
   self-test fails when a command it starts keeps `SEM_NOGPFAULTERRORBOX` or loses
-  `SEM_FAILCRITICALERRORS`. After the tests, also when the suite's second
-  attempt passed, the job names the exception, faulting module and stack of the
-  first five dumps with `cdb`, within 15 minutes so that a hung symbol download
-  cannot hold the job, adds a warning to the run, and uploads the dumps with
-  those reports as the artifact `crash-dumps-windows-latest`, twice at most like
-  the test log. A crash that a retry hides is still a crash. None of the dump
+  `SEM_FAILCRITICALERRORS`. After the tests, also when a test's retry passed,
+  each shard names the exception, faulting module and stack of the first five
+  dumps with `cdb`, within 15 minutes so that a hung symbol download cannot hold
+  the job, adds a warning to the run, and uploads the dumps with those reports as
+  the artifact `crash-dumps-windows-latest-<shard>`, twice at most like the test
+  log. A crash that a retry hides is still a crash. None of the dump
   steps fails the job: the dumps are evidence, and the job's verdict is its
   tests'.
 
@@ -872,17 +936,39 @@ Before the build, the Linux job removes the runner's preinstalled toolchains tha
 build links each of trust-runtime's integration tests as a binary of its own, and the mesh TLS gate
 builds its own variant after the suite, which ran out of the 98 GB a narrower cleanup left in three
 runs of 23 November 2026. The job prints the free disk before that gate.
-The suite has two hours on macOS and Windows and one hour on Linux,
+A shard's tests have two hours on macOS and Windows and one hour on Linux,
 which `CI_FULL_TEST_TIMEOUT_SECONDS` may change: their runners are slower, and a macOS
-runner took longer than an hour (28 October 2026). An attempt that exceeds its limit
+runner took longer than an hour (28 October 2026). A shard that exceeds its limit
 fails.
 
-A failed suite runs once more, and the job passes when that second attempt passes; the
-job then records `test-<os>-retry-rescued.txt`. A test whose failure must not be hidden
-that way leaves the suite's attempts and runs in a step of its own after the suite, once,
-where a filter that selects no test fails: the OpenOT scan-overhead comparison of
-specification 33, section 6, on Linux and macOS, since it is a Unix test (5 December 2026,
-G454; on #1025 its failure was hidden by the second attempt).
+Each system's suite runs in three shards, jobs of their own that run at the same time
+(`Test (<system>, shard <n>)`). Each shard builds every target and runs a third of the
+tests: nextest's slice partition (`--partition slice:<n>/3`) deals the tests of all
+programs out in turn, so that each shard runs a share of every program and the three
+shards together run every test once. In one job per system, Linux's 21,092 tests ran 32
+to 53 minutes after a build of 13 to 15 minutes (13 December 2026); the shards repeat
+the build and divide the tests. Three shards and not more: each shard repeats the build,
+the account runs at most 20 jobs at once (20 ran and 10 waited for a runner on 13
+December 2026), and the slowest test, ten minutes long, bounds a shard's time however
+many shards there are. The steps that run once run in one shard each: the OpenOT
+scan-overhead comparison in the first, the doc tests in the second and the mesh TLS gate
+in the third. Each shard uploads its log and its gate marker, `gate-test-<system>-<n>`,
+and the Release Gate Report requires the marker of every shard: Linux's three on every
+run, and those of macOS and Windows on the full tier. Each shard's build writes cargo's
+timing report (`--timings`), uploaded with its log, which shows how long each crate and
+test program took to build.
+
+A failed test runs once more (`--retries 1`) in the same run, and the shard passes when
+that retry passes. The step then names each such flaky test in
+`test-<system>-<n>-flaky.txt`, uploaded with the log, and as a warning on the run
+(`scripts/ci_flaky_tests.py`), so that a flaky test is seen and fixed instead of hidden
+by its retry. The whole suite never runs twice: until 13 December 2026 a failed suite
+ran every test again, and a Windows job of #1196 took 158 minutes, its suite twice for
+one flaky test. A test whose failure must not be hidden by a retry leaves the suite and
+runs in a step of its own after it, once and without a retry, where a filter that
+selects no test fails: the OpenOT scan-overhead comparison of specification 33, section
+6, on Linux and macOS, since it is a Unix test (5 December 2026, G454; on #1025 its
+failure was hidden by a second attempt of the suite).
 
 A test that expects no watchdog fault from real cycles against a short watchdog runs alone
 too, as the debugger's pause tests do with their 20 ms watchdog.
@@ -927,7 +1013,9 @@ request's head with its base over the full history (`git diff --name-only
 names the areas the change touches. A moved file counts at its old and its new
 path, so moving a page out of a watched tree still runs the checks that publish
 it. A job that checks an area runs when that area changed
-and is skipped otherwise. A push to `main` uses the same detection, with the
+and is skipped otherwise. CI and Salsa Hardening choose their tier from the
+same comparison ("Pull-request tiers"). A push to `main` uses the same
+detection, with the
 same list of paths per area, kept in `.github/paths/`, against the commit of
 that workflow's newest passed run on a push to `main`, as GitHub lists the
 runs: a newer push replaces a run that still waits (below), so comparing with
@@ -946,7 +1034,8 @@ tests each pull request again as a merge group: the pull request merged onto
 the current `main`, or onto the groups queued ahead of it.
 Every workflow that checks pull requests runs for a merge group (event
 `merge_group`), and every job and step that runs for a pull request runs for a
-merge group too. The detection compares the group's commit with the commit it
+merge group too; a merge group runs the full tier ("Pull-request tiers"). The
+detection compares the group's commit with the commit it
 was built on (`<base>..<head>`), so the queue runs the checks of what the queued
 pull requests change, not those of `main`'s own commits. A merge group neither
 rehearses nor releases: its pull request was rehearsed, and the release follows

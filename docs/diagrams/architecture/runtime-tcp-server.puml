@@ -1,0 +1,69 @@
+@startuml runtime-tcp-server
+!theme plain
+allowmixing
+skinparam backgroundColor #FEFEFE
+skinparam componentStyle uml2
+skinparam linetype ortho
+skinparam nodesep 55
+skinparam ranksep 40
+
+title truST Runtime: Comm.TcpServer (specification 49 §5)
+
+package "Authoring Artifacts" as authoring #LightYellow {
+    artifact "runtime.toml\n[runtime.sockets] listen" as runtimeToml
+    artifact "libraries/comm/src/comm.st\nComm.TcpServer: counts its calls\nand the rising edges of Send" as commSt
+}
+
+package "Compiled Program" as program #LightGreen {
+    component "Program's calls\ns(Enable, LocalHost, Port, RetryTime, ...,\nRxBuffer, TxBuffer)" as calls
+    component "Block instances, in the order of the walk\ninputs, outputs, ClientHost, ClientPort,\nhidden counters, in-out references" as instance
+    component "Comm.Link instance named tcp_server:<path>\nState, LastError, counters, Detail, alarm" as linkInstance
+}
+
+package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise {
+    component "SocketAllowList\ncheck_listen (§3 item 3)" as allowList
+    component "client.rs\nClient::server(): a server's link state,\nits client's end, its port's failure (§5)" as serverRules
+    component "server.rs\nPort<B>: the first free block gets the\nclient, the first block records the clients\nturned away, the shortest RetryTime (§5 item 1)" as portRules
+    component "cause.rs\nPortInUse, PortDenied, NotAllowed texts,\nwhere a server listens (§7)" as causes
+    component "history.rs\nlistening, turned_away, connected,\nclosed, failed (§8 item 2); Detail (§9)" as historyRules
+}
+
+package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
+    component "SocketSubsystem\nfinds TcpClient and TcpServer blocks,\nruns them after the inputs (scan thread),\nsets each port's blocks when they change" as socketSubsystem
+    component "connection.rs\nConnection::serving: the block's shared\nstate; exchange(), the same for a\nclient's connection and a server's" as connection
+    component "connection/listener.rs\nListeners: one task per LocalHost and Port\non the network thread: check, bind, accept,\nhand over or turn away; RetryTime after a\nfailure; stops on a changed list (§3 item 5)" as listener
+    component "AllowList\nwatch channel: a change reaches\neach listening port at once" as allowListCell
+    component "os_errors.rs\nlisten_failure: AddrInUse -> PortInUse,\nPermissionDenied -> PortDenied, else Other" as osErrors
+}
+
+package "Event Store" as store #Lavender {
+    component "DebugControl::push_runtime_event\nRuntimeEvent::Socket, link tcp_server:<path>" as eventStore
+}
+
+cloud "Clients\n(scanner, camera, line computer)" as clients #LightGray
+
+commSt --> instance : declares
+calls --> instance : inputs + counters
+runtimeToml --> allowListCell : set_socket_allow_list,\nconfig.set (§3 item 5)
+socketSubsystem --> instance : reads inputs, writes outputs,\nClientHost, ClientPort and RxBuffer
+socketSubsystem --> serverRules : order (Listen / Close) / note / write
+socketSubsystem --> historyRules : order / note / turned_away / take
+socketSubsystem --> listener : set(port's blocks in walk order,\nRetryTime) / start / clear
+socketSubsystem --> connection : serving / send / receive / take_events
+listener --> portRules : hand_over / free / recorder / retry
+listener --> allowList : check_listen before each attempt\nand on each change
+listener --> allowListCell : changes()
+listener --> connection : Listening / Failed to every block;\nturned_away to the first;\nspawns exchange() for a client
+listener --> osErrors
+serverRules --> causes
+socketSubsystem --> eventStore : records, each scan
+clients <--> listener : TCP: connect, served or closed at once
+clients <--> connection : TCP: the client's bytes
+
+note bottom of listener
+  One listening socket per address and port, however
+  many blocks give it (§5 item 1). The host reports what
+  the port did to every block; the core decides what
+  each block shows (§10 item 3).
+end note
+@enduml

@@ -11,6 +11,7 @@ use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::named::{self, NamedVariable};
 use super::CompiledRuntime;
 use crate::config::OpenOtTelemetryConfig;
+use crate::debug::RuntimeEvent;
 use crate::error::RuntimeError;
 use crate::value::Value;
 
@@ -159,10 +160,26 @@ impl CompiledRuntime {
         self.sockets.set_allow_list(allow);
     }
 
-    /// Closes the connection of every socket block of the program: the resource stops, and each
-    /// block connects anew once the program runs and calls it again (specification 49 §4 item 7).
+    /// Closes the connection of every socket block of the program and stops every port listening:
+    /// the resource stops, and each block connects or listens anew once the program runs and calls
+    /// it again (specification 49 §4 item 7 and §5 item 6).
     /// The bytes already handed to the network still go.
     pub fn close_sockets(&mut self) {
         self.sockets.reset();
+        self.record_socket_events();
+    }
+
+    /// Hands what the socket blocks' links recorded outside a scan, as their connections closed, to
+    /// the event store at the current logical time (specification 49 §8 item 2).
+    pub(super) fn record_socket_events(&mut self) {
+        let records = self.sockets.take_records();
+        if let Some(debug) = &self.debug {
+            for record in records {
+                debug.push_runtime_event(RuntimeEvent::Socket {
+                    record: Box::new(record),
+                    time: self.current_time,
+                });
+            }
+        }
     }
 }

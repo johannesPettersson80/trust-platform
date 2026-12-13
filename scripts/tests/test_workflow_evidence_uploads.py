@@ -63,8 +63,10 @@ def checking_jobs() -> dict[str, list[dict]]:
     jobs = {}
     for name in names:
         for job_id, job in workflows[name].get("jobs", {}).items():
+            # A job only a schedule or a manual run starts asks for that event; one that runs on every event but the
+            # schedule (Salsa Hardening's gates) checks pull requests and main.
             condition = str(job.get("if", ""))
-            if "'schedule'" in condition and "'pull_request'" not in condition:
+            if "== 'schedule'" in condition and "'pull_request'" not in condition:
                 continue
             jobs[f"{name}#{job_id}"] = job.get("steps", [])
     return jobs

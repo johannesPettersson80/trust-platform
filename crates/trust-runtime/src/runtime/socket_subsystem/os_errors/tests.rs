@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use trust_runtime_core::sockets::cause::Cause;
 
-use super::{connect_failure, lost, Doing};
+use super::{connect_failure, listen_failure, lost, Doing};
 
 /// The codes the operating system names its errors with.
 struct Codes {
@@ -17,6 +17,8 @@ struct Codes {
     network_unreachable: i32,
     reset: i32,
     access: i32,
+    address_in_use: i32,
+    address_not_available: i32,
 }
 
 #[cfg(target_os = "linux")]
@@ -27,6 +29,8 @@ const CODES: Codes = Codes {
     network_unreachable: 101,
     reset: 104,
     access: 13,
+    address_in_use: 98,
+    address_not_available: 99,
 };
 
 #[cfg(target_os = "macos")]
@@ -37,6 +41,8 @@ const CODES: Codes = Codes {
     network_unreachable: 51,
     reset: 54,
     access: 13,
+    address_in_use: 48,
+    address_not_available: 49,
 };
 
 #[cfg(windows)]
@@ -47,6 +53,8 @@ const CODES: Codes = Codes {
     network_unreachable: 10051,
     reset: 10054,
     access: 10013,
+    address_in_use: 10048,
+    address_not_available: 10049,
 };
 
 fn error(code: i32) -> io::Error {
@@ -212,5 +220,35 @@ fn a_windows_keep_alive_reset_is_a_silent_peer() {
     assert_eq!(
         failure.text(),
         "10.0.0.5:2000 answered nothing for 45 s (os error 10052)"
+    );
+}
+
+/// Specification 49 §5 item 1 and §7: catches a port held by another socket or refused by the
+/// operating system given `Other` or each other's cause, a text other than the table's or without
+/// the system's code, and another error of the system that does not say where the server listens.
+#[test]
+fn a_port_that_cannot_listen_is_in_use_refused_or_other() {
+    let in_use = listen_failure(&error(CODES.address_in_use), "", 2000);
+    assert_eq!(in_use.cause(), Cause::PortInUse);
+    assert_eq!(
+        in_use.text(),
+        format!("port 2000 is in use (os error {})", CODES.address_in_use)
+    );
+    let denied = listen_failure(&error(CODES.access), "", 102);
+    assert_eq!(denied.cause(), Cause::PortDenied);
+    assert_eq!(
+        denied.text(),
+        format!(
+            "port 102 (S7 communication) is refused by the operating system (os error {})",
+            CODES.access
+        )
+    );
+    let other = listen_failure(&error(CODES.address_not_available), "192.168.10.6", 2000);
+    assert_eq!(other.cause(), Cause::Other);
+    let text = other.text();
+    assert!(
+        text.starts_with("listen on 192.168.10.6, port 2000: ")
+            && text.ends_with(&format!("(os error {})", CODES.address_not_available)),
+        "{text}"
     );
 }

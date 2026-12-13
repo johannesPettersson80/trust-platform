@@ -8,6 +8,7 @@ use crate::io::IoAddress;
 use crate::memory::IoArea;
 use crate::value::Value;
 use crate::{CompiledRuntime, Located, ProgramRead, ProgramWrite};
+use trust_runtime_core::native::reflect::resolve_for_write;
 
 /// The prefix of a Control.PID measurement target, `pid:Main.TIC101`.
 const CONTROLLER_PREFIX: &str = "pid:";
@@ -257,4 +258,19 @@ pub(super) fn resolve(
         RuntimeError::SimulationFault(format!("plant signal {symbol}: {reason}").into())
     })?;
     Ok((resolved.at, resolved.value))
+}
+
+/// Where the program variable a symbolic feedback target names lies, and its value, found as
+/// [`resolve`] finds it and refused as every named write refuses a variable (specification 46
+/// §13.2; specification 44 §13.3): a constant is never written (IEC 61131-3 §6.5.2.1,
+/// `CONSTANT`), so the plant faults naming it.
+pub(super) fn resolve_target(
+    program: &dyn ProgramRead,
+    symbol: &str,
+) -> Result<(Located, Value), RuntimeError> {
+    let resolved = resolve(program, symbol)?;
+    resolve_for_write(&program.program_image(), symbol, &|_| None).map_err(|error| {
+        RuntimeError::SimulationFault(format!("plant signal {symbol}: {error}").into())
+    })?;
+    Ok(resolved)
 }

@@ -248,7 +248,11 @@ listen = [2000, "192.168.10.5:2222"]
    4. a `TxLength` larger than `TxBuffer`: `TxLengthTooLarge`.
 
    A refused request ends at the next write. `Error` is then TRUE, with its `ErrorID` and its text
-   (§7), and `Busy` is FALSE unless an earlier send goes on. A request that passes with a
+   (§7), and `Busy` is FALSE unless an earlier send goes on. A request that finds no open
+   connection although the block's last write showed `Connected` comes from a program that could
+   not know: the connection ended after that write. It ends with the end's cause instead of
+   `NotConnected`, as a send that the end interrupts does, so that `ErrorID` and `LastError` keep
+   why the connection ended. A request that passes with a
    `TxLength` of 0 sends nothing and is done at once. Otherwise the runtime sends that many bytes of
    `TxBuffer`, from its first element:
    - at once, without waiting to gather more (no Nagle delay), as a PLC protocol's requests need;
@@ -302,16 +306,48 @@ listen = [2000, "192.168.10.5:2222"]
 
 1. **Listening:** while `Enable` is TRUE and `listen` allows `LocalHost` and `Port` (§3), the
    runtime listens on them.
+   - `LocalHost` is empty, for every interface, or an IPv4 address of the computer. Any other
+     text, a name or `0.0.0.0` among them, is no entry of `listen` and is refused with
+     `NotAllowed` (§7).
    - Several blocks may give the same address and port, as several passive connections of an
      S7-1500 may. The runtime listens once. It gives each new client to the first block, in the
      order of the walk, that is enabled on that address and port and has no client.
    - A client that finds no such block is closed at once and recorded as `turned_away` (§8
-     item 2).
-   - A failure to listen (`NotAllowed`, `PortInUse`, `PortDenied`, §7) is tried again after
-     `RetryTime`, for as long as `Enable` stays TRUE.
+     item 2) by the link of the first block, in the order of the walk, that is enabled on that
+     address and port. So one link records the clients a port turns away, and one throttle
+     counts them.
+   - A failure to listen (`NotAllowed`, `PortInUse`, `PortDenied`, §7) is tried again
+     `RetryTime` after the failure, for as long as `Enable` stays TRUE. Each block enabled on the
+     address and port that has no client shows the failure: a block enabled on it later, and a
+     block whose client leaves, at once. When their `RetryTime` differ, the shortest of them
+     applies, so that no block waits longer than its own. It applies as the blocks on the port
+     are at each moment, as a timer's preset does. A block enabled on the port after the failure
+     with a shorter `RetryTime`, or a `RetryTime` made shorter, brings the next attempt forward,
+     and the port tries again at once when that time has already passed since the failure. When
+     the block with the shortest leaves, the next attempt comes the shortest `RetryTime` of the
+     others after the failure.
+   - Another error of the operating system is `Other`, and is tried again in the same way. Its
+     text says where the block listens, for example `listen on 192.168.10.6, port 2000: Cannot
+     assign requested address (os error 99)` for a `LocalHost` that is no address of the computer.
+     A port that can no longer accept clients, for example when the runtime has no free file
+     descriptor, stops listening with `accept a client on every interface, port 2000: <the
+     operating system's reason>`.
+   - A changed `listen` applies at once (§3 item 5): a port that it no longer allows stops
+     listening and fails with `NotAllowed`. The clients already connected stay connected.
    - The runtime stops listening on a port when no enabled block gives it.
 2. **A client's connection that ends** frees the block for the next client, whether the client
-   closed it, it was lost, or `Enable` went FALSE. `LastError` says how it ended.
+   closed it, it was lost, or `Enable` went FALSE.
+   - `Connected` goes FALSE, `ClientHost` and `ClientPort` become empty and 0, and `State`
+     `Connecting`, as the block listens again (item 3), or `Failed` while its port cannot listen
+     (item 1).
+   - A connection the client closed or that was lost shows its cause, as a `TcpClient`'s does:
+     `Error` is TRUE with `ClosedByPeer`, `ConnectionLost`, `PeerSilent` or `Other`, and
+     `LastError` says how it ended, with the client's address and port. `Error` stays TRUE until
+     the next client connects or a send is done (§4).
+   - `Enable` FALSE closes the client's connection without an error, as it closes a `TcpClient`'s
+     (§4 item 1). A send in progress then ends with `Aborted`.
+   - A change of `LocalHost` or `Port` closes the client's connection and listens on the new
+     address. A send in progress then ends with `Aborted`.
 3. **Without a client**, the block's link is `Connecting`, and its `Detail` says where it listens
    (§9). A program that watches it with `Comm.Link` gets the alarm when no client comes within the
    alarm's delay, as for any link that does not finish connecting (specification 42 §4 item 4).
@@ -322,7 +358,8 @@ listen = [2000, "192.168.10.5:2222"]
    (§4 item 1).
 5. **Online change** follows §4 item 6: a block at the same path with the same `LocalHost` and
    `Port` keeps its client.
-6. **Stop, start and the debugger** follow §4 item 7.
+6. **Stop, start and the debugger** follow §4 item 7. Stopping the resource also stops every
+   port listening, at once; a port listens again once the program calls an enabled block on it.
 
 ## 6. `Comm.UdpSocket`
 
@@ -374,7 +411,7 @@ three without a rule of its own. The events and the diagnosis name the same caus
 | `ErrorID` | Value | `LastError` | What to check |
 |---|---|---|---|
 | `None` | 0 | empty | |
-| `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen`, or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect`, or `not allowed: <address> is no address to reach` for `0.0.0.0` and a multicast address, which no entry allows (§3 item 1) | the entry to add to `runtime.toml`, which the text names; for an address no entry allows, the block's `Host` |
+| `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen` for a server on every interface, or `not allowed: <LocalHost>:<port> is not in [runtime.sockets] listen` for a server on one address, or `not allowed: LocalHost 0.0.0.0 is no address of this computer; leave LocalHost empty for every interface`, or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect`, or `not allowed: <address> is no address to reach` for `0.0.0.0` and a multicast address, which no entry allows (§3 item 1) | the entry to add to `runtime.toml`, which the text names; for an address no entry allows, the block's `Host` |
 | `CannotResolve` | 2 | `cannot resolve <host>`, or `cannot resolve <host> within <Timeout>` when the name servers have not answered within the attempt's `Timeout` | the name's spelling; the DNS servers that the computer or the chip uses |
 | `Refused` | 3 | `connection refused by <host>:<port>` | nothing listens on that port of the host: whether the device's server for that protocol is switched on, and whether the port is right |
 | `NoAnswer` | 4 | `no answer from <host>:<port> within <Timeout>` | whether the host is on and the address right; a firewall that drops the connection |
@@ -388,7 +425,7 @@ three without a rule of its own. The events and the diagnosis name the same caus
 | `NotConnected` | 12 | `send refused: not connected` | the program sends only while `Connected` (`Ready` for UDP) |
 | `TxLengthTooLarge` | 13 | `send refused: TxLength <n> exceeds TxBuffer (<m> bytes)` | `TxLength`, or the size of `TxBuffer` |
 | `DatagramTooLarge` | 14 | `send refused: <n> bytes exceed a datagram (65,507)` | the message's size: UDP carries at most 65,507 bytes in one datagram |
-| `Aborted` | 15 | `send aborted: Enable went FALSE`, or `send aborted: Host or Port changed` | the program waits for `Done` or `Error` before it switches the block off or changes its address |
+| `Aborted` | 15 | `send aborted: Enable went FALSE`, or `send aborted: Host or Port changed`, or for a server `send aborted: LocalHost or Port changed` | the program waits for `Done` or `Error` before it switches the block off or changes its address |
 | `NoBuffer` | 16 | `no RxBuffer: <why>`, or `no TxBuffer: <why>` | pass a variable that keeps its value between the scans: one of a program, of a function block instance or of a global list |
 | `NoFreeSocket` | 17 | `no free socket: the device has <n> for blocks` | fewer blocks open at once on that chip, or a chip with more (§10) |
 | `NoNetwork` | 18 | `the device serves no network: name one in device.toml` | the chip's `device.toml` (§10) |
@@ -418,25 +455,59 @@ to trace a block's communication in the runtime, always, for every block, on eve
 2. **The history:** the runtime records events of type `socket` in its event store, which
    `events.tail` and `ctl events` read (specification 11).
    - `connected`: a connection opens, with the local and the remote address and port. After
-     failures, it also gives `attempts`, the failed attempts since the connection was last open
-     or since `Enable` went TRUE, and `down_ms`, how long the link was down.
-   - `closed`: a connection ends, with its cause (`ClosedByPeer`, `ConnectionLost`, `PeerSilent`,
-     or `None` when the block closed it), how long it was open, and the bytes each way.
-   - `failed`: the first failed attempt after the block was enabled or after its connection
-     ended, and each change of the cause after it. Further attempts that fail for the same cause
-     are counted in `attempts`, not recorded.
-   - `turned_away`: a server closed a client that found no free block (§5 item 1).
+     failures, it also gives `attempts`, the failed attempts since the connection was last open,
+     since `Enable` went TRUE or since `Host` or `Port` changed, and `down_ms`, how long the link
+     was down since then.
+   - `closed`: a connection ends, with its cause, how long it was open, and the bytes each way.
+     The cause is `ClosedByPeer`, `ConnectionLost`, `PeerSilent`, or `Other` for another error of
+     the operating system. It is `None` when the block closed the connection because `Enable`
+     went FALSE or `Host` or `Port` changed (a server's `LocalHost` or `Port`), and when the
+     runtime closed it because the program stopped or restarted or an online change removed the
+     block (§4 items 6 and 7).
+   - `failed`: the first failed attempt after the block was enabled, after `Host` or `Port`
+     changed or after its connection ended, and each change of the cause after it, with the
+     failed attempts so far as `attempts`. Further attempts that fail for the same cause are
+     counted in `attempts`, not recorded. A refused send is no attempt and records nothing.
+   - `turned_away`: a server closed a client that found no free block (§5 item 1), with the
+     local and the client's address and port.
+   - `listening`: a server's port listens for the block, after `Enable` went TRUE or `LocalHost`
+     or `Port` changed, and again after it failed to listen. After failures, it gives `attempts`
+     and `down_ms` as `connected` does, `down_ms` counting from when the port stopped listening,
+     or from `Enable` going TRUE or the change when it has not listened since. A block that
+     serves a client records neither the port's failure to listen nor its listening again, as
+     it shows neither (§5 item 1).
+   - For a server, `connected` is a client's connection, its `peer` the client, and `failed` an
+     attempt to listen. For `failed` and `listening`, `peer` is where the block listens: `every
+     interface, port 2000` or `192.168.10.5, port 2000`. After `listening`, the attempts are
+     counted anew, as after a connection's end.
    - A link records an event of a kind at once. For a minute after it, the link counts further
      events of that kind instead of recording them. When the minute ends, it records the last of
-     them with the count as `repeats`, and waits twice as long before it records the next, up to
-     an hour; a minute without one ends the doubling. So a link that keeps failing, or a client
-     that knocks all night, leaves some thirty events of a kind, not thousands. The other events
-     of the store, faults included, keep their room.
+     them, with how many came as `repeats`, and waits twice as long before it records the next,
+     up to an hour. A minute without one ends the doubling: when the last of them came a minute
+     or more before the wait ended, or none came, the next is recorded at once again. So a link
+     that keeps failing, or a client that knocks all night, leaves some thirty events of a kind,
+     not thousands. The other events of the store, faults included, keep their room.
+   - When the program stops or restarts, or an online change removes the block, the link records
+     at once what its connection did since the last scan, and for a server the clients its port
+     turned away since then (§5 item 1), the last event of each kind that it counted, with its
+     `repeats`, and then `closed` for a connection still open, so nothing is lost: a connection
+     that opened, or that the peer ended, after the last scan is recorded as it was. The runtime
+     takes those events in the same step in which it closes the connection, here and when the
+     program closes it or changes its address, so that none comes between. A server that the
+     program switches off or moves records the clients turned away from its old port before its
+     `closed`.
    - For example, a peer that goes away for a night leaves `closed` (`PeerSilent`), `failed`
      (`NoAnswer`) and, in the morning, `connected` with the night's `attempts` and `down_ms`.
    - Each event has the members `link`, `event`, `local`, `peer`, `error` (the `ErrorID` name),
      `text` (the `LastError`), `attempts`, `down_ms`, `open_ms`, `bytes_in`, `bytes_out` and
-     `repeats`, as they apply, and the event store's time.
+     `repeats`, as they apply, and `time_ns`, the logical time of the scan at whose start the
+     runtime recorded it, or of the stop or the restart at which it recorded it. `peer` is the
+     address and port that the connection reached, or for `failed` the block's `Host` and `Port`
+     (for a server, where it listens).
+     For example `{"type": "socket", "link": "tcp:Main.Logix.Client", "event": "closed", "local":
+     "10.0.0.2:50312", "peer": "10.0.0.5:44818", "error": "PeerSilent", "text": "10.0.0.5:44818
+     (EtherNet/IP) answered nothing for 45 s (os error 110)", "open_ms": 8013000, "bytes_in":
+     1200512, "bytes_out": 380226, "time_ns": 8016000000000}`.
 3. **The traffic:** each block always keeps its latest traffic, so the bytes of a fault are there
    when the engineer looks, without a capture set up beforehand.
    - It keeps the bytes it sent and received, in the pieces the runtime read and wrote. Each
@@ -562,12 +633,28 @@ Its state:
 
 - Its latest error is `LastError` (§7).
 - Its `Detail` sums up the link:
-  - connected: the peer, how long the connection has been open, and the bytes each way, for
-    example `10.0.0.5:44818, open 2 h 13 min, 1.2 MB in, 380 kB out`;
-  - failing: the peer, the attempt and when the next comes, for example
-    `10.0.0.5:44818, attempt 37, next in 4 s`;
+  - connected: the address and port the connection reached, how long it has been open, and the
+    bytes it carried each way, for example `10.0.0.5:44818, open 2 h 13 min, 1.2 MB in, 380 kB
+    out`;
+  - connecting, its first attempt underway: the block's `Host` and `Port`, for example
+    `10.0.0.5:44818`;
+  - failing: the block's `Host` and `Port`, the failed attempts since the connection was last
+    open, since `Enable` went TRUE or since `Host` or `Port` changed, and when the next attempt
+    comes, for example `10.0.0.5:44818, attempt 37, next in 4 s`. Right after a lost connection,
+    before an attempt failed, the attempts are left out: `10.0.0.5:44818, next in 5 s`. Once the
+    next attempt is due, `next in` gives way to `trying again`;
   - a server without a client: where it listens, for example `listening on every interface,
-    port 2000`.
+    port 2000` or `listening on 192.168.10.5, port 2000`; with a client, the client's address and
+    port as for a connection; failing to listen, where it listens in place of `Host` and `Port`,
+    for example `every interface, port 2000, attempt 3, next in 4 s`;
+  - switched off: nothing.
+  - A time is given in its two largest units of `d`, `h`, `min` and `s`, rounded down, and
+    without the smaller of the two when that is 0: `0 s`, `45 s`, `12 min 5 s`, `2 h 13 min`,
+    `3 d`. The time until the next attempt is first rounded up to the second, so that it reads at
+    least `1 s` until the attempt is due.
+  - Bytes are given in whole `B` below 1,000, and otherwise in the largest of `kB`, `MB` and
+    `GB`, each 1,000 of the one before, of which there is at least 1, rounded down, with one
+    decimal below 10: `999 B`, `1.0 kB`, `9.9 kB`, `380 kB`, `1.2 MB`.
 - `Comm.Link`, its alarm, the link faceplate and Devices & Connections therefore show each block
   like any other link.
 - `Comm.Link`'s `Enable` and `Test` do not reach these links, as they do not reach client
@@ -608,10 +695,15 @@ Its state:
 
 The runtime's writes into the blocks are changes of the cycle they precede, from source 8, a link
 (specification 48 Appendix C, C.6).
-- Each output it writes is a change of kind 1, a variable's write.
+- Each output whose value it changes is a change of kind 1, a variable's write. The runtime writes
+  every output in each scan that follows a call; an output it writes with the value it already
+  holds changes nothing, and the trace keeps nothing of it.
 - The bytes it writes into `RxBuffer` are one change of kind 8, a write of part of a variable: the
-  path of the variable that the block's reference names, the offset 0, and the bytes written.
-- The runtime's writes into `Comm.Link` blocks are recorded the same way.
+  path of the variable that the block's reference names, as the debugger names it, its type's
+  name, the offset 0, and the bytes written. That variable is the array of bytes that starts where
+  the reference points and holds its extent, such as `P1.Rx`, `P1.Frame.Data` or `P1.Rows[2]`.
+- The runtime's writes into `Comm.Link` blocks are recorded the same way (specification 42 §4
+  item 10).
 
 A replay writes them back at their cycles, so the program receives the same bytes in the same
 scans. A replay has no network: its sends go nowhere. A cycle whose changes outgrow the room a
@@ -627,6 +719,12 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
    - The fault-tracing chapter shows a refused connection, a missing `[runtime.sockets]` entry and
      a peer that falls silent, as `LastError`, the events, the traffic and the diagnosis show each.
    - The guide maps each block to the brands' blocks (§2), for engineers who come from them.
+   - Example projects in `examples/communication` teach the blocks step by step, each README as
+     specification 25 §3.5 sets it out, with the real output of a run. Each runs with
+     `trust-runtime` alone, its device simulated by a block of the same project, and a native test
+     runs it as its README does. `tcp_client` is a weighing station whose `TcpClient` asks a scale
+     for its weight, a reading that comes in two parts, and that loses the scale and finds it
+     again: the causes, the retries, the link's alarm and the events (§4, §7, §8 item 2, §9).
 2. **Native tests of the runtime.** Each takes its expected values from this specification and
    names the rule it holds. None needs the rights of an administrator.
    - **Exchange:**

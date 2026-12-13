@@ -1,0 +1,14 @@
+# A pull request that changes one of these paths runs the full tier (specification 22, "Pull-request tiers"): the
+# workflows and the scripts that choose, plan and report their checks, and the build's foundations, whose changes break
+# other systems first.
+.github/paths/full-ci.txt
+.github/workflows/**
+.github/actions/**
+.github/required-checks.txt
+scripts/ci_tier.py
+scripts/ci_changes.py
+scripts/release_plan.py
+scripts/generate_release_gate_report.py
+Cargo.lock
+rust-toolchain.toml
+.cargo/config.toml

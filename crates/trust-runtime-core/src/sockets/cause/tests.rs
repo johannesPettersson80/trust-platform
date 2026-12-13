@@ -221,3 +221,68 @@ fn a_cut_keeps_the_operating_systems_code() {
         "cannot resolve ".to_string() + &"a".repeat(92) + " (os error 2)"
     );
 }
+
+/// §7's texts of a server's failures, worked by hand: a port alone for a server on every
+/// interface, `<LocalHost>:<port>` for one on an address, each well-known port with its protocol
+/// (§7 item 1). Catches a text that names no port, or the address where every interface is meant,
+/// a protocol left out, a server's change of address worded as a client's (`Host or Port
+/// changed`), or a failure of another cause.
+#[test]
+fn a_servers_failures_name_its_port_and_its_address() {
+    let texts = [
+        (
+            Failure::not_in_listen("", 2000),
+            Cause::NotAllowed,
+            "not allowed: port 2000 is not in [runtime.sockets] listen",
+        ),
+        (
+            Failure::not_in_listen("", 102),
+            Cause::NotAllowed,
+            "not allowed: port 102 (S7 communication) is not in [runtime.sockets] listen",
+        ),
+        (
+            Failure::not_in_listen("192.168.10.5", 2222),
+            Cause::NotAllowed,
+            "not allowed: 192.168.10.5:2222 (EtherNet/IP I/O) is not in [runtime.sockets] listen",
+        ),
+        (
+            Failure::unspecified_local_host(),
+            Cause::NotAllowed,
+            "not allowed: LocalHost 0.0.0.0 is no address of this computer; leave LocalHost \
+             empty for every interface",
+        ),
+        (
+            Failure::port_in_use(502),
+            Cause::PortInUse,
+            "port 502 (Modbus TCP) is in use",
+        ),
+        (
+            Failure::port_denied(80),
+            Cause::PortDenied,
+            "port 80 is refused by the operating system",
+        ),
+        (
+            Failure::aborted_by_local_address(),
+            Cause::Aborted,
+            "send aborted: LocalHost or Port changed",
+        ),
+    ];
+    for (failure, cause, text) in texts {
+        assert_eq!((failure.cause(), failure.text()), (cause, text));
+    }
+}
+
+/// Catches a server's place that drops the port's protocol, names `0.0.0.0` for every interface,
+/// or gives the address in a client's `<host>:<port>` form, which reads as the client (§7 item 1).
+#[test]
+fn a_servers_place_names_its_interface_and_its_port() {
+    assert_eq!(listening_on("", 2000), "every interface, port 2000");
+    assert_eq!(
+        listening_on("", 502),
+        "every interface, port 502 (Modbus TCP)"
+    );
+    assert_eq!(
+        listening_on("192.168.10.5", 44818),
+        "192.168.10.5, port 44818 (EtherNet/IP)"
+    );
+}

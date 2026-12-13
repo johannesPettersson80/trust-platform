@@ -5,9 +5,13 @@ Specification 24, "Release rehearsal on pull requests" and "Release after main C
 - a pull request whose head changes the workspace version, or changes the release workflow or a script
   it runs (`.github/paths/release.txt`), is rehearsed on its head with every target; one from a fork
   is not, since the rehearsal uses the project's own runners (a maintainer dispatches it instead);
-- a pull request that keeps the version but changes what the packages hold (`.github/paths/package.txt`:
-  the extension, the crates, the examples, the libraries) builds the linux-x64 package, on which the
-  acceptance journeys run (specification 22, "Acceptance journeys on the packaged extension");
+- a pull request of the full tier (specification 22, "Pull-request tiers": the label `full-ci` or a
+  change to `.github/paths/full-ci.txt`) that keeps the version but changes what the packages hold
+  (`.github/paths/package.txt`: the extension, the crates, the examples, the libraries) builds the
+  linux-x64 package, on which the acceptance journeys run (specification 22, "Acceptance journeys on
+  the packaged extension"); a quick-tier pull request skips them;
+- the nightly run builds the linux-x64 package of `main`'s newest commit in this repository and runs
+  the journeys on it;
 - a manual run rehearses the commit it runs on;
 - a merge group releases and rehearses nothing: its pull request was rehearsed, and the release
   follows `main`'s CI on the commit the queue merged; the run only reports its conclusion;
@@ -53,10 +57,11 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 try:
-    from scripts import ci_changes
+    from scripts import ci_changes, ci_tier
     from scripts.check_published_release import github_release
 except ModuleNotFoundError:  # Direct `python scripts/...` execution.
     import ci_changes  # type: ignore[no-redef]
+    import ci_tier  # type: ignore[no-redef]
     from check_published_release import github_release  # type: ignore[no-redef]
 
 # The Release workflow's job and step that verify a release; `test_release_workflow` holds them to it.
@@ -507,6 +512,7 @@ def plan(
     dispatch_sha: str = "",
     push_ref: str = "",
     push_sha: str = "",
+    schedule_sha: str = "",
     version_at: Callable[[str], str] = version_at,
     tag_commit: Callable[[str], tuple[str, str] | None] = tag_commit,
     release_complete: Callable[[str], bool] = lambda tag: False,
@@ -516,6 +522,7 @@ def plan(
     package_paths: Path = Path(".github/paths/package.txt"),
     changes: Callable[[str, str, Path], bool] = changes,
     merge_base: Callable[[str, str], str] = merge_base,
+    full_tier: Callable[[str, str], bool] = lambda base, head: True,
 ) -> Plan:
     if event == "pull_request":
         if pr_head_repository != repository:
@@ -528,10 +535,18 @@ def plan(
         if changes(pr_base, pr_head, release_paths):
             return Plan("rehearsal", pr_head, version, "the pull request changes the release workflow", ALL_PLATFORMS)
         if changes(pr_base, pr_head, package_paths):
+            if not full_tier(pr_base, pr_head):
+                return Plan("skip", pr_head, version,
+                            "the pull request runs the quick tier; main's package and its journeys run every night")
             return Plan("package", pr_head, version, "the pull request changes what the packages hold", PACKAGE_PLATFORMS)
         return Plan("skip", pr_head, version, "the pull request keeps the version and the packages")
     if event == "workflow_dispatch":
         return Plan("rehearsal", dispatch_sha, version_at(dispatch_sha), "a manual run rehearses", ALL_PLATFORMS)
+    if event == "schedule":
+        if repository != official:
+            return Plan("skip", schedule_sha, "", "only the official repository builds the nightly package")
+        return Plan("package", schedule_sha, version_at(schedule_sha), "the nightly package of main and its journeys",
+                    PACKAGE_PLATFORMS)
     released = dict(version_at=version_at, tag_commit=tag_commit, release_complete=release_complete,
                     version_commits=version_commits)
     if event == "push":
@@ -637,11 +652,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name in (
         "event", "repository", "official", "pr-base", "pr-head", "pr-head-repository",
         "run-conclusion", "run-event", "run-branch", "run-sha", "run-head-repository", "dispatch-sha",
-        "push-ref", "push-sha", "check-unreleased",
+        "push-ref", "push-sha", "schedule-sha", "check-unreleased", "labels",
     ):
         parser.add_argument(f"--{name}", default="")
     parser.add_argument("--release-paths", type=Path, default=Path(".github/paths/release.txt"))
     parser.add_argument("--package-paths", type=Path, default=Path(".github/paths/package.txt"))
+    parser.add_argument("--full-ci-paths", type=Path, default=Path(".github/paths/full-ci.txt"))
     args = parser.parse_args(argv)
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
     if args.check_unreleased:
@@ -662,8 +678,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         dispatch_sha=args.dispatch_sha,
         push_ref=args.push_ref,
         push_sha=args.push_sha,
+        schedule_sha=args.schedule_sha,
         release_paths=args.release_paths,
         package_paths=args.package_paths,
+        # CI's own tier decision (scripts/ci_tier.py), for the same pull request.
+        full_tier=lambda base, head: ci_tier.decide(
+            "pull_request", base, head, ci_tier.parse_labels(args.labels),
+            ci_changes.read_patterns(args.full_ci_paths.read_text(encoding="utf-8")),
+        )[0],
         release_complete=lambda tag: release_complete(
             args.repository, released_sha, token, since=runs_since(released_sha)
         ),

@@ -284,9 +284,13 @@ fn a_whole_starting_value_holds_every_element() {
 /// The values of a whole starting value are counted before it is built: one for an `INT`, four for
 /// `ARRAY[1..2, 0..1] OF INT`, five for `Pair`, a structure of that array and a `DINT`, fifteen for
 /// `ARRAY[1..3] OF Pair`, none for an instance of a function block, which holds no value of its
-/// own, and as many as can be counted for `Node`, which holds itself. Catches an array, or a
-/// structure, counted as one value, an instance counted as one, and a type that holds itself
-/// counted without end.
+/// own, and as many as can be counted for `Node`, which holds itself. Each element of an array
+/// counts one at least: `Empty`, a structure without members, holds no value, yet
+/// `ARRAY[1..200000] OF Empty` counts 200,000, `ARRAY[1..4] OF ARRAY[1..0] OF INT` four and
+/// `ARRAY[1..3] OF Pump` three, an instance each. Catches an array, or a structure, counted as one
+/// value, an instance counted as one, a type that holds itself counted without end, and an array
+/// whose elements hold no value counted as none, which passes a limit and is then built element by
+/// element.
 #[test]
 fn the_values_of_a_whole_starting_value_are_counted() {
     let mut registry = TypeRegistry::new();
@@ -316,4 +320,14 @@ fn the_values_of_a_whole_starting_value_are_counted() {
     assert_eq!(value_count(&registry, pairs), 15);
     assert_eq!(value_count(&registry, pump), 0);
     assert_eq!(value_count(&registry, node), u64::MAX);
+    let empty = registry.register_struct("Empty", Vec::new());
+    let empties = registry.register_array(empty, vec![(1, 200_000)]);
+    let hollow = registry.register_array(TypeId::INT, vec![(1, 0)]);
+    let hollows = registry.register_array(hollow, vec![(1, 4)]);
+    let pumps = registry.register_array(pump, vec![(1, 3)]);
+    assert_eq!(value_count(&registry, empty), 0);
+    assert_eq!(value_count(&registry, empties), 200_000);
+    assert_eq!(value_count(&registry, hollow), 0);
+    assert_eq!(value_count(&registry, hollows), 4);
+    assert_eq!(value_count(&registry, pumps), 3);
 }

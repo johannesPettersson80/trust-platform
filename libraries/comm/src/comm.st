@@ -137,4 +137,65 @@ END_VAR
     SendLast := Send;
 END_FUNCTION_BLOCK
 
+(* A TCP server on LocalHost and Port, which the runtime runs between the scans (specification 49,
+   §5). While Enable is TRUE the runtime listens on LocalHost, empty for every interface, and Port,
+   as [runtime.sockets] listen allows, and tries again RetryTime after it could not listen. Several
+   blocks may give one address and port: a new client goes to the first of them, in the program's
+   order, that has none, and a client that finds none is closed at once. A client's connection
+   gives ClientHost and ClientPort; its end frees the block for the next client. Receiving,
+   sending, KeepAlive and the outputs work as for TcpClient. *)
+FUNCTION_BLOCK TcpServer
+VAR_INPUT
+    Enable : BOOL;
+    LocalHost : STRING[80];
+    Port : UINT;
+    RetryTime : TIME := T#5s;
+    KeepAlive : TIME := T#30s;
+    TxLength : UDINT;
+    Send : BOOL;
+END_VAR
+VAR_IN_OUT
+    RxBuffer : ARRAY[*] OF BYTE;
+    TxBuffer : ARRAY[*] OF BYTE;
+END_VAR
+VAR_OUTPUT
+    Connected : BOOL;
+    ClientHost : STRING[80];
+    ClientPort : UINT;
+    Received : UDINT;
+    Busy : BOOL;
+    Done : BOOL;
+    Error : BOOL;
+    ErrorID : SocketError := SocketError#None;
+    LastError : STRING[120];
+    State : LinkState := LinkState#Unknown;
+END_VAR
+VAR
+    (* What the runtime reads between the scans, as for TcpClient (§5 item 4). *)
+    {attribute 'hide'}
+    Calls : UDINT;
+    {attribute 'hide'}
+    SendLast : BOOL;
+    {attribute 'hide'}
+    SendRequests : UDINT;
+    {attribute 'hide'}
+    SendLength : UDINT;
+END_VAR
+    IF Calls < UDINT#4294967295 THEN
+        Calls := Calls + 1;
+    ELSE
+        Calls := 0;
+    END_IF;
+    IF Send AND NOT SendLast THEN
+        IF SendRequests < UDINT#4294967295 THEN
+            SendRequests := SendRequests + 1;
+        ELSE
+            SendRequests := 0;
+        END_IF;
+        SendLength := TxLength;
+        Busy := TRUE;
+    END_IF;
+    SendLast := Send;
+END_FUNCTION_BLOCK
+
 END_NAMESPACE

@@ -24,7 +24,7 @@ const POSITION_CASE_FILE_DIGEST: &str =
 const DIAGNOSTIC_TEST_ID: &str = "TEST_LSP_DIAGNOSTIC_CANCELLATION_TRACE_001";
 const DIAGNOSTIC_CASE_FILE: &str = "verification/cases/editor_safety/EDIT_DIAG_CANCEL_001.toml";
 const DIAGNOSTIC_CASE_FILE_DIGEST: &str =
-    "sha256:2fe98659ad5421a9e1874d10cdbf706c3c1c30e5380fdc2bf736a414d9a6c1dc";
+    "sha256:55eac2484a300f5badce621d1855751e3a96a04a33b66d86da04e951ee44318a";
 const CLOSE_TEST_ID: &str = "TEST_LSP_DOCUMENT_CLOSE_TRACE_001";
 const CLOSE_CASE_FILE: &str = "verification/cases/editor_safety/EDIT_DOC_CLOSE_001.toml";
 const CLOSE_CASE_FILE_DIGEST: &str =
@@ -245,7 +245,7 @@ fn execute_diagnostic_case(case: &CaseRecord, _step: &TraceStep) -> Result<JsonV
                 stale,
             )
             .expect_err("cancelled text pull must fail");
-            Ok(json!({"result": error_name(error.code)}))
+            Ok(json!({"result": error_name(&error)}))
         }
         "CANCELLED_WORKSPACE_PULL" => {
             let stale = state.begin_semantic_request();
@@ -256,7 +256,7 @@ fn execute_diagnostic_case(case: &CaseRecord, _step: &TraceStep) -> Result<JsonV
                 stale,
             )
             .expect_err("cancelled workspace pull must fail");
-            Ok(json!({"result": error_name(error.code), "report_count": 0}))
+            Ok(json!({"result": error_name(&error), "report_count": 0}))
         }
         "COMPLETED_WORKSPACE_PULL" => {
             let ticket = state.begin_semantic_request();
@@ -447,11 +447,15 @@ fn workspace_report_contains_e106(report: &WorkspaceDocumentDiagnosticReport) ->
     }
 }
 
-fn error_name(code: tower_lsp::jsonrpc::ErrorCode) -> &'static str {
-    if code == tower_lsp::jsonrpc::ErrorCode::ContentModified {
-        "content_modified"
-    } else {
-        "other"
+/// The name of the error that answers a cancelled pull: `server_cancelled` only for
+/// `ServerCancelled` (-32802) with `{ "retriggerRequest": true }` (specification 14 §6.2.6), so
+/// that the trace fails on the code alone without the data that tells the client to ask again.
+fn error_name(error: &tower_lsp::jsonrpc::Error) -> &'static str {
+    let retrigger = error.data == Some(json!({ "retriggerRequest": true }));
+    match error.code {
+        tower_lsp::jsonrpc::ErrorCode::ServerError(-32802) if retrigger => "server_cancelled",
+        tower_lsp::jsonrpc::ErrorCode::ContentModified => "content_modified",
+        _ => "other",
     }
 }
 

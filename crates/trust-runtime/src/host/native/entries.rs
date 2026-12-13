@@ -8,9 +8,10 @@ use std::fmt::Write as _;
 use super::fb_init::VariableCalls;
 use super::front::Front;
 use super::model::Model;
+use super::prepare::Generation;
 use super::types::{rust_field, Kind, Ty};
 use super::NativeError;
-use trust_runtime_core::native::image::{EntryKind, Target};
+use trust_runtime_core::native::image::EntryKind;
 
 /// An entry point of the module.
 pub(super) struct Entry {
@@ -160,19 +161,9 @@ fn initializer_place(
     walk(model, scope, target).map(|(place, _)| place)
 }
 
-/// The calling convention of an entry point on `target` (specification 44 §8.3): `sysv64` on
-/// x86-64, whatever the computer's operating system, `C` elsewhere.
-pub(super) fn entry_abi(target: Target) -> &'static str {
-    if target == Target::X86_64 {
-        "sysv64"
-    } else {
-        "C"
-    }
-}
-
-/// The entry points of the module for `target`, written to `source`, the initializations setting
-/// `references` and then making the `FB_init` calls of `lifecycle`, the exit making its `FB_exit`
-/// calls, and an online change's entries (specification 44 §6.7, §12.3).
+/// The entry points of the module for the output `generation`, written to `source`, the
+/// initializations setting `references` and then making the `FB_init` calls of `lifecycle`, the exit
+/// making its `FB_exit` calls, and an online change's entries (specification 44 §6.7, §12.3).
 ///
 /// # Errors
 ///
@@ -180,11 +171,11 @@ pub(super) fn entry_abi(target: Target) -> &'static str {
 pub(super) fn entries(
     source: &mut String,
     model: &Model<'_>,
-    target: Target,
+    generation: Generation,
     references: &[String],
     lifecycle: &Lifecycle<'_>,
 ) -> Result<Vec<Entry>, NativeError> {
-    let abi = entry_abi(target);
+    let abi = generation.entry_abi;
     let mut entries = Vec::new();
     for (index, instance) in model.instances.iter().enumerate() {
         let program = &model.program_types[instance.program];

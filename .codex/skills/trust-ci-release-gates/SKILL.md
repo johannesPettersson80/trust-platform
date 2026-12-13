@@ -32,14 +32,27 @@ can, so a finding costs a fix in its own pull request, never another release rou
    is on its way, start nothing else.
 2. **Before each push**: the compile check of the changed crates (AGENTS.md) and the focused tests
    of what changed and of the crates and test files that use it, on the builder. Read the diff for
-   logic in TypeScript. Nothing else locally: `just test-all`, the VS Code suites, the
-   documentation checks and, for a version change, the release rehearsal run in CI on every push.
-3. **CI is the gate.** A pull request runs CI on Linux, macOS and Windows, every workflow whose
-   change detection matches the whole diff, and for a version change the release rehearsal. Wait
-   for all of them with one waiter. A red check: read its log, fix the cause in the same pull
+   logic in TypeScript. Nothing else locally: the full suites run in CI (step 3).
+3. **CI is the gate, in two tiers** (owner, 12 December 2026; specification 22, "Pull-request
+   tiers"). A pull request runs the quick tier: CI's Tier, Format, Clippy, the three Linux test shards,
+   Architecture Safety, Documentation, MP-001 Parity, Supply Chain, Version Release Guard and
+   Release Gate Report, the Verification Gate, and every workflow whose change detection matches
+   the whole diff. The full tier adds the tests on macOS and Windows, the portable core and
+   firmware, ARMv7, Conformance, MSRV, the browser, HMI and VS Code suites, Editor Expansion,
+   Salsa's Memory Regression Gate and Fuzz Smoke, and the linux-x64 package with its journeys. It
+   runs on `main` after every merge, and on a pull request that changes the version (with its
+   rehearsal), changes a path of `.github/paths/full-ci.txt` (the workflows, the scripts that
+   choose and report the checks, `Cargo.lock`, `rust-toolchain.toml`, the cargo configuration), or
+   carries the label `full-ci`. Add the label before the push, since a run sees the labels of the
+   push that started it (a re-run sees the same), when the risk lies on another system or in the
+   packaged extension (step 8, a user journey).
+   The nightly Release run builds `main`'s package and runs the journeys on it. Wait for all of a
+   pull request's runs with one waiter, and after a merge for `main`'s. A red check: read its log, fix the cause in the same pull
    request, push. A failure without a code cause is a flake: record it with its log on the
    checklist and fix it as its own item; re-run a job only when its log shows an infrastructure
-   cause, and say so in the pull request.
+   cause, and say so in the pull request. A test shard retries a failed test once and passes on
+   the retry, so before a merge read the run's "Flaky test" warnings too: each is a flake to
+   record the same way.
 4. **Merge** when every required check is green and Codex has no open finding, at the exact head:
    `gh pr merge <number> --merge --match-head-commit <sha>`; branch protection refuses it while a
    required check is not green. There is no merge queue (owner, 1 November 2026: the repository
@@ -59,15 +72,16 @@ can, so a finding costs a fix in its own pull request, never another release rou
    the newest ones rendered on `main`; the pull request's Docs Captures run keeps its own as the
    artifact `docs-captures`.
 8. **Platform probes.** When a change touches timing, sockets, paths, processes, linking or shell
-   scripts, its pull request's CI on macOS and Windows is the probe; read those logs, not only the
-   Linux ones.
+   scripts, its pull request carries the label `full-ci`, and its CI on macOS and Windows is the
+   probe; read those logs, not only the Linux ones.
 
 ### The acceptance journeys
 
 The Release workflow's `acceptance` job runs the journeys (the walkthrough, its Try-it experiments,
-Identify from Auto, F23 on the default and a TCP endpoint) on the linux-x64 package it built: for a
-pull request that changes what the packages hold (`.github/paths/package.txt`), and for every
-rehearsal and release before its files are kept or published. A pull request that changes the release
+Identify from Auto, F23 on the default and a TCP endpoint) on the linux-x64 package it built: every
+night on `main` (03:23 UTC), for a full-tier pull request that changes what the packages hold
+(`.github/paths/package.txt`), and for every rehearsal and release before its files are kept or
+published. A pull request that changes the release
 workflow or a script it runs (`.github/paths/release.txt`) is rehearsed with every target. When a
 journey fails, read the `acceptance-journeys` artifact (each step's journal entry and screenshot),
 then run it on the builder: `xvfb-run -a -s "-screen 0 1920x1080x24" npm run acceptance -- --vsix

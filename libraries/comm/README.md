@@ -15,9 +15,14 @@ network thread of its own, so a scan never waits for the network. A dead connect
 that answers nothing loses it with `PeerSilent`. The contract is
 [specification 49](../../docs/specs/49-tcp-and-udp.md).
 
+The program serves TCP clients with `Comm.TcpServer`. The block listens on a local port that
+`[runtime.sockets] listen` allows and serves one client at a time; several blocks on one port serve
+as many clients, each new client going to the first block without one. It gives the client's
+address in `ClientHost` and `ClientPort`, and sends and receives as `Comm.TcpClient` does.
+
 The public namespace contains `Comm.Link`, with its alarm `LinkFailed`, the enum `Comm.LinkState`,
-the block `Comm.TcpClient` and the enum `Comm.SocketError`. The library ships the link faceplate and
-its pair under `hmi/`.
+the blocks `Comm.TcpClient` and `Comm.TcpServer`, and the enum `Comm.SocketError`. The library
+ships the link faceplate and its pair under `hmi/`.
 
 Add the package, and the Alarm library it uses, to a project's `trust-lsp.toml`:
 
