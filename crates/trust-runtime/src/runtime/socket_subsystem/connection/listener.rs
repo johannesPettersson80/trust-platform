@@ -21,6 +21,7 @@ use trust_runtime_core::sockets::client::{Carried, Ends, Event};
 use trust_runtime_core::sockets::server::Port;
 use trust_runtime_core::sockets::SocketAllowList;
 
+use super::super::traffic::utc_us;
 use super::super::{os_errors, tcp_options};
 use super::{exchange, AllowList, Connection, Network, Shared};
 
@@ -204,7 +205,7 @@ impl Group {
                 Status::Starting => {}
                 Status::Listening => served.0.push(Event::Listening),
                 Status::Failed(failure, _) => {
-                    served.0.lock().events.push(Event::Failed(failure.clone()));
+                    served.0.lock().event(Event::Failed(failure.clone()));
                 }
             }
         }
@@ -239,7 +240,7 @@ impl Group {
         let next = state.retry_after(at);
         for served in state.port.blocks() {
             let mut block = served.0.lock();
-            block.events.push(Event::Failed(failure.clone()));
+            block.event(Event::Failed(failure.clone()));
             block.next_attempt = Some(next);
         }
         state.status = Status::Failed(failure, at);
@@ -290,10 +291,13 @@ impl Group {
             tokio::spawn(serve(Arc::clone(self), served, stream, client));
         } else if let Some(recorder) = state.port.recorder() {
             let local = local_address(&stream);
-            recorder.0.lock().turned_away.push(Ends {
-                local,
-                peer: client,
-            });
+            recorder.0.lock().turned_away.push((
+                Ends {
+                    local,
+                    peer: client,
+                },
+                utc_us(),
+            ));
         }
     }
 }
@@ -401,11 +405,11 @@ async fn serve(group: Arc<Group>, served: Served, stream: TcpStream, client: Soc
             let local = local_address(&stream);
             let ended = os_errors::other("set the connection's options", &error);
             let mut block = served.0.lock();
-            block.events.push(Event::Connected(Ends {
+            block.event(Event::Connected(Ends {
                 local,
                 peer: client,
             }));
-            block.events.push(Event::Ended(ended, Carried::default()));
+            block.event(Event::Ended(ended, Carried::default()));
         }
     }
     let mut state = group.lock();
@@ -413,7 +417,7 @@ async fn serve(group: Arc<Group>, served: Served, stream: TcpStream, client: Soc
     let next = state.next_attempt();
     if let Status::Failed(failure, _) = &state.status {
         let mut block = served.0.lock();
-        block.events.push(Event::Failed(failure.clone()));
+        block.event(Event::Failed(failure.clone()));
         block.next_attempt = next;
     }
 }

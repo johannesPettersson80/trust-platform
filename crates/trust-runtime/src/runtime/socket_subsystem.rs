@@ -16,14 +16,16 @@ mod os_errors;
 mod tcp_options;
 #[cfg(test)]
 mod tests;
+mod traffic;
 mod written;
 
+pub use self::traffic::{new_traffic, SharedTraffic, TrafficStore};
 pub(super) use self::written::Written;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
 use trust_runtime_core::native::image::{type_kind, Header, Image, TypeRecord};
 use trust_runtime_core::native::memory::Place;
@@ -38,6 +40,7 @@ use trust_runtime_core::sockets::SocketAllowList;
 use crate::value::{format_user_value, Duration as PlcTime, EnumValue, Value};
 
 use self::connection::{AllowList, Connection, Last, Listeners, Network, Timing};
+use self::traffic::{utc_us, Happened, Kept};
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
 
 /// The client block the runtime runs (§4).
@@ -154,6 +157,11 @@ struct Block {
     /// The variable its `RxBuffer` named when it last received while a trace recorded, by its path
     /// and its type's name, with the buffer's place (§11).
     buffer_named: Option<(Buffer, SmolStr, SmolStr)>,
+    /// What its link recorded since the subsystem last took it, for the event store (§8 item 2).
+    records: Vec<Record>,
+    /// What its traffic is to keep, in order, since the subsystem last gave it to the store (§8
+    /// item 3).
+    to_keep: Vec<Kept>,
 }
 
 /// A block's `Timeout`, `RetryTime` and `KeepAlive` (§4 item 1, §8 item 6).
@@ -183,6 +191,8 @@ pub(super) struct SocketSubsystem {
     records: Vec<Record>,
     /// What the runtime wrote into the blocks while a trace recorded, since it last took it (§11).
     written: Vec<Written>,
+    /// The blocks' traffic, which the control requests read (§8 item 3).
+    traffic: SharedTraffic,
 }
 
 /// The clock of the links' events: milliseconds since the subsystem started, which only go
@@ -224,13 +234,26 @@ impl SocketSubsystem {
         self.allow.set(allow);
     }
 
+    /// Keeps the blocks' traffic in `traffic`, which the control requests read, from now on (§8
+    /// item 3).
+    pub(super) fn set_traffic(&mut self, traffic: SharedTraffic) {
+        self.traffic = traffic;
+    }
+
+    /// Notes that the scans are at `cycle`: the scan that runs, or between two scans the next one,
+    /// which the pieces of the blocks' traffic take (§8 item 3).
+    pub(super) fn set_cycle(&self, cycle: u64) {
+        self.network.set_cycle(cycle);
+    }
+
     /// Closes every connection, stops listening and forgets the blocks: the resource stopped or
     /// restarted, and a block connects or listens anew once the program calls it again (§4 item 7,
-    /// §5 item 6). Each link's last records wait for [`Self::take_records`] (§8 item 2).
+    /// §5 item 6). Each link's last records wait for [`Self::take_records`] (§8 item 2), and its
+    /// traffic, with what its connection did since the last scan, stays (§8 item 3).
     pub(super) fn reset(&mut self) {
         let now = self.clock.now();
         for block in self.blocks.drain(..) {
-            self.records.extend(block.finish(now));
+            self.records.extend(block.finish(now, &self.traffic));
         }
         self.listeners.clear();
         self.program = None;
@@ -258,6 +281,7 @@ impl SocketSubsystem {
             ports_changed,
             records,
             written,
+            traffic,
             ..
         } = self;
         for block in blocks.iter_mut() {
@@ -268,7 +292,12 @@ impl SocketSubsystem {
                 now,
                 record.then_some(&mut *written),
             );
-            records.extend(block.history.take(now));
+            // The records whose wait ended now, at the scan's time (§8 item 2).
+            block.place_records(now, utc_us());
+            records.append(&mut block.records);
+            if !block.to_keep.is_empty() {
+                traffic.keep(block.history.link(), std::mem::take(&mut block.to_keep));
+            }
         }
         if std::mem::take(ports_changed) {
             listeners.set(blocks.iter().filter_map(Block::port));
@@ -322,7 +351,7 @@ impl SocketSubsystem {
             for (path, at, serves) in blocks_of(program) {
                 let kept = match previous.remove(&path) {
                     Some(block) if block.serves != serves => {
-                        self.records.extend(block.finish(now));
+                        self.records.extend(block.finish(now, &self.traffic));
                         None
                     }
                     kept => kept,
@@ -337,8 +366,16 @@ impl SocketSubsystem {
         let mut gone: Vec<Block> = previous.into_values().collect();
         gone.sort_by(|one, other| one.path.cmp(&other.path));
         for block in gone {
-            self.records.extend(block.finish(now));
+            self.records.extend(block.finish(now, &self.traffic));
         }
+        // The traffic of a block that is no longer in the program is dropped, after its last
+        // pieces were added above (§8 item 3).
+        let links: FxHashSet<SmolStr> = self
+            .blocks
+            .iter()
+            .map(|block| SmolStr::new(block.history.link()))
+            .collect();
+        self.traffic.retain(&links);
         declares
     }
 }
@@ -399,29 +436,67 @@ impl Block {
             times,
             history,
             buffer_named: None,
+            records: Vec::new(),
+            to_keep: Vec::new(),
         }
     }
 
     /// The link's last records as the runtime closes the block's connection at `now`, dropping
     /// the block (§8 item 2): what the connection did since the last scan, which the close takes,
-    /// then the history's last records.
-    fn finish(mut self, now: u64) -> Vec<Record> {
+    /// then the history's last records. The block's traffic in `traffic` takes them too (§8 item
+    /// 3).
+    fn finish(mut self, now: u64, traffic: &TrafficStore) -> Vec<Record> {
         let last = self
             .connection
             .take()
             .map_or_else(Last::default, Connection::close);
-        self.note_last(&last, now);
-        self.history.finish(now, last.carried)
+        let carried = last.carried;
+        self.note_last(last, now);
+        let time_us = utc_us();
+        for record in self.history.finish(now, carried) {
+            self.to_keep.push(Kept::Event(record.clone(), time_us));
+            self.records.push(record);
+        }
+        traffic.keep(self.history.link(), std::mem::take(&mut self.to_keep));
+        self.records
     }
 
-    /// Notes at `now` what the block's connection did since the scan last took it: its events,
-    /// then the clients its port turned away (§5 item 1, §8 item 2).
-    fn note_last(&mut self, last: &Last, now: u64) {
-        for event in &last.events {
-            self.history.note(event, now);
+    /// Notes at `now` what the block's connection did since the scan last took it: its events and
+    /// its bytes, then the clients its port turned away (§5 item 1, §8 items 2 and 3). The events,
+    /// for the block's rules.
+    fn note_last(&mut self, last: Last, now: u64) -> Vec<Event> {
+        let events = self.note_happened(last.happened, now);
+        for (ends, time_us) in last.turned_away {
+            self.history.turned_away(ends, now);
+            self.place_records(now, time_us);
         }
-        for ends in &last.turned_away {
-            self.history.turned_away(*ends, now);
+        events
+    }
+
+    /// Notes at `now` what the block's connection did, in order: its link notes each event, whose
+    /// records the traffic keeps at the event's time, and the traffic keeps each piece of bytes
+    /// (§8 items 2 and 3). The events, for the block's rules.
+    fn note_happened(&mut self, happened: Vec<Happened>, now: u64) -> Vec<Event> {
+        let mut events = Vec::new();
+        for item in happened {
+            match item {
+                Happened::Event(event, time_us) => {
+                    self.history.note(&event, now);
+                    self.place_records(now, time_us);
+                    events.push(event);
+                }
+                Happened::Bytes(bytes) => self.to_keep.push(Kept::Bytes(bytes)),
+            }
+        }
+        events
+    }
+
+    /// Takes what the link recorded by `now` into the block's records, and into its traffic at
+    /// `time_us` (§8 items 2 and 3).
+    fn place_records(&mut self, now: u64, time_us: u64) {
+        for record in self.history.take(now) {
+            self.to_keep.push(Kept::Event(record.clone(), time_us));
+            self.records.push(record);
         }
     }
 
@@ -469,7 +544,7 @@ impl Block {
         let last = match self.connection.take() {
             Some(connection) if kept => {
                 let last = Last {
-                    events: connection.take_events(),
+                    happened: connection.take_happened(),
                     turned_away: connection.take_turned_away(),
                     carried: connection.carried(),
                 };
@@ -479,9 +554,11 @@ impl Block {
             Some(connection) => connection.close(),
             None => Last::default(),
         };
-        self.note_last(&last, now);
-        self.history.order(&order, now, last.carried);
-        let earlier = last.events;
+        let carried = last.carried;
+        let earlier = self.note_last(last, now);
+        self.history.order(&order, now, carried);
+        // A close the order makes is the program's, at the scan's time (§8 item 3).
+        self.place_records(now, utc_us());
         let mut ports_changed = self.serves && !kept;
         match order {
             Order::Keep => {}
@@ -494,7 +571,7 @@ impl Block {
             Order::Listen { host, port } => {
                 // The client's connection on the old address closed above, and the port's listener
                 // hands the block its next client (§5 items 1 and 2).
-                self.connection = Some(Connection::serving(timing(times)));
+                self.connection = Some(Connection::serving(network, timing(times)));
                 self.listens_on = Some((host, port));
                 self.times = Some(times);
             }
@@ -507,13 +584,16 @@ impl Block {
                 self.times = Some(times);
                 ports_changed |= self.serves;
             }
-            let later = connection.take_events();
-            for event in &later {
-                self.history.note(event, now);
-            }
-            for ends in connection.take_turned_away() {
-                self.history.turned_away(ends, now);
-            }
+            let happened = connection.take_happened();
+            let turned_away = connection.take_turned_away();
+            let later = self.note_last(
+                Last {
+                    happened,
+                    turned_away,
+                    carried: Carried::default(),
+                },
+                now,
+            );
             let earlier = if kept { earlier } else { Vec::new() };
             for event in earlier.into_iter().chain(later) {
                 self.client.note(event);

@@ -130,8 +130,8 @@ fn a_client_skips_a_block_switched_off_since_the_port_was_set() {
         let allow = shared(allowing(&[port]));
         let mut network = Network::default();
         let mut listeners = Listeners::default();
-        let first = Connection::serving(timing());
-        let second = Connection::serving(timing());
+        let first = Connection::serving(&network, timing());
+        let second = Connection::serving(&network, timing());
         listeners.set([
             ("127.0.0.1", port, &first, RETRY),
             ("127.0.0.1", port, &second, RETRY),
@@ -165,8 +165,8 @@ fn a_block_new_to_a_port_shows_its_listening_or_its_failure_at_once() {
         let allow = shared(allowing(&[port, busy]));
         let mut network = Network::default();
         let mut listeners = Listeners::default();
-        let first = Connection::serving(timing());
-        let third = Connection::serving(timing());
+        let first = Connection::serving(&network, timing());
+        let third = Connection::serving(&network, timing());
         listeners.set([
             ("127.0.0.1", port, &first, RETRY),
             ("127.0.0.1", busy, &third, NO_RETRY),
@@ -179,8 +179,8 @@ fn a_block_new_to_a_port_shows_its_listening_or_its_failure_at_once() {
             "a block on a port that cannot listen shows when it tries again"
         );
 
-        let second = Connection::serving(timing());
-        let fourth = Connection::serving(timing());
+        let second = Connection::serving(&network, timing());
+        let fourth = Connection::serving(&network, timing());
         listeners.set([
             ("127.0.0.1", port, &first, RETRY),
             ("127.0.0.1", port, &second, RETRY),
@@ -212,8 +212,8 @@ fn a_changed_list_stops_the_listening_and_keeps_the_clients() {
         let allow = shared(allowing(&[port]));
         let mut network = Network::default();
         let mut listeners = Listeners::default();
-        let first = Connection::serving(timing());
-        let second = Connection::serving(timing());
+        let first = Connection::serving(&network, timing());
+        let second = Connection::serving(&network, timing());
         listeners.set([
             ("127.0.0.1", port, &first, RETRY),
             ("127.0.0.1", port, &second, RETRY),
@@ -271,7 +271,7 @@ fn a_block_whose_client_leaves_while_its_port_cannot_listen_shows_why() {
         let allow = shared(allowing(&[port]));
         let mut network = Network::default();
         let mut listeners = Listeners::default();
-        let first = Connection::serving(timing());
+        let first = Connection::serving(&network, timing());
         listeners.set([("127.0.0.1", port, &first, NO_RETRY)]);
         listeners.start(&mut network, &allow);
         listening(&first, port)?;
@@ -317,13 +317,13 @@ fn a_block_enabled_on_a_failed_port_brings_the_next_attempt_forward_to_its_retry
         let allow = shared(allowing(&[port]));
         let mut network = Network::default();
         let mut listeners = Listeners::default();
-        let first = Connection::serving(timing());
+        let first = Connection::serving(&network, timing());
         listeners.set([("127.0.0.1", port, &first, NO_RETRY)]);
         listeners.start(&mut network, &allow);
         events_until(&first, failed_with(Cause::PortInUse));
         drop(held);
 
-        let second = Connection::serving(timing());
+        let second = Connection::serving(&network, timing());
         listeners.set([
             ("127.0.0.1", port, &first, NO_RETRY),
             ("127.0.0.1", port, &second, RETRY),
@@ -358,7 +358,7 @@ fn a_retry_time_made_shorter_brings_a_failed_ports_next_attempt_forward() {
         let allow = shared(allowing(&[port]));
         let mut network = Network::default();
         let mut listeners = Listeners::default();
-        let block = Connection::serving(timing());
+        let block = Connection::serving(&network, timing());
         listeners.set([("127.0.0.1", port, &block, NO_RETRY)]);
         listeners.start(&mut network, &allow);
         events_until(&block, failed_with(Cause::PortInUse));
@@ -380,8 +380,8 @@ fn a_failed_port_waits_the_others_retry_time_once_the_block_with_the_shortest_le
         let allow = shared(allowing(&[port]));
         let mut network = Network::default();
         let mut listeners = Listeners::default();
-        let staying = Connection::serving(timing());
-        let leaving = Connection::serving(timing());
+        let staying = Connection::serving(&network, timing());
+        let leaving = Connection::serving(&network, timing());
         listeners.set([
             ("127.0.0.1", port, &staying, NO_RETRY),
             ("127.0.0.1", port, &leaving, RETRY),

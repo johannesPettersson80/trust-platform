@@ -270,6 +270,16 @@ pub trait ResourcePort {
     fn trace_stop(&self, _trace: u64) -> TraceState {
         TraceState::Unknown
     }
+    /// The part of the traffic of the TCP or UDP block whose link is `link` that follows piece
+    /// `after`, or that starts with its oldest piece without it; `None` when no such block of the
+    /// program has that link (`comm.traffic`, specification 49 §8 item 3).
+    fn traffic_part(
+        &self,
+        _link: &str,
+        _after: Option<u64>,
+    ) -> Option<trust_runtime_core::sockets::traffic::Part> {
+        None
+    }
 }
 
 /// How the runtime's program control behaves across `shutdown`: whether the runtime still answers

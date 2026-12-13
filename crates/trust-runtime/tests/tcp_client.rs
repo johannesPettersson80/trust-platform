@@ -23,6 +23,8 @@ mod links;
 mod runtime_process;
 #[path = "tcp_client/sending.rs"]
 mod sending;
+#[path = "tcp_client/traffic.rs"]
+mod traffic;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

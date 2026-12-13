@@ -279,6 +279,32 @@ night leaves `closed` (`PeerSilent`), `failed` (`NoAnswer`) and, in the morning:
  "peer": "10.0.1.7:4001", "attempts": 3599, "down_ms": 36000000, "time_ns": 39600000000000}
 ```
 
+Each client also keeps its latest traffic: the bytes each way, in the pieces the runtime read and
+wrote, each with its time in UTC, its direction and its cycle (the number of the scan that read or
+wrote it), and the connection's events in their place among them. A computer keeps the newest
+64 KiB and 4,096 pieces of each block, and the traffic stays after the program stops, so the bytes
+of a fault are there when you look, without a capture set up beforehand.
+`trust-runtime ctl traffic` prints it. The station of the example project
+`examples/communication/tcp_client` asks its scale with `W` and the line's end, and its traffic
+began:
+
+```text
+$ trust-runtime ctl traffic tcp:Station.Scale
+2 2026-12-13T10:04:30.933077Z {"attempts":1,"error":"Refused","event":"failed","link":"tcp:Station.Scale","peer":"127.0.0.1:4001","text":"connection refused by 127.0.0.1:4001 (os error 111)"}
+4 2026-12-13T10:04:32.934697Z {"attempts":1,"down_ms":2101,"event":"connected","link":"tcp:Station.Scale","local":"127.0.0.1:51860","peer":"127.0.0.1:4001"}
+6 2026-12-13T10:04:34.230013Z cycle 35 out 3 57 0d 0a |W..|
+7 2026-12-13T10:04:34.521067Z cycle 37 in 9 2b 30 30 30 30 2e 30 30 30 |+0000.000|
+10 2026-12-13T10:04:35.221024Z cycle 44 in 5 20 6b 67 0d 0a | kg..|
+```
+
+Each line gives the piece's number, its time, its cycle, `in` or `out`, its length, and its bytes in
+hexadecimal and as text, a byte outside printable ASCII as `.`; an event gives its members, as in
+the event store. The reply came in two pieces, `+0000.000` and ` kg` with the line's end: TCP
+carries a stream, not messages, and the station collects the reading from it. One count numbers
+the pieces of every block, so a block's numbers skip those of the others. The traffic may hold
+passwords that a protocol sends, so only the Engineer role reads it (`comm.traffic`), and the
+runtime keeps it in memory only.
+
 A `Link` that names the client shows it like any other link: `State` is `Connecting`,
 `Connected`, `Failed` or `Disabled`, with `LastError`, the counters and the alarm, which the
 station's `ScaleLink` raises when the scale is unreachable for 30 s. `Detail` sums the link up:
