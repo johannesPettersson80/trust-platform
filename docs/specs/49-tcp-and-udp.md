@@ -516,9 +516,16 @@ to trace a block's communication in the runtime, always, for every block, on eve
      two scans, the number of the next one, as a cycle trace numbers its cycles (specification
      11). Its connection's events (item 2) sit in their place among them.
    - The runtime adds what a block's connection did to the block's traffic before each scan, in
-     the order it happened, so a piece is in the traffic from the next scan on. While the
-     debugger holds the program, the pieces wait for the scan after it; a stop adds them at once,
-     as it records the events (item 2).
+     the order it happened, so a piece is in the traffic from the next scan on. A client that a
+     server's port turned away sits in its place among the bytes of the connection of the block
+     that records it (§5 item 1). While the debugger holds the program, the pieces wait for the
+     scan after it; a stop adds them at once, as it records the events (item 2).
+     - What waits is bounded as the traffic is. Once what waits for a block holds what its
+       traffic keeps, on a computer 4,096 pieces or 64 KiB of bytes, the block's connection makes
+       no new attempt, and its port takes no client and makes no new attempt to listen, until a
+       scan takes it. A client that comes meanwhile waits for that scan.
+     - An open connection meanwhile reads no more than the block may leave untaken (§4 item 3).
+       Nothing that waits is dropped, so every event still reaches the block and its link.
    - A computer keeps the newest 64 KiB of bytes for each block, and at most 4,096 pieces, its
      events among them, the newest displacing the oldest. A chip keeps what its chip file gives
      each block (specification 34 Appendix H), which the chip step specifies (§10 item 2).
@@ -805,6 +812,11 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        pieces asked for were displaced (§8 item 3);
      - a connection's `connected` sits before its first bytes and its `closed` after its last, and
        the traffic can still be read after the program stopped (§8 item 3);
+     - a client turned away between two pieces of the recording block's bytes sits between them
+       (§8 item 3);
+     - while no scan takes what a block's connection did, a client that keeps reconnecting stops
+       once 64 KiB wait, a port stops taking clients once 4,096 pieces wait, and both go on once a
+       scan takes them or closes the block (§8 item 3);
      - the pcapng file is read back by a reader the test writes from the pcapng specification. It
        holds the packets with the block's addresses and ports, the sequence numbers counting the
        bytes each way, and the events' packets and comments (§8 item 3);

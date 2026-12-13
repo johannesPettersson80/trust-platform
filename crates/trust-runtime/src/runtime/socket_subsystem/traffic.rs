@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
-use trust_runtime_core::sockets::client::Event;
+use trust_runtime_core::sockets::client::{Ends, Event};
 use trust_runtime_core::sockets::history::Record;
 use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
 
@@ -31,6 +31,19 @@ pub(super) enum Happened {
     Event(Event, u64),
     /// Bytes that went one way, read or handed to the network at once.
     Bytes(Bytes, u64),
+    /// A client that a server's port turned away, which the link of the port's first block
+    /// records (§5 item 1); the block's rules do not see it.
+    TurnedAway(Ends, u64),
+}
+
+impl Happened {
+    /// How many bytes it holds: none for an event or a client turned away.
+    pub(super) fn byte_count(&self) -> usize {
+        match self {
+            Self::Bytes(bytes, _) => bytes.data.len(),
+            Self::Event(..) | Self::TurnedAway(..) => 0,
+        }
+    }
 }
 
 /// What the scan adds to a block's traffic, in order, each with its time.
