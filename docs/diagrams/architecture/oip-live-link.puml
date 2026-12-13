@@ -1,0 +1,38 @@
+@startuml oip-live-link
+!theme plain
+title Open Industry Project desktop connection (specification 25 §6.11)
+actor Engineer
+participant "Integration client" as ui
+participant "trust-runtime-client\noip" as rust
+participant "OIP desktop\nLive Link v1" as desk
+participant "Controller module" as plc
+ui -> rust : pair(requested permissions)
+rust -> desk : POST /v1/pair on loopback
+desk -> Engineer : request permission
+Engineer -> desk : allow
+desk --> rust : pairing
+rust --> ui : pairing for secret storage
+ui -> rust : hello
+rust -> desk : GET /v1/hello
+desk --> rust : permissions, state, program
+rust --> ui : confirmed destination required
+ui -> Engineer : warn about active window and restart
+Engineer --> ui : confirm
+ui -> rust : upload(pair, expected program)
+rust -> rust : verify build and manifest digests
+rust -> desk : GET /v1/hello
+alt current identity or permissions changed
+    rust --> ui : stale or denied, no upload
+else confirmed destination still matches
+    rust -> desk : POST /v1/program
+    ui -> rust : run or reload
+    rust -> desk : verify hello then POST /v1/control
+    desk -> plc : initialize and run scheduled tasks
+    ui -> rust : stream(names, expected module id and source)
+    rust -> desk : POST /v1/stream
+    desk --> rust : hello, values, missing, forced, state
+    rust -> rust : verify identity and merge changed names
+    rust --> ui : samples with time and scan
+    rust --> ui : clear on disconnect or changed program
+end
+@enduml
