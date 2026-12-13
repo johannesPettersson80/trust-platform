@@ -77,6 +77,9 @@ export interface NCEndpoint {
   id: string;
   kind: string;
   protocol: string;
+  // The protocol's product name, which its tile shows, as the server words it (specification 25 §5.15); the add
+  // flow's draft holds the name of the protocol dropped.
+  protocolName?: string;
   name: string;
   role?: string;
   health: string;
@@ -390,6 +393,8 @@ export interface RuntimeNodeData extends Record<string, unknown> {
 export interface EndpointNodeData extends Record<string, unknown> {
   name: string;
   protocol: string;
+  // The protocol's product name, which the tile's title shows (server's word, specification 25 §5.15).
+  protocolName?: string;
   kind: string;
   role: string;
   detail: string;

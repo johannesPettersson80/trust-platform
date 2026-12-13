@@ -12,6 +12,8 @@ export interface CanvasFleetEndpoint {
   readonly id: string;
   readonly kind: string;
   readonly protocol: string;
+  // The protocol's product name, which the connection's tile shows (specification 25 §5.15).
+  readonly protocolName?: string;
   readonly name: string;
   readonly role?: string;
   readonly health: string;

@@ -6,7 +6,7 @@ import { plantModelDescriptor } from "../plant/modelDescriptors";
 import { qualifiedPlantLiveSample } from "../plant/liveEvidence";
 import { plantMatchesSearch } from "../plant/search";
 import { plantStatePresentation } from "../plant/nodeState";
-import { protocolColor } from "./protocolMeta";
+import { protocolColor, protocolName } from "./protocolMeta";
 import { t } from "./theme";
 import type { NCAddDraft, NCEndpoint, NCGraph, NCHost, NCLink, NCRuntime } from "./types";
 
@@ -102,6 +102,8 @@ function injectDraft(
               id: `draft:${draft.protocol}`,
               kind: "field",
               protocol: draft.protocol,
+              // The server's draft words hold no protocol: the tile is titled with the name of the protocol dropped.
+              protocolName: protocolName(draft.protocol),
               dimmed: false,
             },
           ],
@@ -193,6 +195,7 @@ export function buildGraph(
         data: {
           name: ep.name,
           protocol: ep.protocol,
+          protocolName: ep.protocolName,
           kind: ep.kind,
           role: ep.role ?? "",
           detail: ep.detail,
