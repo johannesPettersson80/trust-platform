@@ -42,13 +42,18 @@ package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
     component "SocketSubsystem\nfinds the blocks in the image's tables,\nruns them after the inputs (scan thread)" as socketSubsystem
     component "connection.rs\nConnection: shared state + Notify" as connection
     component "network thread (tokio, one per runtime)\none task per connection: allow-list check,\nresolve and connect within Timeout,\nretry after RetryTime, sends and reads,\nat most 64 KiB not yet taken; notes its\nevents and bytes in order, each with its\nUTC time and the scans' cycle" as networkThread
-    component "traffic.rs\nTrafficStore: every block's traffic by its\nlink, one count numbering the pieces;\noutlives a stop, drops a block that is gone" as trafficStore
+    component "traffic.rs\nTrafficStore: every block's traffic by its\nlink, one count numbering the pieces;\nand each block's LinkView as the scans\nlast showed it, stopped after a stop;\noutlives a stop, drops a block that is gone" as trafficStore
     component "os_errors.rs\nio::Error -> cause + text (os error N)" as osErrors
     component "written.rs\nWritten: each output it changed and the\nbytes it wrote, while a trace records (§11)" as written
 }
 
 package "Control Requests" as requests #Honeydew {
     component "comm.traffic (Engineer)\ntrust-runtime-services::sockets::traffic,\nResourcePort::traffic_part; ctl traffic" as commTraffic
+    component "fleet.topology\nfleet_handlers/socket_links.rs: each block\nas a tcp client or a tcp_server service\nof its runtime (spec 11 §6.8.1a)" as fleetTopology
+}
+
+package "Devices & Connections" as devices #AliceBlue {
+    component "trust-devices view\nTCP client / TCP server connections,\ntheir Link and Last error (spec 25 §5.13)" as devicesView
 }
 
 package "Resource Lifecycle" as lifecycle #MistyRose {
@@ -85,7 +90,7 @@ socketSubsystem --> instance : reads inputs, writes outputs\nand RxBuffer (only 
 socketSubsystem --> clientRules : order / note / take_request / write
 socketSubsystem --> bufferRules : RxBuffer, TxBuffer
 clientRules --> causes
-socketSubsystem --> historyRules : order / note / take / finish
+socketSubsystem --> historyRules : order / note / take / finish / target
 historyRules --> detailRules
 observer --> linkSubsystem : apply_link_states(record) each scan\n(none in a replay, spec 42 §4 item 10)
 linkSubsystem --> written : notes its changed outputs while recording
@@ -95,9 +100,11 @@ observer --> eventStore
 stopping --> eventStore
 restart --> eventStore
 socketSubsystem --> connection : open / send / receive /\ntake_happened / drop
-socketSubsystem --> trafficStore : keep / retain
+socketSubsystem --> trafficStore : keep / retain / stopped;\nshow: at a change of state,\nelse at most every 500 ms
 trafficStore --> trafficRules
 commTraffic --> trafficStore : part(link, after)
+fleetTopology --> trafficStore : link_views()
+devicesView --> fleetTopology : the runtime's endpoints
 scanCount --> socketSubsystem : set_cycle
 connection --> networkThread : spawns its task
 networkThread --> allowList : check before each attempt

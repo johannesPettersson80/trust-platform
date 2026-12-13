@@ -9,6 +9,8 @@ use crate::view::types::{Connection, DevicesView, Look, Mark, Tone};
 
 const FAILED_DETAIL: &str = "10.0.0.5:44818, attempt 37, next in 4 s";
 const LAST_ERROR: &str = "connect to 10.0.0.5:44818: connection refused (os error 111)";
+/// The `LastError` of the client of the stopped program, as its last scan showed it.
+const STOPPED_ERROR: &str = "connection refused by 10.0.0.9:9100";
 
 /// The endpoint of the socket block at `path` of `Line runtime`, as the runtime reports it: kind
 /// `client` and role `client` for a `TcpClient` (protocol `tcp`), kind `service` and role `server`
@@ -39,7 +41,7 @@ fn block(protocol: &str, path: &str, health: &str, detail: &str, error: Option<&
 }
 
 /// A client whose link is `Failed`, a server that waits for a client, a client switched off and a
-/// client of a stopped program.
+/// client of a stopped program, which keeps the `LastError` its last scan showed.
 fn blocks() -> Value {
     topology_of(
         vec![
@@ -63,7 +65,7 @@ fn blocks() -> Value {
                 "Main.Printer.Client",
                 "stopped",
                 "the program stopped",
-                None,
+                Some(STOPPED_ERROR),
             ),
         ],
         Vec::new(),
@@ -95,9 +97,12 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
     // (the word and the detail joined by ` · `, §5.2), then Link and, while the block has one,
     // Last error. A failed link is `Error`, a fault of the issues list reading `<name>: <detail>`
     // (§5.11). A server that waits for a client is `Connecting`, which the runtime observes, so it
-    // is drawn solid in the neutral tone. It is no draft, has no settings and offers no Test.
-    // Catches the raw words `tcp` and `tcp server`, a missing link name or error, a waiting server
-    // drawn dashed as if nothing proved it, and a Test or form on a block.
+    // is drawn solid in the neutral tone. Once the program stops a block reads `Stopped` with the
+    // detail `the program stopped`, keeping the Last error its last scan showed, and raises no
+    // issue. It is no draft, has no settings and offers no Test. Catches the raw words `tcp` and
+    // `tcp server`, a missing link name or error, a waiting server drawn dashed as if nothing
+    // proved it, a stopped block's error hidden or raised as an issue, and a Test or form on a
+    // block.
     assert_eq!(protocol_name("tcp"), "TCP client");
     assert_eq!(protocol_name("tcp_server"), "TCP server");
     let view = peer_view(blocks(), None, plain());
@@ -174,13 +179,16 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
     );
     assert_eq!(rows(switched_off)[2], ("State", "Disabled · switched off"));
     let stopped = connection(&view, "Main.Printer.Client");
+    assert_eq!((stopped.dot, stopped.look), (Tone::Neutral, Look::Normal));
     assert_eq!(
-        (rows(stopped)[2], stopped.dot, stopped.look),
-        (
+        rows(stopped),
+        [
+            ("Protocol", "TCP client"),
+            ("Role", "CLIENT"),
             ("State", "Stopped · the program stopped"),
-            Tone::Neutral,
-            Look::Normal
-        )
+            ("Link", "tcp:Main.Printer.Client"),
+            ("Last error", STOPPED_ERROR),
+        ]
     );
 }
 

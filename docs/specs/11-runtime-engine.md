@@ -5861,14 +5861,18 @@ as `last_error` while it has one (specification 49 §7), and is absent otherwise
 
 Its health follows its link's state (specification 42 §3): `connecting` while the link is
 `Connecting`, `connected` while it is `Connected`, `error` while it is `Failed`, and `disabled`
-while it is `Disabled`. Its detail is its link's `Detail` (`10.0.0.5:44818, attempt 37, next in
-4 s`), or `switched off` for a block whose `Enable` is FALSE, whose `Detail` is empty. Both are as
-of the program's last scan, so while the debugger holds the program they stay as the hold found
-them. Once the program stops, the runtime lists its blocks until it starts again, with the health
-`stopped` and the detail `the program stopped`, so that a block whose communication failed can
-still be found and its traffic read (specification 49 §8 item 3). A block that an online change
-removed is no longer listed. The offline topology lists no socket blocks, since it has no runtime
-evidence.
+while it is `Disabled`, as a block is before the program first calls it (specification 49 §4 item
+1). Its detail is its link's `Detail` (`10.0.0.5:44818, attempt 37, next in 4 s`), or `switched off`
+for a block whose `Enable` is FALSE, whose `Detail` is empty. Its health is as of the program's last
+scan. Its address, detail and `live` payload are as of a scan less than half a second before that
+one: the runtime takes them at each scan at which the program's blocks or a link's state change, and
+otherwise at most every half second, so that a short cycle does not word each block's `Detail` at
+every scan. While the debugger holds the program they stay as the hold found them. Once the program
+stops, the runtime lists its blocks until it starts again, with the health `stopped` and the detail
+`the program stopped`, keeping the address and the `live` payload of the last scan that took them,
+so that a block whose communication failed can still be found and its traffic read (specification 49
+§8 item 3). A block that an online change removed is no longer listed from the changed program's
+first scan. The offline topology lists no socket blocks, since it has no runtime evidence.
 
 Fleet topology schema version 4 contains `hosts`, `links`, `shared`, and
 `external` arrays and omits an empty `discovered` array. IDs are deterministic

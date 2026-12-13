@@ -1835,13 +1835,14 @@ is specific to boards.
   reads it: `Connecting` while a client connects or a server waits for a
   client, which the runtime observes, so it is drawn solid in the neutral tone
   and needs no attention; `Connected`; `Error` while the link is `Failed`,
-  which the issues list shows as a fault (§5.11); and `Disabled`. Once the
-  program stops it reads `Stopped`. Its detail is its link's `Detail`. Its
-  inspector shows the rows
+  which the issues list shows as a fault (§5.11); and `Disabled`. Its detail
+  is its link's `Detail`. Once the program stops it reads `Stopped`, with the
+  detail `the program stopped`. Its inspector shows the rows
   `Protocol`, `Role` and `State`, then `Link`, the link's name that a
   `Comm.Link` block takes (`tcp:Main.Logix.Client`), and `Last error` while
-  the block has one. It is no draft, has no settings to edit, and offers no
-  `Test` (specification 49 §9).
+  the block has one; a stopped block keeps the one its last scan showed. It is
+  no draft, has no settings to edit, and offers no `Test` (specification 49
+  §9).
 - Devices and systems at the other end (external and shared systems, and
   EtherCAT SubDevices) are cards that show their name, what they present (for
   example `MQTT broker`), their status, and, when the runtime reports them, the

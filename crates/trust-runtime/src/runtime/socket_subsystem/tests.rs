@@ -2,6 +2,7 @@
 //! §8 item 6), and a replay, which has no network (§11).
 
 mod recording;
+mod topology;
 
 use std::net::TcpListener;
 use std::time::Duration;
