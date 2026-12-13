@@ -43,7 +43,8 @@ pub(super) fn rows(endpoint: &Endpoint) -> Vec<Row> {
 /// The rows of the link's counters, which `count` gives by their names in the `live` payload
 /// (specification 49 §8 item 7): `Connections` and `Failures`; `Bytes`, what its connections
 /// carried each way in the units of its `Detail` (§9); and `Last in` and `Last out`, when bytes
-/// last went each way in UTC, once they went that way.
+/// last went each way in UTC, once they went that way. A time takes the whole width, as the column
+/// of values is narrower than it, so that it is not broken at a hyphen.
 fn counters(count: impl Fn(&str) -> Option<u64>) -> Vec<Row> {
     let mut rows = Vec::new();
     for (label, field) in [
@@ -65,7 +66,10 @@ fn counters(count: impl Fn(&str) -> Option<u64>) -> Vec<Row> {
         (texts::ROW_LAST_OUT, "last_out_us"),
     ] {
         if let Some(at) = count(field) {
-            rows.push(row(label, utc(at)));
+            rows.push(Row {
+                wide: true,
+                ..row(label, utc(at))
+            });
         }
     }
     rows

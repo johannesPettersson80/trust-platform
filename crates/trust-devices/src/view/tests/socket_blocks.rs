@@ -149,14 +149,16 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
     // Last error, Cause and What to check, as the runtime gives them (specification 49 §7), then
     // the link's counters (§8 item 7): Connections, Failures, Bytes in the units of the Detail
     // (§9: 1,200,512 bytes are 12 tenths of a MB, below 10, so `1.2 MB`; 380,226 are 380 kB,
-    // rounded down), and Last in and Last out in UTC with microseconds, once bytes went that way.
-    // A failed link is `Error`, a fault of the issues list reading `<name>: <detail>` (§5.11), the
-    // only issue of the four blocks: a stopped block raises none. A server that waits for a client
-    // is `Connecting`, which the runtime observes, so it is drawn solid in the neutral tone. It is
-    // no draft, has no settings and offers no Test. Catches the raw words `tcp` and `tcp server`,
-    // a missing link name, error, cause or what to check, counters left out, bytes in other
-    // units, raw times, a time shown before bytes went that way, a waiting server drawn dashed as
-    // if nothing proved it, a stopped block raised as an issue, and a Test or form on a block.
+    // rounded down), and Last in and Last out in UTC with microseconds, once bytes went that way,
+    // each time on the whole width so that it is not broken. A failed link is `Error`, a fault of
+    // the issues list reading `<name>: <detail>` (§5.11), the only issue of the four blocks: a
+    // stopped block raises none. A server that waits for a client is `Connecting`, which the
+    // runtime observes, so it is drawn solid in the neutral tone. It is no draft, has no settings
+    // and offers no Test. Catches the raw words `tcp` and `tcp server`, a missing link name,
+    // error, cause or what to check, counters left out, bytes in other units, raw times, a time
+    // shown before bytes went that way or in the narrow column of values, a waiting server drawn
+    // dashed as if nothing proved it, a stopped block raised as an issue, and a Test or form on a
+    // block.
     assert_eq!(protocol_name("tcp"), "TCP client");
     assert_eq!(protocol_name("tcp_server"), "TCP server");
     let view = peer_view(blocks(), None, plain());
@@ -234,6 +236,17 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
             ("Last out", LAST_OUT),
         ],
         "no Last error without one"
+    );
+    let wide: Vec<&str> = server.inspector.sections[0]
+        .rows
+        .iter()
+        .filter(|row| row.wide)
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(
+        wide,
+        ["Last in", "Last out"],
+        "only the times take the whole width"
     );
 
     let switched_off = connection(&view, "Main.Scale.Client");
