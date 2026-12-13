@@ -1,0 +1,142 @@
+//! The traffic of the program's socket blocks on a computer (specification 49 §8 item 3). Each
+//! connection notes what it did, its events and its bytes, in the order it did it; before each
+//! scan the scan adds that to the block's traffic, the link's records of the events in their
+//! place. The blocks' traffic sits in one store, which the control requests read and which
+//! outlives a stop and a restart, so that the bytes of a fault can still be read.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use smol_str::SmolStr;
+use trust_runtime_core::sockets::client::{Ends, Event};
+use trust_runtime_core::sockets::history::Record;
+use trust_runtime_core::sockets::traffic::{Direction, Limits, Part, Traffic};
+
+/// The traffic of the program's socket blocks, shared by the scan, which keeps it, and the control
+/// requests, which read it.
+pub type SharedTraffic = Arc<TrafficStore>;
+
+/// A new, empty store.
+#[must_use]
+pub fn new_traffic() -> SharedTraffic {
+    Arc::default()
+}
+
+/// What a connection did, in the order it did it, each with its time in microseconds since 1970
+/// (UTC) (§8 items 2 and 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Happened {
+    /// An event, which the block's rules and its link note.
+    Event(Event, u64),
+    /// Bytes that went one way.
+    Bytes(Bytes),
+    /// A client that a server's port turned away, which the link of the port's first block
+    /// records (§5 item 1); the block's rules do not see it.
+    TurnedAway(Ends, u64),
+}
+
+impl Happened {
+    /// How many bytes it holds: none for an event or a client turned away.
+    pub(super) fn byte_count(&self) -> usize {
+        match self {
+            Self::Bytes(bytes) => bytes.data.len(),
+            Self::Event(..) | Self::TurnedAway(..) => 0,
+        }
+    }
+}
+
+/// Bytes a connection read or handed to the network at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Bytes {
+    pub(super) direction: Direction,
+    pub(super) time_us: u64,
+    /// The cycle they belong to (§8 item 3).
+    pub(super) cycle: u64,
+    pub(super) data: Vec<u8>,
+}
+
+/// What the scan adds to a block's traffic, in order.
+#[derive(Debug, Clone)]
+pub(super) enum Kept {
+    Bytes(Bytes),
+    /// A record of the block's link, at its time.
+    Event(Record, u64),
+}
+
+/// The traffic of every socket block the program has, or had before it stopped, by its link's
+/// name.
+#[derive(Debug, Default)]
+pub struct TrafficStore(Mutex<Store>);
+
+#[derive(Debug, Default)]
+struct Store {
+    links: FxHashMap<SmolStr, Traffic>,
+    /// The number of the last piece kept, from one count for every block (§8 item 3).
+    last: u64,
+}
+
+impl TrafficStore {
+    fn lock(&self) -> MutexGuard<'_, Store> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The part of the traffic of the block whose link is `link` that follows piece `after`, or
+    /// that starts with its oldest piece; none when no block has that link (`comm.traffic`).
+    #[must_use]
+    pub fn part(&self, link: &str, after: Option<u64>) -> Option<Part> {
+        self.lock()
+            .links
+            .get(link)
+            .map(|traffic| traffic.part(after))
+    }
+
+    /// Adds `kept` to the traffic of the block whose link is `link`, in its order, numbering the
+    /// pieces from the store's count.
+    pub(super) fn keep(&self, link: &str, kept: Vec<Kept>) {
+        let mut store = self.lock();
+        let Store { links, last } = &mut *store;
+        let traffic = links
+            .entry(SmolStr::new(link))
+            .or_insert_with(|| Traffic::new(Limits::COMPUTER));
+        for piece in kept {
+            *last += 1;
+            match piece {
+                Kept::Bytes(bytes) => traffic.bytes(
+                    *last,
+                    bytes.time_us,
+                    bytes.cycle,
+                    bytes.direction,
+                    bytes.data,
+                ),
+                Kept::Event(record, time_us) => traffic.event(*last, time_us, record),
+            }
+        }
+    }
+
+    /// Notes that the program's blocks have the links `links`: the traffic of every other block is
+    /// dropped, as the block is no longer in the program, and each of them has a traffic from now
+    /// on, so that `comm.traffic` answers for a block that has kept nothing yet.
+    pub(super) fn retain(&self, links: &FxHashSet<SmolStr>) {
+        let mut store = self.lock();
+        store.links.retain(|link, _| links.contains(link));
+        for link in links {
+            store
+                .links
+                .entry(link.clone())
+                .or_insert_with(|| Traffic::new(Limits::COMPUTER));
+        }
+    }
+}
+
+/// Now, in microseconds since 1970 (UTC), as the computer's clock reads it.
+pub(super) fn utc_us() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_micros()).unwrap_or(u64::MAX)
+        })
+}
+
+#[cfg(test)]
+mod tests;

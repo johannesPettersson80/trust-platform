@@ -12,6 +12,9 @@ struct ProgramWiring {
     /// The slot of the cycle traces that the control link reads, which every program's flight
     /// recorder reports its fault's trace into (specification 11 §6.8.1, "Cycle traces").
     traces: trust_runtime::control::SharedTraces,
+    /// The traffic of the socket blocks that the control link reads, which every program keeps its
+    /// blocks' traffic in (specification 49 §8 item 3).
+    traffic: trust_runtime::control::SharedTraffic,
     /// The runtime's identity as `status` gives it, which a trace names; none without a project.
     runtime_id: Option<smol_str::SmolStr>,
     /// The runtime's log, whose level is the live `log.level` once the settings exist, as every
@@ -67,6 +70,7 @@ fn start_program(
     // restart that reloads the program takes the project's current `[runtime.identify]`, and a run
     // in progress ends with the program that it was started on (specification 11, "Identify").
     program.set_identify_handle(wiring.identify.clone());
+    program.set_socket_traffic(wiring.traffic.clone());
     wiring.identify.set(identify_state(bundle)?);
     if let Some(bundle) = bundle {
         apply_bundle_services(program, bundle)?;

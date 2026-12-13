@@ -160,6 +160,12 @@ impl CompiledRuntime {
         self.sockets.set_allow_list(allow);
     }
 
+    /// Keeps the traffic of the program's socket blocks in `traffic`, which the control requests
+    /// read, from now on (specification 49 §8 item 3).
+    pub fn set_socket_traffic(&mut self, traffic: crate::runtime::SharedTraffic) {
+        self.sockets.set_traffic(traffic);
+    }
+
     /// Closes the connection of every socket block of the program and stops every port listening:
     /// the resource stops, and each block connects or listens anew once the program runs and calls
     /// it again (specification 49 §4 item 7 and §5 item 6).

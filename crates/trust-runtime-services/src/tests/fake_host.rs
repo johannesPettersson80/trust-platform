@@ -214,6 +214,8 @@ pub(crate) struct FakeHost {
     /// the install runs, and keeps the answer in `holds_asked_at_commit`.
     pub(crate) ask_hold_at_commit: bool,
     pub(crate) holds_asked_at_commit: RefCell<Vec<ControlResponse>>,
+    /// The one socket block's link and its traffic, when a test gives them (`comm.traffic`).
+    pub(crate) traffic: Option<(&'static str, trust_runtime_core::sockets::traffic::Traffic)>,
 }
 
 /// Pairings kept in memory: an empty file, writes that succeed, and zero bytes as random numbers,
@@ -291,6 +293,7 @@ impl FakeHost {
             monotonic_s: Cell::new(0),
             ask_hold_at_commit: false,
             holds_asked_at_commit: RefCell::new(Vec::new()),
+            traffic: None,
         }
     }
 
@@ -399,6 +402,15 @@ impl WallClock for FakeHost {
 impl ResourcePort for FakeHost {
     fn resource_state(&self) -> ResourceState {
         self.state.get()
+    }
+
+    fn traffic_part(
+        &self,
+        link: &str,
+        after: Option<u64>,
+    ) -> Option<trust_runtime_core::sockets::traffic::Part> {
+        let (name, traffic) = self.traffic.as_ref()?;
+        (*name == link).then(|| traffic.part(after))
     }
 
     fn read_variables(
