@@ -53,7 +53,7 @@ pub(crate) async fn checked_document_diagnostics(
     }
     let (text, mut diagnostics) = state.config_documents.refusal_diagnostics(uri)?;
     let names = config_documents::program_names(uri, &text);
-    diagnostics.extend(super::config_name_diagnostics(state, uri, &names));
+    diagnostics.extend(super::config_name_diagnostics(state, uri, &text, &names));
     diagnostics.extend(super::config_pattern_diagnostics(state, uri, &text));
     Some((text, diagnostics))
 }

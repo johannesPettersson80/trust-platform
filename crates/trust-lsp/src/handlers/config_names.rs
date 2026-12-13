@@ -13,11 +13,13 @@ use tower_lsp::lsp_types::{
 use trust_hir::db::FileId;
 use trust_ide::variable_paths::{Named, PathPart, PathStep, ProgramPaths};
 use trust_runtime::hmi::member_paths::{MemberPath, PathSegment};
+use trust_runtime::openot_authoring::{generates_producer, GENERATED_PRODUCER_NAME};
 
 use super::lsp_utils::offset_to_position;
 use crate::config_documents::{NameRule, ProgramName};
 use crate::state::{uri_to_path, ServerState};
 
+mod alerts;
 mod historian;
 mod patterns;
 mod rename;
@@ -29,6 +31,10 @@ const CODE: &str = "config.variable";
 
 /// What an MQTT `tag` names.
 const TAG_TAKES: &str = "an MQTT tag names a program instance's variable, as `Instance.Variable`.";
+
+/// What an OpenOT producer names.
+const PRODUCER_TAKES: &str =
+    "a producer names a function block instance of a program instance, as `Program.Instance`.";
 
 /// The hover of the name `name` of the configuration document `uri`, whose range there is
 /// `range`: the hover of the declaration of the variable that it names. `None` where it names
@@ -75,13 +81,16 @@ pub(crate) fn config_name_definition(
     })
 }
 
-/// The underlines of the names `names` of the configuration document `uri`, each with its range
-/// there: one for each name that names no variable as its setting names one, an error where the
-/// runtime refuses to start with it and a warning where it leaves it out. None where the server
-/// reads no source of the document's project.
+/// The underlines of the names `names` of the configuration document `uri`, whose text is `text`,
+/// each with its range there: one for each name that names no variable as its setting names one,
+/// an error where the runtime refuses to start with it or fails its first scan, and a warning
+/// where it leaves it out; and one for each alert's `variable` that names a value that the
+/// historian does not compare (`alerts`). None where the server reads no source of the document's
+/// project.
 pub(crate) fn config_name_diagnostics(
     state: &ServerState,
     uri: &Url,
+    text: &str,
     names: &[(ProgramName, Range)],
 ) -> Vec<Diagnostic> {
     if names.is_empty() {
@@ -92,10 +101,21 @@ pub(crate) fn config_name_diagnostics(
     };
     state.with_database(|db| {
         let paths = ProgramPaths::new(db, file_id);
+        // What the historian records, found once, for the first alert that needs it.
+        let mut recorded = None;
         names
             .iter()
             .filter_map(|(name, range)| {
-                let message = refusal(&paths, name)?;
+                let message = match refusal(&paths, name) {
+                    Some(message) => message,
+                    None if name.rule == NameRule::Alert && !name.text.trim().is_empty() => {
+                        recorded
+                            .get_or_insert_with(|| alerts::Recorded::new(&paths, uri, text))
+                            .as_ref()?
+                            .refusal(&name.text)?
+                    }
+                    None => return None,
+                };
                 Some(Diagnostic {
                     range: *range,
                     severity: Some(severity(name.rule)),
@@ -117,6 +137,51 @@ fn resolve(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<Vec<PathPart>
     let named: Vec<Named> = read.parts.iter().map(|part| part.named).collect();
     let whole = read.parts.len() == steps.len() + usize::from(read.instance.is_some());
     (whole && fits(name.rule, &named)).then_some(read.parts)
+}
+
+/// What each step of `name` names that a rename renames: where it names what its setting names,
+/// as [`resolve`] finds it, and where it goes on to what no source declares as a variable (see
+/// [`names_beyond_sources`]), each step before that; `None` elsewhere.
+fn renamed_parts(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<Vec<PathPart>> {
+    if let Some(parts) = resolve(paths, name) {
+        return Some(parts);
+    }
+    let path = path_of(name)?;
+    let steps = steps_of(&path);
+    let parts = paths.resolve_prefix(&steps);
+    names_beyond_sources(paths, name.rule, &steps, &parts).then_some(parts)
+}
+
+/// Whether `steps`, the steps of a name of a setting of `rule`, of which `parts` name what the
+/// program's sources declare, go on to what the runtime takes though no source declares it as a
+/// variable, so that the name is not underlined:
+/// - in a write rule's `path`, a property of an instance: the runtime HMI writes a property that
+///   the program keeps as an alias of a variable (specification 39 §7 item 2), and the editor does
+///   not tell an alias from a property that computes its value;
+/// - in a producer, the hidden producer instance that the compile session gives a program with a
+///   variable that has an OpenOT attribute (specification 27 §10.3), `Filler.OotProducer`.
+fn names_beyond_sources(
+    paths: &ProgramPaths<'_>,
+    rule: NameRule,
+    steps: &[PathStep<'_>],
+    parts: &[PathPart],
+) -> bool {
+    match rule {
+        NameRule::HmiPoint | NameRule::HmiBelow => paths.names_property(steps),
+        NameRule::Producer => match (steps, parts) {
+            ([_, PathStep::Name(producer)], [instance]) => {
+                instance.named == Named::Instance
+                    && producer.eq_ignore_ascii_case(GENERATED_PRODUCER_NAME)
+                    && instance.instance_of.as_deref().is_some_and(|program| {
+                        paths
+                            .program_source(program)
+                            .is_some_and(|text| generates_producer(&text, program))
+                    })
+            }
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// A name as its setting writes it, read as a path: `None` for a text that is no path, and for one
@@ -207,19 +272,34 @@ fn fits(rule: NameRule, named: &[Named]) -> bool {
             named.split_last(),
             Some((Named::Global, namespaces)) if namespaces.iter().all(|it| *it == Named::Namespace)
         ),
-        NameRule::InstanceVariable => named == [Named::Instance, Named::ProgramVariable],
-        NameRule::Path | NameRule::Variable => named.last() != Some(&Named::Namespace),
+        NameRule::InstanceVariable | NameRule::Producer => {
+            named == [Named::Instance, Named::ProgramVariable]
+        }
+        NameRule::Path | NameRule::Variable | NameRule::HmiPoint => {
+            named.last() != Some(&Named::Namespace)
+        }
+        NameRule::HmiBelow => !named.is_empty(),
+        NameRule::Alert => matches!(
+            named.last(),
+            Some(Named::Global | Named::ProgramVariable | Named::Member | Named::Element)
+        ),
     }
 }
 
 /// The underline's severity for a name of a setting of `rule`: an error where the runtime refuses
-/// to start with a name that names no variable, a warning where it leaves the name out.
+/// to start, or fails its first scan, with a name that names no variable; a warning where it runs
+/// and leaves the name out.
 fn severity(rule: NameRule) -> DiagnosticSeverity {
     match rule {
-        NameRule::Path | NameRule::Variable => DiagnosticSeverity::WARNING,
-        NameRule::Global | NameRule::PrefixedGlobal | NameRule::InstanceVariable => {
-            DiagnosticSeverity::ERROR
-        }
+        NameRule::Path
+        | NameRule::Variable
+        | NameRule::HmiPoint
+        | NameRule::HmiBelow
+        | NameRule::Alert => DiagnosticSeverity::WARNING,
+        NameRule::Global
+        | NameRule::PrefixedGlobal
+        | NameRule::InstanceVariable
+        | NameRule::Producer => DiagnosticSeverity::ERROR,
     }
 }
 
@@ -262,7 +342,12 @@ fn refusal(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<String> {
     };
     Some(match name.rule {
         NameRule::Path | NameRule::Variable => format!("{message} The runtime leaves it out."),
-        NameRule::Global | NameRule::PrefixedGlobal | NameRule::InstanceVariable => message,
+        NameRule::HmiPoint | NameRule::HmiBelow => format!("{message} The rule covers no point."),
+        NameRule::Alert => format!("{message} {}", alerts::NEVER_FIRES),
+        NameRule::Global
+        | NameRule::PrefixedGlobal
+        | NameRule::InstanceVariable
+        | NameRule::Producer => message,
     })
 }
 
@@ -291,6 +376,9 @@ fn why_not(
         return Some(names_nothing(paths, name.rule, full));
     }
     if let Some(step) = full.get(count) {
+        if names_beyond_sources(paths, name.rule, full, parts) {
+            return None;
+        }
         let before = text_of(full, count);
         return Some(match step {
             PathStep::Name(next) => match parts[count - 1].named {
@@ -315,11 +403,19 @@ fn why_not(
             takes(name.rule)
         ));
     }
-    let program = parts.last()?.instance_of.as_ref()?;
-    Some(format!(
-        "`{}` is an instance of `{program}`, which holds no value of its own.",
-        name.text
-    ))
+    // An instance is a point of a write rule, whose method commands the rule's role governs
+    // (specification 39 §21.2), and the one thing that a producer names.
+    match (name.rule, parts.last()?.instance_of.as_ref()) {
+        (NameRule::Producer, None) => Some(format!(
+            "`{}` is no function block instance; {PRODUCER_TAKES}",
+            name.text
+        )),
+        (NameRule::HmiPoint | NameRule::HmiBelow | NameRule::Producer, _) | (_, None) => None,
+        (_, Some(program)) => Some(format!(
+            "`{}` is an instance of `{program}`, which holds no value of its own.",
+            name.text
+        )),
+    }
 }
 
 /// The program instances that declare a variable named `name`, in order of name.
@@ -359,10 +455,16 @@ fn names_nothing(paths: &ProgramPaths<'_>, rule: NameRule, full: &[PathStep<'_>]
                 _ => capitalized(TAG_TAKES),
             }
         }
-        NameRule::InstanceVariable => format!("The program has no program instance `{first}`."),
+        NameRule::Producer if full.len() == 1 => capitalized(PRODUCER_TAKES),
+        NameRule::InstanceVariable | NameRule::Producer => {
+            format!("The program has no program instance `{first}`.")
+        }
         NameRule::Path | NameRule::Variable => {
             format!("The program declares no variable `{first}`.")
         }
+        NameRule::HmiPoint | NameRule::HmiBelow | NameRule::Alert => format!(
+            "The program declares no global variable, program instance or namespace `{first}`."
+        ),
     }
 }
 
@@ -387,6 +489,11 @@ fn takes(rule: NameRule) -> &'static str {
         NameRule::Global | NameRule::PrefixedGlobal => "a point's `var` names a global variable.",
         NameRule::Path => "`publish` names a variable.",
         NameRule::Variable => "`subscribe` names a variable.",
+        NameRule::HmiPoint | NameRule::HmiBelow => {
+            "a write rule's `path` names a point, or with `.*` the points below one."
+        }
+        NameRule::Alert => "an alert names a value that the historian records.",
+        NameRule::Producer => PRODUCER_TAKES,
     }
 }
 

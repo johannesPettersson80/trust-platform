@@ -7,7 +7,7 @@
 use trust_hir::types::TypeRegistry;
 use trust_hir::TypeId;
 use trust_ide::variable_paths::{ProgramPaths, ProgramVariable};
-use trust_runtime::historian::recordable_names;
+use trust_runtime::historian::recordable_values;
 use trust_runtime::starting_values::{value_count, whole_starting_value};
 use trust_runtime::CompiledVariable;
 
@@ -25,6 +25,17 @@ pub(super) fn historian_names(
     variables: &[ProgramVariable],
     types: &TypeRegistry,
 ) -> Option<Vec<String>> {
+    historian_values(paths, variables, types)
+        .map(|values| values.into_iter().map(|(name, _)| name).collect())
+}
+
+/// [`historian_names`], each with whether an alert compares its value, a number
+/// (`trust_runtime::historian::recordable_values`).
+pub(super) fn historian_values(
+    paths: &ProgramPaths<'_>,
+    variables: &[ProgramVariable],
+    types: &TypeRegistry,
+) -> Option<Vec<(String, bool)>> {
     let mut listed = Listed::default();
     let top = variables
         .iter()
@@ -65,7 +76,7 @@ pub(super) fn historian_names(
             .filter_map(|member| compiled.get(at(*member)?).cloned())
             .collect::<Vec<CompiledVariable>>()
     };
-    Some(recordable_names(&top, &value_of, &members_of))
+    Some(recordable_values(&top, &value_of, &members_of))
 }
 
 /// The variables listed so far, each at its symbol, with the symbols of each one's members.

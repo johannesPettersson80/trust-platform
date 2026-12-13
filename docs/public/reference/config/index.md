@@ -33,9 +33,10 @@ entry names, such as `unit_id` of a `modbus-tcp` driver, `broker` of an `mqtt` d
 
 A setting that names a variable of your program links the name to the variable's declaration: hover over the name to
 see what hovering the declaration in its Structured Text source shows, and Go to Definition (`F12`) opens the source at
-the declaration. These are the names of the mesh's `publish` and the values of its `subscribe` in `runtime.toml`, the
-`tag` of each mapping of an `mqtt` driver in `io.toml`, and the `var` of each point in `opcua_client.toml` and
-`ads.toml`. Each is read as the runtime reads its setting:
+the declaration. These are the names of the mesh's `publish` and the values of its `subscribe`, the `path` of each HMI
+write rule, the `variable` of each alert and the OpenOT producers in `runtime.toml`, the `tag` of each mapping of an
+`mqtt` driver in `io.toml`, and the `var` of each point in `opcua_client.toml` and `ads.toml`. Each is read as the
+runtime reads its setting:
 
 - an MQTT `tag` names a program instance and its variable: in the example `communication/mqtt_traffic_light`,
   `MainInstance.Green` names `Green` of the program that `config.st` runs as `PROGRAM MainInstance WITH MainTask :
@@ -46,7 +47,20 @@ the declaration. These are the names of the mesh's `publish` and the values of i
 - in the mesh, a name may go below a variable to a member or an array element, `Main.Tank.Level` or
   `Main.Levels[2]` (an element goes to its array), and a variable's name alone, `Speed`, names the variable of the one
   program instance that declares it, where no global has the name. The name before a `subscribe` value, such as
-  `"Plant-1:TempA"`, is the other runtime's, and links to nothing.
+  `"Plant-1:TempA"`, is the other runtime's, and links to nothing;
+- a write rule's `path` in `[[runtime.web.hmi.write]]` names a point that the runtime HMI writes, as an HMI binding
+  names it: a global, a program instance, or a variable, a member or an element below one, such as `Tank.Setpoint`
+  in the example `hmi_tank_level`. A `path` that ends with `.*`, such as `Main.Tuning.*`, names what comes before
+  it, whose points the rule covers, and that may also be a namespace. The spaces around a `path` do not count, as
+  for the runtime. A `path` that goes on to a property of a function block's instance, such as `Main.V1.Setpoint`,
+  is not underlined, because the runtime HMI writes a property that the program keeps as an alias of a variable;
+  a path of another runtime's value, such as `Plant-1:Main.Speed`, links to nothing;
+- an alert's `variable` names a value that the historian records, by the name that the historian gives it, such as
+  `Main.Speed`, `Main.Tank.Level` or `Main.Levels[1]`;
+- an OpenOT producer, in `producer_instance` or `producer_instances`, names a function block instance of a program
+  instance, such as `Main.Producer`. In the example `openot_multi_program`, `Filler.OotProducer` names the
+  producer that the compiler adds to a program with a variable that has an OpenOT attribute: no source declares
+  it, so it has no hover and goes nowhere, but it is not underlined either.
 
 A program instance has the name that the configuration gives it; in a project without a configuration, each program
 runs under its own name. A global that a program declares in its `VAR_GLOBAL` is named by its own name, and a global of
@@ -55,20 +69,38 @@ and goes nowhere.
 
 Such a name is underlined, and Problems says why, such as ``Program instance `Main` has no variable `Sped`.`` or
 ``More than one program instance declares `Mode`: `Backup.Mode`, `Main.Mode`.``. The underline is an error where the
-runtime would refuse to start: an MQTT `tag` and a point's `var`. In the mesh, where the runtime runs and leaves the
-name out, it is a warning. A name of something that its setting does not take is underlined too, such as a global in an
-MQTT `tag`, and so is a name of a function block's or a program's instance, which holds no value of its own. A
+runtime would refuse to start: an MQTT `tag` and a point's `var`; and so it is for an OpenOT producer, which the
+runtime reads after each scan and faults at the first. In the mesh, where the runtime runs and leaves the name out, it
+is a warning, and so it is for a write rule's `path`, which then covers no point: ``The program declares no global
+variable, program instance or namespace `Lop`. The rule covers no point.``, and for an alert's `variable`, as the
+alert then never fires. A name of something that its setting does not take is underlined too, such as a global in an
+MQTT `tag`, and so is a name of a function block's or a program's instance, which holds no value of its own, except
+in a write rule's `path`, where an instance is the point whose method commands the rule governs, and in a producer,
+which names a function block's instance. A
 `subscribe` value that names a constant is underlined as a warning too, because the runtime refuses each sample for it:
 ``Main.Limit` is a constant: the runtime refuses each sample for it.``. An MQTT
 `tag` names the variable with its program instance, so a variable's name alone is underlined with the name to write:
 ``Speed` leaves out its program instance: write `Main.Speed`.``. The underline follows your program as you type in its
 sources, and goes as soon as a source declares the variable.
 
+An alert's `variable` is underlined as well where it names a value that the alert does not compare with its limits,
+because the alert then never fires: where the historian records the value as text, a STRING, a character or an
+enumeration's value, ``The historian records `Main.BatchId` as text, which an alert does not compare. The alert never
+fires.``; in `allowlist` mode, where no `include` entry records it, an entry written with an escape counting as the
+runtime reads it, ``No `include` entry records `Main.Speed`.``;
+where it differs from the name that the historian records only in letter case, which counts for an alert,
+``Letter case counts: the historian names it `Main.Speed`.``; and where it names a structure or an array, whose values
+the historian names each on its own, ``The historian names the values below `Main.Tank` by their own names, such as
+`Main.Tank.Level`.``. As for `include`, this is told only where the editor lists the names that the historian
+records.
+
 Such a name follows a rename in your program's sources. Renaming (`F2`) a variable, a member, a program instance, a
 global or a namespace renames it in each name of these files that names it, part by part, and changes nothing else in
 the file: renaming the program instance `Main` to `Line1` changes `Main.Tank.Level` to `Line1.Tank.Level` and leaves
 `Speed`, a variable's name alone; renaming the member `Level` changes it to `Main.Tank.Height`; renaming the global
-`TempA` changes `global.TempA` to `global.TempB`. Find All References (`Shift+F12`) on the variable lists these names
+`TempA` changes `global.TempA` to `global.TempB`. A write rule's `path` keeps the spaces around it and its closing
+`.*`: renaming the array `Tanks` to `Vessels` changes `"Main.Tanks.*"` to `"Main.Vessels.*"`, and renaming the
+program instance `Filler` changes `Filler.OotProducer` to follow it. Find All References (`Shift+F12`) on the variable lists these names
 beside its references in the sources. A name that names nothing, or that its setting does not take, such as a member
 in an MQTT `tag`, stays as it is, and so does the name before a `subscribe` value, the other runtime's. The files are
 those in the folder of your runtime project, the folder with `runtime.toml` above the source, and in each workspace

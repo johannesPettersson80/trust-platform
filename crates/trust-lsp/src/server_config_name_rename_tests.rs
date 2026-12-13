@@ -83,7 +83,7 @@ async fn project() -> (StLanguageServer, impl Fn(&str) -> Url) {
 /// Each configuration file of `configs` that renaming `name`, where `marker` starts in the source
 /// `file` with the text `text`, to `new_name` changes, by its name, with its text as the rename's
 /// edit leaves it.
-async fn renamed(
+pub(super) async fn renamed(
     server: &StLanguageServer,
     uri_of: &impl Fn(&str) -> Url,
     configs: &[(&'static str, &str)],
@@ -181,7 +181,7 @@ fn changed(changed: &[(&'static str, &[(&str, &str)])]) -> BTreeMap<&'static str
 }
 
 /// `text` with each of its lines written first in a pair of `lines` reading as the second.
-fn with_lines(text: &str, lines: &[(&str, &str)]) -> String {
+pub(super) fn with_lines(text: &str, lines: &[(&str, &str)]) -> String {
     for (from, _) in lines {
         assert!(
             text.lines().any(|line| line == *from),

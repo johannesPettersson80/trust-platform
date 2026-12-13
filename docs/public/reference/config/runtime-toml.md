@@ -660,6 +660,12 @@ producer_instances = ["First.OotProducer", "Second.OotProducer"]
 The runtime drains the listed instances in order and serializes their records
 through one shared-memory writer.
 
+In VS Code, a producer goes to the declaration of its function block instance, and
+one that names none is underlined as an error, as the runtime would fault at its
+first scan; the generated `OotProducer` of a program with an OpenOT attribute is
+taken though no source declares it (see
+[Editing them in VS Code](index.md#editing-them-in-vs-code)).
+
 #### `[runtime.openot.persistence]`
 
 This optional child section starts the off-scan canonical document consumer.
@@ -767,6 +773,13 @@ Each alert needs:
 | `variable` | required, a name the historian records (above) | `"Main.Pressure"` |
 | `above` / `below` | provide at least one threshold | `above = 8.5` |
 | `debounce_samples` | must be `>= 1` | `debounce_samples = 3` |
+
+The alert compares the recorded value as a number: a BOOL as 0 or 1, a time or a date as the number that the
+historian records. A string, a character or an enumeration's value is recorded as text and breaches no limit, and so
+does a name that the historian does not record, such as one that no `include` entry records in `allowlist` mode:
+such an alert never fires. Letter case counts in `variable`. In VS Code, `variable` goes to the declaration of its
+variable, and is underlined where the alert would never fire (see
+[Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
 ### `[runtime.opcua]`
 
