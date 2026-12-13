@@ -254,8 +254,8 @@ jobs:
             scripts.tests.test_check_release_bundle scripts.tests.test_check_published_release \
             scripts.tests.test_wait_for_run_artifact scripts.tests.test_check_glibc_baseline \
             scripts.tests.test_publish_crates scripts.release_artifact_generators_tests -v
-      - name: Guard the Test jobs' one build
-        run: python3 -m unittest scripts.tests.test_ci_test_jobs -v
+      - name: Guard the Test jobs' shards, their one build and the flaky tests' record
+        run: python3 -m unittest scripts.tests.test_ci_test_jobs scripts.tests.test_ci_flaky_tests -v
       - name: Guard the Rust toolchain setup of every job
         run: python3 -m unittest scripts.tests.test_workflow_rust_toolchain -v
       - name: Guard the portable lane's lints
@@ -343,9 +343,13 @@ jobs:
           path: gate-artifacts/clippy.txt
 
   test:
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
-    # Linux on every run; macOS and Windows on the full tier ("Pull-request tiers").
+    # Linux on every run; macOS and Windows on the full tier ("Pull-request tiers"). Each system's
+    # suite runs in three shards, jobs of their own that run at the same time: each builds every
+    # target and runs a third of the tests (specification 22). In one job, Linux's 21,000 tests
+    # took 32 to 53 minutes after a 13 to 15 minute build (13 December 2026). Each shard repeats the
+    # build, and the account runs 20 jobs at once, so more shards would wait for runners.
     needs: tier
     if: ${{ !cancelled() }}
     # Every crate builds with warnings denied on every system, in the one build the tests use. A
@@ -354,10 +358,13 @@ jobs:
     # November 2026). The toolchain script sets its own RUSTFLAGS.
     env:
       RUSTFLAGS: -Dwarnings
+      TEST_SHARD: ${{ matrix.shard }}
+      TEST_SHARDS: 3
     strategy:
       fail-fast: false
       matrix:
         os: ${{ needs.tier.outputs.full == 'false' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - name: Checkout OpenOT reference sibling
@@ -382,8 +389,8 @@ jobs:
           choco install strawberryperl -y --no-progress
           "C:\Strawberry\perl\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "PERL=C:\Strawberry\perl\bin\perl.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      # G81: a test process crashed once on Windows (0xc0000005, #313's run 42374664265) and the
-      # suite's second attempt passed, so nothing named the faulting code. From here on Windows Error
+      # G81: a test process crashed once on Windows (0xc0000005, #313's run 42374664265) and a
+      # second attempt of the suite passed, so nothing named the faulting code. From here on Windows Error
       # Reporting keeps a minidump of every process that crashes; the steps after the tests name each
       # dump's frame and keep the dumps (specification 22). Evidence, not a test: never fails the job.
       # The runner starts every step with SEM_NOGPFAULTERRORBOX, which keeps a crash from Windows Error
@@ -411,7 +418,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p gate-artifacts
-          : > "gate-artifacts/test-${{ matrix.os }}.log"
+          : > "gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.log"
       - name: Free disk space on ubuntu runners
         if: ${{ matrix.os == 'ubuntu-latest' }}
         shell: bash
@@ -434,7 +441,7 @@ jobs:
           if ! command -v "${PYTHON_BIN}" >/dev/null 2>&1; then
             PYTHON_BIN=python
           fi
-          LOG_PATH="gate-artifacts/test-${{ matrix.os }}.log"
+          LOG_PATH="gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.log"
           build_command=(cargo build --all-targets)
           build_budget=1800
           if [[ "${{ matrix.os }}" == "ubuntu-latest" ]]; then
@@ -456,14 +463,14 @@ jobs:
             echo "=== cargo build attempt ${attempt}/2 (${{ matrix.os }}) ===" | tee -a "${LOG_PATH}"
             if "${PYTHON_BIN}" scripts/run_with_progress.py \
               --phase ci-cargo-build \
-              --target "${{ matrix.os }} attempt ${attempt}/2" \
+              --target "${{ matrix.os }} shard ${TEST_SHARD} attempt ${attempt}/2" \
               --timeout-seconds "${CI_CARGO_BUILD_TIMEOUT_SECONDS:-${build_budget}}" \
               --progress-interval-seconds "${GATE_PROGRESS_INTERVAL_SECONDS:-30}" \
               --log "${LOG_PATH}" \
               -- "${build_command[@]}"; then
               if [[ "${attempt}" -gt 1 ]]; then
                 echo "cargo build passed only after retry on ${{ matrix.os }}" \
-                  | tee -a "gate-artifacts/test-${{ matrix.os }}-retry-rescued.txt"
+                  | tee -a "gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-retry-rescued.txt"
               fi
               exit 0
             fi
@@ -501,7 +508,7 @@ jobs:
         # that test's output pipe, and failed the other test as leaky (W73, nextest #3553).
         shell: bash
         run: cargo install cargo-nextest --version 0.9.152 --locked
-      - name: Run full test suite
+      - name: Run the shard's tests
         shell: bash
         run: |
           set -euo pipefail
@@ -510,52 +517,52 @@ jobs:
             PYTHON_BIN=python
           fi
           mkdir -p gate-artifacts
-          LOG_PATH="gate-artifacts/test-${{ matrix.os }}.log"
+          LOG_PATH="gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.log"
           : > "${LOG_PATH}"
-          for attempt in 1 2; do
-            echo "=== full test suite attempt ${attempt}/2 (${{ matrix.os }}) ===" | tee -a "${LOG_PATH}"
-            # cargo-nextest runs every test in its own process and the tests of all programs in parallel;
-            # `.config/nextest.toml`'s ci profile runs a test that measures time alone. The Windows and
-            # macOS runners are slower, and a macOS runner took longer than an hour (28 October 2026).
-            # Specification 22 records the limits.
-            budget=7200
-            if [[ "${{ matrix.os }}" == "ubuntu-latest" ]]; then
-              command=(cargo nextest run --all-targets --no-fail-fast --profile ci --build-jobs 2)
-              budget=3600
-            else
-              command=(cargo nextest run --all-targets --no-fail-fast --profile ci)
-            fi
-            # The OpenOT scan-overhead comparison runs once, in the next step: specification 33 forbids
-            # hiding its failure behind a passing retry (G454).
-            command+=(-E 'not binary(openot_scan_timing)')
-            if "${PYTHON_BIN}" scripts/run_with_progress.py \
-              --phase ci-full-test \
-              --target "${{ matrix.os }} attempt ${attempt}/2" \
-              --timeout-seconds "${CI_FULL_TEST_TIMEOUT_SECONDS:-${budget}}" \
-              --progress-interval-seconds "${GATE_PROGRESS_INTERVAL_SECONDS:-30}" \
-              --log "${LOG_PATH}" \
-              -- "${command[@]}"; then
-              if [[ "${attempt}" -gt 1 ]]; then
-                echo "full test suite passed only after retry on ${{ matrix.os }}" \
-                  | tee -a "gate-artifacts/test-${{ matrix.os }}-retry-rescued.txt"
-              fi
-              exit 0
-            fi
-            if [[ "${attempt}" -lt 2 ]]; then
-              echo "Attempt ${attempt} failed; retrying once..." | tee -a "${LOG_PATH}"
-            fi
-          done
-          echo "Full test suite failed after 2 attempts." | tee -a "${LOG_PATH}"
-          exit 1
+          echo "=== test suite, shard ${TEST_SHARD} of ${TEST_SHARDS} (${{ matrix.os }}) ===" | tee -a "${LOG_PATH}"
+          # cargo-nextest runs every test in its own process and the tests of all programs in parallel;
+          # `.config/nextest.toml`'s ci profile runs a test that measures time alone. The slice partition
+          # deals the tests of all programs out in turn, so each shard runs a share of every program.
+          # A failed test runs once more, and the shard passes when that retry passes; the step then
+          # names the test as flaky. The whole suite never runs twice: a second attempt of every test
+          # after one failure doubled the job (specification 22). The Windows and macOS runners are
+          # slower, and a macOS runner took longer than an hour (28 October 2026). Specification 22
+          # records the limits.
+          budget=7200
+          if [[ "${{ matrix.os }}" == "ubuntu-latest" ]]; then
+            command=(cargo nextest run --all-targets --no-fail-fast --profile ci --build-jobs 2)
+            budget=3600
+          else
+            command=(cargo nextest run --all-targets --no-fail-fast --profile ci)
+          fi
+          command+=(--partition "slice:${TEST_SHARD}/${TEST_SHARDS}" --retries 1)
+          # The OpenOT scan-overhead comparison runs once, in the next step: specification 33 forbids
+          # hiding its failure behind a passing retry (G454).
+          command+=(-E 'not binary(openot_scan_timing)')
+          status=0
+          "${PYTHON_BIN}" scripts/run_with_progress.py \
+            --phase ci-full-test \
+            --target "${{ matrix.os }} shard ${TEST_SHARD}/${TEST_SHARDS}" \
+            --timeout-seconds "${CI_FULL_TEST_TIMEOUT_SECONDS:-${budget}}" \
+            --progress-interval-seconds "${GATE_PROGRESS_INTERVAL_SECONDS:-30}" \
+            --log "${LOG_PATH}" \
+            -- "${command[@]}" || status=$?
+          # Evidence, not a verdict: the shard's verdict is its tests'.
+          "${PYTHON_BIN}" scripts/ci_flaky_tests.py --log "${LOG_PATH}" \
+            --record "gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-flaky.txt" \
+            --label "${{ matrix.os }} shard ${TEST_SHARD}" \
+            || echo "::warning title=Flaky tests::the flaky tests of ${{ matrix.os }} shard ${TEST_SHARD} could not be named"
+          exit "${status}"
       - name: OpenOT scan-overhead comparison, run once
         # Specification 33, section 6: a failed comparison must not be hidden by a passing automatic
-        # retry, so it leaves the suite's two attempts and runs here once (G454). Its test is a Unix
-        # test, which the Windows job has none of. A filter that selects no test fails the step.
-        if: ${{ matrix.os != 'windows-latest' }}
+        # retry, so it leaves the suite's retries and runs here once, in the first shard (G454). Its
+        # test is a Unix test, which the Windows job has none of. A filter that selects no test fails
+        # the step.
+        if: ${{ matrix.os != 'windows-latest' && matrix.shard == 1 }}
         shell: bash
         run: |
           set -euo pipefail
-          LOG_PATH="gate-artifacts/test-${{ matrix.os }}.log"
+          LOG_PATH="gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.log"
           echo "=== OpenOT scan-overhead comparison, run once (${{ matrix.os }}) ===" | tee -a "${LOG_PATH}"
           command=(cargo nextest run --all-targets --no-fail-fast --profile ci -E 'binary(openot_scan_timing)')
           if [[ "${{ matrix.os }}" == "ubuntu-latest" ]]; then
@@ -568,12 +575,14 @@ jobs:
             --progress-interval-seconds "${GATE_PROGRESS_INTERVAL_SECONDS:-30}" \
             --log "${LOG_PATH}" \
             -- "${command[@]}"
+      # The steps that run once share the work out: the comparison in the first shard, the doc tests
+      # in the second and the mesh TLS gate in the third.
       - name: Doc tests with checked compile-fail codes
-        if: ${{ matrix.os == 'ubuntu-latest' }}
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.shard == 2 }}
         shell: bash
         run: |
           set -euo pipefail
-          LOG_PATH="gate-artifacts/test-${{ matrix.os }}.log"
+          LOG_PATH="gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.log"
           # `cargo test --all-targets` runs no doc tests. Stable rustdoc checks the error code
           # declared by a `compile_fail,E0xxx` doc test only with RUSTC_BOOTSTRAP set, so this
           # run proves why each forbidden API use is rejected, not only that it fails to build.
@@ -584,7 +593,7 @@ jobs:
             -p trust-runtime-client -p trust-service -p trust-sim 2>&1 | tee -a "${LOG_PATH}"
       # The disk the mesh TLS gate's own build has, which ran out on 23 November 2026 (G287).
       - name: Free disk before the mesh TLS stability gate
-        if: ${{ matrix.os == 'ubuntu-latest' }}
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.shard == 3 }}
         shell: bash
         run: df -h /
       # The last cargo step. Its `cargo test -p trust-runtime --lib` builds its own variant of
@@ -592,6 +601,7 @@ jobs:
       # compile trust-wasm-analysis, trust-runtime and the five crates that use them again: 14.5
       # minutes on Linux and 21 on macOS (main, 4 November 2026).
       - name: Mesh TLS stability gate
+        if: ${{ matrix.shard == 3 }}
         shell: bash
         run: |
           if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
@@ -609,21 +619,23 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: test-log-${{ matrix.os }}
+          name: test-log-${{ matrix.os }}-${{ matrix.shard }}
           path: |
-            gate-artifacts/test-${{ matrix.os }}.log
-            gate-artifacts/test-${{ matrix.os }}-retry-rescued.txt
+            gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.log
+            gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-retry-rescued.txt
+            gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-flaky.txt
       - name: Upload test suite log (second attempt)
         if: ${{ always() && steps.test-log.outcome == 'failure' }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: test-log-${{ matrix.os }}
+          name: test-log-${{ matrix.os }}-${{ matrix.shard }}
           overwrite: true
           path: |
-            gate-artifacts/test-${{ matrix.os }}.log
-            gate-artifacts/test-${{ matrix.os }}-retry-rescued.txt
-      # Also after a green run: a crash that the suite's second attempt hid is still a crash (G81).
+            gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.log
+            gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-retry-rescued.txt
+            gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-flaky.txt
+      # Also after a green run: a crash that a passing retry hid is still a crash (G81).
       - name: Name the faulting frame of each crash dump (Windows)
         if: ${{ always() && matrix.os == 'windows-latest' }}
         continue-on-error: true
@@ -634,7 +646,7 @@ jobs:
           $dumps = @(Get-ChildItem "$env:RUNNER_TEMP\crash-dumps" -Filter *.dmp -ErrorAction SilentlyContinue | Sort-Object LastWriteTime)
           "crash dumps: $($dumps.Count)"
           if ($dumps.Count -eq 0) { exit 0 }
-          "::warning title=Crash dumps::$($dumps.Count) process(es) crashed in this job. This step's log names the faulting frame of the first five; the dumps are in the artifact crash-dumps-${{ matrix.os }}."
+          "::warning title=Crash dumps::$($dumps.Count) process(es) crashed in this job. This step's log names the faulting frame of the first five; the dumps are in the artifact crash-dumps-${{ matrix.os }}-${{ matrix.shard }}."
           $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
           if (-not (Test-Path $cdb)) { "cdb is not on this runner: $cdb"; exit 0 }
           $symbols = "srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols;$env:GITHUB_WORKSPACE\target\debug\deps"
@@ -650,7 +662,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: crash-dumps-${{ matrix.os }}
+          name: crash-dumps-${{ matrix.os }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/crash-dumps/
           if-no-files-found: ignore
       - name: Upload crash dumps (Windows, second attempt)
@@ -658,7 +670,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: crash-dumps-${{ matrix.os }}
+          name: crash-dumps-${{ matrix.os }}-${{ matrix.shard }}
           overwrite: true
           path: ${{ runner.temp }}/crash-dumps/
           if-no-files-found: ignore
@@ -667,13 +679,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p gate-artifacts
-          echo "job=test os=${{ matrix.os }} result=success" > gate-artifacts/test-${{ matrix.os }}.txt
+          echo "job=test os=${{ matrix.os }} shard=${{ matrix.shard }} result=success" \
+            > gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.txt
       - name: Upload gate marker
         if: ${{ success() }}
         uses: actions/upload-artifact@v7
         with:
-          name: gate-test-${{ matrix.os }}
-          path: gate-artifacts/test-${{ matrix.os }}.txt
+          name: gate-test-${{ matrix.os }}-${{ matrix.shard }}
+          path: gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.txt
 
   armv7-emulated:
     name: Linux ARMv7 (emulated)
@@ -1438,9 +1451,15 @@ jobs:
             --required-gate gate-firmware-stm32u5a9 \
             --required-gate gate-fmt \
             --required-gate gate-clippy \
-            --required-gate gate-test-ubuntu-latest \
-            --required-gate gate-test-macos-latest \
-            --required-gate gate-test-windows-latest \
+            --required-gate gate-test-ubuntu-latest-1 \
+            --required-gate gate-test-ubuntu-latest-2 \
+            --required-gate gate-test-ubuntu-latest-3 \
+            --required-gate gate-test-macos-latest-1 \
+            --required-gate gate-test-macos-latest-2 \
+            --required-gate gate-test-macos-latest-3 \
+            --required-gate gate-test-windows-latest-1 \
+            --required-gate gate-test-windows-latest-2 \
+            --required-gate gate-test-windows-latest-3 \
             --required-gate gate-armv7-emulated \
             --required-gate gate-conformance \
             --required-gate gate-architecture-safety \
@@ -1484,8 +1503,12 @@ jobs:
             --full-tier-gate gate-portable-core-thumbv8m.main-none-eabihf \
             --full-tier-gate gate-firmware-esp32c6 \
             --full-tier-gate gate-firmware-stm32u5a9 \
-            --full-tier-gate gate-test-macos-latest \
-            --full-tier-gate gate-test-windows-latest \
+            --full-tier-gate gate-test-macos-latest-1 \
+            --full-tier-gate gate-test-macos-latest-2 \
+            --full-tier-gate gate-test-macos-latest-3 \
+            --full-tier-gate gate-test-windows-latest-1 \
+            --full-tier-gate gate-test-windows-latest-2 \
+            --full-tier-gate gate-test-windows-latest-3 \
             --full-tier-gate gate-armv7-emulated \
             --full-tier-gate gate-conformance \
             --full-tier-gate gate-msrv \

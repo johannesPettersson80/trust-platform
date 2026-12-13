@@ -293,15 +293,16 @@ class GateReportTierTests(unittest.TestCase):
     def test_the_report_names_the_full_tier_as_ci_runs_it(self) -> None:
         # Catches a full-tier job the report would still require on a quick run (every quick pull request would fail),
         # and a quick-tier job the report would let a quick run skip. The markers of the full tier are those of its
-        # jobs and of the Test job's macOS and Windows runs.
+        # jobs and of the Test job's macOS and Windows shards.
         arguments = report_arguments()
         self.assertEqual(set(arguments["full_jobs"]), FULL_JOBS)
         self.assertIn("tier", arguments["jobs"])
         expected = {gate for gate in arguments["required"]
                     if any(gate == f"gate-{job}" or gate.startswith(f"gate-{job}-") for job in FULL_JOBS)}
-        expected |= {"gate-test-macos-latest", "gate-test-windows-latest"}
+        expected |= {f"gate-test-{system}-{shard}" for system in ("macos-latest", "windows-latest") for shard in range(1, 4)}
         self.assertEqual(set(arguments["full_gates"]), expected)
-        self.assertIn("gate-test-ubuntu-latest", set(arguments["required"]) - set(arguments["full_gates"]))
+        for shard in range(1, 4):
+            self.assertIn(f"gate-test-ubuntu-latest-{shard}", set(arguments["required"]) - set(arguments["full_gates"]))
         self.assertEqual(arguments["env"]["RUN"], "${{ needs.tier.outputs.full == 'false' && 'quick' || 'full' }}")
         self.assertIn('--run "${RUN}"', arguments["run"])
 
@@ -324,9 +325,9 @@ class GateReportTierTests(unittest.TestCase):
     def test_a_quick_run_still_needs_the_quick_tier(self) -> None:
         # Catches a quick run that passes without Linux's tests, with a skipped Clippy, or after a failed tier decision.
         statuses, missing = self.quick_run()
-        code, report = self.run_report("quick", statuses, missing | {"gate-test-ubuntu-latest"})
+        code, report = self.run_report("quick", statuses, missing | {"gate-test-ubuntu-latest-3"})
         self.assertNotEqual(code, 0, report)
-        self.assertEqual(report["missing_required_gate_artifacts"], ["gate-test-ubuntu-latest"])
+        self.assertEqual(report["missing_required_gate_artifacts"], ["gate-test-ubuntu-latest-3"])
         for job in ("clippy", "tier"):
             with self.subTest(job=job):
                 statuses, missing = self.quick_run()
@@ -342,9 +343,9 @@ class GateReportTierTests(unittest.TestCase):
                 code, report = self.run_report(run, {"hmi-screen-tests": "skipped"})
                 self.assertNotEqual(code, 0, report)
                 self.assertEqual(report["failed_jobs"], ["hmi-screen-tests"])
-                code, report = self.run_report(run, {}, {"gate-test-windows-latest"})
+                code, report = self.run_report(run, {}, {"gate-test-windows-latest-2"})
                 self.assertNotEqual(code, 0, report)
-                self.assertEqual(report["missing_required_gate_artifacts"], ["gate-test-windows-latest"])
+                self.assertEqual(report["missing_required_gate_artifacts"], ["gate-test-windows-latest-2"])
                 code, report = self.run_report(run, {})
                 self.assertEqual((code, report["verdict"]), (0, "PASS"), report)
 

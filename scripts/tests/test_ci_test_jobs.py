@@ -1,4 +1,5 @@
-"""CI's native Test jobs build once, and the Windows job keeps a dump of every crashing process
+"""CI's native Test jobs run each system's suite in shards that build once, a failed test runs once
+more without the whole suite, and the Windows job keeps a dump of every crashing process
 (specification 22, "CI reliability and release-gate artifact contract"). Like the release workflow's
 tests, these read the workflow's text."""
 
@@ -8,12 +9,80 @@ import re
 import tomllib
 import unittest
 
+import yaml
+
+from scripts.tests.test_ci_tier import report_arguments
 from scripts.tests.test_release_workflow import CI, ROOT, jobs, step_texts, steps
+
+SUITE = "Run the shard's tests"
+SYSTEMS = ("ubuntu-latest", "macos-latest", "windows-latest")
 
 
 class CiTestJobTests(unittest.TestCase):
     def setUp(self) -> None:
         self.job = jobs(CI.read_text(encoding="utf-8"))["test"]
+        self.parsed = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]["test"]
+
+    def test_each_system_runs_its_suite_in_shards_that_together_run_every_test(self) -> None:
+        # Catches a shard dropped from the matrix while the partition still counts it: a third of the
+        # tests would run on no system, and every shard would still pass. Also catches a partition that
+        # does not follow the job's shard, which would run one third three times and the rest never.
+        shards = int(self.parsed["env"]["TEST_SHARDS"])
+        matrix = self.parsed["strategy"]["matrix"]
+        self.assertEqual(matrix["shard"], list(range(1, shards + 1)))
+        self.assertNotIn("exclude", matrix)
+        self.assertNotIn("include", matrix)
+        self.assertEqual(self.parsed["env"]["TEST_SHARD"], "${{ matrix.shard }}")
+        self.assertIn("${{ matrix.shard }}", self.parsed["name"])
+        self.assertIn(
+            'command+=(--partition "slice:${TEST_SHARD}/${TEST_SHARDS}" --retries 1)', steps(self.job)[SUITE]
+        )
+
+    def test_a_failed_test_runs_once_more_and_the_suite_never_twice(self) -> None:
+        # Catches the second attempt of the whole suite back: after one failed test it ran every test
+        # again, which doubled the job (#1196's Windows job, 13 December 2026). Also catches a retry that
+        # names no flaky test, which would hide it as the suite's second attempt did (G81, G454), and a
+        # shard whose verdict the record changes.
+        suite = steps(self.job)[SUITE]
+        for retrying in ("for attempt", "attempt ${attempt}", "retrying once"):
+            self.assertNotIn(retrying, suite)
+        self.assertIn('"${PYTHON_BIN}" scripts/ci_flaky_tests.py --log "${LOG_PATH}"', suite)
+        self.assertIn('--record "gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-flaky.txt"', suite)
+        self.assertLess(suite.index("scripts/run_with_progress.py"), suite.index("scripts/ci_flaky_tests.py"))
+        self.assertIn('-- "${command[@]}" || status=$?', suite)
+        self.assertTrue(suite.rstrip().endswith('exit "${status}"'), suite[-200:])
+        for upload in ("Upload test suite log", "Upload test suite log (second attempt)"):
+            self.assertIn("gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-flaky.txt", steps(self.job)[upload])
+
+    def test_each_step_that_runs_once_runs_in_one_shard(self) -> None:
+        # Catches a step that runs once in every shard: three OpenOT comparisons, three doc test builds and
+        # three mesh TLS gates with their own builds, on every system; and one that runs in no shard and
+        # tests nothing. The comparison runs in the first shard, the doc tests in the second, and the
+        # mesh TLS gate, after the free disk it shows, in the third.
+        expected = {
+            "OpenOT scan-overhead comparison, run once": "matrix.os != 'windows-latest' && matrix.shard == 1",
+            "Doc tests with checked compile-fail codes": "matrix.os == 'ubuntu-latest' && matrix.shard == 2",
+            "Free disk before the mesh TLS stability gate": "matrix.os == 'ubuntu-latest' && matrix.shard == 3",
+            "Mesh TLS stability gate": "matrix.shard == 3",
+        }
+        for name, condition in expected.items():
+            self.assertIn(f"if: ${{{{ {condition} }}}}", steps(self.job)[name], name)
+
+    def test_the_report_requires_every_shard_of_every_system(self) -> None:
+        # Catches a shard whose gate marker the report does not require: a shard that never ran, or whose
+        # marker was lost, would pass the run. The shards of macOS and Windows are the full tier's, and a
+        # quick run needs Linux's three.
+        shards = range(1, int(self.parsed["env"]["TEST_SHARDS"]) + 1)
+        expected = {f"gate-test-{system}-{shard}" for system in SYSTEMS for shard in shards}
+        arguments = report_arguments()
+        self.assertEqual({gate for gate in arguments["required"] if gate.startswith("gate-test-")}, expected)
+        self.assertEqual(
+            {gate for gate in arguments["full_gates"] if gate.startswith("gate-test-")},
+            {gate for gate in expected if not gate.startswith("gate-test-ubuntu-latest-")},
+        )
+        marker = steps(self.job)["Upload gate marker"]
+        self.assertIn("name: gate-test-${{ matrix.os }}-${{ matrix.shard }}", marker)
+        self.assertIn("path: gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.txt", marker)
 
     def test_every_crate_builds_once_with_warnings_denied(self) -> None:
         # Catches a Test job that lets a warning through on macOS or Windows, and a step that builds
@@ -28,14 +97,14 @@ class CiTestJobTests(unittest.TestCase):
         # February 2026, with no recorded reason, which was 56 minutes of #268's 98-minute Windows
         # job (5 November 2026); its trust-runtime unit tests alone took 610 s, against 171 s in
         # parallel on Linux. A test that measures time takes its program's measurement lock instead.
-        self.assertNotIn("--test-threads", steps(self.job)["Run full test suite"])
+        self.assertNotIn("--test-threads", steps(self.job)[SUITE])
 
     def test_the_suite_runs_under_nextest_and_each_measuring_test_runs_alone(self) -> None:
         # Catches the suite back on `cargo test`, which runs the programs one after another (#271's
         # suites took 23 to 43 minutes, most of it waiting on single programs), and a test that measures
         # time without its override, which would run beside the tests of every other program
         # (specification 22).
-        suite = steps(self.job)["Run full test suite"]
+        suite = steps(self.job)[SUITE]
         self.assertIn("cargo nextest run --all-targets --no-fail-fast --profile ci", suite)
         self.assertNotIn("cargo test", suite)
         self.assertIn("cargo install cargo-nextest --version", steps(self.job)["Install cargo-nextest"])
@@ -107,7 +176,7 @@ class CiTestJobTests(unittest.TestCase):
         # its failure on #1025 (5 December 2026, W68), which specification 33 forbids (G454); a step
         # that retries it; a step that passes when its filter selects no test, as the mesh TLS gate
         # passed for months without testing anything; and a step that skips Linux or macOS.
-        suite = steps(self.job)["Run full test suite"]
+        suite = steps(self.job)[SUITE]
         self.assertIn("command+=(-E 'not binary(openot_scan_timing)')", suite)
         self.assertEqual(suite.count("command+=(-E"), 1)
         self.assertLess(
@@ -118,14 +187,16 @@ class CiTestJobTests(unittest.TestCase):
         comparison = steps(self.job)["OpenOT scan-overhead comparison, run once"]
         self.assertEqual(
             names.index("OpenOT scan-overhead comparison, run once"),
-            names.index("Run full test suite") + 1,
+            names.index(SUITE) + 1,
         )
         self.assertIn(
             "command=(cargo nextest run --all-targets --no-fail-fast --profile ci "
             "-E 'binary(openot_scan_timing)')",
             comparison,
         )
-        self.assertRegex(comparison, r"(?m)^        if: \$\{\{ matrix.os != 'windows-latest' \}\}$")
+        self.assertRegex(
+            comparison, r"(?m)^        if: \$\{\{ matrix.os != 'windows-latest' && matrix.shard == 1 \}\}$"
+        )
         for retrying in ("for attempt", "until ", "while ", "--retries", "--no-tests", "|| true"):
             self.assertNotIn(retrying, comparison)
 
@@ -137,7 +208,7 @@ class CiTestJobTests(unittest.TestCase):
         self.assertIn("build_command+=(--jobs 2)", build)
         self.assertNotIn("--jobs 1", build)
         self.assertRegex(build, r'"macos-latest" \]\]; then\n(?:\s*#[^\n]*\n)*\s*build_budget=2700')
-        self.assertIn("--build-jobs 2", steps(self.job)["Run full test suite"])
+        self.assertIn("--build-jobs 2", steps(self.job)[SUITE])
 
     def test_the_linux_job_frees_what_it_does_not_use_and_shows_the_disk_before_the_gate(self) -> None:
         # Catches a cleanup back to .NET, /opt/ghc and Android only, which left 98 GB free: three runs of
@@ -183,7 +254,7 @@ class CiTestJobTests(unittest.TestCase):
         # compiled seven crates again: 14.5 minutes on Linux and 21 on macOS (main, 4 November 2026).
         names = list(steps(self.job))
         mesh = names.index("Mesh TLS stability gate")
-        self.assertGreater(mesh, names.index("Run full test suite"))
+        self.assertGreater(mesh, names.index(SUITE))
         self.assertGreater(mesh, names.index("Doc tests with checked compile-fail codes"))
         for name in names[mesh + 1 :]:
             self.assertNotRegex(steps(self.job)[name], r"\bcargo\b", name)
@@ -220,7 +291,7 @@ class CiTestJobTests(unittest.TestCase):
         # build, or lets that test fail without failing the job: the dumps would stop without a sign.
         names = list(steps(self.job))
         build = "Run cargo build --all-targets (retry once on transient failure)"
-        for name in (build, "Run full test suite"):
+        for name in (build, SUITE):
             self.assertIn("scripts/run_with_progress.py", steps(self.job)[name], name)
         check_name = "Check that the build's and the suite's crashes reach Windows Error Reporting (Windows)"
         check = steps(self.job)[check_name]
@@ -237,7 +308,7 @@ class CiTestJobTests(unittest.TestCase):
         # the exception, faulting module and stack of the first five dumps, and the dumps with those
         # reports are the artifact `crash-dumps-windows-latest`.
         names = list(steps(self.job))
-        suite = names.index("Run full test suite")
+        suite = names.index(SUITE)
         report = steps(self.job)["Name the faulting frame of each crash dump (Windows)"]
         self.assertGreater(names.index("Name the faulting frame of each crash dump (Windows)"), suite)
         self.assertIn("if: ${{ always() && matrix.os == 'windows-latest' }}", report)
