@@ -32,8 +32,37 @@ env:
   CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: "false"
 
 jobs:
+  # A pull request runs the quick tier unless it changes the version, changes a path of
+  # .github/paths/full-ci.txt or carries the label full-ci; every other run, main's after each merge
+  # among them, runs the full tier (specification 22, "Pull-request tiers"). The full tier's jobs run
+  # unless this job decided `false`: a failed decision runs them, and fails the Release Gate Report.
+  tier:
+    name: Tier
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      full: ${{ steps.tier.outputs.full }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Choose the quick or the full tier
+        id: tier
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: >-
+          python3 scripts/ci_tier.py --event "$EVENT" --base "$BASE" --head "$HEAD_SHA" --labels "$LABELS"
+          --paths-file .github/paths/full-ci.txt
+
   portable-core:
     name: Portable core (${{ matrix.target }})
+    needs: tier
+    if: ${{ !cancelled() && needs.tier.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -81,6 +110,8 @@ jobs:
     # The firmware of every chip of `chips/`, linked as it ships and its image checked (for the C6
     # the stack window of spec 34 D.2), on every change (checklist D2).
     name: Firmware (${{ matrix.chip }})
+    needs: tier
+    if: ${{ !cancelled() && needs.tier.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -165,7 +196,7 @@ jobs:
           python3 -m unittest scripts.tests.test_update_syntax_pipeline -v
           python3 scripts/update_syntax_pipeline.py --check
       - name: Guard workflow change detection
-        run: python3 -m unittest scripts.tests.test_ci_changes scripts.tests.test_workflow_change_detection -v
+        run: python3 -m unittest scripts.tests.test_ci_changes scripts.tests.test_ci_tier scripts.tests.test_workflow_change_detection -v
       - name: Guard the package installs
         run: python3 -m unittest scripts.tests.test_ci_apt_install -v
       - name: Guard cross's image pull
@@ -314,6 +345,9 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Linux on every run; macOS and Windows on the full tier ("Pull-request tiers").
+    needs: tier
+    if: ${{ !cancelled() }}
     # Every crate builds with warnings denied on every system, in the one build the tests use. A
     # separate `cargo check -p trust-runtime` with other RUSTFLAGS compiled the crate and its
     # dependencies a second time: 1.5, 3.5 and 14 minutes on Linux, macOS and Windows (main, 4
@@ -323,7 +357,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ needs.tier.outputs.full == 'false' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@v7
       - name: Checkout OpenOT reference sibling
@@ -337,7 +371,7 @@ jobs:
           # llvm-tools: native_aarch64_registers and native_armv7_module read a module's machine code with
           # llvm-objdump.
           components: clippy, rustfmt, rust-src, llvm-tools
-          targets: riscv32imac-unknown-none-elf,thumbv8m.main-none-eabihf,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf
+          targets: riscv32imac-unknown-none-elf,thumbv8m.main-none-eabihf,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf,wasm32v1-none
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -643,6 +677,8 @@ jobs:
 
   armv7-emulated:
     name: Linux ARMv7 (emulated)
+    needs: tier
+    if: ${{ !cancelled() && needs.tier.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     # Linux ARMv7 has emulated CI (specification 24): GitHub has no ARMv7 runner, so the kernel and
     # the runtime, built for armv7-unknown-linux-gnueabihf, run their tests under QEMU's user
@@ -709,6 +745,8 @@ jobs:
 
   conformance:
     name: Conformance
+    needs: tier
+    if: ${{ !cancelled() && needs.tier.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -721,7 +759,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
           components: clippy, rustfmt, rust-src
-          targets: riscv32imac-unknown-none-elf,thumbv8m.main-none-eabihf,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf
+          targets: riscv32imac-unknown-none-elf,thumbv8m.main-none-eabihf,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf,wasm32v1-none
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -916,6 +954,8 @@ jobs:
 
   msrv:
     name: MSRV (1.99)
+    needs: tier
+    if: ${{ !cancelled() && needs.tier.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -974,6 +1014,8 @@ jobs:
 
   browser-analysis:
     name: Browser Analysis Gates
+    needs: tier
+    if: ${{ !cancelled() && needs.tier.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -1012,6 +1054,8 @@ jobs:
   # example against the simulator, and the reference page compared with its approved screenshots.
   hmi-screen-tests:
     name: HMI Screen Tests
+    needs: tier
+    if: ${{ !cancelled() && needs.tier.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -1027,7 +1071,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
           components: clippy, rustfmt, rust-src
-          targets: riscv32imac-unknown-none-elf,thumbv8m.main-none-eabihf,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf
+          targets: riscv32imac-unknown-none-elf,thumbv8m.main-none-eabihf,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf,wasm32v1-none
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -1082,6 +1126,8 @@ jobs:
 
   vscode-extension:
     name: VS Code Extension
+    needs: tier
+    if: ${{ !cancelled() && needs.tier.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -1102,7 +1148,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
           components: clippy, rustfmt, rust-src
-          targets: riscv32imac-unknown-none-elf,thumbv8m.main-none-eabihf,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf
+          targets: riscv32imac-unknown-none-elf,thumbv8m.main-none-eabihf,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf,wasm32v1-none
       - name: Toolchain for compiled programs (specification 44 §4.6)
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -1219,6 +1265,8 @@ jobs:
 
   editor-expansion:
     name: Editor Expansion Smoke
+    needs: tier
+    if: ${{ !cancelled() && needs.tier.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -1341,7 +1389,7 @@ jobs:
   release-gate-report:
     name: Release Gate Report
     runs-on: ubuntu-latest
-    needs: [portable-core, firmware, fmt, clippy, test, armv7-emulated, conformance, architecture-safety, msrv, docs, browser-analysis, vscode-extension, hmi-screen-tests, editor-expansion, mp001-parity, supply-chain, version-release-guard]
+    needs: [tier, portable-core, firmware, fmt, clippy, test, armv7-emulated, conformance, architecture-safety, msrv, docs, browser-analysis, vscode-extension, hmi-screen-tests, editor-expansion, mp001-parity, supply-chain, version-release-guard]
     if: ${{ always() }}
     steps:
       - uses: actions/checkout@v7
@@ -1358,6 +1406,10 @@ jobs:
 
       - name: Generate release gate report
         env:
+          # A quick run needs the quick tier's jobs and gates; a full run, a failed tier decision among them,
+          # needs every one ("Pull-request tiers").
+          RUN: ${{ needs.tier.outputs.full == 'false' && 'quick' || 'full' }}
+          NEED_TIER: ${{ needs.tier.result }}
           NEED_PORTABLE_CORE: ${{ needs['portable-core'].result }}
           NEED_FIRMWARE: ${{ needs.firmware.result }}
           NEED_FMT: ${{ needs.fmt.result }}
@@ -1379,6 +1431,7 @@ jobs:
           python3 scripts/generate_release_gate_report.py \
             --output-dir gate-report \
             --gate-artifacts-dir gate-artifacts \
+            --run "${RUN}" \
             --required-gate gate-portable-core-riscv32imac-unknown-none-elf \
             --required-gate gate-portable-core-thumbv8m.main-none-eabihf \
             --required-gate gate-firmware-esp32c6 \
@@ -1400,6 +1453,7 @@ jobs:
             --required-gate gate-mp001-parity \
             --required-gate gate-supply-chain \
             --required-gate gate-version-release-guard \
+            --job-status "tier=${NEED_TIER}" \
             --job-status "fmt=${NEED_FMT}" \
             --job-status "portable-core=${NEED_PORTABLE_CORE}" \
             --job-status "firmware=${NEED_FIRMWARE}" \
@@ -1417,6 +1471,28 @@ jobs:
             --job-status "mp001-parity=${NEED_MP001_PARITY}" \
             --job-status "supply-chain=${NEED_SUPPLY_CHAIN}" \
             --job-status "version-release-guard=${NEED_VERSION_RELEASE_GUARD}" \
+            --full-tier-job portable-core \
+            --full-tier-job firmware \
+            --full-tier-job armv7-emulated \
+            --full-tier-job conformance \
+            --full-tier-job msrv \
+            --full-tier-job browser-analysis \
+            --full-tier-job vscode-extension \
+            --full-tier-job hmi-screen-tests \
+            --full-tier-job editor-expansion \
+            --full-tier-gate gate-portable-core-riscv32imac-unknown-none-elf \
+            --full-tier-gate gate-portable-core-thumbv8m.main-none-eabihf \
+            --full-tier-gate gate-firmware-esp32c6 \
+            --full-tier-gate gate-firmware-stm32u5a9 \
+            --full-tier-gate gate-test-macos-latest \
+            --full-tier-gate gate-test-windows-latest \
+            --full-tier-gate gate-armv7-emulated \
+            --full-tier-gate gate-conformance \
+            --full-tier-gate gate-msrv \
+            --full-tier-gate gate-browser-analysis \
+            --full-tier-gate gate-vscode-extension \
+            --full-tier-gate gate-hmi-screen-tests \
+            --full-tier-gate gate-editor-expansion \
             --checklist docs/release-gate-checklist.md
 
       # The report's verdict is the step above; its files are evidence, tried twice, and a failed upload never fails

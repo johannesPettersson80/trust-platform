@@ -1,6 +1,10 @@
 name: Salsa Hardening
 
 on:
+  # main checks the gates after every merge that a quick-tier pull request did not check (specification 22,
+  # "Pull-request tiers").
+  push:
+    branches: [main]
   pull_request:
     branches: [master, main]
   merge_group:
@@ -8,10 +12,11 @@ on:
     - cron: "0 2 * * *"
   workflow_dispatch:
 
-# A new push to a pull request replaces the pull request's unfinished run; a merge group, a push to
-# main and a scheduled or manual run always finish (specification 22).
+# A new push to a pull request replaces the pull request's unfinished run; the pushes to main run one at
+# a time, a newer push replacing a run that still waits; a merge group and a scheduled or manual run
+# always finish (specification 22).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -21,10 +26,36 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  # The quick or the full tier, as CI's Tier job decides it (specification 22, "Pull-request tiers"). The two gates
+  # below belong to the full tier: they run unless this job decided `false`.
+  tier:
+    name: Tier
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      full: ${{ steps.tier.outputs.full }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Choose the quick or the full tier
+        id: tier
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: >-
+          python3 scripts/ci_tier.py --event "$EVENT" --base "$BASE" --head "$HEAD_SHA" --labels "$LABELS"
+          --paths-file .github/paths/full-ci.txt
+
   memory-regression:
     name: Memory Regression Gate
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' }}
+    needs: tier
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.tier.outputs.full != 'false' }}
     steps:
       - uses: actions/checkout@v7
       - name: Checkout OpenOT reference sibling
@@ -44,7 +75,8 @@ jobs:
   fuzz-smoke:
     name: Fuzz Smoke
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' }}
+    needs: tier
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.tier.outputs.full != 'false' }}
     steps:
       - uses: actions/checkout@v7
       - name: Checkout OpenOT reference sibling
