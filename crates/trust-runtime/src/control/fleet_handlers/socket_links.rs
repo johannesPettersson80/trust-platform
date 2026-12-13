@@ -32,7 +32,8 @@ fn endpoints_of(runtime_id: &str, mut views: Vec<LinkView>) -> Vec<FleetEndpoint
 
 /// The endpoint of the socket block whose link `view` shows: its health follows the link's state,
 /// `stopped` once the program stopped, and its detail is the link's `Detail`, `switched off` while
-/// the block is, or `the program stopped`.
+/// the block is, or `the program stopped`. Its `live` payload holds the block's latest error, its
+/// cause's name and what to check, while it has one (specification 49 §7).
 fn socket_link(runtime_id: &str, view: &LinkView) -> FleetEndpoint {
     let (kind, protocol, role) = if view.serves {
         ("service", "tcp_server", "server")
@@ -54,7 +55,13 @@ fn socket_link(runtime_id: &str, view: &LinkView) -> FleetEndpoint {
         };
         format!("{host}:{port}")
     });
-    let live = (!view.last_error.is_empty()).then(|| json!({ "last_error": view.last_error }));
+    let live = (!view.last_error.is_empty()).then(|| {
+        json!({
+            "last_error": view.last_error,
+            "cause": view.cause.name(),
+            "check": view.cause.check(),
+        })
+    });
     FleetEndpoint {
         id: endpoint_id(runtime_id, &view.link),
         kind: kind.to_string(),

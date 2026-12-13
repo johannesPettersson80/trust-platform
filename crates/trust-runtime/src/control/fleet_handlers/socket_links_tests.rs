@@ -1,8 +1,10 @@
 //! The fleet topology's socket blocks (specification 11 §6.8.1a, "Program socket blocks"), worked
 //! out from the specification: each block as a link of its runtime, its kind, protocol and role,
-//! its address, its health and detail by its link's state, and its `LastError`.
+//! its address, its health and detail by its link's state, and its latest error with its cause and
+//! what to check (specification 49 §7).
 
 use serde_json::{json, Value};
+use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::LinkState;
 
 use super::*;
@@ -11,18 +13,26 @@ use super::*;
 const RUNTIME: &str = "plc";
 
 const FAILED_DETAIL: &str = "10.0.0.5:44818, attempt 37, next in 4 s";
-const LAST_ERROR: &str = "connect to 10.0.0.5:44818: connection refused (os error 111)";
+/// A refusal's `LastError` (specification 49 §7: `connection refused by <host>:<port>`, the
+/// protocol port 44818 names, and the operating system's code).
+const LAST_ERROR: &str = "connection refused by 10.0.0.5:44818 (EtherNet/IP) (os error 111)";
+/// What to check after a refusal (§7's table, `Refused`).
+const REFUSED_CHECK: &str =
+    "nothing listens on that port of the host: whether the device's server \
+     for that protocol is switched on, and whether the port is right";
 
-/// The link of the block at `path`, a server when `serves`, as the program's scans showed it.
+/// The link of the block at `path`, a server when `serves`, as the program's scans showed it, with
+/// its latest error and that error's cause.
 fn view(
     serves: bool,
     path: &str,
     target: Option<(&str, u16)>,
     state: Option<LinkState>,
-    last_error: &str,
+    error: Option<(&str, Cause)>,
     detail: &str,
 ) -> LinkView {
     let kind = if serves { "tcp_server" } else { "tcp" };
+    let (last_error, cause) = error.unwrap_or(("", Cause::None));
     LinkView {
         link: format!("{kind}:{path}").into(),
         path: path.into(),
@@ -30,6 +40,7 @@ fn view(
         target: target.map(|(host, port)| (host.to_string(), port)),
         state,
         last_error: last_error.to_string(),
+        cause,
         detail: detail.to_string(),
     }
 }
@@ -49,16 +60,19 @@ fn each_block_is_a_link_with_its_kind_address_state_and_last_error() {
     // while it is switched off. Its health follows the link's state (Connecting, Connected,
     // Failed, Disabled to connecting, connected, error, disabled) and its detail is the link's
     // Detail, or `switched off` for a block switched off, whose Detail is empty; live holds its
-    // LastError while it has one. The views come in the program's order. Catches the program's
-    // order kept, a server listed as a client, an empty LocalHost given as such, a Failed link not
-    // in error, a switched off block with an empty detail, and a live payload without an error.
+    // latest error while it has one: its LastError, its cause's name and what to check
+    // (specification 49 §7: `Refused` with its row's text; a connected block that recovered keeps
+    // the error a peer's close left, `ClosedByPeer`). The views come in the program's order.
+    // Catches the program's order kept, a server listed as a client, an empty LocalHost given as
+    // such, a Failed link not in error, a switched off block with an empty detail, a live payload
+    // without an error, and an error without its cause or what to check, or with another cause's.
     let views = vec![
         view(
             true,
             "Main.Hmi.Server",
             Some(("", 2000)),
             Some(LinkState::Connecting),
-            "",
+            None,
             "listening on every interface, port 2000",
         ),
         view(
@@ -66,7 +80,7 @@ fn each_block_is_a_link_with_its_kind_address_state_and_last_error() {
             "Main.Logix.Client",
             Some(("10.0.0.5", 44818)),
             Some(LinkState::Failed),
-            LAST_ERROR,
+            Some((LAST_ERROR, Cause::Refused)),
             FAILED_DETAIL,
         ),
         view(
@@ -74,7 +88,7 @@ fn each_block_is_a_link_with_its_kind_address_state_and_last_error() {
             "Main.Scale.Client",
             None,
             Some(LinkState::Disabled),
-            "",
+            None,
             "",
         ),
         view(
@@ -82,7 +96,7 @@ fn each_block_is_a_link_with_its_kind_address_state_and_last_error() {
             "Main.Data.Server",
             Some(("192.168.10.5", 2222)),
             Some(LinkState::Connected),
-            "",
+            None,
             "192.168.10.7:50114, open 12 s, 1.2 kB in, 40 B out",
         ),
         view(
@@ -90,7 +104,7 @@ fn each_block_is_a_link_with_its_kind_address_state_and_last_error() {
             "Main.Barcode.Client",
             Some(("192.168.1.20", 2112)),
             Some(LinkState::Connected),
-            "",
+            Some(("closed by 192.168.1.20:2112", Cause::ClosedByPeer)),
             "192.168.1.20:2112, open 3 min 5 s, 18 kB in, 2 kB out",
         ),
     ];
@@ -106,6 +120,12 @@ fn each_block_is_a_link_with_its_kind_address_state_and_last_error() {
                 "role": "client",
                 "health": "connected",
                 "detail": "192.168.1.20:2112, open 3 min 5 s, 18 kB in, 2 kB out",
+                "live": {
+                    "last_error": "closed by 192.168.1.20:2112",
+                    "cause": "ClosedByPeer",
+                    "check": "the peer's own log: its limit of connections, a request it refused, \
+                              an idle timeout"
+                },
                 "params": { "link": "tcp:Main.Barcode.Client" },
                 "owned": false,
                 "supports_test": false,
@@ -120,7 +140,7 @@ fn each_block_is_a_link_with_its_kind_address_state_and_last_error() {
                 "role": "client",
                 "health": "error",
                 "detail": FAILED_DETAIL,
-                "live": { "last_error": LAST_ERROR },
+                "live": { "last_error": LAST_ERROR, "cause": "Refused", "check": REFUSED_CHECK },
                 "params": { "link": "tcp:Main.Logix.Client" },
                 "owned": false,
                 "supports_test": false,
@@ -175,15 +195,16 @@ fn each_block_is_a_link_with_its_kind_address_state_and_last_error() {
 fn a_stopped_programs_block_reads_stopped_with_its_last_address_and_error() {
     // §6.8.1a "Program socket blocks": once the program stops, its blocks stay listed until it
     // starts again, with the health stopped and the detail `the program stopped`, keeping the
-    // address and the LastError the last scan showed, so that a block whose communication failed
-    // can still be found. Catches a stopped block shown with its last health, or with the Detail
-    // its last scan gave, and a stop that loses the block's address or its error.
+    // address and the latest error the last scan showed, with its cause and what to check, so that
+    // a block whose communication failed can still be found. Catches a stopped block shown with its
+    // last health, or with the Detail its last scan gave, and a stop that loses the block's address
+    // or its error.
     let stopped = view(
         false,
         "Main.Logix.Client",
         Some(("10.0.0.5", 44818)),
         None,
-        LAST_ERROR,
+        Some((LAST_ERROR, Cause::Refused)),
         FAILED_DETAIL,
     );
     let endpoints = endpoints_of(RUNTIME, vec![stopped]);
@@ -195,5 +216,8 @@ fn a_stopped_programs_block_reads_stopped_with_its_last_address_and_error() {
         ("stopped", "the program stopped")
     );
     assert_eq!(endpoint.address.as_deref(), Some("10.0.0.5:44818"));
-    assert_eq!(endpoint.live, Some(json!({ "last_error": LAST_ERROR })));
+    assert_eq!(
+        endpoint.live,
+        Some(json!({ "last_error": LAST_ERROR, "cause": "Refused", "check": REFUSED_CHECK }))
+    );
 }

@@ -8,15 +8,29 @@ use crate::texts::connections::protocol_name;
 use crate::view::types::{Connection, DevicesView, Look, Mark, Tone};
 
 const FAILED_DETAIL: &str = "10.0.0.5:44818, attempt 37, next in 4 s";
-const LAST_ERROR: &str = "connect to 10.0.0.5:44818: connection refused (os error 111)";
-/// The `LastError` of the client of the stopped program, as its last scan showed it.
-const STOPPED_ERROR: &str = "connection refused by 10.0.0.9:9100";
+/// A refusal's `LastError` (specification 49 §7: `connection refused by <host>:<port>`, the
+/// protocol port 44818 names, and the operating system's code), its cause and what to check.
+const LAST_ERROR: &str = "connection refused by 10.0.0.5:44818 (EtherNet/IP) (os error 111)";
+const REFUSED_CHECK: &str =
+    "nothing listens on that port of the host: whether the device's server \
+     for that protocol is switched on, and whether the port is right";
+/// The latest error of the client of the stopped program, as its last scan showed it: its peer
+/// closed the connection (§7's table, `ClosedByPeer`).
+const STOPPED_ERROR: &str = "closed by 10.0.0.9:9100";
+const CLOSED_CHECK: &str =
+    "the peer's own log: its limit of connections, a request it refused, an idle timeout";
 
 /// The endpoint of the socket block at `path` of `Line runtime`, as the runtime reports it: kind
 /// `client` and role `client` for a `TcpClient` (protocol `tcp`), kind `service` and role `server`
-/// for a `TcpServer` (protocol `tcp_server`), its link's name in `params`, and its `LastError` in
-/// `live` while it has one.
-fn block(protocol: &str, path: &str, health: &str, detail: &str, error: Option<&str>) -> Value {
+/// for a `TcpServer` (protocol `tcp_server`), its link's name in `params`, and in `live` while it
+/// has one its latest error: its `LastError`, its cause and what to check.
+fn block(
+    protocol: &str,
+    path: &str,
+    health: &str,
+    detail: &str,
+    error: Option<[&str; 3]>,
+) -> Value {
     let link = format!("{protocol}:{path}");
     let mut endpoint = endpoint_of(
         &format!("endpoint:runtime-a:{link}"),
@@ -34,14 +48,14 @@ fn block(protocol: &str, path: &str, health: &str, detail: &str, error: Option<&
     endpoint["role"] = json!(role);
     endpoint["owned"] = json!(false);
     endpoint["params"] = json!({ "link": link });
-    if let Some(error) = error {
-        endpoint["live"] = json!({ "last_error": error });
+    if let Some([last_error, cause, check]) = error {
+        endpoint["live"] = json!({ "last_error": last_error, "cause": cause, "check": check });
     }
     endpoint
 }
 
 /// A client whose link is `Failed`, a server that waits for a client, a client switched off and a
-/// client of a stopped program, which keeps the `LastError` its last scan showed.
+/// client of a stopped program, which keeps the latest error its last scan showed.
 fn blocks() -> Value {
     topology_of(
         vec![
@@ -50,7 +64,7 @@ fn blocks() -> Value {
                 "Main.Logix.Client",
                 "error",
                 FAILED_DETAIL,
-                Some(LAST_ERROR),
+                Some([LAST_ERROR, "Refused", REFUSED_CHECK]),
             ),
             block(
                 "tcp_server",
@@ -65,7 +79,7 @@ fn blocks() -> Value {
                 "Main.Printer.Client",
                 "stopped",
                 "the program stopped",
-                Some(STOPPED_ERROR),
+                Some([STOPPED_ERROR, "ClosedByPeer", CLOSED_CHECK]),
             ),
         ],
         Vec::new(),
@@ -95,12 +109,13 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
     // `TCP server`, named after its instance path, with the role word CLIENT or SERVER; its state
     // is its link's, its detail the link's Detail; its inspector shows Protocol, Role and State
     // (the word and the detail joined by ` · `, §5.2), then Link and, while the block has one,
-    // Last error. A failed link is `Error`, a fault of the issues list reading `<name>: <detail>`
-    // (§5.11). A server that waits for a client is `Connecting`, which the runtime observes, so it
-    // is drawn solid in the neutral tone. Once the program stops a block reads `Stopped` with the
-    // detail `the program stopped`, keeping the Last error its last scan showed, and raises no
-    // issue. It is no draft, has no settings and offers no Test. Catches the raw words `tcp` and
-    // `tcp server`, a missing link name or error, a waiting server drawn dashed as if nothing
+    // Last error, Cause and What to check, as the runtime gives them (specification 49 §7). A
+    // failed link is `Error`, a fault of the issues list reading `<name>: <detail>` (§5.11). A
+    // server that waits for a client is `Connecting`, which the runtime observes, so it is drawn
+    // solid in the neutral tone. Once the program stops a block reads `Stopped` with the detail
+    // `the program stopped`, keeping the error its last scan showed, and raises no issue. It is no
+    // draft, has no settings and offers no Test. Catches the raw words `tcp` and `tcp server`, a
+    // missing link name, error, cause or what to check, a waiting server drawn dashed as if nothing
     // proved it, a stopped block's error hidden or raised as an issue, and a Test or form on a
     // block.
     assert_eq!(protocol_name("tcp"), "TCP client");
@@ -125,6 +140,8 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
             ("State", "Error · 10.0.0.5:44818, attempt 37, next in 4 s"),
             ("Link", "tcp:Main.Logix.Client"),
             ("Last error", LAST_ERROR),
+            ("Cause", "Refused"),
+            ("What to check", REFUSED_CHECK),
         ]
     );
     assert_eq!(client.marks, Vec::new(), "a block is no draft");
@@ -188,6 +205,8 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
             ("State", "Stopped · the program stopped"),
             ("Link", "tcp:Main.Printer.Client"),
             ("Last error", STOPPED_ERROR),
+            ("Cause", "ClosedByPeer"),
+            ("What to check", CLOSED_CHECK),
         ]
     );
 }

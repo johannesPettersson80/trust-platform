@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
+use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::{Ends, Event, LinkState};
 use trust_runtime_core::sockets::history::Record;
 use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
@@ -75,6 +76,9 @@ pub struct LinkView {
     pub state: Option<LinkState>,
     /// The block's `LastError`.
     pub last_error: String,
+    /// The cause of its `LastError`, kept after the block recovers; `None` before its first
+    /// failure (specification 49 §7).
+    pub cause: Cause,
     /// The link's `Detail` (§9).
     pub detail: String,
 }

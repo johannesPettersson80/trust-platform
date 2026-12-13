@@ -6,6 +6,7 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::LinkState;
 use trust_runtime_core::sockets::{ConnectEntry, SocketAllowList};
 
@@ -59,6 +60,7 @@ fn client(target: Option<u16>, state: LinkState, detail: &str) -> LinkView {
         target: target.map(|port| ("127.0.0.1".to_string(), port)),
         state: Some(state),
         last_error: String::new(),
+        cause: Cause::None,
         detail: detail.to_string(),
     }
 }
@@ -72,6 +74,7 @@ fn server() -> LinkView {
         target: None,
         state: Some(LinkState::Disabled),
         last_error: String::new(),
+        cause: Cause::None,
         detail: String::new(),
     }
 }

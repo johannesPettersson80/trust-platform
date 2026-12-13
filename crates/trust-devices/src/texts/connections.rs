@@ -83,6 +83,10 @@ pub const ROW_ROLE: &str = "Role";
 pub const ROW_LINK: &str = "Link";
 /// The row of a socket block's latest error, its `LastError`.
 pub const ROW_LAST_ERROR: &str = "Last error";
+/// The row of the cause of a socket block's latest error, its name in `Comm.SocketError`.
+pub const ROW_CAUSE: &str = "Cause";
+/// The row of what to check for a socket block's latest error (specification 49 §7).
+pub const ROW_CHECK: &str = "What to check";
 /// The connector row of the connection's lifecycle (specification 25 §5.5).
 pub const ROW_CONNECTION: &str = "Connection";
 /// The connector row of the connection's health.
