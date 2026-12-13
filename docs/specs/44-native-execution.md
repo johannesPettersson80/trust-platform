@@ -1176,8 +1176,10 @@ image, so that the first scan's sample finds the variable's starting or retained
 
 The build works the starting memory out from the declarations, with the runtime's evaluator of
 initial values on the engineering computer and without constructing or running the program: a
-variable's initial value, evaluated as a constant expression that may name a
-constant, which the build works out first in declaration order, else its type's default; an
+variable's initial value, evaluated as a constant expression that may name a constant, a global
+one or one that its program or function block declares, which the build works out first in
+declaration order (a constant of a structure among them, which has no value at compile time,
+specification 03 §3), else its type's default; an
 instance's variables from its type's declarations, its base's first, an initial value given to the
 instance's variable (IEC Table 14, `T1 : TON := (PT := T#1s)`) in place of a declared one, also to a
 variable the instance inherits (IEC §6.6.5.3), and its class id; each element of an array of

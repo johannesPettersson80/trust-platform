@@ -9,7 +9,8 @@ use crate::program_model::VarDef;
 use crate::task::ProgramDef;
 use crate::value::{DateTimeProfile, Value};
 use trust_hir::db::{FileId, SemanticDatabase};
-use trust_hir::TypeId;
+use trust_hir::types::TypeRegistry;
+use trust_hir::{Type, TypeId};
 
 use super::super::types::CompileError;
 use super::super::util::collect_using_directives;
@@ -379,11 +380,20 @@ impl LoweringContext<'_> {
         .map_err(|err| CompileError::new(err.to_string()))
     }
 
-    pub(crate) fn eval_compile_time_const_initializer(
+    /// The value at compile time of a named constant of the type `type_id` whose initial value is
+    /// `expr`, which a constant expression elsewhere may then name (specification 03 §3, the
+    /// constant qualifier). `None` for a constant whose type holds members, a structure's or a
+    /// union's, also as an array's elements (IEC 61131-3 §6.4.4.6, Table 11): its value is many
+    /// values (IEC §6.6.1.2.4), so it is the program's read-only storage, which takes its declared
+    /// initial value as any variable does, and has no value at compile time.
+    pub(crate) fn named_constant_value(
         &self,
         expr: &Expr,
         type_id: TypeId,
-    ) -> Result<Value, CompileError> {
+    ) -> Result<Option<Value>, CompileError> {
+        if holds_members(self.registry, type_id) {
+            return Ok(None);
+        }
         let value = self.eval_compile_time_const_expr(expr)?;
         crate::harness::initializer::coerce_evaluated_initializer_value(
             value,
@@ -391,5 +401,24 @@ impl LoweringContext<'_> {
             self.registry,
             &self.profile,
         )
+        .map(Some)
     }
+}
+
+/// The most aliases and array levels followed from one type, past which a chain names no type.
+const MAX_TYPE_DEPTH: usize = 64;
+
+/// Whether a value of the type `type_id` holds members, through any alias and any array: a
+/// structure or a union.
+fn holds_members(registry: &TypeRegistry, type_id: TypeId) -> bool {
+    let mut id = type_id;
+    for _ in 0..MAX_TYPE_DEPTH {
+        match registry.get(id) {
+            Some(Type::Alias { target, .. }) => id = *target,
+            Some(Type::Array { element, .. }) => id = *element,
+            Some(Type::Struct { .. } | Type::Union { .. }) => return true,
+            _ => return false,
+        }
+    }
+    false
 }

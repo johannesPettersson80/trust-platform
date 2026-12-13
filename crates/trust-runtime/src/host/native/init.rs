@@ -24,7 +24,7 @@ use super::types::{Kind, Member, Ty};
 use super::NativeError;
 use crate::harness::{AccessPart, AccessPath, LoweredApplication};
 use crate::memory::VariableStorage;
-use crate::program_model::Expr;
+use crate::program_model::{Expr, VarDef};
 use crate::value::Value;
 use trust_hir::symbols::ParamDirection;
 
@@ -169,6 +169,9 @@ pub(super) fn starting_memory(
                 })
             }))
             .collect();
+        // The program's constants first, so that its other initial values may name them.
+        let own = start.with_own_constants(model, &def.vars, &name)?;
+        let start = own.as_ref().unwrap_or(&start);
         for (variable, type_id, initializer, instance_path) in variables {
             let Some((member, in_retain)) = model.program_types[program].member(&variable) else {
                 continue;
@@ -444,6 +447,33 @@ pub(super) fn type_declares_initial_value(model: &Model<'_>, type_id: TypeId) ->
 }
 
 impl Start {
+    /// This start with the constants of `vars`, the variables that the program or block `name`
+    /// declares, worked out in declaration order, so that its other initial values may name them
+    /// as they may name a global constant (specification 44 §6.7): a constant of a structure,
+    /// which the build gives no value at compile time (specification 03 §3), is named by its
+    /// starting value. `None` where `vars` holds no constant with an initial value.
+    fn with_own_constants(
+        &self,
+        model: &Model<'_>,
+        vars: &[VarDef],
+        name: &str,
+    ) -> Result<Option<Start>, NativeError> {
+        let mut own: Option<Start> = None;
+        for var in vars.iter().filter(|var| var.constant && !var.external) {
+            let Some(initializer) = var.initializer.as_ref() else {
+                continue;
+            };
+            let start = own.get_or_insert_with(|| Start {
+                constants: self.constants.clone(),
+                prefix: self.prefix.clone(),
+            });
+            let path = format!("{name}.{}", var.name);
+            let value = start.evaluate(model, var.type_id, Some(initializer), &path)?;
+            start.constants.set_global(var.name.clone(), value);
+        }
+        Ok(own)
+    }
+
     /// The value a variable of trust-hir's type `type_id`, named `name`, starts at: its initial
     /// value `initializer`, else its type's default.
     fn evaluate(
@@ -727,6 +757,9 @@ impl Start {
                 })
             }))
             .collect();
+        // The block's constants first, so that its other initial values may name them.
+        let own = self.with_own_constants(model, owner.vars(), name)?;
+        let start = own.as_ref().unwrap_or(self);
         for (variable, type_id, initializer, instance_path) in declared {
             // A variable the instance does not hold (a `VAR_TEMP`) lies in a frame.
             let Some(member) = members.iter().find(|member| {
@@ -736,7 +769,7 @@ impl Start {
             };
             let (place, member_ty) = (member.offset as usize, member.ty);
             if instance_path {
-                self.instance_path(model, bytes, offset + place, member_ty, name, &variable)?;
+                start.instance_path(model, bytes, offset + place, member_ty, name, &variable)?;
                 continue;
             }
             let value = given
@@ -745,7 +778,7 @@ impl Start {
                 .map(|(_, value)| value)
                 .or(initializer.as_ref());
             let path = format!("{name}.{variable}");
-            self.write(
+            start.write(
                 model,
                 bytes,
                 offset + place,
