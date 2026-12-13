@@ -3183,6 +3183,8 @@ that its easier to read them".)
   | `runtime.toml` | `producer_instance`, and each text of `producer_instances`, in `[runtime.openot]` | a function block instance that a program instance declares, by the instance's name and its own: `Main.OotProducer` (specification 27 §12.1) |
   | `opcua_client.toml` | `var` of each entry of `points` | a global variable, by its name, which may begin with `global.`: `conveyor_speed` or `global.conveyor_speed` |
   | `ads.toml` | `var` of each entry of `points` | a global variable, by its name: `line1_temp` |
+  | `simulation.toml` | each text of `command_sources` and of `feedback_targets` of a `[[plants]]` plant that is no address, which begins with `%`, and no `pid:` target; a text that is no path of names, such as `Main.Levels[1]`, is the runtime's to refuse and is not read here | a variable of the program that holds a number, by its path as `publish` names a variable, but without an array element: `Main.Command`, `gCommand`, `GVL_IO.lrPumpCommand`, `Main.Valve.Position` (specification 46 §13.1, §13.2) |
+  | `simulation.toml` | the path after `pid:` in a text of `feedback_targets` | an instance of the Control library's `PID`, whose measurement the plant gives: `pid:Main.TIC101` (specification 46 §13.2) |
 
 - A variable is named as the runtime names it (specification 10 §11.1.2): a
   global by its name, `TempA`, or a program instance's variable by the
@@ -3214,8 +3216,9 @@ that its easier to read them".)
   the file: renaming `Level`, the output of `FUNCTION_BLOCK Tank`, to `Height`
   changes `Main.Tank.Level` to `Main.Tank.Height` and `Main.Tanks[2].Level` to
   `Main.Tanks[2].Height`; renaming the program instance `Main` to `Line1`
-  changes `Main.Speed` to `Line1.Speed` and leaves `Speed`, a variable's name
-  alone; renaming the global `conveyor_speed` to `belt_speed` changes
+  changes `Main.Speed` to `Line1.Speed` and a plant's `pid:Main.TIC101` to
+  `pid:Line1.TIC101`, and leaves `Speed`, a variable's name alone; renaming
+  the global `conveyor_speed` to `belt_speed` changes
   `global.conveyor_speed` to `global.belt_speed`. Find All References lists
   each such part beside the program's own references. A part counts where Go
   to Definition follows its name and the part names what Go to Definition
@@ -3235,7 +3238,9 @@ that its easier to read them".)
   - as an error where the runtime refuses to start with it, or fails its
     first scan: an MQTT `tag` (specification 32 §5), a point's `var` in
     `opcua_client.toml` and `ads.toml`, and a producer of `[runtime.openot]`,
-    which the runtime reads after each scan (specification 27 §12.2);
+    which the runtime reads after each scan (specification 27 §12.2); and a
+    plant's command source or feedback target, with which the plant faults
+    at its first publish (specification 46 §13.2);
   - as a warning where the runtime runs and leaves the name out: a text of
     `publish`, which it does not publish, and a value of `subscribe`, which
     takes no value. The warning's message ends `The runtime leaves it out.`
@@ -3246,8 +3251,8 @@ that its easier to read them".)
     fires.`
   - as a warning, a value of `subscribe` that names a constant, or a member or
     an element of one, for which the runtime refuses each sample as it refuses
-    a write to a constant (specification 11, "Data sharing"): ``Main.Limit` is
-    a constant: the runtime refuses each sample for it.``. Go to Definition and
+    a write to a constant (specification 11, "Data sharing"): `` `Main.Limit` is
+    a constant: the runtime refuses each sample for it. ``. Go to Definition and
     the hover still lead to the constant's declaration.
 
   The messages, with the name as the file writes it and its leading part as far
@@ -3256,14 +3261,15 @@ that its easier to read them".)
     `line1_tmp`.`` for a point's `var`, or ``The program declares no namespace
     `Utilty`.`` where a name follows it; ``The program has no program instance
     `Mian`.`` for a `tag` and a producer; ``The program declares no variable
-    `Speedd`.`` for `publish` and `subscribe`; ``The program declares no global
+    `Speedd`.`` for `publish`, `subscribe` and a plant's command source or
+    feedback target, also after `pid:`; ``The program declares no global
     variable, program instance or namespace `Lop`.`` for a write rule's `path`
     and an alert's `variable`. A producer of one name: ``A producer names a
     function block instance of a program instance, as
     `Program.Instance`.`` A `tag` of one name that exactly one program
     instance declares as a variable, as the runtime's refusal says
-    (specification 32 §5): ``Speed` leaves out its program instance: write
-    `Main.Speed`.``; a `tag` of another single name, or a text that is no
+    (specification 32 §5): `` `Speed` leaves out its program instance: write
+    `Main.Speed`. ``; a `tag` of another single name, or a text that is no
     path, such as `Main..Speed`: ``An MQTT tag names a program instance's
     variable, as `Instance.Variable`.``; in another setting, a text that is no
     path has the message of a first name that names nothing;
@@ -3272,38 +3278,55 @@ that its easier to read them".)
     `Mode`: `Backup.Mode`, `Main.Mode`.``, the instances in order of name;
   - a later name that names nothing: ``Program instance `Main` has no variable
     `Sped`.``, ``Namespace `Utility` has no `Presure`.``, or below a variable
-    ``Main.Tank` has no member `Lvl`.``; a temporary variable, which no
+    `` `Main.Tank` has no member `Lvl`. ``; a temporary variable, which no
     instance holds, is no variable here;
   - an index outside the array's declared bounds, with another number of
     indices than the array has dimensions, or after what is no array:
-    ``Main.Levels` has no element `[4]`.``;
-  - a name of something other than its setting names: ``TempA` is a global
+    `` `Main.Levels` has no element `[4]`. ``;
+  - a name of something other than its setting names: `` `TempA` is a global
     variable; an MQTT tag names a program instance's variable, as
-    `Instance.Variable`.``, ``Main.Speed` is a variable of a program instance;
-    a point's `var` names a global variable.``, ``Utility` is a namespace;
-    `publish` names a variable.``, and so for `subscribe`; ``Utility` is a
-    namespace; a write rule's `path` names a point, or with `.*` the points
-    below one.``; ``Main` is a program instance; an alert names a value that
-    the historian records.``; ``Main.Line.Producer` is a member; a producer
-    names a function block instance of a program instance, as
-    `Program.Instance`.``. What a name names is
-    said as a namespace, a global variable, a program instance, a variable of a
-    program instance, a member, a member of an array element, or an array
-    element;
+    `Instance.Variable`. ``, `` `Main.Speed` is a variable of a program
+    instance; a point's `var` names a global variable. ``, `` `Utility` is a
+    namespace; `publish` names a variable. ``, and so for `subscribe`;
+    `` `Utility` is a namespace; a write rule's `path` names a point, or with
+    `.*` the points below one. ``; `` `Main` is a program instance; an alert
+    names a value that the historian records. ``; `` `Main.Line.Producer` is a
+    member; a producer names a function block instance of a program instance, as
+    `Program.Instance`. ``; `` `Utility` is a namespace; a plant takes a
+    variable. ``; and after `pid:`, `` `Utility` is a namespace; `pid:` names an
+    instance of the Control library's `PID`. ``. What a name names is said as a
+    namespace, a global variable, a program instance, a variable of a program
+    instance, a member, a member of an array element, or an array element;
   - a name of an instance of a program, a function block or a class, which
-    holds no value of its own (specification 44 §13.3): ``Main.P101` is an
-    instance of `Pump`, which holds no value of its own.``, but not in a write
+    holds no value of its own (specification 44 §13.3): `` `Main.P101` is an
+    instance of `Pump`, which holds no value of its own. ``, but not in a write
     rule's `path`, where an instance is a point whose method commands the
     rule's role governs (specification 39 §21.2); and a producer that names a
-    variable that is no function block instance: ``Main.Speed` is no
+    variable that is no function block instance: `` `Main.Speed` is no
     function block instance; a producer names a function block instance of a
-    program instance, as `Program.Instance`.``;
-  - not a write rule's `path` that goes on to a property of the instance of a
-    function block or a class (`Main.V1.Setpoint`): the runtime HMI writes a
-    property that the program keeps as an alias of a variable (specification
-    39 §7 item 2), and the editor does not tell such an alias from a property
-    that computes its value. A rename of what the steps before the property
-    name renames them there too;
+    program instance, as `Program.Instance`. ``;
+  - a plant's command source or feedback target that names a variable whose
+    value the plant does not convert to a number or from one (specification
+    46 §13.1, §13.2), such as a `BOOL`, a string, a time, an enumeration's
+    value, a structure or an array: ``A plant converts only an integer,
+    `REAL` or `LREAL`, and `Main.Label` is none.``; after `pid:`, what is
+    no instance of the Control library's `PID`, as the runtime tells it (an
+    instance of `Control.PID` or of a block derived from it, or of a block
+    named `PID` with the members `ParametersValue` and `StateValue`), such
+    as a variable, a program instance or an instance of another block:
+    `` `Main.Speed` is no instance of the Control library's `PID`. ``; and an
+    instance of the Control library's `PID` without the members that hold
+    the measurement, from a library older than the plants' extension:
+    `` `Main.TIC101` is a `PID` without the simulation members
+    `HeldMeasurement` and `MeasurementHeld`. ``;
+  - not a write rule's `path`, nor a plant's command source or feedback
+    target, that goes on to a property of the instance of a function block or
+    a class (`Main.V1.Setpoint`): the runtime HMI writes, and a plant reads
+    and writes, a property that the program keeps as an alias of a variable
+    (specification 39 §7 item 2; specification 44 §5.8, whose name lookup
+    finds such an alias), and the editor does not tell such an alias from a
+    property that computes its value. A rename of what the steps before the
+    property name renames them there too;
   - not a producer that names the hidden `OotProducer` that the compile
     session gives a program with a variable that has an OpenOT attribute
     (specification 27 §10.3), such as `Filler.OotProducer`, though no source

@@ -22,6 +22,7 @@ use crate::state::{uri_to_path, ServerState};
 mod alerts;
 mod historian;
 mod patterns;
+mod plants;
 mod rename;
 pub(crate) use patterns::{config_pattern_diagnostics, config_pattern_hover};
 pub(crate) use rename::{config_name_references, config_name_renames};
@@ -83,10 +84,12 @@ pub(crate) fn config_name_definition(
 
 /// The underlines of the names `names` of the configuration document `uri`, whose text is `text`,
 /// each with its range there: one for each name that names no variable as its setting names one,
-/// an error where the runtime refuses to start with it or fails its first scan, and a warning
-/// where it leaves it out; and one for each alert's `variable` that names a value that the
-/// historian does not compare (`alerts`). None where the server reads no source of the document's
-/// project.
+/// an error where the runtime refuses to start with it or fails its first scan, or a plant faults
+/// with it at its first publish, and a warning where it leaves it out; one for each alert's
+/// `variable` that names a value that the historian does not compare (`alerts`); and one for each
+/// plant's signal that names a variable whose value the plant does not convert, or after `pid:`
+/// no controller that takes its measurement (`plants`). None where the server reads no source of
+/// the document's project.
 pub(crate) fn config_name_diagnostics(
     state: &ServerState,
     uri: &Url,
@@ -155,9 +158,10 @@ fn renamed_parts(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<Vec<Pat
 /// Whether `steps`, the steps of a name of a setting of `rule`, of which `parts` name what the
 /// program's sources declare, go on to what the runtime takes though no source declares it as a
 /// variable, so that the name is not underlined:
-/// - in a write rule's `path`, a property of an instance: the runtime HMI writes a property that
-///   the program keeps as an alias of a variable (specification 39 §7 item 2), and the editor does
-///   not tell an alias from a property that computes its value;
+/// - in a write rule's `path` and a plant's signal, a property of an instance: the runtime HMI
+///   writes, and a plant reads and writes, a property that the program keeps as an alias of a
+///   variable (specification 39 §7 item 2; specification 44 §5.8, whose name lookup finds the
+///   alias), and the editor does not tell an alias from a property that computes its value;
 /// - in a producer, the hidden producer instance that the compile session gives a program with a
 ///   variable that has an OpenOT attribute (specification 27 §10.3), `Filler.OotProducer`.
 fn names_beyond_sources(
@@ -167,7 +171,9 @@ fn names_beyond_sources(
     parts: &[PathPart],
 ) -> bool {
     match rule {
-        NameRule::HmiPoint | NameRule::HmiBelow => paths.names_property(steps),
+        NameRule::HmiPoint | NameRule::HmiBelow | NameRule::PlantValue => {
+            paths.names_property(steps)
+        }
         NameRule::Producer => match (steps, parts) {
             ([_, PathStep::Name(producer)], [instance]) => {
                 instance.named == Named::Instance
@@ -233,7 +239,10 @@ fn read(
     steps: &[PathStep<'_>],
 ) -> Result<Read, Vec<SmolStr>> {
     let parts = paths.resolve_prefix(steps);
-    let alone = matches!(rule, NameRule::Path | NameRule::Variable) && parts.is_empty();
+    let alone = matches!(
+        rule,
+        NameRule::Path | NameRule::Variable | NameRule::PlantValue | NameRule::PlantController
+    ) && parts.is_empty();
     let first = match steps.first() {
         Some(&PathStep::Name(first)) if alone => first,
         _ => {
@@ -275,9 +284,12 @@ fn fits(rule: NameRule, named: &[Named]) -> bool {
         NameRule::InstanceVariable | NameRule::Producer => {
             named == [Named::Instance, Named::ProgramVariable]
         }
-        NameRule::Path | NameRule::Variable | NameRule::HmiPoint => {
-            named.last() != Some(&Named::Namespace)
-        }
+        // Whether a plant's `pid:` names a `PID` is told after (`plants`).
+        NameRule::Path
+        | NameRule::Variable
+        | NameRule::HmiPoint
+        | NameRule::PlantValue
+        | NameRule::PlantController => named.last() != Some(&Named::Namespace),
         NameRule::HmiBelow => !named.is_empty(),
         NameRule::Alert => matches!(
             named.last(),
@@ -287,7 +299,8 @@ fn fits(rule: NameRule, named: &[Named]) -> bool {
 }
 
 /// The underline's severity for a name of a setting of `rule`: an error where the runtime refuses
-/// to start, or fails its first scan, with a name that names no variable; a warning where it runs
+/// to start, or fails its first scan, with a name that names no variable, or the plant whose name
+/// it is faults at its first publish (specification 46 §13.2); a warning where the runtime runs
 /// and leaves the name out.
 fn severity(rule: NameRule) -> DiagnosticSeverity {
     match rule {
@@ -299,7 +312,9 @@ fn severity(rule: NameRule) -> DiagnosticSeverity {
         NameRule::Global
         | NameRule::PrefixedGlobal
         | NameRule::InstanceVariable
-        | NameRule::Producer => DiagnosticSeverity::ERROR,
+        | NameRule::Producer
+        | NameRule::PlantValue
+        | NameRule::PlantController => DiagnosticSeverity::ERROR,
     }
 }
 
@@ -334,6 +349,12 @@ fn refusal(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<String> {
                         None if name.rule == NameRule::Variable => {
                             return constant(&full, &read.parts);
                         }
+                        None if name.rule == NameRule::PlantValue => {
+                            return plants::value_refusal(paths, &full, &name.text);
+                        }
+                        None if name.rule == NameRule::PlantController => {
+                            return plants::controller_refusal(paths, &full, &name.text);
+                        }
                         None => return None,
                     }
                 }
@@ -347,7 +368,9 @@ fn refusal(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<String> {
         NameRule::Global
         | NameRule::PrefixedGlobal
         | NameRule::InstanceVariable
-        | NameRule::Producer => message,
+        | NameRule::Producer
+        | NameRule::PlantValue
+        | NameRule::PlantController => message,
     })
 }
 
@@ -404,13 +427,20 @@ fn why_not(
         ));
     }
     // An instance is a point of a write rule, whose method commands the rule's role governs
-    // (specification 39 §21.2), and the one thing that a producer names.
+    // (specification 39 §21.2), and the one thing that a producer and a plant's `pid:` name.
     match (name.rule, parts.last()?.instance_of.as_ref()) {
         (NameRule::Producer, None) => Some(format!(
             "`{}` is no function block instance; {PRODUCER_TAKES}",
             name.text
         )),
-        (NameRule::HmiPoint | NameRule::HmiBelow | NameRule::Producer, _) | (_, None) => None,
+        (
+            NameRule::HmiPoint
+            | NameRule::HmiBelow
+            | NameRule::Producer
+            | NameRule::PlantController,
+            _,
+        )
+        | (_, None) => None,
         (_, Some(program)) => Some(format!(
             "`{}` is an instance of `{program}`, which holds no value of its own.",
             name.text
@@ -459,7 +489,7 @@ fn names_nothing(paths: &ProgramPaths<'_>, rule: NameRule, full: &[PathStep<'_>]
         NameRule::InstanceVariable | NameRule::Producer => {
             format!("The program has no program instance `{first}`.")
         }
-        NameRule::Path | NameRule::Variable => {
+        NameRule::Path | NameRule::Variable | NameRule::PlantValue | NameRule::PlantController => {
             format!("The program declares no variable `{first}`.")
         }
         NameRule::HmiPoint | NameRule::HmiBelow | NameRule::Alert => format!(
@@ -494,6 +524,8 @@ fn takes(rule: NameRule) -> &'static str {
         }
         NameRule::Alert => "an alert names a value that the historian records.",
         NameRule::Producer => PRODUCER_TAKES,
+        NameRule::PlantValue => "a plant takes a variable.",
+        NameRule::PlantController => "`pid:` names an instance of the Control library's `PID`.",
     }
 }
 

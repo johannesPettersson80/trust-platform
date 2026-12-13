@@ -17,12 +17,37 @@ const CONTROLLER_PREFIX: &str = "pid:";
 const HELD_MEASUREMENT: &str = "HeldMeasurement";
 const MEASUREMENT_HELD: &str = "MeasurementHeld";
 
+/// The members that the instance of a `pid:` target must have, the Control library's simulation
+/// extension (Specification 46 §13.2): an older library's `PID` has neither.
+pub const PLANT_CONTROLLER_MEMBERS: [&str; 2] = [HELD_MEASUREMENT, MEASUREMENT_HELD];
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum PlantSignal {
     Address(IoAddress),
     Symbol(String),
     /// The measurement a Control.PID instance receives in `Update`, by the instance's path.
     Controller(String),
+}
+
+/// What a text of a plant's `command_sources` or `feedback_targets` names of the program, as the
+/// plant reads it, for the editor (specification 25 §12.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlantName<'a> {
+    /// A program variable, by its dotted path.
+    Variable(&'a str),
+    /// The path after `pid:` of a feedback target: a Control.PID instance.
+    Controller(&'a str),
+}
+
+/// What `text`, a text of a plant's `command_sources` where `command` holds or else of its
+/// `feedback_targets`, names of the program, as the plant reads it (Specification 46 §13.1,
+/// §13.2). `None` for an address, which is no path, for a `pid:` command source and for any other
+/// text that is no path; the plant reads the first and refuses the others.
+pub fn plant_name(text: &str, command: bool) -> Option<PlantName<'_>> {
+    if let Some(instance) = text.strip_prefix(CONTROLLER_PREFIX) {
+        return (!command && is_path(instance)).then_some(PlantName::Controller(instance));
+    }
+    is_path(text).then_some(PlantName::Variable(text))
 }
 
 fn is_path(text: &str) -> bool {
@@ -204,13 +229,22 @@ pub(super) fn controller_instance<P: ProgramRead + ?Sized>(
     }
 }
 
-/// An instance of `Control.PID`: its type, by its qualified name, or by its own name with the
-/// controller's parameter record and state.
+/// Whether an instance is one of the Control library's `PID`, which a `pid:` target names
+/// (Specification 46 §13.2): of `Control.PID`, by its qualified name, or of a block derived from
+/// it; or of a block named `PID`, or derived from one, with the controller's parameter record and
+/// state. `is_a` tells whether the instance is of the named block or of one derived from it, and
+/// `has` whether it has the named member, its own or inherited, both without regard to case: the
+/// runtime asks the compiled program, the editor the program's sources (specification 25 §12.6).
+pub fn is_plant_controller(is_a: impl Fn(&str) -> bool, has: impl Fn(&str) -> bool) -> bool {
+    is_a("Control.PID") || (is_a("PID") && has("ParametersValue") && has("StateValue"))
+}
+
+/// An instance of `Control.PID`, as [`is_plant_controller`] tells it of the compiled program.
 fn is_control_pid<P: ProgramRead + ?Sized>(program: &P, at: &Located) -> bool {
-    program.is_a(at, "Control.PID")
-        || (program.is_a(at, "PID")
-            && program.member(at, "ParametersValue").is_some()
-            && program.member(at, "StateValue").is_some())
+    is_plant_controller(
+        |name| program.is_a(at, name),
+        |member| program.member(at, member).is_some(),
+    )
 }
 
 /// Where the program variable lies, and its value as the program holds it, found as Control Studio

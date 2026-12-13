@@ -398,8 +398,9 @@ contract, including when a newer document or workspace request supersedes it.
   27 November 2026 a rename of a parameter left the calls' formal names behind, naming no parameter.
 - Include/exclude declaration
 - A name of a variable of the program in a configuration file, `runtime.toml`, `io.toml`,
-  `opcua_client.toml` or `ads.toml`, is a reference of what each of its parts names, as specification
-  25 §12.6 reads it; the references list such parts after those in the sources and the HMI files.
+  `opcua_client.toml`, `ads.toml` or `simulation.toml`, is a reference of what each of its parts names, as
+  specification 25 §12.6 reads it; the references list such parts after those in the sources and the HMI
+  files.
 - Each reference has its access, by the one rule of specification 28 §6 (`trust_hir::access`): a
   write (an assignment's or a FOR loop's target, an argument that a call binds to an output or
   in-out parameter), a call (a call's callee, or the instance whose body or method a call runs) or
@@ -822,6 +823,11 @@ makes easy to read and to edit. The language server describes their settings
   given beside the runtime's refusal of the document and as it is given: to a
   client that does not pull diagnostics, published when the document opens
   and each time it changes; to one that pulls them, in the answer to a pull.
+  A `simulation.toml`, which the runtime does not check, has its underlines
+  alone, given as a checked document's are: published when it opens, each
+  time it changes and, as an empty list, when it closes. Another
+  configuration document whose settings name no variable, such as
+  `fleet.toml`, has none, and nothing is published for it.
   A document that names a variable waits for the first pass of the
   workspace's indexing before its diagnostics are given; one in a folder of
   which the server reads no source has no underline. To a client that does
@@ -834,7 +840,14 @@ makes easy to read and to edit. The language server describes their settings
   again. The resolution gives how far
   a name names something (`ProgramPaths::resolve_prefix`) and what a step
   that names an instance is an instance of (`PathPart::instance_of`), which
-  the messages say.
+  the messages say. For a plant's command source or feedback target in
+  `simulation.toml` it also gives the declared type of what the name names
+  (`ProgramPaths::type_of`), whose starting value the runtime's own rule
+  takes or refuses (`trust_runtime::simulation::plant_converts`), and after
+  `pid:` whether the instance is of a block, by the block's name with its
+  namespaces, or of one derived from it (`ProgramPaths::is_instance_of`), and
+  whether it has a member, which the runtime's own rule asks
+  (`trust_runtime::simulation::is_plant_controller`).
 - **Patterns over the names of program variables.** A text of a list of
   `runtime.toml` that holds glob patterns over the names of the program's
   variables, as specification 25 §12.6 lists the lists, is a pattern where the
@@ -953,7 +966,7 @@ makes easy to read and to edit. The language server describes their settings
 |------------|--------|--------|-------|
 | Text Sync | `textDocument/didOpen`, etc. | ✅ | Incremental sync with full-change fallback; configuration documents registered at `initialized` (§6.6.12) |
 | Diagnostics | `textDocument/publishDiagnostics` | ✅ | Parse + semantic diagnostics (undefined names, type mismatch, invalid assignments); on a configuration document, the settings file's warnings, the runtime's refusal and the underline of a name of a variable of the program (§6.6.12) |
-| Pull Diagnostics | `textDocument/diagnostic` | ✅ | Per-file result IDs; unchanged when `previousResultId` matches; the runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml`, and the underlines of its names of variables of the program (§6.6.12) |
+| Pull Diagnostics | `textDocument/diagnostic` | ✅ | Per-file result IDs; unchanged when `previousResultId` matches; the runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml`, and the underlines of its names of variables of the program, also of an open `simulation.toml`'s (§6.6.12) |
 | Workspace Diagnostics | `workspace/diagnostic` | ✅ | Full/unchanged reports per document across indexed workspace; an empty report for a file that left the analysis (§6.2) |
 | Diagnostics Refresh | `workspace/diagnostic/refresh` | ✅ | Server requests refresh on config/profile or workspace changes (client-supported) |
 | Completion | `textDocument/completion` | ✅ | Scope-aware + member access + parameter-name completion + standard docs; on a configuration document, its headings, keys and values (§6.6.12) |

@@ -140,6 +140,19 @@ A feedback target belongs to one writer: no other plant or coupling may write
 a target that overlaps it, as `%IW2` overlaps `%IL0`, nor a physics joint while
 physics is enabled.
 
+A command source or a feedback target may name a variable of the program that
+has no address, such as `command_sources = ["Main.Command"]` or
+`feedback_targets = ["GVL_IO.lrLevel"]`; the plant converts a variable of an
+integer type, `REAL` or `LREAL`. A feedback target `pid:Main.TIC101` gives its
+measurement to the Control library's `PID` instance `Main.TIC101` in place of
+the one that the program passes it. In VS Code, such a name, and the name after
+`pid:`, shows the hover of its declaration and goes to it (`F12`), follows a
+rename in the program, and is underlined as an error where the plant would
+fault at its first publish: a name that names nothing, a variable whose value
+the plant does not convert, and after `pid:` what is no Control library `PID`
+with the simulation members `HeldMeasurement` and `MeasurementHeld` (see
+[Editing them in VS Code](index.md#editing-them-in-vs-code)).
+
 Each model takes its own `[plants.parameters]` keys. A value in parentheses is
 the default; every number is finite.
 
