@@ -52,7 +52,7 @@ pub use parser::{io_driver_settings_schema, io_toml_schema, runtime_toml_schema,
 pub(crate) use refusal::Refused;
 pub use refusal::{
     ads_toml_refusal, io_toml_refusal, opcua_client_toml_refusal, runtime_toml_refusal,
-    ConfigRefusal,
+    simulation_toml_refusal, ConfigRefusal,
 };
 /// The values of the settings of fixed choices, which the hover of each configuration file lists.
 pub use trust_runtime_services::choices;

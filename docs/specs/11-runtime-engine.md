@@ -6903,7 +6903,7 @@ both, `--sources src --sources vendor/stubs`, and so takes no other tree of
 from the project root.
 
 The command validates required `runtime.toml` and `io.toml` files plus optional
-`ads.toml` and `opcua_client.toml` files, inspects the complete source and local
+`simulation.toml`, `ads.toml` and `opcua_client.toml` files, inspects the complete source and local
 dependency layout, and checks valid layouts with the build's front end and its
 generator for this computer's CPU (specification 44 §4.1), without the toolchain
 for a project without a Rust crate. A project whose Rust crate declares Rust
@@ -6914,7 +6914,12 @@ module by the toolchain's `cargo check`, offline, in the build's work folder
 (`build/native/<triple>/`), where cargo keeps what it checked as the build keeps
 what it compiled. The crate's errors and warnings are issues as the build
 reports them (section 6.8.1d; specification 48 RU-44), and a warning leaves the
-check passed. A project whose `trust.toml` gives its services `writes` (specification 48 RU-63) has
+check passed. A `simulation.toml` is read as the bundle's load reads it when the runtime starts, in
+any mode and whatever its `enabled` says (specification 46): a plant whose command source or
+feedback target is neither an address nor a path of names, such as `Main.Levels[1]`, a plant whose
+model takes another number of signals, or a feedback target that two plants own, fails the check
+with the code `config.simulation` and the simulation's words, instead of the project's start
+(checklist G669, 13 December 2026). A project whose `trust.toml` gives its services `writes` (specification 48 RU-63) has
 each path checked as the build checks it: the check writes the program's areas, variables and types
 as the image's tables, without a module and without the toolchain, and resolves each path against
 them, so that a path no write may reach fails the check with the build's words (specification 44

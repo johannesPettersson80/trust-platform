@@ -228,8 +228,29 @@ fn config_issues(project_root: &Path) -> Vec<CheckIssue> {
         trust_runtime::config::validate_io_toml_text,
         &mut issues,
     );
-    validate_optional_ads_config(project_root, &mut issues);
-    validate_optional_opcua_client_config(project_root, &mut issues);
+    validate_optional_config(
+        project_root.join("ads.toml"),
+        "config.ads",
+        "ads.toml",
+        |text| trust_runtime::ads::parse_ads_toml(text).map(drop),
+        &mut issues,
+    );
+    validate_optional_config(
+        project_root.join("opcua_client.toml"),
+        "config.opcua_client",
+        "opcua_client.toml",
+        trust_runtime::config::validate_opcua_client_toml_text,
+        &mut issues,
+    );
+    // Specification 11 §6.8.1c: the simulation's plants, couplings and events as the simulation
+    // reads them when it starts, so that Compile refuses what Start would.
+    validate_optional_config(
+        project_root.join("simulation.toml"),
+        "config.simulation",
+        "simulation.toml",
+        trust_runtime::config::validate_simulation_toml_text,
+        &mut issues,
+    );
     issues
 }
 
@@ -268,15 +289,22 @@ fn validate_required_config(
     }
 }
 
-fn validate_optional_ads_config(project_root: &Path, issues: &mut Vec<CheckIssue>) {
-    let path = project_root.join("ads.toml");
+/// The issue of `path`, a configuration file that a project may leave out, where the runtime
+/// refuses its text (`validate`) or cannot read it; none where the project has no such file.
+fn validate_optional_config(
+    path: PathBuf,
+    code: &'static str,
+    display_name: &'static str,
+    validate: fn(&str) -> Result<(), trust_runtime::error::RuntimeError>,
+    issues: &mut Vec<CheckIssue>,
+) {
     match std::fs::read_to_string(&path) {
         Ok(text) => {
-            if let Err(error) = trust_runtime::ads::parse_ads_toml(&text) {
+            if let Err(error) = validate(&text) {
                 issues.push(issue(
                     "error",
-                    format!("ads.toml is invalid: {error}"),
-                    "config.ads",
+                    format!("{display_name} is invalid: {error}"),
+                    code,
                     Some(path),
                 ));
             }
@@ -284,31 +312,8 @@ fn validate_optional_ads_config(project_root: &Path, issues: &mut Vec<CheckIssue
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => issues.push(issue(
             "error",
-            format!("failed to read ads.toml: {error}"),
-            "config.ads",
-            Some(path),
-        )),
-    }
-}
-
-fn validate_optional_opcua_client_config(project_root: &Path, issues: &mut Vec<CheckIssue>) {
-    let path = project_root.join("opcua_client.toml");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            if let Err(error) = trust_runtime::config::validate_opcua_client_toml_text(&text) {
-                issues.push(issue(
-                    "error",
-                    format!("opcua_client.toml is invalid: {error}"),
-                    "config.opcua_client",
-                    Some(path),
-                ));
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => issues.push(issue(
-            "error",
-            format!("failed to read opcua_client.toml: {error}"),
-            "config.opcua_client",
+            format!("failed to read {display_name}: {error}"),
+            code,
             Some(path),
         )),
     }

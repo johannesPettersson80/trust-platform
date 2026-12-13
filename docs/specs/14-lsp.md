@@ -701,10 +701,12 @@ makes easy to read and to edit. The language server describes their settings
   client that pulls diagnostics. The workspace report (§7.1) gives the
   warnings of the file as it is saved, as it does for a file that is not open.
 - **The runtime's refusal.** The server checks the text of an open
-  `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` with the
-  runtime's own check of the file's text, the one that `trust-runtime check`
-  makes (specification 25 §12.3): `trust_runtime::config::runtime_toml_refusal`,
-  `io_toml_refusal`, `ads_toml_refusal` and `opcua_client_toml_refusal`. Each
+  `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` or
+  `opcua_client.toml` with the runtime's own check of the file's text, the one
+  that `trust-runtime check` makes (specification 25 §12.3; specification 11
+  §6.8.1c): `trust_runtime::config::runtime_toml_refusal`, `io_toml_refusal`,
+  `simulation_toml_refusal`, `ads_toml_refusal` and
+  `opcua_client_toml_refusal`. Each
   gives the runtime's first refusal of the text: its message, and where TOML's
   reading refuses the text (its syntax, a key that the file does not take, a
   value of the wrong kind, a setting that a table leaves out), the bytes that
@@ -713,7 +715,8 @@ makes easy to read and to edit. The language server describes their settings
   runtime's message for the file on disk is unchanged. The diagnostic has the
   severity Error, the source `truST`, the
   code of `trust-runtime check`'s issue for the file (`config.runtime`,
-  `config.io`, `config.ads`, `config.opcua_client`), the refusal's message,
+  `config.io`, `config.simulation`, `config.ads`, `config.opcua_client`), the
+  refusal's message,
   and as its range:
   - the bytes that TOML's reading names;
   - else the setting that the message names: its first dotted name that the
@@ -734,6 +737,10 @@ makes easy to read and to edit. The language server describes their settings
     without its last name, the section around it;
   - else the key whose text the message quotes, where the document has one
     such;
+  - else the text in a list that the message quotes, its quotes among its
+    bytes, where the document's lists hold one such: a plant's command source
+    `"Main.Levels[1]"` in `simulation.toml`, which the simulation refuses as
+    neither an address nor a program variable;
   - else the document's first line.
 
   As for the settings file's warnings, to a client that does not pull

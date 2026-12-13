@@ -136,9 +136,13 @@ prints the message with the `Error:` prefix and exits 1.
 Usage: trust-runtime check [OPTIONS]
 ```
 
-`check` validates required `runtime.toml` and `io.toml`, optional `ads.toml`
-and `opcua_client.toml`, the source/dependency layout, and compilation without
-writing a program image. It runs the build's checks and code generation for
+`check` validates required `runtime.toml` and `io.toml`, optional
+`simulation.toml`, `ads.toml` and `opcua_client.toml`, the source/dependency
+layout, and compilation without writing a program image. It reads
+`simulation.toml` as the runtime reads it when it starts, so a plant that the
+simulation refuses, such as one whose command source is neither an address nor
+a program variable, fails the check with the code `config.simulation` instead
+of the start. It runs the build's checks and code generation for
 this computer's CPU and needs no compiler toolchain, unless the project has a
 Rust crate with Rust POUs: then it reads the crate as the build does and checks
 it with the toolchain's cargo (`cargo check`), and the crate's errors and
