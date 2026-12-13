@@ -235,6 +235,58 @@ class ReleasePlanTests(unittest.TestCase):
         documents = plan(event="pull_request", pr_base="base", pr_head="same", pr_head_repository=OFFICIAL)
         self.assertEqual(documents.mode, "skip")
 
+    def test_a_quick_tier_pull_request_skips_the_package_that_main_builds_every_night(self) -> None:
+        # Specification 22, "Pull-request tiers", and specification 24: the linux-x64 package and its acceptance journeys
+        # run for a pull request of the full tier and every night on main. Catches a quick-tier pull request that still
+        # builds the package, a full-tier one that skips it, and a version change that the quick tier keeps from its
+        # rehearsal.
+        package = lambda base, head, paths: paths.name == "package.txt"
+        asked = []
+
+        def tier(full: bool):
+            return lambda base, head: asked.append((base, head)) or full
+
+        quick = plan(event="pull_request", pr_base="base", pr_head="same", pr_head_repository=OFFICIAL, changes=package,
+                     full_tier=tier(False))
+        self.assertEqual(quick.mode, "skip")
+        self.assertIn("quick tier", quick.reason)
+        full = plan(event="pull_request", pr_base="base", pr_head="same", pr_head_repository=OFFICIAL, changes=package,
+                    full_tier=tier(True))
+        self.assertEqual((full.mode, full.sha, full.platforms), ("package", "same", ("linux-x64",)))
+        self.assertEqual(asked, [("base", "same"), ("base", "same")], "the tier of the pull request's own base and head")
+        release = plan(event="pull_request", pr_base="base", pr_head="bumped", pr_head_repository=OFFICIAL,
+                       changes=package, full_tier=tier(False))
+        self.assertEqual((release.mode, release.platforms), ("rehearsal", release_plan.ALL_PLATFORMS))
+
+    def test_the_nightly_run_packages_mains_newest_commit_in_the_official_repository_only(self) -> None:
+        # Specification 24: every night the linux-x64 package of main's newest commit and its journeys. Catches a
+        # nightly run that builds nothing (the quick tier's skipped journeys would then run only for a release), one
+        # that builds every platform, and a fork's copy of the schedule spending its runners on our package.
+        nightly = plan(event="schedule", schedule_sha="new")
+        self.assertEqual((nightly.mode, nightly.sha, nightly.version, nightly.platforms),
+                         ("package", "new", "0.27.0", ("linux-x64",)))
+        self.assertEqual(plan(event="schedule", schedule_sha="new", repository="someone/fork").mode, "skip")
+
+    def test_the_plan_asks_cis_tier_rules_with_the_labels_the_run_started_with(self) -> None:
+        # The Release workflow passes the pull request's labels and the full-tier path list; the plan decides with CI's
+        # own rules (scripts/ci_tier.py), so that the two workflows never disagree about a pull request's tier. Catches
+        # a plan that ignores the label, and one that reads another path list.
+        with mock.patch.object(release_plan, "plan", return_value=release_plan.Plan("skip", "h", "", "test")) as planned, \
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": ""}), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(release_plan.main(["--event", "pull_request", "--pr-base", "b", "--pr-head", "h",
+                                                "--labels", '["bug", "full-ci"]',
+                                                "--full-ci-paths", str(ROOT / ".github" / "paths" / "full-ci.txt")]), 0)
+            full_tier = planned.call_args.kwargs["full_tier"]
+            self.assertTrue(full_tier("b", "h"))
+            with mock.patch.object(release_plan.ci_tier, "decide", return_value=(False, "quick")) as decide:
+                release_plan.main(["--event", "pull_request", "--pr-base", "b", "--pr-head", "h", "--labels", "[]",
+                                   "--full-ci-paths", str(ROOT / ".github" / "paths" / "full-ci.txt")])
+                self.assertFalse(planned.call_args.kwargs["full_tier"]("b", "h"))
+        event, base, head, labels, patterns = decide.call_args.args
+        self.assertEqual((event, base, head, labels), ("pull_request", "b", "h", []))
+        self.assertIn("Cargo.lock", patterns)
+        self.assertIn(".github/workflows/**", patterns)
+
     def test_a_pull_request_that_changes_the_release_workflow_is_rehearsed_with_every_target(self) -> None:
         # Catches a change to the release machinery that merges without its rehearsal: until 1 November a pull request
         # that kept the version ran no release job, so the merge queue's changes to release.yml were untested.

@@ -571,8 +571,9 @@ impl CompiledRuntime {
         self.cycle_counter = 0;
         self.openot_telemetry.reset_scan_state();
         // A restart closes every socket block's connection; each connects anew once the program
-        // calls it again (specification 49, §4 item 7).
+        // calls it again (specification 49, §4 item 7). Their links record it (§8 item 2).
         self.sockets.reset();
+        self.record_socket_events();
         // The HMI finds the restarted program's blocks again and withdraws the method commands
         // queued for it before the restart (specification 39 §21.2).
         self.hmi.program_changed();

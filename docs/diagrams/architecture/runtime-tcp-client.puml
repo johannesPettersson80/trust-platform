@@ -24,6 +24,7 @@ package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise
     component "client.rs\nlink state, send requests and refusals,\nwhen a block is written (§4)" as clientRules
     component "buffer.rs\nchecks of an in-out reference (§2 item 5)" as bufferRules
     component "cause.rs\nSocketError values and texts (§7)" as causes
+    component "history.rs\nwhat a link records: connected, closed,\nfailed, each kind at once, then counted\nand recorded less often (§8 item 2)" as historyRules
 }
 
 package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
@@ -41,6 +42,10 @@ package "Resource Lifecycle" as lifecycle #MistyRose {
     component "HostedCompiledScan\nAfterInputs hook" as observer
 }
 
+package "Event Store" as store #Lavender {
+    component "DebugControl::push_runtime_event\nRuntimeEvent::Socket, its JSON (ctl events,\nevents.tail): each scan's records at its\nlogical time, a stop's or a restart's last ones" as eventStore
+}
+
 cloud "Peer\n(PLC, device, server)" as peer #LightGray
 
 commSt --> instance : declares
@@ -52,6 +57,10 @@ socketSubsystem --> instance : reads inputs, writes outputs\nand RxBuffer (only 
 socketSubsystem --> clientRules : order / note / take_request / write
 socketSubsystem --> bufferRules : RxBuffer, TxBuffer
 clientRules --> causes
+socketSubsystem --> historyRules : order / note / take / finish
+observer --> eventStore
+stopping --> eventStore
+restart --> eventStore
 socketSubsystem --> connection : open / send / receive / drop
 connection --> networkThread : spawns its task
 networkThread --> allowList : check before each attempt

@@ -4334,7 +4334,8 @@ image in `rust_pous`, in the order of the image's Rust POU table (specification
 `over_budget` calls since the program started; a release image measures no
 call, so its list is empty and it records no such event. A computer and a chip
 record and report them alike.
-Overruns, faults, refused writes, online-change and retained-value events and
+Overruns, faults, refused writes, online-change and retained-value events, the
+`socket` events of a program's socket blocks (specification 49 §8 item 2) and
 the control events stay in the store. A debug control delivers the four, with
 every other event, to the callers that drain it or listen to it. A debug control with no event sender
 attached buffers events for callers that drain them directly, such as embedders
@@ -4491,7 +4492,15 @@ semantics, or a general performance claim.
 The historian samples the scan's published copy of the program, the copy that the HMI and the
 OPC UA server read (specification 44 NX-14), so an enabled historian records whether or not
 debugging is enabled (`runtime.control.debug_enabled`). It names a program instance's variable
-by its full path, such as `P1.Counter`, and a global by its declared name.
+by its full path, such as `P1.Counter`, and a global by its declared name. A structure, and an
+instance, it records by each of its members, `P1.Recipe.Temp`; an array by each of its elements,
+named by its declared subscripts in brackets and separated by commas, as Structured Text writes
+them (IEC 61131-3 Ed.3 §6.4.4.5.1): `P1.Levels[1]` is the first element of
+`Levels : ARRAY[1..3] OF REAL`, and `P1.Grid[0,2]` an element of `Grid : ARRAY[0..1, 1..2] OF INT`.
+So a trend's history from the historian (specification 39 §5.7), which asks for a binding's path,
+and an alert's `variable` name the element that the program names. Until 12 December 2026 the
+historian numbered an array's elements from 0 whatever their declared bounds, so `P1.Levels[0]`
+was the first element; samples recorded before keep that name.
 
 An enabled historian in `all` mode records the reviewed global BOOL, integer,
 floating-point, and string values with their runtime types. An accepted capture
@@ -4501,7 +4510,10 @@ after that boundary records the current snapshot. Queries for the reviewed
 paths return the recorded values in capture order.
 
 In `allowlist` mode, exact configured names and the reviewed `retain.*` prefix
-are recorded; unmatched globals are absent. A file-backed historian reloads
+are recorded; unmatched globals are absent. An `include` entry records the name
+that it equals, as well as each name that it matches as a glob pattern (`*`, `?`,
+`[...]`): `P1.Levels[2]` records that element, though as a pattern its `[2]`
+would match only the character `2`. A file-backed historian reloads
 the reviewed persisted sample when a new service instance opens the same
 history path. A relative history path, and a relative alert file, lie in the
 folder of the runtime's files (section 6.8.0a), so a store runtime keeps its
@@ -9529,14 +9541,41 @@ Rules:
 - **Data sharing** is explicit (publish/subscribe mapping only). A text of `publish` names the
   variable, member or array element whose value the runtime publishes, and a value of `subscribe`
   the variable, member or array element that each sample writes between two scans, as a write
-  resolves a path (specification 44 §13.3): a global, a program instance's variable or a path
-  below it, or a variable's name alone where exactly one program instance declares it and no global
-  has the name, compared without case. A sample is written as a variable mutation is: a constant,
-  a member or an element of one, an instance, which holds no value of its own, and a value that
-  the target's declared type cannot take are refused with a `write_rejected` event, and the target
-  keeps its value. (Until 12 December 2026, checklist G648, a sample wrote only a variable that the
-  symbol table names, a global or a program instance's own variable, so a sample for a member or an
-  element was refused at each arrival, and one for a constant overwrote it.)
+  resolves a path (specification 44 §13.3): a global, a program instance's variable or a path below
+  it, or a variable's name alone where exactly one program instance declares it and no global has
+  the name, compared without case. A sample is written as a variable mutation is: a constant, a
+  member or an element of one, and a value that the target's declared type cannot take are refused
+  with a `write_rejected` event, and the target keeps its value. The runtime decodes a sample
+  against the value its target holds, so a sample whose target names nothing, or names an instance,
+  which holds no value of its own, is dropped without an event; the runtime warns of such a target
+  once, at its start (next item). (Until 12 December 2026, checklist G648, a sample wrote only a
+  variable that the symbol table names, a global or a program instance's own variable, so a sample
+  for a member or an element was refused at each arrival, and one for a constant overwrote it.)
+- **A mesh name that takes nothing is warned about.** When `[runtime.mesh]` is enabled, the
+  runtime reads its program's names at each start of the program, a `restart` that loads the
+  program again among them (specification 34, STATE-08), and logs, at its live log level, the warning
+  event `mesh_name_unmatched` (`TRUST-RT-MESH-NAME-001`) once for each text of `publish` that names
+  no value it can publish, and once for each entry of `subscribe` whose value names nothing that a
+  sample can be written to. A `publish` text takes nothing when it names no variable, member or
+  element, or names an instance, which holds no value of its own; a `subscribe` value also when it
+  names a constant, or a member or an element of one. The event's data are `setting`, `publish` or
+  `subscribe`; for `subscribe`, `subscription`, the entry's key `"<peer>:<path>"`; `name`, the
+  local name as the file writes it; and `reason`, the words in which a path is refused
+  (specification 44 §13.3): `Speedd names no variable`, `Main.Tank.Lvl names no member`,
+  `Main.Levels[4] is not an element of an array`, `Main.P101 is an instance, which holds no
+  value`, `Main.Limit is a constant`. The names are those of the mesh as the process runs it: the
+  mesh starts with the process and a restart that loads the program again does not read
+  `[runtime.mesh]` again, so such a restart warns of the running mesh's names that the new program
+  does not have. The runtime runs on: it publishes nothing for such a text and writes no sample
+  into such a value. `trust-runtime validate` finds the same names before a start:
+  for a project whose mesh is enabled with a `publish` or `subscribe` entry it loads the program,
+  prints a `warning:` line for each before `Project ok`, after the OPC UA patterns, written
+  ``warning: [runtime.mesh] publish "Speedd" publishes nothing: Speedd names no variable`` and
+  ``warning: [runtime.mesh] subscribe "PlcB:P1.LampOut" = "Main.Limit" takes no sample: Main.Limit
+  is a constant``, and its `--ci` report lists each event's data under `warnings`. The project
+  still validates. (Until 12 December 2026, checklist G644, `validate` passed such a name over, and
+  the runtime published nothing for such a text and dropped the samples of a value that names
+  nothing or an instance without a word.)
 - **Mesh endpoints.** A `[runtime.mesh]` `listen` or `connect` entry is `host:port`, the URL form
   `tcp://host:port` or `tls://host:port` that a control endpoint also takes, or a Zenoh locator
   `tcp/host:port` or `tls/host:port`; with `tls = true` a `tcp` endpoint becomes `tls`. A

@@ -78,8 +78,9 @@ pub fn run_validate(bundle: PathBuf, ci: bool) -> anyhow::Result<()> {
         outln!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
-    // Each warning the start would log, a composed overlap (specification 11 §6.5) or an OPC UA
-    // `expose` pattern that matches nothing, and then the verdict: the project still starts.
+    // Each warning the start would log, a composed overlap (specification 11 §6.5), an OPC UA
+    // `expose` pattern that matches nothing or a mesh name that takes nothing, and then the
+    // verdict: the project still starts.
     for warning in payload["warnings"].as_array().into_iter().flatten() {
         outln!("{}", style::warning(warning_line(warning)));
     }
@@ -94,8 +95,22 @@ fn warning_line(data: &serde_json::Value) -> String {
         format!(
             "warning: [runtime.opcua] expose pattern '{pattern}' matches no variable that the OPC UA server can publish"
         )
+    } else if data["event_id"] == trust_runtime::mesh::MESH_NAME_UNMATCHED_EVENT_ID {
+        mesh_name_warning(data)
     } else {
         overlap_warning(data)
+    }
+}
+
+/// The line of a mesh name that takes nothing, from the event's data, with the name as the file
+/// writes it (specification 11, "A mesh name that takes nothing is warned about").
+fn mesh_name_warning(data: &serde_json::Value) -> String {
+    let (name, reason) = (data["name"].as_str().unwrap_or(""), data["reason"].as_str().unwrap_or(""));
+    if data["setting"] == "subscribe" {
+        let subscription = data["subscription"].as_str().unwrap_or("");
+        format!("warning: [runtime.mesh] subscribe \"{subscription}\" = \"{name}\" takes no sample: {reason}")
+    } else {
+        format!("warning: [runtime.mesh] publish \"{name}\" publishes nothing: {reason}")
     }
 }
 
