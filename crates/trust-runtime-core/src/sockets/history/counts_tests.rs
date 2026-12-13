@@ -90,7 +90,10 @@ fn a_client_counts_each_failed_attempt_and_its_peers_end() {
 #[test]
 fn a_refused_address_is_a_failure_and_the_blocks_own_close_is_none() {
     let mut history = client();
-    history.note(&Event::Failed(Failure::not_in_connect("10.0.0.5", 2000)), 1_000);
+    history.note(
+        &Event::Failed(Failure::not_in_connect("10.0.0.5", 2000)),
+        1_000,
+    );
     history.order(&connect("10.0.0.6"), 2_000, Carried::default());
     history.note(&Event::Connected(ENDS), 3_000);
     history.note(&Event::SendFailed(1, Failure::send_busy()), 3_500);

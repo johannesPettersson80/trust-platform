@@ -220,10 +220,12 @@ fn the_running_runtime_keeps_the_traffic_after_the_program_stops() {
 }
 
 /// Catches counters that miss the connection, count the program's stop as a failure, or count
-/// other bytes or times than the traffic's pieces (§8 item 7): after `ABCD` went out once, on the
-/// rising edge of `Send` (§4 item 4), came back and the program stopped, the topology gives the
-/// client 1 connection, no failure and 4 bytes each way, and as the times when bytes last went in
-/// and out those of the traffic's pieces each way, which `comm.traffic` gives.
+/// other bytes or times than the traffic's pieces (§8 item 7), as a stop does that keeps counters
+/// the topology took up to half a second before it, here before the bytes went: after `ABCD`
+/// went out once, on the rising edge of `Send` (§4 item 4), came back and the program stopped,
+/// the topology gives the client 1 connection, no failure and 4 bytes each way, and as the times
+/// when bytes last went in and out those of the traffic's pieces each way, which `comm.traffic`
+/// gives.
 fn counts_follow_the_traffic(runtime: &Runtime) {
     let traffic = runtime.control_request(json!({
         "id": 2,
@@ -243,8 +245,7 @@ fn counts_follow_the_traffic(runtime: &Runtime) {
             .unwrap_or_else(|| panic!("a piece {direction}: {traffic}"))
     };
     let topology = runtime.control_request(json!({"id": 3, "type": "fleet.topology"}));
-    let (_, endpoint) =
-        super::topology::client_endpoint(&topology).expect("the client is listed");
+    let (_, endpoint) = super::topology::client_endpoint(&topology).expect("the client is listed");
     assert_eq!(
         endpoint["live"],
         json!({

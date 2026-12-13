@@ -1847,7 +1847,9 @@ is specific to boards.
   `Detail` (`1.2 MB in, 380 kB out`); and `Last in` and `Last out`, when
   bytes last went each way, in UTC with microseconds
   (`2026-12-13T10:15:42.123456Z`), as the traffic gives a piece's time, once
-  bytes went that way. A stopped block keeps the rows its last scan showed. It is
+  bytes went that way. A stopped block keeps its rows: its latest error as
+  the program's last scan left it, and its counters as the stop left them,
+  with what its connections did after that scan. It is
   no draft, has no settings to edit, and offers no `Test` (specification 49
   §9).
 - Devices and systems at the other end (external and shared systems, and

@@ -259,11 +259,21 @@ impl SocketSubsystem {
     /// restarted, and a block connects or listens anew once the program calls it again (§4 item 7,
     /// §5 item 6). Each link's last records wait for [`Self::take_records`] (§8 item 2), and its
     /// traffic, with what its connection did since the last scan, stays (§8 item 3), its link
-    /// reading stopped in the fleet topology (specification 11 §6.8.1a, "Program socket blocks").
+    /// reading stopped in the fleet topology (specification 11 §6.8.1a, "Program socket blocks"):
+    /// its address and latest error as the last scan left them, its counters with what its
+    /// connection did since, as its traffic has it (§8 item 7).
     pub(super) fn reset(&mut self) {
         let now = self.clock.now();
-        for block in self.blocks.drain(..) {
+        let mut views = Vec::new();
+        for mut block in self.blocks.drain(..) {
+            let mut view = block.view(&self.clock, now);
             self.records.extend(block.finish(now, &self.traffic));
+            view.counts = block.history.counts();
+            views.push(view);
+        }
+        // A stop that finds no block, as a second one does, leaves the links the first one showed.
+        if !views.is_empty() {
+            self.traffic.show(views);
         }
         self.traffic.stopped();
         self.shown.clear();
@@ -396,7 +406,7 @@ impl SocketSubsystem {
         if declares {
             for (path, at, serves) in blocks_of(program) {
                 let kept = match previous.remove(&path) {
-                    Some(block) if block.serves != serves => {
+                    Some(mut block) if block.serves != serves => {
                         self.records.extend(block.finish(now, &self.traffic));
                         None
                     }
@@ -411,7 +421,7 @@ impl SocketSubsystem {
         self.ports_changed = true;
         let mut gone: Vec<Block> = previous.into_values().collect();
         gone.sort_by(|one, other| one.path.cmp(&other.path));
-        for block in gone {
+        for mut block in gone {
             self.records.extend(block.finish(now, &self.traffic));
         }
         // The traffic of a block that is no longer in the program is dropped, after its last
@@ -487,11 +497,11 @@ impl Block {
         }
     }
 
-    /// The link's last records as the runtime closes the block's connection at `now`, dropping
-    /// the block (§8 item 2): what the connection did since the last scan, which the close takes,
-    /// then the history's last records. The block's traffic in `traffic` takes them too (§8 item
-    /// 3).
-    fn finish(mut self, now: u64, traffic: &TrafficStore) -> Vec<Record> {
+    /// The link's last records as the runtime closes the block's connection at `now`, before it
+    /// drops the block (§8 item 2): what the connection did since the last scan, which the close
+    /// takes and the link counts (§8 item 7), then the history's last records. The block's traffic
+    /// in `traffic` takes them too (§8 item 3).
+    fn finish(&mut self, now: u64, traffic: &TrafficStore) -> Vec<Record> {
         let last = self
             .connection
             .take()
@@ -503,7 +513,7 @@ impl Block {
             self.records.push(record);
         }
         traffic.keep(self.history.link(), std::mem::take(&mut self.to_keep));
-        self.records
+        std::mem::take(&mut self.records)
     }
 
     /// Notes at `now` what the block's connection did since the scan last took it, in the order it
@@ -524,7 +534,8 @@ impl Block {
                     self.place_records(now, time_us);
                 }
                 Happened::Bytes(bytes, time_us) => {
-                    self.history.piece(bytes.direction, bytes.data.len(), time_us);
+                    self.history
+                        .piece(bytes.direction, bytes.data.len(), time_us);
                     self.to_keep.push(Kept::Bytes(bytes, time_us));
                 }
             }

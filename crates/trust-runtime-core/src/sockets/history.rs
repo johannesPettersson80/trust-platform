@@ -442,6 +442,7 @@ mod counts;
 mod detail;
 
 pub use counts::Counts;
+pub use detail::bytes;
 
 #[cfg(test)]
 mod server_tests;

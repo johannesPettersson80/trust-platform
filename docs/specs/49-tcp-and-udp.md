@@ -679,9 +679,10 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - The bytes are those of the pieces its traffic gets (item 3), so they add up what each of its
      connections carried. The time of the latest piece each way, as the runtime's clock reads it
      in UTC, is when bytes last went that way.
-   - They count from the program's start. An online change that keeps the block keeps them. Once
-     the program stops they stay as its last scan showed them, and they start again from 0 with
-     the program, as the block's outputs do.
+   - They count from the program's start. An online change that keeps the block keeps them. When
+     the program stops, they take in what its connections did since the last scan, as its records
+     and its traffic do (items 2 and 3), and then stay until the program starts again, when they
+     start again from 0, as the block's outputs do.
 
 ## 9. Each block is a link
 

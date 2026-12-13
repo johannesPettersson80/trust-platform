@@ -5876,10 +5876,12 @@ one: the runtime takes them at each scan at which the program's blocks or a link
 otherwise at most every half second, so that a short cycle does not word each block's `Detail` at
 every scan. While the debugger holds the program they stay as the hold found them. Once the program
 stops, the runtime lists its blocks until it starts again, with the health `stopped` and the detail
-`the program stopped`, keeping the address and the `live` payload of the last scan that took them,
-so that a block whose communication failed can still be found and its traffic read (specification 49
-§8 item 3). A block that an online change removed is no longer listed from the changed program's
-first scan. The offline topology lists no socket blocks, since it has no runtime evidence.
+`the program stopped`. The stop takes their links once more as it closes their connections: each
+keeps its address and latest error as the program's last scan left them, and its counters take in
+what its connection did since, as its traffic does (specification 49 §8 items 3 and 7). So a block
+whose communication failed can still be found and its traffic read. A block that an online change
+removed is no longer listed from the changed program's first scan. The offline topology lists no
+socket blocks, since it has no runtime evidence.
 
 Fleet topology schema version 4 contains `hosts`, `links`, `shared`, and
 `external` arrays and omits an empty `discovered` array. IDs are deterministic

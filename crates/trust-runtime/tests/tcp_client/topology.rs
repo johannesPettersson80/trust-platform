@@ -115,9 +115,17 @@ fn the_runtime_lists_a_refused_client_and_after_a_stop_lists_it_stopped() {
             members
         }),
         Some(
-            ["bytes_in", "bytes_out", "cause", "check", "connections", "failures", "last_error"]
-                .map(String::from)
-                .to_vec()
+            [
+                "bytes_in",
+                "bytes_out",
+                "cause",
+                "check",
+                "connections",
+                "failures",
+                "last_error"
+            ]
+            .map(String::from)
+            .to_vec()
         ),
         "no time before bytes went: {endpoint}"
     );
@@ -160,8 +168,10 @@ fn the_runtime_lists_a_refused_client_and_after_a_stop_lists_it_stopped() {
     let failures = stopped["live"]["failures"].as_u64().unwrap_or_default();
     assert!(
         failures >= attempts
-            && [&stopped["live"]["connections"], &stopped["live"]["bytes_in"]]
-                == [&json!(0), &json!(0)],
+            && [
+                &stopped["live"]["connections"],
+                &stopped["live"]["bytes_in"]
+            ] == [&json!(0), &json!(0)],
         "the stop keeps the counters: {stopped}"
     );
 }

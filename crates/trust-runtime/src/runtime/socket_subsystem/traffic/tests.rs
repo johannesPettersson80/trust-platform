@@ -167,9 +167,9 @@ fn failing(path: &str) -> LinkView {
 
 /// Catches a stop that drops the blocks' links or loses a link's address, its `LastError`, that
 /// error's cause or its counters, and one that leaves a link in the state the last scan showed:
-/// the program stopped, so the topology lists each block stopped, and a block whose communication
-/// failed can still be found (specification 49 §8 item 7: the counters stay as the last scan showed
-/// them).
+/// the program stopped, so the topology lists each block stopped, as the stop showed it last, and
+/// a block whose communication failed can still be found (specification 49 §8 item 7: the
+/// counters stay as the stop left them).
 #[test]
 fn a_stop_keeps_each_blocks_link_with_its_state_stopped() {
     let store = TrafficStore::default();

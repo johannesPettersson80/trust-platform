@@ -268,9 +268,9 @@ fn each_block_is_a_link_with_its_kind_address_state_and_last_error() {
 fn a_stopped_programs_block_reads_stopped_with_its_last_address_and_error() {
     // §6.8.1a "Program socket blocks": once the program stops, its blocks stay listed until it
     // starts again, with the health stopped and the detail `the program stopped`, keeping the
-    // address, the counters and the latest error the last scan showed, with its cause and what to
-    // check, so that a block whose communication failed can still be found (specification 49 §8
-    // item 7: the counters stay as the last scan showed them). Catches a stopped block shown with
+    // address and the latest error the last scan showed, with its cause and what to check, and
+    // the counters as the stop left them, so that a block whose communication failed can still
+    // be found (specification 49 §8 item 7). Catches a stopped block shown with
     // its last health, or with the Detail its last scan gave, and a stop that loses the block's
     // address, its counters or its error.
     let stopped = counting(

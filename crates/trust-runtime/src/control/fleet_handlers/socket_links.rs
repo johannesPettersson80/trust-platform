@@ -1,6 +1,6 @@
 //! The fleet topology's socket blocks (specification 11 §6.8.1a, "Program socket blocks";
 //! specification 49 §9): each `Comm.TcpClient` and `Comm.TcpServer` of the program, as the
-//! program's scans last showed its link, or stopped since the program stopped.
+//! program's scans last showed its link, or as the program's stop left it.
 
 use serde_json::{json, Map, Value};
 use trust_runtime_core::sockets::client::LinkState;
