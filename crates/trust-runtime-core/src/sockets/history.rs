@@ -138,6 +138,16 @@ impl History {
         &self.link
     }
 
+    /// Where the block connects, its `Host` and `Port`, or where a server listens, its
+    /// `LocalHost`, empty for every interface, and `Port`, as its last order gave them; none while
+    /// it is switched off.
+    #[must_use]
+    pub fn target(&self) -> Option<(&str, u16)> {
+        self.target
+            .as_ref()
+            .map(|(host, port)| (host.as_str(), *port))
+    }
+
     /// Notes the block's order at `now` (§4 item 1), `carried` being what its connection carried
     /// so far: a close or a change of address closes the open connection with no cause, and the
     /// attempts after a change of address or `Enable` going TRUE are counted anew.

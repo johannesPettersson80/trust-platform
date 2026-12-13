@@ -1,16 +1,19 @@
 //! The store of the blocks' traffic (specification 49 §8 item 3): one count numbers the pieces of
 //! every block, each block keeps the computer's 64 KiB, and the traffic of a block that is no
-//! longer in the program is dropped. The expected values are worked out from the specification.
+//! longer in the program is dropped. Beside it, the blocks' links as the fleet topology lists them
+//! (specification 11 §6.8.1a, "Program socket blocks"): stopped once the program stops, and gone
+//! with a block that is no longer in the program. The expected values are worked out from the
+//! specifications.
 
 use rustc_hash::FxHashSet;
 use smol_str::SmolStr;
 use std::net::{Ipv4Addr, SocketAddrV4};
 
-use trust_runtime_core::sockets::client::Ends;
+use trust_runtime_core::sockets::client::{Ends, LinkState};
 use trust_runtime_core::sockets::history::{Kind, Record};
 use trust_runtime_core::sockets::traffic::{Bytes, Content, Direction};
 
-use super::{Kept, TrafficStore};
+use super::{Kept, LinkView, TrafficStore};
 
 fn bytes(data: Vec<u8>) -> Kept {
     Kept::Bytes(
@@ -139,6 +142,44 @@ fn a_traffic_that_begins_again_continues_the_count() {
         "the new piece is not skipped"
     );
     assert!(!after_the_old_piece.lost);
+}
+
+/// The link of the client at `path` whose attempts to 10.0.0.5:502 fail, as a scan shows it.
+fn failing(path: &str) -> LinkView {
+    LinkView {
+        link: SmolStr::new(format!("tcp:{path}")),
+        path: SmolStr::new(path),
+        serves: false,
+        target: Some(("10.0.0.5".to_string(), 502)),
+        state: Some(LinkState::Failed),
+        last_error: "connect to 10.0.0.5:502: connection refused (os error 111)".to_string(),
+        detail: "10.0.0.5:502, attempt 2, next in 5 s".to_string(),
+    }
+}
+
+/// Catches a stop that drops the blocks' links or loses a link's address or `LastError`, and one
+/// that leaves a link in the state the last scan showed: the program stopped, so the topology
+/// lists each block stopped, and a block whose communication failed can still be found.
+#[test]
+fn a_stop_keeps_each_blocks_link_with_its_state_stopped() {
+    let store = TrafficStore::default();
+    store.show(vec![failing("Main.a"), failing("Main.b")]);
+    store.stopped();
+    let stopped = |path| LinkView {
+        state: None,
+        ..failing(path)
+    };
+    assert_eq!(store.link_views(), [stopped("Main.a"), stopped("Main.b")]);
+}
+
+/// Catches the link of a block that an online change removed still listed, and the link of a
+/// block that stays dropped with it.
+#[test]
+fn the_link_of_a_block_no_longer_in_the_program_is_dropped() {
+    let store = TrafficStore::default();
+    store.show(vec![failing("Main.a"), failing("Main.b")]);
+    store.retain(&links(&["tcp:Main.b"]));
+    assert_eq!(store.link_views(), [failing("Main.b")]);
 }
 
 /// Catches a capture taken from another block's traffic or from part of it: `pieces` gives every

@@ -3,7 +3,7 @@ import { Handle, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
 import type { CanvasSummaryRow } from "../fleetModel";
 import { BusNode } from "./BusNode";
 import { useEditMode, type AddSlotRequest } from "./editMode";
-import { protocolBadgeLabel, protocolColor, protocolName } from "./protocolMeta";
+import { protocolBadgeLabel, protocolColor } from "./protocolMeta";
 import { t, tint } from "./theme";
 import {
   LOCAL_RUNTIME_NODE_ID,
@@ -461,7 +461,7 @@ export const EndpointNode = memo(({ data }: NodeProps) => {
       <div style={{ position: "relative", flex: hasSlaves ? "0 0 30px" : 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4, padding: "3px 7px" }}>
         {/* Up to two lines, so a name such as "Simulated I/O" is not cut to "Simulated …"; the hover text keeps a longer one. */}
         <strong
-          title={d.kind === "plant" ? d.name : protocolName(d.protocol)}
+          title={d.kind === "plant" ? d.name : d.protocolName}
           style={{
             boxSizing: "border-box",
             display: "-webkit-box",
@@ -478,7 +478,7 @@ export const EndpointNode = memo(({ data }: NodeProps) => {
             overflow: "hidden",
           }}
         >
-          {d.kind === "plant" ? d.name : protocolName(d.protocol)}
+          {d.kind === "plant" ? d.name : d.protocolName}
         </strong>
         {(d.health === "disabled" || draftLike) && (
           <StatusPill health={d.health} label={d.stateWord ?? ""} tone={draftLike ? t.protocolMuted : undefined} />
