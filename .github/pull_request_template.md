@@ -17,7 +17,8 @@
 - [ ] No logic added or grown in TypeScript.
 - [ ] A user-visible change has a changelog fragment under `changelog.d/` (`changelog.d/README.md`).
 - [ ] Docs, READMEs and screenshots describe the new behaviour.
-- [ ] The compile check and the focused tests passed before the push; CI runs the full suites.
+- [ ] The compile check and the focused tests passed before the push. CI runs the quick tier on this pull request and the full suites on `main` after the merge (specification 22, "Pull-request tiers").
+- [ ] A change whose risk lies on macOS or Windows (timing, sockets, paths, processes, linking, shell scripts) or in the packaged extension carries the label `full-ci`, added before its push, so that this pull request runs the full suites too.
 - [ ] Codex's findings are fixed or answered in this pull request.
 
 # Real-time paths (T0 only)
