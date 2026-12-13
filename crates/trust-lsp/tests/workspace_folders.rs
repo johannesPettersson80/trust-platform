@@ -128,8 +128,8 @@ fn folder_json(folder: &Path) -> Value {
 }
 
 /// The codes of a full diagnostic report; `None` for any other answer. The server answers a read
-/// that a later change overtakes with an error (`ContentModified`), which proves nothing, so the
-/// caller asks again.
+/// that a later change overtakes with an error (`ServerCancelled`, specification 14 §6.2.6), which
+/// proves nothing, so the caller asks again.
 fn full_report_codes(report: &Value) -> Option<Vec<String>> {
     let result = &report["result"];
     if result["kind"] != json!("full") {
@@ -236,7 +236,7 @@ fn workspace_item<'a>(report: &'a Value, uri: &str) -> Option<&'a Value> {
 
 /// Asks for the workspace report with the `previous` result ids until `settled` takes a value
 /// from one, for at most ten seconds; the next request id is `next_id`, which it advances. A
-/// report that a later change overtakes is an error (`ContentModified`), so the caller asks again.
+/// report that a later change overtakes is an error (`ServerCancelled`), so the caller asks again.
 fn workspace_report_until<T>(
     server: &mut LanguageServer,
     next_id: &mut i64,

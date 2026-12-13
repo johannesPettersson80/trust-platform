@@ -354,10 +354,18 @@ Diagnostic cancellation must never be reported as a successful empty or
 partial diagnostic result:
 
 - a cancelled push diagnostic collection publishes nothing;
-- a cancelled `textDocument/diagnostic` request returns `ContentModified`;
-- a cancelled `workspace/diagnostic` request returns `ContentModified` for the
+- a cancelled `textDocument/diagnostic` request returns the error
+  `ServerCancelled` (-32802) with the data `{ "retriggerRequest": true }`, the
+  `DiagnosticServerCancellationData` of LSP 3.17 (Document Diagnostics), so
+  that the client asks again;
+- a cancelled `workspace/diagnostic` request returns the same error for the
   complete request and must not return the documents collected before
   cancellation as a successful partial report.
+
+A cancelled pull is never answered with `ContentModified`: a client may take
+it for an empty report and not ask again, and VS Code's language client
+(`vscode-languageclient`) does, so that a file's problems would vanish until
+its next change.
 
 The server may reuse a completed result only when its content and diagnostic
 hashes still match. A stale semantic-analysis ticket is cancellation for this
