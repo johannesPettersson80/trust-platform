@@ -119,7 +119,9 @@ pub(crate) fn resolve_project_global_constants(
             match evaluate_constant(&declaration, &mut ctx) {
                 Ok(value) => {
                     for name in &declaration.names {
-                        constants.insert_global(name.as_str(), value.clone());
+                        if let Some(value) = &value {
+                            constants.insert_global(name.as_str(), value.clone());
+                        }
                     }
                     progress = true;
                 }
@@ -207,7 +209,7 @@ pub(crate) fn resolve_project_declared_sizes(
                     compile_time_consts: constants.clone(),
                     lower_bodies: false,
                 };
-                if let Ok(value) = evaluate_constant(&pending, &mut ctx) {
+                if let Ok(Some(value)) = evaluate_constant(&pending, &mut ctx) {
                     for name in &names {
                         declared.insert_declared_size(name.as_str(), value.clone());
                     }
@@ -265,8 +267,10 @@ pub(crate) fn resolve_pou_local_constants(
             match evaluate_constant(&declaration, ctx) {
                 Ok(value) => {
                     for name in &declaration.names {
-                        ctx.compile_time_consts
-                            .insert_local(name.as_str(), value.clone());
+                        if let Some(value) = &value {
+                            ctx.compile_time_consts
+                                .insert_local(name.as_str(), value.clone());
+                        }
                     }
                     progress = true;
                 }
@@ -325,7 +329,7 @@ fn record_pou_declared_sizes(
                 scopes: ctx.scopes.clone(),
                 file_index: 0,
             };
-            if let Ok(value) = evaluate_constant(&pending, ctx) {
+            if let Ok(Some(value)) = evaluate_constant(&pending, ctx) {
                 for name in &parts.names {
                     ctx.compile_time_consts
                         .insert_declared_size(name.as_str(), value.clone());
@@ -336,16 +340,18 @@ fn record_pou_declared_sizes(
     Ok(())
 }
 
+/// The value at compile time of `declaration`'s initial value, `None` for a constant whose type
+/// holds members (`LoweringContext::named_constant_value`).
 fn evaluate_constant(
     declaration: &PendingConstant,
     ctx: &mut LoweringContext<'_>,
-) -> Result<crate::value::Value, CompileError> {
+) -> Result<Option<crate::value::Value>, CompileError> {
     let type_id = lower_type_ref(&declaration.type_ref, ctx)?;
     let expression = lower_expr_with_context(&declaration.initializer, ctx, Some(type_id))
         .and_then(|lowered| {
             resolve_initializer_enum_variant(&declaration.initializer, lowered, type_id, ctx)
         })?;
-    ctx.eval_compile_time_const_initializer(&expression, type_id)
+    ctx.named_constant_value(&expression, type_id)
 }
 
 pub(crate) fn validate_project_aliases(

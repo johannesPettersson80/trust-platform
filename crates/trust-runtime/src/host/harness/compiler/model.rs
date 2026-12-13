@@ -9,7 +9,8 @@ use crate::program_model::VarDef;
 use crate::task::ProgramDef;
 use crate::value::{DateTimeProfile, Value};
 use trust_hir::db::{FileId, SemanticDatabase};
-use trust_hir::TypeId;
+use trust_hir::types::TypeRegistry;
+use trust_hir::{Type, TypeId};
 
 use super::super::types::CompileError;
 use super::super::util::collect_using_directives;
@@ -19,9 +20,13 @@ use trust_syntax::syntax::SyntaxNode;
 #[derive(Clone, Default)]
 pub(crate) struct CompileTimeConsts {
     global_values: IndexMap<SmolStr, Value>,
-    global_reserved: indexmap::IndexSet<SmolStr>,
+    /// The global constants with an initial value, by their key, each with the name that declares
+    /// it: its namespaces' names and its own, as written there.
+    global_reserved: IndexMap<SmolStr, SmolStr>,
     local_values: IndexMap<SmolStr, Value>,
-    local_reserved: indexmap::IndexSet<SmolStr>,
+    /// The constants with an initial value that the POU declares, by their key, each with its name
+    /// as declared.
+    local_reserved: IndexMap<SmolStr, SmolStr>,
     /// Declared initial values of plain (non-constant) variables
     /// (docs/IEC_DEVIATIONS.md DEV-033). Never consulted by ordinary
     /// compile-time-constant evaluation; only declaration-size lowering
@@ -35,11 +40,13 @@ impl CompileTimeConsts {
     }
 
     pub(crate) fn reserve_global(&mut self, name: &str) {
-        self.global_reserved.insert(Self::key(name));
+        self.global_reserved
+            .insert(Self::key(name), SmolStr::new(name));
     }
 
     pub(crate) fn reserve_local(&mut self, name: &str) {
-        self.local_reserved.insert(Self::key(name));
+        self.local_reserved
+            .insert(Self::key(name), SmolStr::new(name));
     }
 
     pub(crate) fn insert_global(&mut self, name: &str, value: Value) {
@@ -79,7 +86,7 @@ impl CompileTimeConsts {
 
     fn lookup(&self, name: &str, using: &[SmolStr]) -> Option<Value> {
         let key = Self::key(name);
-        if self.local_reserved.contains(&key) {
+        if self.local_reserved.contains_key(&key) {
             return self.local_values.get(&key).cloned();
         }
         if name.contains('.') {
@@ -91,11 +98,34 @@ impl CompileTimeConsts {
         }
         for namespace in using {
             let qualified = Self::key(&format!("{namespace}.{name}"));
-            if self.global_reserved.contains(&qualified) {
+            if self.global_reserved.contains_key(&qualified) {
                 return self.global_values.get(&qualified).cloned();
             }
         }
         self.global_values.get(&key).cloned()
+    }
+
+    /// The name that declares the constant with an initial value that `name` names, found in the
+    /// order in which [`Self::lookup`] finds a value: the POU's own constant, a name with its
+    /// namespaces, a namespace of `using` (the namespaces around the POU, then its `USING`
+    /// directives), a global; letter case does not count (IEC 61131-3 §6.1.2, §6.9.3, §6.9.4).
+    /// `None` where `name` names none.
+    fn declared_name(&self, name: &str, using: &[SmolStr]) -> Option<SmolStr> {
+        let key = Self::key(name);
+        if let Some(declared) = self.local_reserved.get(&key) {
+            return Some(declared.clone());
+        }
+        if name.contains('.') {
+            return self.global_reserved.get(&key).cloned();
+        }
+        using
+            .iter()
+            .find_map(|namespace| {
+                self.global_reserved
+                    .get(&Self::key(&format!("{namespace}.{name}")))
+                    .cloned()
+            })
+            .or_else(|| self.global_reserved.get(&key).cloned())
     }
 
     /// The unique-leaf tolerance for dotted references (IEC_DEVIATIONS
@@ -340,6 +370,14 @@ impl LoweringContext<'_> {
         self.compile_time_consts.lookup(name, &self.using)
     }
 
+    /// The name that declares the constant that `name`, written in this POU, names: the starting
+    /// memory keeps a constant that has no value at compile time, a structure's (specification 03
+    /// §3), by that name (specification 44 §6.7), and `name` may leave out its namespace or spell
+    /// its letters otherwise. `None` where `name` names no constant with an initial value.
+    pub(crate) fn constant_declared_name(&self, name: &str) -> Option<SmolStr> {
+        self.compile_time_consts.declared_name(name, &self.using)
+    }
+
     pub(crate) fn lookup_compile_time_value(&self, name: &str) -> Option<Value> {
         self.lookup_compile_time_const(name).or_else(|| {
             // A dotted reference resolves as a qualified enum member when
@@ -379,11 +417,20 @@ impl LoweringContext<'_> {
         .map_err(|err| CompileError::new(err.to_string()))
     }
 
-    pub(crate) fn eval_compile_time_const_initializer(
+    /// The value at compile time of a named constant of the type `type_id` whose initial value is
+    /// `expr`, which a constant expression elsewhere may then name (specification 03 §3, the
+    /// constant qualifier). `None` for a constant whose type holds members, a structure's or a
+    /// union's, also as an array's elements (IEC 61131-3 §6.4.4.6, Table 11): its value is many
+    /// values (IEC §6.6.1.2.4), so it is the program's read-only storage, which takes its declared
+    /// initial value as any variable does, and has no value at compile time.
+    pub(crate) fn named_constant_value(
         &self,
         expr: &Expr,
         type_id: TypeId,
-    ) -> Result<Value, CompileError> {
+    ) -> Result<Option<Value>, CompileError> {
+        if holds_members(self.registry, type_id) {
+            return Ok(None);
+        }
         let value = self.eval_compile_time_const_expr(expr)?;
         crate::harness::initializer::coerce_evaluated_initializer_value(
             value,
@@ -391,5 +438,24 @@ impl LoweringContext<'_> {
             self.registry,
             &self.profile,
         )
+        .map(Some)
     }
+}
+
+/// The most aliases and array levels followed from one type, past which a chain names no type.
+const MAX_TYPE_DEPTH: usize = 64;
+
+/// Whether a value of the type `type_id` holds members, through any alias and any array: a
+/// structure or a union.
+fn holds_members(registry: &TypeRegistry, type_id: TypeId) -> bool {
+    let mut id = type_id;
+    for _ in 0..MAX_TYPE_DEPTH {
+        match registry.get(id) {
+            Some(Type::Alias { target, .. }) => id = *target,
+            Some(Type::Array { element, .. }) => id = *element,
+            Some(Type::Struct { .. } | Type::Union { .. }) => return true,
+            _ => return false,
+        }
+    }
+    false
 }
