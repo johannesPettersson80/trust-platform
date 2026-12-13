@@ -467,7 +467,7 @@ fn a_client_turned_away_sits_in_its_place_among_the_bytes_of_the_served_client()
 
         let local = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
         let happened = first.take_happened();
-        let [Happened::Event(Event::Connected(connected), opened), Happened::Bytes(one), Happened::TurnedAway(away, refused), Happened::Bytes(two)] =
+        let [Happened::Event(Event::Connected(connected), opened), Happened::Bytes(one, one_at), Happened::TurnedAway(away, refused), Happened::Bytes(two, two_at)] =
             &happened[..]
         else {
             panic!("connected, one, the client turned away, two: {happened:?}");
@@ -489,7 +489,7 @@ fn a_client_turned_away_sits_in_its_place_among_the_bytes_of_the_served_client()
             (one.direction, &one.data[..], two.direction, &two.data[..]),
             (Direction::In, &b"one"[..], Direction::In, &b"two"[..])
         );
-        let times = [*opened, one.time_us, *refused, two.time_us];
+        let times = [*opened, *one_at, *refused, *two_at];
         assert!(
             times.is_sorted(),
             "the times in the order it happened: {times:?}"

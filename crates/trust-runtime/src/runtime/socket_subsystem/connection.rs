@@ -23,12 +23,12 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use trust_runtime_core::sockets::cause::Failure;
 use trust_runtime_core::sockets::client::{Carried, Ends, Event};
-use trust_runtime_core::sockets::traffic::{Direction, Limits};
+use trust_runtime_core::sockets::traffic::{Bytes, Direction, Limits};
 use trust_runtime_core::sockets::{AddressCheck, NameCheck, SocketAllowList};
 
 use super::os_errors::{self, Doing};
 use super::tcp_options;
-use super::traffic::{utc_us, Bytes, Happened};
+use super::traffic::{utc_us, Happened};
 
 mod listener;
 #[cfg(test)]
@@ -211,14 +211,18 @@ impl State {
                 >= keeps.bytes
     }
 
-    /// Notes `data`, which went `direction` now, in `cycle` (§8 item 3).
-    fn bytes(&mut self, direction: Direction, data: &[u8], cycle: u64) {
-        self.happened.push(Happened::Bytes(Bytes {
-            direction,
-            time_us: utc_us(),
-            cycle,
-            data: data.to_vec(),
-        }));
+    /// Notes `data`, which went `direction` now on the connection between `ends`, in `cycle` (§8
+    /// item 3).
+    fn bytes(&mut self, direction: Direction, ends: Ends, data: &[u8], cycle: u64) {
+        self.happened.push(Happened::Bytes(
+            Bytes {
+                direction,
+                cycle,
+                ends,
+                data: data.to_vec(),
+            },
+            utc_us(),
+        ));
     }
 
     /// Notes `event`, a failed attempt or an end, and when the next attempt comes: `RetryTime`
@@ -419,7 +423,7 @@ impl Connection {
             .into_iter()
             .filter_map(|happened| match happened {
                 Happened::Event(event, _) => Some(event),
-                Happened::Bytes(_) | Happened::TurnedAway(..) => None,
+                Happened::Bytes(..) | Happened::TurnedAway(..) => None,
             })
             .collect()
     }
@@ -668,6 +672,7 @@ async fn exchange(
         Ok(SocketAddr::V4(local)) => Some(local),
         _ => None,
     };
+    let ends = Ends { local, peer };
     let (mut reader, mut writer) = stream.into_split();
     {
         let mut state = shared.lock();
@@ -679,7 +684,7 @@ async fn exchange(
         // has not taken are dropped (§4 item 3).
         state.incoming.clear();
         state.carried = Carried::default();
-        state.event(Event::Connected(Ends { local, peer }));
+        state.event(Event::Connected(ends));
     }
     let mut buffer = vec![0u8; CHUNK];
     let mut sending: Option<Sending> = None;
@@ -717,7 +722,7 @@ async fn exchange(
                     let mut state = shared.lock();
                     state.incoming.extend(&buffer[..count]);
                     state.carried.bytes_in = state.carried.bytes_in.saturating_add(bytes(count));
-                    state.bytes(Direction::In, &buffer[..count], cycle);
+                    state.bytes(Direction::In, ends, &buffer[..count], cycle);
                 }
                 Err(error) => {
                     break os_errors::lost(&error, (host, port), Doing::Receiving, silence);
@@ -735,7 +740,7 @@ async fn exchange(
                         state.carried.bytes_out =
                             state.carried.bytes_out.saturating_add(bytes(count));
                         if let Some(send) = sending.as_ref() {
-                            state.bytes(Direction::Out, &next_part(send)[..count], cycle);
+                            state.bytes(Direction::Out, ends, &next_part(send)[..count], cycle);
                         }
                         drop(state);
                         if let Some(send) = sending.as_mut() {

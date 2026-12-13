@@ -41,8 +41,8 @@ fn lower_class_var_blocks(
             if qualifiers.constant
                 && matches!(kind, VarBlockKind::Var | VarBlockKind::Stat)
                 && let Some(expr) = init_expr.as_ref()
+                && let Some(value) = ctx.named_constant_value(expr, type_id)?
             {
-                let value = ctx.eval_compile_time_const_initializer(expr, type_id)?;
                 for name in &parts.names {
                     ctx.register_compile_time_const(name.as_str(), value.clone());
                 }

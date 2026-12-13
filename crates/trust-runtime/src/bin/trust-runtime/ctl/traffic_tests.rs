@@ -1,9 +1,13 @@
 //! The lines of `trust-runtime ctl traffic` (specification 49 §8 item 3), from answers of
 //! `comm.traffic` written out by hand.
 
+use std::path::PathBuf;
+
+use clap::Parser as _;
 use serde_json::json;
 
-use super::{line, part, utc, Part};
+use super::{default_file, line, part, taken, utc, Part, Taken};
+use crate::cli::{Cli, Command, ControlAction};
 
 /// 2026-12-13T10:15:42.123456Z in microseconds since 1970: 20,800 days (56 years with 14 leap
 /// days, then 346 days of 2026) and 36,942 seconds.
@@ -81,4 +85,74 @@ fn an_answer_that_is_no_part_of_the_traffic_is_an_error() {
     assert!(line(&without_bytes).is_err(), "no data");
     let not_base64 = json!({"seq": 1, "time_us": 0, "cycle": 1, "direction": "in", "data": "*"});
     assert!(line(&not_base64).is_err(), "not base64");
+}
+
+/// Catches a capture saved under another name than a trace's form: `traffic-` and the UTC date and
+/// time in the basic form of ISO 8601 (specification 49 §8 item 3, as specification 11 names a
+/// trace's file); 1,797,156,942 s from 1970 is 2026-12-13T10:15:42Z, as [`DECEMBER_13`] works out.
+#[test]
+fn a_capture_is_saved_by_default_as_traffic_and_the_utc_time() {
+    assert_eq!(
+        default_file(1_797_156_942),
+        PathBuf::from("traffic-20261213T101542Z.pcapng")
+    );
+}
+
+/// Catches a capture read without its id, its length or its SHA-256, which the parts and the file
+/// are checked against.
+#[test]
+fn a_capture_answer_names_its_id_its_length_and_its_sha256() {
+    let sha256 = "ab".repeat(32);
+    assert_eq!(
+        taken(&json!({ "capture": 2, "bytes": 1_234, "sha256": sha256 })).expect("a capture"),
+        Taken {
+            capture: 2,
+            bytes: 1_234,
+            sha256: sha256.clone(),
+        }
+    );
+    for answer in [
+        json!({ "bytes": 1, "sha256": sha256 }),
+        json!({ "capture": 1, "sha256": sha256 }),
+        json!({ "capture": 1, "bytes": 1 }),
+        json!({ "capture": "1", "bytes": 1, "sha256": sha256 }),
+    ] {
+        assert!(taken(&answer).is_err(), "{answer}");
+    }
+}
+
+/// Catches `--pcapng` that demands a file, or a file taken for the link: the flag stands alone,
+/// for the default file, or with its file, before or after the link.
+#[test]
+fn pcapng_comes_with_its_file_or_alone() {
+    let file = || Some(Some(PathBuf::from("scale.pcapng")));
+    for (args, expected) in [
+        (vec!["traffic", "tcp:Main.Client"], None),
+        (vec!["traffic", "tcp:Main.Client", "--pcapng"], Some(None)),
+        (
+            vec!["traffic", "tcp:Main.Client", "--pcapng", "scale.pcapng"],
+            file(),
+        ),
+        (
+            vec!["traffic", "--pcapng", "scale.pcapng", "tcp:Main.Client"],
+            file(),
+        ),
+    ] {
+        let line = ["trust-runtime", "ctl"]
+            .into_iter()
+            .chain(args.iter().copied());
+        let cli = Cli::try_parse_from(line).expect("ctl traffic");
+        let Some(Command::Ctl {
+            action: ControlAction::Traffic { link, pcapng },
+            ..
+        }) = cli.command
+        else {
+            panic!("expected ctl traffic: {args:?}");
+        };
+        assert_eq!(
+            (link.as_str(), pcapng),
+            ("tcp:Main.Client", expected),
+            "{args:?}"
+        );
+    }
 }

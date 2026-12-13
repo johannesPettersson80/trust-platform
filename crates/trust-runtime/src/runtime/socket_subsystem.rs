@@ -523,7 +523,9 @@ impl Block {
                     self.history.turned_away(ends, now);
                     self.place_records(now, time_us);
                 }
-                Happened::Bytes(bytes) => self.to_keep.push(Kept::Bytes(bytes)),
+                Happened::Bytes(bytes, time_us) => {
+                    self.to_keep.push(Kept::Bytes(bytes, time_us));
+                }
             }
         }
         events

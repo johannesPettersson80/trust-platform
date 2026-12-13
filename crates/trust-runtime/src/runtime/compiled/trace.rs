@@ -279,10 +279,19 @@ pub(super) fn cycle_fault(image: &Image<'_>, record: &FaultRecord) -> CycleFault
 /// recording that `ctl record` saves, `fault` for a fault's trace.
 #[must_use]
 pub fn trace_file_name(prefix: &str, utc_secs: i64) -> String {
+    utc_file_name(prefix, "trusttrace", utc_secs)
+}
+
+/// The name of a file written at the UTC time `utc_secs`: `<prefix>-<UTC date and
+/// time>.<extension>`, the date and time in the basic form of ISO 8601, as a trace's file is named
+/// ([`trace_file_name`]) and `ctl traffic --pcapng` names a capture of the traffic,
+/// `traffic-20261213T101542Z.pcapng` (specification 49 §8 item 3).
+#[must_use]
+pub fn utc_file_name(prefix: &str, extension: &str, utc_secs: i64) -> String {
     let at = time::OffsetDateTime::from_unix_timestamp(utc_secs)
         .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
     format!(
-        "{prefix}-{:04}{:02}{:02}T{:02}{:02}{:02}Z.trusttrace",
+        "{prefix}-{:04}{:02}{:02}T{:02}{:02}{:02}Z.{extension}",
         at.year(),
         u8::from(at.month()),
         at.day(),

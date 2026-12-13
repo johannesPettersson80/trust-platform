@@ -562,24 +562,46 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - With `"format": "pcapng"`, it takes the traffic kept at that moment as a pcapng file and
      answers `{"capture": <id>, "bytes": L, "sha256": "..."}`. `{"capture": <id>, "offset": o}`
      answers the file's bytes in parts, as `trace.read` answers a trace's. The runtime keeps its
-     latest capture only.
+     latest capture only, and refuses a part of one before it: `no capture <id>: the runtime keeps
+     its latest capture only`.
      - The runtime sees bytes, not the network's packets, so the file is rebuilt from the pieces.
        Each piece becomes a packet of the block's protocol, a TCP segment or a UDP datagram,
-       between the block's address and port and its peer's.
-     - The TCP segments are numbered by the bytes each way. Wireshark therefore reassembles the
-       stream and decodes the protocol in it, such as EtherNet/IP, S7 communication, ADS or
-       Modbus TCP.
-     - Each event that a connection's packets show becomes those packets, with the event as
-       their comment: an attempt a SYN, an opening the SYN-ACK and ACK, a close a FIN, a refusal
-       or a reset an RST. Any other event, such as a name that does not resolve, is a comment on
-       the next packet, or on the file's section header when none follows.
+       between the two ends of the connection it went on: the block's address and port and its
+       peer's. A piece longer than one IPv4 packet carries becomes several, one after the other.
+     - The file is one section with one interface of raw IPv4 packets (`LINKTYPE_RAW`), named
+       after the link, whose times count microseconds since 1970 (UTC). Each packet says whether
+       it came in or went out, and its IPv4 and TCP checksums are right.
+     - The TCP segments are numbered by the bytes each way, each connection apart: from its SYN,
+       or from 1 each way when the traffic no longer holds its opening. Wireshark therefore
+       reassembles the stream and decodes the protocol in it, such as EtherNet/IP, S7
+       communication, ADS or Modbus TCP.
+     - Each event that a connection's packets show becomes those packets, with the event as the
+       comment of the first:
+       - an opening: the SYN, the SYN-ACK and the ACK, the SYN from the block's end for a client
+         and from the peer for a server;
+       - a close: a FIN, from the block's end when the block or a stop closed the connection, or
+         from the peer when the peer closed it;
+       - a reset: the peer's RST;
+       - a refused attempt: its SYN and the peer's RST; an attempt without an answer, or to a host
+         that cannot be reached, its SYN alone. The record of an attempt gives neither the address
+         nor the port of the block's end, so these packets have address 0.0.0.0 and port 0 there;
+         an attempt whose record names the host by its name, not its address, shows no packet;
+       - a client that a server turned away (§5 item 1): its opening and the server's FIN.
+
+       Any other event, such as a name that does not resolve or a peer that fell silent, is a
+       comment on the next packet, or on the file's section header when none follows. So is a
+       record that counts repeated events (`repeats`, item 2), of any kind. It comes when the
+       link's wait ends, after the events it counts and their bytes, so packets for it would be
+       out of place, and an opening would number anew a connection whose bytes the file has
+       already numbered.
      - The runtime writes the file; Devices & Connections only saves it.
-   - `trust-runtime ctl traffic <link> [--pcapng <file>]` prints the list, a piece per line: its
-     number, its time in UTC with microseconds, its cycle, `in` or `out`, its length, and its bytes
-     in hexadecimal and as text, a byte outside printable ASCII as `.`; an event as its number, its
-     time and its members. With `--pcapng`, it reads the capture part by part, checks each part's CRC-32 and the file's
-     SHA-256, and writes the file. The file is by default `traffic-<UTC date and time>.pcapng`,
-     named as `trust-runtime ctl record` names a trace (specification 11).
+   - `trust-runtime ctl traffic <link> [--pcapng [<file>]]` prints the list, a piece per line:
+     its number, its time in UTC with microseconds, its cycle, `in` or `out`, its length, and its
+     bytes in hexadecimal and as text, a byte outside printable ASCII as `.`; an event as its
+     number, its time and its members. With `--pcapng`, it takes a capture, reads it part by part,
+     checks each part's CRC-32 and the file's SHA-256, and writes the file. The file is by default
+     `traffic-<UTC date and time>.pcapng`, named as `trust-runtime ctl record` names a trace
+     (specification 11).
    - Who sees the bytes:
      - The traffic may hold passwords that a protocol sends. So only the Engineer role reads it,
        and the runtime keeps it in memory only.
@@ -806,7 +828,11 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        scan takes them or closes the block (§8 item 3);
      - the pcapng file is read back by a reader the test writes from the pcapng specification. It
        holds the packets with the block's addresses and ports, the sequence numbers counting the
-       bytes each way, and the events' packets and comments (§8 item 3);
+       bytes each way, and the events' packets and comments. A record that counts repeated events
+       is a comment alone, and the connection whose opening it counts keeps its numbers (§8 item
+       3);
+     - a capture's parts follow on from offset 0 with their CRC-32 and add up to the file of its
+       length and SHA-256, and a new capture takes the place of the one before (§8 item 3);
    - **Diagnosis:** it names a refusal, a missing answer and a missing entry at the right step,
      and makes no test connection to an address the list does not allow (§8 item 4);
    - **Build:** the build warns about a literal host that `[runtime.sockets]` does not allow, and

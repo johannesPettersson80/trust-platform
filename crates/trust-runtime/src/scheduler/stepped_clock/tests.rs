@@ -249,17 +249,19 @@ fn settling_after_a_fault_waits_until_the_loop_sleeps_again() {
 fn settling_after_a_fault_waits_until_the_resource_leaves_running() {
     // A halt leaves the resource faulted, and its loop never sleeps again: the clock settles when
     // the resource leaves running, here 60 ms after its cycle at 0 ms began, not before. Catches an
-    // answer that says "running" for a resource its fault policy halts.
+    // answer that says "running" for a resource its fault policy halts. The halt starts its 60 ms
+    // once the cycle is allowed, so that they count from `started` however long the loop took to
+    // sleep before it.
     let clock = SteppedClock::new();
     let sleeper = clock.clone();
     let scan = std::thread::spawn(move || sleeper.sleep_until(Duration::ZERO));
     let active = Arc::new(AtomicBool::new(true));
+    let started = allow_the_first_cycle(&clock);
     let halting = active.clone();
     let halt = std::thread::spawn(move || {
         held_for_a_while();
         halting.store(false, Ordering::SeqCst);
     });
-    let started = allow_the_first_cycle(&clock);
     scan.join().unwrap();
     let still = active.clone();
     clock.settle(&move || still.load(Ordering::SeqCst)).unwrap();
@@ -273,15 +275,16 @@ fn waiting_until_a_condition_holds_returns_once_it_holds() {
     // A halted resource's fault reaches the events through their own thread, which can come after
     // the loop left running: the answer waits until the fault is recorded, here 60 ms on, not
     // before. Catches an answer without the fault that ended the advance, as CI saw on macOS (#746,
-    // 23 November 2026: a faulting cycle that trust-sim read as Ok).
+    // 23 November 2026: a faulting cycle that trust-sim read as Ok). The 60 ms count from
+    // `started`, taken before the events' thread starts them.
     let clock = SteppedClock::new();
     let recorded = Arc::new(AtomicBool::new(false));
     let recorder = recorded.clone();
+    let started = std::time::Instant::now();
     let events = std::thread::spawn(move || {
         held_for_a_while();
         recorder.store(true, Ordering::SeqCst);
     });
-    let started = std::time::Instant::now();
     let seen = recorded.clone();
     clock
         .wait_until(&move || seen.load(Ordering::SeqCst))

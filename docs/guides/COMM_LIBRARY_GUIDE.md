@@ -290,11 +290,11 @@ began:
 
 ```text
 $ trust-runtime ctl traffic tcp:Station.Scale
-2 2026-12-13T10:04:30.933077Z {"attempts":1,"error":"Refused","event":"failed","link":"tcp:Station.Scale","peer":"127.0.0.1:4001","text":"connection refused by 127.0.0.1:4001 (os error 111)"}
-4 2026-12-13T10:04:32.934697Z {"attempts":1,"down_ms":2101,"event":"connected","link":"tcp:Station.Scale","local":"127.0.0.1:51860","peer":"127.0.0.1:4001"}
-6 2026-12-13T10:04:34.230013Z cycle 35 out 3 57 0d 0a |W..|
-7 2026-12-13T10:04:34.521067Z cycle 37 in 9 2b 30 30 30 30 2e 30 30 30 |+0000.000|
-10 2026-12-13T10:04:35.221024Z cycle 44 in 5 20 6b 67 0d 0a | kg..|
+2 2026-12-13T11:11:09.770683Z {"attempts":1,"error":"Refused","event":"failed","link":"tcp:Station.Scale","peer":"127.0.0.1:4001","text":"connection refused by 127.0.0.1:4001 (os error 111)"}
+4 2026-12-13T11:11:11.771377Z {"attempts":1,"down_ms":2100,"event":"connected","link":"tcp:Station.Scale","local":"127.0.0.1:50168","peer":"127.0.0.1:4001"}
+6 2026-12-13T11:11:12.970145Z cycle 33 out 3 57 0d 0a |W..|
+8 2026-12-13T11:11:13.269903Z cycle 36 in 9 2b 30 30 30 30 2e 30 30 30 |+0000.000|
+10 2026-12-13T11:11:14.069902Z cycle 44 in 5 20 6b 67 0d 0a | kg..|
 ```
 
 Each line gives the piece's number, its time, its cycle, `in` or `out`, its length, and its bytes in
@@ -305,6 +305,36 @@ the pieces of every block, so a block's numbers skip those of the others. The tr
 passwords that a protocol sends, so only the Engineer role reads it (`comm.traffic`), and the
 runtime keeps it in memory only. The bytes a program receives are also in its buffers, which every
 client that reads variables reads, and in the cycle traces that record them.
+
+With `--pcapng`, the command saves the traffic as a pcapng file for Wireshark. The runtime sees
+bytes, not the network's packets, so it rebuilds each piece as the TCP segment that carried it
+between the two ends of its connection, numbered by the bytes each way; Wireshark then reassembles
+the stream and decodes the protocol in it. Each event becomes the packets that show it, with its
+members as the comment of the first: the refused attempt is a SYN and the scale's RST, from address
+0.0.0.0 and port 0 because the record of an attempt does not give the station's end; the opening is
+the handshake; and the stop's close is a FIN from the station. The same run, saved after the program
+stopped and read with Wireshark's `tshark`:
+
+```text
+$ trust-runtime ctl traffic tcp:Station.Scale --pcapng scale.pcapng
+saved the traffic of tcp:Station.Scale to scale.pcapng, 2876 bytes
+$ tshark -r scale.pcapng -t ud
+    1 2026-12-13 11:11:09.770683      0.0.0.0 → 127.0.0.1    TCP 40 0 → 4001 [SYN] Seq=0 Win=65535 Len=0
+    2 2026-12-13 11:11:09.770683    127.0.0.1 → 0.0.0.0      TCP 40 4001 → 0 [RST, ACK] Seq=1 Ack=1 Win=65535 Len=0
+    3 2026-12-13 11:11:11.771377    127.0.0.1 → 127.0.0.1    TCP 40 50168 → 4001 [SYN] Seq=0 Win=65535 Len=0
+    4 2026-12-13 11:11:11.771377    127.0.0.1 → 127.0.0.1    TCP 40 4001 → 50168 [SYN, ACK] Seq=0 Ack=1 Win=65535 Len=0
+    5 2026-12-13 11:11:11.771377    127.0.0.1 → 127.0.0.1    TCP 40 50168 → 4001 [ACK] Seq=1 Ack=1 Win=65535 Len=0
+    6 2026-12-13 11:11:12.970145    127.0.0.1 → 127.0.0.1    TCP 43 50168 → 4001 [PSH, ACK] Seq=1 Ack=1 Win=65535 Len=3
+    7 2026-12-13 11:11:13.269903    127.0.0.1 → 127.0.0.1    TCP 49 4001 → 50168 [PSH, ACK] Seq=1 Ack=4 Win=65535 Len=9
+    8 2026-12-13 11:11:14.069902    127.0.0.1 → 127.0.0.1    TCP 45 4001 → 50168 [PSH, ACK] Seq=10 Ack=4 Win=65535 Len=5
+...
+   24 2026-12-13 11:11:20.573021    127.0.0.1 → 127.0.0.1    TCP 43 50168 → 4001 [PSH, ACK] Seq=19 Ack=85 Win=65535 Len=3
+   25 2026-12-13 11:11:20.769645    127.0.0.1 → 127.0.0.1    TCP 40 50168 → 4001 [FIN, ACK] Seq=22 Ack=85 Win=65535 Len=0
+```
+
+The FIN follows the station's 21 bytes out and the scale's 84 bytes in, which the comment of
+packet 25, the `closed` event, also counts (`"bytes_in":84,"bytes_out":21`). A capture holds the
+same bytes as the traffic, so only the Engineer role takes one.
 
 A `Link` that names the client shows it like any other link: `State` is `Connecting`,
 `Connected`, `Failed` or `Disabled`, with `LastError`, the counters and the alarm, which the

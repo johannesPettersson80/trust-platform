@@ -430,3 +430,94 @@ fn usint_initializer_above_its_range_is_a_range_error_in_constant_blocks_too() {
     );
     assert_no_errors("PROGRAM Main\nVAR x : USINT := 255; END_VAR\nEND_PROGRAM");
 }
+
+/// A structure, a type that names it, a union, global constants of the structure (one naming the
+/// other), and a constant of it, or of an array of it, in a function, a function block, a class
+/// and a program, the block's and the program's named by their other initial values.
+const STRUCTURE_CONSTANTS: &str = "\
+TYPE
+    Range : STRUCT
+        Low : LREAL := 0.5;
+        High : LREAL := 10.0;
+    END_STRUCT;
+    Band : Range;
+    Bits : UNION
+        w : WORD;
+        b : BYTE;
+    END_UNION;
+END_TYPE
+
+VAR_GLOBAL CONSTANT
+    Default : Range := (High := 5.0);
+    Fallback : Range := Default;
+END_VAR
+
+FUNCTION Width : LREAL
+VAR CONSTANT
+    W : Range := (Low := 1.0, High := 3.5);
+END_VAR
+Width := W.High - W.Low;
+END_FUNCTION
+
+FUNCTION_BLOCK Scaler
+VAR CONSTANT
+    S : Range := (Low := 2.0, High := 6.0);
+END_VAR
+VAR CONSTANT
+    Twin : Range := S;
+END_VAR
+VAR_OUTPUT
+    span : LREAL;
+END_VAR
+span := S.High - S.Low + Twin.Low;
+END_FUNCTION_BLOCK
+
+CLASS Gauge
+VAR CONSTANT
+    G : Range := (Low := -1.0);
+END_VAR
+METHOD PUBLIC Top : LREAL
+Top := G.High;
+END_METHOD
+END_CLASS
+
+PROGRAM Main
+VAR CONSTANT
+    Limits : Range := (Low := 1.0, High := 9.0);
+    Steps : ARRAY[1..2] OF Range := [(Low := 1.0, High := 2.0), (High := 4.0)];
+    Copy : Range := Default;
+    Local : Range := Limits;
+    Wide : Band := (Low := -2.0);
+    Mask : Bits := (w := 16#1234);
+END_VAR
+VAR
+    start : Range := Limits;
+    mask_word : WORD;
+    span : LREAL;
+    step : LREAL;
+    copied : LREAL;
+END_VAR
+span := Limits.High - Limits.Low;
+step := Steps[2].High;
+copied := Copy.High + Fallback.Low + Local.High + start.Low + Wide.Low;
+mask_word := Mask.w;
+END_PROGRAM
+";
+
+/// Specification 03 §3 (the constant qualifier) and IEC 61131-3 §6.5.2.1 (Figure 7), §6.5.4,
+/// Table 14 feature 4 and §6.4.4.6 (Table 11): a constant of a structure type, or of an array of
+/// structures, is declared and initialized by its members' values in each kind of declaration
+/// that holds constants, and an initial value may name a structure constant, a global one or its
+/// program's or block's own (specification 44 §6.7). The editor reports nothing for them, as the
+/// build takes them (checklist G671); a write to a member of a structure constant is E302, as the
+/// build refuses it. Catches an editor that underlines a structure constant that the build takes,
+/// and one that lets a member of a constant be written.
+#[test]
+fn a_structure_constant_is_declared_by_its_members_whose_writes_are_refused() {
+    assert_no_errors(STRUCTURE_CONSTANTS);
+    assert_only_error(
+        "TYPE\n    Range : STRUCT\n        Low : LREAL := 0.5;\n        High : LREAL := 10.0;\n    END_STRUCT;\nEND_TYPE\n\nPROGRAM Main\nVAR CONSTANT\n    Limits : Range := (Low := 1.0, High := 9.0);\nEND_VAR\nLimits.High := 2.0;\nEND_PROGRAM\n",
+        DiagnosticCode::ConstantModification,
+        "cannot assign to constant",
+    );
+}
