@@ -380,6 +380,12 @@ The command ends with 1 when a step failed, so that a script can act on it. For 
 `Comm.TcpServer` it gives the `listen` entry, the port and the client, and tests nothing. Only the
 Engineer role diagnoses (`comm.diagnose`), since the test connection goes out on the network.
 
+Devices & Connections runs the same test: the inspector of a `TCP client` or `TCP server`
+connection offers `Diagnose`, which shows the steps in the drawer, each with its name, `ok` or
+`failed`, its time and its result, then the cause, and tests again on `Diagnose again`. It asks the
+block's runtime with the token stored for that runtime, so the token needs the Engineer role; a
+refusal shows in the drawer in place of the steps.
+
 A cycle trace (the operator's guide *Cycle Traces After A Fault*) keeps what the runtime wrote into
 a client before each scan: the bytes it received, by the variable its `RxBuffer` names, such as
 `P1.Rx` or `P1.Frame.Data`, and each output whose value changed. A replay on the engineering

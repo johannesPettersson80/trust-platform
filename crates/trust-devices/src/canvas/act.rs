@@ -10,7 +10,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ads, ads_tags, browse, comm, hosts, identify, plans, views, CANVAS_SCHEMA_VERSION};
+use super::{
+    ads, ads_tags, browse, comm, diagnose, hosts, identify, plans, views, CANVAS_SCHEMA_VERSION,
+};
 use crate::engine::ReplyError;
 
 /// One action of the canvas.
@@ -18,8 +20,8 @@ use crate::engine::ReplyError;
 pub struct CanvasActRequest {
     /// The action: `comm_apply`, `comm_test`, `comm_save`, `ads_add_device`, `ads_finds`,
     /// `ads_port`, `ads_tags_add`, `ads_tags_import`, `ads_tag_remove`, `expose`,
-    /// `ethercat_channels`, `opcua_add`, `add_host`, `identify`, `browse_request`, `browse_error`,
-    /// `discover_label` or `discover_failure`.
+    /// `ethercat_channels`, `opcua_add`, `add_host`, `identify`, `diagnose`, `browse_request`,
+    /// `browse_error`, `discover_label` or `discover_failure`.
     pub op: String,
     /// The open project's folder, into whose files an offline action writes.
     #[serde(default)]
@@ -126,6 +128,7 @@ pub fn act(request: &CanvasActRequest) -> Result<CanvasReply, ReplyError> {
         "opcua_add" => plans::opcua_add(request, &args(request)?),
         "add_host" => hosts::add_host(&args(request)?),
         "identify" => identify::identify(request, &args(request)?),
+        "diagnose" => answered(diagnose::diagnose(request, &args(request)?)),
         "browse_request" => answered(browse::browse_request(request, &args(request)?)),
         "browse_error" => answered(browse_error(&args(request)?)),
         "discover_label" => answered(discover_label(&args(request)?)),
