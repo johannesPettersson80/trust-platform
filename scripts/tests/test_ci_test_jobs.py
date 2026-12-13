@@ -68,6 +68,17 @@ class CiTestJobTests(unittest.TestCase):
         for name, condition in expected.items():
             self.assertIn(f"if: ${{{{ {condition} }}}}", steps(self.job)[name], name)
 
+    def test_each_build_keeps_cargos_timing_report_with_the_log(self) -> None:
+        # Catches the evidence of where the build's time goes lost: the build without `--timings`, or a
+        # log upload without its report, would leave the next build change to a guess (specification 22).
+        build = steps(self.job)["Run cargo build --all-targets (retry once on transient failure)"]
+        report = "gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-build-timings.html"
+        self.assertIn("build_command=(cargo build --all-targets --timings)", build)
+        self.assertIn(f'cp target/cargo-timings/cargo-timing.html \\\n                "{report}"', build)
+        self.assertLess(build.index("cp target/cargo-timings/cargo-timing.html"), build.index("exit 0"))
+        for upload in ("Upload test suite log", "Upload test suite log (second attempt)"):
+            self.assertIn(report, steps(self.job)[upload], upload)
+
     def test_the_report_requires_every_shard_of_every_system(self) -> None:
         # Catches a shard whose gate marker the report does not require: a shard that never ran, or whose
         # marker was lost, would pass the run. The shards of macOS and Windows are the full tier's, and a

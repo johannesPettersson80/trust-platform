@@ -442,7 +442,9 @@ jobs:
             PYTHON_BIN=python
           fi
           LOG_PATH="gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.log"
-          build_command=(cargo build --all-targets)
+          # --timings writes cargo's report of how long each crate and test program took to build,
+          # uploaded with the log: the evidence for making the build faster (specification 22).
+          build_command=(cargo build --all-targets --timings)
           build_budget=1800
           if [[ "${{ matrix.os }}" == "ubuntu-latest" ]]; then
             # Two jobs: on the 16 GB runner the build of every target took 1,339 s with one job,
@@ -472,6 +474,10 @@ jobs:
                 echo "cargo build passed only after retry on ${{ matrix.os }}" \
                   | tee -a "gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-retry-rescued.txt"
               fi
+              # Evidence, not a verdict: a missing report warns and never fails the build.
+              cp target/cargo-timings/cargo-timing.html \
+                "gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-build-timings.html" \
+                || echo "::warning title=Build timings::the build wrote no timing report"
               exit 0
             fi
             if [[ "${attempt}" -lt 2 ]]; then
@@ -624,6 +630,7 @@ jobs:
             gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.log
             gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-retry-rescued.txt
             gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-flaky.txt
+            gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-build-timings.html
       - name: Upload test suite log (second attempt)
         if: ${{ always() && steps.test-log.outcome == 'failure' }}
         continue-on-error: true
@@ -635,6 +642,7 @@ jobs:
             gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}.log
             gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-retry-rescued.txt
             gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-flaky.txt
+            gate-artifacts/test-${{ matrix.os }}-${{ matrix.shard }}-build-timings.html
       # Also after a green run: a crash that a passing retry hid is still a crash (G81).
       - name: Name the faulting frame of each crash dump (Windows)
         if: ${{ always() && matrix.os == 'windows-latest' }}

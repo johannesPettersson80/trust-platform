@@ -954,7 +954,9 @@ many shards there are. The steps that run once run in one shard each: the OpenOT
 scan-overhead comparison in the first, the doc tests in the second and the mesh TLS gate
 in the third. Each shard uploads its log and its gate marker, `gate-test-<system>-<n>`,
 and the Release Gate Report requires the marker of every shard: Linux's three on every
-run, and those of macOS and Windows on the full tier.
+run, and those of macOS and Windows on the full tier. Each shard's build writes cargo's
+timing report (`--timings`), uploaded with its log, which shows how long each crate and
+test program took to build.
 
 A failed test runs once more (`--retries 1`) in the same run, and the shard passes when
 that retry passes. The step then names each such flaky test in
