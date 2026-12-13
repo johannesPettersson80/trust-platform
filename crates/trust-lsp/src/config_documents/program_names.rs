@@ -1,8 +1,9 @@
 //! The names of the program's variables that a configuration file's settings hold (specification
 //! 25 §12.6), each with how its setting names a variable: an MQTT driver's `tag` in `io.toml`; the
 //! mesh's `publish` and `subscribe`, an HMI write rule's `path`, an alert's `variable` and the
-//! OpenOT producers in `runtime.toml`; a point's `var` in `opcua_client.toml` and `ads.toml`; and a
-//! plant's command sources and feedback targets in `simulation.toml`.
+//! OpenOT producers in `runtime.toml`; a point's `var` in `opcua_client.toml` and `ads.toml`; a
+//! plant's command sources and feedback targets in `simulation.toml`; and a service's `writes` in
+//! `trust.toml`.
 //! A name is read only where the file writes it as a plain quoted text, as a variable's name is
 //! written; a text with an escape or over several lines names nothing here.
 
@@ -47,6 +48,9 @@ pub(crate) enum NameRule {
     /// An instance of the Control library's `PID`, by its path after `pid:`: a plant's feedback
     /// target.
     PlantController,
+    /// A variable that holds one value, which a service writes, as [`Self::Path`] names it: a text
+    /// of a service's `writes`.
+    ServiceWrite,
 }
 
 /// A name of a variable of the program that a setting holds.
@@ -58,6 +62,9 @@ pub(crate) struct ProgramName {
     pub(crate) bytes: Range<usize>,
     /// How its setting names a variable.
     pub(crate) rule: NameRule,
+    /// The service whose `writes` holds it, as a variable has one service that writes it
+    /// (specification 48 RU-63); `None` in another setting.
+    pub(crate) service: Option<String>,
 }
 
 /// `runtime.toml`: each text of the mesh's `publish`, and each value of its `subscribe`, whose
@@ -142,6 +149,24 @@ pub(super) fn simulation_toml(entries: &Entries) -> Vec<ProgramName> {
     found
 }
 
+/// `trust.toml`: each text of a service's `writes`, `[services.<name>]`, with the service's name,
+/// in the order of the file, as the build reads them (specification 48 RU-63).
+pub(super) fn trust_toml(entries: &Entries) -> Vec<ProgramName> {
+    entries
+        .texts
+        .iter()
+        .filter(|text| {
+            text.element
+                && matches!(text.key.as_slice(), [services, _, writes] if services == "services" && writes == "writes")
+        })
+        .filter_map(|text| {
+            let mut name = plain(text, NameRule::ServiceWrite)?;
+            name.service = Some(text.key[1].clone());
+            Some(name)
+        })
+        .collect()
+}
+
 /// `io.toml`: the `tag` of each mapping of a driver that takes tag mappings, the MQTT driver, as
 /// the runtime decides it.
 pub(super) fn io_toml(entries: &Entries) -> Vec<ProgramName> {
@@ -176,15 +201,19 @@ fn names(entries: &Entries, rule_of: impl Fn(&Text) -> Option<NameRule>) -> Vec<
     entries
         .texts
         .iter()
-        .filter(|text| text.bytes.len() == text.text.len() + 2)
-        .filter_map(|text| {
-            Some(ProgramName {
-                rule: rule_of(text)?,
-                text: text.text.clone(),
-                bytes: text.bytes.start + 1..text.bytes.end - 1,
-            })
-        })
+        .filter_map(|text| plain(text, rule_of(text)?))
         .collect()
+}
+
+/// The name that `text` holds by `rule`, where the file writes it as a plain quoted text, whose
+/// bytes within the quotes are its text.
+fn plain(text: &Text, rule: NameRule) -> Option<ProgramName> {
+    (text.bytes.len() == text.text.len() + 2).then(|| ProgramName {
+        rule,
+        text: text.text.clone(),
+        bytes: text.bytes.start + 1..text.bytes.end - 1,
+        service: None,
+    })
 }
 
 #[cfg(test)]

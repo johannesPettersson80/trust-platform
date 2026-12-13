@@ -465,7 +465,7 @@ fn a_step_that_names_a_property_of_an_instance_is_told() {
 }
 
 /// A step says whether it names a constant, or a member or an element of one, which no write
-/// changes (IEC 61131-3 §6.5.6): a program's `VAR CONSTANT` (`Main.Limit`), an element of a
+/// changes (IEC 61131-3 §6.5.4): a program's `VAR CONSTANT` (`Main.Limit`), an element of a
 /// constant array (`Main.Bounds[1]`) and a configuration's `VAR_GLOBAL CONSTANT` (`MaxTemp`); a
 /// variable and its members are none. Catches a constant not marked, and an element of a constant
 /// taken for a variable that a write changes.

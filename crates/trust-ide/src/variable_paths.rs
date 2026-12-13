@@ -64,7 +64,7 @@ pub struct PathPart {
     /// that is such an instance. `None` for a value and a namespace.
     pub instance_of: Option<SmolStr>,
     /// Whether the step names a constant, or a member or an element of one, which no write
-    /// changes (IEC 61131-3 §6.5.6, `CONSTANT`).
+    /// changes (IEC 61131-3 §6.5.4, `CONSTANT`).
     pub constant: bool,
 }
 

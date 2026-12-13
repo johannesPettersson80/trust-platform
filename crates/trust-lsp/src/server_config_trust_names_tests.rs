@@ -1,0 +1,381 @@
+//! Specification 25 §12.6, the names of `trust.toml`: each text of a service's `writes`, which
+//! names a variable that the service may write (specification 48 RU-63). Each goes to the
+//! declaration of what it names and shows its hover, is underlined as an error where the build
+//! refuses the project with it, and is renamed with what it names. Each expected place, message
+//! and line is worked out by hand from `PROGRAM` and `TRUST` below, and the build's own check of the
+//! same project refuses exactly the texts that are underlined.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use tower_lsp::lsp_types::*;
+use trust_runtime::harness::SourceFile;
+use trust_runtime::native::rust_pous::{layout, write_generated};
+use trust_runtime::native::{check_project, NativeError, Options, Target};
+use trust_runtime::stdlib::conversions::ConversionProfile;
+
+use super::super::StLanguageServer;
+use super::rename::{renamed, with_lines};
+use super::underline::{pulled, underlines, Underline};
+use super::{declared, definition, hover, open_example, open_project, position, range};
+use crate::test_support::test_client;
+
+/// A program that the configuration runs as `Main`, with a variable of each kind of value that a
+/// service's write gives as one value or cannot, an instance, a constant, a namespace's global,
+/// and an instance of a block with a property whose GET returns its variable and whose SET only
+/// assigns it, which the compiled program keeps as an alias that a write may reach
+/// (specification 44 §5.8).
+const PROGRAM: &str = "\
+TYPE
+    Point : STRUCT
+        x : REAL;
+        y : REAL;
+    END_STRUCT;
+    Place : Point;
+    Mode : (Idle, Running);
+    Percent : INT(0..100);
+END_TYPE
+
+NAMESPACE Utility
+VAR_GLOBAL
+    gain : REAL;
+END_VAR
+END_NAMESPACE
+
+FUNCTION_BLOCK Valve
+VAR
+    Position : REAL;
+END_VAR
+PUBLIC PROPERTY Setpoint : REAL
+GET
+    Setpoint := Position;
+END_GET
+SET
+    Position := Setpoint;
+END_SET
+END_PROPERTY
+END_FUNCTION_BLOCK
+
+PROGRAM Line
+VAR
+    target : REAL;
+    speed : INT;
+    point : Point;
+    levels : ARRAY[1..3] OF REAL;
+    handle : REF_TO INT;
+    place : Place;
+    mode : Mode;
+    percent : Percent;
+    label : STRING;
+    delay : TIME;
+    timer : TON;
+    v1 : Valve;
+END_VAR
+VAR CONSTANT
+    limit : INT := 5;
+END_VAR
+speed := speed + 1;
+END_PROGRAM
+
+CONFIGURATION Probe
+RESOURCE Probe ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM Main WITH Fast : Line;
+END_RESOURCE
+END_CONFIGURATION
+";
+
+/// Two services whose `writes` name each kind of thing: what a service writes, a name that names
+/// nothing, a constant, an instance, values that are not one value, a property, a namespace, a
+/// text that is no path, and variables that a service gives again, as `MAIN.TARGET`, or that the
+/// service before it gives, by another spelling, a variable's name alone, or an element.
+const TRUST: &str = "\
+[services.recipe]
+heartbeat = \"500ms\"
+writes = [\"Main.target\", \"speed\", \"Main.nothing\", \"Main.limit\", \"Main.timer\", \"Main.point\", \"Main.levels\", \"Main.handle\", \"Main.place\", \"Main.point.x\", \"Main.levels[2]\", \"MAIN.TARGET\", \"Main. speed\", \"Main.mode\", \"Main.percent\", \"Main.label\", \"Main.delay\", \"Main.v1.Setpoint\", \"Utility\"]
+
+[services.dosing]
+writes = [\"main.Target\", \"Main.levels[3]\", \"Main.Levels[2]\", \"Main.speed\", \"Utility.gain\"]
+";
+
+/// A `runtime.toml` that makes the project's folder a runtime project, whose configuration files
+/// a rename in the program changes (specification 25 §12.6).
+const RUNTIME: &str = "[resource]\nname = \"Probe\"\n";
+
+/// The ending of the message of a value that a service's write cannot give as one value.
+const ONE_VALUE: &str =
+    "a service writes a variable of an elementary type, an enumeration or a subrange.";
+
+/// The underline of `name`, written in `TRUST` in quotes: an error.
+fn error(name: &str, message: &str) -> Underline {
+    (
+        message.to_owned(),
+        DiagnosticSeverity::ERROR,
+        range(TRUST, &format!("\"{name}\""), name),
+    )
+}
+
+/// A server whose project holds `PROGRAM`, `TRUST` and `RUNTIME`, with the URI of each file by its
+/// name.
+async fn project() -> (StLanguageServer, impl Fn(&str) -> Url) {
+    let server = StLanguageServer::new(test_client());
+    server.state.mark_index_first_pass_done();
+    let uri_of = open_project(
+        &server,
+        &[("src/main.st", PROGRAM)],
+        &[("runtime.toml", RUNTIME), ("trust.toml", TRUST)],
+    )
+    .await;
+    (server, uri_of)
+}
+
+/// A text of a service's `writes` goes to the declaration of its variable and shows the
+/// variable's hover: a variable's name alone (`speed`) the variable of the one program instance
+/// that declares it, as the build reads it; an element its array's; a namespace's global the
+/// global. Catches a name alone left unread, an element's index read as a name, and a hover of
+/// another declaration.
+#[tokio::test]
+async fn a_services_write_goes_to_its_declaration() {
+    let (server, uri_of) = project().await;
+    let trust = uri_of("trust.toml");
+    for (name, (marker, declared_name)) in [
+        ("Main.target", ("target : REAL", "target")),
+        ("speed", ("speed : INT", "speed")),
+        ("Main.levels[3]", ("levels : ARRAY", "levels")),
+        ("Utility.gain", ("gain : REAL", "gain")),
+    ] {
+        let at = position(TRUST, &format!("\"{name}\""), name);
+        assert_eq!(
+            definition(&server, trust.clone(), at).await,
+            declared(&uri_of, "src/main.st", PROGRAM, marker, declared_name),
+            "{name}"
+        );
+        let shown = hover(&server, trust.clone(), at)
+            .await
+            .unwrap_or_else(|| panic!("a hover over `{name}`"));
+        assert_eq!(
+            shown.range,
+            Some(range(TRUST, &format!("\"{name}\""), name)),
+            "{name}"
+        );
+    }
+}
+
+/// Each text with which the build refuses the project is underlined as an error, with the reason
+/// of specification 25 §12.6: a name that names nothing; a constant; an instance, which holds no
+/// value; a structure, an array, a reference and an alias of a structure, which a write cannot
+/// give as one value; a text that the build does not read as a path; a namespace; the target that
+/// `recipe` gives again in capitals; and what `dosing` gives after `recipe` gives it: the target
+/// in another case, the element `[2]` and `speed`, which `recipe` names alone. A variable, a
+/// member, an element, an enumeration, a subrange, a string, a time, a namespace's global and a
+/// property that the program keeps as an alias (`Main.v1.Setpoint`), each given once, are not
+/// underlined. Catches a refusal left untold, a value that a write gives as one underlined, two
+/// spellings of one variable taken for two, an alias underlined, and a warning where the build
+/// refuses the project.
+#[tokio::test]
+async fn a_services_write_that_the_build_refuses_is_an_error() {
+    let (server, uri_of) = project().await;
+    let again = |earlier: &str| {
+        format!(
+            "`[services.recipe]` writes this variable already, as `{earlier}`: a variable has one \
+             service that writes it."
+        )
+    };
+    assert_eq!(
+        underlines(&pulled(&server, uri_of("trust.toml")).await),
+        vec![
+            error(
+                "Main.nothing",
+                "Program instance `Main` has no variable `nothing`."
+            ),
+            error(
+                "Main.limit",
+                "`Main.limit` is a constant: the build refuses a service that writes it."
+            ),
+            error(
+                "Main.timer",
+                "`Main.timer` is an instance of `TON`, which holds no value of its own."
+            ),
+            error(
+                "Main.point",
+                &format!("`Main.point` is a structure; {ONE_VALUE}")
+            ),
+            error(
+                "Main.levels",
+                &format!("`Main.levels` is an array; {ONE_VALUE}")
+            ),
+            error(
+                "Main.handle",
+                &format!("`Main.handle` is a reference; {ONE_VALUE}")
+            ),
+            error(
+                "Main.place",
+                &format!("`Main.place` is a structure; {ONE_VALUE}")
+            ),
+            error(
+                "MAIN.TARGET",
+                "`[services.recipe]` writes this variable already, as `Main.target`."
+            ),
+            error(
+                "Main. speed",
+                "The program declares no variable `Main. speed`."
+            ),
+            error("Utility", &format!("`Utility` is a namespace; {ONE_VALUE}")),
+            error("main.Target", &again("Main.target")),
+            error("Main.Levels[2]", &again("Main.levels[2]")),
+            error("Main.speed", &again("speed")),
+        ]
+    );
+}
+
+/// The project's sources, as the build collects them: the program and the generated heartbeats.
+fn sources(root: &Path) -> Vec<SourceFile> {
+    let layout = layout(root).expect("the project's layout");
+    ["src/main.st".to_owned(), layout.services]
+        .into_iter()
+        .map(|label| {
+            let text = std::fs::read_to_string(root.join(&label)).expect("a source");
+            SourceFile::with_path(&label, text)
+        })
+        .collect()
+}
+
+/// Specification 25 §12.6 against specification 48 RU-63: the texts underlined in `trust.toml` are
+/// exactly those that the build's check of the same project refuses (`trust-runtime check`, which
+/// refuses what the build refuses without the toolchain, specification 11 §6.8.1c), each by the
+/// service and the text that its refusal names. Catches the editor and the build that disagree on
+/// any text, whichever rule decides it.
+#[tokio::test]
+async fn the_writes_underlined_are_those_that_the_build_refuses() {
+    let (server, uri_of) = project().await;
+    let trust = uri_of("trust.toml");
+    let told: Vec<String> = underlines(&pulled(&server, trust.clone()).await)
+        .into_iter()
+        .map(|(_, _, at)| quoted_at(TRUST, at))
+        .collect();
+    let root = trust
+        .to_file_path()
+        .expect("a file path")
+        .parent()
+        .expect("the project's folder")
+        .to_path_buf();
+    write_generated(&root).expect("the generated heartbeats");
+    let Err(error) = check_project(
+        &root,
+        &sources(&root),
+        &Options {
+            target: Target::this_cpu().expect("a computer target"),
+            hooks: false,
+        },
+        ConversionProfile::Iec,
+        || {
+            Err(NativeError::Toolchain(
+                "the check of a project without a crate needs no toolchain".to_owned(),
+            ))
+        },
+        &root.join("build/native"),
+    ) else {
+        panic!("the build refuses the project");
+    };
+    let refused: Vec<String> = error
+        .to_string()
+        .lines()
+        .filter_map(|line| {
+            let after = line.split_once("trust.toml: [services.")?.1;
+            let path = after.split_once("] writes \"")?.1;
+            Some(path.split_once('"')?.0.to_owned())
+        })
+        .collect();
+    assert_eq!(told, refused, "{error}");
+}
+
+/// The text of `text` within the quotes around `at`, a range of one line.
+fn quoted_at(text: &str, at: Range) -> String {
+    let line = text
+        .lines()
+        .nth(at.start.line as usize)
+        .expect("the underline's line");
+    line[at.start.character as usize..at.end.character as usize].to_owned()
+}
+
+/// Renaming the variable `target` renames each text of `writes` that names it, whatever its case
+/// (`Main.target`, `MAIN.TARGET`, `main.Target`), part by part, and leaves every other text.
+/// Catches a service's `writes` left out of a rename, and a text renamed whole.
+#[tokio::test]
+async fn a_rename_in_the_program_renames_the_services_writes() {
+    let server = StLanguageServer::new(test_client());
+    server.state.mark_index_first_pass_done();
+    let configs = [("runtime.toml", RUNTIME), ("trust.toml", TRUST)];
+    let uri_of = open_project(&server, &[("src/main.st", PROGRAM)], &configs).await;
+    let recipe = TRUST
+        .lines()
+        .find(|line| line.contains("\"MAIN.TARGET\""))
+        .expect("recipe's writes");
+    let dosing = TRUST
+        .lines()
+        .find(|line| line.contains("\"main.Target\""))
+        .expect("dosing's writes");
+    let recipe_renamed = recipe
+        .replace("\"Main.target\"", "\"Main.setpoint\"")
+        .replace("\"MAIN.TARGET\"", "\"MAIN.setpoint\"");
+    let dosing_renamed = dosing.replace("\"main.Target\"", "\"main.setpoint\"");
+    assert_eq!(
+        renamed(
+            &server,
+            &uri_of,
+            &configs,
+            ("src/main.st", PROGRAM),
+            ("target : REAL", "target"),
+            "setpoint"
+        )
+        .await,
+        BTreeMap::from([(
+            "trust.toml",
+            with_lines(
+                TRUST,
+                &[
+                    (recipe, recipe_renamed.as_str()),
+                    (dosing, dosing_renamed.as_str())
+                ]
+            )
+        )])
+    );
+}
+
+/// The shipped example `rust_service` gives its service `price` the one variable that it writes,
+/// `Heater.price_setpoint`, of the program that its configuration runs as `Heater`. It is not
+/// underlined, and it goes to the variable's declaration. Catches the example's own service
+/// underlined.
+#[tokio::test]
+async fn the_examples_service_writes_what_it_may() {
+    let server = StLanguageServer::new(test_client());
+    server.state.mark_index_first_pass_done();
+    let root = open_example(
+        &server,
+        "rust_service",
+        &[
+            "src/Main.st",
+            "src/config.st",
+            "src/generated/services.st",
+            "trust.toml",
+        ],
+    )
+    .await;
+    let trust = Url::from_file_path(root.join("trust.toml")).expect("a file URI");
+    let text = std::fs::read_to_string(root.join("trust.toml")).expect("the example's trust.toml");
+    assert_eq!(underlines(&pulled(&server, trust.clone()).await), vec![]);
+    let main = Url::from_file_path(root.join("src/Main.st")).expect("a file URI");
+    let source = std::fs::read_to_string(root.join("src/Main.st")).expect("the example's source");
+    assert_eq!(
+        definition(
+            &server,
+            trust,
+            position(&text, "\"Heater.price_setpoint\"", "Heater.price_setpoint")
+        )
+        .await,
+        Some(GotoDefinitionResponse::Scalar(Location {
+            uri: main,
+            range: range(&source, "price_setpoint AT %MD0", "price_setpoint"),
+        }))
+    );
+}
