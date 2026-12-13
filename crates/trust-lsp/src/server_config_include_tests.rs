@@ -196,6 +196,32 @@ async fn an_include_entry_is_told_up_to_a_hundred_thousand_values() {
     );
 }
 
+/// Each element of an array counts one value at least, also an element of a structure without
+/// members, which holds no value but which the editor would build to list the historian's names:
+/// a program with 100,001 of them holds more than 100,000 values, and its `include` entries are
+/// neither listed nor underlined. Catches such an array counted as no value, which passes the
+/// limit, so that a large one, or one whose structure is empty while it is being written, is built
+/// element by element and holds up the editor or exhausts its memory.
+#[tokio::test]
+async fn an_array_of_an_empty_structure_counts_its_elements() {
+    let text =
+        "[runtime.observability]\nmode = \"allowlist\"\ninclude = [\"Empties[1]\", \"Nothing\"]\n";
+    let source = "TYPE\n    Empty : STRUCT\n    END_STRUCT;\nEND_TYPE\n\n\
+                  VAR_GLOBAL\n    Empties : ARRAY[1..100001] OF Empty;\nEND_VAR\n";
+    let (server, runtime) = project(&[("src/Empties.st", source)], text).await;
+    let shown = listed(&server, &runtime, text, "Empties[1]").await;
+    assert!(
+        shown
+            .as_deref()
+            .is_none_or(|text| !text.starts_with("**Matches")),
+        "{shown:?}"
+    );
+    assert_eq!(
+        pattern_underlines(&pulled(&server, runtime).await),
+        Vec::new()
+    );
+}
+
 /// A program being written whose blocks hold each other: `Outer` holds a `Looped`, which holds an
 /// `Outer`.
 const NESTED: &str = "\

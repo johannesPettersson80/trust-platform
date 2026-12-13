@@ -49,10 +49,12 @@ pub fn whole_starting_value(registry: &TypeRegistry, type_id: TypeId) -> Option<
 
 /// How many single values [`whole_starting_value`] gives a variable of the type `type_id` of
 /// `registry`: one for a value of an elementary type, an enumeration or a reference; each
-/// element's for an array; each member's for a structure or a union; none for an instance's, which
-/// holds no value of its own, nor for a type that `registry` does not hold. A type that holds
-/// itself counts as many as can be counted, `u64::MAX`, as does a count beyond, so that a caller
-/// can refuse a variable too large to build before it builds it.
+/// element's for an array, each element counting one at least, so that an array of elements that
+/// hold no value, such as structures without members, empty arrays or instances, counts its
+/// elements, which are built or held all the same; each member's for a structure or a union; none
+/// for an instance's, which holds no value of its own, nor for a type that `registry` does not
+/// hold. A type that holds itself counts as many as can be counted, `u64::MAX`, as does a count
+/// beyond, so that a caller can refuse a variable too large to build before it builds it.
 #[must_use]
 pub fn value_count(registry: &TypeRegistry, type_id: TypeId) -> u64 {
     if !finite(registry, type_id) {
@@ -164,7 +166,7 @@ fn count(registry: &TypeRegistry, type_id: TypeId, known: &mut HashMap<TypeId, u
                 let span = upper.saturating_sub(*lower).saturating_add(1).max(0);
                 elements.saturating_mul(u64::try_from(span).unwrap_or(0))
             });
-            elements.saturating_mul(count(registry, *element, known))
+            elements.saturating_mul(count(registry, *element, known).max(1))
         }
         Some(Type::Struct { fields, .. }) => fields
             .iter()

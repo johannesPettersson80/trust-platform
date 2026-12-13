@@ -3332,9 +3332,10 @@ that its easier to read them".)
   `%IX0.1` holds (IEC 61131-3 §6.5.5, Table 16), is neither listed nor
   underlined either: the editor does not list those variables. Nor is an
   `include` entry where the program holds more than 100,000 values, counting
-  the value of each variable, member and element and each instance of a
-  function block or a class: the editor does not list so many, so that a large
-  array, or a bound mistyped as one, does not hold it up. An empty
+  the value of each variable, member and element, each element as one at
+  least, such as one of a structure without members, and each instance of a
+  function block or a class: the editor does not list so many, so that a
+  large array, or a bound mistyped as one, does not hold it up. An empty
   text is not underlined, nor is a pattern of a file in a folder whose program
   the editor does not analyse. The hover and the underline follow the
   program, as a name's do.
