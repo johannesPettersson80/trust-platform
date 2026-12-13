@@ -254,6 +254,8 @@ Accepted keys:
 - `listen`
 - `auth = "local" | "token"`
 - `tls`
+- `[runtime.web.hmi]`: the users and the write policy of the runtime HMI (see
+  [below](#runtimewebhmi))
 
 `auth` decides who may use the web pages' data and the web API:
 
@@ -274,6 +276,113 @@ Validation constraints:
 | `auth = "token"` | `runtime.control.auth_token` must be set | `auth = "token"` with `runtime.control.auth_token = "secret"` |
 | `tls = true` | `runtime.tls.mode` must not be `"disabled"` | enable `[runtime.tls]` before serving HTTPS |
 | remote listen + `runtime.tls.require_remote = true` | `tls` must be `true` | `listen = "0.0.0.0:8080"` requires `tls = true` |
+
+### `[runtime.web.hmi]`
+
+Who may log in to the runtime HMI at `/hmi`, how long a login lasts, and which points its controls
+may write (specification 39 §12).
+
+Defaults when omitted:
+
+```toml
+[runtime.web.hmi]
+idle_minutes = 15
+session_hours = 12
+```
+
+Without a `[[runtime.web.hmi.user]]` table nobody can log in, so the display shows its values and
+accepts no command. Without a `[[runtime.web.hmi.write]]` table no point can be written: the write
+policy refuses every point that it does not name.
+
+Accepted keys:
+
+- `idle_minutes`: a session ends after this many minutes without a command or interaction.
+- `session_hours`: a session ends after this many hours, whatever its activity.
+- `[[runtime.web.hmi.user]]`, one table for each user:
+  - `name`: the name that the user logs in with;
+  - `role = "viewer" | "operator" | "engineer"`: a `viewer` sees the pages and their values, an
+    `operator` also uses the controls that an operator may, and an `engineer` may do whatever an
+    operator may and what needs an engineer, such as writing the points that only an engineer may
+    write and changing settings;
+  - `password`: the hash of the password, `pbkdf2-sha256:<iterations>:<salt>:<hash>`, which
+    [`trust-runtime hmi-password`](../cli/trust-runtime.md#hmi-password) prints and the HMI
+    Builder's **Add user…** writes. Never write the password itself.
+- `[[runtime.web.hmi.write]]`, one table for each rule of the write policy:
+  - `path`: the point that the rule covers, named as an HMI binding names it: a global, or a
+    variable of a program instance, or a member or an element below one, such as `Tank.Setpoint`.
+    `Loop.Tuning.*` covers every point below `Loop.Tuning`, but not `Loop.Tuning` itself. Letter
+    case does not count;
+  - `role = "operator" | "engineer"`: the lowest role that may write the point;
+  - `min`, `max`: the lowest and the highest number that may be written. Each is optional.
+
+How the write policy applies:
+
+- Where several rules cover a point, the most specific one applies: the rule for the point's own
+  path, else the `.*` rule with the longest path. With `Loop.*` for an `operator` and
+  `Loop.Tuning.*` for an `engineer`, `Loop.Setpoint` needs an operator and `Loop.Tuning.Gain` an
+  engineer.
+- `min` and `max` limit a number that a control writes. A number outside them is refused, and the
+  refusal says which limit it breaks.
+- A control on a page can narrow its rule, never widen it: the control's own `role` can only raise
+  the role needed, and its own `min` and `max` can only narrow the limits. A control that needs
+  more than the rules allow is an error in the HMI Builder; its quick fix **Allow writing** adds
+  the rule that the control needs to this file.
+- A control's method command, such as a motor's `Start`, needs no write rule. It needs the control's
+  own role, `operator` unless the control says `engineer`, raised to the rule's role when a rule
+  covers the instance.
+- Every command needs the login of a named user, so that the audit log names a person, even where
+  `auth = "local"` lets the browser in as Admin. After five wrong passwords, a user is refused for
+  a minute; other users are not.
+
+This is the policy of the example `hmi_tank_level` (its demo users' passwords equal their names;
+the hashes are left out here). The operator changes the level setpoint between 0.2 m and 2.6 m and
+runs the pump; only the engineer may simulate a motor overload, to try the trip:
+
+```toml
+[runtime.web.hmi]
+idle_minutes = 15
+
+[[runtime.web.hmi.user]]
+name = "operator"
+role = "operator"
+password = "pbkdf2-sha256:600000:<salt>:<hash>"
+
+[[runtime.web.hmi.user]]
+name = "engineer"
+role = "engineer"
+password = "pbkdf2-sha256:600000:<salt>:<hash>"
+
+[[runtime.web.hmi.write]]
+path = "Tank.Setpoint"
+role = "operator"
+min = 0.2
+max = 2.6
+
+[[runtime.web.hmi.write]]
+path = "Tank.PumpRun"
+role = "operator"
+
+[[runtime.web.hmi.write]]
+path = "Tank.OverloadTest"
+role = "engineer"
+```
+
+Validation constraints:
+
+| Condition | Requirement | Example |
+| --- | --- | --- |
+| `idle_minutes`, `session_hours` | at least 1 | `idle_minutes = 0` is refused |
+| a user's `name` | not empty, and no two users share it, whatever its case | `Anna` and `anna` are refused |
+| a user's `role` | `viewer`, `operator` or `engineer` | `role = "admin"` is refused |
+| a user's `password` | a hash of at least 10,000 iterations | the output of `trust-runtime hmi-password` |
+| a rule's `path` | a point's path, optionally ending with `.*` | `Tank.Setpoint`, `Loop.Tuning.*` |
+| a rule's `role` | `operator` or `engineer` | `role = "viewer"` is refused |
+| a rule's `min`, `max` | numbers, `min` not above `max` | `min = 5.0` with `max = 1.0` is refused |
+
+A section that breaks a constraint stops the runtime's start, and `trust-runtime check` refuses it;
+the message names the key. In VS Code, a rule's `path` goes to the declaration of its point, and a
+`path` that names nothing in the program is underlined as a warning, as the rule then covers no
+point (see [Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
 ### `[runtime.tls]`
 
@@ -660,6 +769,12 @@ producer_instances = ["First.OotProducer", "Second.OotProducer"]
 The runtime drains the listed instances in order and serializes their records
 through one shared-memory writer.
 
+In VS Code, a producer goes to the declaration of its function block instance, and
+one that names none is underlined as an error, as the runtime would fault at its
+first scan; the generated `OotProducer` of a program with an OpenOT attribute is
+taken though no source declares it (see
+[Editing them in VS Code](index.md#editing-them-in-vs-code)).
+
 #### `[runtime.openot.persistence]`
 
 This optional child section starts the off-scan canonical document consumer.
@@ -767,6 +882,13 @@ Each alert needs:
 | `variable` | required, a name the historian records (above) | `"Main.Pressure"` |
 | `above` / `below` | provide at least one threshold | `above = 8.5` |
 | `debounce_samples` | must be `>= 1` | `debounce_samples = 3` |
+
+The alert compares the recorded value as a number: a BOOL as 0 or 1, a time or a date as the number that the
+historian records. A string, a character or an enumeration's value is recorded as text and breaches no limit, and so
+does a name that the historian does not record, such as one that no `include` entry records in `allowlist` mode:
+such an alert never fires. Letter case counts in `variable`. In VS Code, `variable` goes to the declaration of its
+variable, and is underlined where the alert would never fire (see
+[Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
 ### `[runtime.opcua]`
 

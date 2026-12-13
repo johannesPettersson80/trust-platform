@@ -100,3 +100,196 @@ fn a_global_of_a_namespace_commands_the_plant_and_receives_its_feedback() {
 
     assert!((value(harness.runtime(), "GVL_IO.Measurement") - 19.0).abs() < 1e-12);
 }
+
+/// A plant converts a program variable of an integer type, a bit string, `REAL` or `LREAL`,
+/// whatever its number (an `LINT` past 2^53, an `LWORD` at its largest, a `LREAL` that is no
+/// number), and no `BOOL`, time, string, character or enumeration's value (Specification 46 §13.1:
+/// integer, bit-string, `REAL` and `LREAL` values are converted; `BOOL`, character, string,
+/// aggregate and reference commands are invalid). Catches a type that the plant's reads and writes
+/// refuse told as one that it converts, a bit string that they convert told as one that they
+/// refuse, and a value's number counted in place of its type.
+#[test]
+fn a_plant_converts_a_variable_of_an_integer_or_bit_string_type_real_or_lreal() {
+    use crate::value::{Duration, EnumValue, Value};
+    let numbers = [
+        Value::SInt(-1),
+        Value::Int(0),
+        Value::DInt(0),
+        Value::LInt(i64::MAX),
+        Value::USInt(0),
+        Value::UInt(0),
+        Value::UDInt(0),
+        Value::ULInt(u64::MAX),
+        Value::Byte(0),
+        Value::Word(0),
+        Value::DWord(0),
+        Value::LWord(u64::MAX),
+        Value::Real(0.5),
+        Value::LReal(f64::NAN),
+    ];
+    for value in numbers {
+        assert!(plant_converts(&value), "{value:?}");
+    }
+    let others = [
+        Value::Bool(true),
+        Value::Time(Duration::from_millis(250)),
+        Value::String("Idle".into()),
+        Value::Char(b'A'),
+        Value::Enum(Box::new(EnumValue::from_canonical_parts(
+            "STATE".into(),
+            "Idle".into(),
+            0,
+        ))),
+    ];
+    for value in others {
+        assert!(!plant_converts(&value), "{value:?}");
+    }
+}
+
+/// The editor reads a plant's text as the runtime's parser does (Specification 46 §13.1, §13.2): an
+/// address, also after spaces, names nothing of the program; a dotted path names a variable; a
+/// feedback target's `pid:` names the Control.PID instance after it; and a `pid:` command source,
+/// which the runtime refuses, and a text that is no path of names, such as an array element or a
+/// name with a space, name nothing. Catches a text read otherwise than the parser reads it.
+#[test]
+fn a_plant_text_names_what_the_runtime_reads_in_it() {
+    assert_eq!(plant_name(" %QL0", true), None);
+    assert_eq!(
+        plant_name("Main.Command", true),
+        Some(PlantName::Variable("Main.Command"))
+    );
+    assert_eq!(
+        plant_name("GVL_IO.lrLevel", false),
+        Some(PlantName::Variable("GVL_IO.lrLevel"))
+    );
+    assert_eq!(
+        plant_name("pid:Main.TIC101", false),
+        Some(PlantName::Controller("Main.TIC101"))
+    );
+    assert_eq!(plant_name("pid:Main.TIC101", true), None);
+    assert_eq!(plant_name("pid:Main.TIC[1]", false), None);
+    assert_eq!(plant_name("Main.Levels[1]", false), None);
+    assert_eq!(plant_name("Main. Command", true), None);
+    assert_eq!(plant_name("", true), None);
+}
+
+/// A `pid:` target names an instance of `Control.PID` or of a block derived from it, whatever its
+/// members; an instance of a block named `PID` counts only with the controller's parameter record
+/// and state, `ParametersValue` and `StateValue`; and an instance of any other block is none
+/// (Specification 46 §13.2). Each answer is worked out from that rule for the blocks and members
+/// given. Catches a `PID` without its record or state taken for the Control library's, and the
+/// library's own refused for the members that it need not be asked for.
+#[test]
+fn a_plant_controller_is_the_control_librarys_pid() {
+    let controller = |blocks: &[&str], members: &[&str]| {
+        is_plant_controller(
+            |name| blocks.iter().any(|block| block.eq_ignore_ascii_case(name)),
+            |member| members.iter().any(|it| it.eq_ignore_ascii_case(member)),
+        )
+    };
+    assert!(controller(&["Control.PID"], &[]));
+    assert!(controller(&["PID"], &["ParametersValue", "StateValue"]));
+    assert!(!controller(&["PID"], &["ParametersValue"]));
+    assert!(!controller(&["PID"], &["StateValue"]));
+    assert!(!controller(
+        &["Plant.PID"],
+        &["ParametersValue", "StateValue"]
+    ));
+    assert!(!controller(
+        &["LowPass"],
+        &["ParametersValue", "StateValue"]
+    ));
+    assert_eq!(
+        PLANT_CONTROLLER_MEMBERS,
+        ["HeldMeasurement", "MeasurementHeld"]
+    );
+}
+
+/// Specification 46 §13.2 and IEC 61131-3 §6.5.2.1 (`CONSTANT`: the variable cannot be modified):
+/// a symbolic feedback target is written as every named write is, so a constant of the program and
+/// a constant global of a namespace each fault the plant at its first publish, naming the target
+/// and saying why, and keep their value. Worked by hand: the static gain 0.5 of the command 38.0
+/// would write 19.0; each constant still reads its declared value, 5.0 and 7.0. Catches the read
+/// path's resolution, which wrote the constant at every publish (G670).
+#[test]
+fn a_constant_feedback_target_faults_the_plant_and_keeps_its_value() {
+    let source = "NAMESPACE GVL_IO VAR_GLOBAL CONSTANT Ceiling : LREAL := 7.0; END_VAR \
+                  END_NAMESPACE \
+                  PROGRAM Main VAR Command : LREAL := 38.0; Measurement : LREAL; END_VAR \
+                  VAR CONSTANT Limit : LREAL := 5.0; END_VAR END_PROGRAM";
+    for (target, declared) in [("Main.Limit", 5.0), ("GVL_IO.Ceiling", 7.0)] {
+        let config =
+            load(&plants(&[target])).expect("a target is checked when the plant publishes");
+        let mut harness = TestHarness::from_source(source).unwrap();
+        let mut system = PlantSystem::new(&config.plant_system);
+        system
+            .advance(Duration::from_millis(100), harness.runtime())
+            .unwrap();
+        let error = system
+            .publish(harness.runtime_mut())
+            .expect_err("a constant is never written");
+        let message = error.to_string();
+        assert!(
+            message.contains(&format!("plant signal {target}"))
+                && message.contains("is a constant"),
+            "{target}: {message}"
+        );
+        assert!(
+            (value(harness.runtime(), target) - declared).abs() < 1e-12,
+            "{target} keeps its value"
+        );
+    }
+}
+
+/// Specification 46 §13.1 and §13.2: a bit string is a plant signal as an integer is, read and
+/// written as the unsigned integer of its width, as the address form does. Worked by hand with the
+/// static gain 0.5: the command `Main.Command : WORD := 40000` is 40000, not the -25536 of a signed
+/// read, and gives 20000 in an `LWORD` target; a `DWORD` 400 gives 200, which a `BYTE` holds, as a
+/// signed byte could not. A command of 600 gives 300, past a `BYTE`'s 255, so the plant faults
+/// naming the target, which keeps its 7. Catches the symbolic form's refusal of a bit string
+/// (`TypeMismatch`, G668) and a bit string read or written signed.
+#[test]
+fn a_bit_string_signal_is_read_and_written_as_an_unsigned_integer() {
+    use crate::value::Value;
+    let measured = |harness: &TestHarness| {
+        harness
+            .runtime()
+            .with_program_view(|program| program.value("Main.Measurement"))
+    };
+    for (command, given, target, expected) in [
+        ("WORD", 40_000, "LWORD", Value::LWord(20_000)),
+        ("DWORD", 400, "BYTE", Value::Byte(200)),
+    ] {
+        let source = format!(
+            "PROGRAM Main VAR Command : {command} := {given}; Measurement : {target}; END_VAR \
+             END_PROGRAM"
+        );
+        let config = load(&plants(&["Main.Measurement"])).unwrap();
+        let mut harness = TestHarness::from_source(&source).unwrap();
+        let mut system = PlantSystem::new(&config.plant_system);
+        system
+            .advance(Duration::from_millis(100), harness.runtime())
+            .unwrap();
+        system.publish(harness.runtime_mut()).unwrap();
+        assert_eq!(
+            measured(&harness),
+            Some(expected),
+            "{command} into {target}"
+        );
+    }
+
+    let config = load(&plants(&["Main.Measurement"])).unwrap();
+    let mut harness = TestHarness::from_source(
+        "PROGRAM Main VAR Command : WORD := 600; Measurement : BYTE := 7; END_VAR END_PROGRAM",
+    )
+    .unwrap();
+    let mut system = PlantSystem::new(&config.plant_system);
+    system
+        .advance(Duration::from_millis(100), harness.runtime())
+        .unwrap();
+    let error = system
+        .publish(harness.runtime_mut())
+        .expect_err("300 is past a BYTE's 255");
+    assert!(error.to_string().contains("Main.Measurement"), "{error}");
+    assert_eq!(measured(&harness), Some(Value::Byte(7)));
+}

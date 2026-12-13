@@ -385,6 +385,85 @@ fn a_step_that_names_an_instance_says_of_what() {
     );
 }
 
+/// The text of the source that declares a program is found by the program's name, in any letter
+/// case; a function block's name and a name that nothing declares find none. Catches the source
+/// of a configuration's program instance or of a block given for a program's.
+#[test]
+fn a_programs_source_is_found_by_its_name() {
+    let project = Project::new(CONFIGURED);
+    let paths = ProgramPaths::new(&project.db, FileId(1));
+    assert_eq!(
+        paths
+            .program_source("mainprogram")
+            .as_deref()
+            .map(String::as_str),
+        Some(PROGRAMS)
+    );
+    assert_eq!(paths.program_source("Main"), None);
+    assert_eq!(paths.program_source("Pump"), None);
+    assert_eq!(paths.program_source("Missing"), None);
+}
+
+/// Function blocks with properties, the second one's inherited, and a program, which runs under
+/// its own name, that holds an instance of each.
+const VALVES: &[&str] = &[
+    "\
+FUNCTION_BLOCK Valve
+VAR
+    Position : REAL;
+END_VAR
+PUBLIC PROPERTY Setpoint : REAL
+GET
+    Setpoint := Position;
+END_GET
+SET
+    Position := Setpoint;
+END_SET
+END_PROPERTY
+METHOD PUBLIC Close
+    Position := 0.0;
+END_METHOD
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK BigValve EXTENDS Valve
+END_FUNCTION_BLOCK
+",
+    "\
+PROGRAM Line
+VAR
+    V1 : Valve;
+    V2 : BigValve;
+    Speed : REAL;
+END_VAR
+END_PROGRAM
+",
+];
+
+/// A path whose first step that names nothing names a property of the instance before it, its
+/// block's own or inherited, in any letter case, is told apart from one that names nothing
+/// (specification 39 §7 item 2): `Line.V1.Setpoint` and `Line.V2.Setpoint`, which `BigValve`
+/// inherits, name one. A variable (`Line.V1.Position`), a method (`Line.V1.Close`), a name that
+/// the block does not declare, a name below a value and a name of the program itself name none.
+/// Catches an inherited property missed, a variable or a method taken for a property, and a
+/// property looked for below a value.
+#[test]
+fn a_step_that_names_a_property_of_an_instance_is_told() {
+    let project = Project::new(VALVES);
+    let paths = ProgramPaths::new(&project.db, FileId(1));
+    assert!(paths.names_property(&[Name("Line"), Name("V1"), Name("Setpoint")]));
+    assert!(paths.names_property(&[Name("line"), Name("v2"), Name("SETPOINT")]));
+    for steps in [
+        &[Name("Line"), Name("V1"), Name("Position")][..],
+        &[Name("Line"), Name("V1"), Name("Close")],
+        &[Name("Line"), Name("V1"), Name("Missing")],
+        &[Name("Line"), Name("Speed"), Name("Setpoint")],
+        &[Name("Line"), Name("Setpoint")],
+        &[Name("Setpoint")],
+    ] {
+        assert!(!paths.names_property(steps), "{steps:?}");
+    }
+}
+
 /// A step says whether it names a constant, or a member or an element of one, which no write
 /// changes (IEC 61131-3 §6.5.6): a program's `VAR CONSTANT` (`Main.Limit`), an element of a
 /// constant array (`Main.Bounds[1]`) and a configuration's `VAR_GLOBAL CONSTANT` (`MaxTemp`); a
@@ -634,4 +713,102 @@ fn an_instances_members_are_listed_as_the_runtime_names_them() {
         ]
     );
     assert_eq!(members_of("Line.Speed"), Vec::new());
+}
+
+/// The type of what a path names is its declaration's, through the path's members and elements
+/// (specification 25 §12.6, a plant's value): `REAL` for `Main.Speed`, `Main.Tank.Level`,
+/// `Main.Levels[2]`, `TempA` and `Utility.Pressure`; `INT` for the constant `Main.Limit`; the
+/// structure `TankData` for `Main.Tank` and the block `Pump` for `Main.P101`; and none for the
+/// program instance `Main`, the namespace `Utility` and a name that names nothing. Catches the type
+/// of a step before the last given, a program instance or a namespace given a type, and a path
+/// that names nothing given one.
+#[test]
+fn the_type_of_what_a_path_names_is_its_declarations() {
+    let project = Project::new(CONFIGURED);
+    let paths = ProgramPaths::new(&project.db, FileId(1));
+    let types = paths.declaration_types();
+    let type_of = |steps: &[PathStep<'_>]| {
+        paths
+            .type_of(steps)
+            .map(|ty| types.type_name(ty).expect("a named type").to_string())
+    };
+    let named = |name: &str| Some(name.to_owned());
+    assert_eq!(type_of(&[Name("Main"), Name("Speed")]), named("REAL"));
+    assert_eq!(
+        type_of(&[Name("main"), Name("TANK"), Name("Level")]),
+        named("REAL")
+    );
+    assert_eq!(
+        type_of(&[Name("Main"), Name("Levels"), Index(&[2])]),
+        named("REAL")
+    );
+    assert_eq!(type_of(&[Name("TempA")]), named("REAL"));
+    assert_eq!(type_of(&[Name("Utility"), Name("Pressure")]), named("REAL"));
+    assert_eq!(type_of(&[Name("Main"), Name("Limit")]), named("INT"));
+    assert_eq!(type_of(&[Name("Main"), Name("Tank")]), named("TankData"));
+    assert_eq!(type_of(&[Name("Main"), Name("P101")]), named("Pump"));
+    for steps in [
+        &[Name("Main")][..],
+        &[Name("Utility")],
+        &[Name("Main"), Name("Missing")],
+    ] {
+        assert_eq!(paths.type_of(steps), None, "{steps:?}");
+    }
+}
+
+/// The Control library's `PID` in its namespace, a block derived from it, a block `PID` outside
+/// any namespace, and a program, which runs under its own name, with an instance of each.
+const CONTROLLERS: &[&str] = &[
+    "\
+NAMESPACE Control
+FUNCTION_BLOCK PID
+VAR
+    Output : REAL;
+END_VAR
+END_FUNCTION_BLOCK
+END_NAMESPACE
+
+FUNCTION_BLOCK TunedPid EXTENDS Control.PID
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK PID
+VAR
+    Output : REAL;
+END_VAR
+END_FUNCTION_BLOCK
+",
+    "\
+PROGRAM Loop
+VAR
+    TIC101 : Control.PID;
+    TIC102 : TunedPid;
+    Own : PID;
+    Speed : REAL;
+END_VAR
+END_PROGRAM
+",
+];
+
+/// An instance is of its block, named with the block's namespaces, `Control.PID`, and of each
+/// block that it derives from, in any letter case; a block outside any namespace is named by its
+/// own name. A value, a program instance and a namespace are instances of nothing. This is how the
+/// runtime asks it of the compiled program (`ProgramRead::is_a`), for a plant's `pid:`
+/// (specification 46 §13.2). Catches a block named without its namespace, so that another block
+/// `PID` passes for the Control library's, a base left out, and a program taken for a block's
+/// instance.
+#[test]
+fn an_instance_is_of_its_block_and_of_the_blocks_it_derives_from() {
+    let project = Project::new(CONTROLLERS);
+    let paths = ProgramPaths::new(&project.db, FileId(1));
+    let of = |steps: &[PathStep<'_>], name: &str| paths.is_instance_of(steps, name);
+    assert!(of(&[Name("Loop"), Name("TIC101")], "Control.PID"));
+    assert!(of(&[Name("loop"), Name("tic101")], "CONTROL.pid"));
+    assert!(!of(&[Name("Loop"), Name("TIC101")], "PID"));
+    assert!(of(&[Name("Loop"), Name("TIC102")], "TunedPid"));
+    assert!(of(&[Name("Loop"), Name("TIC102")], "Control.PID"));
+    assert!(of(&[Name("Loop"), Name("Own")], "PID"));
+    assert!(!of(&[Name("Loop"), Name("Own")], "Control.PID"));
+    assert!(!of(&[Name("Loop"), Name("Speed")], "REAL"));
+    assert!(!of(&[Name("Loop")], "Loop"));
+    assert!(!of(&[Name("Control")], "Control"));
 }

@@ -269,7 +269,7 @@ deactivate ide
 state --> handlers
 deactivate state
 handlers -> handlers : the HMI files' bindings (spec 39 §7.8)
-handlers -> state : config_name_renames: config_documents.open_texts()\nthe project's runtime.toml, io.toml, opcua_client.toml,\nads.toml as the editor holds them, else from disk (spec 25 §12.6)
+handlers -> state : config_name_renames: config_documents.open_texts()\nthe project's runtime.toml, io.toml, opcua_client.toml,\nads.toml, simulation.toml as the editor holds them, else from disk (spec 25 §12.6)
 handlers -> state : with_database: goto_definition(offset) = the target;\nProgramPaths::resolve(name) for each name
 handlers -> handlers : a TextEdit for each name's part\nwhose declaration is the target's
 handlers --> lsp : WorkspaceEdit
@@ -473,7 +473,7 @@ server --> client
 
 == Hover / Go to Definition on a variable's name in a configuration file ==
 
-client -> server : hover / goto definition\n(runtime.toml, io.toml, ads.toml, opcua_client.toml)
+client -> server : hover / goto definition\n(runtime.toml, io.toml, ads.toml, opcua_client.toml,\nsimulation.toml)
 server -> lsp : hover(params) / goto_definition(params)
 activate lsp
 lsp -> state : config_documents.program_name_at(uri, position)\nthe document's TOML texts with their bytes;\nthe file's settings that name a variable
@@ -490,7 +490,7 @@ ide --> state : Option<Vec<PathPart>>
 deactivate ide
 state --> handlers
 deactivate state
-handlers -> handlers : the setting's rule\n(an MQTT tag: Instance.Variable; a point's var: a global)
+handlers -> handlers : the setting's rule\n(an MQTT tag, a producer: Instance.Variable; a point's var:\na global; a write rule's path: a point, or below one with .*;\nan alert's variable: a value; a plant's signal: a variable,\nafter pid: an instance)
 handlers -> handlers : hover: handlers::hover at the declaration,\nover the whole name
 handlers --> lsp : Option<Hover> / Option<Location>
 deactivate handlers
@@ -511,19 +511,26 @@ client -> server : didOpen / didChange\n(a configuration file, or a source)
 server -> lsp : did_open(params) / did_change(params)
 activate lsp
 lsp -> handlers : did_open / did_change (a source)
-lsp -> handlers : publish_open_naming_documents(client, state)\neach open runtime.toml, io.toml, ads.toml,\nopcua_client.toml that names a variable
+lsp -> handlers : publish_open_naming_documents(client, state)\neach open runtime.toml, io.toml, ads.toml,\nopcua_client.toml, simulation.toml that names a variable
 activate handlers
 handlers -> handlers : checked_document_diagnostics(state, uri)\nwaits for the index's first pass;\nthe runtime's refusal of the text
-handlers -> handlers : config_name_diagnostics(state, uri, names)
+handlers -> handlers : config_name_diagnostics(state, uri, text, names)
 handlers -> state : with_database(|db| ...)
 activate state
-state -> ide : ProgramPaths::resolve_prefix(steps)
+state -> ide : ProgramPaths::resolve_prefix(steps);\nnames_property(steps) (a write rule's path);\nprogram_source(program) (a producer)
 activate ide
 ide --> state : the parts as far as they name something,\neach with what it is an instance of
 deactivate ide
+opt an alert's variable that names a value
+state -> ide : ProgramPaths::variables(), members(variable)\n(historian_values: at most 100,000 values)
+end
+opt a plant's signal (simulation.toml) that names a variable, or after pid: what it names
+state -> ide : ProgramPaths::type_of(steps), declaration_types();\nis_instance_of(steps, block), resolve(steps + member)
+end
 state --> handlers
 deactivate state
-handlers -> handlers : the setting's rule and message;\nerror (tag, var) or warning (mesh)
+handlers -> handlers : trust_runtime::openot_authoring::generates_producer\n(a program's OotProducer, spec 27 §10.3);\ntrust_runtime::historian::recordable_values / included_names\n(what the historian records, and as a number; spec 11);\ntrust_runtime::simulation::plant_converts (starting_value) /\nis_plant_controller (what a plant takes; spec 46 §13.1-13.2)
+handlers -> handlers : the setting's rule and message;\nerror (tag, var, producer, plant's signal) or warning\n(mesh, write rule, alert)
 handlers -> client : textDocument/publishDiagnostics\n(code config.variable)
 handlers --> lsp
 deactivate handlers

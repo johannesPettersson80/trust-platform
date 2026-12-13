@@ -190,7 +190,7 @@ impl super::PlantInstance {
                     | super::signal::PlantSignal::Controller(_) => None,
                 })
                 .map(|(symbol, value)| {
-                    let (at, current) = super::signal::resolve(program, symbol)?;
+                    let (at, current) = super::signal::resolve_target(program, symbol)?;
                     let encoded =
                         super::numeric_io::encode_storage(&current, value).map_err(|error| {
                             RuntimeError::SimulationFault(

@@ -34,7 +34,7 @@ can, so a finding costs a fix in its own pull request, never another release rou
    of what changed and of the crates and test files that use it, on the builder. Read the diff for
    logic in TypeScript. Nothing else locally: the full suites run in CI (step 3).
 3. **CI is the gate, in two tiers** (owner, 12 December 2026; specification 22, "Pull-request
-   tiers"). A pull request runs the quick tier: CI's Tier, Format, Clippy, `Test (ubuntu-latest)`,
+   tiers"). A pull request runs the quick tier: CI's Tier, Format, Clippy, the three Linux test shards,
    Architecture Safety, Documentation, MP-001 Parity, Supply Chain, Version Release Guard and
    Release Gate Report, the Verification Gate, and every workflow whose change detection matches
    the whole diff. The full tier adds the tests on macOS and Windows, the portable core and
@@ -50,7 +50,9 @@ can, so a finding costs a fix in its own pull request, never another release rou
    pull request's runs with one waiter, and after a merge for `main`'s. A red check: read its log, fix the cause in the same pull
    request, push. A failure without a code cause is a flake: record it with its log on the
    checklist and fix it as its own item; re-run a job only when its log shows an infrastructure
-   cause, and say so in the pull request.
+   cause, and say so in the pull request. A test shard retries a failed test once and passes on
+   the retry, so before a merge read the run's "Flaky test" warnings too: each is a flake to
+   record the same way.
 4. **Merge** when every required check is green and Codex has no open finding, at the exact head:
    `gh pr merge <number> --merge --match-head-commit <sha>`; branch protection refuses it while a
    required check is not green. There is no merge queue (owner, 1 November 2026: the repository

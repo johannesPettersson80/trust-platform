@@ -1,10 +1,14 @@
 //! The names of the program's variables that a configuration file's settings hold (specification
-//! 25 §12.6), each with how its setting names a variable: an MQTT driver's `tag` in `io.toml`, the
-//! mesh's `publish` and `subscribe` in `runtime.toml`, and a point's `var` in `opcua_client.toml`
-//! and `ads.toml`. A name is read only where the file writes it as a plain quoted text, as a
-//! variable's name is written; a text with an escape or over several lines names nothing here.
+//! 25 §12.6), each with how its setting names a variable: an MQTT driver's `tag` in `io.toml`; the
+//! mesh's `publish` and `subscribe`, an HMI write rule's `path`, an alert's `variable` and the
+//! OpenOT producers in `runtime.toml`; a point's `var` in `opcua_client.toml` and `ads.toml`; and a
+//! plant's command sources and feedback targets in `simulation.toml`.
+//! A name is read only where the file writes it as a plain quoted text, as a variable's name is
+//! written; a text with an escape or over several lines names nothing here.
 
 use std::ops::Range;
+
+use trust_runtime::simulation::{plant_name, PlantName};
 
 use super::io_drivers::params_driver;
 use super::key_path::{Entries, Text};
@@ -25,6 +29,24 @@ pub(crate) enum NameRule {
     /// A variable, or a member or an array element below one, as [`Self::Path`] names it, which
     /// each sample writes, so not a constant: the mesh's `subscribe`.
     Variable,
+    /// A point that the runtime HMI writes, as an HMI binding's path names it: a global, a program
+    /// instance, or a variable, a member or an array element below one, but not a variable by its
+    /// name alone (specification 39 §7 item 2): an HMI write rule's `path`.
+    HmiPoint,
+    /// What an HMI write rule's `path` that ends with `.*` names before it, whose points the rule
+    /// covers: anything that [`Self::HmiPoint`] names, or a namespace.
+    HmiBelow,
+    /// A value that the historian records, by the name that it gives it: an alert's `variable`.
+    Alert,
+    /// A function block instance that a program instance declares, as `Program.Instance`: an
+    /// OpenOT producer.
+    Producer,
+    /// A variable that holds a number, as [`Self::Path`] names it but without an array element: a
+    /// plant's command source or feedback target.
+    PlantValue,
+    /// An instance of the Control library's `PID`, by its path after `pid:`: a plant's feedback
+    /// target.
+    PlantController,
 }
 
 /// A name of a variable of the program that a setting holds.
@@ -38,24 +60,86 @@ pub(crate) struct ProgramName {
     pub(crate) rule: NameRule,
 }
 
-/// A file whose settings name no variable of the program.
-pub(super) fn none(_entries: &Entries) -> Vec<ProgramName> {
-    Vec::new()
-}
-
 /// `runtime.toml`: each text of the mesh's `publish`, and each value of its `subscribe`, whose
-/// key names the other runtime's variable.
+/// key names the other runtime's variable; each HMI write rule's `path` and each alert's
+/// `variable`, without the spaces around it, which the runtime ignores, and of a `path` that ends
+/// with `.*` the part before it, but no `path` that names another runtime's value (`peer:path`);
+/// and the OpenOT producers, `producer_instance` and each text of `producer_instances`.
 pub(super) fn runtime_toml(entries: &Entries) -> Vec<ProgramName> {
-    names(entries, |text| {
+    let mut found = names(entries, |text| {
         let key = text.key.as_slice();
         if text.element && key == ["runtime", "mesh", "publish"] {
             Some(NameRule::Path)
         } else if !text.element && key.len() == 4 && key[..3] == ["runtime", "mesh", "subscribe"] {
             Some(NameRule::Variable)
+        } else if !text.element && key == ["runtime", "web", "hmi", "write", "path"] {
+            Some(NameRule::HmiPoint)
+        } else if !text.element && key == ["runtime", "observability", "alerts", "variable"] {
+            Some(NameRule::Alert)
+        } else if (!text.element && key == ["runtime", "openot", "producer_instance"])
+            || (text.element && key == ["runtime", "openot", "producer_instances"])
+        {
+            Some(NameRule::Producer)
         } else {
             None
         }
-    })
+    });
+    found.retain(|name| !(name.rule == NameRule::HmiPoint && name.text.contains(':')));
+    for name in &mut found {
+        if matches!(name.rule, NameRule::HmiPoint | NameRule::Alert) {
+            trim(name);
+        }
+        if name.rule == NameRule::HmiPoint
+            && let Some(before) = name.text.strip_suffix(".*")
+        {
+            name.text = before.to_owned();
+            name.bytes.end -= 2;
+            name.rule = NameRule::HmiBelow;
+        }
+    }
+    found
+}
+
+/// `name` without the spaces around its text, in its text and its bytes.
+fn trim(name: &mut ProgramName) {
+    let start = name.text.len() - name.text.trim_start().len();
+    let end = name.text.trim_end().len();
+    if start < end {
+        name.text = name.text[start..end].to_owned();
+        name.bytes = name.bytes.start + start..name.bytes.start + end;
+    }
+}
+
+/// `simulation.toml`: each text of a plant's `command_sources` and `feedback_targets` that names
+/// a program variable as the runtime reads it, and of a feedback target `pid:` and a path, the path
+/// (specification 46 §13.1, §13.2). An address, a `pid:` command source and a text that is no path
+/// name nothing here: the runtime reads the first and refuses the others.
+pub(super) fn simulation_toml(entries: &Entries) -> Vec<ProgramName> {
+    let mut found = names(entries, |text| {
+        let key = text.key.as_slice();
+        let command = if !text.element {
+            return None;
+        } else if key == ["plants", "command_sources"] {
+            true
+        } else if key == ["plants", "feedback_targets"] {
+            false
+        } else {
+            return None;
+        };
+        Some(match plant_name(&text.text, command)? {
+            PlantName::Variable(_) => NameRule::PlantValue,
+            PlantName::Controller(_) => NameRule::PlantController,
+        })
+    });
+    for name in &mut found {
+        if name.rule == NameRule::PlantController
+            && let Some(path) = name.text.strip_prefix("pid:")
+        {
+            name.text = path.to_owned();
+            name.bytes.start += "pid:".len();
+        }
+    }
+    found
 }
 
 /// `io.toml`: the `tag` of each mapping of a driver that takes tag mappings, the MQTT driver, as
