@@ -53,14 +53,14 @@ enum Status {
     /// No attempt yet.
     Starting,
     Listening,
-    /// It could not listen, for the failure, and tries again at the time given.
+    /// It could not listen, for the failure, at the time given.
     Failed(Failure, std::time::Instant),
 }
 
 /// A port as its task and the scan share it.
 struct Group {
     state: Mutex<GroupState>,
-    /// Wakes the port's task once the scan closed it.
+    /// Wakes the port's task once the scan closed it, or changed when it tries again.
     wake: Notify,
 }
 
@@ -70,6 +70,22 @@ struct GroupState {
     status: Status,
     /// The scan closed the port.
     closing: bool,
+}
+
+impl GroupState {
+    /// When the port tries again after a failure at `at`: the shortest `RetryTime` of the blocks
+    /// on it now after that (§5 item 1).
+    fn retry_after(&self, at: std::time::Instant) -> std::time::Instant {
+        at + self.port.retry().unwrap_or_default()
+    }
+
+    /// When the port tries again after it could not listen; none while it has not failed.
+    fn next_attempt(&self) -> Option<std::time::Instant> {
+        match &self.status {
+            Status::Failed(_, at) => Some(self.retry_after(*at)),
+            Status::Starting | Status::Listening => None,
+        }
+    }
 }
 
 impl Listeners {
@@ -90,11 +106,12 @@ impl Listeners {
         }
         self.0.retain(|key, _| ports.contains_key(key));
         for (key, blocks) in ports {
-            self.0
-                .entry(key)
-                .or_insert_with(Listener::new)
-                .group
-                .set(blocks);
+            let listener = self.0.entry(key).or_insert_with(Listener::new);
+            let next = listener.group.set(blocks);
+            // A port whose task could not start yet tries again when its blocks now give.
+            if let (Some(waiting), Some(next)) = (&mut listener.waiting, next) {
+                *waiting = next;
+            }
         }
     }
 
@@ -170,9 +187,12 @@ impl Group {
     }
 
     /// Sets the port's blocks, in the order of the walk, with their `RetryTime`. A block new to the
-    /// port shows what the port did (§8 item 2).
-    fn set(&self, blocks: Vec<(Served, Duration)>) {
+    /// port shows what the port did (§8 item 2). After a failure, the blocks now on the port give
+    /// when it tries again (§5 item 1): each block shows that time, and the port's task waits for
+    /// it. Gives that time, none while the port has not failed.
+    fn set(&self, blocks: Vec<(Served, Duration)>) -> Option<std::time::Instant> {
         let mut state = self.lock();
+        let before = state.next_attempt();
         let joined: Vec<Served> = blocks
             .iter()
             .filter(|(served, _)| !state.port.contains(served))
@@ -183,13 +203,22 @@ impl Group {
             match &state.status {
                 Status::Starting => {}
                 Status::Listening => served.0.push(Event::Listening),
-                Status::Failed(failure, next) => {
-                    let mut block = served.0.lock();
-                    block.events.push(Event::Failed(failure.clone()));
-                    block.next_attempt = Some(*next);
+                Status::Failed(failure, _) => {
+                    served.0.lock().events.push(Event::Failed(failure.clone()));
                 }
             }
         }
+        let next = state.next_attempt();
+        if next.is_some() {
+            for served in state.port.blocks() {
+                served.0.lock().next_attempt = next;
+            }
+        }
+        drop(state);
+        if next != before {
+            self.wake.notify_one();
+        }
+        next
     }
 
     /// The port listens: each of its blocks shows it (§5 item 1, §8 item 2).
@@ -206,14 +235,41 @@ impl Group {
     /// at the time this gives.
     fn failed(&self, failure: Failure) -> std::time::Instant {
         let mut state = self.lock();
-        let next = std::time::Instant::now() + state.port.retry().unwrap_or_default();
+        let at = std::time::Instant::now();
+        let next = state.retry_after(at);
         for served in state.port.blocks() {
             let mut block = served.0.lock();
             block.events.push(Event::Failed(failure.clone()));
             block.next_attempt = Some(next);
         }
-        state.status = Status::Failed(failure, next);
+        state.status = Status::Failed(failure, at);
         next
+    }
+
+    /// Waits until the port tries again after it could not listen, at the time its blocks give,
+    /// which a change of them may bring forward or put back (§5 item 1). False once the scan
+    /// closed the port.
+    async fn retried(&self) -> bool {
+        loop {
+            let next = {
+                let state = self.lock();
+                if state.closing {
+                    return false;
+                }
+                match state.next_attempt() {
+                    Some(next) => next,
+                    None => return true,
+                }
+            };
+            if std::time::Instant::now() >= next {
+                return true;
+            }
+            // A wake between the read and this wait is kept for it (`Notify::notify_one`).
+            tokio::select! {
+                () = self.wake.notified() => {}
+                () = tokio::time::sleep_until(Instant::from_std(next)) => {}
+            }
+        }
     }
 
     /// Gives `stream`, the connection of a new client from `client`, to the first block on the port
@@ -261,10 +317,9 @@ async fn listen(group: Arc<Group>, host: String, port: u16, allow: Arc<AllowList
             }
             Err(failure) => failure,
         };
-        let next = group.failed(failure);
-        tokio::select! {
-            () = group.closed() => return,
-            () = tokio::time::sleep_until(Instant::from_std(next)) => {}
+        group.failed(failure);
+        if !group.retried().await {
+            return;
         }
     }
 }
@@ -355,10 +410,11 @@ async fn serve(group: Arc<Group>, served: Served, stream: TcpStream, client: Soc
     }
     let mut state = group.lock();
     state.port.free(&served);
-    if let Status::Failed(failure, next) = &state.status {
+    let next = state.next_attempt();
+    if let Status::Failed(failure, _) = &state.status {
         let mut block = served.0.lock();
         block.events.push(Event::Failed(failure.clone()));
-        block.next_attempt = Some(*next);
+        block.next_attempt = next;
     }
 }
 

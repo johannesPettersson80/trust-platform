@@ -312,11 +312,16 @@ listen = [2000, "192.168.10.5:2222"]
      item 2) by the link of the first block, in the order of the walk, that is enabled on that
      address and port. So one link records the clients a port turns away, and one throttle
      counts them.
-   - A failure to listen (`NotAllowed`, `PortInUse`, `PortDenied`, §7) is tried again after
-     `RetryTime`, for as long as `Enable` stays TRUE. Each block enabled on the address and port
-     that has no client shows the failure: a block enabled on it later, and a block whose client
-     leaves, at once. When their `RetryTime` differ, the shortest of them applies, so that no
-     block waits longer than its own.
+   - A failure to listen (`NotAllowed`, `PortInUse`, `PortDenied`, §7) is tried again
+     `RetryTime` after the failure, for as long as `Enable` stays TRUE. Each block enabled on the
+     address and port that has no client shows the failure: a block enabled on it later, and a
+     block whose client leaves, at once. When their `RetryTime` differ, the shortest of them
+     applies, so that no block waits longer than its own. It applies as the blocks on the port
+     are at each moment, as a timer's preset does. A block enabled on the port after the failure
+     with a shorter `RetryTime`, or a `RetryTime` made shorter, brings the next attempt forward,
+     and the port tries again at once when that time has already passed since the failure. When
+     the block with the shortest leaves, the next attempt comes the shortest `RetryTime` of the
+     others after the failure.
    - Another error of the operating system is `Other`, and is tried again in the same way. Its
      text says where the block listens, for example `listen on 192.168.10.6, port 2000: Cannot
      assign requested address (os error 99)` for a `LocalHost` that is no address of the computer.

@@ -284,3 +284,115 @@ fn a_block_whose_client_leaves_while_its_port_cannot_listen_shows_why() {
         Ok(())
     });
 }
+
+/// A port of this computer that another socket holds until the test lets it go.
+fn held_port() -> (HeldPort, u16) {
+    let held = HeldPort::bind("127.0.0.1:0").expect("a port that another socket holds");
+    let port = held.local_addr().expect("its address").port();
+    (held, port)
+}
+
+/// Specification 49 §5 item 1: the shortest `RetryTime` of the blocks on a port applies as the
+/// blocks are at each moment, so that no block waits longer than its own. A block enabled on a
+/// port that could not listen, with a shorter `RetryTime` than the port's other block, brings the
+/// next attempt forward. Catches a port that keeps the time its failure gave: the block would wait
+/// the other block's minute for the port to try again.
+#[test]
+fn a_block_enabled_on_a_failed_port_brings_the_next_attempt_forward_to_its_retry_time() {
+    on_free_ports(|| {
+        let (held, port) = held_port();
+        let allow = shared(allowing(&[port]));
+        let mut network = Network::default();
+        let mut listeners = Listeners::default();
+        let first = Connection::serving(timing());
+        listeners.set([("127.0.0.1", port, &first, NO_RETRY)]);
+        listeners.start(&mut network, &allow);
+        events_until(&first, failed_with(Cause::PortInUse));
+        drop(held);
+
+        let second = Connection::serving(timing());
+        listeners.set([
+            ("127.0.0.1", port, &first, NO_RETRY),
+            ("127.0.0.1", port, &second, RETRY),
+        ]);
+        let shown = [first.next_attempt(), second.next_attempt()];
+        let bound = Instant::now() + RETRY;
+        assert!(
+            shown
+                .iter()
+                .all(|next| next.is_some_and(|next| next <= bound)),
+            "both blocks show the next attempt within the second's RetryTime: {shown:?}"
+        );
+        let joined = second.take_events();
+        assert!(
+            joined.first().is_some_and(failed_with(Cause::PortInUse)),
+            "the second block shows the port's failure at once: {joined:?}"
+        );
+        if !joined.contains(&Event::Listening) {
+            listening(&second, port)?;
+        }
+        Ok(())
+    });
+}
+
+/// Specification 49 §5 item 1: a `RetryTime` made shorter applies to the wait of a port that could
+/// not listen, as a timer's preset does. Catches a port that keeps the time its failure gave: it
+/// would try again only after the minute that the block's `RetryTime` was.
+#[test]
+fn a_retry_time_made_shorter_brings_a_failed_ports_next_attempt_forward() {
+    on_free_ports(|| {
+        let (held, port) = held_port();
+        let allow = shared(allowing(&[port]));
+        let mut network = Network::default();
+        let mut listeners = Listeners::default();
+        let block = Connection::serving(timing());
+        listeners.set([("127.0.0.1", port, &block, NO_RETRY)]);
+        listeners.start(&mut network, &allow);
+        events_until(&block, failed_with(Cause::PortInUse));
+        drop(held);
+
+        listeners.set([("127.0.0.1", port, &block, RETRY)]);
+        listening(&block, port)
+    });
+}
+
+/// Specification 49 §5 item 1: when the block with the shortest `RetryTime` leaves a port that
+/// could not listen, the next attempt comes the shortest `RetryTime` of the others after the
+/// failure. Catches a port that keeps the time the block that left gave: it would listen again
+/// within that block's `RetryTime`, where the block that stays waits its minute.
+#[test]
+fn a_failed_port_waits_the_others_retry_time_once_the_block_with_the_shortest_leaves() {
+    on_free_ports(|| {
+        let (held, port) = held_port();
+        let allow = shared(allowing(&[port]));
+        let mut network = Network::default();
+        let mut listeners = Listeners::default();
+        let staying = Connection::serving(timing());
+        let leaving = Connection::serving(timing());
+        listeners.set([
+            ("127.0.0.1", port, &staying, NO_RETRY),
+            ("127.0.0.1", port, &leaving, RETRY),
+        ]);
+        listeners.start(&mut network, &allow);
+        // Right after a failure, so that no attempt is under way while the block leaves and the
+        // port is let go.
+        events_until(&staying, failed_with(Cause::PortInUse));
+        listeners.set([("127.0.0.1", port, &staying, NO_RETRY)]);
+        drop(held);
+
+        let next = staying
+            .next_attempt()
+            .expect("the block shows when the port tries again");
+        assert!(
+            next > Instant::now() + NO_RETRY - Duration::from_secs(10),
+            "the next attempt a minute after the failure: {next:?}"
+        );
+        thread::sleep(RETRY * 10);
+        let events = staying.take_events();
+        assert!(
+            !events.contains(&Event::Listening),
+            "no attempt within the RetryTime of the block that left: {events:?}"
+        );
+        Ok(())
+    });
+}
