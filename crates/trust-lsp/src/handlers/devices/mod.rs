@@ -2,8 +2,9 @@
 //! of them (design §1.4.1): `trust-lsp.devicesView`, `trust-lsp.devicesAct`,
 //! `trust-lsp.devicesBrowse`, `trust-lsp.devicesSearch` and `trust-lsp.devicesClose`. Today's
 //! canvas reaches the same rules through two more (specification 25 §5.15):
-//! `trust-lsp.devicesTopology` merges what the runtimes answered into the fleet view it draws, and
-//! `trust-lsp.devicesCanvasAct` performs one of its actions.
+//! `trust-lsp.devicesTopology` merges what the runtimes answered into the fleet view it draws,
+//! `trust-lsp.devicesCanvasAct` performs one of its actions, and `trust-lsp.devicesTraffic` reads a
+//! socket block's traffic.
 //!
 //! This module holds the command names, the decoding of each request, the blocking thread the work
 //! runs on and the JSON reply. Every rule, label and decision is in `trust-devices` (design §1.6):
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tower_lsp::lsp_types::ExecuteCommandParams;
 
-use trust_devices::canvas::{self, CanvasActRequest, CanvasTopologyRequest};
+use trust_devices::canvas::{self, CanvasActRequest, CanvasTopologyRequest, CanvasTrafficRequest};
 use trust_devices::engine::{DevicesEngine, ReplyError, SearchCall, SCHEMA_VERSION};
 use trust_devices::request::{ActRequest, BrowseRequest, ViewRequest};
 
@@ -36,11 +37,13 @@ pub const DEVICES_CLOSE_COMMAND: &str = "trust-lsp.devicesClose";
 pub const DEVICES_TOPOLOGY_COMMAND: &str = "trust-lsp.devicesTopology";
 /// One action of the canvas (specification 25 §5.15).
 pub const DEVICES_CANVAS_ACT_COMMAND: &str = "trust-lsp.devicesCanvasAct";
+/// A socket block's traffic, read or saved as a capture (specification 25 §5.15).
+pub const DEVICES_TRAFFIC_COMMAND: &str = "trust-lsp.devicesTraffic";
 
 /// The devices commands, in the order the server advertises them. The command names follow the
 /// lesson of round 5b: one camel-case segment after `trust-lsp.`, so they never collide with an
 /// extension command such as `trust-lsp.networkCanvas.open` (design §1.4.1).
-pub const DEVICES_COMMANDS: [&str; 7] = [
+pub const DEVICES_COMMANDS: [&str; 8] = [
     DEVICES_VIEW_COMMAND,
     DEVICES_ACT_COMMAND,
     DEVICES_BROWSE_COMMAND,
@@ -48,6 +51,7 @@ pub const DEVICES_COMMANDS: [&str; 7] = [
     DEVICES_CLOSE_COMMAND,
     DEVICES_TOPOLOGY_COMMAND,
     DEVICES_CANVAS_ACT_COMMAND,
+    DEVICES_TRAFFIC_COMMAND,
 ];
 
 /// Runs one of the devices commands, or answers nothing when `params` names another command.
@@ -97,6 +101,8 @@ enum Command {
     Topology(Box<CanvasTopologyRequest>),
     /// `trust-lsp.devicesCanvasAct`.
     CanvasAct(Box<CanvasActRequest>),
+    /// `trust-lsp.devicesTraffic`.
+    Traffic(Box<CanvasTrafficRequest>),
 }
 
 impl Command {
@@ -113,6 +119,9 @@ impl Command {
                 Ok(reply) => reply_json(reply),
                 Err(error) => error_json(&error),
             },
+            Self::Traffic(request) => {
+                canvas::traffic(&request).unwrap_or_else(|error| error_json(&error))
+            }
         }
     }
 }
@@ -147,6 +156,9 @@ fn decode(command: &str, arguments: &[Value]) -> Result<Command, ReplyError> {
         }
         DEVICES_CANVAS_ACT_COMMAND => {
             from_json(argument).map(|request| Command::CanvasAct(Box::new(request)))
+        }
+        DEVICES_TRAFFIC_COMMAND => {
+            from_json(argument).map(|request| Command::Traffic(Box::new(request)))
         }
         other => Err(ReplyError::new(
             "unknown_command",

@@ -116,6 +116,15 @@ stopping --> socketSubsystem : reset
 restart --> socketSubsystem : reset
 onlineChange --> socketSubsystem : program_changed
 
+package "Clients of the traffic" as trafficClients #Lavender {
+    component "trust_runtime_client::traffic\na part as rows (time, cycle, direction,\nlength, hex, text); a capture read\npart by part, CRC-32 and SHA-256 checked" as trafficClient
+    component "ctl traffic [--pcapng]\nprints the rows, writes the capture" as ctlTraffic
+    component "trust-lsp.devicesTraffic\ntrust_devices::canvas::traffic: read,\ncapture written by the server, name\n(spec 25 §5.15)" as devicesTraffic
+}
+ctlTraffic --> trafficClient
+devicesTraffic --> trafficClient
+trafficClient --> commTraffic : comm.traffic
+
 note bottom of socketSubsystem
   The scan never waits for the network (§10 item 1):
   it hands orders and sends to the connection and

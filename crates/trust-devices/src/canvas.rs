@@ -12,6 +12,8 @@
 //!   tested or saved, an ADS device, ADS tags, exposed globals, `EtherCAT` channels or an OPC UA
 //!   client connection written into the project, a typed ADS port checked, and a runtime address
 //!   added to the fleet.
+//! - `traffic`: `trust-lsp.devicesTraffic`: a socket block's traffic read as rows, and its capture
+//!   saved to the file the user chose (specification 49 §8 item 3).
 //! - `add`: the add picker's groups of the catalog that the canvas holds, by the panel's rule.
 //! - `catalog`: that catalog, with the words it lacks from the tool's own.
 
@@ -29,6 +31,7 @@ mod identify;
 mod local;
 mod plans;
 mod topology;
+mod traffic;
 mod views;
 mod wire;
 mod words;
@@ -47,6 +50,7 @@ pub use local::{
 pub use topology::{
     topology, Answer, CanvasRuntime, CanvasTopology, CanvasTopologyRequest, DiscoveredAds,
 };
+pub use traffic::{traffic, CanvasTrafficRequest, TrafficAction};
 pub use views::{AdsClientSummaryView, AdsDeviceView, AdsPortView, BrowseErrorView};
 pub use words::AddDraftView;
 

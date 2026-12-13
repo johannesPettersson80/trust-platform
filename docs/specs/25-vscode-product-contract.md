@@ -2084,6 +2084,38 @@ notices:
   actions it offers), whether the canvas reads its data again, the generated
   documents to open (§5.4), and the action's own result for the pane that
   asked.
+- `trust-lsp.devicesTraffic` reads a socket block's traffic (specification 49
+  §8 item 3) from the runtime that `runtime` names, through its control
+  endpoint with the token stored for it, as `identify` reaches a runtime node.
+  Its `action` is one of:
+  - `read`, with the block's `link` and, to follow the traffic as it comes,
+    `after`: the traffic that follows, read part by part from `comm.traffic`
+    until a part holds no piece or 16 parts were read, which is what a
+    computer keeps of one block (4,096 pieces or 64 KiB, in parts of at most
+    256 pieces or 4 KiB), so that traffic that keeps coming never holds the
+    read. It answers `rows`, oldest first; `next`, the last part's, which the
+    next `read` passes as `after`; and `lost`, whether pieces were displaced
+    before they were read. A row has the piece's
+    number (`seq`) and its `time` in UTC with microseconds
+    (`2026-12-13T10:15:42.123456Z`). For bytes it then has their `cycle`, their
+    `direction` (`in` or `out`), their `length`, `hex`, two digits a byte
+    separated by spaces, and `text`, a byte outside printable ASCII as `.`. For
+    an event it has the event's members as the runtime gives them (`event`).
+    These are the columns that `trust-runtime ctl traffic` prints.
+  - `capture`, with the block's `link` and the `file` that the user chose, an
+    absolute path. The runtime takes the traffic kept at that moment as a
+    pcapng file; the server reads it part by part, checks each part's CRC-32
+    and the file's length and SHA-256, writes it to `file`, and answers `file`,
+    its length as `bytes`, and its `sha256`. The capture's bytes therefore
+    never cross the language server's channel.
+  - `name`: the name a capture's file has by default,
+    `traffic-<UTC date and time>.pcapng` (`traffic-20261213T101542Z.pcapng`),
+    as `trust-runtime ctl traffic --pcapng` names it.
+
+  A runtime that cannot be reached, a request that the runtime refuses, such as
+  `no traffic for 'tcp:Main.Gone': no TCP or UDP block has this link`, and a
+  capture that does not check or cannot be written are its answer's error,
+  with the runtime's or the server's text.
 - The canvas's local connections follow §5.7 (a simulated connection is titled
   `Simulated I/O`, also the first device) and §5.5 (the search dims a local
   connection and keeps its health), and an ADS client's summary reads its
@@ -2258,7 +2290,11 @@ test checks each family.
     `auth_token`, `token`, `credential`, `credentials`, `secret`,
     `client_secret`, `private_key`), which a protocol form or Devices &
     Connections sends by name;
-  - the answer of `trust-lsp.simulatorControl` `create` (§6.8).
+  - the answer of `trust-lsp.simulatorControl` `create` (§6.8);
+  - the answer of `trust-lsp.devicesTraffic` `read` (§5.15): a socket
+    block's traffic, which may hold the passwords that a protocol sends
+    (specification 49 §8 item 3), and which a trace would keep in VS Code's
+    log files.
 
   A field carries a credential when it holds non-blank text. The HMI colour
   command therefore names its colour token `colourToken`.
