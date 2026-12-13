@@ -58,6 +58,49 @@ impl ProgramPaths<'_> {
         globals.chain(programs).collect()
     }
 
+    /// The variables that `variable`'s instance of a function block or a class holds, as the
+    /// compiled program lists its members (specification 44 §5.7): those of its base first, the
+    /// furthest base first, then its own inputs, outputs and variables, each named after
+    /// `variable` (`Main.Timer.Q`) and of no program instance. None for a variable that is no
+    /// instance. A temporary, a `VAR_EXTERNAL` or a `VAR_IN_OUT`, whose argument the instance
+    /// refers to, is not among them, nor a method's variable.
+    pub fn members(&self, variable: &ProgramVariable) -> Vec<ProgramVariable> {
+        if !variable.instance {
+            return Vec::new();
+        }
+        let resolved = self.symbols.resolve_alias_type(variable.type_id);
+        let Some(Type::FunctionBlock { name } | Type::Class { name }) =
+            self.symbols.type_by_id(resolved)
+        else {
+            return Vec::new();
+        };
+        let Some(owner) = self.named_symbol(name) else {
+            return Vec::new();
+        };
+        let mut owners = vec![owner];
+        while let Some(base) = owners
+            .last()
+            .and_then(|last| self.symbols.base_symbols(*last).first().copied())
+            .filter(|base| !owners.contains(base))
+        {
+            owners.push(base);
+        }
+        owners
+            .into_iter()
+            .rev()
+            .flat_map(|owner| {
+                self.symbols
+                    .iter()
+                    .filter(move |symbol| symbol.parent == Some(owner))
+                    .filter(|symbol| holds_value(&symbol.kind))
+            })
+            .map(|symbol| {
+                let name = SmolStr::new(format!("{}.{}", variable.name, symbol.name));
+                self.variable(symbol, name, None)
+            })
+            .collect()
+    }
+
     /// The program's declared types, whose ids [`ProgramVariable::type_id`] names.
     pub fn declaration_types(&self) -> TypeRegistry {
         self.symbols.declaration_types()

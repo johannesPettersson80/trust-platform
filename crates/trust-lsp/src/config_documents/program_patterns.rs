@@ -1,12 +1,13 @@
 //! The glob patterns over the names of the program's variables that `runtime.toml` holds
-//! (specification 25 §12.6): each text of `[runtime.opcua] expose` and of `[runtime.ads_server]
-//! expose` and `writable`, with what the ADS server's patterns rest on besides their text. A
-//! pattern is read only where the file writes it as a plain quoted text, as a name is (see
-//! [`super::program_names`]).
+//! (specification 25 §12.6): each text of `[runtime.opcua] expose`, of `[runtime.ads_server]
+//! expose` and `writable`, and of `[runtime.observability] include`, with what the ADS server's
+//! and the historian's patterns rest on besides their text. A pattern is read only where the file
+//! writes it as a plain quoted text, as a name is (see [`super::program_names`]).
 
 use std::ops::Range;
 
 use smol_str::SmolStr;
+use trust_runtime::historian::RecordingMode;
 
 use super::key_path::Entries;
 
@@ -19,6 +20,9 @@ pub(crate) enum PatternList {
     AdsExpose,
     /// `[runtime.ads_server] writable`: the published globals that ADS clients may write.
     AdsWritable,
+    /// `[runtime.observability] include`: the values that the historian records in `allowlist`
+    /// mode.
+    HistorianInclude,
 }
 
 /// A pattern of a list of `runtime.toml`.
@@ -40,6 +44,9 @@ pub(crate) struct ProgramPatterns {
     /// `[runtime.ads_server] symbol_namespace`, as the runtime reads it, without the spaces around
     /// it: the ADS server publishes each global under it.
     pub(crate) symbol_namespace: SmolStr,
+    /// `[runtime.observability] mode`, as the runtime reads it: `all` where the file does not set
+    /// it; none where its text names no mode, which the runtime refuses.
+    pub(crate) historian_mode: Option<RecordingMode>,
 }
 
 impl ProgramPatterns {
@@ -58,18 +65,27 @@ pub(super) fn none(_entries: &Entries) -> ProgramPatterns {
     ProgramPatterns::default()
 }
 
-/// `runtime.toml`: the patterns of `[runtime.opcua] expose` and of `[runtime.ads_server]
-/// expose` and `writable`, and the ADS server's `symbol_namespace`.
+/// `runtime.toml`: the patterns of `[runtime.opcua] expose`, of `[runtime.ads_server] expose` and
+/// `writable` and of `[runtime.observability] include`, the ADS server's `symbol_namespace` and
+/// the historian's `mode`.
 pub(super) fn runtime_toml(entries: &Entries) -> ProgramPatterns {
-    let mut patterns = ProgramPatterns::default();
+    let mut patterns = ProgramPatterns {
+        historian_mode: Some(RecordingMode::All),
+        ..ProgramPatterns::default()
+    };
     for text in &entries.texts {
         let key: Vec<&str> = text.key.iter().map(String::as_str).collect();
         let list = match key.as_slice() {
             ["runtime", "opcua", "expose"] => PatternList::OpcUaExpose,
             ["runtime", "ads_server", "expose"] => PatternList::AdsExpose,
             ["runtime", "ads_server", "writable"] => PatternList::AdsWritable,
+            ["runtime", "observability", "include"] => PatternList::HistorianInclude,
             ["runtime", "ads_server", "symbol_namespace"] if !text.element => {
                 patterns.symbol_namespace = SmolStr::new(text.text.trim());
+                continue;
+            }
+            ["runtime", "observability", "mode"] if !text.element => {
+                patterns.historian_mode = RecordingMode::named(&text.text);
                 continue;
             }
             _ => continue,

@@ -130,11 +130,13 @@ fn parse_alert(alert: AlertSection) -> Result<AlertRule, RuntimeError> {
 
 /// `runtime.observability.mode`, read in any case and without the white space around it.
 fn recording_mode(text: &str) -> Result<RecordingMode, RuntimeError> {
-    match text.trim().to_ascii_lowercase().as_str() {
-        "all" => Ok(RecordingMode::All),
-        "allowlist" => Ok(RecordingMode::Allowlist),
-        other => Err(RuntimeError::InvalidConfig(
-            format!("invalid runtime.observability.mode '{other}'").into(),
-        )),
-    }
+    RecordingMode::named(text).ok_or_else(|| {
+        RuntimeError::InvalidConfig(
+            format!(
+                "invalid runtime.observability.mode '{}'",
+                text.trim().to_ascii_lowercase()
+            )
+            .into(),
+        )
+    })
 }

@@ -1,6 +1,8 @@
 //! Specification 25 §12.6: the lists of `runtime.toml` that hold patterns over the names of the
 //! program's variables, and only those.
 
+use trust_runtime::historian::RecordingMode;
+
 use super::super::key_path::read;
 use super::{runtime_toml, PatternList, ProgramPatterns};
 
@@ -43,11 +45,35 @@ fn runtime_toml_holds_the_patterns_of_the_servers_lists() {
     assert_eq!(read.ads_expose(), vec!["global.*"]);
 }
 
-/// A file without the servers' lists holds no pattern, and the ADS server publishes under no
-/// namespace. Catches a namespace that the file does not set.
+/// A file without the servers' lists holds no pattern, the ADS server publishes under no
+/// namespace, and the historian records in `all` mode, the runtime's default (specification 11).
+/// Catches a namespace or a mode that the file does not set.
 #[test]
 fn a_runtime_toml_without_the_servers_lists_holds_no_pattern() {
     let (listed, read) = patterns("[resource]\nname = \"Cell\"\n");
     assert_eq!(listed, Vec::new());
     assert_eq!(read.symbol_namespace, "");
+    assert_eq!(read.historian_mode, Some(RecordingMode::All));
+}
+
+/// `[runtime.observability] include` holds the historian's patterns, and its `mode` is read as the
+/// runtime reads it, whatever its letter case and the spaces around it; a text that names no mode
+/// names none. Catches an `include` entry read as another list's, an alert's `variable` read as a
+/// pattern, and the historian's `mode` read otherwise than the runtime reads it.
+#[test]
+fn runtime_toml_holds_the_historians_include_and_its_mode() {
+    let text = "[runtime.observability]\nmode = \" AllowList \"\n\
+                include = [\"Main.*\", \"Main.Levels[1]\"]\n\n\
+                [[runtime.observability.alerts]]\nname = \"High\"\nvariable = \"Main.Level\"\n";
+    let (listed, read) = patterns(text);
+    assert_eq!(
+        listed,
+        vec![
+            ("Main.*".to_owned(), PatternList::HistorianInclude),
+            ("Main.Levels[1]".to_owned(), PatternList::HistorianInclude),
+        ]
+    );
+    assert_eq!(read.historian_mode, Some(RecordingMode::Allowlist));
+    let (_, read) = patterns("[runtime.observability]\nmode = \"every\"\n");
+    assert_eq!(read.historian_mode, None);
 }

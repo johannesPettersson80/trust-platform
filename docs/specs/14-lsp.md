@@ -850,7 +850,15 @@ makes easy to read and to edit. The language server describes their settings
   `trust_runtime::ads::server::publishable_globals`, with the document's
   `symbol_namespace`) and which of those the pattern matches
   (`trust_runtime::opcua::names_matching`,
-  `trust_runtime::ads::server::globals_matching`). A hover on a pattern
+  `trust_runtime::ads::server::globals_matching`). For an `include` entry it
+  lists, below each instance, the members that the instance holds
+  (`ProgramPaths::members`), each array with every element
+  (`trust_runtime::starting_values::whole_starting_value`), and asks the
+  historian's own rules which names it records
+  (`trust_runtime::historian::recordable_names`) and which of those the entry
+  records in `allowlist` mode (`trust_runtime::historian::included_names`),
+  reading `mode` as the runtime reads it
+  (`trust_runtime::historian::RecordingMode::named`). A hover on a pattern
   answers with the list of specification 25 §12.6, with the range of the
   pattern within its quotes; hovering the list's key still describes the
   setting. A pattern that matches no name is underlined: a diagnostic with the

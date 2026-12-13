@@ -42,7 +42,10 @@ writable = [\"global.Nothing\"]
 ";
 
 /// A server whose project's sources and `runtime.toml` are open, with the URI of `runtime.toml`.
-async fn project(sources: &[(&str, &str)], runtime_toml: &str) -> (StLanguageServer, Url) {
+pub(super) async fn project(
+    sources: &[(&str, &str)],
+    runtime_toml: &str,
+) -> (StLanguageServer, Url) {
     let server = StLanguageServer::new(test_client());
     server.state.mark_index_first_pass_done();
     let uri_of = open_project(&server, sources, &[("runtime.toml", runtime_toml)]).await;
@@ -51,7 +54,7 @@ async fn project(sources: &[(&str, &str)], runtime_toml: &str) -> (StLanguageSer
 
 /// The underlines of patterns among `diagnostics`, each as its message and range: warnings from
 /// truST.
-fn pattern_underlines(diagnostics: &[Diagnostic]) -> Vec<(String, Range)> {
+pub(super) fn pattern_underlines(diagnostics: &[Diagnostic]) -> Vec<(String, Range)> {
     diagnostics
         .iter()
         .filter(|item| item.code == Some(NumberOrString::String("config.pattern".into())))
@@ -65,7 +68,12 @@ fn pattern_underlines(diagnostics: &[Diagnostic]) -> Vec<(String, Range)> {
 
 /// The text of the hover at the first byte of `pattern`, written in `text` within its quotes; a
 /// hover that lists the pattern's matches must cover the pattern.
-async fn listed(server: &StLanguageServer, uri: &Url, text: &str, pattern: &str) -> Option<String> {
+pub(super) async fn listed(
+    server: &StLanguageServer,
+    uri: &Url,
+    text: &str,
+    pattern: &str,
+) -> Option<String> {
     let quoted = format!("\"{pattern}\"");
     let hover = hover(server, uri.clone(), position(text, &quoted, pattern)).await?;
     let HoverContents::Markup(markup) = hover.contents else {
