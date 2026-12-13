@@ -247,6 +247,13 @@ retains its bare name. A directly represented variable takes its direction from 
 An internal function block's pins remain visible to observers. They are arguments to a
 block call (IEC 61131-3 §6.6.3), so their parameter directions do not declare connections
 from a simulated part to the program.
+For a located structure or array (IEC 61131-3 §6.5.5), resolve the members by
+their offsets within the declared binding (§5.6). Each tag exposes the public
+wire position, direction and codec. Keep the bounds of contiguous elementary
+arrays. OIP array descriptors have no address or bit. Describe packed Boolean
+elements and the fields of structured elements by their individual IEC names,
+including the declared indices. A four-byte TIME on the wire uses milliseconds
+even when its private storage uses eight bytes.
 No pointer, stack frame or kernel context is a tag.
 
 The portable module ends with a custom section named `trust.layout`. Its payload is

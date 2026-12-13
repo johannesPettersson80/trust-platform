@@ -137,20 +137,85 @@ fn elementary(info: &TypeInfo, item: &mut Value) -> Option<&'static str> {
     }
 }
 
+struct Tag<'a> {
+    name: &'a str,
+    ty: Ty,
+    offset: u32,
+    flags: u8,
+}
+
+// OIP arrays cannot carry a bit number. A packed array needs one tag per
+// bit. A structure array also needs the wire address of each field, so walk
+// the typed layout to find its bindings in IEC index order.
+fn indexed_fields(
+    model: &Model<'_>,
+    tag: Tag<'_>,
+    emit: &mut impl FnMut(Tag<'_>) -> Result<(), NativeError>,
+) -> Result<(), NativeError> {
+    let info = model.types.info(tag.ty);
+    match &info.kind {
+        Kind::Array { elem, dims } => {
+            let stride = model.types.info(*elem).size;
+            let count = info.size.checked_div(stride).ok_or_else(|| {
+                NativeError::Compile(format!("{} has a zero-sized element", tag.name))
+            })?;
+            let mut indices: Vec<_> = dims.iter().map(|(low, _)| *low).collect();
+            for n in 0..count {
+                let suffix = indices
+                    .iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                indexed_fields(
+                    model,
+                    Tag {
+                        name: &format!("{}[{suffix}]", tag.name),
+                        ty: *elem,
+                        offset: tag.offset + n * stride,
+                        flags: tag.flags,
+                    },
+                    emit,
+                )?;
+                for (index, &(low, high)) in indices.iter_mut().zip(dims).rev() {
+                    if *index < high {
+                        *index += 1;
+                        break;
+                    }
+                    *index = low;
+                }
+            }
+        }
+        Kind::Struct { members } => {
+            for member in members {
+                indexed_fields(
+                    model,
+                    Tag {
+                        name: &format!("{}.{}", tag.name, member.name),
+                        ty: member.ty,
+                        offset: tag.offset + member.offset,
+                        flags: tag.flags | member.flags,
+                    },
+                    emit,
+                )?;
+            }
+        }
+        _ => emit(tag)?,
+    }
+    Ok(())
+}
+
 fn variable(
     storage: &Storage,
     model: &Model<'_>,
-    symbol: &Pending,
+    tag: Tag<'_>,
+    adapter: Adapter,
     base: u32,
 ) -> Result<Option<Value>, NativeError> {
-    if symbol.hidden || symbol.flags & SYMBOL_PROGRAM != 0 {
-        return Ok(None);
-    }
-    let mut item = json!({"name":symbol.display,"hold":false});
-    let mut info = model.types.info(Ty(symbol.type_index));
-    let offset = storage.position(symbol)?;
+    let mut item = json!({"name":tag.name,"hold":false});
+    let mut info = model.types.info(tag.ty);
+    let offset = tag.offset;
     let mut at = storage.public_output(offset).unwrap_or(offset);
-    let mut direction = match symbol.flags & (SYMBOL_INPUT | SYMBOL_OUTPUT) {
+    let mut direction = match tag.flags & (SYMBOL_INPUT | SYMBOL_OUTPUT) {
         SYMBOL_INPUT => Some("in"),
         SYMBOL_OUTPUT => Some("out"),
         _ => None,
@@ -167,15 +232,10 @@ fn variable(
         return Ok(None);
     };
     item["type"] = json!(name);
-    if symbol.flags & SYMBOL_CONSTANT != 0 {
+    if tag.flags & SYMBOL_CONSTANT != 0 {
         item["constant"] = json!(true);
     }
-    if item.get("dims").is_none()
-        && let Some((binding, source)) =
-            storage.bindings.iter().zip(&model.bindings).find(|(b, s)| {
-                b.variable == offset && s.path.join(".").eq_ignore_ascii_case(&symbol.display)
-            })
-    {
+    if let Some((index, binding)) = storage.binding_at(offset) {
         let idx = usize::from(binding.image - 1);
         at = storage.images[idx] + (binding.byte - storage.areas[idx].0);
         direction = match binding.image {
@@ -183,7 +243,9 @@ fn variable(
             AREA_OUTPUTS => Some("out"),
             _ => None,
         };
-        item["address"] = json!(source.address.to_string());
+        if adapter == Adapter::Portable || item.get("dims").is_none() {
+            item["address"] = json!(model.bindings[index].address.to_string());
+        }
         if binding.width == 0 {
             item["bit"] = json!(binding.bit);
         }
@@ -191,6 +253,11 @@ fn variable(
             item["unit"] = json!("ms");
             item["size"] = json!(4);
         }
+    } else if adapter == Adapter::Portable
+        && direction == Some("in")
+        && tag.flags & SYMBOL_CONSTANT == 0
+    {
+        item["bytes"] = json!(model.types.info(tag.ty).size);
     }
     let align = if item.get("size").is_some() {
         4
@@ -200,7 +267,7 @@ fn variable(
     if !at.is_multiple_of(align) {
         return Err(NativeError::Compile(format!(
             "{} is not aligned to {align} bytes in WebAssembly",
-            symbol.display
+            tag.name
         )));
     }
     item["at"] = json!(base + at);
@@ -226,16 +293,33 @@ pub(super) fn describe(
     }
     let tasks = task_list(model, adapter, warnings)?;
     let mut variables = Vec::new();
-    for symbol in symbols {
-        if let Some(mut value) = variable(storage, model, symbol, base)? {
-            if adapter == Adapter::Portable
-                && value["dir"] == "in"
-                && value.get("address").is_none()
-                && symbol.flags & SYMBOL_CONSTANT == 0
-            {
-                value["bytes"] = json!(symbol.size);
-            }
+    let mut emit = |tag: Tag<'_>| {
+        if let Some(value) = variable(storage, model, tag, adapter, base)? {
             variables.push(value);
+        }
+        Ok(())
+    };
+    for symbol in symbols {
+        if symbol.hidden || symbol.flags & SYMBOL_PROGRAM != 0 {
+            continue;
+        }
+        let tag = Tag {
+            name: &symbol.display,
+            ty: Ty(symbol.type_index),
+            offset: storage.position(symbol)?,
+            flags: symbol.flags,
+        };
+        if let Kind::Array { elem, .. } = model.types.info(tag.ty).kind
+            && let Some((_, binding)) = storage.binding_at(tag.offset)
+            && (binding.width == 0
+                || matches!(
+                    model.types.info(elem).kind,
+                    Kind::Struct { .. } | Kind::Array { .. }
+                ))
+        {
+            indexed_fields(model, tag, &mut emit)?;
+        } else {
+            emit(tag)?;
         }
     }
     for task in &model.tasks {

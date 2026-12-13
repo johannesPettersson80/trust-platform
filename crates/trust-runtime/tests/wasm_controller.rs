@@ -9,6 +9,138 @@ use trust_runtime::native::Toolchain;
 
 struct Project(PathBuf);
 
+/// A TIME is eight bytes in the program but four on the wire. The INT after
+/// it must use the wire address and a failed scan must leave both outputs alone.
+#[test]
+fn located_structures_use_wire_offsets_and_committed_values() {
+    let project = Project::new(
+        r"
+TYPE Reading : STRUCT
+    Delay : TIME;
+    Value : INT;
+END_STRUCT
+END_TYPE
+TYPE Packet : STRUCT
+    Sensor : Reading;
+    Valid : BOOL;
+END_STRUCT
+END_TYPE
+PROGRAM Convert
+VAR
+    Request AT %IB0 : Packet;
+    Reply AT %QB0 : Packet;
+    Scale AT %IW8 : INT;
+END_VAR
+Reply.Sensor.Delay := Request.Sensor.Delay + T#5ms;
+Reply.Valid := Request.Valid;
+Reply.Sensor.Value := 99;
+Reply.Sensor.Value := Request.Sensor.Value / (Scale + 1);
+END_PROGRAM
+CONFIGURATION Plant
+TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM Line WITH Tick : Convert;
+END_CONFIGURATION",
+    );
+    for adapter in [Adapter::Portable, Adapter::Oip] {
+        let (bytes, desc) = artifacts(&project.build(adapter));
+        for (root, area, direction) in [("Request", "I", "in"), ("Reply", "Q", "out")] {
+            let delay = tag(&desc, &format!("Line.{root}.Sensor.Delay"));
+            let value = tag(&desc, &format!("Line.{root}.Sensor.Value"));
+            let valid = tag(&desc, &format!("Line.{root}.Valid"));
+            assert_eq!(delay["dir"], direction);
+            assert_eq!(delay["address"], format!("%{area}D0"));
+            assert_eq!(delay["size"], 4);
+            assert_eq!(delay["unit"], "ms");
+            assert_eq!(value["address"], format!("%{area}W4"));
+            assert_eq!(valid["address"], format!("%{area}X6.0"));
+            assert_eq!(valid["bit"], 0);
+        }
+        if adapter == Adapter::Portable {
+            let mut line = Controller::load(&bytes, &desc).unwrap();
+            let input = offset(&desc, "Line.Request.Sensor.Delay");
+            let output = offset(&desc, "Line.Reply.Sensor.Delay");
+            assert_eq!(
+                input,
+                usize::try_from(desc["areas"][0]["at"].as_u64().unwrap()).unwrap()
+            );
+            assert_eq!(
+                output,
+                usize::try_from(desc["areas"][1]["at"].as_u64().unwrap()).unwrap()
+            );
+            assert_eq!(offset(&desc, "Line.Request.Sensor.Value"), input + 4);
+            assert_eq!(offset(&desc, "Line.Reply.Sensor.Value"), output + 4);
+            let scale = offset(&desc, "Line.Scale");
+            line.write(input, &[10, 0, 0, 0, 12, 0, 1]).unwrap();
+            line.write(scale, &2_i16.to_le_bytes()).unwrap();
+            line.cycle(0, &[0]).unwrap();
+            let expected = [15, 0, 0, 0, 4, 0, 1];
+            assert_eq!(line.memory()[output..output + 7], expected);
+            line.write(input, &[20, 0, 0, 0, 9, 0, 0]).unwrap();
+            line.write(scale, &(-1_i16).to_le_bytes()).unwrap();
+            assert!(line.cycle(10_000_000, &[0]).is_err());
+            assert_eq!(line.memory()[output..output + 7], expected);
+        }
+    }
+}
+
+/// Array positions must follow the actual bit/byte stride and declared bounds.
+#[test]
+fn located_arrays_use_wire_stride_and_packed_bits() {
+    let project = Project::new(
+        r"
+TYPE Reading : STRUCT Value : INT; END_STRUCT END_TYPE
+PROGRAM Convert
+VAR
+    Times AT %ID0 : ARRAY[-1..0] OF TIME;
+    Gates AT %IX8.7 : ARRAY[1..2] OF BOOL;
+    Results AT %QD0 : ARRAY[1..2] OF TIME;
+    Codes AT %QB8 : ARRAY[2..3] OF Reading;
+END_VAR
+Results[1] := Times[-1] + T#1ms;
+Results[2] := Times[0] + T#2ms;
+IF Gates[1] THEN Codes[2].Value := 6; END_IF;
+IF Gates[2] THEN Codes[3].Value := 9; END_IF;
+END_PROGRAM
+CONFIGURATION Plant
+TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM Line WITH Tick : Convert;
+END_CONFIGURATION",
+    );
+    for adapter in [Adapter::Portable, Adapter::Oip] {
+        let (bytes, desc) = artifacts(&project.build(adapter));
+        let times = tag(&desc, "Line.Times");
+        let results = tag(&desc, "Line.Results");
+        assert_eq!(times["dir"], "in");
+        assert_eq!(results["dir"], "out");
+        assert_eq!(times["dims"], serde_json::json!([{"lo":-1,"hi":0}]));
+        assert_eq!(times["unit"], "ms");
+        assert_eq!(times["size"], 4);
+        assert_eq!(results["size"], 4);
+        assert_eq!(tag(&desc, "Line.Gates[1]")["address"], "%IX8.7");
+        assert_eq!(tag(&desc, "Line.Gates[2]")["address"], "%IX9.0");
+        assert_eq!(tag(&desc, "Line.Codes[3].Value")["address"], "%QW10");
+        if adapter == Adapter::Oip {
+            assert!(times.get("address").is_none());
+            assert!(results.get("address").is_none());
+        } else {
+            let mut line = Controller::load(&bytes, &desc).unwrap();
+            let input = offset(&desc, "Line.Times");
+            let output = offset(&desc, "Line.Results");
+            assert_eq!(offset(&desc, "Line.Gates[1]"), input + 8);
+            assert_eq!(offset(&desc, "Line.Gates[2]"), input + 9);
+            assert_eq!(offset(&desc, "Line.Codes[2].Value"), output + 8);
+            assert!(line.write(input + 9, &[1, 0]).is_err());
+            line.write(input, &[10, 0, 0, 0, 20, 0, 0, 0, 128, 1])
+                .unwrap();
+            line.cycle(0, &[0]).unwrap();
+            assert_eq!(
+                line.memory()[output..output + 12],
+                [11, 0, 0, 0, 22, 0, 0, 0, 6, 0, 9, 0]
+            );
+        }
+    }
+}
+
 /// Flattening a structured port must not lose its direction or give it to a
 /// private variable whose name starts with the same letters.
 #[test]

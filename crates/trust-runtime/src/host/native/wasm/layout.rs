@@ -22,7 +22,10 @@ pub(super) struct Storage {
     pub areas: [(u32, u32); AREA_COUNT],
     pub images: [u32; 3],
     pub size: u32,
-    pub bindings: Vec<Binding>,
+    bindings: Vec<Binding>,
+    // The path of an AT binding names the root. The absolute typed offset
+    // identifies its leaf, even when the image and the type have different strides.
+    leaves: BTreeMap<u32, usize>,
     // Private offset to (public offset, byte count) for program outputs
     // that do not already publish through the process image.
     outputs: BTreeMap<u32, (u32, u32)>,
@@ -63,6 +66,7 @@ impl Storage {
             images,
             size: 0,
             bindings: Vec::new(),
+            leaves: BTreeMap::new(),
             outputs: BTreeMap::new(),
         };
         let mut writers = BTreeMap::new();
@@ -117,6 +121,10 @@ impl Storage {
                     }
                 }
             }
+            storage
+                .leaves
+                .entry(variable)
+                .or_insert(storage.bindings.len());
             storage.bindings.push(Binding {
                 image,
                 byte,
@@ -137,7 +145,7 @@ impl Storage {
                 continue;
             }
             let position = storage.position(symbol)?;
-            if storage.bindings.iter().any(|b| b.variable == position) {
+            if storage.leaves.contains_key(&position) {
                 continue;
             }
             let public = allocate(symbol.size)?;
@@ -149,6 +157,11 @@ impl Storage {
 
     pub fn public_output(&self, position: u32) -> Option<u32> {
         self.outputs.get(&position).map(|&(public, _)| public)
+    }
+
+    pub fn binding_at(&self, position: u32) -> Option<(usize, &Binding)> {
+        let index = *self.leaves.get(&position)?;
+        Some((index, &self.bindings[index]))
     }
 
     pub fn position(&self, symbol: &Pending) -> Result<u32, NativeError> {
