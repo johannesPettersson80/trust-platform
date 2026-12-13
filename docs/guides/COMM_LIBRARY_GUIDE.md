@@ -298,12 +298,13 @@ $ trust-runtime ctl traffic tcp:Station.Scale
 ```
 
 Each line gives the piece's number, its time, its cycle, `in` or `out`, its length, and its bytes in
-hexadecimal and as text, a byte outside printable ASCII as `.`; an event gives its members, as in
-the event store. The reply came in two pieces, `+0000.000` and ` kg` with the line's end: TCP
+hexadecimal and as text, a byte outside printable ASCII as `.`; an event's line gives its number,
+its time and its members. The reply came in two pieces, `+0000.000` and ` kg` with the line's end: TCP
 carries a stream, not messages, and the station collects the reading from it. One count numbers
 the pieces of every block, so a block's numbers skip those of the others. The traffic may hold
 passwords that a protocol sends, so only the Engineer role reads it (`comm.traffic`), and the
-runtime keeps it in memory only.
+runtime keeps it in memory only. The bytes a program receives are also in its buffers, which every
+client that reads variables reads, and in the cycle traces that record them.
 
 A `Link` that names the client shows it like any other link: `State` is `Connecting`,
 `Connected`, `Failed` or `Disabled`, with `LastError`, the counters and the alarm, which the
