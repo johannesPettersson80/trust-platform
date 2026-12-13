@@ -90,8 +90,10 @@ A pattern that matches nothing is underlined as a warning, because its server pu
 case counts in a pattern, so where a name differs from the pattern only in case, the message names it:
 ``No variable that the OPC UA server can publish matches `main.speed`: the server publishes nothing for it. Letter case
 counts: `Main.Speed` differs from it only in case.``. A pattern with a `%`, which only the address of a directly
-represented variable such as `%IX0.1` holds, shows no list and is not underlined. Like a name's, the list and the
-underline follow your program as you type in its sources.
+represented variable such as `%IX0.1` holds, shows no list and is not underlined. Nor does a pattern written with an
+escape or as a multi-line string, such as `"global.\u0054empA"`, but it counts as the runtime reads it, `global.TempA`:
+`writable` matches the globals that such a pattern of `expose` publishes. Like a name's, the list and the underline
+follow your program as you type in its sources.
 
 The historian's names are each value that it records: a structure's or a function block's members, `Main.Timer.Q`, and
 an array's elements, `Main.Levels[1]`, as well as the variables (see [runtime.toml](runtime-toml.md#runtimeobservability)).

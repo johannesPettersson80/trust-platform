@@ -3323,6 +3323,11 @@ that its easier to read them".)
   A text that is no glob pattern, such as `Main.[`, is neither listed nor
   underlined here: the runtime refuses the file (§12.3); nor is a pattern of
   `writable` while a pattern of `expose` is no glob pattern. A pattern that
+  the file writes with an escape or as a multi-line string, such as
+  `"global.\u0054empA"`, which the runtime reads as `global.TempA`, is neither
+  listed nor underlined, as its text in the file is not the pattern, but it
+  counts as the runtime reads it: such a pattern of `expose` publishes its
+  globals to `writable`. A pattern that
   holds a `%`, which only the name of a directly represented variable such as
   `%IX0.1` holds (IEC 61131-3 §6.5.5, Table 16), is neither listed nor
   underlined either: the editor does not list those variables. Nor is an

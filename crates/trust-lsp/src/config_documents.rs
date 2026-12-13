@@ -570,11 +570,13 @@ impl ConfigDocuments {
         })?;
         let (_, entries) = key_path::read(text, usize::MAX);
         let patterns = (file.program_patterns)(&entries);
-        let at = patterns
-            .patterns
-            .iter()
-            .position(|pattern| pattern.bytes.start <= offset && offset <= pattern.bytes.end)?;
-        let range = range_of(&lines, &patterns.patterns[at].bytes);
+        let at = patterns.patterns.iter().position(|pattern| {
+            pattern
+                .bytes
+                .as_ref()
+                .is_some_and(|bytes| bytes.start <= offset && offset <= bytes.end)
+        })?;
+        let range = range_of(&lines, patterns.patterns[at].bytes.as_ref()?);
         Some((patterns, at, range))
     }
 
