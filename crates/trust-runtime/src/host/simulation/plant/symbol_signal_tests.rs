@@ -136,3 +136,56 @@ fn a_constant_feedback_target_faults_the_plant_and_keeps_its_value() {
         );
     }
 }
+
+/// Specification 46 §13.1 and §13.2: a bit string is a plant signal as an integer is, read and
+/// written as the unsigned integer of its width, as the address form does. Worked by hand with the
+/// static gain 0.5: the command `Main.Command : WORD := 40000` is 40000, not the -25536 of a signed
+/// read, and gives 20000 in an `LWORD` target; a `DWORD` 400 gives 200, which a `BYTE` holds, as a
+/// signed byte could not. A command of 600 gives 300, past a `BYTE`'s 255, so the plant faults
+/// naming the target, which keeps its 7. Catches the symbolic form's refusal of a bit string
+/// (`TypeMismatch`, G668) and a bit string read or written signed.
+#[test]
+fn a_bit_string_signal_is_read_and_written_as_an_unsigned_integer() {
+    use crate::value::Value;
+    let measured = |harness: &TestHarness| {
+        harness
+            .runtime()
+            .with_program_view(|program| program.value("Main.Measurement"))
+    };
+    for (command, given, target, expected) in [
+        ("WORD", 40_000, "LWORD", Value::LWord(20_000)),
+        ("DWORD", 400, "BYTE", Value::Byte(200)),
+    ] {
+        let source = format!(
+            "PROGRAM Main VAR Command : {command} := {given}; Measurement : {target}; END_VAR \
+             END_PROGRAM"
+        );
+        let config = load(&plants(&["Main.Measurement"])).unwrap();
+        let mut harness = TestHarness::from_source(&source).unwrap();
+        let mut system = PlantSystem::new(&config.plant_system);
+        system
+            .advance(Duration::from_millis(100), harness.runtime())
+            .unwrap();
+        system.publish(harness.runtime_mut()).unwrap();
+        assert_eq!(
+            measured(&harness),
+            Some(expected),
+            "{command} into {target}"
+        );
+    }
+
+    let config = load(&plants(&["Main.Measurement"])).unwrap();
+    let mut harness = TestHarness::from_source(
+        "PROGRAM Main VAR Command : WORD := 600; Measurement : BYTE := 7; END_VAR END_PROGRAM",
+    )
+    .unwrap();
+    let mut system = PlantSystem::new(&config.plant_system);
+    system
+        .advance(Duration::from_millis(100), harness.runtime())
+        .unwrap();
+    let error = system
+        .publish(harness.runtime_mut())
+        .expect_err("300 is past a BYTE's 255");
+    assert!(error.to_string().contains("Main.Measurement"), "{error}");
+    assert_eq!(measured(&harness), Some(Value::Byte(7)));
+}

@@ -122,7 +122,7 @@ they are simulation evidence, not a physical safety interlock.
 | `name` | string | no | Display name, not only spaces; default the `id`. |
 | `description` | string | no | Notes on the process; no effect on the simulation. |
 | `model` | string | yes | One of the models in the table below. |
-| `command_sources` | array of strings | yes | One numeric command per model input: a `%Q` or `%M` address, or the path of an unaddressed program variable. Several plants may read the same command. |
+| `command_sources` | array of strings | yes | One numeric command per model input: a `%Q` or `%M` address, or the path of an unaddressed program variable of an integer, bit-string (read unsigned), `REAL` or `LREAL` type. Several plants may read the same command. |
 | `feedback_targets` | array of strings | yes | One target per model output: a `%I` address, the path of an unaddressed program variable that the program only reads and that is no constant (the plant faults at its first publish on a constant), or `pid:` and the path of a Control library `PID`, whose measurement it replaces. |
 | `actuator_feedback_targets` | array of tables | no | One `{ address = "%IL8" }` or `{}` per command: the value that the actuator applies, in the command's units. Needs a nonzero `input_scale`. |
 | `step_ms` | integer | no | Fixed plant step, at least `1`; default `[simulation] plant_step_ms`. |
