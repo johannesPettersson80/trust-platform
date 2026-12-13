@@ -538,5 +538,7 @@ mod patterns;
 mod rename;
 #[path = "server_config_runtime_names_tests.rs"]
 mod runtime_names;
+#[path = "server_config_simulation_names_tests.rs"]
+mod simulation_names;
 #[path = "server_config_name_underline_tests.rs"]
 mod underline;

@@ -28,7 +28,10 @@ mod values;
 pub use file::simulation_toml_schema;
 use plant::PlantSystem;
 pub(crate) use plant::SUPPORTED_MODEL_KINDS;
-pub use plant::{PlantConfig, PlantSystemConfig};
+pub use plant::{
+    is_plant_controller, plant_converts, plant_name, PlantConfig, PlantName, PlantSystemConfig,
+    PLANT_CONTROLLER_MEMBERS,
+};
 
 const MAX_DURATION_MILLIS: u64 = (i64::MAX / 1_000_000) as u64;
 

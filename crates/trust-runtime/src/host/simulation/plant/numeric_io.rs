@@ -104,6 +104,14 @@ pub(super) fn encode_numeric(
     }
 }
 
+/// Whether a plant converts the program variable whose value is `value`: a command source to a
+/// number, and a feedback target from one (Specification 46 §13.1, §13.2). The variable's type
+/// counts, not its number: the types that the plant's reads and writes of program storage take.
+/// The editor asks this of the names of a plant's signals (specification 25 §12.6).
+pub fn plant_converts(value: &Value) -> bool {
+    !matches!(decode_storage(value), Err(RuntimeError::TypeMismatch))
+}
+
 /// A program variable's numeric value (Specification 46 §13.1): an integer, a bit string, read
 /// unsigned as the address form reads it, a `REAL` or an `LREAL`.
 pub(super) fn decode_storage(value: &Value) -> Result<f64, RuntimeError> {

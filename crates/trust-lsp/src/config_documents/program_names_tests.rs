@@ -1,7 +1,9 @@
 //! Specification 25 §12.6: the settings that name a variable of the program, and only those.
 
 use super::super::key_path::read;
-use super::{ads_toml, io_toml, opcua_client_toml, runtime_toml, NameRule, ProgramName};
+use super::{
+    ads_toml, io_toml, opcua_client_toml, runtime_toml, simulation_toml, NameRule, ProgramName,
+};
 use crate::config_documents::key_path::Entries;
 
 /// The names that `names_of` reads in `text`, each as its text and rule; each one's bytes must
@@ -114,5 +116,29 @@ fn a_clients_points_name_their_global_with_var() {
     assert_eq!(
         names(ads_toml, ads),
         vec![named("line1_temp", NameRule::Global)]
+    );
+}
+
+/// A plant's `command_sources` and `feedback_targets` name a variable with each text that is no
+/// address and no `pid:` target, and a feedback target's `pid:` names the controller after it,
+/// without the prefix (specification 46 §13.1, §13.2). Catches an address, also after spaces,
+/// read as a name; a `pid:` command source, which the runtime refuses, read; the prefix kept in
+/// the controller's name; a text that the runtime's parser refuses, an array element or a name
+/// with a space, read; another setting's text, the plant's `id`, read; and a text with an escape,
+/// whose bytes are not its text.
+#[test]
+fn simulation_toml_names_the_plants_signals() {
+    let text = "[[plants]]\nid = \"Main.Tank\"\nmodel = \"first_order\"\n\
+                command_sources = [\"Main.Command\", \" %QL0\", \"pid:Main.TIC101\", \
+                \"Main.Levels[1]\"]\n\
+                feedback_targets = [\"GVL_IO.lrLevel\", \"pid:Line1.TIC101\", \"%IL0\", \
+                \"Main. Level\", \"Main.\\u004Cevel\"]\n";
+    assert_eq!(
+        names(simulation_toml, text),
+        vec![
+            named("Main.Command", NameRule::PlantValue),
+            named("GVL_IO.lrLevel", NameRule::PlantValue),
+            named("Line1.TIC101", NameRule::PlantController),
+        ]
     );
 }

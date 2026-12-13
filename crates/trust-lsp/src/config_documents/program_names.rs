@@ -1,11 +1,14 @@
 //! The names of the program's variables that a configuration file's settings hold (specification
 //! 25 §12.6), each with how its setting names a variable: an MQTT driver's `tag` in `io.toml`; the
 //! mesh's `publish` and `subscribe`, an HMI write rule's `path`, an alert's `variable` and the
-//! OpenOT producers in `runtime.toml`; and a point's `var` in `opcua_client.toml` and `ads.toml`.
+//! OpenOT producers in `runtime.toml`; a point's `var` in `opcua_client.toml` and `ads.toml`; and a
+//! plant's command sources and feedback targets in `simulation.toml`.
 //! A name is read only where the file writes it as a plain quoted text, as a variable's name is
 //! written; a text with an escape or over several lines names nothing here.
 
 use std::ops::Range;
+
+use trust_runtime::simulation::{plant_name, PlantName};
 
 use super::io_drivers::params_driver;
 use super::key_path::{Entries, Text};
@@ -38,6 +41,12 @@ pub(crate) enum NameRule {
     /// A function block instance that a program instance declares, as `Program.Instance`: an
     /// OpenOT producer.
     Producer,
+    /// A variable that holds a number, as [`Self::Path`] names it but without an array element: a
+    /// plant's command source or feedback target.
+    PlantValue,
+    /// An instance of the Control library's `PID`, by its path after `pid:`: a plant's feedback
+    /// target.
+    PlantController,
 }
 
 /// A name of a variable of the program that a setting holds.
@@ -49,11 +58,6 @@ pub(crate) struct ProgramName {
     pub(crate) bytes: Range<usize>,
     /// How its setting names a variable.
     pub(crate) rule: NameRule,
-}
-
-/// A file whose settings name no variable of the program.
-pub(super) fn none(_entries: &Entries) -> Vec<ProgramName> {
-    Vec::new()
 }
 
 /// `runtime.toml`: each text of the mesh's `publish`, and each value of its `subscribe`, whose
@@ -104,6 +108,38 @@ fn trim(name: &mut ProgramName) {
         name.text = name.text[start..end].to_owned();
         name.bytes = name.bytes.start + start..name.bytes.start + end;
     }
+}
+
+/// `simulation.toml`: each text of a plant's `command_sources` and `feedback_targets` that names
+/// a program variable as the runtime reads it, and of a feedback target `pid:` and a path, the path
+/// (specification 46 §13.1, §13.2). An address, a `pid:` command source and a text that is no path
+/// name nothing here: the runtime reads the first and refuses the others.
+pub(super) fn simulation_toml(entries: &Entries) -> Vec<ProgramName> {
+    let mut found = names(entries, |text| {
+        let key = text.key.as_slice();
+        let command = if !text.element {
+            return None;
+        } else if key == ["plants", "command_sources"] {
+            true
+        } else if key == ["plants", "feedback_targets"] {
+            false
+        } else {
+            return None;
+        };
+        Some(match plant_name(&text.text, command)? {
+            PlantName::Variable(_) => NameRule::PlantValue,
+            PlantName::Controller(_) => NameRule::PlantController,
+        })
+    });
+    for name in &mut found {
+        if name.rule == NameRule::PlantController
+            && let Some(path) = name.text.strip_prefix("pid:")
+        {
+            name.text = path.to_owned();
+            name.bytes.start += "pid:".len();
+        }
+    }
+    found
 }
 
 /// `io.toml`: the `tag` of each mapping of a driver that takes tag mappings, the MQTT driver, as
