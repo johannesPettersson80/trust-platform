@@ -40,6 +40,7 @@ mod memory_command_tests;
 mod model;
 #[path = "plant/numeric_io.rs"]
 mod numeric_io;
+pub use numeric_io::plant_converts;
 #[cfg(test)]
 #[path = "plant/pid_signal_tests.rs"]
 mod pid_signal_tests;
@@ -50,6 +51,7 @@ mod resource_tests;
 mod section;
 #[path = "plant/signal.rs"]
 mod signal;
+pub use signal::{is_plant_controller, plant_name, PlantName, PLANT_CONTROLLER_MEMBERS};
 #[path = "plant/state_space_delay.rs"]
 mod state_space_delay;
 #[path = "plant/state_space_parameters.rs"]

@@ -32,6 +32,8 @@ mod record;
 mod service_token;
 #[path = "ctl/stats.rs"]
 mod stats;
+#[path = "ctl/traffic.rs"]
+mod traffic;
 #[path = "ctl/write.rs"]
 mod write;
 
@@ -157,6 +159,7 @@ pub fn run_control(
             service_token::run(&target, &name, role.as_deref(), &out)
         }
         ControlAction::Write { assignments } => write::run(&target, &assignments),
+        ControlAction::Traffic { link } => traffic::run(&target, &link),
         action => send_control_request(&target, &action, project.as_deref()),
     }
 }
@@ -615,6 +618,7 @@ fn build_request(action: &ControlAction, auth_token: Option<&str>) -> serde_json
         | ControlAction::DeviceSet { .. }
         | ControlAction::DeviceReset
         | ControlAction::ServiceToken { .. }
+        | ControlAction::Traffic { .. }
         | ControlAction::Write { .. } => {
             unreachable!("run_control sends these through their own modules")
         }

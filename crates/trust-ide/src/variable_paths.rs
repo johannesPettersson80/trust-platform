@@ -21,6 +21,7 @@ use trust_syntax::parser::parse;
 use crate::goto_def::{definition_of_field, DefinitionResult};
 use crate::util::FieldTarget;
 
+mod types;
 mod variables;
 
 pub use variables::ProgramVariable;

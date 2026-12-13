@@ -191,6 +191,13 @@ pub enum ControlAction {
         key: String,
         value: String,
     },
+    /// Print the traffic that a TCP or UDP block keeps, oldest first, a piece per line: its
+    /// number, its time in UTC, its cycle, `in` or `out`, its length and its bytes, or an event's
+    /// members (specification 49 §8 item 3).
+    Traffic {
+        /// The block's link, for example `tcp:Main.Client`.
+        link: String,
+    },
     /// Print the newest runtime events, as the raw events.tail response.
     Events {
         /// Entries to return, from 1 to 1000. Without it the runtime default of 50 applies.

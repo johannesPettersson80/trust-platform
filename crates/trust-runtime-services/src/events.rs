@@ -548,14 +548,24 @@ pub fn runtime_event_to_json_placed(
     }
 }
 
-/// The JSON form of a `socket` event: the members that apply to its kind, and no others
+/// The JSON form of a `socket` event: its type, the members that apply to its kind, and its time
 /// (specification 49 §8 item 2).
 fn socket_json(record: &SocketRecord, time: Duration) -> serde_json::Value {
+    let mut members = serde_json::Map::new();
+    members.insert(String::from("type"), json!("socket"));
+    members.extend(socket_members(record));
+    members.insert(String::from("time_ns"), json!(time.as_nanos()));
+    serde_json::Value::Object(members)
+}
+
+/// The members of a socket link's event that apply to its kind, and no others, which the event
+/// store and the link's traffic give alike (specification 49 §8 items 2 and 3).
+#[must_use]
+pub fn socket_members(record: &SocketRecord) -> serde_json::Map<String, serde_json::Value> {
     let mut members = serde_json::Map::new();
     let mut put = |name: &str, value: serde_json::Value| {
         members.insert(String::from(name), value);
     };
-    put("type", json!("socket"));
     put("link", json!(record.link));
     put("event", json!(record.kind.name()));
     if let Some(local) = record.local {
@@ -584,8 +594,7 @@ fn socket_json(record: &SocketRecord, time: Duration) -> serde_json::Value {
     if let Some(repeats) = record.repeats {
         put("repeats", json!(repeats));
     }
-    put("time_ns", json!(time.as_nanos()));
-    serde_json::Value::Object(members)
+    members
 }
 
 /// The JSON form of an `online_change_value` event: the variable's path as `name`, null for the

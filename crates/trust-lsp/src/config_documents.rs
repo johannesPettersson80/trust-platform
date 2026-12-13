@@ -63,8 +63,8 @@ struct ConfigFile {
     /// `trust-runtime check` does.
     check: Option<RuntimeCheck>,
     /// The names of the program's variables that the file's settings hold (specification 25
-    /// §12.6).
-    program_names: fn(&Entries) -> Vec<ProgramName>,
+    /// §12.6); `None` for a file whose settings name none.
+    program_names: Option<fn(&Entries) -> Vec<ProgramName>>,
     /// The patterns over the names of the program's variables that the file's lists hold
     /// (specification 25 §12.6).
     program_patterns: fn(&Entries) -> ProgramPatterns,
@@ -94,7 +94,7 @@ static FILES: [ConfigFile; 8] = [
             code: "config.runtime",
             refusal: trust_runtime::config::runtime_toml_refusal,
         }),
-        program_names: program_names::runtime_toml,
+        program_names: Some(program_names::runtime_toml),
         program_patterns: program_patterns::runtime_toml,
     },
     ConfigFile {
@@ -108,7 +108,7 @@ static FILES: [ConfigFile; 8] = [
             code: "config.io",
             refusal: trust_runtime::config::io_toml_refusal,
         }),
-        program_names: program_names::io_toml,
+        program_names: Some(program_names::io_toml),
         program_patterns: program_patterns::none,
     },
     ConfigFile {
@@ -121,7 +121,7 @@ static FILES: [ConfigFile; 8] = [
         summary: "the simulated plants, their wiring and timed faults",
         settings_below: no_settings_below,
         check: None,
-        program_names: program_names::none,
+        program_names: Some(program_names::simulation_toml),
         program_patterns: program_patterns::none,
     },
     ConfigFile {
@@ -135,7 +135,7 @@ static FILES: [ConfigFile; 8] = [
             code: "config.ads",
             refusal: trust_runtime::config::ads_toml_refusal,
         }),
-        program_names: program_names::ads_toml,
+        program_names: Some(program_names::ads_toml),
         program_patterns: program_patterns::none,
     },
     ConfigFile {
@@ -151,7 +151,7 @@ static FILES: [ConfigFile; 8] = [
             code: "config.opcua_client",
             refusal: trust_runtime::config::opcua_client_toml_refusal,
         }),
-        program_names: program_names::opcua_client_toml,
+        program_names: Some(program_names::opcua_client_toml),
         program_patterns: program_patterns::none,
     },
     ConfigFile {
@@ -162,7 +162,7 @@ static FILES: [ConfigFile; 8] = [
         summary: "the runtimes that this fleet root manages",
         settings_below: no_settings_below,
         check: None,
-        program_names: program_names::none,
+        program_names: None,
         program_patterns: program_patterns::none,
     },
     ConfigFile {
@@ -173,7 +173,7 @@ static FILES: [ConfigFile; 8] = [
         summary: "the project's Rust settings",
         settings_below: no_settings_below,
         check: None,
-        program_names: program_names::none,
+        program_names: None,
         program_patterns: program_patterns::none,
     },
     ConfigFile {
@@ -186,7 +186,7 @@ static FILES: [ConfigFile; 8] = [
         summary: "the project's libraries, dependencies and editor settings",
         settings_below: no_settings_below,
         check: None,
-        program_names: program_names::none,
+        program_names: None,
         program_patterns: program_patterns::none,
     },
 ];
@@ -233,6 +233,13 @@ pub(crate) fn is_settings_file(uri: &Url) -> bool {
 /// `io.toml`, `ads.toml` or `opcua_client.toml`.
 pub(crate) fn is_checked_by_runtime(uri: &Url) -> bool {
     file_of(uri).is_some_and(|file| file.check.is_some())
+}
+
+/// Whether `uri` names a configuration document whose settings name variables of the program,
+/// whose names the server underlines (specification 25 §12.6): `runtime.toml`, `io.toml`,
+/// `ads.toml`, `opcua_client.toml` or `simulation.toml`.
+pub(crate) fn names_program(uri: &Url) -> bool {
+    file_of(uri).is_some_and(|file| file.program_names.is_some())
 }
 
 /// Whether `uri` has the name of a configuration document, which the server never reads as
@@ -324,9 +331,12 @@ pub(crate) fn program_names(uri: &Url, text: &str) -> Vec<(ProgramName, Range)> 
     let Some(file) = file_of(uri) else {
         return Vec::new();
     };
+    let Some(names) = file.program_names else {
+        return Vec::new();
+    };
     let lines = LineIndex::new(text);
     let (_, entries) = key_path::read(text, usize::MAX);
-    (file.program_names)(&entries)
+    names(&entries)
         .into_iter()
         .map(|name| {
             let range = range_of(&lines, &name.bytes);
@@ -499,6 +509,16 @@ impl ConfigDocuments {
         Some((text, diagnostics))
     }
 
+    /// The text of the open configuration document `uri` of a file whose settings name variables
+    /// of the program (specification 25 §12.6), as the editor holds it. `None` for a document that
+    /// is not open, and for any other file.
+    pub(crate) fn naming_text(&self, uri: &Url) -> Option<String> {
+        if !names_program(uri) {
+            return None;
+        }
+        self.texts.read().get(uri).cloned()
+    }
+
     /// Forgets a configuration document that closes. `false` for any other document.
     pub(crate) fn close(&self, uri: &Url) -> bool {
         if !is_config_document(uri) {
@@ -546,7 +566,7 @@ impl ConfigDocuments {
             character: position.character,
         })?;
         let (_, entries) = key_path::read(text, offset);
-        let name = (file.program_names)(&entries)
+        let name = (file.program_names?)(&entries)
             .into_iter()
             .find(|name| name.bytes.start <= offset && offset <= name.bytes.end)?;
         let range = range_of(&lines, &name.bytes);

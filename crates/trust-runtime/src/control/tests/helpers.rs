@@ -250,6 +250,7 @@ fn control_test_state_with_status_reports(
     ControlState {
         transfers: crate::control::new_transfer_session(),
         traces: crate::runtime::new_traces(),
+        traffic: crate::runtime::new_traffic(),
         debug,
         identify: crate::io::IdentifyHandle::default(),
         resource,

@@ -50,6 +50,8 @@ pub(super) struct ServedProgram {
     pub(super) metrics: Arc<Mutex<RuntimeMetrics>>,
     pub(super) io_health: Arc<Mutex<Vec<IoDriverStatus>>>,
     pub(super) pending_restart: Arc<Mutex<Option<RestartMode>>>,
+    /// The traffic of its socket blocks, which `comm.traffic` reads (specification 49 §8 item 3).
+    pub(super) traffic: trust_runtime::control::SharedTraffic,
 }
 
 impl Default for ServedProgram {
@@ -60,6 +62,7 @@ impl Default for ServedProgram {
             metrics: Arc::new(Mutex::new(RuntimeMetrics::default())),
             io_health: Arc::new(Mutex::new(Vec::new())),
             pending_restart: Arc::new(Mutex::new(None)),
+            traffic: trust_runtime::control::new_traffic(),
         }
     }
 }
@@ -87,6 +90,7 @@ struct Served {
     io_snapshot_seen_ms: Arc<AtomicU64>,
     events: Arc<Mutex<VecDeque<RuntimeEvent>>>,
     pending_restart: Arc<Mutex<Option<RestartMode>>>,
+    traffic: trust_runtime::control::SharedTraffic,
 }
 
 impl DebugControlServer {
@@ -156,6 +160,7 @@ impl DebugControlServer {
             io_snapshot_seen_ms,
             events,
             pending_restart: program.pending_restart,
+            traffic: program.traffic,
         };
         Ok(Self {
             server: Self::serve(served, endpoint, auth_token, project_root)?,
@@ -179,10 +184,12 @@ impl DebugControlServer {
             io_snapshot_seen_ms,
             events,
             pending_restart,
+            traffic,
         } = served;
         let state = Arc::new(ControlState {
             transfers: trust_runtime::control::new_transfer_session(),
             traces: trust_runtime::control::new_traces(),
+            traffic,
             debug,
             identify: trust_runtime::io::IdentifyHandle::default(),
             resource,

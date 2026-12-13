@@ -126,6 +126,7 @@ fn control_state(source: &str, mode: ControlMode, auth_token: Option<&str>) -> A
     Arc::new(ControlState {
         transfers: trust_runtime::control::new_transfer_session(),
         traces: trust_runtime::control::new_traces(),
+        traffic: trust_runtime::control::new_traffic(),
         debug,
         identify: trust_runtime::io::IdentifyHandle::default(),
         resource,

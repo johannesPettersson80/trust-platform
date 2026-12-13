@@ -73,6 +73,9 @@ pub fn run_simulator(project: PathBuf) -> anyhow::Result<()> {
     // (specification 48 RU-59; specification 11 §6.8.1).
     let runtime_id = trust_runtime::runtime_id::runtime_identity(bundle.root.as_path())?.id;
     let traces = trust_runtime::control::new_traces();
+    // The traffic of the socket blocks, which `comm.traffic` reads (specification 49 §8 item 3).
+    let traffic = trust_runtime::control::new_traffic();
+    runtime.set_socket_traffic(traffic.clone());
     runtime.set_flight_recorder(Some(trust_runtime::control::FlightSettings {
         cycles: bundle.runtime.flight_recorder,
         traces: traces.clone(),
@@ -124,6 +127,7 @@ pub fn run_simulator(project: PathBuf) -> anyhow::Result<()> {
     }
     let state = ControlState::local(trust_runtime::control::LocalControl {
         traces,
+        traffic,
         debug,
         identify,
         resource: handle.control(),

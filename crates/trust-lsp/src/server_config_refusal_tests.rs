@@ -1,7 +1,8 @@
 //! The runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml`,
 //! which the server gives while the file is typed (specification 14 §6.6.12; specification 25
 //! §12.3): published to a client that does not pull diagnostics, as the settings file's warnings
-//! are, and answered to a pull.
+//! are, and answered to a pull; and the publishing of an open `simulation.toml`'s underlines,
+//! which the runtime does not check (specification 25 §12.6).
 
 use std::time::Duration;
 
@@ -173,16 +174,36 @@ async fn a_pull_client_pulls_the_runtimes_refusal() {
     assert!(socket.next().now_or_never().is_none(), "sent on close");
 }
 
-/// A configuration document that the runtime does not check, `simulation.toml`, gets nothing
-/// published when it opens. Wrong behaviour caught: an empty list published for every
-/// configuration document, which clears another tool's diagnostics of the file.
+/// A configuration document that the runtime does not check and whose settings name no variable
+/// of the program, `fleet.toml`, gets nothing published when it opens. Wrong behaviour caught: an
+/// empty list published for every configuration document, which clears another tool's diagnostics
+/// of the file.
 #[tokio::test(flavor = "current_thread")]
-async fn a_file_that_the_runtime_does_not_check_gets_nothing() {
+async fn a_file_whose_diagnostics_the_server_does_not_give_gets_nothing() {
+    let (client, mut service, mut socket) = test_client_with_socket();
+    initialize_test_client(&mut service).await;
+    let server = StLanguageServer::new(client);
+    let fleet = uri("fleet.toml");
+
+    handled(server.did_open(opened(&fleet, "[fleet]\nname = 1\n"))).await;
+    assert!(socket.next().now_or_never().is_none(), "sent on open");
+}
+
+/// A client that does not pull diagnostics gets the underlines of an open `simulation.toml`, whose
+/// plants' signals name variables of the program though the runtime does not check the file
+/// (specification 25 §12.6, specification 14 §6.6.12): a list when it opens, empty here, with no
+/// refusal of `seed = -1`, which the runtime checks only when the simulation starts, and an empty
+/// list when it closes. Wrong behaviour caught: the underlines of a plant's signals never
+/// published to such a client, or left in the editor after the close.
+#[tokio::test(flavor = "current_thread")]
+async fn a_push_client_gets_the_underlines_of_a_simulation_toml() {
     let (client, mut service, mut socket) = test_client_with_socket();
     initialize_test_client(&mut service).await;
     let server = StLanguageServer::new(client);
     let simulation = uri("simulation.toml");
 
     handled(server.did_open(opened(&simulation, "[simulation]\nseed = -1\n"))).await;
-    assert!(socket.next().now_or_never().is_none(), "sent on open");
+    assert_eq!(next_published(&mut socket, &simulation).await, Found::new());
+    handled(server.did_close(closed(&simulation))).await;
+    assert_eq!(next_published(&mut socket, &simulation).await, Found::new());
 }
