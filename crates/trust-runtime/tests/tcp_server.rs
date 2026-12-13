@@ -159,7 +159,7 @@ impl Plc {
                 .drain_runtime_events()
                 .into_iter()
                 .filter_map(|event| match event {
-                    RuntimeEvent::Socket { record, .. } => Some(record),
+                    RuntimeEvent::Socket { record, .. } => Some(*record),
                     _ => None,
                 }),
         );

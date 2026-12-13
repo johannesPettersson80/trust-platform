@@ -403,12 +403,16 @@ impl Block {
     }
 
     /// The link's last records as the runtime closes the block's connection at `now`, dropping
-    /// the block (§8 item 2).
+    /// the block (§8 item 2): what the connection did since the last scan, which the close takes,
+    /// then the history's last records.
     fn finish(mut self, now: u64) -> Vec<Record> {
-        let carried = self
+        let (last, carried) = self
             .connection
-            .as_ref()
-            .map_or_else(Carried::default, Connection::carried);
+            .take()
+            .map_or_else(Default::default, Connection::close);
+        for event in &last {
+            self.history.note(event, now);
+        }
         self.history.finish(now, carried)
     }
 
@@ -448,42 +452,41 @@ impl Block {
         let times = self.times(&*program);
         let order = self.client.order(&inputs);
         // The link notes what the connection did before the order, which may close or replace it,
-        // so that it records each connection with its own end and bytes (§8 item 2). The block
+        // so that it records each connection with its own end and bytes (§8 item 2). A connection
+        // that the order ends gives them as it closes, so that none comes between. The block
         // takes those events from a connection that it keeps only.
-        let earlier = self
-            .connection
-            .as_ref()
-            .map(Connection::take_events)
-            .unwrap_or_default();
+        let kept = matches!(order, Order::Keep);
+        let (earlier, carried) = match self.connection.take() {
+            Some(connection) if kept => {
+                let earlier = connection.take_events();
+                let carried = connection.carried();
+                self.connection = Some(connection);
+                (earlier, carried)
+            }
+            Some(connection) => connection.close(),
+            None => Default::default(),
+        };
         for event in &earlier {
             self.history.note(event, now);
         }
-        let carried = self
-            .connection
-            .as_ref()
-            .map_or_else(Carried::default, Connection::carried);
         self.history.order(&order, now, carried);
-        let kept = matches!(order, Order::Keep);
         let mut ports_changed = self.serves && !kept;
         match order {
             Order::Keep => {}
             Order::Connect { host, port } => {
-                // The connection to the old address closes as the new one starts.
+                // The connection to the old address closed above, as the new one starts.
                 self.connection =
                     Some(Connection::open(network, &host, port, timing(times), allow));
                 self.times = Some(times);
             }
             Order::Listen { host, port } => {
-                // The client's connection on the old address closes, and the port's listener hands
-                // the block its next client (§5 items 1 and 2).
+                // The client's connection on the old address closed above, and the port's listener
+                // hands the block its next client (§5 items 1 and 2).
                 self.connection = Some(Connection::serving(timing(times)));
                 self.listens_on = Some((host, port));
                 self.times = Some(times);
             }
-            Order::Close => {
-                self.connection = None;
-                self.listens_on = None;
-            }
+            Order::Close => self.listens_on = None,
         }
         if let Some(connection) = &mut self.connection {
             connection.start(network, allow);

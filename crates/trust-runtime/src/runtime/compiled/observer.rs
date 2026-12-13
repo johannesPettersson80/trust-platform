@@ -378,7 +378,10 @@ impl CycleHooks for HostedCompiledScan<'_> {
                     let records = sockets.take_records();
                     if let Some(debug) = &self.debug {
                         for record in records {
-                            debug.push_runtime_event(RuntimeEvent::Socket { record, time: now });
+                            debug.push_runtime_event(RuntimeEvent::Socket {
+                                record: Box::new(record),
+                                time: now,
+                            });
                         }
                     }
                 }

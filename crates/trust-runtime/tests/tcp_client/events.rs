@@ -4,7 +4,7 @@
 //! with a debugger's control, which takes the events the scans record; the last runs the real
 //! `trust-runtime` and reads its event store with `ctl events`.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Shutdown, TcpStream};
 use std::time::Duration;
 
 use serde_json::json;
@@ -34,7 +34,7 @@ fn socket_events(debug: &DebugControl) -> Vec<Record> {
         .drain_runtime_events()
         .into_iter()
         .filter_map(|event| match event {
-            RuntimeEvent::Socket { record, .. } => Some(record),
+            RuntimeEvent::Socket { record, .. } => Some(*record),
             _ => None,
         })
         .collect()
@@ -195,6 +195,53 @@ fn a_connection_that_ended_between_two_scans_keeps_its_own_end() {
             (Kind::Closed, Some(Cause::ClosedByPeer), None)
         ]
     );
+}
+
+/// Ends the stream at once, then holds the connection until the client closes its end. The client
+/// closes its end only after its link noted the server's, so the serving ends once the client's
+/// link holds both the opened connection and its end.
+fn end_at_once(stream: TcpStream) {
+    stream
+        .shutdown(Shutdown::Write)
+        .expect("the server ends the stream");
+    hold(stream);
+}
+
+/// Catches a stop that drops what the connection did since the last scan (§8 item 2): a
+/// connection that opened after the last scan, and that the server ended before the stop, left
+/// no record, or `closed` with no cause instead of the server's end. The block starts to connect
+/// at the start of the second scan, and no scan follows; the server ends the stream at once and
+/// waits for the client to close its end, and a minute's `RetryTime` keeps the next attempt out.
+/// A connection that opens within the second scan's start gives `connected` to that scan; the end
+/// comes after it, from the stop.
+#[test]
+fn a_stop_records_what_the_connection_did_since_the_last_scan() {
+    let server = Server::start(end_at_once);
+    let (mut plc, debug) = plc(&[entry(server.port)]);
+    plc.set("retry", Value::Time(PlcTime::from_millis(60_000)));
+    plc.set("port", Value::UInt(server.port));
+    plc.set("enable", Value::Bool(true));
+    plc.scan();
+    plc.scan();
+    let mut events = socket_events(&debug);
+    wait_for("the client's end of the connection", || server.ended() == 1);
+
+    plc.harness.runtime_mut().close_sockets();
+    events.extend(socket_events(&debug));
+    assert_eq!(
+        summary(&events),
+        [
+            (Kind::Connected, None, None),
+            (Kind::Closed, Some(Cause::ClosedByPeer), None)
+        ],
+        "the stop records the connection and the server's end"
+    );
+    assert_eq!(events[0].peer, entry(server.port));
+    assert_eq!(
+        events[1].text.as_deref(),
+        Some(format!("closed by {}", entry(server.port)).as_str())
+    );
+    assert_eq!(events[1].carried, Some(Carried::default()));
 }
 
 /// Catches a restart that leaves the open connection without its `closed` (§4 item 7), or that

@@ -317,6 +317,18 @@ impl Connection {
         std::mem::take(&mut self.shared.lock().turned_away)
     }
 
+    /// Closes the connection: what it did since [`Self::take_events`] was last called, in order,
+    /// and the bytes it, or the last one, carried each way. Both are taken in the same step as the
+    /// close, under one lock, so that nothing the connection does after the close counts (§8
+    /// item 2).
+    pub(super) fn close(self) -> (Vec<Event>, Carried) {
+        let mut state = self.shared.lock();
+        state.closing = true;
+        let last = (std::mem::take(&mut state.events), state.carried);
+        drop(state);
+        last
+    }
+
     /// Offers the bytes that arrived, at most `limit`, in order, to `deliver`, and drops those it
     /// took, all of them when it gives true: how many.
     pub(super) fn receive(&self, limit: usize, deliver: impl FnOnce(&[u8]) -> bool) -> usize {
