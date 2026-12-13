@@ -25,4 +25,5 @@ mod peers;
 mod runtimes;
 mod scenarios;
 mod search;
+mod socket_blocks;
 mod toolbar;

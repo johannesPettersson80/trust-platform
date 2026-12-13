@@ -5845,6 +5845,31 @@ every 0.5 s` (without the period when the heartbeat named none), or `no heartbea
 started`. A service whose token is revoked is no longer listed. The offline
 topology lists no service clients, since it has no runtime evidence.
 
+###### Program socket blocks
+
+A running computer runtime's topology lists each socket block of its program among its endpoints,
+after its service clients, so that Devices & Connections shows the block like any other link
+(specification 49 §9, specification 42 §2): a `TcpClient` with kind `client`, protocol `tcp` and
+role `client`, and a `TcpServer` with kind `service`, protocol `tcp_server` and role `server`, in
+the order of their links' names. Each is named after the block's instance path
+(`Main.Logix.Client`), with the ID `endpoint:<runtime>:<link>`, `<link>` being its link's name
+(`endpoint:plc:tcp:Main.Logix.Client`), which its `params` hold as `link`: the name that a
+`Comm.Link` block and the `comm.traffic` request take. Its `address` is where the block connects,
+its `Host` and `Port` (`10.0.0.5:44818`), or where it listens, its `LocalHost` and `Port`, with
+`0.0.0.0` for every interface (`0.0.0.0:2000`). Its `live` payload holds the block's `LastError`
+as `last_error` while it has one (specification 49 §7), and is absent otherwise.
+
+Its health follows its link's state (specification 42 §3): `connecting` while the link is
+`Connecting`, `connected` while it is `Connected`, `error` while it is `Failed`, and `disabled`
+while it is `Disabled`. Its detail is its link's `Detail` (`10.0.0.5:44818, attempt 37, next in
+4 s`), or `switched off` for a block whose `Enable` is FALSE, whose `Detail` is empty. Both are as
+of the program's last scan, so while the debugger holds the program they stay as the hold found
+them. Once the program stops, the runtime lists its blocks until it starts again, with the health
+`stopped` and the detail `the program stopped`, so that a block whose communication failed can
+still be found and its traffic read (specification 49 §8 item 3). A block that an online change
+removed is no longer listed. The offline topology lists no socket blocks, since it has no runtime
+evidence.
+
 Fleet topology schema version 4 contains `hosts`, `links`, `shared`, and
 `external` arrays and omits an empty `discovered` array. IDs are deterministic
 ASCII projection keys. The common sanitizer lowercases ASCII alphanumeric

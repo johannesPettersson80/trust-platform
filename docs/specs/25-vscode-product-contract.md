@@ -1828,6 +1828,20 @@ is specific to boards.
   state is the health of its heartbeat and its detail the age of its last
   heartbeat (`last heartbeat 0.4 s ago, every 0.5 s`); before its first
   heartbeat it is `Configured`, and no draft.
+- A socket block of the running program (specification 49 §9; specification
+  11 §6.8.1a, "Program socket blocks") is a connection of the type
+  `TCP client` or `TCP server`, named after its instance path, with the role
+  word `CLIENT` or `SERVER`. Its state is its link's, as a `Comm.Link` block
+  reads it: `Connecting` while a client connects or a server waits for a
+  client, which the runtime observes, so it is drawn solid in the neutral tone
+  and needs no attention; `Connected`; `Error` while the link is `Failed`,
+  which the issues list shows as a fault (§5.11); and `Disabled`. Once the
+  program stops it reads `Stopped`. Its detail is its link's `Detail`. Its
+  inspector shows the rows
+  `Protocol`, `Role` and `State`, then `Link`, the link's name that a
+  `Comm.Link` block takes (`tcp:Main.Logix.Client`), and `Last error` while
+  the block has one. It is no draft, has no settings to edit, and offers no
+  `Test` (specification 49 §9).
 - Devices and systems at the other end (external and shared systems, and
   EtherCAT SubDevices) are cards that show their name, what they present (for
   example `MQTT broker`), their status, and, when the runtime reports them, the
