@@ -45,6 +45,7 @@ use crate::topology::{self, Endpoint, Topology};
 use live::Live;
 
 pub(crate) use live::{last_seen, response_time};
+pub(crate) use sockets::link as socket_link;
 
 /// The protocols of local I/O: no wire leaves them.
 const LOCAL_IO: [&str; 3] = ["gpio", "simulated", "loopback"];

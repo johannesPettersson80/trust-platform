@@ -210,6 +210,7 @@ export function buildGraph(
           formParams: ep.formParams,
           formNote: ep.formNote,
           browseTarget: ep.browseTarget,
+          traffic: ep.traffic,
           adsSummary: ep.adsSummary,
           summary: ep.summary,
           // Whether it is a draft and the word of its status pill, as the server words them (specification 25 §5.15).
