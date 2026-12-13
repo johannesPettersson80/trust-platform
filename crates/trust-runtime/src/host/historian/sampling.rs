@@ -235,9 +235,15 @@ fn flatten_value(
             }
         }
         Value::Array(value) => {
-            for (idx, element) in value.elements().iter().enumerate() {
-                let nested = format!("{path}[{idx}]");
+            // Each element by its declared subscripts (specification 11, "Runtime historian
+            // recording and export contract"), the rightmost changing fastest, as the elements lie.
+            let dimensions = value.dimensions();
+            let mut subscripts: Vec<i64> = dimensions.iter().map(|(low, _)| *low).collect();
+            for element in value.elements() {
+                let written: Vec<String> = subscripts.iter().map(i64::to_string).collect();
+                let nested = format!("{path}[{}]", written.join(","));
                 flatten_value(nested.as_str(), element, storage, config, patterns, out);
+                next_subscripts(&mut subscripts, dimensions);
             }
         }
         Value::Instance(instance_id) => {
@@ -252,10 +258,28 @@ fn flatten_value(
     }
 }
 
+/// Steps `subscripts` to the next element of an array declared with `dimensions`: the rightmost
+/// subscript changes fastest (IEC 61131-3 Ed.3 §6.4.4.5), as the elements are stored.
+fn next_subscripts(subscripts: &mut [i64], dimensions: &[(i64, i64)]) {
+    for (subscript, (low, high)) in subscripts.iter_mut().zip(dimensions).rev() {
+        if *subscript < *high {
+            *subscript += 1;
+            return;
+        }
+        *subscript = *low;
+    }
+}
+
+/// Whether the historian records `path`: always in `all` mode; in `allowlist` mode where an
+/// `include` entry equals it or matches it as a glob pattern, so an entry that names an element,
+/// `P1.Levels[2]`, records it although its `[2]` as a pattern matches only `2`.
 fn should_record(path: &str, config: &HistorianConfig, patterns: &[Pattern]) -> bool {
     match config.mode {
         RecordingMode::All => true,
-        RecordingMode::Allowlist => patterns.iter().any(|pattern| pattern.matches(path)),
+        RecordingMode::Allowlist => {
+            config.include.iter().any(|name| name == path)
+                || patterns.iter().any(|pattern| pattern.matches(path))
+        }
     }
 }
 
