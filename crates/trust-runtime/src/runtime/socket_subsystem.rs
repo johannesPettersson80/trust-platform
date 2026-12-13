@@ -316,8 +316,9 @@ impl SocketSubsystem {
                 now,
                 record.then_some(&mut *written),
             );
-            // The records whose wait ended now, at the scan's time (§8 item 2).
-            block.place_records(now, utc_us());
+            // The records whose wait ended now, each at the time of the last event it counts (§8
+            // items 2 and 3).
+            block.place_records(now);
             records.append(&mut block.records);
             if !block.to_keep.is_empty() {
                 traffic.keep(block.history.link(), std::mem::take(&mut block.to_keep));
@@ -509,31 +510,29 @@ impl Block {
             .take()
             .map_or_else(Last::default, Connection::close);
         self.note_happened(last.happened, now);
-        let time_us = utc_us();
-        for record in self.history.finish(now, last.carried) {
-            self.to_keep.push(Kept::Event(record.clone(), time_us));
-            self.records.push(record);
-        }
+        let records = self.history.finish(now, utc_us(), last.carried);
+        self.records.extend(records);
+        self.place_records(now);
         traffic.keep(self.history.link(), std::mem::take(&mut self.to_keep));
         std::mem::take(&mut self.records)
     }
 
     /// Notes at `now` what the block's connection did since the scan last took it, in the order it
-    /// happened: its link notes each event and each client its port turned away, whose records the
-    /// traffic keeps at their time, and the traffic keeps each piece of bytes, which the link
-    /// counts (§5 item 1, §8 items 2, 3 and 7). The events, for the block's rules.
+    /// happened: its link notes each event and each client its port turned away at its time, and
+    /// the traffic keeps each piece of bytes, which the link counts (§5 item 1, §8 items 2, 3 and
+    /// 7). The events, for the block's rules.
     fn note_happened(&mut self, happened: Vec<Happened>, now: u64) -> Vec<Event> {
         let mut events = Vec::new();
         for item in happened {
             match item {
                 Happened::Event(event, time_us) => {
-                    self.history.note(&event, now);
-                    self.place_records(now, time_us);
+                    self.history.note(&event, now, time_us);
+                    self.place_records(now);
                     events.push(event);
                 }
                 Happened::TurnedAway(ends, time_us) => {
-                    self.history.turned_away(ends, now);
-                    self.place_records(now, time_us);
+                    self.history.turned_away(ends, now, time_us);
+                    self.place_records(now);
                 }
                 Happened::Bytes(bytes, time_us) => {
                     self.history
@@ -545,12 +544,12 @@ impl Block {
         events
     }
 
-    /// Takes what the link recorded by `now` into the block's records, and into its traffic at
-    /// `time_us` (§8 items 2 and 3).
-    fn place_records(&mut self, now: u64, time_us: u64) {
-        for record in self.history.take(now) {
-            self.to_keep.push(Kept::Event(record.clone(), time_us));
-            self.records.push(record);
+    /// Takes what the link recorded by `now` into the block's records, and the events that its
+    /// traffic keeps into the traffic, each at the time the connection did it (§8 items 2 and 3).
+    fn place_records(&mut self, now: u64) {
+        self.records.extend(self.history.take(now));
+        for (record, time_us) in self.history.take_traffic(now) {
+            self.to_keep.push(Kept::Event(record, time_us));
         }
     }
 
@@ -639,9 +638,9 @@ impl Block {
             None => Last::default(),
         };
         let earlier = self.note_happened(last.happened, now);
-        self.history.order(&order, now, last.carried);
         // A close the order makes is the program's, at the scan's time (§8 item 3).
-        self.place_records(now, utc_us());
+        self.history.order(&order, now, utc_us(), last.carried);
+        self.place_records(now);
         let mut ports_changed = self.serves && !kept;
         match order {
             Order::Keep => {}

@@ -16,7 +16,7 @@ const LOCAL: Option<SocketAddrV4> = ENDS.local;
 
 fn enabled(at: u64) -> History {
     let mut history = History::new("tcp:Main.Client".to_string());
-    history.order(&connect("10.0.0.5"), at, Carried::default());
+    history.order(&connect("10.0.0.5"), at, utc(at), Carried::default());
     history
 }
 
@@ -38,6 +38,7 @@ fn record(kind: Kind, peer: &str) -> Record {
         kind,
         local: None,
         peer: peer.to_string(),
+        address: None,
         error: None,
         text: None,
         attempts: None,
@@ -71,7 +72,7 @@ fn connected(attempts: Option<u32>, down_ms: Option<u64>) -> Record {
 #[test]
 fn a_first_connection_gives_its_addresses_alone() {
     let mut history = enabled(0);
-    history.note(&Event::Connected(ENDS), 40);
+    history.note(&Event::Connected(ENDS), 40, utc(40));
     assert_eq!(history.take(40), vec![connected(None, None)]);
 }
 
@@ -82,9 +83,9 @@ fn a_first_connection_gives_its_addresses_alone() {
 fn a_connection_after_failures_gives_the_attempts_and_how_long_the_link_was_down() {
     let mut history = enabled(1_000);
     for at in [2_000, 7_000, 12_000] {
-        history.note(&refused(), at);
+        history.note(&refused(), at, utc(at));
     }
-    history.note(&Event::Connected(ENDS), 17_000);
+    history.note(&Event::Connected(ENDS), 17_000, utc(17_000));
     assert_eq!(
         history.take(17_000),
         vec![
@@ -102,11 +103,11 @@ fn a_connection_after_failures_gives_the_attempts_and_how_long_the_link_was_down
 fn each_change_of_the_cause_is_recorded_with_the_attempts_so_far() {
     let mut history = enabled(0);
     let no_answer = Event::Failed(Failure::no_answer("10.0.0.5", 2000, "T#5s"));
-    history.note(&refused(), 0);
-    history.note(&refused(), 5_000);
-    history.note(&no_answer, 70_000);
-    history.note(&no_answer, 75_000);
-    history.note(&refused(), 80_000);
+    history.note(&refused(), 0, utc(0));
+    history.note(&refused(), 5_000, utc(5_000));
+    history.note(&no_answer, 70_000, utc(70_000));
+    history.note(&no_answer, 75_000, utc(75_000));
+    history.note(&refused(), 80_000, utc(80_000));
     assert_eq!(
         history.take(129_999),
         vec![
@@ -133,15 +134,15 @@ fn each_change_of_the_cause_is_recorded_with_the_attempts_so_far() {
 #[test]
 fn a_connection_that_ends_is_closed_with_its_cause_its_time_open_and_its_bytes() {
     let mut history = enabled(0);
-    history.note(&Event::Connected(ENDS), 100);
+    history.note(&Event::Connected(ENDS), 100, utc(100));
     let carried = Carried {
         bytes_in: 1_200,
         bytes_out: 380,
     };
     let closed = Failure::closed_by_peer("10.0.0.5", 2000);
-    history.note(&Event::Ended(closed, carried), 60_100);
-    history.note(&refused(), 65_100);
-    history.note(&Event::Connected(ENDS), 70_100);
+    history.note(&Event::Ended(closed, carried), 60_100, utc(60_100));
+    history.note(&refused(), 65_100, utc(65_100));
+    history.note(&Event::Connected(ENDS), 70_100, utc(70_100));
     assert_eq!(
         history.take(70_100),
         vec![
@@ -166,12 +167,12 @@ fn a_connection_that_ends_is_closed_with_its_cause_its_time_open_and_its_bytes()
 #[test]
 fn a_connection_the_block_closed_is_closed_with_no_cause() {
     let mut history = enabled(0);
-    history.note(&Event::Connected(ENDS), 100);
+    history.note(&Event::Connected(ENDS), 100, utc(100));
     let carried = Carried {
         bytes_in: 10,
         bytes_out: 20,
     };
-    history.order(&Order::Close, 5_100, carried);
+    history.order(&Order::Close, 5_100, utc(5_100), carried);
     let by_the_block = |open_ms, carried| Record {
         local: LOCAL,
         error: Some(Cause::None),
@@ -184,9 +185,19 @@ fn a_connection_the_block_closed_is_closed_with_no_cause() {
         vec![connected(None, None), by_the_block(5_000, carried)]
     );
 
-    history.order(&connect("10.0.0.5"), 100_000, Carried::default());
-    history.note(&Event::Connected(ENDS), 100_050);
-    history.order(&connect("10.0.0.6"), 101_050, Carried::default());
+    history.order(
+        &connect("10.0.0.5"),
+        100_000,
+        utc(100_000),
+        Carried::default(),
+    );
+    history.note(&Event::Connected(ENDS), 100_050, utc(100_050));
+    history.order(
+        &connect("10.0.0.6"),
+        101_050,
+        utc(101_050),
+        Carried::default(),
+    );
     assert_eq!(
         history.take(101_050),
         vec![
@@ -201,9 +212,9 @@ fn a_connection_the_block_closed_is_closed_with_no_cause() {
 #[test]
 fn a_switched_off_block_records_nothing() {
     let mut history = enabled(0);
-    history.order(&Order::Close, 10, Carried::default());
-    history.note(&Event::Connected(ENDS), 20);
-    history.note(&refused(), 30);
+    history.order(&Order::Close, 10, utc(10), Carried::default());
+    history.note(&Event::Connected(ENDS), 20, utc(20));
+    history.note(&refused(), 30, utc(30));
     assert_eq!(history.take(30), vec![]);
 }
 
@@ -214,10 +225,19 @@ fn a_switched_off_block_records_nothing() {
 #[test]
 fn a_changed_address_counts_its_attempts_anew() {
     let mut history = enabled(0);
-    history.note(&refused(), 0);
-    history.note(&refused(), 5_000);
-    history.order(&connect("10.0.0.6"), 70_000, Carried::default());
-    history.note(&Event::Failed(Failure::refused("10.0.0.6", 2000)), 75_000);
+    history.note(&refused(), 0, utc(0));
+    history.note(&refused(), 5_000, utc(5_000));
+    history.order(
+        &connect("10.0.0.6"),
+        70_000,
+        utc(70_000),
+        Carried::default(),
+    );
+    history.note(
+        &Event::Failed(Failure::refused("10.0.0.6", 2000)),
+        75_000,
+        utc(75_000),
+    );
     assert_eq!(
         history.take(75_000),
         vec![
@@ -239,16 +259,20 @@ fn a_changed_address_counts_its_attempts_anew() {
 #[test]
 fn the_runtime_closing_the_connection_records_what_was_counted_and_the_close() {
     let mut history = enabled(0);
-    history.note(&Event::Connected(ENDS), 100);
+    history.note(&Event::Connected(ENDS), 100, utc(100));
     let closed = Failure::closed_by_peer("10.0.0.5", 2000);
-    history.note(&Event::Ended(closed, Carried::default()), 10_100);
-    history.note(&Event::Connected(ENDS), 20_100);
+    history.note(
+        &Event::Ended(closed, Carried::default()),
+        10_100,
+        utc(10_100),
+    );
+    history.note(&Event::Connected(ENDS), 20_100, utc(20_100));
     let carried = Carried {
         bytes_in: 7,
         bytes_out: 9,
     };
     assert_eq!(
-        history.finish(30_100, carried),
+        history.finish(30_100, utc(30_100), carried),
         vec![
             connected(None, None),
             Record {
@@ -272,8 +296,8 @@ fn the_runtime_closing_the_connection_records_what_was_counted_and_the_close() {
             },
         ]
     );
-    history.note(&Event::Connected(ENDS), 30_200);
-    assert_eq!(history.finish(30_300, carried), vec![]);
+    history.note(&Event::Connected(ENDS), 30_200, utc(30_200));
+    assert_eq!(history.finish(30_300, utc(30_300), carried), vec![]);
 }
 
 /// Catches a stop that loses a change of cause the link counted while no connection was open, or
@@ -282,11 +306,11 @@ fn the_runtime_closing_the_connection_records_what_was_counted_and_the_close() {
 #[test]
 fn the_runtime_stopping_a_failing_link_records_the_cause_it_counted() {
     let mut history = enabled(0);
-    history.note(&refused(), 0);
+    history.note(&refused(), 0, utc(0));
     let no_answer = Failure::no_answer("10.0.0.5", 2000, "T#5s");
-    history.note(&Event::Failed(no_answer), 5_000);
+    history.note(&Event::Failed(no_answer), 5_000, utc(5_000));
     assert_eq!(
-        history.finish(6_000, Carried::default()),
+        history.finish(6_000, utc(6_000), Carried::default()),
         vec![
             failed(Cause::Refused, "connection refused by 10.0.0.5:2000", 1),
             Record {
@@ -309,14 +333,22 @@ fn the_runtime_stopping_a_failing_link_records_the_cause_it_counted() {
 #[test]
 fn a_peer_away_for_a_night_leaves_three_events() {
     let mut history = enabled(0);
-    history.note(&Event::Connected(ENDS), 1_000);
+    history.note(&Event::Connected(ENDS), 1_000, utc(1_000));
     let silent = Failure::peer_silent("10.0.0.5", 2000, 45);
-    history.note(&Event::Ended(silent, Carried::default()), 3_600_000);
+    history.note(
+        &Event::Ended(silent, Carried::default()),
+        3_600_000,
+        utc(3_600_000),
+    );
     let no_answer = Event::Failed(Failure::no_answer("10.0.0.5", 2000, "T#5s"));
     for attempt in 1..=3_599 {
-        history.note(&no_answer, 3_600_000 + attempt * 10_000);
+        history.note(
+            &no_answer,
+            3_600_000 + attempt * 10_000,
+            utc(3_600_000 + attempt * 10_000),
+        );
     }
-    history.note(&Event::Connected(ENDS), 39_600_000);
+    history.note(&Event::Connected(ENDS), 39_600_000, utc(39_600_000));
     let recorded = history.take(39_600_000);
     assert_eq!(
         recorded
@@ -347,15 +379,15 @@ fn numbered(number: u32) -> Record {
 #[test]
 fn a_kind_is_recorded_at_once_then_counted_for_a_minute() {
     let mut throttle = Throttle::default();
-    let mut due = Vec::new();
-    throttle.offer(numbered(1), 0, &mut due);
-    throttle.offer(numbered(2), 10_000, &mut due);
-    throttle.offer(numbered(3), 20_000, &mut due);
-    throttle.flush(59_999, &mut due);
-    assert_eq!(due, vec![numbered(1)]);
-    throttle.flush(60_000, &mut due);
+    let mut given = Given::default();
+    throttle.offer(numbered(1), 0, utc(0), &mut given);
+    throttle.offer(numbered(2), 10_000, utc(10_000), &mut given);
+    throttle.offer(numbered(3), 20_000, utc(20_000), &mut given);
+    throttle.flush(59_999, &mut given);
+    assert_eq!(given.recorded, vec![numbered(1)]);
+    throttle.flush(60_000, &mut given);
     assert_eq!(
-        due,
+        given.recorded,
         vec![
             numbered(1),
             Record {
@@ -373,16 +405,16 @@ fn a_kind_is_recorded_at_once_then_counted_for_a_minute() {
 #[test]
 fn a_kind_that_repeats_all_day_is_recorded_29_times() {
     let mut throttle = Throttle::default();
-    let mut due = Vec::new();
+    let mut given = Given::default();
     for (number, at) in (0..=8_640u32).zip((0..=86_400_000u64).step_by(10_000)) {
-        throttle.offer(numbered(number), at, &mut due);
+        throttle.offer(numbered(number), at, utc(at), &mut given);
     }
     // Event n comes at n × 10 s, so the last before the end of minute m is 6m - 1.
-    let minutes: Vec<u64> = due[1..]
+    let minutes: Vec<u64> = given.recorded[1..]
         .iter()
         .map(|record| u64::from(record.attempts.unwrap_or(0)) / 6 + 1)
         .collect();
-    assert_eq!(due.len(), 29);
+    assert_eq!(given.recorded.len(), 29);
     assert_eq!(&minutes[..7], &[1, 3, 7, 15, 31, 63, 123]);
     assert_eq!(minutes.last(), Some(&1_383));
     assert_eq!(throttle.wait, HOUR);
@@ -396,13 +428,13 @@ fn a_kind_that_repeats_all_day_is_recorded_29_times() {
 #[test]
 fn a_minute_without_one_ends_the_doubling() {
     let mut throttle = Throttle::default();
-    let mut due = Vec::new();
-    throttle.offer(numbered(1), 0, &mut due);
-    throttle.offer(numbered(2), 10_000, &mut due);
-    throttle.flush(180_000, &mut due);
-    throttle.offer(numbered(3), 200_000, &mut due);
+    let mut given = Given::default();
+    throttle.offer(numbered(1), 0, utc(0), &mut given);
+    throttle.offer(numbered(2), 10_000, utc(10_000), &mut given);
+    throttle.flush(180_000, &mut given);
+    throttle.offer(numbered(3), 200_000, utc(200_000), &mut given);
     assert_eq!(
-        due,
+        given.recorded,
         vec![
             numbered(1),
             Record {
@@ -413,11 +445,11 @@ fn a_minute_without_one_ends_the_doubling() {
         ]
     );
 
-    throttle.offer(numbered(4), 210_000, &mut due);
-    throttle.offer(numbered(5), 300_000, &mut due);
-    throttle.offer(numbered(6), 400_000, &mut due);
+    throttle.offer(numbered(4), 210_000, utc(210_000), &mut given);
+    throttle.offer(numbered(5), 300_000, utc(300_000), &mut given);
+    throttle.offer(numbered(6), 400_000, utc(400_000), &mut given);
     assert_eq!(
-        due[3..],
+        given.recorded[3..],
         [
             Record {
                 repeats: Some(1),
@@ -431,4 +463,84 @@ fn a_minute_without_one_ends_the_doubling() {
         ]
     );
     assert_eq!((throttle.wait, throttle.until), (MINUTE, Some(460_000)));
+}
+
+/// §8 item 3: catches a record that counts repeated events given to the traffic at the time the
+/// link recorded it, not when the last of them came, which it records; and catches each failed
+/// attempt given to the traffic, which the link counts. Refused at 0 s, no answer at 5 s and
+/// refused at 10 s, each taken 40 ms later: the first is recorded at once, the two changes of
+/// cause are counted, and the minute from 0.04 s has ended when the runtime takes them at 75 s.
+#[test]
+fn a_record_that_counts_failed_attempts_has_the_time_of_the_last_of_them() {
+    let mut history = enabled(0);
+    let no_answer = Event::Failed(Failure::no_answer("10.0.0.5", 2000, "T#5s"));
+    history.note(&refused(), 40, utc(0));
+    history.note(&no_answer, 5_040, utc(5_000));
+    history.note(&refused(), 10_040, utc(10_000));
+    let first = failed(Cause::Refused, "connection refused by 10.0.0.5:2000", 1);
+    assert_eq!(history.take_traffic(10_040), vec![(first.clone(), utc(0))]);
+    let counted = Record {
+        repeats: Some(2),
+        ..failed(Cause::Refused, "connection refused by 10.0.0.5:2000", 3)
+    };
+    assert_eq!(
+        history.take_traffic(75_000),
+        vec![(counted.clone(), utc(10_000))]
+    );
+    assert_eq!(history.take(75_000), vec![first, counted]);
+}
+
+/// §8 item 2: catches a failed attempt to a name recorded without the address that the attempt
+/// tried last, an attempt to an address given `address` beside its `peer`, which gives it, and an
+/// attempt that tried no address given one. The block's `Host` is `plc.local`, which resolved to
+/// 10.0.0.7.
+#[test]
+fn a_failed_attempt_to_a_name_gives_the_address_it_tried_last() {
+    let to_name = || {
+        let mut history = History::new("tcp:Main.Client".to_string());
+        history.order(&connect("plc.local"), 0, utc(0), Carried::default());
+        history
+    };
+    let tried = SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 7), 2000);
+    let mut history = to_name();
+    let refused_at = Failure::refused("plc.local", 2000).at(tried);
+    history.note(&Event::Failed(refused_at), 10, utc(10));
+    assert_eq!(
+        history.take(10),
+        vec![Record {
+            peer: "plc.local:2000".to_string(),
+            address: Some(tried),
+            ..failed(Cause::Refused, "connection refused by plc.local:2000", 1)
+        }]
+    );
+
+    let mut history = to_name();
+    history.note(
+        &Event::Failed(Failure::cannot_resolve("plc.local")),
+        10,
+        utc(10),
+    );
+    assert_eq!(
+        history.take(10),
+        vec![Record {
+            peer: "plc.local:2000".to_string(),
+            ..failed(Cause::CannotResolve, "cannot resolve plc.local", 1)
+        }]
+    );
+
+    let mut history = enabled(0);
+    let reached = SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 5), 2000);
+    history.note(
+        &Event::Failed(Failure::refused("10.0.0.5", 2000).at(reached)),
+        10,
+        utc(10),
+    );
+    assert_eq!(
+        history.take(10),
+        vec![failed(
+            Cause::Refused,
+            "connection refused by 10.0.0.5:2000",
+            1
+        )]
+    );
 }

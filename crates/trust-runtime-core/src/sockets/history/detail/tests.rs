@@ -5,6 +5,7 @@
 use super::*;
 use crate::sockets::cause::Failure;
 use crate::sockets::client::{Ends, Event, Order};
+use crate::sockets::history::utc;
 use alloc::string::ToString;
 use core::net::{Ipv4Addr, SocketAddrV4};
 
@@ -23,7 +24,7 @@ fn connect(host: &str) -> Order {
 /// The block switched on to `plc.local` at 0.
 fn enabled() -> History {
     let mut history = History::new("tcp:Main.Logix.Client".to_string());
-    history.order(&connect("plc.local"), 0, Carried::default());
+    history.order(&connect("plc.local"), 0, utc(0), Carried::default());
     history
 }
 
@@ -37,7 +38,7 @@ fn refused() -> Event {
 #[test]
 fn a_connection_gives_the_address_it_reached_how_long_it_is_open_and_its_bytes() {
     let mut history = enabled();
-    history.note(&Event::Connected(ENDS), 1_000);
+    history.note(&Event::Connected(ENDS), 1_000, utc(1_000));
     let carried = Carried {
         bytes_in: 1_234_567,
         bytes_out: 380_999,
@@ -57,7 +58,7 @@ fn a_connection_gives_the_address_it_reached_how_long_it_is_open_and_its_bytes()
 fn a_failing_block_gives_its_attempts_and_when_the_next_comes() {
     let mut history = enabled();
     for attempt in 1..=37 {
-        history.note(&refused(), attempt * 4_000);
+        history.note(&refused(), attempt * 4_000, utc(attempt * 4_000));
     }
     let detail = |now| history.detail(LinkState::Failed, now, Carried::default(), Some(152_000));
     assert_eq!(detail(148_000), "plc.local:44818, attempt 37, next in 4 s");
@@ -73,21 +74,22 @@ fn a_failing_block_gives_its_attempts_and_when_the_next_comes() {
 fn after_a_lost_connection_the_attempts_count_anew_from_the_first_that_fails() {
     let mut history = enabled();
     for at in [5_000, 10_000, 15_000] {
-        history.note(&refused(), at);
+        history.note(&refused(), at, utc(at));
     }
-    history.note(&Event::Connected(ENDS), 20_000);
+    history.note(&Event::Connected(ENDS), 20_000, utc(20_000));
     history.note(
         &Event::Ended(
             Failure::closed_by_peer("plc.local", 44_818),
             Carried::default(),
         ),
         50_000,
+        utc(50_000),
     );
     assert_eq!(
         history.detail(LinkState::Failed, 50_000, Carried::default(), Some(55_000)),
         "plc.local:44818, next in 5 s"
     );
-    history.note(&refused(), 55_000);
+    history.note(&refused(), 55_000, utc(55_000));
     assert_eq!(
         history.detail(LinkState::Failed, 55_000, Carried::default(), Some(60_000)),
         "plc.local:44818, attempt 1, next in 5 s"
@@ -103,12 +105,12 @@ fn a_connecting_block_gives_its_address_and_a_switched_off_one_nothing() {
         history.detail(LinkState::Connecting, 10, Carried::default(), None),
         "plc.local:44818"
     );
-    history.order(&connect("10.0.0.6"), 20, Carried::default());
+    history.order(&connect("10.0.0.6"), 20, utc(20), Carried::default());
     assert_eq!(
         history.detail(LinkState::Connecting, 20, Carried::default(), None),
         "10.0.0.6:44818"
     );
-    history.order(&Order::Close, 30, Carried::default());
+    history.order(&Order::Close, 30, utc(30), Carried::default());
     assert_eq!(
         history.detail(LinkState::Disabled, 30, Carried::default(), None),
         ""

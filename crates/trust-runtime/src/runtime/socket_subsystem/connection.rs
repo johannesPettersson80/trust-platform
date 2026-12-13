@@ -523,7 +523,8 @@ async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>
 /// addresses `allow` lets the block reach, each tried in turn until one connects. The connection
 /// sends a PLC protocol's requests at once, without waiting to gather more (§4 item 4), and its
 /// keep-alive and its limit for unacknowledged bytes make a dead peer show (§8 item 6). The open
-/// connection comes with the address and port it reached.
+/// connection comes with the address and port it reached, a failure with the one it tried last
+/// (§8 item 2).
 async fn connect(
     host: &str,
     port: u16,
@@ -547,14 +548,10 @@ async fn connect(
                 };
             }
             Some(Err(error)) => {
-                failure = Some(os_errors::connect_failure(
-                    &error,
-                    host,
-                    port,
-                    &timing.timeout_text,
-                ));
+                let tried = os_errors::connect_failure(&error, host, port, &timing.timeout_text);
+                failure = Some(tried.at(to));
             }
-            None => return Err(Failure::no_answer(host, port, &timing.timeout_text)),
+            None => return Err(Failure::no_answer(host, port, &timing.timeout_text).at(to)),
         }
     }
     Err(failure.unwrap_or_else(|| Failure::cannot_resolve(host)))

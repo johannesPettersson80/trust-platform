@@ -25,7 +25,7 @@ package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise
     component "client.rs\nlink state, send requests and refusals,\nwhen a block is written (§4)" as clientRules
     component "buffer.rs\nchecks of an in-out reference (§2 item 5)" as bufferRules
     component "cause.rs\nSocketError values and texts (§7)" as causes
-    component "history.rs\nwhat a link records: connected, closed,\nfailed, each kind at once, then counted\nand recorded less often (§8 item 2)" as historyRules
+    component "history.rs\nwhat a link records: connected, closed,\nfailed, each kind at once, then counted\nand recorded less often (§8 item 2);\nwhat the traffic keeps: each opening and\nend, the other records, each at the time\nthe connection did it (§8 item 3)" as historyRules
     component "history/detail.rs\nthe link's Detail in words (§9)" as detailRules
     component "history/counts.rs\nthe link's counters: connections, failures,\nbytes each way and when they last went,\nfrom the program's start (§8 item 7)" as countRules
     component "traffic.rs\nwhat a block's traffic keeps: the newest\n64 KiB and 4,096 pieces; a part of 256\npieces and 4,096 bytes, after a piece (§8 item 3)" as trafficRules
@@ -95,7 +95,7 @@ socketSubsystem --> instance : reads inputs, writes outputs\nand RxBuffer (only 
 socketSubsystem --> clientRules : order / note / take_request / write
 socketSubsystem --> bufferRules : RxBuffer, TxBuffer
 clientRules --> causes
-socketSubsystem --> historyRules : order / note / piece / take / finish /\ntarget / counts
+socketSubsystem --> historyRules : order / note / piece / take /\ntake_traffic / finish / target / counts
 historyRules --> detailRules
 historyRules --> countRules
 observer --> linkSubsystem : apply_link_states(record) each scan\n(none in a replay, spec 42 §4 item 10)

@@ -266,7 +266,9 @@ runs `Weighing` as `P1`. The runtime keeps the link's history in its event store
 - `closed`: a connection ended, with its cause, how long it was open, and the bytes each way. The
   cause is `None` when the program closed it: `Enable` went FALSE, the address changed, the
   program stopped or restarted, or an online change removed the block;
-- `failed`: the first failed attempt, and each change of its cause, with `attempts`.
+- `failed`: the first failed attempt, and each change of its cause, with `attempts`. When `Host`
+  is a name, `address` gives the address the name resolved to and the port, that the attempt tried
+  last.
 
 A link records each kind at once. For a minute after it, the link counts further events of that
 kind, then records the last of them with how many came as `repeats` and waits twice as long, up to
@@ -281,9 +283,12 @@ night leaves `closed` (`PeerSilent`), `failed` (`NoAnswer`) and, in the morning:
 
 Each client also keeps its latest traffic: the bytes each way, in the pieces the runtime read and
 wrote, each with its time in UTC, its direction and its cycle (the number of the scan that read or
-wrote it), and the connection's events in their place among them. A computer keeps the newest
-64 KiB and 4,096 pieces of each block, and the traffic stays after the program stops, so the bytes
-of a fault are there when you look, without a capture set up beforehand.
+wrote it), and the connection's events in their place among them. The traffic holds each opening
+and end of a connection, even those the store counts, so a device that connects for each request
+shows each request between its own `connected` and `closed`; failed attempts stay as the store
+records them, so a night of retries does not push the fault's bytes out. A computer keeps the
+newest 64 KiB and 4,096 pieces of each block, and the traffic stays after the program stops, so the
+bytes of a fault are there when you look, without a capture set up beforehand.
 `trust-runtime ctl traffic` prints it. The station of the example project
 `examples/communication/tcp_client` asks its scale with `W` and the line's end, and its traffic
 began:
@@ -311,8 +316,9 @@ bytes, not the network's packets, so it rebuilds each piece as the TCP segment t
 between the two ends of its connection, numbered by the bytes each way; Wireshark then reassembles
 the stream and decodes the protocol in it. Each event becomes the packets that show it, with its
 members as the comment of the first: the refused attempt is a SYN and the scale's RST, from address
-0.0.0.0 and port 0 because the record of an attempt does not give the station's end; the opening is
-the handshake; and the stop's close is a FIN from the station. The same run, saved after the program
+0.0.0.0 and port 0 because the record of an attempt does not give the station's end, and an attempt
+to a host given by its name shows at the address the name resolved to; the opening is the
+handshake; and the stop's close is a FIN from the station. The same run, saved after the program
 stopped and read with Wireshark's `tshark`:
 
 ```text

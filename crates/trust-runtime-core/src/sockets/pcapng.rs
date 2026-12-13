@@ -5,10 +5,11 @@
 //!   bytes each way, so that Wireshark reassembles the stream and decodes the protocol in it;
 //! - each event that a connection's packets show becomes those packets, with the event as the
 //!   comment of the first: an opening the SYN, the SYN-ACK and the ACK, a close a FIN, a refusal
-//!   or a reset an RST, an attempt without an answer its SYN alone;
+//!   or a reset an RST, an attempt without an answer its SYN alone, an attempt to a name at the
+//!   address it resolved to;
 //! - any other event is a comment on the next packet, or on the file's section header when none
 //!   follows, and so is a record that counts repeated events, which comes when the link's wait
-//!   ends, after the events it counts and their bytes.
+//!   ends, after the bytes that came meanwhile.
 //!
 //! The file follows the pcapng specification (IETF, draft-ietf-opsawg-pcapng): a section header,
 //! one interface of raw IPv4 packets (`LINKTYPE_RAW`) named after the link, whose times count
@@ -147,15 +148,19 @@ impl File {
     /// comment of the first; without packets, the comment waits for the next packet.
     fn event(&mut self, time_us: u64, record: &Record, text: String) {
         self.waiting.push(text);
-        // A record that counts repeated events comes when the link's wait ends, after the events
-        // it counts and their bytes: packets for it would be out of place, and an opening would
-        // number anew a connection whose bytes the file has numbered already.
+        // A record that counts repeated events comes when the link's wait ends, after the bytes
+        // that came meanwhile: packets for it would be out of place, and an opening would number
+        // anew a connection whose bytes the file has numbered already.
         if record.repeats.is_some() {
             return;
         }
-        // A peer the record names without its address, such as a name that does not resolve or
-        // where a server listens, has no packets.
-        let Ok(peer) = record.peer.parse::<SocketAddrV4>() else {
+        // An attempt to a name has its packets at the address the name resolved to. A peer the
+        // record names without an address, such as a name that does not resolve or where a server
+        // listens, has none.
+        let Some(peer) = record
+            .address
+            .or_else(|| record.peer.parse::<SocketAddrV4>().ok())
+        else {
             return;
         };
         let ends = Ends {

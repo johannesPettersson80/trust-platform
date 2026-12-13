@@ -5,5 +5,5 @@
   runtime rebuilds each piece as the TCP segments between the two ends of its connection, numbered
   by the bytes each way, so that Wireshark reassembles the stream and decodes the protocol in it;
   a connection's opening, close, reset and refused attempt become their packets, with each event
-  as a comment. `comm.traffic` with `"format": "pcapng"` takes the capture, whose file a client
+  as a comment, an attempt to a host named by its name at the address the name resolved to. `comm.traffic` with `"format": "pcapng"` takes the capture, whose file a client
   reads in parts with their CRC-32 and the file's SHA-256, as it reads a cycle trace.
