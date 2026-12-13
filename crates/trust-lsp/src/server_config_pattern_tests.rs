@@ -312,3 +312,36 @@ async fn a_hover_lists_at_most_twenty_names() {
         ))
     );
 }
+
+/// A program being written whose types hold themselves: a structure with a member of its own type
+/// and two aliases of each other.
+const LOOPED: &str = "\
+TYPE
+    Node : STRUCT Next : Node; END_STRUCT;
+    First : Second;
+    Second : First;
+END_TYPE
+
+VAR_GLOBAL
+    Head : Node;
+    Odd : First;
+    Level : INT;
+END_VAR
+";
+
+/// Hovering a pattern answers in a program whose types hold themselves, and lists the variables
+/// that a server can publish: `*` matches `Level`, the only one, as neither `Head` nor `Odd` holds a
+/// value. Catches a hover that follows such a type without end, which overflows the language
+/// server's stack and ends its process.
+#[tokio::test]
+async fn a_pattern_is_listed_in_a_program_whose_types_hold_themselves() {
+    let text = "[runtime.opcua]\nexpose = [\"*\"]\n";
+    let (server, runtime) = project(&[("src/Looped.st", LOOPED)], text).await;
+    assert_eq!(
+        listed(&server, &runtime, text, "*").await,
+        Some(
+            "**Matches 1 of the 1 variable that the OPC UA server can publish**\n\n- `Level`"
+                .to_owned()
+        )
+    );
+}

@@ -4,10 +4,11 @@
 //! lifecycle").
 
 use smol_str::SmolStr;
-use trust_hir::types::{ReferenceSpelling, StructField, TypeRegistry};
+use trust_hir::types::{ReferenceSpelling, StructField, TypeRegistry, UnionVariant};
 use trust_hir::{Type, TypeId};
 
 use super::starting_value;
+use crate::value::Value;
 
 /// Whether the OPC UA server publishes a variable of `type_id`: its projection keeps the value.
 fn opcua_publishes(registry: &TypeRegistry, type_id: TypeId) -> bool {
@@ -142,4 +143,109 @@ fn each_server_publishes_the_types_that_specification_11_names() {
         })
         .collect();
     assert_eq!(wrong, Vec::<String>::new(), "the types published otherwise");
+}
+
+/// A type that holds itself, which a program being written can declare, has no starting value, and
+/// asking for one ends: an alias of an alias of itself, a structure with a member of its own type,
+/// and one with an array of its own type. A structure with a reference to its own type holds a
+/// value. Catches a starting value that follows such a type without end, which overflows the
+/// language server's stack as it lists what an `expose` pattern of `runtime.toml` matches.
+#[test]
+fn a_type_that_holds_itself_has_no_starting_value() {
+    let mut registry = TypeRegistry::new();
+    let first = registry.reserve("First");
+    let second = registry.register(
+        "Second",
+        Type::Alias {
+            name: SmolStr::new("Second"),
+            target: first,
+        },
+    );
+    registry.replace(
+        first,
+        Type::Alias {
+            name: SmolStr::new("First"),
+            target: second,
+        },
+    );
+    let node = registry.reserve("Node");
+    registry.replace(
+        node,
+        Type::Struct {
+            name: SmolStr::new("Node"),
+            fields: vec![field("Next", node)],
+        },
+    );
+    let chain = registry.reserve("Chain");
+    let links = registry.register_array(chain, vec![(1, 2)]);
+    registry.replace(
+        chain,
+        Type::Struct {
+            name: SmolStr::new("Chain"),
+            fields: vec![field("Links", links)],
+        },
+    );
+    let linked = registry.reserve("Linked");
+    let next = registry.register_reference(linked, ReferenceSpelling::RefTo);
+    registry.replace(
+        linked,
+        Type::Struct {
+            name: SmolStr::new("Linked"),
+            fields: vec![field("Count", TypeId::INT), field("Next", next)],
+        },
+    );
+    assert!(starting_value(&registry, first).is_none(), "First");
+    assert!(starting_value(&registry, node).is_none(), "Node");
+    assert!(starting_value(&registry, chain).is_none(), "Chain");
+    assert!(starting_value(&registry, links).is_none(), "ARRAY OF Chain");
+    assert!(starting_value(&registry, linked).is_some(), "Linked");
+}
+
+/// A structure and a union hold each member's starting value, and an array within them one
+/// element in each dimension, which stands for its elements, as an array of its own does: within
+/// `Frame`, `Data : ARRAY[0..999] OF BYTE` holds the one element `Data[0]` and `Length` its `INT`,
+/// and within the union `Overlay`, `Raw : ARRAY[0..999] OF BYTE` holds `Raw[0]`. Catches an array
+/// built whole within a structure or a union, for which a large array, or a bound mistyped as one,
+/// would leave the language server without memory as it lists what an `expose` pattern matches.
+#[test]
+fn an_array_within_a_structure_holds_one_element_in_each_dimension() {
+    let mut registry = TypeRegistry::new();
+    let bytes = registry.register_array(TypeId::BYTE, vec![(0, 999)]);
+    let frame = registry.register_struct(
+        "Frame",
+        vec![field("Length", TypeId::INT), field("Data", bytes)],
+    );
+    let overlay = registry.register(
+        "Overlay",
+        Type::Union {
+            name: SmolStr::new("Overlay"),
+            variants: vec![UnionVariant {
+                name: SmolStr::new("Raw"),
+                type_id: bytes,
+                address: None,
+                default_initializer: None,
+            }],
+        },
+    );
+    let one = |value: Option<&Value>| {
+        let Some(Value::Array(array)) = value else {
+            panic!("an array's starting value: {value:?}");
+        };
+        (array.elements().to_vec(), array.dimensions().to_vec())
+    };
+    let Some(Value::Struct(frame)) = starting_value(&registry, frame) else {
+        panic!("a structure's starting value");
+    };
+    assert_eq!(frame.field("Length"), Some(&Value::Int(0)));
+    assert_eq!(
+        one(frame.field("Data")),
+        (vec![Value::Byte(0)], vec![(0, 0)])
+    );
+    let Some(Value::Struct(overlay)) = starting_value(&registry, overlay) else {
+        panic!("a union's starting value");
+    };
+    assert_eq!(
+        one(overlay.field("Raw")),
+        (vec![Value::Byte(0)], vec![(0, 0)])
+    );
 }
