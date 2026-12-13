@@ -5722,11 +5722,18 @@ existing-parent canonicalization. Absolute paths, empty paths, `..` escape,
 and symlink escape are rejected before any directory or file is changed.
 `runtime.toml` and every owned ADS or OPC UA sidecar are rendered completely
 in memory, parsed by their production configuration parsers, and staged before
-publication. A successful operation replaces the complete output set; a
-failure staging, validating, creating, writing, syncing, renaming, or removing
-any member preserves the complete pre-operation set. It must never publish a
-new `runtime.toml` that points to an absent, stale, or partially written
-sidecar.
+publication. Each member is staged as a synced temporary file beside its
+target, with the permissions of the file that it replaces. Publication renames
+each staged file over its target, publishing a sidecar before the
+`runtime.toml` that names it and removing a sidecar after the `runtime.toml`
+that no longer names it, and then syncs the members' folders. A successful
+operation replaces the complete output set; a failure staging, validating,
+creating, writing, syncing, renaming, or removing any member preserves the
+complete pre-operation set: every member that was already published gets its
+earlier content and permissions back, or is removed where it did not exist, and
+the staged files and the folders that the operation created are removed. It
+must never publish a new `runtime.toml` that points to an absent, stale, or
+partially written sidecar.
 
 Dry-run and Validate perform the same normalization, path-confinement,
 rendering, and production-parser checks but create no directories, temporary

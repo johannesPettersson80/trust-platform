@@ -774,3 +774,222 @@ fn blocked_secret_apply_changes_no_files_and_echoes_no_secret() {
         .unwrap()
         .contains("never-persist-this"));
 }
+
+/// The names in `folder`, sorted: a staged file left beside its target shows here.
+fn names(folder: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .expect("read the folder")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// The message of the one field error of a refused apply.
+#[cfg(unix)]
+fn refusal(response: &CommApplyResponse) -> &str {
+    assert!(!response.applied, "the apply must be refused");
+    match response.field_errors.as_slice() {
+        [error] => error.message.as_str(),
+        errors => panic!("one field error, not {errors:?}"),
+    }
+}
+
+/// A folder made read-only for the rest of a test, and writable again when the test ends.
+#[cfg(unix)]
+struct ReadOnly(PathBuf);
+
+#[cfg(unix)]
+impl ReadOnly {
+    /// `None` when this process still writes into a read-only folder, as a privileged user does,
+    /// so that the test does not apply.
+    fn new(folder: PathBuf) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("make read-only");
+        let read_only = Self(folder);
+        let probe = read_only.0.join("probe");
+        if fs::write(&probe, "x").is_ok() {
+            fs::remove_file(probe).expect("remove the probe");
+            eprintln!("skipped: this process writes into read-only folders");
+            return None;
+        }
+        Some(read_only)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ReadOnly {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// Wrong behaviour caught (G640): `runtime.toml` written before its sidecar, so that a sidecar
+/// that cannot be created leaves a `runtime.toml` that names a sidecar that is not there.
+#[cfg(unix)]
+#[test]
+fn a_sidecar_that_cannot_be_written_leaves_runtime_toml_as_it_was() {
+    for (protocol, params) in [
+        ("opcua_client", opcua_client_params("configs/client.toml")),
+        ("ads", ads_params(json!("configs/client.toml"))),
+    ] {
+        let project = ApplyProject::new("sidecar-read-only");
+        let runtime_path = project.root.join("runtime.toml");
+        let original = load_runtime_doc(&runtime_path, protocol, CommApplyAction::Validate)
+            .expect("the default runtime document")
+            .to_string();
+        project.write("runtime.toml", &original);
+        fs::create_dir_all(project.root.join("configs")).expect("create configs");
+        let Some(_read_only) = ReadOnly::new(project.root.join("configs")) else {
+            return;
+        };
+
+        let response = apply_runtime_protocol(
+            Some(&project.root),
+            protocol.to_string(),
+            request(protocol, CommApplyAction::Upsert, params, false),
+        );
+
+        let sidecar = project.root.join("configs/client.toml");
+        assert!(
+            refusal(&response).starts_with(&format!("failed to write {}: ", sidecar.display())),
+            "{protocol}: {}",
+            refusal(&response)
+        );
+        assert_eq!(project.read("runtime.toml"), original, "{protocol}");
+        assert_eq!(
+            names(&project.root),
+            ["configs", "runtime.toml"],
+            "{protocol}"
+        );
+        assert!(
+            names(&project.root.join("configs")).is_empty(),
+            "{protocol}"
+        );
+    }
+}
+
+/// Wrong behaviour caught (G640): a Remove that publishes `runtime.toml` without the protocol's
+/// section when its sidecar cannot be removed, so that the project is half removed.
+#[cfg(unix)]
+#[test]
+fn a_sidecar_that_cannot_be_removed_leaves_runtime_toml_as_it_was() {
+    let project = ApplyProject::new("remove-read-only");
+    let saved = apply_runtime_protocol(
+        Some(&project.root),
+        "opcua_client".to_string(),
+        request(
+            "opcua_client",
+            CommApplyAction::Upsert,
+            opcua_client_params("configs/client.toml"),
+            false,
+        ),
+    );
+    assert!(saved.applied, "{:?}", saved.field_errors);
+    let runtime = project.read("runtime.toml");
+    let sidecar = project.read("configs/client.toml");
+    let Some(_read_only) = ReadOnly::new(project.root.join("configs")) else {
+        return;
+    };
+
+    let response = apply_runtime_protocol(
+        Some(&project.root),
+        "opcua_client".to_string(),
+        request("opcua_client", CommApplyAction::Remove, json!({}), false),
+    );
+
+    let sidecar_path = project.root.join("configs/client.toml");
+    assert!(
+        refusal(&response).starts_with(&format!("failed to remove {}: ", sidecar_path.display())),
+        "{}",
+        refusal(&response)
+    );
+    assert_eq!(project.read("runtime.toml"), runtime);
+    assert_eq!(project.read("configs/client.toml"), sidecar);
+    assert_eq!(names(&project.root), ["configs", "runtime.toml"]);
+}
+
+/// Wrong behaviour caught: an ADS Remove that keeps the ADS sidecar, which specification 11 removes
+/// with the runtime section in the same transaction, or a second Remove, which finds no sidecar,
+/// refused instead of an idempotent success.
+#[test]
+fn an_ads_remove_removes_its_sidecar_and_a_second_remove_succeeds() {
+    let project = ApplyProject::new("ads-remove");
+    let saved = apply_runtime_protocol(
+        Some(&project.root),
+        "ads".to_string(),
+        request(
+            "ads",
+            CommApplyAction::Upsert,
+            ads_params(json!("configs/ads.toml")),
+            false,
+        ),
+    );
+    assert!(saved.applied, "{:?}", saved.field_errors);
+    assert!(project.root.join("configs/ads.toml").is_file());
+
+    for _ in 0..2 {
+        let response = apply_runtime_protocol(
+            Some(&project.root),
+            "ads".to_string(),
+            request("ads", CommApplyAction::Remove, json!({}), false),
+        );
+        assert!(response.applied, "{:?}", response.field_errors);
+        let runtime = parse_doc(&project.read("runtime.toml"));
+        let ads = runtime
+            .get("runtime")
+            .and_then(|section| section.get("ads"));
+        assert!(ads.is_none(), "{runtime}");
+        assert!(names(&project.root.join("configs")).is_empty());
+    }
+}
+
+/// Wrong behaviour caught: a sidecar written after `runtime.toml`, or removed before it, so that a
+/// stop between the two renames leaves a `runtime.toml` that names a sidecar that is not in place.
+#[test]
+fn a_sidecar_is_published_before_runtime_toml_and_removed_after_it() {
+    let runtime = Path::new("project/runtime.toml");
+    let sidecar = Path::new("project/client.toml");
+    let order = |action, sidecar_text| -> Vec<(&'static str, PathBuf)> {
+        sidecar_changes(action, runtime, "runtime", sidecar, sidecar_text)
+            .iter()
+            .map(|change| match change {
+                Change::Write { path, .. } => ("write", path.to_path_buf()),
+                Change::Remove { path } => ("remove", path.to_path_buf()),
+            })
+            .collect()
+    };
+
+    for action in [
+        CommApplyAction::Upsert,
+        CommApplyAction::Add,
+        CommApplyAction::Edit,
+    ] {
+        assert_eq!(
+            order(action, Some("sidecar")),
+            [
+                ("write", sidecar.to_path_buf()),
+                ("write", runtime.to_path_buf())
+            ],
+            "{action:?}"
+        );
+    }
+    assert_eq!(
+        order(CommApplyAction::Disable, None),
+        [("write", runtime.to_path_buf())]
+    );
+    assert_eq!(
+        order(CommApplyAction::Remove, None),
+        [
+            ("write", runtime.to_path_buf()),
+            ("remove", sidecar.to_path_buf())
+        ]
+    );
+}
