@@ -6,9 +6,9 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use tower_lsp::jsonrpc::{Error as JsonRpcError, ErrorCode, Result as JsonRpcResult};
 use tower_lsp::lsp_types::{
-    CodeDescription, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity,
-    DocumentDiagnosticParams, DocumentDiagnosticReport, DocumentDiagnosticReportResult,
-    FullDocumentDiagnosticReport, Location, NumberOrString, Range,
+    CodeDescription, Diagnostic, DiagnosticRelatedInformation, DiagnosticServerCancellationData,
+    DiagnosticSeverity, DocumentDiagnosticParams, DocumentDiagnosticReport,
+    DocumentDiagnosticReportResult, FullDocumentDiagnosticReport, Location, NumberOrString, Range,
     RelatedFullDocumentDiagnosticReport, RelatedUnchangedDocumentDiagnosticReport,
     UnchangedDocumentDiagnosticReport, Url, WorkspaceDiagnosticParams, WorkspaceDiagnosticReport,
     WorkspaceDiagnosticReportResult, WorkspaceDocumentDiagnosticReport,
@@ -104,7 +104,7 @@ fn document_diagnostic_result_with_ticket(
     request_ticket: u64,
 ) -> JsonRpcResult<DocumentDiagnosticReportResult> {
     if state.semantic_request_cancelled(request_ticket) {
-        return Err(content_modified_error());
+        return Err(server_cancelled_error());
     }
 
     let uri = params.text_document.uri;
@@ -188,14 +188,14 @@ fn document_report(
     request_ticket: u64,
 ) -> JsonRpcResult<DocumentDiagnosticReportResult> {
     if state.semantic_request_cancelled(request_ticket) {
-        return Err(content_modified_error());
+        return Err(server_cancelled_error());
     }
 
     let content_hash = hash_content(content);
     let diagnostic_hash = hash_diagnostics(&diagnostics);
     let result_id = state
         .store_diagnostics(uri, content_hash, diagnostic_hash, request_ticket)
-        .ok_or_else(content_modified_error)?;
+        .ok_or_else(server_cancelled_error)?;
 
     if previous.is_some_and(|previous| previous == result_id) {
         return Ok(DocumentDiagnosticReportResult::Report(
@@ -231,8 +231,22 @@ fn empty_document_diagnostic_report() -> DocumentDiagnosticReportResult {
     ))
 }
 
-fn content_modified_error() -> JsonRpcError {
-    JsonRpcError::new(ErrorCode::ContentModified)
+/// LSP 3.17's `ServerCancelled` error code, for which tower-lsp has no variant of its own.
+const SERVER_CANCELLED: i64 = -32802;
+
+/// The answer to a pull that a newer request or a change cancels (specification 14 §6.2.6):
+/// `ServerCancelled` with `{ "retriggerRequest": true }`, so that the client asks again. Not
+/// `ContentModified`, which VS Code's language client takes for an empty report of the pull, so
+/// that a file's problems would vanish until its next change.
+fn server_cancelled_error() -> JsonRpcError {
+    JsonRpcError {
+        code: ErrorCode::ServerError(SERVER_CANCELLED),
+        message: "The server cancelled the request; ask again.".into(),
+        data: serde_json::to_value(DiagnosticServerCancellationData {
+            retrigger_request: true,
+        })
+        .ok(),
+    }
 }
 
 #[cfg(test)]
@@ -301,7 +315,7 @@ fn workspace_diagnostic_with_ticket(
     request_ticket: u64,
 ) -> JsonRpcResult<WorkspaceDiagnosticReportResult> {
     if state.semantic_request_cancelled(request_ticket) {
-        return Err(content_modified_error());
+        return Err(server_cancelled_error());
     }
 
     let mut previous = PreviousResultIds::new(
@@ -316,7 +330,7 @@ fn workspace_diagnostic_with_ticket(
     let mut seen = std::collections::HashSet::new();
     for doc in state.documents() {
         if state.semantic_request_cancelled(request_ticket) {
-            return Err(content_modified_error());
+            return Err(server_cancelled_error());
         }
         seen.insert(doc.uri.clone());
         let diagnostics = collect_diagnostics_with_ticket(
@@ -327,7 +341,7 @@ fn workspace_diagnostic_with_ticket(
             Some(request_ticket),
         );
         if state.semantic_request_cancelled(request_ticket) {
-            return Err(content_modified_error());
+            return Err(server_cancelled_error());
         }
         let content_hash = hash_content(&doc.content);
         let diagnostic_hash = hash_diagnostics(&diagnostics);
@@ -338,7 +352,7 @@ fn workspace_diagnostic_with_ticket(
                 diagnostic_hash,
                 request_ticket,
             )
-            .ok_or_else(content_modified_error)?;
+            .ok_or_else(server_cancelled_error)?;
 
         if previous.matches(&doc.uri, &result_id) {
             items.push(WorkspaceDocumentDiagnosticReport::Unchanged(
@@ -366,7 +380,7 @@ fn workspace_diagnostic_with_ticket(
 
     for (root, config) in state.workspace_configs() {
         if state.semantic_request_cancelled(request_ticket) {
-            return Err(content_modified_error());
+            return Err(server_cancelled_error());
         }
         let Some(config_path) = config.config_path.clone() else {
             continue;
@@ -395,13 +409,13 @@ fn workspace_diagnostic_with_ticket(
             ),
         };
         if state.semantic_request_cancelled(request_ticket) {
-            return Err(content_modified_error());
+            return Err(server_cancelled_error());
         }
         let content_hash = hash_content(&content);
         let diagnostic_hash = hash_diagnostics(&diagnostics);
         let result_id = state
             .store_diagnostics(uri.clone(), content_hash, diagnostic_hash, request_ticket)
-            .ok_or_else(content_modified_error)?;
+            .ok_or_else(server_cancelled_error)?;
         if previous.matches(&uri, &result_id) {
             items.push(WorkspaceDocumentDiagnosticReport::Unchanged(
                 WorkspaceUnchangedDocumentDiagnosticReport {
@@ -457,7 +471,7 @@ fn workspace_diagnostic_with_ticket(
     }
 
     if state.semantic_request_cancelled(request_ticket) {
-        return Err(content_modified_error());
+        return Err(server_cancelled_error());
     }
     // Only a delivered report names them; a cancelled one leaves them for the next.
     state.forget_left_analysis(&left);

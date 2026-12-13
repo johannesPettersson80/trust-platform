@@ -541,10 +541,10 @@ end note
 
 == Hover / underline of a pattern of runtime.toml (spec 25 §12.6) ==
 
-client -> server : hover, or a pull of the diagnostics\n(expose of [runtime.opcua]; expose, writable of [runtime.ads_server])
+client -> server : hover, or a pull of the diagnostics\n(expose of [runtime.opcua]; expose, writable of [runtime.ads_server];\ninclude of [runtime.observability])
 server -> lsp : hover(params) / diagnostic(params)
 activate lsp
-lsp -> state : config_documents.program_pattern_at(uri, position)\n/ program_patterns(uri, text): the patterns, each with its list,\nand the ADS server's symbol_namespace
+lsp -> state : config_documents.program_pattern_at(uri, position)\n/ program_patterns(uri, text): the patterns, each with its list,\nthe ADS server's symbol_namespace and the historian's mode
 lsp -> handlers : config_pattern_hover / config_pattern_diagnostics\n(state, uri, patterns)
 activate handlers
 handlers -> state : with_database(|db| ...)
@@ -553,10 +553,16 @@ state -> ide : ProgramPaths::variables(), declaration_types()
 activate ide
 ide --> state : each global and each program instance's own\nvariable, named as the runtime names them
 deactivate ide
+opt an include entry
+state -> ide : ProgramPaths::members(variable), below each instance\n(historian_names: at most 100,000 values)
+activate ide
+ide --> state : its base's and its own variables (Main.Timer.Q)
+deactivate ide
+end
 state --> handlers
 deactivate state
 handlers -> handlers : trust_runtime::starting_values::starting_value\nfor each variable's type
-handlers -> handlers : trust_runtime::opcua::publishable_names / names_matching;\ntrust_runtime::ads::server::publishable_globals / globals_matching\n(the servers' own rules, spec 11)
+handlers -> handlers : trust_runtime::opcua::publishable_names / names_matching;\ntrust_runtime::ads::server::publishable_globals / globals_matching;\ntrust_runtime::historian::recordable_names (whole_starting_value)\n/ included_names (the servers' and the historian's own rules, spec 11)
 handlers --> lsp : the hover's list of matches, or the underline\n(code config.pattern) of a pattern that matches none
 deactivate handlers
 lsp --> server
@@ -567,8 +573,9 @@ note right of handlers
     An empty text, one that is no glob pattern,
     one with a % (a directly represented variable)
     and writable while expose is no glob pattern
-    are neither listed nor underlined. A push client
-    gets the underlines with the names' underlines.
+    are neither listed nor underlined. An include
+    entry is underlined in allowlist mode only. A push
+    client gets the underlines with the names' underlines.
 end note
 
 ' ============================================================

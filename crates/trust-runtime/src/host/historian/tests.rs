@@ -404,6 +404,73 @@ fn allowlist_mode_records_matching_paths_of_a_compiled_program_only() {
     assert_eq!(recorded, vec!["Vat.Timer.Q", "Speed"]);
 }
 
+/// The names that the historian records of a compiled program in `all` mode, in the order that it
+/// records them, are its samples' names (specification 11): the program instance's variables, a
+/// structure's members and an array's elements, an instance's members, and the globals. Catches a
+/// name listed that the historian does not record, such as the instance `Vat.Timer` itself, and
+/// one left out.
+#[test]
+fn the_recordable_names_are_the_names_of_the_samples_in_all_mode() {
+    assert_eq!(
+        recordable_names(&compiled_vat(), &compiled_vat_value, &compiled_vat_members),
+        vec![
+            "Vat.RegState",
+            "Vat.Count",
+            "Vat.Recipe.Temp",
+            "Vat.Recipe.Steps[1]",
+            "Vat.Recipe.Steps[2]",
+            "Vat.Timer.Q",
+            "Speed",
+            "Persist",
+        ]
+    );
+}
+
+/// Specification 11: an `include` entry records each name that it equals or matches as a glob
+/// pattern, letter case counting. Of the stand-in program's names, `Vat.Recipe.Steps[2]` records
+/// that element, `Vat.Recipe.*` the structure's three values and `vat.*` none; `Vat.[` is no glob
+/// pattern, which the runtime refuses. Catches an entry compared otherwise than the historian
+/// compares it as it records: an element that an entry names left out, or case ignored.
+#[test]
+fn an_include_entry_records_the_names_that_it_equals_or_matches() {
+    let names = recordable_names(&compiled_vat(), &compiled_vat_value, &compiled_vat_members);
+    let included = |entry: &str| {
+        included_names(entry, &names)
+            .map(|found| found.into_iter().cloned().collect::<Vec<String>>())
+    };
+    assert_eq!(
+        included("Vat.Recipe.Steps[2]").ok(),
+        Some(vec!["Vat.Recipe.Steps[2]".to_owned()])
+    );
+    assert_eq!(
+        included("Vat.Recipe.*").ok(),
+        Some(vec![
+            "Vat.Recipe.Temp".to_owned(),
+            "Vat.Recipe.Steps[1]".to_owned(),
+            "Vat.Recipe.Steps[2]".to_owned(),
+        ])
+    );
+    assert_eq!(included("vat.*").ok(), Some(Vec::new()));
+    assert!(included("Vat.[").is_err());
+}
+
+/// `mode` names `all` or `allowlist` (specification 11, the runtime.toml reference), read in any
+/// letter case and without the spaces around it, as the file's check has always read it, and no
+/// other text names a mode. Catches a mode read otherwise than the file's check reads it.
+#[test]
+fn the_mode_names_all_or_allowlist() {
+    assert_eq!(RecordingMode::named("all"), Some(RecordingMode::All));
+    assert_eq!(
+        RecordingMode::named("allowlist"),
+        Some(RecordingMode::Allowlist)
+    );
+    assert_eq!(
+        RecordingMode::named(" AllowList "),
+        Some(RecordingMode::Allowlist)
+    );
+    assert_eq!(RecordingMode::named("every"), None);
+}
+
 /// Specification 11, 6.9.6: an alert's webhook offers the hybrid post-quantum key exchange
 /// X25519MLKEM768 first, then X25519, secp256r1 and secp384r1; the webhook goes to a listener that
 /// records its ClientHello. Catches a webhook posted with ureq's own TLS settings, which take

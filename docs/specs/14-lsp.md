@@ -354,10 +354,18 @@ Diagnostic cancellation must never be reported as a successful empty or
 partial diagnostic result:
 
 - a cancelled push diagnostic collection publishes nothing;
-- a cancelled `textDocument/diagnostic` request returns `ContentModified`;
-- a cancelled `workspace/diagnostic` request returns `ContentModified` for the
+- a cancelled `textDocument/diagnostic` request returns the error
+  `ServerCancelled` (-32802) with the data `{ "retriggerRequest": true }`, the
+  `DiagnosticServerCancellationData` of LSP 3.17 (Document Diagnostics), so
+  that the client asks again;
+- a cancelled `workspace/diagnostic` request returns the same error for the
   complete request and must not return the documents collected before
   cancellation as a successful partial report.
+
+A cancelled pull is never answered with `ContentModified`: a client may take
+it for an empty report and not ask again, and VS Code's language client
+(`vscode-languageclient`) does, so that a file's problems would vanish until
+its next change.
 
 The server may reuse a completed result only when its content and diagnostic
 hashes still match. A stale semantic-analysis ticket is cancellation for this
@@ -850,7 +858,15 @@ makes easy to read and to edit. The language server describes their settings
   `trust_runtime::ads::server::publishable_globals`, with the document's
   `symbol_namespace`) and which of those the pattern matches
   (`trust_runtime::opcua::names_matching`,
-  `trust_runtime::ads::server::globals_matching`). A hover on a pattern
+  `trust_runtime::ads::server::globals_matching`). For an `include` entry it
+  lists, below each instance, the members that the instance holds
+  (`ProgramPaths::members`), each array with every element
+  (`trust_runtime::starting_values::whole_starting_value`), and asks the
+  historian's own rules which names it records
+  (`trust_runtime::historian::recordable_names`) and which of those the entry
+  records in `allowlist` mode (`trust_runtime::historian::included_names`),
+  reading `mode` as the runtime reads it
+  (`trust_runtime::historian::RecordingMode::named`). A hover on a pattern
   answers with the list of specification 25 §12.6, with the range of the
   pattern within its quotes; hovering the list's key still describes the
   setting. A pattern that matches no name is underlined: a diagnostic with the

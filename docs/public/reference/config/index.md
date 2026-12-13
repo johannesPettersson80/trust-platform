@@ -74,9 +74,10 @@ in an MQTT `tag`, stays as it is, and so does the name before a `subscribe` valu
 those in the folder of your runtime project, the folder with `runtime.toml` above the source, and in each workspace
 folder's runtime project, as the editor holds them where they are open.
 
-The glob patterns of `runtime.toml` that choose what a server publishes show what they match: `expose` in
-`[runtime.opcua]`, and `expose` and `writable` in `[runtime.ads_server]`. Hover over a pattern to see how many names it
-matches of those that its server can publish, and which, one on each line: in the example `communication/opcua`,
+The glob patterns of `runtime.toml` that choose what a server publishes, or what the historian records, show what they
+match: `expose` in `[runtime.opcua]`, `expose` and `writable` in `[runtime.ads_server]`, and `include` in
+`[runtime.observability]`. Hover over a pattern to see how many names it matches of those that its server can publish,
+or that the historian can record, and which, one on each line: in the example `communication/opcua`,
 hovering `"TankLevel"` in `expose` shows **Matches 1 of the 2 variables that the OPC UA server can publish** and
 `TankLevel`. The names are the server's own: the OPC UA server's are the globals by their names and each program
 instance's own variables as `Instance.Variable`; the ADS server's are its globals as `global.Name`, or
@@ -93,6 +94,14 @@ represented variable such as `%IX0.1` holds, shows no list and is not underlined
 escape or as a multi-line string, such as `"global.\u0054empA"`, but it counts as the runtime reads it, `global.TempA`:
 `writable` matches the globals that such a pattern of `expose` publishes. Like a name's, the list and the underline
 follow your program as you type in its sources.
+
+The historian's names are each value that it records: a structure's or a function block's members, `Main.Timer.Q`, and
+an array's elements, `Main.Levels[1]`, as well as the variables (see [runtime.toml](runtime-toml.md#runtimeobservability)).
+An `include` entry chooses what the historian records only while `mode = "allowlist"`: it is underlined when it records
+nothing, ``No variable that the historian can record matches `Main.Lvl*`: the historian records nothing for it.``, and
+while `mode` is `all`, the default, its hover adds that the historian records every variable. A program that holds more
+than 100,000 values, counting each value of a variable, member or element, each element as one at least, and each
+instance, shows no list for `include`.
 
 As you type in these files, VS Code suggests what the place takes, from the same descriptions; `Ctrl+Space` asks for
 the suggestions at any place:

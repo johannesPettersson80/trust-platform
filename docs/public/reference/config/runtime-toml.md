@@ -744,6 +744,9 @@ as Structured Text writes them: `Main.Levels[1]` is the first element of
 name that it matches as a glob pattern: `Main.Levels[2]` records that element, and
 `Main.Recipe.*` every value recorded below `Main.Recipe`. Before 12 December 2026 the historian
 numbered an array's elements from 0, whatever their declared bounds.
+In VS Code, hovering an `include` entry lists the names that it records, and in `allowlist` mode
+an entry that records nothing is underlined (see
+[Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
 Alert entries support:
 

@@ -6,9 +6,9 @@ owner = "trust-lsp"
 status = "planned"
 invariant = "EDIT_DIAG_CANCEL_001"
 case_provenance_kind = "hand_authored_state_machine_v1"
-trace_definition_digest = "sha256:79506792e6691e8d089162b17c1da1ee132e67299ed6fa0888768c66fafa62a1"
-source_digest = "sha256:92344d4ac829c782d7c7806421f6f47fd2c1a59ac0057a4a77c860c97965d18c"
-last_reviewed = "2026-07-16"
+trace_definition_digest = "sha256:33989f8332d3854fe2e64340c017c31a99a5b366cedecab9f7e74bc67eefad4f"
+source_digest = "sha256:6c33575eb2c8eb24a379dc9ee7fe07400acbe6d4b6bc6e5f88d9834c30477a30"
+last_reviewed = "2026-12-13"
 
 [[case]]
 id = "EDIT_DIAG_CANCEL_001_COMPLETED_PUSH"
@@ -29,14 +29,14 @@ id = "EDIT_DIAG_CANCEL_001_CANCELLED_TEXT_PULL"
 family = "concurrency_or_cancellation"
 input = { source_partition = { equals = "PULL_REQUEST_CANCELLED" }, scenario = "CANCELLED_TEXT_PULL" }
 expect = { outcome = "reject", oracle_ref = "SPEC_LSP_CONTRACT_001#diagnostic-cancellation", delta = { target = "unchanged", siblings = "not_applicable", retain = "unchanged", process_image = "unchanged", diagnostics = "stable_error", status = "unchanged" } }
-trace = [{ sequence = 0, stimulus = { cancelled = true }, expected = { result = "content_modified" }, oracle_ref = "SPEC_LSP_CONTRACT_001#diagnostic-cancellation" }]
+trace = [{ sequence = 0, stimulus = { cancelled = true }, expected = { result = "server_cancelled" }, oracle_ref = "SPEC_LSP_CONTRACT_001#diagnostic-cancellation" }]
 
 [[case]]
 id = "EDIT_DIAG_CANCEL_001_CANCELLED_WORKSPACE_PULL"
 family = "concurrency_or_cancellation"
 input = { source_partition = { equals = "WORKSPACE_REQUEST_CANCELLED" }, scenario = "CANCELLED_WORKSPACE_PULL" }
 expect = { outcome = "reject", oracle_ref = "SPEC_LSP_CONTRACT_001#diagnostic-cancellation", delta = { target = "unchanged", siblings = "unchanged", retain = "unchanged", process_image = "unchanged", diagnostics = "stable_error", status = "unchanged" } }
-trace = [{ sequence = 0, stimulus = { cancelled = true }, expected = { result = "content_modified", report_count = 0 }, oracle_ref = "SPEC_LSP_CONTRACT_001#diagnostic-cancellation" }]
+trace = [{ sequence = 0, stimulus = { cancelled = true }, expected = { result = "server_cancelled", report_count = 0 }, oracle_ref = "SPEC_LSP_CONTRACT_001#diagnostic-cancellation" }]
 
 [[case]]
 id = "EDIT_DIAG_CANCEL_001_COMPLETED_WORKSPACE_PULL"

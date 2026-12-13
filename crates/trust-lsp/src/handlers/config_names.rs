@@ -18,6 +18,7 @@ use super::lsp_utils::offset_to_position;
 use crate::config_documents::{NameRule, ProgramName};
 use crate::state::{uri_to_path, ServerState};
 
+mod historian;
 mod patterns;
 mod rename;
 pub(crate) use patterns::{config_pattern_diagnostics, config_pattern_hover};
