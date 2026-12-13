@@ -754,7 +754,7 @@ source_kind = "github_workflow_job"
 path = ".github/workflows/ci.yml"
 name = "CI / test"
 command = "workflow job .github/workflows/ci.yml#test"
-variant = "Linux macOS Windows build and tests"
+variant = "Linux macOS Windows build and tests, three shards each"
 command_role = "entrypoint"
 disposition = "assigned"
 suite_ids = ["pr"]
@@ -762,11 +762,11 @@ owner = "ci"
 duration_class = "long"
 environment = "github_matrix"
 artifact_kind = "ci_artifact"
-artifact_paths = ["gate-test-${{ matrix.os }}","test-log-${{ matrix.os }}"]
+artifact_paths = ["gate-test-${{ matrix.os }}-${{ matrix.shard }}","test-log-${{ matrix.os }}-${{ matrix.shard }}"]
 artifact_retention = "repository_default"
 enforcement = "required"
 required_env = []
-rationale = "Required matrix, Linux on every run and macOS and Windows on the full tier, with deterministic Windows threading and uploaded logs."
+rationale = "Required matrix, Linux on every run and macOS and Windows on the full tier, each system's suite in three shards that each build every target and run a third of the tests, with a retry for a failed test, flaky tests named, and uploaded logs."
 
 [[surfaces]]
 schema_version = 1

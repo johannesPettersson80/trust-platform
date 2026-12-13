@@ -545,7 +545,8 @@ minutes.
 
 A pull request runs the **quick tier** unless it asks for the full tier:
 
-- CI's Tier, Format, Clippy, `Test (ubuntu-latest)`, Architecture Safety,
+- CI's Tier, Format, Clippy, the three shards of the Linux Test job
+  (`Test (ubuntu-latest, shard 1)` to `shard 3`), Architecture Safety,
   Documentation, MP-001 Parity, Supply Chain, Version Release Guard and Release
   Gate Report jobs;
 - the Verification Gate, and the workflows whose `changes` job finds their area
@@ -555,7 +556,7 @@ A pull request runs the **quick tier** unless it asks for the full tier:
   the release machinery as before (specification 24) and otherwise skips the
   jobs after it.
 
-The **full tier** adds CI's Test jobs on macOS and Windows, the portable core
+The **full tier** adds the Test job's shards on macOS and Windows, the portable core
 and firmware builds, Linux ARMv7, Conformance, MSRV, Browser Analysis Gates,
 HMI Screen Tests, the VS Code extension and Editor Expansion; Salsa Hardening's
 Memory Regression Gate and Fuzz Smoke; and, for a pull request that changes
@@ -857,12 +858,12 @@ contract:
   so that a process that cannot load a library fails instead of waiting on a
   message box. The job runs the script's self-test before the build, and the
   self-test fails when a command it starts keeps `SEM_NOGPFAULTERRORBOX` or loses
-  `SEM_FAILCRITICALERRORS`. After the tests, also when the suite's second
-  attempt passed, the job names the exception, faulting module and stack of the
-  first five dumps with `cdb`, within 15 minutes so that a hung symbol download
-  cannot hold the job, adds a warning to the run, and uploads the dumps with
-  those reports as the artifact `crash-dumps-windows-latest`, twice at most like
-  the test log. A crash that a retry hides is still a crash. None of the dump
+  `SEM_FAILCRITICALERRORS`. After the tests, also when a test's retry passed,
+  each shard names the exception, faulting module and stack of the first five
+  dumps with `cdb`, within 15 minutes so that a hung symbol download cannot hold
+  the job, adds a warning to the run, and uploads the dumps with those reports as
+  the artifact `crash-dumps-windows-latest-<shard>`, twice at most like the test
+  log. A crash that a retry hides is still a crash. None of the dump
   steps fails the job: the dumps are evidence, and the job's verdict is its
   tests'.
 
@@ -935,17 +936,39 @@ Before the build, the Linux job removes the runner's preinstalled toolchains tha
 build links each of trust-runtime's integration tests as a binary of its own, and the mesh TLS gate
 builds its own variant after the suite, which ran out of the 98 GB a narrower cleanup left in three
 runs of 23 November 2026. The job prints the free disk before that gate.
-The suite has two hours on macOS and Windows and one hour on Linux,
+A shard's tests have two hours on macOS and Windows and one hour on Linux,
 which `CI_FULL_TEST_TIMEOUT_SECONDS` may change: their runners are slower, and a macOS
-runner took longer than an hour (28 October 2026). An attempt that exceeds its limit
+runner took longer than an hour (28 October 2026). A shard that exceeds its limit
 fails.
 
-A failed suite runs once more, and the job passes when that second attempt passes; the
-job then records `test-<os>-retry-rescued.txt`. A test whose failure must not be hidden
-that way leaves the suite's attempts and runs in a step of its own after the suite, once,
-where a filter that selects no test fails: the OpenOT scan-overhead comparison of
-specification 33, section 6, on Linux and macOS, since it is a Unix test (5 December 2026,
-G454; on #1025 its failure was hidden by the second attempt).
+Each system's suite runs in three shards, jobs of their own that run at the same time
+(`Test (<system>, shard <n>)`). Each shard builds every target and runs a third of the
+tests: nextest's slice partition (`--partition slice:<n>/3`) deals the tests of all
+programs out in turn, so that each shard runs a share of every program and the three
+shards together run every test once. In one job per system, Linux's 21,092 tests ran 32
+to 53 minutes after a build of 13 to 15 minutes (13 December 2026); the shards repeat
+the build and divide the tests. Three shards and not more: each shard repeats the build,
+the account runs at most 20 jobs at once (20 ran and 10 waited for a runner on 13
+December 2026), and the slowest test, ten minutes long, bounds a shard's time however
+many shards there are. The steps that run once run in one shard each: the OpenOT
+scan-overhead comparison in the first, the doc tests in the second and the mesh TLS gate
+in the third. Each shard uploads its log and its gate marker, `gate-test-<system>-<n>`,
+and the Release Gate Report requires the marker of every shard: Linux's three on every
+run, and those of macOS and Windows on the full tier. Each shard's build writes cargo's
+timing report (`--timings`), uploaded with its log, which shows how long each crate and
+test program took to build.
+
+A failed test runs once more (`--retries 1`) in the same run, and the shard passes when
+that retry passes. The step then names each such flaky test in
+`test-<system>-<n>-flaky.txt`, uploaded with the log, and as a warning on the run
+(`scripts/ci_flaky_tests.py`), so that a flaky test is seen and fixed instead of hidden
+by its retry. The whole suite never runs twice: until 13 December 2026 a failed suite
+ran every test again, and a Windows job of #1196 took 158 minutes, its suite twice for
+one flaky test. A test whose failure must not be hidden by a retry leaves the suite and
+runs in a step of its own after it, once and without a retry, where a filter that
+selects no test fails: the OpenOT scan-overhead comparison of specification 33, section
+6, on Linux and macOS, since it is a Unix test (5 December 2026, G454; on #1025 its
+failure was hidden by a second attempt of the suite).
 
 A test that expects no watchdog fault from real cycles against a short watchdog runs alone
 too, as the debugger's pause tests do with their 20 ms watchdog.
