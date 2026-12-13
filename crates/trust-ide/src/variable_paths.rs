@@ -21,6 +21,10 @@ use trust_syntax::parser::parse;
 use crate::goto_def::{definition_of_field, DefinitionResult};
 use crate::util::FieldTarget;
 
+mod variables;
+
+pub use variables::ProgramVariable;
+
 /// A step of a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathStep<'a> {

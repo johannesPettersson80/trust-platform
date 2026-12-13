@@ -43,7 +43,7 @@ pub use publisher::AdsServerValuePublisher;
 #[cfg(feature = "ads-server")]
 pub use symbols::{
     build_runtime_symbol_snapshot, descriptor_for_value, global_name_for_server_symbol,
-    server_symbol_name, AdsServerSymbolSource,
+    globals_matching, publishable_globals, server_symbol_name, AdsServerSymbolSource,
 };
 #[cfg(feature = "ads-server")]
 pub use write_port::AdsServerRuntimeWritePort;

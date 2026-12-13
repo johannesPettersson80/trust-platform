@@ -197,6 +197,10 @@ pub mod setup;
 #[cfg(feature = "full")]
 #[path = "host/simulation.rs"]
 pub mod simulation;
+/// The value that a variable of a declared type holds as a compiled program starts.
+#[cfg(feature = "full")]
+#[path = "host/starting_values.rs"]
+pub mod starting_values;
 /// Standard library functions and FBs.
 #[cfg(feature = "full")]
 pub mod stdlib;

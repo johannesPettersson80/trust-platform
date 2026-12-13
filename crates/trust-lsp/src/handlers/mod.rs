@@ -32,7 +32,7 @@ pub use commands::{
 };
 pub(crate) use config_names::{
     config_name_definition, config_name_diagnostics, config_name_hover, config_name_references,
-    config_name_renames,
+    config_name_renames, config_pattern_diagnostics, config_pattern_hover,
 };
 pub(crate) use config_publish::{
     checked_document_diagnostics, publish_config_document, publish_open_naming_documents,

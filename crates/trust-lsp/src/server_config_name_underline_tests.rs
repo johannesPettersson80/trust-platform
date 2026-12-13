@@ -155,7 +155,7 @@ fn underlines(diagnostics: &[Diagnostic]) -> Vec<Underline> {
 }
 
 /// What a pull answers for the open document `uri`.
-async fn pulled(server: &StLanguageServer, uri: Url) -> Vec<Diagnostic> {
+pub(super) async fn pulled(server: &StLanguageServer, uri: Url) -> Vec<Diagnostic> {
     let report = server
         .diagnostic(DocumentDiagnosticParams {
             text_document: TextDocumentIdentifier { uri },
@@ -337,7 +337,9 @@ async fn each_name_that_names_no_variable_as_its_setting_names_one_is_underlined
 
 /// The publications of diagnostics that a client receives, gathered as the server sends them, so
 /// that the server never waits for the test to read them.
-fn gathered(mut socket: tower_lsp::ClientSocket) -> UnboundedReceiver<PublishDiagnosticsParams> {
+pub(super) fn gathered(
+    mut socket: tower_lsp::ClientSocket,
+) -> UnboundedReceiver<PublishDiagnosticsParams> {
     let (sender, published) = unbounded_channel();
     tokio::spawn(async move {
         while let Some(message) = socket.next().await {
@@ -374,7 +376,7 @@ async fn next_underlines(
 }
 
 /// The client's change, to version `version`, of the text of `MAIN` between `from` and `to`.
-fn source_changed(
+pub(super) fn source_changed(
     uri: Url,
     version: i32,
     from: Position,

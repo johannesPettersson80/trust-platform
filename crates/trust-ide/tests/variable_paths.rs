@@ -407,3 +407,139 @@ fn a_step_says_whether_it_names_a_constant_or_part_of_one() {
         [false, false, false]
     );
 }
+
+/// The variables as the compiled program lists them (specification 44 §5.7), named as the runtime
+/// names them (specification 10): the globals, the namespace's `Pressure` as `Utility.Pressure`,
+/// the program's `VAR_GLOBAL` `Shared` by its own name and the configuration's `TempA` and
+/// constant `MaxTemp`, then the variables of the program instance `Main` as `Main.Name`, its
+/// constants among them and `P101` an instance of `Pump`; not `Pump`'s members or temporary, and
+/// not the program `Spare`, which the configuration does not run. Without a configuration, each
+/// program runs under its own name. Catches a global named without its namespace, a program's
+/// `VAR_GLOBAL` named as a variable of the program, a program that does not run listed, a member of
+/// a function block listed, and an instance not marked.
+#[test]
+fn the_variables_are_listed_as_the_runtime_names_them() {
+    let listed = |sources: &'static [&'static str]| -> Vec<(String, Option<String>, bool, bool)> {
+        let project = Project::new(sources);
+        let mut variables: Vec<_> = ProgramPaths::new(&project.db, FileId(1))
+            .variables()
+            .into_iter()
+            .map(|variable| {
+                (
+                    variable.name.to_string(),
+                    variable.program.map(|program| program.to_string()),
+                    variable.constant,
+                    variable.instance,
+                )
+            })
+            .collect();
+        variables.sort();
+        variables
+    };
+    let global = |name: &str, constant: bool| (name.to_owned(), None, constant, false);
+    let of = |program: &str, name: &str, constant: bool, instance: bool| {
+        (
+            format!("{program}.{name}"),
+            Some(program.to_owned()),
+            constant,
+            instance,
+        )
+    };
+    assert_eq!(
+        listed(CONFIGURED),
+        vec![
+            of("Main", "Bounds", true, false),
+            of("Main", "Levels", false, false),
+            of("Main", "Limit", true, false),
+            of("Main", "P101", false, true),
+            of("Main", "Speed", false, false),
+            of("Main", "Tank", false, false),
+            global("MaxTemp", true),
+            global("Shared", false),
+            global("TempA", false),
+            global("Utility.Pressure", false),
+        ]
+    );
+    assert_eq!(
+        listed(UNCONFIGURED),
+        vec![
+            of("MainProgram", "Bounds", true, false),
+            of("MainProgram", "Levels", false, false),
+            of("MainProgram", "Limit", true, false),
+            of("MainProgram", "P101", false, true),
+            of("MainProgram", "Speed", false, false),
+            of("MainProgram", "Tank", false, false),
+            global("Shared", false),
+            of("Spare", "Idle", false, false),
+            global("Utility.Pressure", false),
+        ]
+    );
+}
+
+/// A program whose `Secret` is hidden (specification 10 §4.8).
+const HIDING: &str = "\
+PROGRAM Hiding
+VAR
+    Shown : INT;
+    {attribute 'hide'}
+    Secret : INT;
+END_VAR
+END_PROGRAM
+";
+
+/// A variable marked `{attribute 'hide'}` is listed as hidden, which the servers leave out or
+/// publish as their rules say; its neighbour is not. Catches the mark lost, which would make the
+/// editor list a variable that the OPC UA server never publishes.
+#[test]
+fn a_hidden_variable_is_listed_as_hidden() {
+    let project = Project::new(&[HIDING]);
+    let mut hidden: Vec<(String, bool)> = ProgramPaths::new(&project.db, FileId(0))
+        .variables()
+        .into_iter()
+        .map(|variable| (variable.name.to_string(), variable.hidden))
+        .collect();
+    hidden.sort();
+    assert_eq!(
+        hidden,
+        vec![
+            ("Hiding.Secret".to_owned(), true),
+            ("Hiding.Shown".to_owned(), false),
+        ]
+    );
+}
+
+/// A program with a temporary and an external beside its own variable, and the global that the
+/// external refers to.
+const MIXING: &str = "\
+VAR_GLOBAL
+    Level : REAL;
+END_VAR
+
+PROGRAM Mixer
+VAR
+    Speed : REAL;
+END_VAR
+VAR_TEMP
+    Scratch : INT;
+END_VAR
+VAR_EXTERNAL
+    Level : REAL;
+END_VAR
+END_PROGRAM
+";
+
+/// A program's temporary and its `VAR_EXTERNAL` are not among its variables: the compiled program
+/// holds no temporary between cycles, and an external is the global, listed by the global's own
+/// name (specification 44 §5.7). Catches `Mixer.Scratch` or `Mixer.Level` listed, which would make
+/// the editor count a variable that no server publishes.
+#[test]
+fn a_programs_temporaries_and_externals_are_not_listed() {
+    let project = Project::new(&[MIXING]);
+    let mut names: Vec<String> = ProgramPaths::new(&project.db, FileId(0))
+        .variables()
+        .into_iter()
+        .map(|variable| variable.name.to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["Level".to_owned(), "Mixer.Speed".to_owned()]);
+}

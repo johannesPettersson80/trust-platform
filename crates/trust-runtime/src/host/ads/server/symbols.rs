@@ -68,17 +68,70 @@ pub fn build_compiled_symbol_snapshot(
     let max_string_bytes = config.max_string_bytes;
     build_symbol_snapshot(
         config,
-        variables
-            .iter()
-            .filter(|variable| variable.program.is_none() && !variable.instance)
-            .map(|variable| {
-                let descriptor = move || {
-                    value_of(variable)
-                        .and_then(|value| descriptor_for_value(&value, max_string_bytes))
-                };
-                (variable.name.as_str(), descriptor)
-            }),
+        published_globals(variables).map(|variable| {
+            let descriptor = move || {
+                value_of(variable).and_then(|value| descriptor_for_value(&value, max_string_bytes))
+            };
+            (variable.name.as_str(), descriptor)
+        }),
     )
+}
+
+/// The variables of a compiled program that the ADS server publishes where their values have a
+/// descriptor: the globals that are no instance.
+fn published_globals(variables: &[CompiledVariable]) -> impl Iterator<Item = &CompiledVariable> {
+    variables
+        .iter()
+        .filter(|variable| variable.program.is_none() && !variable.instance)
+}
+
+/// The globals of a compiled program that the ADS server can publish, each by the name that it
+/// publishes the global under, as [`server_symbol_name`] gives it, and by the global's own name,
+/// in the order of the published names: those that [`build_compiled_symbol_snapshot`] publishes
+/// where a pattern of `expose` matches them, whose values, read through `value_of`, have a
+/// descriptor. `max_symbols` does not count. The language server lists with them what a pattern
+/// of `expose` or `writable` matches (specification 25 §12.6).
+#[must_use]
+pub fn publishable_globals(
+    config: &AdsServerRuntimeConfig,
+    variables: &[CompiledVariable],
+    value_of: impl Fn(&CompiledVariable) -> Option<Value>,
+) -> Vec<(String, SmolStr)> {
+    let mut globals: Vec<(String, SmolStr)> = published_globals(variables)
+        .filter(|variable| {
+            value_of(variable).is_some_and(|value| {
+                descriptor_for_value(&value, config.max_string_bytes).is_some()
+            })
+        })
+        .map(|variable| {
+            (
+                server_symbol_name(config, &variable.name),
+                variable.name.clone(),
+            )
+        })
+        .collect();
+    globals.sort();
+    globals
+}
+
+/// The globals of `globals`, each a name that the server publishes a global under and the
+/// global's own name, that a pattern of `patterns`, the setting `field`'s, matches by either name,
+/// as the server matches `expose` and `writable`: letter case counts.
+///
+/// # Errors
+///
+/// [`RuntimeError::InvalidConfig`] naming `field` for a text that is not a glob pattern, which the
+/// configuration refuses.
+pub fn globals_matching<'a>(
+    patterns: &[SmolStr],
+    field: &str,
+    globals: &'a [(String, SmolStr)],
+) -> Result<Vec<&'a (String, SmolStr)>, RuntimeError> {
+    let patterns = compile_patterns(patterns, field)?;
+    Ok(globals
+        .iter()
+        .filter(|(published, name)| matches_any(&patterns, published, name))
+        .collect())
 }
 
 /// The ADS symbol table of `variables`, each a runtime name with the function that gives its
@@ -334,3 +387,7 @@ fn symbol_error(error: ServerSymbolError) -> RuntimeError {
         format!("runtime.ads_server symbol publication failed: {error}").into(),
     )
 }
+
+#[cfg(test)]
+#[path = "symbols_tests.rs"]
+mod tests;

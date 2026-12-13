@@ -835,6 +835,31 @@ makes easy to read and to edit. The language server describes their settings
   a name names something (`ProgramPaths::resolve_prefix`) and what a step
   that names an instance is an instance of (`PathPart::instance_of`), which
   the messages say.
+- **Patterns over the names of program variables.** A text of a list of
+  `runtime.toml` that holds glob patterns over the names of the program's
+  variables, as specification 25 §12.6 lists the lists, is a pattern where the
+  document writes it as a quoted text without an escape, on one line. The
+  server works out the names that the pattern's server can publish in the
+  program of the document's project, found as for a name, by that server's
+  own rules (specification 11): it lists the variables that the compiled
+  program will have, each global by its name, a namespace's with the names of
+  its namespaces, and each variable of a program instance as
+  `Instance.Variable` (`ProgramPaths::variables`); gives each its starting
+  value (`trust_runtime::starting_values::starting_value`); and asks which
+  the server publishes (`trust_runtime::opcua::publishable_names`,
+  `trust_runtime::ads::server::publishable_globals`, with the document's
+  `symbol_namespace`) and which of those the pattern matches
+  (`trust_runtime::opcua::names_matching`,
+  `trust_runtime::ads::server::globals_matching`). A hover on a pattern
+  answers with the list of specification 25 §12.6, with the range of the
+  pattern within its quotes; hovering the list's key still describes the
+  setting. A pattern that matches no name is underlined: a diagnostic with the
+  pattern's range, the source `truST`, the code `config.pattern`, the
+  severity Warning and the message of specification 25 §12.6, given beside the
+  names' underlines, as and when they are given: a document that holds a
+  pattern is a document that names a variable in the paragraph above. A
+  pattern without its list of names, which specification 25 §12.6 names,
+  gets neither a hover of its own nor an underline.
 - **The descriptions.** The program that reads a configuration file keeps the
   description of each of its settings beside the field that it reads the
   setting into, as the field's documentation, and gives them as a JSON Schema
