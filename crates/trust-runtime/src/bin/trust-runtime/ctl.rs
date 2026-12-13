@@ -159,7 +159,10 @@ pub fn run_control(
             service_token::run(&target, &name, role.as_deref(), &out)
         }
         ControlAction::Write { assignments } => write::run(&target, &assignments),
-        ControlAction::Traffic { link } => traffic::run(&target, &link),
+        ControlAction::Traffic { link, pcapng } => match pcapng {
+            None => traffic::run(&target, &link),
+            Some(out) => traffic::capture(&target, &link, out.as_deref()),
+        },
         action => send_control_request(&target, &action, project.as_deref()),
     }
 }

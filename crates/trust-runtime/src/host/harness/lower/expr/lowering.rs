@@ -74,6 +74,11 @@ pub(in crate::harness) fn lower_expr_with_context(
         {
             return Ok(Expr::Literal(value));
         }
+        // A constant without a value at compile time, a structure's, is read from the starting
+        // memory by the name that declares it (specification 44 §6.7).
+        if let Some(declared) = ctx.constant_declared_name(&name) {
+            return Ok(Expr::Name(declared));
+        }
     }
     match node.kind() {
         SyntaxKind::Literal => lower_literal_with_context(node, ctx, expected_type),

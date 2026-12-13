@@ -911,3 +911,30 @@ This file tracks implementation decisions made where IEC 61131-3 leaves room for
   - Refusing a file's late directive would refuse a form that truST's own tests use in dozens of places: a file declares a namespace, then says `USING` for it, then declares the program that uses it. Such a file reads the same under the decision.
   - C# applies a compilation unit's `using` directives to the whole unit (ECMA-334), though it requires them first; Rust's `use` and ECMAScript's `import` apply to their whole module wherever they are written.
 - Until 6 December 2026 (checklist G461), the checks of the file itself applied such a directive only to some of the declarations before it: a structure's base before it could not be resolved, and a variable of a type named like a standard block, `TON`, before it named the standard block, while the compiler and another file that used one of the file's types read the directive.
+
+## 2026-12-13 - Constants of a structure type
+
+- Area: `CONSTANT` declarations of a structure, a union or an array of either, and the constant
+  expressions that name them (specification 03 §3, the constant qualifier; specification 44 §6.7)
+- IEC context: IEC 61131-3 Ed.3 §6.5.2.1 (Figure 7) qualifies any variable section `CONSTANT` and
+  excludes only function block instances from it; §6.5.4 and Table 14 feature 4 declare and
+  initialize constants; a structure is initialized by its members' values (§6.4.4.6, Table 11);
+  and §6.6.1.2.4 says that a constant expression "consists of a defined combination of operands
+  like literals, constant variables, enumerated values and operators" and "yields one value which
+  may be multi-valued". The standard does not say whether a member or an element of a structured
+  constant is itself an operand of a constant expression where a value is needed before the
+  program runs, such as an array's bound (§6.4.4.5) or a subrange's limits (§6.4.4.4).
+- Decision:
+  - A constant may be of a structure, a union, or an array of either; it is read-only storage
+    that starts at its initial value, which other initial values may name, as specification 03 §3
+    and specification 44 §6.7 describe.
+  - Such a constant has no value at compile time: its members are not operands of the constant
+    expressions that an array's bounds, a subrange's limits, a string's length, a `CASE` label or
+    an elementary initial value need. The editor and the build refuse them there alike.
+- Reason:
+  - "Multi-valued" names the value of a whole structured constant, which is what an initial
+    value of a structured variable takes; a bound, a limit or a length needs one integer, which
+    the standard describes as a literal or a constant expression (§6.4.4.4, §6.4.4.5.1) without
+    naming members of constants among its operands.
+  - Compile-time values are folded into the generated code; a structure's value stays one value in
+    the program's storage, so every reader sees the same, read-only, starting value.

@@ -7,19 +7,27 @@
 
 use rustc_hash::FxHashSet;
 use smol_str::SmolStr;
-use trust_runtime_core::sockets::client::LinkState;
-use trust_runtime_core::sockets::history::{Kind, Record};
-use trust_runtime_core::sockets::traffic::{Content, Direction};
+use std::net::{Ipv4Addr, SocketAddrV4};
 
-use super::{Bytes, Kept, LinkView, TrafficStore};
+use trust_runtime_core::sockets::client::{Ends, LinkState};
+use trust_runtime_core::sockets::history::{Kind, Record};
+use trust_runtime_core::sockets::traffic::{Bytes, Content, Direction};
+
+use super::{Kept, LinkView, TrafficStore};
 
 fn bytes(data: Vec<u8>) -> Kept {
-    Kept::Bytes(Bytes {
-        direction: Direction::Out,
-        time_us: 10,
-        cycle: 1,
-        data,
-    })
+    Kept::Bytes(
+        Bytes {
+            direction: Direction::Out,
+            cycle: 1,
+            ends: Ends {
+                local: Some(SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 50_312)),
+                peer: SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 5), 502),
+            },
+            data,
+        },
+        10,
+    )
 }
 
 fn connected(link: &str) -> Kept {
@@ -172,4 +180,44 @@ fn the_link_of_a_block_no_longer_in_the_program_is_dropped() {
     store.show(vec![failing("Main.a"), failing("Main.b")]);
     store.retain(&links(&["tcp:Main.b"]));
     assert_eq!(store.link_views(), [failing("Main.b")]);
+}
+
+/// Catches a capture taken from another block's traffic or from part of it: `pieces` gives every
+/// piece the block keeps, oldest first, and none for a link no block has.
+#[test]
+fn the_pieces_of_a_block_are_every_piece_it_keeps_oldest_first() {
+    let store = TrafficStore::default();
+    store.keep("tcp:Main.a", vec![connected("tcp:Main.a"), bytes(vec![1])]);
+    store.keep("tcp:Main.b", vec![bytes(vec![2])]);
+    store.keep("tcp:Main.a", vec![bytes(vec![3])]);
+    let pieces = store.pieces("tcp:Main.a").expect("a's traffic");
+    let seqs: Vec<u64> = pieces.iter().map(|piece| piece.seq).collect();
+    assert_eq!(seqs, [1, 2, 4]);
+    assert!(store.pieces("tcp:Main.c").is_none());
+}
+
+/// Catches a runtime that keeps more than its latest capture, numbers a new capture as the one
+/// before, or copies other bytes of the file than those from the offset (§8 item 3).
+#[test]
+fn the_store_keeps_the_latest_capture_and_copies_it_from_an_offset() {
+    let store = TrafficStore::default();
+    assert_eq!(store.keep_capture(vec![1, 2, 3]), 1);
+    assert_eq!(store.keep_capture(vec![10, 11, 12, 13, 14]), 2);
+    assert_eq!(store.capture_bytes(1), None, "capture 1 is gone");
+    assert_eq!(store.capture_bytes(2), Some(5));
+    let mut out = [0; 3];
+    assert_eq!(store.capture_part(2, 1, &mut out), Some(3));
+    assert_eq!(out, [11, 12, 13]);
+    assert_eq!(
+        store.capture_part(2, 3, &mut out),
+        Some(2),
+        "the rest of the file"
+    );
+    assert_eq!(out[..2], [13, 14]);
+    assert_eq!(store.capture_part(1, 0, &mut out), None);
+    assert_eq!(
+        store.capture_part(2, 6, &mut out),
+        None,
+        "past the file's end"
+    );
 }

@@ -303,7 +303,7 @@ fn a_connection_whose_waiting_traffic_is_full_makes_no_attempt_until_the_scan_ta
     for item in &happened {
         let letter = match item {
             Happened::Event(Event::Connected(_), _) => 'c',
-            Happened::Bytes(_) => 'b',
+            Happened::Bytes(..) => 'b',
             Happened::Event(Event::Ended(..), _) => 'e',
             other => panic!("only openings, bytes and ends: {other:?}"),
         };

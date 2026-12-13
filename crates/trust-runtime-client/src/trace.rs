@@ -5,7 +5,7 @@
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::{ControlClient, ControlError};
@@ -113,26 +113,62 @@ pub fn read_file(
     trace: &Value,
     ended: &EndedTrace,
 ) -> Result<Vec<u8>, ControlError> {
-    let mut file = Vec::with_capacity(ended.bytes);
-    while file.len() < ended.bytes {
-        let reply = client.request(
-            "trace.read",
-            Some(json!({ "trace": trace, "offset": file.len() })),
-        )?;
-        let bytes = part(&reply, file.len())?;
-        file.extend_from_slice(&bytes);
+    let file = File {
+        name: "the trace",
+        request: "trace.read",
+        params: [(String::from("trace"), trace.clone())]
+            .into_iter()
+            .collect(),
+        bytes: ended.bytes,
+        sha256: &ended.sha256,
+    };
+    read_parts(client, &file)
+}
+
+/// A file that a runtime gives in parts, as `trace.read` gives a trace's (specification 11
+/// §6.8.1) and `comm.traffic` a capture of the traffic (specification 49 §8 item 3).
+#[derive(Debug, Clone)]
+pub struct File<'a> {
+    /// What the file is, for an error's text: `the trace`, `the capture`.
+    pub name: &'static str,
+    /// The request that answers a part.
+    pub request: &'static str,
+    /// Its parameters but the part's `offset`.
+    pub params: Map<String, Value>,
+    /// The file's length.
+    pub bytes: usize,
+    /// The file's SHA-256, in hexadecimal.
+    pub sha256: &'a str,
+}
+
+/// The bytes of `file`, read part by part from offset 0, each part checked ([`part`]), and the
+/// whole checked against its length and its SHA-256.
+///
+/// # Errors
+///
+/// The connection failed, the runtime refused a part, a part is not whole, or the bytes read have
+/// another length or SHA-256 than `file` gives.
+pub fn read_parts(client: &mut ControlClient, file: &File<'_>) -> Result<Vec<u8>, ControlError> {
+    let mut read = Vec::with_capacity(file.bytes);
+    while read.len() < file.bytes {
+        let mut params = file.params.clone();
+        params.insert(String::from("offset"), json!(read.len()));
+        let reply = client.request(file.request, Some(Value::Object(params)))?;
+        let bytes = part(&reply, read.len())?;
+        read.extend_from_slice(&bytes);
     }
-    let sha256 = hex(&Sha256::digest(&file));
-    if file.len() != ended.bytes || sha256 != ended.sha256 {
+    let sha256 = hex(&Sha256::digest(&read));
+    if read.len() != file.bytes || sha256 != file.sha256 {
         return Err(ControlError::Malformed(format!(
-            "the trace read has {} bytes and the SHA-256 {sha256}, not the {} bytes and the \
-             SHA-256 {} that it ended with",
-            file.len(),
-            ended.bytes,
-            ended.sha256
+            "{} read has {} bytes and the SHA-256 {sha256}, not the {} bytes and the SHA-256 {} \
+             that the runtime gave",
+            file.name,
+            read.len(),
+            file.bytes,
+            file.sha256
         )));
     }
-    Ok(file)
+    Ok(read)
 }
 
 /// The bytes of the part that `reply` carries, asked for at `offset`: its offset, its next offset

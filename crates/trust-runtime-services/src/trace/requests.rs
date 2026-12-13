@@ -214,8 +214,9 @@ fn state_json(state: &TraceState) -> JsonValue {
     }
 }
 
-/// A part of a trace's file: `{"offset", "data", "crc32", "next_offset"}`.
-fn part_json(offset: usize, part: &[u8]) -> JsonValue {
+/// A part of a trace's file: `{"offset", "data", "crc32", "next_offset"}`; `comm.traffic` answers a
+/// part of a capture's file alike (specification 49 §8 item 3).
+pub(crate) fn part_json(offset: usize, part: &[u8]) -> JsonValue {
     json!({
         "offset": offset,
         "data": STANDARD.encode(part),

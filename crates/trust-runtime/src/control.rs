@@ -155,7 +155,9 @@ const MAX_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
 
 /// The cycle traces of a runtime (specification 48 RU-59): the slot its scan thread records into and
 /// its control link reads, and a new slot, which holds no trace.
-pub use crate::runtime::{new_traces, trace_file_name, FlightSettings, SharedTraces, TraceSlot};
+pub use crate::runtime::{
+    new_traces, trace_file_name, utc_file_name, FlightSettings, SharedTraces, TraceSlot,
+};
 /// The traffic of a runtime's socket blocks (specification 49 §8 item 3): the store its scan
 /// thread keeps it in and `comm.traffic` reads, with each block's link, which `fleet.topology`
 /// lists (specification 11 §6.8.1a, "Program socket blocks").

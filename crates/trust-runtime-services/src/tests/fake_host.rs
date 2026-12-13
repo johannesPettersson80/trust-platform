@@ -216,6 +216,8 @@ pub(crate) struct FakeHost {
     pub(crate) holds_asked_at_commit: RefCell<Vec<ControlResponse>>,
     /// The one socket block's link and its traffic, when a test gives them (`comm.traffic`).
     pub(crate) traffic: Option<(&'static str, trust_runtime_core::sockets::traffic::Traffic)>,
+    /// The latest capture of the traffic, with its id (`comm.traffic` with `"format": "pcapng"`).
+    pub(crate) capture: RefCell<Option<(u64, Vec<u8>)>>,
 }
 
 /// Pairings kept in memory: an empty file, writes that succeed, and zero bytes as random numbers,
@@ -294,6 +296,7 @@ impl FakeHost {
             ask_hold_at_commit: false,
             holds_asked_at_commit: RefCell::new(Vec::new()),
             traffic: None,
+            capture: RefCell::new(None),
         }
     }
 
@@ -411,6 +414,36 @@ impl ResourcePort for FakeHost {
     ) -> Option<trust_runtime_core::sockets::traffic::Part> {
         let (name, traffic) = self.traffic.as_ref()?;
         (*name == link).then(|| traffic.part(after))
+    }
+
+    fn traffic_pieces(
+        &self,
+        link: &str,
+    ) -> Option<Vec<trust_runtime_core::sockets::traffic::Piece>> {
+        let (name, traffic) = self.traffic.as_ref()?;
+        (*name == link).then(|| traffic.pieces().cloned().collect())
+    }
+
+    fn keep_capture(&self, file: Vec<u8>) -> Option<u64> {
+        let mut capture = self.capture.borrow_mut();
+        let id = capture.as_ref().map_or(0, |(id, _)| *id) + 1;
+        *capture = Some((id, file));
+        Some(id)
+    }
+
+    fn capture_bytes(&self, capture: u64) -> Option<usize> {
+        let kept = self.capture.borrow();
+        let (id, file) = kept.as_ref()?;
+        (*id == capture).then_some(file.len())
+    }
+
+    fn capture_part(&self, capture: u64, offset: usize, out: &mut [u8]) -> Option<usize> {
+        let kept = self.capture.borrow();
+        let (id, file) = kept.as_ref()?;
+        let rest = file.get(offset..).filter(|_| *id == capture)?;
+        let count = rest.len().min(out.len());
+        out[..count].copy_from_slice(&rest[..count]);
+        Some(count)
     }
 
     fn read_variables(
