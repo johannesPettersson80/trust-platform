@@ -179,6 +179,11 @@ fn the_running_runtime_keeps_the_traffic_after_the_program_stops() {
         runtime.ctl_ok(&["traffic", "tcp:P1.c"]).contains(echoed)
     });
     runtime.ctl_ok(&["shutdown"]);
+    // `shutdown` answers `stopping`; the stop closes the connection, which adds its `closed`, before
+    // the state reads `stopped` (specification 34 STATE-08).
+    runtime.wait_until(WAIT, "the stop of the program", || {
+        runtime.ctl_ok(&["status"]).contains("state=stopped")
+    });
     let printed = runtime.ctl_ok(&["traffic", "tcp:P1.c"]);
     let lines: Vec<&str> = printed.lines().collect();
     let place = |what: &str| {
