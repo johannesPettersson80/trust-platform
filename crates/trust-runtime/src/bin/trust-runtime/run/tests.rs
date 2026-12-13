@@ -528,6 +528,7 @@ END_PROGRAM
         traces: trust_runtime::control::new_traces(),
         runtime_id: None,
         logger: super::RuntimeLogger::new(super::LogLevel::Warn),
+        mesh: None,
     };
     let mut cold = compiled_program(source);
     cold.set_retain_store(retain_file(), Some(Duration::from_millis(1)))

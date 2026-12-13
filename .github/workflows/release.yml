@@ -7,8 +7,10 @@ name: Release
 # the files of a commit with the pushed commit's tree: it publishes them as they are, without waiting
 # for main's CI. Otherwise, after main's CI passed for the push, the commit it checked is released
 # when its version has no complete release yet: the tag, the GitHub release and the Marketplace follow
-# the builds and tests, and nobody pushes a tag. Every job checks out the plan's commit, never the
-# branch's newest one.
+# the builds and tests, and nobody pushes a tag. A pull request of the full tier that changes what the
+# packages hold, and every night main's newest commit, build the linux-x64 package and run the acceptance
+# journeys on it (specification 22, "Pull-request tiers"). Every job checks out the plan's commit, never
+# the branch's newest one.
 run-name: >-
   ${{ github.event_name == 'workflow_run'
   && format('Release after CI of {0}', github.event.workflow_run.head_sha)
@@ -18,7 +20,9 @@ run-name: >-
   && format('Release rehearsal of #{0}', github.event.pull_request.number)
   || (github.event_name == 'merge_group'
   && format('Release plan of the merge queue at {0}', github.event.merge_group.head_sha)
-  || format('Release rehearsal of {0}', github.ref_name)))) }}
+  || (github.event_name == 'schedule'
+  && format('Nightly package of {0}', github.sha)
+  || format('Release rehearsal of {0}', github.ref_name))))) }}
 
 on:
   pull_request:
@@ -33,6 +37,10 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+  # main's linux-x64 package and its acceptance journeys, which a quick-tier pull request skips (specification 22,
+  # "Pull-request tiers"); off the hour, when GitHub delays scheduled runs the most.
+  schedule:
+    - cron: "23 3 * * *"
 
 permissions:
   contents: read
@@ -47,7 +55,8 @@ concurrency:
     && format('release-pr-{0}', github.event.pull_request.number)
     || (github.event_name == 'workflow_run' && 'release-main'
     || (github.event_name == 'push' && format('release-push-{0}', github.sha)
-    || format('release-dispatch-{0}', github.ref))) }}
+    || (github.event_name == 'schedule' && 'release-nightly'
+    || format('release-dispatch-{0}', github.ref)))) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -73,7 +82,7 @@ jobs:
       rehearsal_run: ${{ steps.plan.outputs.rehearsal_run }}
       rehearsal_artifact: ${{ steps.plan.outputs.rehearsal_artifact }}
       # The matrices of the toolchain-bundle and build jobs: every platform for a rehearsal or a release, linux-x64 for
-      # a pull request's package (specification 24); release_plan.TARGETS holds the platforms.
+      # a package (specification 24); release_plan.TARGETS holds the platforms.
       toolchain_targets: ${{ steps.plan.outputs.toolchain_targets }}
       build_targets: ${{ steps.plan.outputs.build_targets }}
     steps:
@@ -102,6 +111,8 @@ jobs:
           RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          # The labels the pull request carried when its run started: `full-ci` asks for the full tier.
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
           python3 scripts/release_plan.py \
             --event "${EVENT}" \
@@ -118,8 +129,11 @@ jobs:
             --dispatch-sha "${GITHUB_SHA}" \
             --push-ref "${GITHUB_REF}" \
             --push-sha "${GITHUB_SHA}" \
+            --schedule-sha "${GITHUB_SHA}" \
+            --labels "${LABELS}" \
             --release-paths .github/paths/release.txt \
-            --package-paths .github/paths/package.txt
+            --package-paths .github/paths/package.txt \
+            --full-ci-paths .github/paths/full-ci.txt
 
   release-preflight:
     name: Release Preflight

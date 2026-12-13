@@ -397,7 +397,10 @@ mesh. A `subscribe` entry `"<peer>:<path>"` names a peer of the runtime's own si
 name and a peer of another site by `<site>/<resource>`; the runtime's mesh keys are under its own
 `[runtime.cloud] site`. Its value names the variable that takes each sample, as a `publish` entry names one: a variable,
 a member or an array element, such as `Main.Tank.Level` or `Main.Levels[2]`; a sample for a constant is refused with a
-`write_rejected` event. A mesh that listens on a network address accepts every runtime that connects to it unless
+`write_rejected` event. A `publish` entry or a `subscribe` value that takes nothing, a misspelt name, an instance or,
+for `subscribe`, a constant, is warned of with the event `mesh_name_unmatched` each time the runtime starts its program,
+as it starts and when a `restart` loads the program again, and by
+`trust-runtime validate` with a `warning:` line before `Project ok`; the project still starts. A mesh that listens on a network address accepts every runtime that connects to it unless
 `auth_token` is set. Set it to a long random secret of your own, the same on every runtime of the mesh; the examples
 ship none.
 
@@ -729,15 +732,25 @@ Validation constraints:
 | always | `sample_interval_ms >= 1` | `sample_interval_ms = 1000` |
 | always | `max_entries >= 1` | `max_entries = 20000` |
 | always | `mode` is `all` or `allowlist` | `mode = "allowlist"` |
-| `mode = "allowlist"` | `include` must not be empty | `include = ["PROGRAM Main.Pressure"]` |
+| `mode = "allowlist"` | `include` must not be empty | `include = ["Main.Pressure"]` |
 | `prometheus_enabled = true` | `prometheus_path` must start with `/` | `prometheus_path = "/metrics"` |
+
+The historian names a program instance's variable by its full path, `Main.Pressure`, and a
+global by its declared name. It records a structure or a function block instance by each
+member, `Main.Recipe.Temp`, and an array by each element, written with its declared subscripts
+as Structured Text writes them: `Main.Levels[1]` is the first element of
+`Levels : ARRAY[1..3] OF REAL`, and `Main.Grid[0,2]` an element of
+`Grid : ARRAY[0..1, 1..2] OF INT`. An `include` entry records the name that it equals and each
+name that it matches as a glob pattern: `Main.Levels[2]` records that element, and
+`Main.Recipe.*` every value recorded below `Main.Recipe`. Before 12 December 2026 the historian
+numbered an array's elements from 0, whatever their declared bounds.
 
 Alert entries support:
 
 ```toml
 [[runtime.observability.alerts]]
 name = "HighPressure"
-variable = "PROGRAM Main.Pressure"
+variable = "Main.Pressure"
 above = 8.5
 debounce_samples = 3
 hook = "log"
@@ -748,7 +761,7 @@ Each alert needs:
 | Field | Requirement | Example |
 | --- | --- | --- |
 | `name` | required | `"HighPressure"` |
-| `variable` | required | `"PROGRAM Main.Pressure"` |
+| `variable` | required, a name the historian records (above) | `"Main.Pressure"` |
 | `above` / `below` | provide at least one threshold | `above = 8.5` |
 | `debounce_samples` | must be `>= 1` | `debounce_samples = 3` |
 

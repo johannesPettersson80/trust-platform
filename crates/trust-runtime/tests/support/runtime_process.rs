@@ -418,10 +418,17 @@ impl Runtime {
         &self.project
     }
 
+    /// Replaces `from` with `to` in the copy's `file`, which must hold it, as
+    /// [`ExampleRuntime::edit_source`] does before the start, here while the runtime runs.
+    pub fn edit_source(&self, file: &str, from: &str, to: &str) {
+        replace_in_file(&self.project.join(file), from, to);
+    }
+
     /// The tutorials' build step. `play` on a folder without `program.tpi` takes the
     /// project-creation path instead (run/util.rs, `should_auto_create`), which can rewrite the
-    /// copied sources, so the copy is built explicitly first.
-    fn build(&self) {
+    /// copied sources, so the copy is built explicitly first. A test also builds the copy again
+    /// after [`Runtime::edit_source`], for a `restart` to load.
+    pub fn build(&self) {
         let output = trust_runtime_command()
             .arg("build")
             .arg("--project")

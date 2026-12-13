@@ -132,8 +132,15 @@ separately.
     the limit, so more at once only make every run, and `main`'s, wait longer. A further lane waits
     as a pushed branch, which starts no CI, until a run finishes (`trust-ci-release-gates`).
   - Before each push, run the compile check below and the focused tests of what changed and of
-    what uses it. The full suites (`just test-all`, VS Code, the documentation and, for a version
-    change, the release rehearsal) run in CI on every push; never run them as a local batch.
+    what uses it; never run the full suites as a local batch.
+  - CI runs in two tiers (owner, 12 December 2026; specification 22, "Pull-request tiers"). A pull
+    request runs the quick tier: Format, Clippy, the Linux tests, the documentation and the other
+    quick checks. `main` runs the full tier after every merge: the tests on macOS and Windows, the
+    VS Code, browser and HMI suites, firmware, ARMv7, Conformance, MSRV and Salsa's gates, and the
+    packaged journeys every night. A pull request runs the full tier too when it changes the
+    version (with the release rehearsal) or CI (`.github/paths/full-ci.txt`), or carries the label
+    `full-ci`: add it before the push when the risk lies on macOS or Windows, in process, path,
+    socket or timing code, or in the packaged extension.
   - A red check: read its log, fix the cause in the same pull request and push. A failure without
     a code cause is a flake: record it with its log on the checklist and fix it as its own item.
   - A pull request merges at its exact head when its required checks are green and Codex has no
@@ -284,8 +291,8 @@ same way when it is missing.
 - The pre-push hook (`release_candidate_guard.py check-push`) refuses only a direct push to `main`
   and a pushed release tag; every other push goes through, and CI is the gate. The acceptance
   journeys run in CI on the linux-x64 package (`editors/vscode/src/acceptance`, specification 22):
-  for a pull request that changes what the packages hold, and for every rehearsal and release
-  before anything is published. Run them yourself with `npm run acceptance -- --vsix <file> --out
+  every night on `main`, for a full-tier pull request that changes what the packages hold, and for
+  every rehearsal and release before anything is published. Run them yourself with `npm run acceptance -- --vsix <file> --out
   <folder>` under a display when a journey fails or you change one.
 - A version bump is finished only when all of these hold, checked with
   `release_candidate_guard.py verify-release`:
