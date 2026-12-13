@@ -7,6 +7,7 @@
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
 
+use serde_json::json;
 use trust_runtime::control::{new_traffic, SharedTraffic};
 use trust_runtime::value::Value;
 use trust_runtime_core::sockets::client::Ends;
@@ -164,9 +165,10 @@ END_PROGRAM
 
 /// Catches a runtime that does not keep its blocks' traffic where `comm.traffic` reads it, that
 /// drops it when the program stops, or a stop that does not add the connection's `closed` after
-/// its last bytes (§8 item 3), `ctl traffic` lines in another form, and a capture that does not
-/// hold the connection as it went ([`capture_holds_the_connection`]): the client of the program
-/// instance `P1` sends `ABCD` to the echo server, receives it back, and the program stops.
+/// its last bytes (§8 item 3), `ctl traffic` lines in another form, a capture that does not hold
+/// the connection as it went ([`capture_holds_the_connection`]), and counters that do not follow
+/// the traffic ([`counts_follow_the_traffic`]): the client of the program instance `P1` sends
+/// `ABCD` to the echo server, receives it back, and the program stops.
 #[test]
 fn the_running_runtime_keeps_the_traffic_after_the_program_stops() {
     let server = Server::start(echo);
@@ -213,7 +215,48 @@ fn the_running_runtime_keeps_the_traffic_after_the_program_stops() {
             "a UTC time with microseconds: {line}"
         );
     }
+    counts_follow_the_traffic(&runtime);
     capture_holds_the_connection(&runtime, server.port);
+}
+
+/// Catches counters that miss the connection, count the program's stop as a failure, or count
+/// other bytes or times than the traffic's pieces (§8 item 7): after `ABCD` went out once, on the
+/// rising edge of `Send` (§4 item 4), came back and the program stopped, the topology gives the
+/// client 1 connection, no failure and 4 bytes each way, and as the times when bytes last went in
+/// and out those of the traffic's pieces each way, which `comm.traffic` gives.
+fn counts_follow_the_traffic(runtime: &Runtime) {
+    let traffic = runtime.control_request(json!({
+        "id": 2,
+        "type": "comm.traffic",
+        "params": { "link": "tcp:P1.c" }
+    }));
+    let time_of = |direction: &str| {
+        traffic["result"]["pieces"]
+            .as_array()
+            .and_then(|pieces| {
+                pieces
+                    .iter()
+                    .rev()
+                    .find(|piece| piece["direction"] == direction)
+            })
+            .map(|piece| piece["time_us"].clone())
+            .unwrap_or_else(|| panic!("a piece {direction}: {traffic}"))
+    };
+    let topology = runtime.control_request(json!({"id": 3, "type": "fleet.topology"}));
+    let (_, endpoint) =
+        super::topology::client_endpoint(&topology).expect("the client is listed");
+    assert_eq!(
+        endpoint["live"],
+        json!({
+            "connections": 1,
+            "failures": 0,
+            "bytes_in": 4,
+            "bytes_out": 4,
+            "last_in_us": time_of("in"),
+            "last_out_us": time_of("out")
+        }),
+        "{endpoint}"
+    );
 }
 
 /// Catches a capture that `ctl traffic --pcapng` saves otherwise than the connection went (§8

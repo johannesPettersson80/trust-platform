@@ -14,7 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
 use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::{Ends, Event, LinkState};
-use trust_runtime_core::sockets::history::Record;
+use trust_runtime_core::sockets::history::{Counts, Record};
 use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
 
 /// The traffic of the program's socket blocks, shared by the scan, which keeps it, and the control
@@ -81,6 +81,8 @@ pub struct LinkView {
     pub cause: Cause,
     /// The link's `Detail` (§9).
     pub detail: String,
+    /// The link's counters, from the program's start (specification 49 §8 item 7).
+    pub counts: Counts,
 }
 
 /// The traffic of every socket block the program has, or had before it stopped, by its link's

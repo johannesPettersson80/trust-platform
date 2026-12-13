@@ -508,8 +508,8 @@ impl Block {
 
     /// Notes at `now` what the block's connection did since the scan last took it, in the order it
     /// happened: its link notes each event and each client its port turned away, whose records the
-    /// traffic keeps at their time, and the traffic keeps each piece of bytes (§5 item 1, §8 items
-    /// 2 and 3). The events, for the block's rules.
+    /// traffic keeps at their time, and the traffic keeps each piece of bytes, which the link
+    /// counts (§5 item 1, §8 items 2, 3 and 7). The events, for the block's rules.
     fn note_happened(&mut self, happened: Vec<Happened>, now: u64) -> Vec<Event> {
         let mut events = Vec::new();
         for item in happened {
@@ -524,6 +524,7 @@ impl Block {
                     self.place_records(now, time_us);
                 }
                 Happened::Bytes(bytes, time_us) => {
+                    self.history.piece(bytes.direction, bytes.data.len(), time_us);
                     self.to_keep.push(Kept::Bytes(bytes, time_us));
                 }
             }
@@ -577,6 +578,7 @@ impl Block {
             last_error,
             cause: self.client.last_cause(),
             detail,
+            counts: self.history.counts(),
         }
     }
 
