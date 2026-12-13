@@ -164,6 +164,7 @@ opt a project config file changed
     handlers -> state : set_workspace_config(root, config)
     handlers -> state : drop_sources_outside_project_folders()
     state -> project : remove_source(SourceKey)\nof sources no project folder holds
+    handlers -> client : publishDiagnostics when the pass ends\n(refresh_after_index_pass): the open sources and\nthe open configuration documents that name a variable
 end
 handlers --> lsp
 deactivate handlers
@@ -182,6 +183,7 @@ opt the folder list changed
     handlers -> state : set_workspace_config(root, config)\nof each listed folder
     handlers -> state : drop_sources_outside_project_folders()
     state -> project : remove_source(SourceKey)\nof a removed folder's closed files
+    handlers -> client : publishDiagnostics when the pass ends\n(refresh_after_index_pass), as above
 end
 handlers --> lsp
 deactivate handlers
@@ -266,6 +268,10 @@ ide --> state : WorkspaceEdit
 deactivate ide
 state --> handlers
 deactivate state
+handlers -> handlers : the HMI files' bindings (spec 39 §7.8)
+handlers -> state : config_name_renames: config_documents.open_texts()\nthe project's runtime.toml, io.toml, opcua_client.toml,\nads.toml as the editor holds them, else from disk (spec 25 §12.6)
+handlers -> state : with_database: goto_definition(offset) = the target;\nProgramPaths::resolve(name) for each name
+handlers -> handlers : a TextEdit for each name's part\nwhose declaration is the target's
 handlers --> lsp : WorkspaceEdit
 deactivate handlers
 
@@ -470,7 +476,7 @@ server --> client
 client -> server : hover / goto definition\n(runtime.toml, io.toml, ads.toml, opcua_client.toml)
 server -> lsp : hover(params) / goto_definition(params)
 activate lsp
-lsp -> lsp : config_documents.program_name_at(uri, position)\nthe document's TOML texts with their bytes;\nthe file's settings that name a variable
+lsp -> state : config_documents.program_name_at(uri, position)\nthe document's TOML texts with their bytes;\nthe file's settings that name a variable
 lsp -> handlers : config_name_hover / config_name_definition\n(state, uri, name)
 activate handlers
 handlers -> state : workspace_config_for_uri(uri) → file_ids_for_config\n(else a source of the nearest folder above)
@@ -497,6 +503,40 @@ note right of handlers
     the analysis; a name that names nothing,
     or not as its setting names one, answers
     nothing, and the key's hover stays.
+end note
+
+== Underline of a variable's name in a configuration file (push client) ==
+
+client -> server : didOpen / didChange\n(a configuration file, or a source)
+server -> lsp : did_open(params) / did_change(params)
+activate lsp
+lsp -> handlers : did_open / did_change (a source)
+lsp -> handlers : publish_open_naming_documents(client, state)\neach open runtime.toml, io.toml, ads.toml,\nopcua_client.toml that names a variable
+activate handlers
+handlers -> handlers : checked_document_diagnostics(state, uri)\nwaits for the index's first pass;\nthe runtime's refusal of the text
+handlers -> handlers : config_name_diagnostics(state, uri, names)
+handlers -> state : with_database(|db| ...)
+activate state
+state -> ide : ProgramPaths::resolve_prefix(steps)
+activate ide
+ide --> state : the parts as far as they name something,\neach with what it is an instance of
+deactivate ide
+state --> handlers
+deactivate state
+handlers -> handlers : the setting's rule and message;\nerror (tag, var) or warning (mesh)
+handlers -> client : textDocument/publishDiagnostics\n(code config.variable)
+handlers --> lsp
+deactivate handlers
+deactivate lsp
+
+note right of handlers
+    Also after a change of the files on disk,
+    of the workspace folders or of the editor's
+    settings, and once more when a background
+    pass of the index ends
+    (refresh_after_index_pass).
+    A client that pulls diagnostics gets the
+    same in its answer to a pull.
 end note
 
 ' ============================================================
@@ -528,6 +568,8 @@ ide --> state : Vec<Location>
 deactivate ide
 state --> handlers
 deactivate state
+handlers -> handlers : the HMI files' bindings (spec 39 §7.8)
+handlers -> state : config_name_references: each part of a configuration\nfile's name whose declaration is the target's (spec 25 §12.6)
 handlers --> lsp : Vec<Location>
 deactivate handlers
 

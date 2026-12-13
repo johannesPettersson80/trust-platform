@@ -149,6 +149,11 @@ mapped lamp does not have until you give it one (Try it yourself).
   `MainInstance.Blue`. `trust-runtime run --project .` refuses to start with
   `Error: invalid config 'io.params.mappings[2].tag: 'MainInstance.Blue' names no variable of a program instance'`.
   Change it back.
+- Leave out the program instance: change `MainInstance.Red` to `Red`. The start refuses it too, with
+  `Error: invalid config 'io.params.mappings[2].tag: 'Red' leaves out its program instance: write 'MainInstance.Red''`:
+  a tag names a program instance's variable by its full name, even where one program instance
+  declares the variable, so that a second program with a `Red` cannot change what the tag names.
+  Change it back.
 - Give the red lamp a safe state: locate it with the lines below after `END_RESOURCE` in
   `src/config.st`, add `[[io.safe_state]]` with `address = "%QX0.0"` and `value = "FALSE"` at the
   end of `io.toml`, build again and start the runtime. Stop it while the light is red: the last

@@ -145,8 +145,8 @@ fn lists() -> Vec<(&'static str, &'static str, &'static str, String, Value)> {
         (
             "mesh",
             "publish",
-            "publish topic",
-            empty("publish topics"),
+            "published variable",
+            empty("published variables"),
             json!(""),
         ),
         (

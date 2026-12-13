@@ -300,8 +300,30 @@ fn key_hover(file: &ConfigFile, key: &NamedKey, entries: &Entries) -> Option<Str
     ))
 }
 
+/// The names of the files that are configuration documents, as they lie in a project's folder.
+pub(crate) fn file_names() -> impl Iterator<Item = &'static str> {
+    FILES.iter().flat_map(|file| file.names.iter().copied())
+}
+
+/// Every name of a variable of the program in `text`, the text of the configuration document
+/// `uri`, with its range (specification 25 §12.6). Empty for any other document.
+pub(crate) fn program_names(uri: &Url, text: &str) -> Vec<(ProgramName, Range)> {
+    let Some(file) = file_of(uri) else {
+        return Vec::new();
+    };
+    let lines = LineIndex::new(text);
+    let (_, entries) = key_path::read(text, usize::MAX);
+    (file.program_names)(&entries)
+        .into_iter()
+        .map(|name| {
+            let range = range_of(&lines, &name.bytes);
+            (name, range)
+        })
+        .collect()
+}
+
 /// The range of the bytes `bytes` of the document that `lines` indexes.
-fn range_of(lines: &LineIndex<'_>, bytes: &std::ops::Range<usize>) -> Range {
+pub(crate) fn range_of(lines: &LineIndex<'_>, bytes: &std::ops::Range<usize>) -> Range {
     let (start_line, start_character) = lines.offset_to_line_col(bytes.start);
     let (end_line, end_character) = lines.offset_to_line_col(bytes.end);
     Range::new(
@@ -391,6 +413,35 @@ impl ConfigDocuments {
             return None;
         }
         self.texts.read().get(uri).cloned()
+    }
+
+    /// Whether the open configuration document `uri` names a variable of the program
+    /// (specification 25 §12.6). `false` for a document that is not open.
+    pub(crate) fn names_variables(&self, uri: &Url) -> bool {
+        self.texts
+            .read()
+            .get(uri)
+            .is_some_and(|text| !program_names(uri, text).is_empty())
+    }
+
+    /// The open configuration documents that name a variable of the program, whose underlines
+    /// rest on the program's sources as well as on their text (specification 25 §12.6).
+    pub(crate) fn open_naming_documents(&self) -> Vec<Url> {
+        self.texts
+            .read()
+            .iter()
+            .filter(|(uri, text)| !program_names(uri, text).is_empty())
+            .map(|(uri, _)| uri.clone())
+            .collect()
+    }
+
+    /// Each open configuration document with its text, as the editor holds it.
+    pub(crate) fn open_texts(&self) -> Vec<(Url, String)> {
+        self.texts
+            .read()
+            .iter()
+            .map(|(uri, text)| (uri.clone(), text.clone()))
+            .collect()
     }
 
     /// The open settings files, whose configuration warnings rest on the files on disk and the

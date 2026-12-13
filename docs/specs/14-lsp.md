@@ -397,6 +397,9 @@ contract, including when a newer document or workspace request supersedes it.
   the parameter's side of the binding: `:=` writes the input or in-out, and `=>` reads the output. Until
   27 November 2026 a rename of a parameter left the calls' formal names behind, naming no parameter.
 - Include/exclude declaration
+- A name of a variable of the program in a configuration file, `runtime.toml`, `io.toml`,
+  `opcua_client.toml` or `ads.toml`, is a reference of what each of its parts names, as specification
+  25 §12.6 reads it; the references list such parts after those in the sources and the HMI files.
 - Each reference has its access, by the one rule of specification 28 §6 (`trust_hir::access`): a
   write (an assignment's or a FOR loop's target, an argument that a call binds to an output or
   in-out parameter), a call (a call's callee, or the instance whose body or method a call runs) or
@@ -428,6 +431,8 @@ contract, including when a newer document or workspace request supersedes it.
 ##### 6.4.1 Rename
 
 - All references updated (workspace-wide)
+- The names of variables of the program in the configuration files follow, part by part
+  (specification 25 §12.6), as do the bindings of the HMI files (specification 39 §7.8)
 - Preview changes
 - Namespace path moves via dotted rename or refactor action (updates namespace declarations, `USING`, qualified names, and namespace-qualified field access; relocation across files moves the namespace block to a derived target file and removes the source file when empty; default target path maps `Namespace.Path` → `<workspace>/Namespace/Path.st` unless an explicit URI is provided) (IEC 61131-3 Ed.3, 6.6.4; Tables 64-66)
 - VS Code surfaces namespace relocation via `Structured Text: Move Namespace`, prompting for the new path and optional target file (invokes `trust-lsp.moveNamespace`) (IEC 61131-3 Ed.3, 6.6.4; Tables 64-66)
@@ -810,6 +815,26 @@ makes easy to read and to edit. The language server describes their settings
   declaration's place. A name that names nothing, or names what its setting
   does not take, such as an MQTT `tag` without its program instance, has no
   hover there, and Go to Definition answers nothing.
+
+  Such a name, and one that names an instance, which holds no value of its own,
+  is underlined: a diagnostic with the name's range, the source `truST`, the
+  code `config.variable`, the severity and message of specification 25 §12.6,
+  given beside the runtime's refusal of the document and as it is given: to a
+  client that does not pull diagnostics, published when the document opens
+  and each time it changes; to one that pulls them, in the answer to a pull.
+  A document that names a variable waits for the first pass of the
+  workspace's indexing before its diagnostics are given; one in a folder of
+  which the server reads no source has no underline. To a client that does
+  not pull diagnostics, the server publishes again the diagnostics of each
+  open document that names a variable after a change of the program: a source
+  that opens, changes or closes, a change of the files on disk, of the
+  workspace folders or of the editor's settings, and once more each time the
+  workspace's indexing, which such a change may start in the background, has
+  read the sources again, as it publishes the open sources' diagnostics
+  again. The resolution gives how far
+  a name names something (`ProgramPaths::resolve_prefix`) and what a step
+  that names an instance is an instance of (`PathPart::instance_of`), which
+  the messages say.
 - **The descriptions.** The program that reads a configuration file keeps the
   description of each of its settings beside the field that it reads the
   setting into, as the field's documentation, and gives them as a JSON Schema
@@ -894,8 +919,8 @@ makes easy to read and to edit. The language server describes their settings
 | Capability | Method | Status | Notes |
 |------------|--------|--------|-------|
 | Text Sync | `textDocument/didOpen`, etc. | ✅ | Incremental sync with full-change fallback; configuration documents registered at `initialized` (§6.6.12) |
-| Diagnostics | `textDocument/publishDiagnostics` | ✅ | Parse + semantic diagnostics (undefined names, type mismatch, invalid assignments) |
-| Pull Diagnostics | `textDocument/diagnostic` | ✅ | Per-file result IDs; unchanged when `previousResultId` matches; the runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` (§6.6.12) |
+| Diagnostics | `textDocument/publishDiagnostics` | ✅ | Parse + semantic diagnostics (undefined names, type mismatch, invalid assignments); on a configuration document, the settings file's warnings, the runtime's refusal and the underline of a name of a variable of the program (§6.6.12) |
+| Pull Diagnostics | `textDocument/diagnostic` | ✅ | Per-file result IDs; unchanged when `previousResultId` matches; the runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml`, and the underlines of its names of variables of the program (§6.6.12) |
 | Workspace Diagnostics | `workspace/diagnostic` | ✅ | Full/unchanged reports per document across indexed workspace; an empty report for a file that left the analysis (§6.2) |
 | Diagnostics Refresh | `workspace/diagnostic/refresh` | ✅ | Server requests refresh on config/profile or workspace changes (client-supported) |
 | Completion | `textDocument/completion` | ✅ | Scope-aware + member access + parameter-name completion + standard docs; on a configuration document, its headings, keys and values (§6.6.12) |
@@ -905,12 +930,12 @@ makes easy to read and to edit. The language server describes their settings
 | Declaration | `textDocument/declaration` | ✅ | Same target as definition |
 | Type Definition | `textDocument/typeDefinition` | ✅ | Type/alias definition lookup |
 | Implementation | `textDocument/implementation` | ✅ | Interface implementers (project-wide) |
-| References | `textDocument/references` | ✅ | Symbol-aware (workspace indexed; no text fallback); work-done progress + partial results when client provides tokens |
+| References | `textDocument/references` | ✅ | Symbol-aware (workspace indexed; no text fallback); work-done progress + partial results when client provides tokens; the parts of the configuration files' names of variables (§6.3.2) |
 | Document Highlight | `textDocument/documentHighlight` | ✅ | Highlight reads/writes in current document |
 | Symbols | `textDocument/documentSymbol` | ✅ | Flat list |
 | Workspace Symbols | `workspace/symbol` | ✅ | Multi-root symbol federation with per-root priority/visibility; only what a source file declares, so no built-in is listed; work-done progress + partial results when client provides tokens |
 | File Rename | `workspace/willRenameFiles` | ✅ | Renames single top-level POU/namespace when file stem changes; updates references and USING directives for that namespace (IEC 61131-3 Ed.3, 6.1.2; 6.6.4; Tables 64-66) |
-| Rename | `textDocument/rename` | ✅ | Symbol-aware; workspace edits; renames the declaring file when renaming the single primary POU whose identifier matches the file stem (IEC 61131-3 Ed.3, 6.1.2) |
+| Rename | `textDocument/rename` | ✅ | Symbol-aware; workspace edits; renames the declaring file when renaming the single primary POU whose identifier matches the file stem (IEC 61131-3 Ed.3, 6.1.2); the parts of the configuration files' names of variables (§6.4.1) |
 | Semantic Tokens | `textDocument/semanticTokens` | ✅ | Full + range + delta; classified by symbol kind/modifiers |
 | Semantic Tokens Refresh | `workspace/semanticTokens/refresh` | ✅ | Server requests refresh on config/profile changes (client-supported) |
 | Folding Range | `textDocument/foldingRange` | ✅ | CST-based region folding |

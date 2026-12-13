@@ -26,7 +26,7 @@ use trust_hir::symbols::{ScopeId, SymbolId, SymbolTable};
 use trust_hir::{is_reserved_keyword, is_valid_identifier, SymbolKind};
 
 use super::lsp_utils;
-use super::refresh::{refresh_diagnostics, refresh_semantic_tokens};
+use super::refresh::{refresh_after_index_pass, refresh_diagnostics};
 
 pub async fn register_file_watchers(client: &Client) {
     let mut watchers = Vec::new();
@@ -167,8 +167,7 @@ pub fn index_workspace_background_with_refresh(client: Client, state: Arc<Server
         // first index pass. After this point, cross-file types are visible and any
         // diagnostics published or returned will reflect the full project state.
         state.mark_index_first_pass_done();
-        refresh_diagnostics(&client, &state).await;
-        refresh_semantic_tokens(&client, &state).await;
+        refresh_after_index_pass(&client, &state).await;
     });
 }
 

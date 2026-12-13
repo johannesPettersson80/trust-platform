@@ -4,6 +4,7 @@
 //! bytecode engine; the telemetry reads its producers by their full names after the scan. The
 //! program's own socket blocks reach what `[runtime.sockets]` allows (specification 49).
 
+use smol_str::SmolStr;
 use trust_runtime_core::native::variables::CompiledVariables;
 
 use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
@@ -23,10 +24,18 @@ impl CompiledRuntime {
     }
 
     /// The program instance's variable `name`, `Instance.Variable`, names, as an MQTT tag binds
-    /// to it; none for a name that names no program instance's own variable.
+    /// to it; none for a name that names no program instance's own variable, and for a variable's
+    /// name alone (specification 32 §5).
     #[must_use]
     pub fn program_variable(&self, name: &str) -> Option<NamedVariable> {
         named::program_variable(&self.image.image(), name)
+    }
+
+    /// The full name, `Main.Green`, of the program instance's variable that `name` names, also by
+    /// its name alone, `Green`, where exactly one program instance declares it: what the refusal
+    /// of a tag that is a variable's name alone tells the user to write.
+    pub(crate) fn program_variable_full_name(&self, name: &str) -> Option<SmolStr> {
+        named::program_variable_full_name(&self.image.image(), name)
     }
 
     /// The value of the global `name` names, as the last scan left it.

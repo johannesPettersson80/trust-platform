@@ -1,6 +1,7 @@
 //! Specification 25 §12.6: a configuration file's name of a variable of the program shows the
-//! hover of the variable's declaration and goes to it, as its setting names a variable. Each
-//! expected place is the declaration in the sources below, found by hand.
+//! hover of the variable's declaration and goes to it, as its setting names a variable, and is
+//! underlined where it names none (`underline`). Each expected place is the declaration in the
+//! sources below, found by hand.
 
 use std::fs;
 use std::path::PathBuf;
@@ -17,7 +18,16 @@ VAR
     Speed : REAL;
     Mode : INT;
     Tank : TankData;
+    Tanks : ARRAY[1..2] OF TankData;
     Levels : ARRAY[1..3] OF REAL;
+    P101 : Pump;
+END_VAR
+VAR_TEMP
+    Scratch : INT;
+END_VAR
+VAR CONSTANT
+    Limit : INT := 5;
+    Bounds : ARRAY[1..2] OF INT := [1, 2];
 END_VAR
 END_PROGRAM
 ";
@@ -44,6 +54,12 @@ TYPE
         Level : REAL;
     END_STRUCT;
 END_TYPE
+
+FUNCTION_BLOCK Pump
+VAR_OUTPUT
+    Running : BOOL;
+END_VAR
+END_FUNCTION_BLOCK
 ";
 
 const CONFIGURATION: &str = "\
@@ -66,6 +82,7 @@ publish = [\"Main.Tank.Level\", \"Speed\", \"Main.Sped\", \"Main.Levels[2]\", \"
 [runtime.mesh.subscribe]
 \"Plant-1:TempA\" = \"TempA\"
 \"Plant-1:Levels\" = \"Main.Levels[2]\"
+\"Plant-1:Limit\" = \"Main.Limit\"
 ";
 
 const IO_TOML: &str = "\
@@ -119,24 +136,44 @@ symbol = \"GVL.Pressure\"
 var = \"Utility.Pressure\"
 ";
 
+/// The project's sources, each with its file's name.
+const SOURCES: [(&str, &str); 5] = [
+    ("src/Main.st", MAIN),
+    ("src/Standby.st", STANDBY),
+    ("src/Utility.st", UTILITY),
+    ("src/Types.st", TYPES),
+    ("src/Configuration.st", CONFIGURATION),
+];
+
 /// A server whose project's sources and configuration files are open, with the URI of each file
 /// by its name.
 async fn project() -> (StLanguageServer, impl Fn(&str) -> Url) {
     let server = StLanguageServer::new(test_client());
     server.state.mark_index_first_pass_done();
+    let configs = [
+        ("runtime.toml", RUNTIME_TOML),
+        ("io.toml", IO_TOML),
+        ("opcua_client.toml", OPCUA_CLIENT_TOML),
+        ("ads.toml", ADS_TOML),
+    ];
+    let uri_of = open_project(&server, &SOURCES, &configs).await;
+    (server, uri_of)
+}
+
+/// Writes the sources `sources` and configuration files `configs`, each with its file's name, into
+/// a new project folder and opens them on `server`, the sources first, and gives the URI of each
+/// file by its name.
+async fn open_project(
+    server: &StLanguageServer,
+    sources: &[(&str, &str)],
+    configs: &[(&str, &str)],
+) -> impl Fn(&str) -> Url + use<> {
     let folder = trust_test_support::unique_temp_path("config-names");
     fs::create_dir_all(folder.join("src")).expect("the project folder");
-    let files = [
-        ("src/Main.st", "structured-text", MAIN),
-        ("src/Standby.st", "structured-text", STANDBY),
-        ("src/Utility.st", "structured-text", UTILITY),
-        ("src/Types.st", "structured-text", TYPES),
-        ("src/Configuration.st", "structured-text", CONFIGURATION),
-        ("runtime.toml", "toml", RUNTIME_TOML),
-        ("io.toml", "toml", IO_TOML),
-        ("opcua_client.toml", "toml", OPCUA_CLIENT_TOML),
-        ("ads.toml", "toml", ADS_TOML),
-    ];
+    let files = sources
+        .iter()
+        .map(|(name, text)| (*name, "structured-text", *text))
+        .chain(configs.iter().map(|(name, text)| (*name, "toml", *text)));
     let uri_of = {
         let folder = folder.clone();
         move |name: &str| Url::from_file_path(folder.join(name)).expect("a file URI")
@@ -154,7 +191,7 @@ async fn project() -> (StLanguageServer, impl Fn(&str) -> Url) {
             })
             .await;
     }
-    (server, uri_of)
+    uri_of
 }
 
 /// The position of the first byte of `name` in the first place that `marker` starts in `text`.
@@ -263,9 +300,12 @@ async fn a_published_names_hover_is_its_declarations() {
 }
 
 /// Go to Definition goes from each setting's name to the declaration of what it names, as the
-/// setting names it: a variable's name alone in the mesh, an array's element to its array, the OPC
-/// UA client's `global.`, a global in its namespace, and an MQTT tag by its instance's name.
-/// Catches a name resolved by another setting's rule, the `global.` read as a namespace, a
+/// setting names it: a variable's name alone in the mesh, an array's element to its array, in
+/// `publish` and in `subscribe` (specification 11, "Data sharing"), a constant in `subscribe`,
+/// which is underlined but still names its declaration (specification 25 §12.6), the OPC UA
+/// client's `global.`, a global in its namespace, and an MQTT tag by its instance's name. Catches
+/// a name resolved by another setting's rule, a `subscribe` element refused as before 12 December
+/// 2026, a constant's link dropped with its underline, the `global.` read as a namespace, a
 /// namespace's global left out, and a path that names nothing going to its first part.
 #[tokio::test]
 async fn each_settings_name_goes_to_its_declaration() {
@@ -293,9 +333,30 @@ async fn each_settings_name_goes_to_its_declaration() {
         go("runtime.toml", RUNTIME_TOML, "\"Main.Sped\"", "Sped").await,
         None
     );
+    let levels = declared(&uri_of, "src/Main.st", MAIN, "Levels : ARRAY", "Levels");
     assert_eq!(
-        go("runtime.toml", RUNTIME_TOML, "\"Main.Levels[2]\"", "Levels").await,
-        declared(&uri_of, "src/Main.st", MAIN, "Levels : ARRAY", "Levels")
+        go(
+            "runtime.toml",
+            RUNTIME_TOML,
+            ", \"Main.Levels[2]\"",
+            "Levels"
+        )
+        .await,
+        levels
+    );
+    assert_eq!(
+        go(
+            "runtime.toml",
+            RUNTIME_TOML,
+            "= \"Main.Levels[2]\"",
+            "Levels"
+        )
+        .await,
+        levels
+    );
+    assert_eq!(
+        go("runtime.toml", RUNTIME_TOML, "= \"Main.Limit\"", "Limit").await,
+        declared(&uri_of, "src/Main.st", MAIN, "Limit : INT", "Limit")
     );
     assert_eq!(
         go("ads.toml", ADS_TOML, "\"Utility.Pressure\"", "Pressure").await,
@@ -326,10 +387,10 @@ async fn each_settings_name_goes_to_its_declaration() {
 /// A name that names a variable, but not as its setting names one, goes nowhere: an MQTT tag
 /// without its instance's name (specification 32 §5), or naming a global or a member; an ADS
 /// point's `var` that names a program's variable, alone or by its instance, and not a global; a
-/// `subscribe` value that names an array's element; a `publish` text that names a namespace; a
-/// variable's name alone that two program instances declare; and the other runtime's name before a
-/// `subscribe` value. Catches every setting read as a path, as the mesh reads it, a setting's rule
-/// left unchecked once its name resolves, and a name alone given to the first of two instances.
+/// `publish` text that names a namespace; a variable's name alone that two program instances
+/// declare; and the other runtime's name before a `subscribe` value. Catches every setting read as
+/// a path, as the mesh reads it, a setting's rule left unchecked once its name resolves, and a
+/// name alone given to the first of two instances.
 #[tokio::test]
 async fn a_name_that_its_setting_does_not_take_goes_nowhere() {
     let (server, uri_of) = project().await;
@@ -346,12 +407,6 @@ async fn a_name_that_its_setting_does_not_take_goes_nowhere() {
         ("io.toml", IO_TOML, "tag = \"TempA\"", "TempA"),
         ("io.toml", IO_TOML, "tag = \"Main.Tank.Level\"", "Level"),
         ("ads.toml", ADS_TOML, "var = \"Main.Speed\"", "Speed"),
-        (
-            "runtime.toml",
-            RUNTIME_TOML,
-            "= \"Main.Levels[2]\"",
-            "Levels",
-        ),
         ("runtime.toml", RUNTIME_TOML, "\"Utility\"", "Utility"),
         ("runtime.toml", RUNTIME_TOML, "\"Mode\"", "Mode"),
     ] {
@@ -474,3 +529,8 @@ async fn the_examples_names_go_to_their_declarations() {
         }
     }
 }
+
+#[path = "server_config_name_rename_tests.rs"]
+mod rename;
+#[path = "server_config_name_underline_tests.rs"]
+mod underline;

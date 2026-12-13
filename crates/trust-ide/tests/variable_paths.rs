@@ -1,7 +1,7 @@
 //! Specification 25 §12.6: a path that a configuration file writes names the variables of the
-//! program as the runtime names them (specification 10 §11.1.2 and §11.1.3). Each expected
-//! declaration is the place in the sources below where the variable, member or instance is
-//! declared, found by hand.
+//! program as the runtime names them (specification 10 §11.1.2 and §11.1.3; a program's
+//! `VAR_GLOBAL` is lifted into the global table). Each expected declaration is the place in the
+//! sources below where the variable, member or instance is declared, found by hand.
 
 use trust_hir::db::{FileId, SourceDatabase};
 use trust_hir::Database;
@@ -24,6 +24,12 @@ VAR_TEMP
     Scratch : INT;
 END_VAR
 END_FUNCTION_BLOCK
+
+NAMESPACE Utility
+VAR_GLOBAL
+    Pressure : REAL;
+END_VAR
+END_NAMESPACE
 ";
 
 const PROGRAMS: &str = "\
@@ -33,6 +39,13 @@ VAR
     P101 : Pump;
     Tank : TankData;
     Levels : ARRAY[1..3] OF REAL;
+END_VAR
+VAR_GLOBAL
+    Shared : INT;
+END_VAR
+VAR CONSTANT
+    Limit : INT := 5;
+    Bounds : ARRAY[1..2] OF INT := [1, 2];
 END_VAR
 END_PROGRAM
 ";
@@ -49,6 +62,9 @@ const CONFIGURATION: &str = "\
 CONFIGURATION Plant
 VAR_GLOBAL
     TempA : REAL;
+END_VAR
+VAR_GLOBAL CONSTANT
+    MaxTemp : REAL := 90.0;
 END_VAR
 RESOURCE Cpu ON PLC
     TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
@@ -97,6 +113,36 @@ impl Project {
                 })
                 .collect(),
         )
+    }
+
+    /// The program, function block or class whose instance each step of `steps` names.
+    fn instances_of(&self, steps: &[PathStep<'_>]) -> Vec<Option<String>> {
+        ProgramPaths::new(&self.db, FileId(1))
+            .resolve(steps)
+            .expect("the path names something")
+            .into_iter()
+            .map(|part| part.instance_of.map(|name| name.to_string()))
+            .collect()
+    }
+
+    /// Whether each step of the path `steps`, which names something, names a constant or part of
+    /// one.
+    fn constants_of(&self, steps: &[PathStep<'_>]) -> Vec<bool> {
+        ProgramPaths::new(&self.db, FileId(1))
+            .resolve(steps)
+            .expect("the path names something")
+            .into_iter()
+            .map(|part| part.constant)
+            .collect()
+    }
+
+    /// What each step of `steps` names as far as they name something, as `resolved` gives it.
+    fn resolved_prefix(&self, steps: &[PathStep<'_>]) -> Vec<(Named, usize)> {
+        ProgramPaths::new(&self.db, FileId(1))
+            .resolve_prefix(steps)
+            .into_iter()
+            .map(|part| (part.named, part.declaration.file_id.0 as usize))
+            .collect()
     }
 
     /// The names of the program instances, seen from the source of the types, in order of name.
@@ -249,4 +295,115 @@ fn a_name_that_the_program_does_not_declare_names_nothing() {
     assert_eq!(project.resolved(&[Name("Main"), Name("Sped")]), None);
     assert_eq!(project.resolved(&[Name("Nothing")]), None);
     assert_eq!(project.resolved(&[Name("TempA"), Name("Level")]), None);
+}
+
+/// A program's `VAR_GLOBAL` is a global, named by its own name and not below the program's
+/// instance, as the runtime lifts it into the global table (specification 10); the program's
+/// `VAR CONSTANT` stays its own. Catches a program's global named only below its instance, where
+/// the runtime has no such variable, and the program's constant named as a global.
+#[test]
+fn a_programs_var_global_is_a_global_and_its_constant_its_own() {
+    let project = Project::new(CONFIGURED);
+    assert_eq!(
+        project.resolved(&[Name("Shared")]),
+        Some(vec![project.at(Named::Global, 1, "Shared : INT", "Shared")])
+    );
+    assert_eq!(project.resolved(&[Name("Main"), Name("Shared")]), None);
+    assert_eq!(project.resolved(&[Name("Limit")]), None);
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("Limit")]),
+        Some(vec![
+            project.at(Named::Instance, 2, "PROGRAM Main WITH", "Main"),
+            project.at(Named::ProgramVariable, 1, "Limit : INT", "Limit"),
+        ])
+    );
+}
+
+/// A namespace's global is named below its namespace. Catches a namespace left out of the roots,
+/// and its global named without it.
+#[test]
+fn a_namespaces_global_is_named_below_its_namespace() {
+    let project = Project::new(CONFIGURED);
+    assert_eq!(
+        project.resolved(&[Name("Utility"), Name("Pressure")]),
+        Some(vec![
+            project.at(Named::Namespace, 0, "NAMESPACE Utility", "Utility"),
+            project.at(Named::Global, 0, "Pressure : REAL", "Pressure"),
+        ])
+    );
+    assert_eq!(project.resolved(&[Name("Pressure")]), None);
+}
+
+/// A path that stops naming something resolves as far as it names something: every step before
+/// the first that names nothing, and none where its first name names nothing. Catches the parts
+/// before the failing step lost, a part made up for it, and a step after it resolved.
+#[test]
+fn a_path_resolves_as_far_as_it_names_something() {
+    let project = Project::new(CONFIGURED);
+    let main_tank = vec![(Named::Instance, 2), (Named::ProgramVariable, 1)];
+    assert_eq!(
+        project.resolved_prefix(&[Name("Main"), Name("Tank"), Name("Lvl"), Name("Level")]),
+        main_tank
+    );
+    assert_eq!(
+        project.resolved_prefix(&[Name("Main"), Name("Levels"), Index(&[4])]),
+        main_tank
+    );
+    assert_eq!(
+        project.resolved_prefix(&[Name("Main"), Name("Tank"), Name("Level")]),
+        vec![
+            (Named::Instance, 2),
+            (Named::ProgramVariable, 1),
+            (Named::Member, 0)
+        ]
+    );
+    assert_eq!(
+        project.resolved_prefix(&[Name("Nothing"), Name("Speed")]),
+        vec![]
+    );
+    assert_eq!(project.resolved_prefix(&[]), vec![]);
+}
+
+/// A step that names an instance of a program or a function block, which holds no value of its
+/// own, says of which; a value and a namespace say none. Catches an instance taken for a value,
+/// as the mesh would publish it, and a value taken for an instance.
+#[test]
+fn a_step_that_names_an_instance_says_of_what() {
+    let project = Project::new(CONFIGURED);
+    let of = |name: &str| Some(name.to_string());
+    assert_eq!(
+        project.instances_of(&[Name("Main"), Name("P101"), Name("Running")]),
+        vec![of("MainProgram"), of("Pump"), None]
+    );
+    assert_eq!(
+        project.instances_of(&[Name("Main"), Name("Tank"), Name("Level")]),
+        vec![of("MainProgram"), None, None]
+    );
+    assert_eq!(
+        project.instances_of(&[Name("Utility"), Name("Pressure")]),
+        vec![None, None]
+    );
+}
+
+/// A step says whether it names a constant, or a member or an element of one, which no write
+/// changes (IEC 61131-3 §6.5.6): a program's `VAR CONSTANT` (`Main.Limit`), an element of a
+/// constant array (`Main.Bounds[1]`) and a configuration's `VAR_GLOBAL CONSTANT` (`MaxTemp`); a
+/// variable and its members are none. Catches a constant not marked, and an element of a constant
+/// taken for a variable that a write changes.
+#[test]
+fn a_step_says_whether_it_names_a_constant_or_part_of_one() {
+    let project = Project::new(CONFIGURED);
+    assert_eq!(
+        project.constants_of(&[Name("Main"), Name("Limit")]),
+        [false, true]
+    );
+    assert_eq!(
+        project.constants_of(&[Name("Main"), Name("Bounds"), Index(&[1])]),
+        [false, true, true]
+    );
+    assert_eq!(project.constants_of(&[Name("MaxTemp")]), [true]);
+    assert_eq!(
+        project.constants_of(&[Name("Main"), Name("Tank"), Name("Level")]),
+        [false, false, false]
+    );
 }

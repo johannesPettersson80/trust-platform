@@ -3051,7 +3051,8 @@ that its easier to read them".)
   Compile makes of the file's text (`trust-runtime check`, §6.10), so the
   error goes when the file passes it. A check that needs more than the file's
   text, such as whether the program declares the `[resource]` that the file
-  names, comes with Compile and Start.
+  names, comes with Compile and Start; the names of the program's variables
+  that the file holds are underlined as §12.6 says.
 - The runtime reports the first thing that it refuses, so one error shows at a
   time; once it is fixed, the next one, if there is one, shows.
 - The error marks the place that the refusal names:
@@ -3176,7 +3177,7 @@ that its easier to read them".)
   | --- | --- | --- |
   | `io.toml` | `tag` of each entry of `mappings` in the `params` of an `mqtt` driver, also named `mqtt-tcp`: `[io.params]` under `driver = "mqtt"`, or an entry of `[[io.drivers]]` | a variable that a program instance declares, by the instance's name and its own: `MainInstance.Green` (specification 32 §5) |
   | `runtime.toml` | each text of `publish` in `[runtime.mesh]` | a variable, or a member or an array element below one: `TempA`, `Main.Tank.Level`, `Main.Levels[2]` |
-  | `runtime.toml` | each value of `subscribe` in `[runtime.mesh]`, the variable that takes the other runtime's value; the name before it, `"Plant-1:TempA"`, is the other runtime's | a variable, or a member below one: `RemoteTemp`, `Main.Tank.Level` |
+  | `runtime.toml` | each value of `subscribe` in `[runtime.mesh]`, the variable that takes the other runtime's value; the name before it, `"Plant-1:TempA"`, is the other runtime's | a variable, or a member or an array element below one, as in `publish`, that is no constant: `RemoteTemp`, `Main.Tank.Level`, `Main.Levels[2]` (specification 11, "Data sharing") |
   | `opcua_client.toml` | `var` of each entry of `points` | a global variable, by its name, which may begin with `global.`: `conveyor_speed` or `global.conveyor_speed` |
   | `ads.toml` | `var` of each entry of `points` | a global variable, by its name: `line1_temp` |
 
@@ -3198,6 +3199,86 @@ that its easier to read them".)
 - **Go to Definition** on such a name opens the source at the declaration of
   the variable or member that it names; for an array element, at the array's
   declaration.
+- **Rename and Find All References.** Renaming in the program's sources what
+  such a name names, a global variable, a namespace, a program instance (in a
+  project without a configuration, a program), a variable or a member,
+  renames it in the name as well, part by part, and changes no other byte of
+  the file: renaming `Level`, the output of `FUNCTION_BLOCK Tank`, to `Height`
+  changes `Main.Tank.Level` to `Main.Tank.Height` and `Main.Tanks[2].Level` to
+  `Main.Tanks[2].Height`; renaming the program instance `Main` to `Line1`
+  changes `Main.Speed` to `Line1.Speed` and leaves `Speed`, a variable's name
+  alone; renaming the global `conveyor_speed` to `belt_speed` changes
+  `global.conveyor_speed` to `global.belt_speed`. Find All References lists
+  each such part beside the program's own references. A part counts where Go
+  to Definition follows its name and the part names what Go to Definition
+  finds from the place in the source where the rename or Find All References
+  starts; the name is read against the program as it is before the rename. So
+  a name stays as it is where it names nothing, or names what its setting does
+  not name, such as a member in an MQTT `tag`, and so does the key of a
+  `subscribe` entry, the other runtime's name. The files are those of the
+  table above in the runtime project that holds the source, the nearest
+  folder above it that holds `runtime.toml` or whose `bundle` folder holds
+  one, and in each workspace folder's runtime project (the workspace folder,
+  else its `bundle` folder, §6.7), each as the editor holds it where it is
+  open.
+- **Underline.** A name that names no variable as its setting names one is
+  underlined, and Problems lists it from truST with the code
+  `config.variable` and a message that says why:
+  - as an error where the runtime refuses to start with it: an MQTT `tag`
+    (specification 32 §5) and a point's `var` in `opcua_client.toml` and
+    `ads.toml`;
+  - as a warning where the runtime runs and leaves the name out: a text of
+    `publish`, which it does not publish, and a value of `subscribe`, which
+    takes no value. The warning's message ends `The runtime leaves it out.`
+  - as a warning, a value of `subscribe` that names a constant, or a member or
+    an element of one, for which the runtime refuses each sample as it refuses
+    a write to a constant (specification 11, "Data sharing"): ``Main.Limit` is
+    a constant: the runtime refuses each sample for it.``. Go to Definition and
+    the hover still lead to the constant's declaration.
+
+  The messages, with the name as the file writes it and its leading part as far
+  as it names something:
+  - a first name that names nothing: ``The program declares no global variable
+    `line1_tmp`.`` for a point's `var`, or ``The program declares no namespace
+    `Utilty`.`` where a name follows it; ``The program has no program instance
+    `Mian`.`` for a `tag`; ``The program declares no variable `Speedd`.`` for
+    `publish` and `subscribe`. A `tag` of one name that exactly one program
+    instance declares as a variable, as the runtime's refusal says
+    (specification 32 §5): ``Speed` leaves out its program instance: write
+    `Main.Speed`.``; a `tag` of another single name, or a text that is no
+    path, such as `Main..Speed`: ``An MQTT tag names a program instance's
+    variable, as `Instance.Variable`.``; in another setting, a text that is no
+    path has the message of a first name that names nothing;
+  - in `publish` and `subscribe`, a variable's name alone that more than one
+    program instance declares: ``More than one program instance declares
+    `Mode`: `Backup.Mode`, `Main.Mode`.``, the instances in order of name;
+  - a later name that names nothing: ``Program instance `Main` has no variable
+    `Sped`.``, ``Namespace `Utility` has no `Presure`.``, or below a variable
+    ``Main.Tank` has no member `Lvl`.``; a temporary variable, which no
+    instance holds, is no variable here;
+  - an index outside the array's declared bounds, with another number of
+    indices than the array has dimensions, or after what is no array:
+    ``Main.Levels` has no element `[4]`.``;
+  - a name of something other than its setting names: ``TempA` is a global
+    variable; an MQTT tag names a program instance's variable, as
+    `Instance.Variable`.``, ``Main.Speed` is a variable of a program instance;
+    a point's `var` names a global variable.``, ``Utility` is a namespace;
+    `publish` names a variable.``, and so for `subscribe`. What a name names is
+    said as a namespace, a global variable, a program instance, a variable of a
+    program instance, a member, a member of an array element, or an array
+    element;
+  - a name of an instance of a program, a function block or a class, which
+    holds no value of its own (specification 44 §13.3): ``Main.P101` is an
+    instance of `Pump`, which holds no value of its own.``
+
+  A program's `VAR_GLOBAL` is a global, named by its own name, as the runtime
+  lifts it into the global table (specification 10); a namespace's global is
+  named below its namespace, `Utility.Pressure`, as it keeps its qualified
+  name. The underline follows the program: it comes and goes as the sources
+  change, an open source as it is typed. An empty text is not underlined, nor
+  is a name of a file in a folder whose program the editor does not analyse.
+  It is not the runtime's refusal of the file's text (§12.3), and both show
+  where both apply.
 - The program is what the editor analyses for the project, its sources and
   libraries, with the text of each open source as it is typed. A name that
   names nothing of the program shows no variable's hover and goes nowhere.

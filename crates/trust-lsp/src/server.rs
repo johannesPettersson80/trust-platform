@@ -12,7 +12,7 @@ use tower_lsp::lsp_types::*;
 use tower_lsp::{Client, LanguageServer};
 use tracing::info;
 
-use crate::config_documents::{self, ConfigDocuments};
+use crate::config_documents;
 use crate::handlers;
 use crate::handlers::HMI_BUILDER_COMMANDS;
 use crate::handlers::PROJECT_COMMANDS;
@@ -28,8 +28,6 @@ pub struct StLanguageServer {
     client: Client,
     /// Server state.
     state: Arc<ServerState>,
-    /// The open configuration documents, kept apart from the sources (specification 14 §6.6.12).
-    config_documents: ConfigDocuments,
 }
 
 impl StLanguageServer {
@@ -38,49 +36,6 @@ impl StLanguageServer {
         Self {
             client,
             state: Arc::new(ServerState::new()),
-            config_documents: ConfigDocuments::default(),
-        }
-    }
-
-    /// Publishes the diagnostics of the configuration document `uri` to a client that does not pull
-    /// them, as for a source, while it is open, and none once it closes (specification 14
-    /// §6.6.12): the project's settings file's configuration warnings, the runtime's refusal of a
-    /// file that the runtime checks. Nothing for any other configuration document.
-    async fn publish_config_document(&self, uri: &Url) {
-        if self.state.use_pull_diagnostics() {
-            return;
-        }
-        if config_documents::is_checked_by_runtime(uri) {
-            let diagnostics = self
-                .config_documents
-                .refusal_diagnostics(uri)
-                .map(|(_, diagnostics)| diagnostics)
-                .unwrap_or_default();
-            self.client
-                .publish_diagnostics(uri.clone(), diagnostics, None)
-                .await;
-            return;
-        }
-        if !config_documents::is_settings_file(uri) {
-            return;
-        }
-        self.state.wait_for_index_first_pass().await;
-        let diagnostics = self
-            .config_documents
-            .settings_file_text(uri)
-            .map(|text| handlers::config_file_diagnostics(&self.state, uri, &text))
-            .unwrap_or_default();
-        self.client
-            .publish_diagnostics(uri.clone(), diagnostics, None)
-            .await;
-    }
-
-    /// Publishes the diagnostics of each open settings file again to a client that does not pull
-    /// them, after a change of the files on disk or of the editor's settings, which its warnings
-    /// rest on as well as on its text.
-    async fn publish_open_settings_files(&self) {
-        for uri in self.config_documents.open_settings_files() {
-            self.publish_config_document(&uri).await;
         }
     }
 }
@@ -418,7 +373,8 @@ impl LanguageServer for StLanguageServer {
         handlers::did_change_configuration(&self.state, params);
         handlers::refresh_diagnostics(&self.client, &self.state).await;
         handlers::refresh_semantic_tokens(&self.client, &self.state).await;
-        self.publish_open_settings_files().await;
+        handlers::publish_open_settings_files(&self.client, &self.state).await;
+        handlers::publish_open_naming_documents(&self.client, &self.state).await;
     }
 
     // =========================================================================
@@ -426,25 +382,27 @@ impl LanguageServer for StLanguageServer {
     // =========================================================================
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
-        if self.config_documents.open(&params.text_document) {
-            self.publish_config_document(&params.text_document.uri)
+        if self.state.config_documents.open(&params.text_document) {
+            handlers::publish_config_document(&self.client, &self.state, &params.text_document.uri)
                 .await;
             return;
         }
         let uri = params.text_document.uri.clone();
         handlers::did_open(&self.client, &self.state, params).await;
+        handlers::publish_open_naming_documents(&self.client, &self.state).await;
         // A project folder whose config file the file watcher missed forms when one of its
         // documents opens (specification 14 §7.6).
         handlers::form_unseen_project(self.client.clone(), Arc::clone(&self.state), uri);
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
-        if self.config_documents.change(&params) {
-            self.publish_config_document(&params.text_document.uri)
+        if self.state.config_documents.change(&params) {
+            handlers::publish_config_document(&self.client, &self.state, &params.text_document.uri)
                 .await;
             return;
         }
         handlers::did_change(&self.client, &self.state, params).await;
+        handlers::publish_open_naming_documents(&self.client, &self.state).await;
     }
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
@@ -455,21 +413,24 @@ impl LanguageServer for StLanguageServer {
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
-        if self.config_documents.close(&params.text_document.uri) {
-            self.publish_config_document(&params.text_document.uri)
+        if self.state.config_documents.close(&params.text_document.uri) {
+            handlers::publish_config_document(&self.client, &self.state, &params.text_document.uri)
                 .await;
             return;
         }
         handlers::did_close(&self.client, &self.state, params).await;
+        handlers::publish_open_naming_documents(&self.client, &self.state).await;
     }
 
     async fn did_change_workspace_folders(&self, params: DidChangeWorkspaceFoldersParams) {
         handlers::did_change_workspace_folders(&self.client, &self.state, params).await;
+        handlers::publish_open_naming_documents(&self.client, &self.state).await;
     }
 
     async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
         handlers::did_change_watched_files(&self.client, &self.state, params).await;
-        self.publish_open_settings_files().await;
+        handlers::publish_open_settings_files(&self.client, &self.state).await;
+        handlers::publish_open_naming_documents(&self.client, &self.state).await;
     }
 
     async fn did_rename_files(&self, params: RenameFilesParams) {
@@ -487,9 +448,11 @@ impl LanguageServer for StLanguageServer {
         // sibling files (e.g. Types.st), surfacing as false-positive `cannot resolve
         // type` errors.
         self.state.wait_for_index_first_pass().await;
-        let result = if let Some(text) = self.config_documents.settings_file_text(&uri) {
+        let result = if let Some(text) = self.state.config_documents.settings_file_text(&uri) {
             handlers::settings_file_diagnostic_result(&self.state, params, &text)?
-        } else if let Some((text, diagnostics)) = self.config_documents.refusal_diagnostics(&uri) {
+        } else if let Some((text, diagnostics)) =
+            handlers::checked_document_diagnostics(&self.state, &uri).await
+        {
             handlers::config_document_diagnostic_result(&self.state, params, &text, diagnostics)?
         } else {
             handlers::document_diagnostic_result(&self.state, params)?
@@ -531,13 +494,14 @@ impl LanguageServer for StLanguageServer {
         if config_documents::is_config_document(&uri) {
             let position = params.text_document_position_params.position;
             // A variable's name shows its declaration's hover (specification 25 §12.6).
-            if let Some((name, range)) = self.config_documents.program_name_at(&uri, position) {
+            if let Some((name, range)) = self.state.config_documents.program_name_at(&uri, position)
+            {
                 self.state.wait_for_index_first_pass().await;
                 if let Some(hover) = handlers::config_name_hover(&self.state, &uri, &name, range) {
                     return Ok(Some(hover));
                 }
             }
-            return Ok(self.config_documents.hover(&uri, position));
+            return Ok(self.state.config_documents.hover(&uri, position));
         }
         self.state.wait_for_index_first_pass().await;
         let start = Instant::now();
@@ -552,6 +516,7 @@ impl LanguageServer for StLanguageServer {
         if config_documents::is_config_document(&uri) {
             let position = params.text_document_position.position;
             return Ok(self
+                .state
                 .config_documents
                 .completion(&uri, position)
                 .map(CompletionResponse::Array));
@@ -596,6 +561,7 @@ impl LanguageServer for StLanguageServer {
             // A variable's name goes to its declaration (specification 25 §12.6).
             let position = params.text_document_position_params.position;
             return Ok(self
+                .state
                 .config_documents
                 .program_name_at(&uri, position)
                 .and_then(|(name, _)| handlers::config_name_definition(&self.state, &uri, &name))
@@ -882,7 +848,7 @@ impl LanguageServer for StLanguageServer {
 
     async fn document_link(&self, params: DocumentLinkParams) -> Result<Option<Vec<DocumentLink>>> {
         let uri = &params.text_document.uri;
-        if let Some(text) = self.config_documents.settings_file_text(uri) {
+        if let Some(text) = self.state.config_documents.settings_file_text(uri) {
             return Ok(Some(handlers::settings_file_links(&self.state, uri, &text)));
         }
         Ok(handlers::document_link(&self.state, params))

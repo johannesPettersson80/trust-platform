@@ -329,9 +329,11 @@ fn deprecated_config_ui_serve_warns_before_shared_project_validation() {
 /// Specification 11: `trust-runtime validate` validates the enabled I/O-driver configurations as
 /// the start does, and specification 32 §5: the start resolves each MQTT tag mapping against the
 /// program, so `validate` refuses a mapping whose tag names no variable of a program instance, with
-/// the start's error. The traffic-light example's `MainInstance.Red` becomes `MainInstance.Blue`.
-/// Catches a `validate` that accepts a project that the start refuses, as it did until 27 November
-/// 2026. The test needs the toolchain of specification 44 §4.6 at TRUST_TOOLCHAIN for the build.
+/// the start's error. The traffic-light example's `MainInstance.Red` becomes `MainInstance.Blue`,
+/// then `Red`, a variable's name alone, which a tag does not take even where one program instance
+/// declares it; its refusal names the full name. Catches a `validate` that accepts a project that
+/// the start refuses, as it did until 27 November 2026, and a tag taken without its program
+/// instance. The test needs the toolchain of specification 44 §4.6 at TRUST_TOOLCHAIN for the build.
 #[test]
 fn validate_refuses_an_mqtt_mapping_whose_tag_names_no_variable() {
     let root = runtime_process::project_copy::copy_example("communication/mqtt_traffic_light");
@@ -365,6 +367,25 @@ fn validate_refuses_an_mqtt_mapping_whose_tag_names_no_variable() {
     assert!(
         stderr(&validated).contains(
             "io.params.mappings[2].tag: 'MainInstance.Blue' names no variable of a program instance"
+        ),
+        "stderr was:\n{}",
+        stderr(&validated)
+    );
+
+    std::fs::write(
+        &io,
+        text.replace("tag = \"MainInstance.Red\"", "tag = \"Red\""),
+    )
+    .expect("io.toml");
+    let validated = in_project(&["validate", "--project", "."]);
+    assert!(
+        !validated.status.success(),
+        "validate refuses a tag without its program instance"
+    );
+    assert!(
+        stderr(&validated).contains(
+            "io.params.mappings[2].tag: 'Red' leaves out its program instance: \
+             write 'MainInstance.Red'"
         ),
         "stderr was:\n{}",
         stderr(&validated)

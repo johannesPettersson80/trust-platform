@@ -475,15 +475,18 @@ Work reaches `main` in small pull requests, and CI is the only gate:
   pull request opens and on request after later pushes, and its findings are
   fixed in the same pull request;
 - before each push the author runs the compile check of the changed crates and
-  the focused tests of what changed and of what uses it; the full suites
-  (`just test-all`, the VS Code suites, the documentation checks and, for a
-  version change, the release rehearsal) run in CI on every push;
+  the focused tests of what changed and of what uses it; CI runs the quick tier
+  on a pull request and the full suites (the tests on every system, the VS Code
+  suites, the packaged journeys and, for a version change, the release
+  rehearsal) on `main` after every merge and on a pull request that asks for
+  them ("Pull-request tiers", below);
 - the acceptance journeys of the shipped user paths (the PID walkthrough,
   Identify from Auto, the walkthrough's experiments and F23's runtime
   connection) run in CI on the packaged extension: on the linux-x64 package
-  that a pull request changing the packages builds, and on the rehearsal's and
-  the release's package before anything is published (specification 24,
-  "Release rehearsal on pull requests");
+  that a full-tier pull request changing the packages builds and that the
+  nightly run builds from `main`, and on the rehearsal's and the release's
+  package before anything is published (specification 24, "Release rehearsal
+  on pull requests");
 - a pull request merges at its exact head when every required check is green
   and the review has no open finding. There is no merge queue (owner, 1 November
   2026: the repository stays under the personal account, and GitHub gives the
@@ -530,6 +533,66 @@ refuses the merges its `check-merge` refused, so their code was removed
 (5 November 2026). `release_candidate_guard.py` keeps the pre-push check,
 `collect-failures` (every failed job log of a pull request), `verify-release`
 and the post-merge audit.
+
+### Pull-request tiers
+
+Owner decision, 12 December 2026: a pull request runs quick checks, and the
+full suite runs once the change reaches `main`, as professional projects with
+long suites do. Before, every pull request ran every job: in #1187's CI run of
+12 December 2026 the 21 jobs waited 4 to 103 minutes for a runner, ten of them
+more than an hour, and the Test jobs on macOS and Windows then ran 139 and 120
+minutes.
+
+A pull request runs the **quick tier** unless it asks for the full tier:
+
+- CI's Tier, Format, Clippy, `Test (ubuntu-latest)`, Architecture Safety,
+  Documentation, MP-001 Parity, Supply Chain, Version Release Guard and Release
+  Gate Report jobs;
+- the Verification Gate, and the workflows whose `changes` job finds their area
+  changed (Render Diagrams, Docs Captures, Docs Pages and Web IDE Performance),
+  as before;
+- the Release workflow's plan, which rehearses a version change or a change to
+  the release machinery as before (specification 24) and otherwise skips the
+  jobs after it.
+
+The **full tier** adds CI's Test jobs on macOS and Windows, the portable core
+and firmware builds, Linux ARMv7, Conformance, MSRV, Browser Analysis Gates,
+HMI Screen Tests, the VS Code extension and Editor Expansion; Salsa Hardening's
+Memory Regression Gate and Fuzz Smoke; and, for a pull request that changes
+what the packages hold, the Release workflow's linux-x64 package with the
+acceptance journeys on it (specification 24). It runs for every push to
+`main`, every merge group and every manual run, and for a pull request that:
+
+1. changes the workspace version from the version where it branched: a
+   release, whose rehearsal the release promotes;
+2. changes a path of `.github/paths/full-ci.txt`: the workflows and the
+   scripts that choose, plan and report their checks, and `Cargo.lock`,
+   `rust-toolchain.toml` and the cargo configuration, whose changes break other
+   systems first; or
+3. carries the label `full-ci`, which its author adds for a change whose risk
+   lies on another system or in the packaged extension, such as code for one
+   system only or a change to a user journey.
+
+CI's first job, `Tier`, and Salsa Hardening's ask `scripts/ci_tier.py`, which
+compares the pull request's head with its base over the full history as the
+`changes` jobs do; the Release workflow's plan applies the same rules
+(`scripts/release_plan.py`). The label counts from the event that starts the
+run: a pull request opened with it, or the next push after it was added. A job
+of the full tier is skipped on a quick run. GitHub reports a skipped job to
+branch protection as passed, so `.github/required-checks.txt` stays as it is;
+the Release Gate Report requires the gate markers and the success of the quick
+tier's jobs on a quick run and of every job on a full run, and fails a job of
+the full tier that ran and did not pass. A failed or missing tier decision
+runs the full tier: the full tier's jobs run when the Tier job did not
+succeed, and the Release Gate Report reads a missing decision as the full tier
+and fails on the failed Tier job.
+
+After a merge, `main`'s CI and Salsa Hardening's two gates run the full tier,
+one run at a time as before ("Pull-request checks and change detection"). Every
+night the Release workflow builds `main`'s linux-x64 package and runs the
+acceptance journeys on it (03:23 UTC), and Salsa Hardening runs Miri and the
+extended fuzzing as before (02:00 UTC). A failure in any of them is fixed
+before anything else merges, as a red `main` is.
 
 ### Acceptance journeys on the packaged extension
 
@@ -927,7 +990,9 @@ request's head with its base over the full history (`git diff --name-only
 names the areas the change touches. A moved file counts at its old and its new
 path, so moving a page out of a watched tree still runs the checks that publish
 it. A job that checks an area runs when that area changed
-and is skipped otherwise. A push to `main` uses the same detection, with the
+and is skipped otherwise. CI and Salsa Hardening choose their tier from the
+same comparison ("Pull-request tiers"). A push to `main` uses the same
+detection, with the
 same list of paths per area, kept in `.github/paths/`, against the commit of
 that workflow's newest passed run on a push to `main`, as GitHub lists the
 runs: a newer push replaces a run that still waits (below), so comparing with
@@ -946,7 +1011,8 @@ tests each pull request again as a merge group: the pull request merged onto
 the current `main`, or onto the groups queued ahead of it.
 Every workflow that checks pull requests runs for a merge group (event
 `merge_group`), and every job and step that runs for a pull request runs for a
-merge group too. The detection compares the group's commit with the commit it
+merge group too; a merge group runs the full tier ("Pull-request tiers"). The
+detection compares the group's commit with the commit it
 was built on (`<base>..<head>`), so the queue runs the checks of what the queued
 pull requests change, not those of `main`'s own commits. A merge group neither
 rehearses nor releases: its pull request was rehearsed, and the release follows

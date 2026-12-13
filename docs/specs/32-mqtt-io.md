@@ -215,6 +215,12 @@ is available and before constructing the protocol worker. A missing, ambiguous,
 non-scalar, or unsupported tag is a configuration error. Resolution is atomic:
 no subset may remain installed after one mapping fails.
 
+A variable's name alone, such as `Green`, is a missing tag even where exactly
+one program instance declares the variable: otherwise a second program that
+declares the name would make the tag ambiguous and stop the start. The error
+names the full name to write, for example
+`io.params.mappings[0].tag: 'Green' leaves out its program instance: write 'MainInstance.Green'`.
+
 This ordering applies equally to a project launched by `trust-runtime` and to
 the local `trust-debug` simulator when it loads the project's `io.toml`.
 Neither launch path may construct an MQTT driver from unresolved symbolic

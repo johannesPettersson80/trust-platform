@@ -49,7 +49,30 @@ the declaration. These are the names of the mesh's `publish` and the values of i
   `"Plant-1:TempA"`, is the other runtime's, and links to nothing.
 
 A program instance has the name that the configuration gives it; in a project without a configuration, each program
-runs under its own name. A name that names nothing in your program has no variable's hover and goes nowhere.
+runs under its own name. A global that a program declares in its `VAR_GLOBAL` is named by its own name, and a global of
+a namespace below its namespace, `Utility.Pressure`. A name that names nothing in your program has no variable's hover
+and goes nowhere.
+
+Such a name is underlined, and Problems says why, such as ``Program instance `Main` has no variable `Sped`.`` or
+``More than one program instance declares `Mode`: `Backup.Mode`, `Main.Mode`.``. The underline is an error where the
+runtime would refuse to start: an MQTT `tag` and a point's `var`. In the mesh, where the runtime runs and leaves the
+name out, it is a warning. A name of something that its setting does not take is underlined too, such as a global in an
+MQTT `tag`, and so is a name of a function block's or a program's instance, which holds no value of its own. A
+`subscribe` value that names a constant is underlined as a warning too, because the runtime refuses each sample for it:
+``Main.Limit` is a constant: the runtime refuses each sample for it.``. An MQTT
+`tag` names the variable with its program instance, so a variable's name alone is underlined with the name to write:
+``Speed` leaves out its program instance: write `Main.Speed`.``. The underline follows your program as you type in its
+sources, and goes as soon as a source declares the variable.
+
+Such a name follows a rename in your program's sources. Renaming (`F2`) a variable, a member, a program instance, a
+global or a namespace renames it in each name of these files that names it, part by part, and changes nothing else in
+the file: renaming the program instance `Main` to `Line1` changes `Main.Tank.Level` to `Line1.Tank.Level` and leaves
+`Speed`, a variable's name alone; renaming the member `Level` changes it to `Main.Tank.Height`; renaming the global
+`TempA` changes `global.TempA` to `global.TempB`. Find All References (`Shift+F12`) on the variable lists these names
+beside its references in the sources. A name that names nothing, or that its setting does not take, such as a member
+in an MQTT `tag`, stays as it is, and so does the name before a `subscribe` value, the other runtime's. The files are
+those in the folder of your runtime project, the folder with `runtime.toml` above the source, and in each workspace
+folder's runtime project, as the editor holds them where they are open.
 
 As you type in these files, VS Code suggests what the place takes, from the same descriptions; `Ctrl+Space` asks for
 the suggestions at any place:

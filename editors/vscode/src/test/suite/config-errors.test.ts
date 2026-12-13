@@ -8,7 +8,10 @@ import * as vscode from "vscode";
 // config::refusal and trust-lsp's config_documents::refusal); this suite proves that VS Code's language client shows
 // what the server publishes, from the text as it is open. Catches an error that only Compile shows, one read from the
 // saved file instead of the typed text, and one that outlives the open file and keeps the gates of Start and Debug
-// shut (specification 25 §6.6).
+// shut (specification 25 §6.6). Specification 25 §12.6: a variable's name that the program does not declare is
+// underlined with the code config.variable, and the underline follows a source as it is typed; its messages and
+// severities are proven by trust-lsp's server_config_name_underline_tests, and this suite proves that VS Code shows it
+// and takes it away when a typed source declares the variable.
 
 /** The minimal `runtime.toml` of its reference page, which the runtime takes; line 5 sets the scan interval. */
 const MINIMAL_RUNTIME = [
@@ -166,6 +169,59 @@ suite("Configuration file errors (VS Code)", function () {
     } finally {
       await vscode.window.showTextDocument(editor.document, { preview: false });
       await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+    }
+  });
+
+  test("a name that the program does not declare is underlined until a typed source declares it", async function () {
+    this.timeout(90000);
+    const sources = vscode.Uri.joinPath(folder, "underline", "src");
+    const probe = vscode.Uri.joinPath(sources, "UnderlineProbe.st");
+    const probeText = "PROGRAM UnderlineProbe\nVAR\n    UnderlineSpeed : REAL;\nEND_VAR\nEND_PROGRAM\n";
+    await vscode.workspace.fs.writeFile(probe, Buffer.from(probeText));
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.joinPath(sources, "UnderlinePlant.st"),
+      Buffer.from(
+        [
+          "CONFIGURATION UnderlinePlant",
+          "RESOURCE UnderlineCpu ON PLC",
+          "    TASK UnderlineFast (INTERVAL := T#10ms, PRIORITY := 1);",
+          "    PROGRAM UnderlineMain WITH UnderlineFast : UnderlineProbe;",
+          "END_RESOURCE",
+          "END_CONFIGURATION",
+          "",
+        ].join("\n")
+      )
+    );
+    const io = vscode.Uri.joinPath(folder, "underline", "io.toml");
+    const name = "UnderlineMain.UnderlineLevel";
+    const ioEditor = await openAsUser(io, `[io]\ndriver = "mqtt"\n\n[[io.params.mappings]]\ntag = "${name}"\n`);
+    const underlined = (items: Shown[]) => items.filter((item) => item.code === "config.variable");
+    let source: vscode.TextEditor | undefined;
+    try {
+      const expected: Shown = {
+        code: "config.variable",
+        message: "Program instance `UnderlineMain` has no variable `UnderlineLevel`.",
+        severity: vscode.DiagnosticSeverity.Error,
+        source: "truST",
+        range: [4, 7, 4, 7 + name.length],
+      };
+      const shownFirst = await shownWhen(io, (items) =>
+        underlined(items).some((item) => item.message === expected.message)
+      );
+      assert.deepStrictEqual(underlined(shownFirst), [expected], "Expected the tag's name underlined as an error");
+
+      source = await openAsUser(probe, probeText);
+      await typeLine(source, 2, "    UnderlineSpeed : REAL;\n    UnderlineLevel : REAL;");
+      const declared = await shownWhen(io, (items) => underlined(items).length === 0);
+      assert.deepStrictEqual(underlined(declared), [], "Expected no underline once the typed source declares it");
+    } finally {
+      for (const editor of [source, ioEditor]) {
+        if (editor) {
+          await vscode.window.showTextDocument(editor.document, { preview: false });
+          await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+        }
+      }
+      await vscode.workspace.fs.delete(vscode.Uri.joinPath(folder, "underline"), { recursive: true, useTrash: false });
     }
   });
 
