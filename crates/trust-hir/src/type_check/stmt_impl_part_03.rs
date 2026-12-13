@@ -73,10 +73,11 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
         for child in expr_children {
             has_label = true;
             if !self.is_case_label_expr(&child) {
+                let message = self.not_a_case_label(&child);
                 self.checker.diagnostics.error(
                     DiagnosticCode::InvalidOperation,
                     child.text_range(),
-                    "case label must be a literal, enum value, or constant",
+                    message,
                 );
                 continue;
             }
@@ -127,11 +128,10 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
         tracker: &mut CaseLabelTracker,
     ) {
         if !self.is_case_label_expr(expr) {
-            self.checker.diagnostics.error(
-                DiagnosticCode::InvalidOperation,
-                expr.text_range(),
-                "case label must be a literal, enum value, or constant",
-            );
+            let message = self.not_a_case_label(expr);
+            self.checker
+                .diagnostics
+                .error(DiagnosticCode::InvalidOperation, expr.text_range(), message);
             return;
         }
 
@@ -157,6 +157,15 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
         {
             self.record_case_label_value(tracker, value, expr.text_range());
         }
+    }
+
+    /// Why `label`, which is no literal, enumeration value or constant, is no `CASE` label: a part
+    /// of a constant whose type holds members is named as such (specification 03 §3).
+    fn not_a_case_label(&self, label: &SyntaxNode) -> String {
+        self.checker
+            .symbols
+            .constant_part_refusal(label, self.checker.current_scope)
+            .unwrap_or_else(|| "case label must be a literal, enum value, or constant".to_string())
     }
 
     fn is_case_label_expr(&mut self, expr: &SyntaxNode) -> bool {

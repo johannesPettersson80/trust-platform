@@ -135,6 +135,9 @@ pub(super) enum ConstEvalError {
     NegativeExponent,
     CyclicDependency(SmolStr),
     AmbiguousName(SmolStr),
+    /// A part of a constant whose type holds members, which has no value at compile time, in the
+    /// words that say so (`SymbolTable::constant_part_refusal`).
+    ConstantPart(String),
 }
 
 #[derive(Clone, Copy)]

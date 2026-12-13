@@ -521,3 +521,267 @@ fn a_structure_constant_is_declared_by_its_members_whose_writes_are_refused() {
         "cannot assign to constant",
     );
 }
+
+/// The types and the constants of [`refused_where`]'s programs: a structure, a union, a
+/// structure constant and an array of structures, a union constant, a structure constant without
+/// an initial value, and one of a namespace.
+const CONSTANTS_WITH_MEMBERS: &str = "\
+TYPE
+    Range : STRUCT
+        Low : LREAL := 0.5;
+        High : LREAL := 10.0;
+        Count : INT := 4;
+    END_STRUCT;
+    Bits : UNION
+        w : WORD;
+        n : INT;
+    END_UNION;
+END_TYPE
+
+NAMESPACE Cell
+VAR_GLOBAL CONSTANT
+    CLimits : Range := (Count := 2);
+END_VAR
+END_NAMESPACE
+
+PROGRAM Main
+VAR CONSTANT
+    Limits : Range := (Count := 4);
+    Steps : ARRAY[1..2] OF Range := [(Count := 2), (Count := 3)];
+    Mask : Bits := (n := 3);
+    Defaults : Range;
+    N : INT := 4;
+";
+
+/// The words with which every place that needs a value at compile time refuses `path`, a part of
+/// the constant `constant`, whose type holds members (specification 03 §3).
+fn constant_part(path: &str, constant: &str) -> (DiagnosticCode, String) {
+    (
+        DiagnosticCode::InvalidOperation,
+        format!(
+            "'{path}' is part of the constant '{constant}', which has no value at compile time: use an elementary constant here"
+        ),
+    )
+}
+
+/// The errors of [`CONSTANTS_WITH_MEMBERS`] completed by `constants` in `Main`'s constants,
+/// `variables` in its variables and `body` as its body, which must parse: the semantic errors
+/// leave out a file that does not.
+fn refused_where(constants: &str, variables: &str, body: &str) -> Vec<(DiagnosticCode, String)> {
+    let source = format!(
+        "{CONSTANTS_WITH_MEMBERS}{constants}\nEND_VAR\nVAR\n    i : INT;\n{variables}\nEND_VAR\n{body}\nEND_PROGRAM\n"
+    );
+    let parse = trust_syntax::parser::parse(&source);
+    assert!(parse.ok(), "{:?}\n{source}", parse.errors());
+    error_codes_and_messages(&source)
+}
+
+/// Specification 03 §3 and docs/IEC_DECISIONS.md 2026-12-13: a constant whose type holds members
+/// has no value at compile time, and each place that needs one refuses a member of it with one
+/// error, E202, that names the path and the constant: an array's bound, a subrange's limit, a
+/// string's length, a `CASE` label alone or as a range's limit, an elementary constant's initial
+/// value, and an elementary variable's, of a real type or of an integer type. Catches the words
+/// before (E101 "undefined constant 'Count'", "case label must be a literal, enum value, or
+/// constant", "undefined identifier 'High'") and the second error that a constant's own initial
+/// value had.
+#[test]
+fn a_member_of_a_constant_with_members_is_refused_in_one_error_where_a_value_is_needed() {
+    let count = vec![constant_part("Limits.Count", "Limits")];
+    let high = vec![constant_part("Limits.High", "Limits")];
+    for (place, constants, variables, body, expected) in [
+        (
+            "an array's bound",
+            "",
+            "    a : ARRAY[1..Limits.Count] OF INT;",
+            "",
+            &count,
+        ),
+        (
+            "a subrange's limit",
+            "",
+            "    s : INT(0..Limits.Count);",
+            "",
+            &count,
+        ),
+        (
+            "a string's length",
+            "",
+            "    t : STRING[Limits.Count];",
+            "",
+            &count,
+        ),
+        (
+            "a CASE label",
+            "",
+            "",
+            "CASE i OF\n    Limits.Count: i := 0;\nEND_CASE;",
+            &count,
+        ),
+        (
+            "a CASE range's limit",
+            "",
+            "",
+            "CASE i OF\n    Limits.Count..10: i := 0;\nEND_CASE;",
+            &count,
+        ),
+        (
+            "a constant's initial value",
+            "    Span : LREAL := Limits.High - Limits.Low;",
+            "",
+            "",
+            &high,
+        ),
+        (
+            "a real variable's initial value",
+            "",
+            "    x : LREAL := Limits.High;",
+            "",
+            &high,
+        ),
+        (
+            "an integer variable's initial value",
+            "",
+            "    y : INT := Limits.Count;",
+            "",
+            &count,
+        ),
+    ] {
+        assert_eq!(
+            &refused_where(constants, variables, body),
+            expected,
+            "{place}"
+        );
+    }
+}
+
+/// Specification 03 §3: the refusal names the path as written and the constant that it reads a
+/// part of, also through an element of an array of structures, a union's member, a constant
+/// without an initial value, and a constant named with its namespace. Catches a refusal that
+/// names the member alone, the element's index as the constant, or the namespace as the constant.
+#[test]
+fn the_refusal_names_the_path_and_the_constant_that_it_reads() {
+    for (variables, path, constant) in [
+        (
+            "    a : ARRAY[1..Steps[1].Count] OF INT;",
+            "Steps[1].Count",
+            "Steps",
+        ),
+        ("    a : ARRAY[1..Mask.n] OF INT;", "Mask.n", "Mask"),
+        (
+            "    a : ARRAY[1..Defaults.Count] OF INT;",
+            "Defaults.Count",
+            "Defaults",
+        ),
+        (
+            "    a : ARRAY[1..Cell.CLimits.Count] OF INT;",
+            "Cell.CLimits.Count",
+            "Cell.CLimits",
+        ),
+    ] {
+        assert_eq!(
+            refused_where("", variables, ""),
+            vec![constant_part(path, constant)],
+            "{variables}"
+        );
+    }
+}
+
+/// Specification 03 §3: a body reads a constant with members and its members as any variable's,
+/// and an elementary constant keeps its value at compile time. Only a part of a constant whose type
+/// holds members takes the new words: a name below an elementary constant, which names nothing,
+/// stays E101 "undefined constant". Catches the refusal of a body's read and of an elementary
+/// constant, and the new words for a name that is no part of a constant.
+#[test]
+fn a_body_read_and_an_elementary_constant_keep_their_judgement() {
+    assert_eq!(
+        refused_where(
+            "",
+            "    a : ARRAY[1..N] OF INT;\n    b : ARRAY[1..10] OF INT;\n    y : INT := N;",
+            "i := Limits.Count + Steps[2].Count + Mask.n;\nb[Limits.Count] := 1;",
+        ),
+        vec![]
+    );
+    assert_eq!(
+        refused_where("", "    a : ARRAY[1..N.Count] OF INT;", ""),
+        vec![(
+            DiagnosticCode::UndefinedVariable,
+            "undefined constant 'Count'".to_string()
+        )]
+    );
+}
+
+/// The errors of each of `sources`, a project's files in that order, as (code, message) pairs.
+fn errors_by_file(sources: &[&str]) -> Vec<Vec<(DiagnosticCode, String)>> {
+    let mut db = Database::new();
+    for (index, source) in sources.iter().enumerate() {
+        let parse = trust_syntax::parser::parse(source);
+        assert!(parse.ok(), "file {index}: {:?}", parse.errors());
+        db.set_source_text(
+            FileId(u32::try_from(index).expect("a few files")),
+            (*source).to_string(),
+        );
+    }
+    (0..sources.len())
+        .map(|index| {
+            db.diagnostics(FileId(u32::try_from(index).expect("a few files")))
+                .iter()
+                .filter(|diagnostic| diagnostic.is_error())
+                .map(|diagnostic| (diagnostic.code, diagnostic.message.clone()))
+                .collect()
+        })
+        .collect()
+}
+
+/// Specification 03 §3 across a project's files: a global constant with members that another file
+/// declares, also in a namespace, is refused where a value is needed in the same words; a local
+/// variable of the global constant's name is the variable, no part of the constant. Catches E101
+/// "undefined constant 'Count'" for another file's constant, and the constant's words for a
+/// variable that hides it.
+#[test]
+fn a_constant_of_another_file_is_refused_in_the_same_words() {
+    let declarations = "\
+TYPE
+    Range : STRUCT
+        Count : INT := 4;
+    END_STRUCT;
+END_TYPE
+
+VAR_GLOBAL CONSTANT
+    GLimits : Range := (Count := 5);
+END_VAR
+
+NAMESPACE Cell
+VAR_GLOBAL CONSTANT
+    CLimits : Range := (Count := 2);
+END_VAR
+END_NAMESPACE
+";
+    let reads = "\
+PROGRAM Main
+VAR
+    a : ARRAY[1..GLimits.Count] OF INT;
+    b : ARRAY[1..Cell.CLimits.Count] OF INT;
+END_VAR
+END_PROGRAM
+
+PROGRAM Hides
+VAR
+    GLimits : Range;
+    c : ARRAY[1..GLimits.Count] OF INT;
+END_VAR
+END_PROGRAM
+";
+    let errors = errors_by_file(&[declarations, reads]);
+    assert_eq!(errors[0], vec![]);
+    assert_eq!(
+        errors[1][..2],
+        [
+            constant_part("GLimits.Count", "GLimits"),
+            constant_part("Cell.CLimits.Count", "Cell.CLimits"),
+        ]
+    );
+    assert!(
+        errors[1].len() == 3 && !errors[1][2].1.contains("is part of the constant"),
+        "{errors:?}"
+    );
+}

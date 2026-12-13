@@ -72,8 +72,12 @@ impl SymbolCollector<'_> {
             return;
         }
         if !target.is_integer() {
-            if let Some(violation) = self.initializer_const_violation(expr, scope) {
-                self.report_initializer_violation(expr, violation);
+            match self.initializer_const_violation(expr, scope) {
+                // A constant's initial value is worked out with the other constants, which say
+                // once that it reads a part of a constant with members (`evaluate_constants`).
+                Some(InitializerConstViolation::ConstantPart(_)) if is_constant_block => {}
+                Some(violation) => self.report_initializer_violation(expr, violation),
+                None => {}
             }
             return;
         }
@@ -161,6 +165,7 @@ impl SymbolCollector<'_> {
                     InitializerConstViolation::NonConstant => {
                         "variable initializer must be a literal or constant expression".to_string()
                     }
+                    InitializerConstViolation::ConstantPart(refusal) => refusal,
                     InitializerConstViolation::Undefined(name) => {
                         self.diagnostics.error(
                             DiagnosticCode::UndefinedVariable,
@@ -371,6 +376,9 @@ impl SymbolCollector<'_> {
                     .then_some(InitializerConstViolation::Ambiguous(name));
             }
             InitializerReferenceResolution::NotFound => {
+                if let Some(refusal) = self.table.constant_part_refusal(node, scope) {
+                    return Some(InitializerConstViolation::ConstantPart(refusal));
+                }
                 if parts.len() > 1
                     && let InitializerReferenceResolution::Found(base_id) =
                         self.resolve_initializer_reference(&parts[..1], scope)
@@ -493,6 +501,8 @@ impl SymbolCollector<'_> {
 enum InitializerConstViolation {
     Mutable(SmolStr),
     NonConstant,
+    /// A part of a constant whose type holds members, in the words that say so.
+    ConstantPart(String),
     Undefined(SmolStr),
     UndefinedCallable(SmolStr),
     Ambiguous(SmolStr),

@@ -1,6 +1,7 @@
 use super::const_utils::*;
+use super::diagnostics::is_pou_kind;
 use super::*;
-use crate::symbols::EnumValueResolution;
+use crate::symbols::{constant_part_refusal_by, EnumValueResolution};
 use crate::types::POINTER_REFERENCE_HANDLE_SIZE_BYTES;
 
 impl SymbolCollector<'_> {
@@ -133,6 +134,11 @@ impl SymbolCollector<'_> {
                             self.resolve_unique_leaf_size_value(name.as_str(), guard)
                     {
                         return Ok(value);
+                    }
+                    if matches!(resolved, Err(ConstEvalError::UndefinedName(_)))
+                        && let Some(refusal) = self.constant_part(node, scopes)
+                    {
+                        return Err(ConstEvalError::ConstantPart(refusal));
                     }
                     return resolved;
                 }
@@ -638,7 +644,66 @@ impl SymbolCollector<'_> {
                 range,
                 format!("ambiguous enum value '{name}'"),
             ),
+            ConstEvalError::ConstantPart(refusal) => {
+                self.diagnostics
+                    .error(DiagnosticCode::InvalidOperation, range, refusal);
+            }
             ConstEvalError::NotConstant => {}
         }
+    }
+
+    /// Why `node`, a path read from `scopes` where a value is needed at compile time, is refused
+    /// when it reads a member of a constant whose type holds members (specification 03 §3): a
+    /// constant that this file's table holds, by its type, or else one of another file of the
+    /// project, by its initial value.
+    fn constant_part(&self, node: &SyntaxNode, scopes: &[Option<SmolStr>]) -> Option<String> {
+        let scope = self.scope_of(node);
+        constant_part_refusal_by(node, |names| match self.table.path_root(names, scope) {
+            Some((taken, symbol)) => self.table.is_constant_with_members(symbol).then_some(taken),
+            None => self.project_constant_with_members(names, scopes),
+        })
+    }
+
+    /// How many of `names`, the names along a path read from `scopes`, name a constant of the
+    /// project whose initial value lists members, `(Count := 4)`, or the members of its elements,
+    /// `[(Count := 2), (Count := 3)]`: a constant of another file is known here only by its
+    /// initial value.
+    fn project_constant_with_members(
+        &self,
+        names: &[SmolStr],
+        scopes: &[Option<SmolStr>],
+    ) -> Option<usize> {
+        (1..names.len()).find_map(|taken| {
+            let initial_value = if taken == 1 {
+                scopes
+                    .iter()
+                    .find_map(|scope| self.const_exprs.get(&const_key(scope, names[0].as_str())))
+            } else {
+                let scope = Some(qualified_name_string(&names[..taken - 1]));
+                self.const_exprs
+                    .get(&const_key(&scope, names[taken - 1].as_str()))
+            }?;
+            let lists_members = initial_value.kind() == SyntaxKind::InitializerList
+                || (initial_value.kind() == SyntaxKind::ArrayInitializer
+                    && initial_value
+                        .descendants()
+                        .any(|node| node.kind() == SyntaxKind::InitializerList));
+            Some(lists_members.then_some(taken))
+        })?
+    }
+
+    /// The scope from which `node` names its operands: that of its program organization unit,
+    /// else the scope being collected.
+    fn scope_of(&self, node: &SyntaxNode) -> ScopeId {
+        node.ancestors()
+            .find(|ancestor| is_pou_kind(ancestor.kind()))
+            .and_then(|pou| {
+                pou.children()
+                    .find(|child| child.kind() == SyntaxKind::Name)
+            })
+            .and_then(|name| name_from_node(&name))
+            .and_then(|(name, range)| self.table.lookup_by_name_range(name.as_str(), range))
+            .and_then(|pou| self.table.scope_for_owner(pou))
+            .unwrap_or_else(|| self.table.current_scope())
     }
 }
