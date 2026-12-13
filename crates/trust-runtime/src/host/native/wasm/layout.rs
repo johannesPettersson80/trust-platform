@@ -6,10 +6,16 @@ use trust_runtime_core::{
     deployment::HOSTED_MAX_STATEMENTS,
     io_address::IoSize,
     memory::IoArea,
-    native::image::{EntryKind, BIND_TIME_MILLIS},
+    native::image::{EntryKind, BIND_TIME_MILLIS, SYMBOL_OUTPUT},
 };
 
-use super::super::{init::StartingMemory, model::Model, prepare::Prepared, tables::Pending};
+use super::super::{
+    init::StartingMemory,
+    model::Model,
+    prepare::Prepared,
+    tables::Pending,
+    types::{Kind, Ty},
+};
 use super::{Adapter, NativeError};
 
 pub(super) struct Storage {
@@ -17,6 +23,9 @@ pub(super) struct Storage {
     pub images: [u32; 3],
     pub size: u32,
     pub bindings: Vec<Binding>,
+    // Private offset to (public offset, byte count) for program outputs
+    // that do not already publish through the process image.
+    outputs: BTreeMap<u32, (u32, u32)>,
 }
 
 fn invalid(text: impl Into<String>) -> NativeError {
@@ -52,8 +61,9 @@ impl Storage {
         let mut storage = Self {
             areas,
             images,
-            size,
+            size: 0,
             bindings: Vec::new(),
+            outputs: BTreeMap::new(),
         };
         let mut writers = BTreeMap::new();
         for binding in &model.bindings {
@@ -116,7 +126,29 @@ impl Storage {
                 millis,
             });
         }
+        for symbol in symbols {
+            if symbol.hidden || symbol.flags & SYMBOL_OUTPUT == 0 {
+                continue;
+            }
+            let info = model.types.info(Ty(symbol.type_index));
+            if info.scalar().is_none()
+                && !matches!(info.kind, Kind::Str(_) | Kind::WStr(_) | Kind::Array { .. })
+            {
+                continue;
+            }
+            let position = storage.position(symbol)?;
+            if storage.bindings.iter().any(|b| b.variable == position) {
+                continue;
+            }
+            let public = allocate(symbol.size)?;
+            storage.outputs.insert(position, (public, symbol.size));
+        }
+        storage.size = size;
         Ok(storage)
+    }
+
+    pub fn public_output(&self, position: u32) -> Option<u32> {
+        self.outputs.get(&position).map(|&(public, _)| public)
     }
 
     pub fn position(&self, symbol: &Pending) -> Result<u32, NativeError> {
@@ -163,7 +195,11 @@ impl Storage {
             }
             text.push_str("];\n");
         }
-        text.push_str("fn initialize(data:&mut [u8]) {\n");
+        text.push_str("const OUTPUT_PORTS:&[(usize,usize,usize)]=&[");
+        for (private, (public, bytes)) in &self.outputs {
+            let _ = writeln!(text, "({private},{public},{bytes}),");
+        }
+        text.push_str("];\nfn initialize(data:&mut [u8]) {\n");
         for (area, bytes) in [
             &initial.markers,
             &initial.globals,

@@ -40,7 +40,8 @@ package "Engineering computer: trust-runtime build" as buildPkg #LightYellow {
     library --> wasmLink
     abiModule --> wasmLink : sample / publish
     wasmLink --> wasmProgram
-    wasmProgram --> wasmHost : initialize, logical time, selected tasks
+    wasmHost --> wasmProgram : initialize, logical time, selected tasks
+    wasmProgram --> wasmHost : committed image and program outputs\nafter all selected tasks succeed
     library --> toolchain
     abiModule --> toolchain
     memModule --> toolchain

@@ -13,16 +13,6 @@ from the values the last one left.
 - In Live Values, **Force** holds an input at a value, **Release** ends the force without putting another
   value back, and **Write** sets an input once.
 
-## Run the same program in Open Industry Project
-
-From the repository root, run
-`trust-runtime build --project examples/conveyor --target wasm --adapter oip --json`.
-The report gives the paths to the controller and its matching manifest. In OIP, wire
-the stop input to `P1.e_stop` and the run output to `P1.running`. Load the two files
-with **PLC → Load Compiled Program**. At the first scan the speed is 5, at the twentieth
-it is 100, and the next scan resets it and increments `P1.part_count`. A true stop
-input clears speed and running on the next scan. OIP chooses when that scan occurs.
-
 ## What you need
 
 - truST in VS Code. No hardware: the program runs on the Simulator, with simulated I/O.
@@ -94,6 +84,16 @@ FALSE. A write is applied once, at the next scan.
   FALSE.
 - Press **Stop** and **Start** while the count is above 0. The count starts from 0 again: the project keeps
   no values over a restart (`[runtime.retain] mode = "none"` in `runtime.toml`).
+
+### Run the same program in Open Industry Project
+
+From the repository root, run
+`trust-runtime build --project examples/conveyor --target wasm --adapter oip --json`.
+The report gives the paths to the controller and its matching manifest. In OIP, wire
+the stop input to `P1.e_stop` and the run output to `P1.running`. Load the two files
+with **PLC → Load Compiled Program**. At the first scan the speed is 5, at the twentieth
+it is 100, and the next scan resets it and increments `P1.part_count`. A true stop
+input clears speed and running on the next scan. OIP chooses when that scan occurs.
 
 ## Reference
 

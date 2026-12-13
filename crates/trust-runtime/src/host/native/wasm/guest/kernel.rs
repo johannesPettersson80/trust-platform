@@ -110,6 +110,10 @@ impl Controller {
             self.data
                 .copy_within(public..public + length as usize, start);
         }
+        // The OIP host can apply a force to a published output before a scan.
+        for &(private, public, length) in OUTPUT_PORTS {
+            self.data.copy_within(public..public + length, private);
+        }
         if let Err(fault) = sample(&mut self.data, INPUTS) {
             self.code = fault as u32;
         }
@@ -145,6 +149,9 @@ impl Controller {
             let (start, length) = AREAS[i];
             self.data
                 .copy_within(start..start + length as usize, IMAGES[i]);
+        }
+        for &(private, public, length) in OUTPUT_PORTS {
+            self.data.copy_within(private..private + length, public);
         }
         self.open = false;
         0

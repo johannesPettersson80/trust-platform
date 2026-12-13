@@ -239,7 +239,10 @@ and lists tasks in call order and variables at byte offsets in that memory. DWOR
 scalars occupy their natural alignment. Values are little-endian. A packed BOOL names its
 byte and bit. A binding on a direct address uses the process image (§5.6), including the typed
 place's conversion for milliseconds. A variable of a program instance retains its qualified
-name and its declared input or output direction (IEC 61131-3 §6.6.5, Table 47). A global
+name and its declared input or output direction (IEC 61131-3 §6.6.5, Table 47).
+Each exported member of a structured program parameter inherits that direction,
+including members of nested structures. The rule follows the parameter's qualified
+path. It must not reach a similarly named variable or another instance. A global
 retains its bare name. A directly represented variable takes its direction from its address.
 An internal function block's pins remain visible to observers. They are arguments to a
 block call (IEC 61131-3 §6.6.3), so their parameter directions do not declare connections
@@ -273,7 +276,11 @@ request leaves the state unchanged.
 Task calls execute their programs in configuration order and then the function blocks
 assigned independently (IEC 61131-3 §6.8.2, Table 62). Each call receives the declared
 interval and logical time. There is no due-time check in a selected task entry. At a fault
-the host discards the cycle, including every pending output. The fault is latched. Restart
+the host discards the cycle, including every pending output. The public offsets in
+the description (§4.1.1) expose initialized program outputs after cold start and
+the last committed values thereafter. This also applies to outputs with no direct
+address, including the fields of a structured output. An earlier task's successful
+assignment stays private if a later task in the same cycle faults. The fault is latched. Restart
 uses a fresh instance. This does not roll back internal statements that already ran.
 
 The [OIP interface](https://github.com/Open-Industry-Project/Open-Industry-Project/blob/e24241506570856ba8a08973f003d9cee6bfa7ed/docs/controller-module.md)

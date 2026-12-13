@@ -51,6 +51,16 @@ pub(super) fn directions(front: &Front, model: &Model<'_>, symbols: &mut [Pendin
                 let path = format!("{}.{name}", instance.name).to_ascii_uppercase();
                 if let Ok(index) = symbols.binary_search_by(|s| s.canonical.cmp(&path)) {
                     symbols[index].flags |= flag;
+                    // The parameter itself is not a tag for a structure. Export its
+                    // fields, including nested fields, under the same direction.
+                    let prefix = format!("{path}.");
+                    let first = symbols.partition_point(|s| s.canonical < prefix);
+                    for field in symbols[first..]
+                        .iter_mut()
+                        .take_while(|s| s.canonical.starts_with(&prefix))
+                    {
+                        field.flags |= flag;
+                    }
                 }
             }
         }
@@ -139,7 +149,7 @@ fn variable(
     let mut item = json!({"name":symbol.display,"hold":false});
     let mut info = model.types.info(Ty(symbol.type_index));
     let offset = storage.position(symbol)?;
-    let mut at = offset;
+    let mut at = storage.public_output(offset).unwrap_or(offset);
     let mut direction = match symbol.flags & (SYMBOL_INPUT | SYMBOL_OUTPUT) {
         SYMBOL_INPUT => Some("in"),
         SYMBOL_OUTPUT => Some("out"),

@@ -5,19 +5,28 @@ Run this Structured Text controller against the
 The simulator supplies the belt, the box source, the photoeye, physics and both tests.
 The truST program drives the belt and infeed.
 
-## Build and run
+## What you learn
 
-In the truST repository, use the toolchain for this release. The JSON report names the
-two files in one generation.
+Use the photoeye and a two-second timer to distinguish normal movement from a
+blocked belt. Check the motion of the box independently of the PLC outputs.
+
+## What you need
+
+Use the truST repository and its matching toolchain. Check out the OIP revision
+linked above and install its npm dependencies. OIP Desktop is optional.
+
+## Step by step
+
+1. Build the controller from the root of the truST repository.
 
 ```bash
 trust-runtime build --project examples/oip/jam-detect --target wasm --adapter oip --json
 ```
 
-Set `wasm` to the reported `module.path` and `manifest` to `description.path`, both as
-absolute paths. In an OIP checkout at the revision linked above with its npm dependencies
-installed, run the following commands. The module override leaves the original scene and
-its PLC source intact.
+2. Set `wasm` to the reported `module.path` and `manifest` to `description.path`.
+   Use absolute paths from the same build.
+3. In the OIP checkout, validate the module and run the two tests. The override
+   leaves the original scene and its PLC source intact.
 
 ```bash
 npm run check-module -- "$wasm" "$manifest"
@@ -25,11 +34,20 @@ npm run test-project -- examples/projects/jam-detect --module "$wasm" --manifest
   --jobs 1 --trace Eye,BeltRun,JamAlarm --cargo 2,3,7.5,11.5 --junit jam-results.xml
 ```
 
+## What happened
+
+The first test requires a moving box to reach the downstream zone. The second blocks
+a box, checks that the two-second timer stops the belt, restarts while the box is
+still there and checks for a second alarm. Clearing the obstruction and resetting
+lets the next box through. The test runner writes both results to `jam-results.xml`.
+
+## Try it yourself
+
 In OIP Desktop, open a copy of the project and choose **PLC → Load Compiled Program**.
 Select both files from that generation. Press Play, then pulse Start. Watch the photoeye
 as a box passes. The project tests supply the obstruction and the reset pulses automatically.
 
-## Check the signals
+## Reference
 
 | The machine supplies | Address | What the program does |
 |---|---|---|
@@ -43,8 +61,5 @@ The names are global because the independent OIP project wires bare tags. The di
 addresses tell the simulator which way each signal travels. `Line.Dwell.ET` is the
 elapsed time on the program instance.
 
-The first test requires a moving box to reach the downstream zone. The second blocks
-a box, checks that the two-second timer stops the belt, restarts while the box is
-still there and checks for a second alarm. Clearing the obstruction and resetting
-lets the next box through. OIP controls simulation time. Its first periodic call can
+OIP controls simulation time. Its first periodic call can
 come one 10 ms interval after the native scheduler's initial release.

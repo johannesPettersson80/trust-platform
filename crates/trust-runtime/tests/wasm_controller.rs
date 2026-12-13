@@ -9,6 +9,165 @@ use trust_runtime::native::Toolchain;
 
 struct Project(PathBuf);
 
+/// Flattening a structured port must not lose its direction or give it to a
+/// private variable whose name starts with the same letters.
+#[test]
+fn structured_ports_keep_their_declared_direction() {
+    let project = Project::new(
+        r"
+TYPE Reading : STRUCT
+    Value : INT;
+END_STRUCT
+END_TYPE
+TYPE Packet : STRUCT
+    Sensor : Reading;
+    Valid : BOOL;
+END_STRUCT
+END_TYPE
+PROGRAM CopyPacket
+VAR_INPUT Request : Packet; END_VAR
+VAR_OUTPUT Reply : Packet; END_VAR
+VAR RequestLocal : Packet; END_VAR
+Reply.Sensor.Value := Request.Sensor.Value + 1;
+Reply.Valid := Request.Valid;
+END_PROGRAM
+CONFIGURATION Cell
+TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM Line WITH Tick : CopyPacket;
+END_CONFIGURATION",
+    );
+    for adapter in [Adapter::Portable, Adapter::Oip] {
+        let (bytes, desc) = artifacts(&project.build(adapter));
+        for field in ["Sensor.Value", "Valid"] {
+            assert_eq!(tag(&desc, &format!("Line.Request.{field}"))["dir"], "in");
+            assert_eq!(tag(&desc, &format!("Line.Reply.{field}"))["dir"], "out");
+            assert!(tag(&desc, &format!("Line.RequestLocal.{field}"))
+                .get("dir")
+                .is_none());
+        }
+        if adapter == Adapter::Portable {
+            let mut line = Controller::load(&bytes, &desc).unwrap();
+            let input = offset(&desc, "Line.Request.Sensor.Value");
+            let output = offset(&desc, "Line.Reply.Sensor.Value");
+            line.write(input, &300_i16.to_le_bytes()).unwrap();
+            line.write(offset(&desc, "Line.Request.Valid"), &[1])
+                .unwrap();
+            assert!(line.write(output, &[0]).is_err());
+            assert!(line
+                .write(offset(&desc, "Line.RequestLocal.Valid"), &[0])
+                .is_err());
+            line.cycle(0, &[0]).unwrap();
+            assert_eq!(line.memory()[output..output + 2], 301_i16.to_le_bytes());
+            assert_eq!(line.memory()[offset(&desc, "Line.Reply.Valid")], 1);
+        }
+    }
+}
+
+/// Public outputs must survive a fault in a later task, even without an AT address.
+#[test]
+fn unlocated_outputs_commit_only_after_every_task_succeeds() {
+    let project = Project::new(
+        r"
+PROGRAM Counter
+VAR_OUTPUT Total : INT := 5; END_VAR
+Total := Total + 1;
+END_PROGRAM
+PROGRAM Divide
+VAR_INPUT Divisor : INT; END_VAR
+VAR_OUTPUT Result : INT; END_VAR
+Result := 99;
+Result := 12 / Divisor;
+END_PROGRAM
+CONFIGURATION Cell
+TASK Fast(INTERVAL := T#10ms, PRIORITY := 1);
+TASK Slow(INTERVAL := T#20ms, PRIORITY := 2);
+PROGRAM A WITH Fast : Counter;
+PROGRAM B WITH Slow : Divide;
+END_CONFIGURATION",
+    );
+    let (bytes, desc) = artifacts(&project.build(Adapter::Portable));
+    let total = offset(&desc, "A.Total");
+    let input = offset(&desc, "B.Divisor");
+    let result = offset(&desc, "B.Result");
+    let mut line = Controller::load(&bytes, &desc).unwrap();
+    assert_eq!(line.memory()[total], 5);
+    line.write(input, &3_i16.to_le_bytes()).unwrap();
+    line.cycle(0, &[0, 1]).unwrap();
+    assert_eq!((line.memory()[total], line.memory()[result]), (6, 4));
+    line.write(input, &[0, 0]).unwrap();
+    assert!(line.cycle(20_000_000, &[0, 1]).is_err());
+    assert_eq!((line.memory()[total], line.memory()[result]), (6, 4));
+}
+
+/// An OIP write before the call must reach the program. A later fault must not
+/// publish either the next increment or the assignment before the division.
+#[test]
+fn oip_samples_an_output_override_and_withholds_a_failed_scan() {
+    let project = Project::new(
+        r"
+PROGRAM Accumulate
+VAR_INPUT Divisor : INT; END_VAR
+VAR_OUTPUT Total : INT := 5; Result : INT; END_VAR
+Total := Total + 1;
+Result := 99;
+Result := 12 / Divisor;
+END_PROGRAM
+CONFIGURATION Cell
+TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM A WITH Tick : Accumulate;
+END_CONFIGURATION",
+    );
+    let (bytes, desc) = artifacts(&project.build(Adapter::Oip));
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &bytes).unwrap();
+    let mut store = wasmi::Store::new(&engine, 0_u32);
+    let mut linker = wasmi::Linker::new(&engine);
+    linker
+        .func_wrap("oip", "now_ns", || 10_000_000_i64)
+        .unwrap();
+    linker
+        .func_wrap(
+            "oip",
+            "fault",
+            |mut caller: wasmi::Caller<'_, u32>, code: u32, _: u32, _: u32| {
+                *caller.data_mut() = code;
+            },
+        )
+        .unwrap();
+    let instance = linker.instantiate_and_start(&mut store, &module).unwrap();
+    let memory = instance.get_memory(&store, "memory").unwrap();
+    let task = instance
+        .get_typed_func::<u32, ()>(&store, "oip_run_task")
+        .unwrap();
+    instance
+        .get_typed_func::<(), ()>(&store, "oip_init")
+        .unwrap()
+        .call(&mut store, ())
+        .unwrap();
+    let total = offset(&desc, "A.Total");
+    let input = offset(&desc, "A.Divisor");
+    let result = offset(&desc, "A.Result");
+    assert_eq!(memory.data(&store)[total], 5);
+    memory
+        .write(&mut store, total, &8_i16.to_le_bytes())
+        .unwrap();
+    memory
+        .write(&mut store, input, &3_i16.to_le_bytes())
+        .unwrap();
+    task.call(&mut store, 0).unwrap();
+    assert_eq!(
+        (memory.data(&store)[total], memory.data(&store)[result]),
+        (9, 4)
+    );
+    memory.write(&mut store, input, &[0, 0]).unwrap();
+    assert!(task.call(&mut store, 0).is_err());
+    assert_eq!(*store.data(), 1);
+    assert_eq!(
+        (memory.data(&store)[total], memory.data(&store)[result]),
+        (9, 4)
+    );
+}
+
 /// A part must be able to drive a declared program input even when it has no direct address.
 /// A normal local must not become an output just because it has a public name.
 #[test]
