@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::emit::{self, Generated};
 use super::front::{Front, StatementIds};
 use super::model::Model;
+use super::prepare::Generation;
 use super::NativeError;
-use trust_runtime_core::native::image::Target;
 
 /// What the generated functions call, by their Rust names.
 #[derive(Debug, Default)]
@@ -117,8 +117,8 @@ impl Recursion {
     }
 }
 
-/// Generates the crate of `model` for `target`: once, and once more with its recursive calls bounded
-/// by the call depth when its call graph has a cycle.
+/// Generates the crate of `model` for the output `generation`: once, and once more with its
+/// recursive calls bounded by the call depth when its call graph has a cycle.
 ///
 /// # Errors
 ///
@@ -127,16 +127,16 @@ pub(super) fn generate(
     front: &Front,
     model: &mut Model<'_>,
     ids: &StatementIds,
-    target: Target,
+    generation: Generation,
     hooks: bool,
 ) -> Result<Generated, NativeError> {
     let (generated, graph) =
-        emit::generate(front, model, ids, target, hooks, &Recursion::default())?;
+        emit::generate(front, model, ids, generation, hooks, &Recursion::default())?;
     let recursion = graph.recursion();
     if recursion.is_empty() {
         return Ok(generated);
     }
-    let (generated, _) = emit::generate(front, model, ids, target, hooks, &recursion)?;
+    let (generated, _) = emit::generate(front, model, ids, generation, hooks, &recursion)?;
     Ok(generated)
 }
 

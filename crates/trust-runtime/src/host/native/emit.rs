@@ -29,7 +29,8 @@ use crate::program_model::{FunctionBlockBase, FunctionDef, MethodDef, Param};
 use bodies::{body, BodyContext};
 pub(super) use bodies::{find_pou, method_body};
 use smol_str::SmolStr;
-use trust_runtime_core::native::image::Target;
+
+use super::prepare::Generation;
 
 /// The generated crate and what the image's tables need of it.
 pub(super) struct Generated {
@@ -92,8 +93,8 @@ enum Work<'a> {
     Function(&'a FunctionDef),
 }
 
-/// Generates the crate of `model` for `target`, with the calls `recursion` names bounded by the call
-/// depth, and returns it with its call graph (specification 44 §6.4).
+/// Generates the crate of `model` for the output `generation`, with the calls `recursion` names
+/// bounded by the call depth, and returns it with its call graph (specification 44 §6.4).
 ///
 /// # Errors
 ///
@@ -102,7 +103,7 @@ pub(super) fn generate<'a>(
     front: &Front,
     model: &mut Model<'a>,
     ids: &StatementIds,
-    target: Target,
+    generation: Generation,
     hooks: bool,
     recursion: &Recursion,
 ) -> Result<(Generated, CallGraph), NativeError> {
@@ -244,7 +245,7 @@ pub(super) fn generate<'a>(
     )?);
     connections::connections(front, ids, model, &mut functions)?;
 
-    let mut source = head(target, layered);
+    let mut source = head(generation, layered);
     let shared = shared(model, &frame_types);
     let layer_one = if let Some(bindings) = bindings {
         Some(LayerOne {
@@ -262,8 +263,8 @@ pub(super) fn generate<'a>(
         exits: &fb_exit.variables,
         reinits: &fb_reinit.variables,
     };
-    let mut entries = entries(&mut source, model, target, &references, &lifecycle)?;
-    entries.extend(super::tools::emit(&mut source, model, &tools, target));
+    let mut entries = entries(&mut source, model, generation, &references, &lifecycle)?;
+    entries.extend(super::tools::emit(&mut source, model, &tools, generation));
     source.push_str(
         "\n#[panic_handler]\nfn panic(_: &core::panic::PanicInfo<'_>) -> ! {\n    loop {}\n}\n",
     );
@@ -284,10 +285,10 @@ pub(super) fn generate<'a>(
     ))
 }
 
-/// The head of the generated crate for `target`: its attributes, the prelude, and, in layer 3 of a
-/// project whose crate calls Structured Text (`layered`), the use of layer 1, where the prelude's
-/// items lie (specification 48 §9.2).
-fn head(target: Target, layered: bool) -> String {
+/// The head of the generated crate for the output `generation`: its attributes, the prelude, and,
+/// in layer 3 of a project whose crate calls Structured Text (`layered`), the use of layer 1, where
+/// the prelude's items lie (specification 48 §9.2).
+fn head(generation: Generation, layered: bool) -> String {
     let mut source = String::from(
         "//! A truST program compiled for the kernel interface (specification 44). Generated; do not edit.\n\
          #![no_std]\n#![no_main]\n#![deny(unsafe_code)]\n\
@@ -300,7 +301,7 @@ fn head(target: Target, layered: bool) -> String {
     } else {
         source.push_str(PRELUDE_ITEMS);
     }
-    if target.is_computer() {
+    if generation.needs_mem {
         // The memory functions a large copy or fill calls, which no C library brings
         // (specification 44 §4.5).
         source.push_str("extern crate trust_plc_mem;\n");
