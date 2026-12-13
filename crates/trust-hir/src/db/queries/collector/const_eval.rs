@@ -351,7 +351,7 @@ impl SymbolCollector<'_> {
                                 .checked_mul(8)?
                         };
                         let (_, field_end) =
-                            super::types::relative_address_bit_interval(address, width)?;
+                            crate::types::relative_address_bit_interval(address, width)?;
                         end = end.max(field_end);
                     }
                     u64::try_from(end.div_ceil(8)).ok()

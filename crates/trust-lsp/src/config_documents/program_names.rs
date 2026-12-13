@@ -150,9 +150,11 @@ pub(super) fn simulation_toml(entries: &Entries) -> Vec<ProgramName> {
 }
 
 /// `trust.toml`: each text of a service's `writes`, `[services.<name>]`, with the service's name,
-/// in the order of the file, as the build reads them (specification 48 RU-63).
+/// in the order in which the build reads them (specification 48 RU-63): the services in the order
+/// in which the file first names each, by a heading or a key, as the table of the services keeps
+/// them, and each service's `writes` in its order.
 pub(super) fn trust_toml(entries: &Entries) -> Vec<ProgramName> {
-    entries
+    let mut found: Vec<ProgramName> = entries
         .texts
         .iter()
         .filter(|text| {
@@ -164,7 +166,44 @@ pub(super) fn trust_toml(entries: &Entries) -> Vec<ProgramName> {
             name.service = Some(text.key[1].clone());
             Some(name)
         })
-        .collect()
+        .collect();
+    let services = service_order(entries);
+    found.sort_by_key(|name| {
+        services
+            .iter()
+            .position(|service| Some(service) == name.service.as_ref())
+            .unwrap_or(usize::MAX)
+    });
+    found
+}
+
+/// The services of `trust.toml`, `[services.<name>]`, in the order in which the file first names
+/// each: by a heading, `[services.recipe]`, or by a key, `services.recipe.heartbeat = "500ms"`
+/// or one under such a heading.
+fn service_order(entries: &Entries) -> Vec<String> {
+    let headings = entries
+        .headings
+        .iter()
+        .map(|heading| (heading.start, &heading.path));
+    let keys = entries
+        .keys
+        .iter()
+        .map(|(names, bytes)| (bytes.start, names));
+    let mut named: Vec<(usize, &String)> = headings
+        .chain(keys)
+        .filter_map(|(at, names)| match names.as_slice() {
+            [services, service, ..] if services == "services" => Some((at, service)),
+            _ => None,
+        })
+        .collect();
+    named.sort_by_key(|(at, _)| *at);
+    let mut order: Vec<String> = Vec::new();
+    for (_, service) in named {
+        if !order.contains(service) {
+            order.push(service.clone());
+        }
+    }
+    order
 }
 
 /// `io.toml`: the `tag` of each mapping of a driver that takes tag mappings, the MQTT driver, as

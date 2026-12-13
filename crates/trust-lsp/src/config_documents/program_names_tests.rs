@@ -180,3 +180,27 @@ fn trust_toml_names_each_text_of_a_services_writes() {
         ]
     );
 }
+
+/// `trust.toml`'s writes come in the order in which the build reads them: the services in the order
+/// in which the file first names each, here `first` by its heartbeat, and each service's `writes` in
+/// its order (specification 48 RU-63). Catches `second`'s write, which the file writes before
+/// `first`'s, read first, so that `first`'s would be taken for the later one.
+#[test]
+fn trust_toml_reads_the_services_in_the_order_that_the_file_first_names_them() {
+    let text = "services.first.heartbeat = \"500ms\"\n\
+                services.second.writes = [\"Main.target\"]\n\
+                services.first.writes = [\"Main.target\", \"Main.speed\"]\n";
+    let found: Vec<(String, Option<String>)> = trust_toml(&read(text, 0).1)
+        .into_iter()
+        .map(|name| (name.text, name.service))
+        .collect();
+    let write = |text: &str, service: &str| (text.to_owned(), Some(service.to_owned()));
+    assert_eq!(
+        found,
+        vec![
+            write("Main.target", "first"),
+            write("Main.speed", "first"),
+            write("Main.target", "second"),
+        ]
+    );
+}

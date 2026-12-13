@@ -3,11 +3,12 @@
 //! write cannot give as one value, and a variable that a service before it, or the service itself,
 //! gives already. The build refuses each, so the rules are the build's own: a constant as the
 //! program's sources mark it, `trust_runtime::native::rust_pous::not_elementary` of the declared
-//! type, and the services and their `writes` in the order of the file, as the build reads them.
+//! type, values told apart by their place and their type, and the services and their `writes` in
+//! the order in which the build reads them.
 
 use text_size::TextRange;
 use trust_hir::db::FileId;
-use trust_ide::variable_paths::{PathPart, PathStep, ProgramPaths};
+use trust_ide::variable_paths::{Named, Overlaid, PathPart, PathStep, ProgramPaths};
 use trust_runtime::native::rust_pous::{not_elementary, NotElementary};
 
 use crate::config_documents::{NameRule, ProgramName};
@@ -48,12 +49,25 @@ fn kind_in_words(kind: NotElementary) -> &'static str {
     }
 }
 
-/// The variable that a text of a service's `writes` names: the declaration of each step, the
-/// program instance first for a variable's name alone, and the indices of each element.
-type Variable = (Vec<(FileId, TextRange)>, Vec<Vec<i64>>);
+/// The variable that a text of a service's `writes` names, as the build tells values apart, by
+/// their place and their type: what each step names, the program instance first for a variable's
+/// name alone, and the indices of each element.
+type Variable = (Vec<Step>, Vec<Vec<i64>>);
 
-/// The variables that the services give, in the order of the file, as the build reads them: each
-/// with the service that gives it and the text that names it.
+/// What a step of a path names, for telling variables apart. Two paths whose steps are all alike
+/// name one value: a member of a `STRUCT OVERLAP` at its relative address is its place in its
+/// structure's backing with its type, so that two such members at the same first bit and of the
+/// same type are one value; an element is its array's, which the step before it names, at its
+/// indices; and every other step, a union's variant among them, is its declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step {
+    Declared(FileId, TextRange),
+    Overlaid(Overlaid),
+    Element,
+}
+
+/// The variables that the services give, in the order in which the build reads them: each with
+/// the service that gives it and the text that names it.
 #[derive(Default)]
 pub(super) struct Given {
     given: Vec<(Variable, String, String)>,
@@ -95,9 +109,13 @@ fn variable(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<Variable> {
             PathStep::Name(_) => None,
         })
         .collect();
-    let declarations = parts
+    let steps = parts
         .iter()
-        .map(|part| (part.declaration.file_id, part.declaration.range))
+        .map(|part| match (part.overlaid, part.named) {
+            (Some(overlaid), _) => Step::Overlaid(overlaid),
+            (None, Named::Element) => Step::Element,
+            (None, _) => Step::Declared(part.declaration.file_id, part.declaration.range),
+        })
         .collect();
-    Some((declarations, indices))
+    Some((steps, indices))
 }

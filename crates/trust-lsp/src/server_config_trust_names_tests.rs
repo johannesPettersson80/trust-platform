@@ -266,6 +266,13 @@ async fn the_writes_underlined_are_those_that_the_build_refuses() {
         .into_iter()
         .map(|(_, _, at)| quoted_at(TRUST, at))
         .collect();
+    assert_eq!(told, refused_by_the_build(&trust));
+}
+
+/// Each text of a service's `writes` that the build's check of the project of `trust`, its
+/// `trust.toml`, refuses, in the order of its refusals (`trust-runtime check`, which refuses what
+/// the build refuses without the toolchain, specification 11 §6.8.1c).
+fn refused_by_the_build(trust: &Url) -> Vec<String> {
     let root = trust
         .to_file_path()
         .expect("a file path")
@@ -290,7 +297,7 @@ async fn the_writes_underlined_are_those_that_the_build_refuses() {
     ) else {
         panic!("the build refuses the project");
     };
-    let refused: Vec<String> = error
+    error
         .to_string()
         .lines()
         .filter_map(|line| {
@@ -298,8 +305,110 @@ async fn the_writes_underlined_are_those_that_the_build_refuses() {
             let path = after.split_once("] writes \"")?.1;
             Some(path.split_once('"')?.0.to_owned())
         })
+        .collect()
+}
+
+/// A program whose members share their storage: a `STRUCT OVERLAP` with members at the same
+/// relative address, of one type and of others, one at another address, two structures of one
+/// type at one address, and `BOOL`s at two bits of one byte and again at the first; and a union
+/// with two variants of one type, which do not share their storage (specification 02 §3.7).
+const SHARED_PROGRAM: &str = "\
+TYPE
+    Pair : STRUCT
+        x : INT;
+        y : INT;
+    END_STRUCT;
+    Frame : STRUCT OVERLAP
+        word_a AT %B0 : WORD;
+        word_b AT %B0 : WORD;
+        low AT %B0 : BYTE;
+        whole AT %B0 : REAL;
+        word_c AT %B2 : WORD;
+        pair_a AT %B4 : Pair;
+        pair_b AT %B4 : Pair;
+        flag_a AT %X8.1 : BOOL;
+        flag_b AT %X8.2 : BOOL;
+        flag_c AT %X8.1 : BOOL;
+    END_STRUCT;
+    Cell : UNION
+        count : INT;
+        level : INT;
+    END_UNION;
+END_TYPE
+
+PROGRAM Line
+VAR
+    frame : Frame;
+    cell : Cell;
+    target : REAL;
+END_VAR
+target := target + 1.0;
+END_PROGRAM
+
+CONFIGURATION Probe
+RESOURCE Probe ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM Main WITH Fast : Line;
+END_RESOURCE
+END_CONFIGURATION
+";
+
+/// Two services in dotted keys: `recipe`, named first by its heartbeat, writes after `dosing` in
+/// the file, so the build reads `recipe`'s writes first. `dosing` writes again what `recipe`
+/// writes: the same variable, an overlap's member at the same relative address and of the same
+/// type, the same member of the overlap's other structure at that address, and the `BOOL` at the
+/// same bit; and it writes the union's other variant, a variable of its own.
+const SHARED_TRUST: &str = "\
+services.recipe.heartbeat = \"500ms\"
+services.dosing.writes = [\"Main.target\", \"Main.frame.word_b\", \"Main.frame.pair_b.x\", \"Main.frame.flag_c\", \"Main.cell.level\"]
+services.recipe.writes = [\"Main.target\", \"Main.frame.word_a\", \"Main.frame.low\", \"Main.frame.whole\", \"Main.frame.word_c\", \"Main.frame.pair_a.x\", \"Main.frame.pair_a.y\", \"Main.frame.flag_a\", \"Main.frame.flag_b\", \"Main.cell.count\"]
+";
+
+/// Specification 25 §12.6 with specification 48 RU-63: the services are read in the order in which
+/// the file first names each, so `dosing`'s texts are the later ones, though the file writes them
+/// first; and two members of a `STRUCT OVERLAP` at the same relative address that are of one type
+/// are one variable, as is the same member below two structures of one type there. Members of
+/// other types, at other addresses or at other bits are other variables, and so are a union's
+/// variants (specification 02 §3.7). The underlines are exactly what the build's check refuses.
+/// Catches `recipe`'s texts underlined, as the file's text order would underline them, a member
+/// that shares another's storage taken for another variable, and a union's variant taken for its
+/// other variant.
+#[tokio::test]
+async fn writes_are_read_in_the_order_of_the_services_and_shared_storage_is_one_variable() {
+    let server = StLanguageServer::new(test_client());
+    server.state.mark_index_first_pass_done();
+    let uri_of = open_project(
+        &server,
+        &[("src/main.st", SHARED_PROGRAM)],
+        &[("runtime.toml", RUNTIME), ("trust.toml", SHARED_TRUST)],
+    )
+    .await;
+    let trust = uri_of("trust.toml");
+    let again = |name: &str, earlier: &str| {
+        (
+            format!(
+                "`[services.recipe]` writes this variable already, as `{earlier}`: a variable \
+                 has one service that writes it."
+            ),
+            DiagnosticSeverity::ERROR,
+            range(SHARED_TRUST, &format!("\"{name}\""), name),
+        )
+    };
+    let underlined = underlines(&pulled(&server, trust.clone()).await);
+    assert_eq!(
+        underlined,
+        vec![
+            again("Main.target", "Main.target"),
+            again("Main.frame.word_b", "Main.frame.word_a"),
+            again("Main.frame.pair_b.x", "Main.frame.pair_a.x"),
+            again("Main.frame.flag_c", "Main.frame.flag_a"),
+        ]
+    );
+    let told: Vec<String> = underlined
+        .into_iter()
+        .map(|(_, _, at)| quoted_at(SHARED_TRUST, at))
         .collect();
-    assert_eq!(told, refused, "{error}");
+    assert_eq!(told, refused_by_the_build(&trust));
 }
 
 /// The text of `text` within the quotes around `at`, a range of one line.

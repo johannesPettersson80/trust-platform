@@ -15,6 +15,7 @@ use std::sync::Arc;
 use smol_str::SmolStr;
 use trust_hir::db::{FileId, SemanticDatabase};
 use trust_hir::symbols::{ParamDirection, SymbolTable, VarQualifier};
+use trust_hir::types::relative_address_bit_interval;
 use trust_hir::{Database, SourceDatabase, SymbolId, SymbolKind, Type, TypeId};
 use trust_syntax::parser::parse;
 
@@ -66,6 +67,22 @@ pub struct PathPart {
     /// Whether the step names a constant, or a member or an element of one, which no write
     /// changes (IEC 61131-3 §6.5.4, `CONSTANT`).
     pub constant: bool,
+    /// Where the step's member lies in the backing that it shares with the other members of its
+    /// `STRUCT OVERLAP`, at its relative address (specification 02 §3.6). `None` for every other
+    /// step: a union's variants do not share their storage (§3.7).
+    pub overlaid: Option<Overlaid>,
+}
+
+/// Where a member of a `STRUCT OVERLAP` at its relative address lies in the backing of its
+/// structure, which the other members share: two members of one structure at the same first bit
+/// and of the same type are one value, as the runtime keeps a value by its place and its type
+/// (specification 02 §3.6; specification 44 §5.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Overlaid {
+    /// Its first bit in its structure's backing.
+    pub first_bit: u128,
+    /// Its type, as its declaration writes it.
+    pub type_id: TypeId,
 }
 
 impl PathPart {
@@ -75,6 +92,7 @@ impl PathPart {
             declaration,
             instance_of: None,
             constant: false,
+            overlaid: None,
         }
     }
 }
@@ -330,15 +348,27 @@ impl<'db> ProgramPaths<'db> {
     /// The member `name` of the structure or union `ty`, declared in its type. The runtime reaches
     /// a union's member as it reaches a structure's (specification 44 §5.7, §13.3).
     fn field(&self, ty: TypeId, name: &str) -> Option<(At, PathPart)> {
-        let (member, member_type) = match self.symbols.type_by_id(ty)? {
+        let (member, member_type, overlaid) = match self.symbols.type_by_id(ty)? {
             Type::Struct { fields, .. } => fields
                 .iter()
                 .find(|field| field.name.eq_ignore_ascii_case(name))
-                .map(|field| (field.name.clone(), field.type_id))?,
+                .map(|field| {
+                    let overlaid = self
+                        .symbols
+                        .is_overlapping_struct_type(ty)
+                        .then_some(field.address.as_deref())
+                        .flatten()
+                        .and_then(|address| relative_address_bit_interval(address, 0))
+                        .map(|(first_bit, _)| Overlaid {
+                            first_bit,
+                            type_id: field.type_id,
+                        });
+                    (field.name.clone(), field.type_id, overlaid)
+                })?,
             Type::Union { variants, .. } => variants
                 .iter()
                 .find(|variant| variant.name.eq_ignore_ascii_case(name))
-                .map(|variant| (variant.name.clone(), variant.type_id))?,
+                .map(|variant| (variant.name.clone(), variant.type_id, None))?,
             _ => return None,
         };
         let declaration = definition_of_field(
@@ -349,7 +379,10 @@ impl<'db> ProgramPaths<'db> {
                 type_name: self.symbols.type_name(ty),
             },
         )?;
-        let part = PathPart::new(Named::Member, declaration.clone());
+        let part = PathPart {
+            overlaid,
+            ..PathPart::new(Named::Member, declaration.clone())
+        };
         Some((self.of_type(member_type, declaration), part))
     }
 

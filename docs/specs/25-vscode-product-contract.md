@@ -3383,10 +3383,19 @@ that its easier to read them".)
       before it gives: `` `[services.recipe]` writes this variable already,
       as `Main.target`: a variable has one service that writes it. `` Two
       texts give one variable where they name the same variable, member or
-      element, so that `MAIN.TARGET` gives `Main.target`. The services are
-      read in the order of the file and each `writes` in its order, as the
-      build reads them, and the later text is underlined; a text that the
-      build refuses for another reason is not compared;
+      element, so that `MAIN.TARGET` gives `Main.target`, and where they
+      name two members of one `STRUCT OVERLAP` at the same relative address
+      that are of the same type, which share their storage (specification 02
+      §3.6), or the same member or element below two such members, as the
+      build tells variables apart by their place and their type
+      (specification 48 RU-63); a union's variants are variables of their own
+      (specification 02 §3.7). The services are read in the order in
+      which the file first names each, by a heading or a key, and each
+      `writes` in its order, as the build reads them: after
+      `services.first.heartbeat`, `services.second.writes` and then
+      `services.first.writes`, `first`'s writes come before `second`'s. The
+      later text is underlined; a text that the build refuses for another
+      reason is not compared;
     - a text that the build does not read as a path, such as one with a
       space in a name (`Main. target`), has the message of a first name that
       names nothing;
