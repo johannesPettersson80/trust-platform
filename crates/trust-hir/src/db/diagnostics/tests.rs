@@ -580,10 +580,11 @@ fn refused_where(constants: &str, variables: &str, body: &str) -> Vec<(Diagnosti
 /// has no value at compile time, and each place that needs one refuses a member of it with one
 /// error, E202, that names the path and the constant: an array's bound, a subrange's limit, a
 /// string's length, a `CASE` label alone or as a range's limit, an elementary constant's initial
-/// value, and an elementary variable's, of a real type or of an integer type. Catches the words
-/// before (E101 "undefined constant 'Count'", "case label must be a literal, enum value, or
-/// constant", "undefined identifier 'High'") and the second error that a constant's own initial
-/// value had.
+/// value, also where it reads the member after a real literal, and an elementary variable's, of a
+/// real type or of an integer type. Catches the words before (E101 "undefined constant 'Count'",
+/// "case label must be a literal, enum value, or constant", "undefined identifier 'High'"), the
+/// second error that a constant's own initial value had, and a constant's initial value left
+/// without its error where the integer evaluation stops at a real literal first.
 #[test]
 fn a_member_of_a_constant_with_members_is_refused_in_one_error_where_a_value_is_needed() {
     let count = vec![constant_part("Limits.Count", "Limits")];
@@ -627,6 +628,13 @@ fn a_member_of_a_constant_with_members_is_refused_in_one_error_where_a_value_is_
         (
             "a constant's initial value",
             "    Span : LREAL := Limits.High - Limits.Low;",
+            "",
+            "",
+            &high,
+        ),
+        (
+            "a constant's initial value that reads the member after a real literal",
+            "    Spread : LREAL := 1.5 + Limits.High;",
             "",
             "",
             &high,
@@ -707,6 +715,19 @@ fn a_body_read_and_an_elementary_constant_keep_their_judgement() {
             DiagnosticCode::UndefinedVariable,
             "undefined constant 'Count'".to_string()
         )]
+    );
+}
+
+/// Specification 03 §3: `SIZEOF` reads its operand's type and no value, so a member of a constant
+/// with members in it is no part read at compile time, also in a constant's initial value whose
+/// integer evaluation stops first at a real literal. Catches the refusal of `Limits.High` in
+/// `SIZEOF(Limits.High)`.
+#[test]
+fn a_member_in_sizeof_is_no_part_read_at_compile_time() {
+    let errors = refused_where("    Width : LREAL := 2.5 * SIZEOF(Limits.High);", "", "");
+    assert!(
+        !errors.contains(&constant_part("Limits.High", "Limits")),
+        "{errors:?}"
     );
 }
 

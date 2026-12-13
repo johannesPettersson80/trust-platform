@@ -15,9 +15,41 @@ impl SymbolCollector<'_> {
                 && let Some(expr) = self.const_exprs.get(&key).cloned()
                 && self.declares_constant(&key, expr.text_range())
             {
+                let err = match err {
+                    // The integer evaluation stops at the first operand that it cannot work out,
+                    // such as the real literal of `1.5 + Limits.High`, before it reaches a part of
+                    // a constant with members, which the check of initializers leaves to this
+                    // report.
+                    ConstEvalError::NotConstant => self
+                        .constant_part_in(&expr)
+                        .map_or(ConstEvalError::NotConstant, ConstEvalError::ConstantPart),
+                    err => err,
+                };
                 self.report_const_eval_error(err, expr.text_range());
             }
         }
+    }
+
+    /// The refusal of the first part of a constant with members that `expr` reads as a value, in
+    /// the order of its text (specification 03 §3). `SIZEOF` reads only its operand's type.
+    fn constant_part_in(&self, expr: &SyntaxNode) -> Option<String> {
+        let scopes = scope_chain_for_node(expr);
+        let mut walk = expr.preorder();
+        while let Some(event) = walk.next() {
+            let rowan::WalkEvent::Enter(node) = event else {
+                continue;
+            };
+            match node.kind() {
+                SyntaxKind::SizeOfExpr => walk.skip_subtree(),
+                SyntaxKind::FieldExpr => {
+                    if let Some(refusal) = self.constant_part(&node, &scopes) {
+                        return Some(refusal);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     /// Whether this file declares the constant `key` with its initializer at `range`, so that its
