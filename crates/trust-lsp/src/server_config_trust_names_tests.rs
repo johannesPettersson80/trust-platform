@@ -21,10 +21,10 @@ use super::{declared, definition, hover, open_example, open_project, position, r
 use crate::test_support::test_client;
 
 /// A program that the configuration runs as `Main`, with a variable of each kind of value that a
-/// service's write gives as one value or cannot, an instance, a constant, a namespace's global,
-/// and an instance of a block with a property whose GET returns its variable and whose SET only
-/// assigns it, which the compiled program keeps as an alias that a write may reach
-/// (specification 44 §5.8).
+/// service's write gives as one value or cannot, a union, whose member a write gives, an
+/// instance, a constant, a namespace's global, and an instance of a block with a property whose GET
+/// returns its variable and whose SET only assigns it, which the compiled program keeps as an alias
+/// that a write may reach (specification 44 §5.8).
 const PROGRAM: &str = "\
 TYPE
     Point : STRUCT
@@ -32,6 +32,10 @@ TYPE
         y : REAL;
     END_STRUCT;
     Place : Point;
+    Packet : UNION
+        raw : DWORD;
+        low : WORD;
+    END_UNION;
     Mode : (Idle, Running);
     Percent : INT(0..100);
 END_TYPE
@@ -64,6 +68,7 @@ VAR
     levels : ARRAY[1..3] OF REAL;
     handle : REF_TO INT;
     place : Place;
+    payload : Packet;
     mode : Mode;
     percent : Percent;
     label : STRING;
@@ -86,13 +91,14 @@ END_CONFIGURATION
 ";
 
 /// Two services whose `writes` name each kind of thing: what a service writes, a name that names
-/// nothing, a constant, an instance, values that are not one value, a property, a namespace, a
-/// text that is no path, and variables that a service gives again, as `MAIN.TARGET`, or that the
-/// service before it gives, by another spelling, a variable's name alone, or an element.
+/// nothing, a constant, an instance, values that are not one value, a union's member in capitals,
+/// a property, a namespace, a text that is no path, and variables that a service gives again, as
+/// `MAIN.TARGET`, or that the service before it gives, by another spelling, a variable's name
+/// alone, or an element.
 const TRUST: &str = "\
 [services.recipe]
 heartbeat = \"500ms\"
-writes = [\"Main.target\", \"speed\", \"Main.nothing\", \"Main.limit\", \"Main.timer\", \"Main.point\", \"Main.levels\", \"Main.handle\", \"Main.place\", \"Main.point.x\", \"Main.levels[2]\", \"MAIN.TARGET\", \"Main. speed\", \"Main.mode\", \"Main.percent\", \"Main.label\", \"Main.delay\", \"Main.v1.Setpoint\", \"Utility\"]
+writes = [\"Main.target\", \"speed\", \"Main.nothing\", \"Main.limit\", \"Main.timer\", \"Main.point\", \"Main.levels\", \"Main.handle\", \"Main.place\", \"Main.payload\", \"Main.payload.RAW\", \"Main.point.x\", \"Main.levels[2]\", \"MAIN.TARGET\", \"Main. speed\", \"Main.mode\", \"Main.percent\", \"Main.label\", \"Main.delay\", \"Main.v1.Setpoint\", \"Utility\"]
 
 [services.dosing]
 writes = [\"main.Target\", \"Main.levels[3]\", \"Main.Levels[2]\", \"Main.speed\", \"Utility.gain\"]
@@ -131,8 +137,9 @@ async fn project() -> (StLanguageServer, impl Fn(&str) -> Url) {
 
 /// A text of a service's `writes` goes to the declaration of its variable and shows the
 /// variable's hover: a variable's name alone (`speed`) the variable of the one program instance
-/// that declares it, as the build reads it; an element its array's; a namespace's global the
-/// global. Catches a name alone left unread, an element's index read as a name, and a hover of
+/// that declares it, as the build reads it; an element its array's; a union's member, in any case,
+/// its declaration in the union; a namespace's global the global. Catches a name alone left
+/// unread, an element's index read as a name, a union's member that goes nowhere, and a hover of
 /// another declaration.
 #[tokio::test]
 async fn a_services_write_goes_to_its_declaration() {
@@ -142,6 +149,7 @@ async fn a_services_write_goes_to_its_declaration() {
         ("Main.target", ("target : REAL", "target")),
         ("speed", ("speed : INT", "speed")),
         ("Main.levels[3]", ("levels : ARRAY", "levels")),
+        ("Main.payload.RAW", ("raw : DWORD", "raw")),
         ("Utility.gain", ("gain : REAL", "gain")),
     ] {
         let at = position(TRUST, &format!("\"{name}\""), name);
@@ -163,15 +171,16 @@ async fn a_services_write_goes_to_its_declaration() {
 
 /// Each text with which the build refuses the project is underlined as an error, with the reason
 /// of specification 25 §12.6: a name that names nothing; a constant; an instance, which holds no
-/// value; a structure, an array, a reference and an alias of a structure, which a write cannot
-/// give as one value; a text that the build does not read as a path; a namespace; the target that
-/// `recipe` gives again in capitals; and what `dosing` gives after `recipe` gives it: the target
-/// in another case, the element `[2]` and `speed`, which `recipe` names alone. A variable, a
-/// member, an element, an enumeration, a subrange, a string, a time, a namespace's global and a
-/// property that the program keeps as an alias (`Main.v1.Setpoint`), each given once, are not
-/// underlined. Catches a refusal left untold, a value that a write gives as one underlined, two
-/// spellings of one variable taken for two, an alias underlined, and a warning where the build
-/// refuses the project.
+/// value; a structure, an array, a reference, an alias of a structure and a union, which a write
+/// cannot give as one value; a text that the build does not read as a path; a namespace; the
+/// target that `recipe` gives again in capitals; and what `dosing` gives after `recipe` gives it:
+/// the target in another case, the element `[2]` and `speed`, which `recipe` names alone. A
+/// variable, a member, a union's member, an element, an enumeration, a subrange, a string, a time,
+/// a namespace's global and a property that the program keeps as an alias (`Main.v1.Setpoint`),
+/// each given once, are not underlined. Catches a refusal left untold, a value that a write gives
+/// as one underlined, a union's member underlined as a name that names nothing, two spellings of
+/// one variable taken for two, an alias underlined, and a warning where the build refuses the
+/// project.
 #[tokio::test]
 async fn a_services_write_that_the_build_refuses_is_an_error() {
     let (server, uri_of) = project().await;
@@ -211,6 +220,10 @@ async fn a_services_write_that_the_build_refuses_is_an_error() {
             error(
                 "Main.place",
                 &format!("`Main.place` is a structure; {ONE_VALUE}")
+            ),
+            error(
+                "Main.payload",
+                &format!("`Main.payload` is a union; {ONE_VALUE}")
             ),
             error(
                 "MAIN.TARGET",

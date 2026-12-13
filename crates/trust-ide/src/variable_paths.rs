@@ -327,24 +327,30 @@ impl<'db> ProgramPaths<'db> {
         ))
     }
 
-    /// The field `name` of the structure `ty`, declared in the structure.
+    /// The member `name` of the structure or union `ty`, declared in its type. The runtime reaches
+    /// a union's member as it reaches a structure's (specification 44 §5.7, §13.3).
     fn field(&self, ty: TypeId, name: &str) -> Option<(At, PathPart)> {
-        let Some(Type::Struct { fields, .. }) = self.symbols.type_by_id(ty) else {
-            return None;
+        let (member, member_type) = match self.symbols.type_by_id(ty)? {
+            Type::Struct { fields, .. } => fields
+                .iter()
+                .find(|field| field.name.eq_ignore_ascii_case(name))
+                .map(|field| (field.name.clone(), field.type_id))?,
+            Type::Union { variants, .. } => variants
+                .iter()
+                .find(|variant| variant.name.eq_ignore_ascii_case(name))
+                .map(|variant| (variant.name.clone(), variant.type_id))?,
+            _ => return None,
         };
-        let field = fields
-            .iter()
-            .find(|field| field.name.eq_ignore_ascii_case(name))?;
         let declaration = definition_of_field(
             self.db,
             &FieldTarget {
                 type_id: ty,
-                name: field.name.clone(),
+                name: member,
                 type_name: self.symbols.type_name(ty),
             },
         )?;
         let part = PathPart::new(Named::Member, declaration.clone());
-        Some((self.of_type(field.type_id, declaration), part))
+        Some((self.of_type(member_type, declaration), part))
     }
 
     /// Where a variable of type `ty` declared at `declaration` leaves the path: below an instance

@@ -287,6 +287,54 @@ fn a_structures_field_and_an_arrays_element_within_its_bounds() {
     }
 }
 
+/// A union and a program with a variable of it, whose program runs under its own name.
+const UNION_TYPES: &str = "\
+TYPE
+    Packet : UNION
+        Raw : DWORD;
+        Halves : ARRAY[0..1] OF WORD;
+    END_UNION;
+END_TYPE
+";
+
+const UNION_PROGRAM: &str = "\
+PROGRAM Main
+VAR
+    Payload : Packet;
+END_VAR
+END_PROGRAM
+";
+
+/// Specification 44 §5.7 and §13.3: a member of a union is reached as a structure's field is, by
+/// its name in any case and declared in its union, and an element of a union's array member where
+/// that member is. Catches a union's member that names nothing, which the editor underlines though
+/// the runtime and the build take it, and a name that the union does not declare taken for one.
+#[test]
+fn a_unions_member_is_declared_in_its_union() {
+    let project = Project::new(&[UNION_TYPES, UNION_PROGRAM]);
+    let main = project.at(Named::Instance, 1, "PROGRAM Main", "Main");
+    let payload = project.at(Named::ProgramVariable, 1, "Payload : Packet", "Payload");
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("payload"), Name("RAW")]),
+        Some(vec![
+            main.clone(),
+            payload.clone(),
+            project.at(Named::Member, 0, "Raw : DWORD", "Raw"),
+        ])
+    );
+    let halves = project.at(Named::Member, 0, "Halves : ARRAY", "Halves");
+    let mut half = halves.clone();
+    half.0 = Named::Element;
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("Payload"), Name("Halves"), Index(&[1])]),
+        Some(vec![main, payload, halves, half])
+    );
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("Payload"), Name("Low")]),
+        None
+    );
+}
+
 /// A name that the program does not declare names nothing. Catches a path that stops resolving at
 /// its first unknown name and answers what it had found.
 #[test]
