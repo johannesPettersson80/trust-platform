@@ -295,7 +295,10 @@ fn a_block_whose_client_leaves_while_its_port_cannot_listen_shows_why() {
     });
 }
 
-/// A port of this computer that another socket holds until the test lets it go.
+/// A port of this computer that another socket holds until the test lets it go, for the
+/// listener's next attempt. Another socket may take it first: a test that then needs it to listen
+/// runs in [`on_free_ports`].
+// port-retry-ok: `on_free_ports` runs the test again on fresh ports when one was taken.
 fn held_port() -> (HeldPort, u16) {
     let held = HeldPort::bind("127.0.0.1:0").expect("a port that another socket holds");
     let port = held.local_addr().expect("its address").port();
