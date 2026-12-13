@@ -3314,16 +3314,17 @@ that its easier to read them".)
   - an alert's `variable` that names a value but no name that the historian
     records with a number (specification 11): ``The historian records
     `Main.Mode` as text, which an alert does not compare.`` for a string, a
-    character or an enumeration's value; in `allowlist` mode ``No `include`
-    entry records `Main.Speed`.``; ``Letter case counts: the historian names
-    it `Main.Speed`.``; for a structure, an array or another variable whose
-    values the historian names below it ``The historian names the values below
-    `Main.Recipe` by their own names, such as `Main.Recipe.Temp`.``; otherwise
-    ``The historian does not record `Main.Target`.``. Each ends `The alert never
-    fires.` These
-    are told only where the editor lists the names that the historian
-    records: not while `mode` names no mode, nor in a program that holds more
-    than 100,000 values (see Patterns).
+    character or an enumeration's value; in `allowlist` mode, where no
+    `include` entry records it, each entry read as the runtime decodes it, also
+    one written with an escape, ``No `include` entry records `Main.Speed`.``;
+    ``Letter case counts: the historian names it `Main.Speed`.``; for a
+    structure, an array or another variable whose values the historian names
+    below it ``The historian names the values below `Main.Recipe` by their own
+    names, such as `Main.Recipe.Temp`.``; otherwise ``The historian does not
+    record `Main.Target`.``. Each ends `The alert never fires.` These are told
+    only where the editor lists the names that the historian records: not while
+    `mode` names no mode, nor in a program that holds more than 100,000 values
+    (see Patterns).
 
   A program's `VAR_GLOBAL` is a global, named by its own name, as the runtime
   lifts it into the global table (specification 10); a namespace's global is

@@ -86,7 +86,8 @@ sources, and goes as soon as a source declares the variable.
 An alert's `variable` is underlined as well where it names a value that the alert does not compare with its limits,
 because the alert then never fires: where the historian records the value as text, a STRING, a character or an
 enumeration's value, ``The historian records `Main.BatchId` as text, which an alert does not compare. The alert never
-fires.``; in `allowlist` mode, where no `include` entry records it, ``No `include` entry records `Main.Speed`.``;
+fires.``; in `allowlist` mode, where no `include` entry records it, an entry written with an escape counting as the
+runtime reads it, ``No `include` entry records `Main.Speed`.``;
 where it differs from the name that the historian records only in letter case, which counts for an alert,
 ``Letter case counts: the historian names it `Main.Speed`.``; and where it names a structure or an array, whose values
 the historian names each on its own, ``The historian names the values below `Main.Tank` by their own names, such as

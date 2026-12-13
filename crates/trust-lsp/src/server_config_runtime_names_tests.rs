@@ -418,13 +418,14 @@ async fn an_alerts_variable_that_the_historian_does_not_compare_is_underlined() 
     );
 }
 
-/// The historian in `allowlist` mode, and alerts on values that an `include` entry records and
-/// on one that none records.
+/// The historian in `allowlist` mode, with an `include` entry written with an escape,
+/// `"Main.\u0053peed"`, which the runtime reads as `Main.Speed`, and alerts on values that an
+/// `include` entry records and on one that none records.
 const ALLOWLIST: &str = "\
 [runtime.observability]
 enabled = true
 mode = \"allowlist\"
-include = [\"Main.Speed\", \"Main.Tank.*\"]
+include = [\"Main.\\u0053peed\", \"Main.Tank.*\"]
 
 [[runtime.observability.alerts]]
 name = \"speed\"
@@ -443,9 +444,11 @@ above = 1.0
 ";
 
 /// In `allowlist` mode an alert's `variable` needs an `include` entry that records it, by its
-/// name or as a glob pattern: `Main.Speed` and `Main.Tank.Level` have one, and `Main.Mode`, which
-/// no entry records, is underlined. Catches an alert checked as in `all` mode, and an entry that
-/// records a name as a pattern not taken as recording it.
+/// name or as a glob pattern, each entry read as the runtime decodes it: `Main.Speed` has one
+/// written with an escape and `Main.Tank.Level` one as a pattern, and `Main.Mode`, which no entry
+/// records, is underlined. Catches an alert checked as in `all` mode, an entry that records a name
+/// as a pattern not taken as recording it, and an entry written with an escape left out because
+/// the editor does not place it.
 #[tokio::test]
 async fn in_allowlist_mode_an_alerts_variable_needs_an_include_entry() {
     let (server, uri_of) = project(ALLOWLIST).await;
