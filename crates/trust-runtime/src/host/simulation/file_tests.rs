@@ -126,17 +126,21 @@ fn a_disturbances_kind_and_the_physics_backend_are_read_in_either_case() {
 }
 
 /// Specification 46 §3.1: the seed is a whole number, or exactly the text `"random"`, and 0 when
-/// the file leaves it out. Wrong behaviour caught: another text read as a seed, or `"Random"`
-/// taken for `"random"` in one place and refused in another.
+/// the file leaves it out. Another text, a negative number and a fraction are refused in the same
+/// words, which the editor shows while the file is typed (specification 25 §12.3). Wrong behaviour
+/// caught: another text read as a seed, `"Random"` taken for `"random"` in one place and refused
+/// in another, or a number of neither kind refused in serde's words, which name a Rust type.
 #[test]
 fn a_seed_is_a_whole_number_or_exactly_random() {
     assert_eq!(config("").seed, 0);
     assert_eq!(config("[simulation]\nseed = 42\n").seed, 42);
     config("[simulation]\nseed = \"random\"\n");
-    for seed in ["\"Random\"", "\"RANDOM\"", "\"42\""] {
+    for seed in ["\"Random\"", "\"RANDOM\"", "\"42\"", "-1", "1.5"] {
         let message = refused(&format!("[simulation]\nseed = {seed}\n"));
         assert!(
-            message.contains("simulation.seed must be an integer or 'random'"),
+            message.contains(
+                "simulation.seed must be an integer from 0 to 18446744073709551615 or 'random'"
+            ),
             "{seed}: {message}"
         );
     }

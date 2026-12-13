@@ -14,6 +14,7 @@ pub fn health_word(token: &str) -> String {
     let token = token.trim().to_ascii_lowercase();
     let word = match token.as_str() {
         "connected" => CONNECTED,
+        "connecting" => CONNECTING,
         "stopped" => STOPPED,
         "starting" => STARTING,
         "stopping" => STOPPING,
@@ -72,6 +73,8 @@ pub const DEGRADED: &str = "Degraded";
 pub const ERROR: &str = "Error";
 /// A state that has no proof yet.
 pub const PENDING: &str = "Pending";
+/// A connection that connects, or a server that waits for a client (specification 42 §3).
+pub const CONNECTING: &str = "Connecting";
 /// A state that nothing reports.
 pub const UNKNOWN: &str = "Unknown";
 /// The simulator, as a mode and as a runtime's name.

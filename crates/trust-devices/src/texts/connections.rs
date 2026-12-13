@@ -26,6 +26,8 @@ pub fn protocol_name(protocol: &str) -> String {
         "loopback" => "Loopback I/O",
         "web" => "Web",
         "service" => "Rust service",
+        "tcp" => "TCP client",
+        "tcp_server" => "TCP server",
         _ => return protocol.replace('_', " "),
     };
     name.to_owned()
@@ -77,6 +79,14 @@ pub const ROW_NAME: &str = "Name";
 pub const ROW_PROTOCOL: &str = "Protocol";
 /// The row of a connection's role.
 pub const ROW_ROLE: &str = "Role";
+/// The row of a socket block's link name, which a `Comm.Link` block takes.
+pub const ROW_LINK: &str = "Link";
+/// The row of a socket block's latest error, its `LastError`.
+pub const ROW_LAST_ERROR: &str = "Last error";
+/// The row of the cause of a socket block's latest error, its name in `Comm.SocketError`.
+pub const ROW_CAUSE: &str = "Cause";
+/// The row of what to check for a socket block's latest error (specification 49 §7).
+pub const ROW_CHECK: &str = "What to check";
 /// The connector row of the connection's lifecycle (specification 25 §5.5).
 pub const ROW_CONNECTION: &str = "Connection";
 /// The connector row of the connection's health.

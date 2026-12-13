@@ -9,6 +9,7 @@
 //! - `servers`: where a server listens, its clients, what proves it and what it exposes.
 //! - `ads_client`: the ADS client's devices, ports, state and settings.
 //! - `live`: the connector rows, the live values, the last time seen and the response time.
+//! - `sockets`: a socket block's link name and latest error.
 //!
 //! `Test` needs the connection's runtime to answer; otherwise it stays visible but disabled with
 //! its reason. An OPC UA client of several connections offers one `Test` for each, naming it.
@@ -17,6 +18,7 @@ pub(crate) mod ads_client;
 mod fields;
 mod live;
 mod servers;
+mod sockets;
 
 use std::collections::BTreeMap;
 
@@ -499,13 +501,16 @@ pub(crate) fn plain_summary(endpoint: &Endpoint) -> Vec<Row> {
 }
 
 /// The rows of a connection whose protocol the catalog does not describe: its protocol's product
-/// name, its role word and its state, in the tone `dot`.
+/// name, its role word and its state, in the tone `dot`, then a socket block's link and latest
+/// error.
 fn plain_rows(protocol_name: &str, role_word: &str, endpoint: &Endpoint, dot: Tone) -> Vec<Row> {
-    vec![
+    let mut rows = vec![
         row(texts::ROW_PROTOCOL, protocol_name),
         row(texts::ROW_ROLE, role_word),
         state_row(endpoint, dot),
-    ]
+    ];
+    rows.extend(sockets::rows(endpoint));
+    rows
 }
 
 /// The summary of a connection whose protocol the catalog describes: its name, where a server

@@ -29,6 +29,7 @@ pub(super) fn runtime_node(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) ->
     );
     endpoints.extend(service_endpoints(runtime_id, inputs));
     endpoints.extend(service_client_endpoints(runtime_id, inputs.state));
+    endpoints.extend(socket_link_endpoints(runtime_id, &inputs.state.traffic));
 
     let metrics = inputs
         .state

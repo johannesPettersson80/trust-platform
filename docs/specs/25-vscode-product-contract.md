@@ -1828,6 +1828,23 @@ is specific to boards.
   state is the health of its heartbeat and its detail the age of its last
   heartbeat (`last heartbeat 0.4 s ago, every 0.5 s`); before its first
   heartbeat it is `Configured`, and no draft.
+- A socket block of the running program (specification 49 §9; specification
+  11 §6.8.1a, "Program socket blocks") is a connection of the type
+  `TCP client` or `TCP server`, named after its instance path, with the role
+  word `CLIENT` or `SERVER`. Its state is its link's, as a `Comm.Link` block
+  reads it: `Connecting` while a client connects or a server waits for a
+  client, which the runtime observes, so it is drawn solid in the neutral tone
+  and needs no attention; `Connected`; `Error` while the link is `Failed`,
+  which the issues list shows as a fault (§5.11); and `Disabled`. Its detail
+  is its link's `Detail`. Once the program stops it reads `Stopped`, with the
+  detail `the program stopped`. Its inspector shows the rows
+  `Protocol`, `Role` and `State`, then `Link`, the link's name that a
+  `Comm.Link` block takes (`tcp:Main.Logix.Client`), and `Last error` while
+  the block has one, followed by `Cause`, its cause's name (`Refused`), and
+  `What to check`, as specification 49 §7 gives them; a stopped block keeps
+  those its last scan showed. It is
+  no draft, has no settings to edit, and offers no `Test` (specification 49
+  §9).
 - Devices and systems at the other end (external and shared systems, and
   EtherCAT SubDevices) are cards that show their name, what they present (for
   example `MQTT broker`), their status, and, when the runtime reports them, the
@@ -3087,12 +3104,15 @@ that its easier to read them".)
 
 ### 12.3 Errors while typing
 
-- While `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` is open,
-  VS Code shows what the runtime refuses in it, in the runtime's own words, as
-  an error in the file and in Problems, and updates it as the file is typed
-  (owner, 10 December 2026, checklist G587 D). The check is the one that
-  Compile makes of the file's text (`trust-runtime check`, §6.10), so the
-  error goes when the file passes it. A check that needs more than the file's
+- While `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` or
+  `opcua_client.toml` is open, VS Code shows what the runtime refuses in it, in
+  the runtime's own words, as an error in the file and in Problems, and updates
+  it as the file is typed (owner, 10 December 2026, checklist G587 D;
+  `simulation.toml` since checklist G669, 13 December 2026). The check is the
+  one that Compile makes of the file's text (`trust-runtime check`,
+  specification 11 §6.8.1c), so the error goes when the file passes it; for
+  `simulation.toml` it is the simulation's own reading of the file when the
+  runtime starts. A check that needs more than the file's
   text, such as whether the program declares the `[resource]` that the file
   names, comes with Compile and Start; the names of the program's variables
   that the file holds are underlined as §12.6 says.
@@ -3118,9 +3138,12 @@ that its easier to read them".)
     section around them that the file has once;
   - a message that names no setting of the file but quotes a text that one key
     of the file holds: that key;
+  - a message that quotes a text that one list of the file holds: that text,
+    such as a plant's command source `"Main.Levels[1]"` in `simulation.toml`,
+    which the simulation refuses as neither an address nor a program variable;
   - else the file's first line.
 - The error's code is that of Compile's issue for the file: `config.runtime`,
-  `config.io`, `config.ads` or `config.opcua_client`. The error goes when the
+  `config.io`, `config.simulation`, `config.ads` or `config.opcua_client`. The error goes when the
   file closes; Compile's own issues stay until the next Compile, as they do
   for the sources.
 
@@ -3226,7 +3249,7 @@ that its easier to read them".)
   | `runtime.toml` | `producer_instance`, and each text of `producer_instances`, in `[runtime.openot]` | a function block instance that a program instance declares, by the instance's name and its own: `Main.OotProducer` (specification 27 §12.1) |
   | `opcua_client.toml` | `var` of each entry of `points` | a global variable, by its name, which may begin with `global.`: `conveyor_speed` or `global.conveyor_speed` |
   | `ads.toml` | `var` of each entry of `points` | a global variable, by its name: `line1_temp` |
-  | `simulation.toml` | each text of `command_sources` and of `feedback_targets` of a `[[plants]]` plant that is no address, which begins with `%`, and no `pid:` target; a text that is no path of names, such as `Main.Levels[1]`, is the runtime's to refuse and is not read here | a variable of the program that holds a number, by its path as `publish` names a variable, but without an array element: `Main.Command`, `gCommand`, `GVL_IO.lrPumpCommand`, `Main.Valve.Position` (specification 46 §13.1, §13.2) |
+  | `simulation.toml` | each text of `command_sources` and of `feedback_targets` of a `[[plants]]` plant that is no address, which begins with `%`, and no `pid:` target; a text that is no path of names, such as `Main.Levels[1]`, is the runtime's to refuse (§12.3) and is not read here | a variable of the program that holds a number, by its path as `publish` names a variable, but without an array element: `Main.Command`, `gCommand`, `GVL_IO.lrPumpCommand`, `Main.Valve.Position` (specification 46 §13.1, §13.2) |
   | `simulation.toml` | the path after `pid:` in a text of `feedback_targets` | an instance of the Control library's `PID`, whose measurement the plant gives: `pid:Main.TIC101` (specification 46 §13.2) |
 
 - A variable is named as the runtime names it (specification 10 §11.1.2): a

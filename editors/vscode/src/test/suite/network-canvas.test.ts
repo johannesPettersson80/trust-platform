@@ -477,6 +477,53 @@ suite("Network Canvas", function () {
     );
   });
 
+  test("a connection's tile is titled with the server's product name of its protocol", async () => {
+    // Specification 25 §5.13 and §5.15: the server words each connection's protocol, a socket block of the program as
+    // `TCP client` or `TCP server` and a Modbus TCP connection as `Modbus TCP`, and the tile draws that word. Catches a
+    // tile titled from the canvas's own table, which reads `tcp` and `tcp server`. The add flow's draft, which the canvas
+    // places at the drop, is titled with the name of the protocol dropped.
+    const topology = fleetTopology();
+    topology.hosts[0]?.runtimes[0]?.endpoints.push(
+      {
+        id: "endpoint:runtime-a:tcp:Main.Scale",
+        kind: "client",
+        protocol: "tcp",
+        name: "Main.Scale",
+        role: "client",
+        health: "connected",
+        detail: "10.0.0.9:4001, open 3 s, 12 B in, 4 B out",
+        owned: false,
+        supports_test: false,
+      },
+      {
+        id: "endpoint:runtime-a:tcp_server:Main.Hmi",
+        kind: "service",
+        protocol: "tcp_server",
+        name: "Main.Hmi",
+        role: "server",
+        health: "connecting",
+        detail: "every interface, port 2000",
+        owned: false,
+        supports_test: false,
+      }
+    );
+    const { graph } = await served(topology);
+    const runtime = graph.hosts[0]?.runtimes[0];
+    assert.ok(runtime, "the fleet's first runtime");
+    const nodes = buildGraph(graph, { runtimeId: runtime.id, protocol: "modbus" }).nodes;
+    const title = (id: string) =>
+      (nodes.find((node) => node.id === id)?.data as EndpointNodeData | undefined)?.protocolName;
+    assert.deepStrictEqual(
+      [
+        graphEndpoint(graph, "Main.Scale").id,
+        graphEndpoint(graph, "Main.Hmi").id,
+        graphEndpoint(graph, "Modbus meter").id,
+        "draft:modbus",
+      ].map(title),
+      ["TCP client", "TCP server", "Modbus TCP", "Modbus"]
+    );
+  });
+
   test("runtime rolls health up from raw endpoint evidence; host stays reachability", async () => {
     const { answer, graph } = await served(fleetTopology());
     assert.ok(answer.fleet, "expected the server's fleet view");

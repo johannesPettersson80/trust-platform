@@ -5852,6 +5852,37 @@ every 0.5 s` (without the period when the heartbeat named none), or `no heartbea
 started`. A service whose token is revoked is no longer listed. The offline
 topology lists no service clients, since it has no runtime evidence.
 
+###### Program socket blocks
+
+A running computer runtime's topology lists each socket block of its program among its endpoints,
+after its service clients, so that Devices & Connections shows the block like any other link
+(specification 49 §9, specification 42 §2): a `TcpClient` with kind `client`, protocol `tcp` and
+role `client`, and a `TcpServer` with kind `service`, protocol `tcp_server` and role `server`, in
+the order of their links' names. Each is named after the block's instance path
+(`Main.Logix.Client`), with the ID `endpoint:<runtime>:<link>`, `<link>` being its link's name
+(`endpoint:plc:tcp:Main.Logix.Client`), which its `params` hold as `link`: the name that a
+`Comm.Link` block and the `comm.traffic` request take. Its `address` is where the block connects,
+its `Host` and `Port` (`10.0.0.5:44818`), or where it listens, its `LocalHost` and `Port`, with
+`0.0.0.0` for every interface (`0.0.0.0:2000`). Its `live` payload holds the block's latest error
+while it has one, and is absent otherwise (specification 49 §7): the block's `LastError` as
+`last_error`, the name its cause has in `Comm.SocketError` as `cause` (`Refused`), and what to
+check as `check` (`nothing listens on that port of the host: …`). A stopped block keeps them.
+
+Its health follows its link's state (specification 42 §3): `connecting` while the link is
+`Connecting`, `connected` while it is `Connected`, `error` while it is `Failed`, and `disabled`
+while it is `Disabled`, as a block is before the program first calls it (specification 49 §4 item
+1). Its detail is its link's `Detail` (`10.0.0.5:44818, attempt 37, next in 4 s`), or `switched off`
+for a block whose `Enable` is FALSE, whose `Detail` is empty. Its health is as of the program's last
+scan. Its address, detail and `live` payload are as of a scan less than half a second before that
+one: the runtime takes them at each scan at which the program's blocks or a link's state change, and
+otherwise at most every half second, so that a short cycle does not word each block's `Detail` at
+every scan. While the debugger holds the program they stay as the hold found them. Once the program
+stops, the runtime lists its blocks until it starts again, with the health `stopped` and the detail
+`the program stopped`, keeping the address and the `live` payload of the last scan that took them,
+so that a block whose communication failed can still be found and its traffic read (specification 49
+§8 item 3). A block that an online change removed is no longer listed from the changed program's
+first scan. The offline topology lists no socket blocks, since it has no runtime evidence.
+
 Fleet topology schema version 4 contains `hosts`, `links`, `shared`, and
 `external` arrays and omits an empty `discovered` array. IDs are deterministic
 ASCII projection keys. The common sanitizer lowercases ASCII alphanumeric
@@ -6910,7 +6941,7 @@ both, `--sources src --sources vendor/stubs`, and so takes no other tree of
 from the project root.
 
 The command validates required `runtime.toml` and `io.toml` files plus optional
-`ads.toml` and `opcua_client.toml` files, inspects the complete source and local
+`simulation.toml`, `ads.toml` and `opcua_client.toml` files, inspects the complete source and local
 dependency layout, and checks valid layouts with the build's front end and its
 generator for this computer's CPU (specification 44 §4.1), without the toolchain
 for a project without a Rust crate. A project whose Rust crate declares Rust
@@ -6921,7 +6952,12 @@ module by the toolchain's `cargo check`, offline, in the build's work folder
 (`build/native/<triple>/`), where cargo keeps what it checked as the build keeps
 what it compiled. The crate's errors and warnings are issues as the build
 reports them (section 6.8.1d; specification 48 RU-44), and a warning leaves the
-check passed. A project whose `trust.toml` gives its services `writes` (specification 48 RU-63) has
+check passed. A `simulation.toml` is read as the bundle's load reads it when the runtime starts, in
+any mode and whatever its `enabled` says (specification 46): a plant whose command source or
+feedback target is neither an address nor a path of names, such as `Main.Levels[1]`, a plant whose
+model takes another number of signals, or a feedback target that two plants own, fails the check
+with the code `config.simulation` and the simulation's words, instead of the project's start
+(checklist G669, 13 December 2026). A project whose `trust.toml` gives its services `writes` (specification 48 RU-63) has
 each path checked as the build checks it: the check writes the program's areas, variables and types
 as the image's tables, without a module and without the toolchain, and resolves each path against
 them, so that a path no write may reach fails the check with the build's words (specification 44

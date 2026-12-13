@@ -73,19 +73,19 @@ impl PlantSignal {
         if let Some(instance) = text.strip_prefix(CONTROLLER_PREFIX) {
             if role != "feedback" {
                 return super::validation::invalid(format!(
-                    "plant {role} cannot be a Control.PID measurement: {text}"
+                    "plant {role} cannot be a Control.PID measurement: '{text}'"
                 ));
             }
             if !is_path(instance) {
                 return super::validation::invalid(format!(
-                    "plant {role} names no Control.PID instance path: {text}"
+                    "plant {role} names no Control.PID instance path: '{text}'"
                 ));
             }
             return Ok(Self::Controller(instance.to_string()));
         }
         if !is_path(text) {
             return super::validation::invalid(format!(
-                "plant {role} is neither an address nor a program variable: {text}"
+                "plant {role} is neither an address nor a program variable: '{text}'"
             ));
         }
         Ok(Self::Symbol(text.to_string()))

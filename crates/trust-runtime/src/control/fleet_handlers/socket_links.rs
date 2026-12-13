@@ -1,0 +1,85 @@
+//! The fleet topology's socket blocks (specification 11 §6.8.1a, "Program socket blocks";
+//! specification 49 §9): each `Comm.TcpClient` and `Comm.TcpServer` of the program, as the
+//! program's scans last showed its link, or stopped since the program stopped.
+
+use serde_json::json;
+use trust_runtime_core::sockets::client::LinkState;
+
+use super::endpoint_id;
+use crate::control::{LinkView, TrafficStore};
+use crate::fleet_topology::FleetEndpoint;
+
+/// The address of every interface, which a server whose `LocalHost` is empty listens on.
+const EVERY_INTERFACE: &str = "0.0.0.0";
+
+/// The socket blocks of the runtime `runtime_id`, whose links `traffic` keeps.
+pub(super) fn socket_link_endpoints(
+    runtime_id: &str,
+    traffic: &TrafficStore,
+) -> Vec<FleetEndpoint> {
+    endpoints_of(runtime_id, traffic.link_views())
+}
+
+/// The endpoints of the socket blocks whose links `views` show, in the runtime `runtime_id`: one
+/// for each, in the order of their links' names.
+fn endpoints_of(runtime_id: &str, mut views: Vec<LinkView>) -> Vec<FleetEndpoint> {
+    views.sort_by(|one, other| one.link.cmp(&other.link));
+    views
+        .iter()
+        .map(|view| socket_link(runtime_id, view))
+        .collect()
+}
+
+/// The endpoint of the socket block whose link `view` shows: its health follows the link's state,
+/// `stopped` once the program stopped, and its detail is the link's `Detail`, `switched off` while
+/// the block is, or `the program stopped`. Its `live` payload holds the block's latest error, its
+/// cause's name and what to check, while it has one (specification 49 §7).
+fn socket_link(runtime_id: &str, view: &LinkView) -> FleetEndpoint {
+    let (kind, protocol, role) = if view.serves {
+        ("service", "tcp_server", "server")
+    } else {
+        ("client", "tcp", "client")
+    };
+    let (health, detail) = match view.state {
+        None => ("stopped", "the program stopped"),
+        Some(LinkState::Disabled) => ("disabled", "switched off"),
+        Some(LinkState::Connecting) => ("connecting", view.detail.as_str()),
+        Some(LinkState::Connected) => ("connected", view.detail.as_str()),
+        Some(LinkState::Failed) => ("error", view.detail.as_str()),
+    };
+    let address = view.target.as_ref().map(|(host, port)| {
+        let host = if view.serves && host.is_empty() {
+            EVERY_INTERFACE
+        } else {
+            host.as_str()
+        };
+        format!("{host}:{port}")
+    });
+    let live = (!view.last_error.is_empty()).then(|| {
+        json!({
+            "last_error": view.last_error,
+            "cause": view.cause.name(),
+            "check": view.cause.check(),
+        })
+    });
+    FleetEndpoint {
+        id: endpoint_id(runtime_id, &view.link),
+        kind: kind.to_string(),
+        protocol: protocol.to_string(),
+        name: view.path.to_string(),
+        address,
+        role: Some(role.to_string()),
+        health: health.to_string(),
+        detail: detail.to_string(),
+        live,
+        params: Some(json!({ "link": view.link.as_str() })),
+        children: Vec::new(),
+        owned: false,
+        supports_test: false,
+        source: Some("self".to_string()),
+    }
+}
+
+#[cfg(test)]
+#[path = "socket_links_tests.rs"]
+mod tests;

@@ -25,6 +25,7 @@ mod plant;
 pub mod speed;
 #[path = "simulation/values.rs"]
 mod values;
+pub(crate) use file::read_simulation_toml;
 pub use file::simulation_toml_schema;
 use plant::PlantSystem;
 pub(crate) use plant::SUPPORTED_MODEL_KINDS;

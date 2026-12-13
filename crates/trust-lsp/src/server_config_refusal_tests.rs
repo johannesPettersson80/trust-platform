@@ -1,8 +1,7 @@
-//! The runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml`,
-//! which the server gives while the file is typed (specification 14 §6.6.12; specification 25
-//! §12.3): published to a client that does not pull diagnostics, as the settings file's warnings
-//! are, and answered to a pull; and the publishing of an open `simulation.toml`'s underlines,
-//! which the runtime does not check (specification 25 §12.6).
+//! The runtime's refusal of an open `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` or
+//! `opcua_client.toml`, which the server gives while the file is typed (specification 14 §6.6.12;
+//! specification 25 §12.3): published to a client that does not pull diagnostics, as the settings
+//! file's warnings are, and answered to a pull.
 
 use std::time::Duration;
 
@@ -31,8 +30,8 @@ fn opened(uri: &Url, text: &str) -> DidOpenTextDocumentParams {
     }
 }
 
-/// The client's change, to version `version`, of the text between `from` and `to` on line 1, the
-/// driver's name in `TAKEN`, to `name`.
+/// The client's change, to version `version`, of the text between `from` and `to` on line 1, such
+/// as the driver's name in `TAKEN`, to `name`.
 fn name_typed(
     uri: &Url,
     version: i32,
@@ -189,20 +188,30 @@ async fn a_file_whose_diagnostics_the_server_does_not_give_gets_nothing() {
     assert!(socket.next().now_or_never().is_none(), "sent on open");
 }
 
-/// A client that does not pull diagnostics gets the underlines of an open `simulation.toml`, whose
-/// plants' signals name variables of the program though the runtime does not check the file
-/// (specification 25 §12.6, specification 14 §6.6.12): a list when it opens, empty here, with no
-/// refusal of `seed = -1`, which the runtime checks only when the simulation starts, and an empty
-/// list when it closes. Wrong behaviour caught: the underlines of a plant's signals never
-/// published to such a client, or left in the editor after the close.
+/// A client that does not pull diagnostics gets the refusal of an open `simulation.toml` that the
+/// simulation makes when it starts, which Compile now makes too (specification 14 §6.6.12,
+/// specification 25 §12.3, specification 11 §6.8.1c): `seed = -1`, which is neither a whole number
+/// nor `"random"` (specification 46 §3.1), on the value, line 1 from column 7 to 9, with the code
+/// `config.simulation`; an empty list once the seed is 1, and when the file closes. Wrong
+/// behaviour caught: a file that Start refuses shown without an error while it is typed, or the
+/// error left in the editor after the fix or the close.
 #[tokio::test(flavor = "current_thread")]
-async fn a_push_client_gets_the_underlines_of_a_simulation_toml() {
+async fn a_push_client_gets_the_simulations_refusal_of_a_simulation_toml() {
     let (client, mut service, mut socket) = test_client_with_socket();
     initialize_test_client(&mut service).await;
     let server = StLanguageServer::new(client);
     let simulation = uri("simulation.toml");
 
     handled(server.did_open(opened(&simulation, "[simulation]\nseed = -1\n"))).await;
+    assert_eq!(
+        next_published(&mut socket, &simulation).await,
+        vec![(
+            "config.simulation".into(),
+            "simulation.seed must be an integer from 0 to 18446744073709551615 or 'random'".into(),
+            Range::new(Position::new(1, 7), Position::new(1, 9)),
+        )]
+    );
+    handled(server.did_change(name_typed(&simulation, 2, (7, 9), "1"))).await;
     assert_eq!(next_published(&mut socket, &simulation).await, Found::new());
     handled(server.did_close(closed(&simulation))).await;
     assert_eq!(next_published(&mut socket, &simulation).await, Found::new());

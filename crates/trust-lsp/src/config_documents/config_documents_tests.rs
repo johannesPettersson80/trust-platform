@@ -868,12 +868,12 @@ fn the_server_registers_the_documents_their_hover_completion_and_definition_only
     assert_eq!(ids.len(), registrations.len());
 }
 
-/// The store gives the runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or
-/// `opcua_client.toml`: none where the runtime takes the text, one diagnostic with the code of
-/// Compile's issue where it refuses it, and nothing for another configuration document or for a
-/// file that is not open (specification 14 §6.6.12). Wrong behaviour caught: an error in a file
-/// that the runtime takes, a refusal of a file that the runtime does not check, such as
-/// `simulation.toml`, or an error left after the file closes.
+/// The store gives the runtime's refusal of an open `runtime.toml`, `io.toml`, `simulation.toml`,
+/// `ads.toml` or `opcua_client.toml`: none where the runtime takes the text, one diagnostic with
+/// the code of Compile's issue where it refuses it, and nothing for another configuration document
+/// or for a file that is not open (specification 14 §6.6.12). Wrong behaviour caught: an error in a
+/// file that the runtime takes, a refusal of a file that the runtime does not check, such as
+/// `fleet.toml`, or an error left after the file closes.
 #[test]
 fn an_open_file_that_the_runtime_checks_gives_its_refusal() {
     let documents = ConfigDocuments::default();
@@ -908,32 +908,20 @@ fn an_open_file_that_the_runtime_checks_gives_its_refusal() {
     assert!(documents.close(&uri("/line/io.toml")));
     assert_eq!(documents.refusal_diagnostics(&uri("/line/io.toml")), None);
 
-    assert!(opened(
-        &documents,
-        "/simulation.toml",
-        "[simulation]\nseed = -1\n"
-    ));
-    assert_eq!(
-        documents.refusal_diagnostics(&uri("/simulation.toml")),
-        None
-    );
+    assert!(opened(&documents, "/fleet.toml", "[fleet]\nname = 1\n"));
+    assert_eq!(documents.refusal_diagnostics(&uri("/fleet.toml")), None);
     assert_eq!(documents.refusal_diagnostics(&uri("/runtime.toml")), None);
 
     for checked in [
         "/runtime.toml",
         "/io.toml",
+        "/simulation.toml",
         "/ads.toml",
         "/opcua_client.toml",
     ] {
         assert!(is_checked_by_runtime(&uri(checked)), "{checked}");
     }
-    for unchecked in [
-        "/simulation.toml",
-        "/fleet.toml",
-        "/trust.toml",
-        "/trust-lsp.toml",
-        "/main.st",
-    ] {
+    for unchecked in ["/fleet.toml", "/trust.toml", "/trust-lsp.toml", "/main.st"] {
         assert!(!is_checked_by_runtime(&uri(unchecked)), "{unchecked}");
     }
 }
