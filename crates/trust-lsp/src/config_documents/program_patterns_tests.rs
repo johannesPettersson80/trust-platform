@@ -80,8 +80,16 @@ fn runtime_toml_holds_the_historians_include_and_its_mode() {
         listed,
         vec![
             ("Main.*".to_owned(), PatternList::HistorianInclude, true),
-            ("Main.Levels[1]".to_owned(), PatternList::HistorianInclude, true),
-            ("Main.Speed".to_owned(), PatternList::HistorianInclude, false),
+            (
+                "Main.Levels[1]".to_owned(),
+                PatternList::HistorianInclude,
+                true
+            ),
+            (
+                "Main.Speed".to_owned(),
+                PatternList::HistorianInclude,
+                false
+            ),
         ]
     );
     assert_eq!(read.historian_mode, Some(RecordingMode::Allowlist));
