@@ -543,3 +543,95 @@ fn a_programs_temporaries_and_externals_are_not_listed() {
     names.sort();
     assert_eq!(names, vec!["Level".to_owned(), "Mixer.Speed".to_owned()]);
 }
+
+/// A program with an instance of a block that extends another, an instance of `TON` and a variable
+/// that holds a value of its own; the base block has an input, an output, an in-out, a variable, a
+/// temporary and a method with a variable of its own.
+const BLOCKS: &str = "\
+FUNCTION_BLOCK Valve
+VAR_INPUT
+    Open : BOOL;
+END_VAR
+VAR_OUTPUT
+    Opened : BOOL;
+END_VAR
+VAR_IN_OUT
+    Command : INT;
+END_VAR
+VAR
+    Count : INT;
+END_VAR
+VAR_TEMP
+    Scratch : INT;
+END_VAR
+METHOD Reset
+VAR
+    Step : INT;
+END_VAR
+END_METHOD
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK SafeValve EXTENDS Valve
+VAR
+    Interlock : BOOL;
+END_VAR
+END_FUNCTION_BLOCK
+
+PROGRAM Line
+VAR
+    Inlet : SafeValve;
+    Delay : TON;
+    Speed : INT;
+END_VAR
+END_PROGRAM
+";
+
+/// The members of an instance are the variables that the compiled program lists under it
+/// (specification 44 §5.7): the base block's input, output and variable, then the block's own
+/// variable, each named below the instance and of no program instance; a standard block's inputs
+/// and outputs (IEC 61131-3 Table 46, `TON`: `IN`, `PT`, `Q`, `ET`); and none for a variable that
+/// is no instance. Catches a base's members left out, an in-out, a temporary or a method's variable
+/// listed, which hold no value of the instance's, and a member named without its instance.
+#[test]
+fn an_instances_members_are_listed_as_the_runtime_names_them() {
+    let project = Project::new(&[BLOCKS]);
+    let paths = ProgramPaths::new(&project.db, FileId(0));
+    let variables = paths.variables();
+    let members_of = |name: &str| -> Vec<(String, Option<String>, String)> {
+        let variable = variables
+            .iter()
+            .find(|variable| variable.name == name)
+            .unwrap_or_else(|| panic!("{name} listed"));
+        paths
+            .members(variable)
+            .into_iter()
+            .map(|member| {
+                (
+                    member.name.to_string(),
+                    member.program.map(|program| program.to_string()),
+                    member.member.to_string(),
+                )
+            })
+            .collect()
+    };
+    let member = |name: &str, own: &str| (name.to_owned(), None, own.to_owned());
+    assert_eq!(
+        members_of("Line.Inlet"),
+        vec![
+            member("Line.Inlet.Open", "Open"),
+            member("Line.Inlet.Opened", "Opened"),
+            member("Line.Inlet.Count", "Count"),
+            member("Line.Inlet.Interlock", "Interlock"),
+        ]
+    );
+    assert_eq!(
+        members_of("Line.Delay"),
+        vec![
+            member("Line.Delay.IN", "IN"),
+            member("Line.Delay.PT", "PT"),
+            member("Line.Delay.Q", "Q"),
+            member("Line.Delay.ET", "ET"),
+        ]
+    );
+    assert_eq!(members_of("Line.Speed"), Vec::new());
+}

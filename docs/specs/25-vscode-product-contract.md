@@ -3322,7 +3322,7 @@ that its easier to read them".)
   is a name of a file in a folder whose program the editor does not analyse.
   It is not the runtime's refusal of the file's text (§12.3), and both show
   where both apply.
-- **Patterns.** Three lists of `runtime.toml` hold glob patterns over the
+- **Patterns.** Four lists of `runtime.toml` hold glob patterns over the
   names of the program's variables, in which `*` stands for any text, `?` for
   one character and `[...]` for one of a set (owner, 10 December 2026, checklist
   G589, the proposal that a pattern shows its matches on hover and a pattern
@@ -3334,6 +3334,7 @@ that its easier to read them".)
   | `expose` in `[runtime.opcua]` | the variables that the OPC UA server can publish: each global by its name and each variable of a program instance as `Instance.Variable`, but no instance of a function block or a class, no hidden variable (specification 10 §4.8) and no variable of a type that the server does not publish (specification 11, "OPC UA server surface, security, and cold start") |
   | `expose` in `[runtime.ads_server]` | the globals that the ADS server can publish, each as `global.Name`, or `<namespace>.global.Name` with a `symbol_namespace`, and by its name alone, but no instance and no global of a type that the server does not publish (specification 11, "ADS server runtime publication and lifecycle") |
   | `writable` in `[runtime.ads_server]` | the globals that the patterns of `expose` publish, named as there |
+  | `include` in `[runtime.observability]` | the variables that the historian can record: each global by its name and each variable of a program instance as `Instance.Variable`, a structure and an instance of a function block or a class by each of its members (`Main.Recipe.Temp`, `Main.Timer.Q`), and an array by each of its elements, named by its declared subscripts (`Main.Levels[1]`), each of a type that the historian records (specification 11, "Runtime historian recording and export contract"); an entry that equals a name records it, though as a pattern its `[1]` matches only the character `1` |
 
   A name is the variable's as its declaration writes it, as the runtime names
   it; the server's limit on how many it publishes, `max_nodes` or
@@ -3344,16 +3345,23 @@ that its easier to read them".)
     `Main.Speed` and `Pressure`. The ADS server's names are listed as it
     publishes them, `global.Level`. The hover lists at most 20 names and then
     says how many more the pattern matches. Hovering the setting's key still
-    describes the setting (§12.2).
+    describes the setting (§12.2). The historian records every variable while
+    `mode` is `all`, its default, and `include` chooses what it records only
+    in `allowlist` mode: in `all` mode the hover of an `include` entry ends
+    with ``While `mode` is `all`, the historian records every variable:
+    `include` chooses what it records only in `allowlist` mode.``
   - **Underline.** A pattern that matches no name is underlined as a warning,
     and Problems lists it from truST with the code `config.pattern`:
     ``No variable that the OPC UA server can publish matches `Main.Spd*`: the
     server publishes nothing for it.``, ``No global that the ADS server can
     publish matches `global.Lvl`: the server publishes nothing for it.``, or
     ``No global that `expose` publishes matches `global.Setpont`: it makes
-    nothing writable.`` Where a name matches it when letter case is ignored,
-    the message ends with the first such name: `` Letter case counts:
-    `Main.Speed` differs from it only in case.``
+    nothing writable.``, or ``No variable that the historian can record
+    matches `Main.Lvl*`: the historian records nothing for it.`` Where a name
+    matches it when letter case is ignored, the message ends with the first
+    such name: `` Letter case counts: `Main.Speed` differs from it only in
+    case.`` An `include` entry is underlined only in `allowlist` mode, where
+    it chooses what the historian records.
 
   A text that is no glob pattern, such as `Main.[`, is neither listed nor
   underlined here: the runtime refuses the file (§12.3); nor is a pattern of
@@ -3365,10 +3373,15 @@ that its easier to read them".)
   globals to `writable`. A pattern that
   holds a `%`, which only the name of a directly represented variable such as
   `%IX0.1` holds (IEC 61131-3 §6.5.5, Table 16), is neither listed nor
-  underlined either: the editor does not list those variables. An empty text
-  is not underlined, nor is a pattern of a file in a folder whose program the
-  editor does not analyse. The hover and the underline follow the program, as
-  a name's do.
+  underlined either: the editor does not list those variables. Nor is an
+  `include` entry where the program holds more than 100,000 values, counting
+  the value of each variable, member and element, each element as one at
+  least, such as one of a structure without members, and each instance of a
+  function block or a class: the editor does not list so many, so that a
+  large array, or a bound mistyped as one, does not hold it up. An empty
+  text is not underlined, nor is a pattern of a file in a folder whose program
+  the editor does not analyse. The hover and the underline follow the
+  program, as a name's do.
 - The program is what the editor analyses for the project, its sources and
   libraries, with the text of each open source as it is typed. A name that
   names nothing of the program shows no variable's hover and goes nowhere.

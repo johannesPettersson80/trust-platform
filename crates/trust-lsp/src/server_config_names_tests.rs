@@ -530,6 +530,8 @@ async fn the_examples_names_go_to_their_declarations() {
     }
 }
 
+#[path = "server_config_include_tests.rs"]
+mod include;
 #[path = "server_config_pattern_tests.rs"]
 mod patterns;
 #[path = "server_config_name_rename_tests.rs"]

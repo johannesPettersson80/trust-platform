@@ -7,7 +7,7 @@ use smol_str::SmolStr;
 use trust_hir::types::{ReferenceSpelling, StructField, TypeRegistry, UnionVariant};
 use trust_hir::{Type, TypeId};
 
-use super::starting_value;
+use super::{starting_value, value_count, whole_starting_value};
 use crate::value::Value;
 
 /// Whether the OPC UA server publishes a variable of `type_id`: its projection keeps the value.
@@ -248,4 +248,86 @@ fn an_array_within_a_structure_holds_one_element_in_each_dimension() {
         one(overlay.field("Raw")),
         (vec![Value::Byte(0)], vec![(0, 0)])
     );
+}
+
+/// A whole starting value holds every element of an array, each its element type's starting
+/// value, under the array's declared bounds, within a structure too: `ARRAY[1..2, 0..1] OF INT`
+/// holds four `INT`s, and `Frame`'s `Data : ARRAY[0..2] OF BYTE` its three `BYTE`s. Catches an
+/// array whose one element stands for the rest, whose other elements the historian would then not
+/// name (specification 11).
+#[test]
+fn a_whole_starting_value_holds_every_element() {
+    let mut registry = TypeRegistry::new();
+    let grid = registry.register_array(TypeId::INT, vec![(1, 2), (0, 1)]);
+    let bytes = registry.register_array(TypeId::BYTE, vec![(0, 2)]);
+    let frame = registry.register_struct("Frame", vec![field("Data", bytes)]);
+    let Some(Value::Array(grid)) = whole_starting_value(&registry, grid) else {
+        panic!("an array's whole starting value");
+    };
+    assert_eq!(
+        grid.elements(),
+        &[Value::Int(0), Value::Int(0), Value::Int(0), Value::Int(0)]
+    );
+    assert_eq!(grid.dimensions(), &[(1, 2), (0, 1)]);
+    let Some(Value::Struct(frame)) = whole_starting_value(&registry, frame) else {
+        panic!("a structure's whole starting value");
+    };
+    let Some(Value::Array(data)) = frame.field("Data") else {
+        panic!("an array's whole starting value within a structure");
+    };
+    assert_eq!(
+        data.elements(),
+        &[Value::Byte(0), Value::Byte(0), Value::Byte(0)]
+    );
+}
+
+/// The values of a whole starting value are counted before it is built: one for an `INT`, four for
+/// `ARRAY[1..2, 0..1] OF INT`, five for `Pair`, a structure of that array and a `DINT`, fifteen for
+/// `ARRAY[1..3] OF Pair`, none for an instance of a function block, which holds no value of its
+/// own, and as many as can be counted for `Node`, which holds itself. Each element of an array
+/// counts one at least: `Empty`, a structure without members, holds no value, yet
+/// `ARRAY[1..200000] OF Empty` counts 200,000, `ARRAY[1..4] OF ARRAY[1..0] OF INT` four and
+/// `ARRAY[1..3] OF Pump` three, an instance each. Catches an array, or a structure, counted as one
+/// value, an instance counted as one, a type that holds itself counted without end, and an array
+/// whose elements hold no value counted as none, which passes a limit and is then built element by
+/// element.
+#[test]
+fn the_values_of_a_whole_starting_value_are_counted() {
+    let mut registry = TypeRegistry::new();
+    let grid = registry.register_array(TypeId::INT, vec![(1, 2), (0, 1)]);
+    let pair = registry.register_struct(
+        "Pair",
+        vec![field("Left", grid), field("Count", TypeId::DINT)],
+    );
+    let pairs = registry.register_array(pair, vec![(1, 3)]);
+    let pump = registry.register(
+        "Pump",
+        Type::FunctionBlock {
+            name: SmolStr::new("Pump"),
+        },
+    );
+    let node = registry.reserve("Node");
+    registry.replace(
+        node,
+        Type::Struct {
+            name: SmolStr::new("Node"),
+            fields: vec![field("Next", node)],
+        },
+    );
+    assert_eq!(value_count(&registry, TypeId::INT), 1);
+    assert_eq!(value_count(&registry, grid), 4);
+    assert_eq!(value_count(&registry, pair), 5);
+    assert_eq!(value_count(&registry, pairs), 15);
+    assert_eq!(value_count(&registry, pump), 0);
+    assert_eq!(value_count(&registry, node), u64::MAX);
+    let empty = registry.register_struct("Empty", Vec::new());
+    let empties = registry.register_array(empty, vec![(1, 200_000)]);
+    let hollow = registry.register_array(TypeId::INT, vec![(1, 0)]);
+    let hollows = registry.register_array(hollow, vec![(1, 4)]);
+    let pumps = registry.register_array(pump, vec![(1, 3)]);
+    assert_eq!(value_count(&registry, empty), 0);
+    assert_eq!(value_count(&registry, empties), 200_000);
+    assert_eq!(value_count(&registry, hollow), 0);
+    assert_eq!(value_count(&registry, hollows), 4);
+    assert_eq!(value_count(&registry, pumps), 3);
 }

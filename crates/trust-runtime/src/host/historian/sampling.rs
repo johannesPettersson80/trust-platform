@@ -192,6 +192,49 @@ fn compiled_samples(
         .collect()
 }
 
+/// The names that the historian records of a compiled program in `all` mode, in the order that it
+/// records them: its variables, given as the historian's sampling takes them, flattened by the
+/// rules of specification 11, "Runtime historian recording and export contract". The language
+/// server hands it the variables that it expects the compiled program to have, each holding its
+/// starting value, to list what an `include` entry of `runtime.toml` records (specification 25
+/// §12.6).
+#[must_use]
+pub fn recordable_names(
+    variables: &[crate::CompiledVariable],
+    value_of: &dyn Fn(u32) -> Option<Value>,
+    members_of: &dyn Fn(u32) -> Vec<crate::CompiledVariable>,
+) -> Vec<String> {
+    let config = HistorianConfig::default();
+    let mut values = Vec::<(String, HistorianValue)>::new();
+    for variable in variables {
+        flatten_compiled(variable, value_of, members_of, &config, &[], &mut values);
+    }
+    values.into_iter().map(|(name, _)| name).collect()
+}
+
+/// The names of `names` that the `include` entry `entry` records in `allowlist` mode: each that it
+/// equals or matches as a glob pattern.
+///
+/// # Errors
+///
+/// [`RuntimeError::InvalidConfig`] for an entry that is no glob pattern, which the runtime refuses
+/// to start with.
+pub fn included_names<'n>(
+    entry: &str,
+    names: &'n [String],
+) -> Result<Vec<&'n String>, RuntimeError> {
+    let config = HistorianConfig {
+        mode: RecordingMode::Allowlist,
+        include: vec![SmolStr::new(entry)],
+        ..HistorianConfig::default()
+    };
+    let patterns = compile_patterns(&config.include)?;
+    Ok(names
+        .iter()
+        .filter(|name| should_record(name, &config, &patterns))
+        .collect())
+}
+
 /// Records the compiled program's `variable` at its full name, an instance by its members.
 fn flatten_compiled(
     variable: &crate::CompiledVariable,

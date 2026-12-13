@@ -4,6 +4,20 @@ pub enum RecordingMode {
     Allowlist,
 }
 
+impl RecordingMode {
+    /// The mode that `text`, the `mode` of `[runtime.observability]`, names: `all` or `allowlist`,
+    /// whatever its letter case and the spaces around it; `None` for a text that names neither,
+    /// which the runtime refuses to start with.
+    #[must_use]
+    pub fn named(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "all" => Some(Self::All),
+            "allowlist" => Some(Self::Allowlist),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AlertRule {
     pub name: SmolStr,
