@@ -526,6 +526,7 @@ END_PROGRAM
         io_health: Arc::new(Mutex::new(Vec::new())),
         identify: trust_runtime::io::IdentifyHandle::new(),
         traces: trust_runtime::control::new_traces(),
+        traffic: trust_runtime::control::new_traffic(),
         runtime_id: None,
         logger: super::RuntimeLogger::new(super::LogLevel::Warn),
         mesh: None,

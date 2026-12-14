@@ -1828,6 +1828,31 @@ is specific to boards.
   state is the health of its heartbeat and its detail the age of its last
   heartbeat (`last heartbeat 0.4 s ago, every 0.5 s`); before its first
   heartbeat it is `Configured`, and no draft.
+- A socket block of the running program (specification 49 §9; specification
+  11 §6.8.1a, "Program socket blocks") is a connection of the type
+  `TCP client` or `TCP server`, named after its instance path, with the role
+  word `CLIENT` or `SERVER`. Its state is its link's, as a `Comm.Link` block
+  reads it: `Connecting` while a client connects or a server waits for a
+  client, which the runtime observes, so it is drawn solid in the neutral tone
+  and needs no attention; `Connected`; `Error` while the link is `Failed`,
+  which the issues list shows as a fault (§5.11); and `Disabled`. Its detail
+  is its link's `Detail`. Once the program stops it reads `Stopped`, with the
+  detail `the program stopped`. Its inspector shows the rows
+  `Protocol`, `Role` and `State`, then `Link`, the link's name that a
+  `Comm.Link` block takes (`tcp:Main.Logix.Client`), and `Last error` while
+  the block has one, followed by `Cause`, its cause's name (`Refused`), and
+  `What to check`, as specification 49 §7 gives them. Then come its link's
+  counters (specification 49 §8 item 7): `Connections` and `Failures`;
+  `Bytes`, what its connections carried each way, in the units of its
+  `Detail` (`1.2 MB in, 380 kB out`); and `Last in` and `Last out`, when
+  bytes last went each way, in UTC with microseconds
+  (`2026-12-13T10:15:42.123456Z`), as the traffic gives a piece's time, once
+  bytes went that way, each time under its label on the inspector's whole
+  width, so that it is not broken. A stopped block keeps its rows: its
+  latest error as the program's last scan left it, and its counters as the
+  stop left them, with what its connections did after that scan. It is no
+  draft, has no settings to edit, and offers no `Test` (specification 49
+  §9).
 - Devices and systems at the other end (external and shared systems, and
   EtherCAT SubDevices) are cards that show their name, what they present (for
   example `MQTT broker`), their status, and, when the runtime reports them, the
@@ -2067,6 +2092,38 @@ notices:
   actions it offers), whether the canvas reads its data again, the generated
   documents to open (§5.4), and the action's own result for the pane that
   asked.
+- `trust-lsp.devicesTraffic` reads a socket block's traffic (specification 49
+  §8 item 3) from the runtime that `runtime` names, through its control
+  endpoint with the token stored for it, as `identify` reaches a runtime node.
+  Its `action` is one of:
+  - `read`, with the block's `link` and, to follow the traffic as it comes,
+    `after`: the traffic that follows, read part by part from `comm.traffic`
+    until a part holds no piece or 16 parts were read, which is what a
+    computer keeps of one block (4,096 pieces or 64 KiB, in parts of at most
+    256 pieces or 4 KiB), so that traffic that keeps coming never holds the
+    read. It answers `rows`, oldest first; `next`, the last part's, which the
+    next `read` passes as `after`; and `lost`, whether pieces were displaced
+    before they were read. A row has the piece's
+    number (`seq`) and its `time` in UTC with microseconds
+    (`2026-12-13T10:15:42.123456Z`). For bytes it then has their `cycle`, their
+    `direction` (`in` or `out`), their `length`, `hex`, two digits a byte
+    separated by spaces, and `text`, a byte outside printable ASCII as `.`. For
+    an event it has the event's members as the runtime gives them (`event`).
+    These are the columns that `trust-runtime ctl traffic` prints.
+  - `capture`, with the block's `link` and the `file` that the user chose, an
+    absolute path. The runtime takes the traffic kept at that moment as a
+    pcapng file; the server reads it part by part, checks each part's CRC-32
+    and the file's length and SHA-256, writes it to `file`, and answers `file`,
+    its length as `bytes`, and its `sha256`. The capture's bytes therefore
+    never cross the language server's channel.
+  - `name`: the name a capture's file has by default,
+    `traffic-<UTC date and time>.pcapng` (`traffic-20261213T101542Z.pcapng`),
+    as `trust-runtime ctl traffic --pcapng` names it.
+
+  A runtime that cannot be reached, a request that the runtime refuses, such as
+  `no traffic for 'tcp:Main.Gone': no TCP or UDP block has this link`, and a
+  capture that does not check or cannot be written are its answer's error,
+  with the runtime's or the server's text.
 - The canvas's local connections follow §5.7 (a simulated connection is titled
   `Simulated I/O`, also the first device) and §5.5 (the search dims a local
   connection and keeps its health), and an ADS client's summary reads its
@@ -2241,7 +2298,11 @@ test checks each family.
     `auth_token`, `token`, `credential`, `credentials`, `secret`,
     `client_secret`, `private_key`), which a protocol form or Devices &
     Connections sends by name;
-  - the answer of `trust-lsp.simulatorControl` `create` (§6.8).
+  - the answer of `trust-lsp.simulatorControl` `create` (§6.8);
+  - the answer of `trust-lsp.devicesTraffic` `read` (§5.15): a socket
+    block's traffic, which may hold the passwords that a protocol sends
+    (specification 49 §8 item 3), and which a trace would keep in VS Code's
+    log files.
 
   A field carries a credential when it holds non-blank text. The HMI colour
   command therefore names its colour token `colourToken`.
@@ -3087,12 +3148,15 @@ that its easier to read them".)
 
 ### 12.3 Errors while typing
 
-- While `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` is open,
-  VS Code shows what the runtime refuses in it, in the runtime's own words, as
-  an error in the file and in Problems, and updates it as the file is typed
-  (owner, 10 December 2026, checklist G587 D). The check is the one that
-  Compile makes of the file's text (`trust-runtime check`, §6.10), so the
-  error goes when the file passes it. A check that needs more than the file's
+- While `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` or
+  `opcua_client.toml` is open, VS Code shows what the runtime refuses in it, in
+  the runtime's own words, as an error in the file and in Problems, and updates
+  it as the file is typed (owner, 10 December 2026, checklist G587 D;
+  `simulation.toml` since checklist G669, 13 December 2026). The check is the
+  one that Compile makes of the file's text (`trust-runtime check`,
+  specification 11 §6.8.1c), so the error goes when the file passes it; for
+  `simulation.toml` it is the simulation's own reading of the file when the
+  runtime starts. A check that needs more than the file's
   text, such as whether the program declares the `[resource]` that the file
   names, comes with Compile and Start; the names of the program's variables
   that the file holds are underlined as §12.6 says.
@@ -3118,9 +3182,12 @@ that its easier to read them".)
     section around them that the file has once;
   - a message that names no setting of the file but quotes a text that one key
     of the file holds: that key;
+  - a message that quotes a text that one list of the file holds: that text,
+    such as a plant's command source `"Main.Levels[1]"` in `simulation.toml`,
+    which the simulation refuses as neither an address nor a program variable;
   - else the file's first line.
 - The error's code is that of Compile's issue for the file: `config.runtime`,
-  `config.io`, `config.ads` or `config.opcua_client`. The error goes when the
+  `config.io`, `config.simulation`, `config.ads` or `config.opcua_client`. The error goes when the
   file closes; Compile's own issues stay until the next Compile, as they do
   for the sources.
 
@@ -3226,7 +3293,7 @@ that its easier to read them".)
   | `runtime.toml` | `producer_instance`, and each text of `producer_instances`, in `[runtime.openot]` | a function block instance that a program instance declares, by the instance's name and its own: `Main.OotProducer` (specification 27 §12.1) |
   | `opcua_client.toml` | `var` of each entry of `points` | a global variable, by its name, which may begin with `global.`: `conveyor_speed` or `global.conveyor_speed` |
   | `ads.toml` | `var` of each entry of `points` | a global variable, by its name: `line1_temp` |
-  | `simulation.toml` | each text of `command_sources` and of `feedback_targets` of a `[[plants]]` plant that is no address, which begins with `%`, and no `pid:` target; a text that is no path of names, such as `Main.Levels[1]`, is the runtime's to refuse and is not read here | a variable of the program that holds a number, by its path as `publish` names a variable, but without an array element: `Main.Command`, `gCommand`, `GVL_IO.lrPumpCommand`, `Main.Valve.Position` (specification 46 §13.1, §13.2) |
+  | `simulation.toml` | each text of `command_sources` and of `feedback_targets` of a `[[plants]]` plant that is no address, which begins with `%`, and no `pid:` target; a text that is no path of names, such as `Main.Levels[1]`, is the runtime's to refuse (§12.3) and is not read here | a variable of the program that holds a number, by its path as `publish` names a variable, but without an array element: `Main.Command`, `gCommand`, `GVL_IO.lrPumpCommand`, `Main.Valve.Position` (specification 46 §13.1, §13.2) |
   | `simulation.toml` | the path after `pid:` in a text of `feedback_targets` | an instance of the Control library's `PID`, whose measurement the plant gives: `pid:Main.TIC101` (specification 46 §13.2) |
   | `trust.toml` | each text of `writes` of a service, `[services.<name>]` | a variable that the service may write, by its path as `publish` names a variable: `Recipe.target`, `Line.Tank.Level`, `Main.Levels[2]` (specification 48 RU-63) |
 

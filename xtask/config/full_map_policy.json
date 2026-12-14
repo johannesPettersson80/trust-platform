@@ -2432,6 +2432,15 @@
         "split_plan": "Keep the image format in native/image.rs with its records and writer, the record in native/record.rs, the program in native/program.rs, the Live Values bindings in native/live.rs and the retained variables in native/retain.rs. Split any individual file approaching 1000 lines by its existing responsibility; the copy plan of an online change and the debugger's symbol access (milestone M3) get their own child modules."
       },
       {
+        "crate_name": "trust-runtime-core",
+        "module_name": "sockets",
+        "path": "crates/trust-runtime-core/src/sockets",
+        "owner": "runtime/sockets",
+        "rationale": "Specification 49 shares the TCP and UDP blocks' rules across platforms. The sockets namespace groups separate portable contracts, each in its own module with its tests beside it: the allow list (section 3), the client's link state and send rules (section 4), the in-out buffers (section 2), the causes and their texts (section 7), the link's records and Detail (sections 8 item 2 and 9), the traffic (section 8 item 3) and its pcapng file; the 5000-line boundary is not a single implementation file or mixed owner.",
+        "review_date": "2026-12-13",
+        "split_plan": "Keep each contract in its focused module and its tests beside it. A further protocol or capture format gets modules of its own under sockets, not a larger file; split an individual file approaching 1000 lines by its semantic responsibility, keeping one portable implementation that every runtime uses."
+      },
+      {
         "crate_name": "trust-runtime-services",
         "module_name": "debug",
         "path": "crates/trust-runtime-services/src/debug",

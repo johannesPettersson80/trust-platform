@@ -321,6 +321,22 @@ VAR CONSTANT
 END_VAR
 ```
 
+A constant may hold many values, as a structure or an array of structures does:
+
+```
+TYPE
+  Range : STRUCT
+    Low : LREAL := 0.0;
+    High : LREAL := 100.0;
+  END_STRUCT;
+END_TYPE
+
+VAR_GLOBAL CONSTANT
+  Limits : Range := (High := 9.0);                  (* Low starts at its declared 0.0 *)
+  Bands : ARRAY[1..2] OF Range := [(High := 5.0), (Low := 5.0)];
+END_VAR
+```
+
 **Rules**:
 - `CONSTANT` may qualify every legal section that directly declares storage:
   `VAR`, truST `VAR_STAT`, `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT`,
@@ -334,6 +350,20 @@ END_VAR
 - `VAR_TEMP CONSTANT` is valid and behaves as a read-only temporary variable.
 - Function block instances shall not be declared in `CONSTANT` sections. (IEC Figure 7 footnote `*`)
 - Only `VAR CONSTANT`, `VAR_GLOBAL CONSTANT`, and `VAR_EXTERNAL CONSTANT` participate in named compile-time constant-expression evaluation; parameter-block and `VAR_TEMP CONSTANT` declarations are runtime storage with read-only semantics.
+- A constant may be of every type that a variable may be except a function block's: a structure
+  (IEC §6.4.4.6, Table 11) and a union included, also as an array's elements, because a
+  constant expression yields one value "which may be multi-valued" (IEC §6.6.1.2.4) and IEC
+  §6.5.2.1 (Figure 7) and §6.5.4 restrict a constant's type in no other way. A constant whose
+  type holds members in this way is read-only storage: it starts at its initial value, a member
+  that the value leaves out at that member's own initial value (Table 14 feature 4); a body
+  reads it and its members as any variable's and passes it as an argument; and an assignment to
+  it or to one of its members is rejected. Another variable's or constant's initial value may
+  name it, a global one or one that its program or function block declares, which the build
+  works out first in declaration order (specification 44 §6.7; a function's or a method's
+  frame names no variable in an initial value, NX-09). It has no value at compile time, so
+  where the build needs one it cannot name the constant or its members: an array's bounds, a
+  subrange's limits, a string's length, a `CASE` label and an elementary variable's or
+  constant's initial value (`docs/IEC_DECISIONS.md`, 2026-12-13).
 - The closed placement interpretation is recorded in
   `docs/IEC_DECISIONS.md`; accepting a qualifier never permits a variable
   section in an owner that rejects that section.
@@ -666,6 +696,7 @@ END_VAR
 
 **Rules**:
 - VAR_EXTERNAL creates a reference to VAR_GLOBAL declared in the associated program, configuration, or resource. (IEC 61131-3 Ed.3, 6.5.2.2, Figure 8)
+- Only a `VAR_GLOBAL` section declares a global; every other declaration is local to its program organization unit. (IEC 61131-3 Ed.3, 6.5.2.2) A program's own `VAR CONSTANT` or `VAR_STAT CONSTANT` is therefore local to the program, as its other `VAR` declarations are: a global of the same name is not a duplicate declaration of it, the program's own code reads its own constant (local names take precedence, §7 "Name Resolution"), and a `VAR_EXTERNAL` does not find it. A program's `VAR_GLOBAL CONSTANT` is a global.
 - Type must exactly match the VAR_GLOBAL declaration. (IEC 61131-3 Ed.3, 6.5.2.2)
 - VAR_EXTERNAL cannot declare an initial value. (IEC 61131-3 Ed.3, 6.5.1.3)
 - VAR_EXTERNAL CONSTANT is required when the referenced VAR_GLOBAL is CONSTANT. (IEC 61131-3 Ed.3, Figure 8)

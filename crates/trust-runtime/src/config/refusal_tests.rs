@@ -7,6 +7,7 @@ use super::*;
 use crate::config::tests::runtime_toml;
 use crate::config::{
     validate_io_toml_text, validate_opcua_client_toml_text, validate_runtime_toml_text,
+    validate_simulation_toml_text,
 };
 
 /// The bytes of the first `needle` in `text`.
@@ -204,5 +205,69 @@ fn ads_and_opc_ua_client_files_are_refused_as_on_disk() {
             message: "missing field `connections`".into(),
             span: Some(0..0),
         })
+    );
+}
+
+/// A `simulation.toml` with the tank of the example `hmi_tank_level`, whose command is `command`.
+fn simulation_toml_with_command(command: &str) -> String {
+    format!(
+        "[simulation]\nenabled = true\n\n[[plants]]\nid = \"tank\"\nmodel = \"gravity_tank\"\n\
+         command_sources = [\"{command}\"]\nfeedback_targets = [\"%IL0\"]\n\
+         initial_state = [1.5]\ninitial_input = [0.0245]\n\n[plants.parameters]\narea_m2 = 0.2\n\
+         outflow_coefficient_m2_sqrt_m_per_s = 0.02\n"
+    )
+}
+
+/// Specification 11 §6.8.1c and specification 25 §12.3: `trust-runtime check` and the editor read
+/// `simulation.toml` as the simulation reads it when it starts. A file that it takes has no
+/// refusal; `seed = -1`, which is neither a whole number from 0 nor a text (specification 46
+/// §3.1), is refused where TOML's reading names it, on the value; a plant's command that is neither
+/// an address nor a program variable is refused in the simulation's words, which quote the text,
+/// so that the editor marks it; and the message for the file on disk still names the file, the
+/// line and the column. Wrong behaviour caught: the file taken unread, TOML's bytes lost, the
+/// plant's text not quoted, or the message for the file on disk changed by the split of the
+/// reading.
+#[test]
+fn the_simulation_refuses_its_file_as_it_does_when_it_starts() {
+    assert_eq!(
+        simulation_toml_refusal(&simulation_toml_with_command("%QL0")),
+        None
+    );
+
+    let seed = "[simulation]\nseed = -1\n";
+    assert_eq!(
+        simulation_toml_refusal(seed),
+        Some(ConfigRefusal {
+            message: "simulation.seed must be an integer from 0 to 18446744073709551615 or \
+                      'random'"
+                .into(),
+            span: Some(bytes_of(seed, "-1")),
+        })
+    );
+    let disk = validate_simulation_toml_text(seed)
+        .expect_err("the simulation refuses the file")
+        .to_string();
+    assert!(
+        disk.starts_with(
+            "invalid config 'simulation.toml: invalid simulation config: TOML parse error at line \
+             2, column 8"
+        ),
+        "{disk}"
+    );
+
+    let element = simulation_toml_with_command("Main.Levels[1]");
+    let message = "plant command is neither an address nor a program variable: 'Main.Levels[1]'";
+    assert_eq!(
+        simulation_toml_refusal(&element),
+        Some(ConfigRefusal {
+            message: message.into(),
+            span: None,
+        })
+    );
+    assert_eq!(
+        validate_simulation_toml_text(&element)
+            .expect_err("the simulation refuses the file")
+            .to_string(),
+        format!("invalid config '{message}'")
     );
 }

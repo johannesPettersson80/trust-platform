@@ -155,7 +155,13 @@ const MAX_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
 
 /// The cycle traces of a runtime (specification 48 RU-59): the slot its scan thread records into and
 /// its control link reads, and a new slot, which holds no trace.
-pub use crate::runtime::{new_traces, trace_file_name, FlightSettings, SharedTraces, TraceSlot};
+pub use crate::runtime::{
+    new_traces, trace_file_name, utc_file_name, FlightSettings, SharedTraces, TraceSlot,
+};
+/// The traffic of a runtime's socket blocks (specification 49 §8 item 3): the store its scan
+/// thread keeps it in and `comm.traffic` reads, with each block's link, which `fleet.topology`
+/// lists (specification 11 §6.8.1a, "Program socket blocks").
+pub use crate::runtime::{new_traffic, LinkView, SharedTraffic, TrafficStore};
 
 /// The transfers of this process (specification 34, PORT-05). Its boot number is the process start
 /// in seconds since the epoch, so a transfer id does not repeat after a restart.
@@ -349,6 +355,9 @@ pub struct ControlState {
     /// The cycle traces the scan thread records and the control link reads (specification 48
     /// RU-59).
     pub traces: SharedTraces,
+    /// The traffic of the program's socket blocks, which the scan thread keeps and `comm.traffic`
+    /// reads (specification 49 §8 item 3).
+    pub traffic: SharedTraffic,
 }
 
 impl ControlState {

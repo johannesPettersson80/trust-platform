@@ -15,7 +15,9 @@ pub mod buffer;
 pub mod cause;
 pub mod client;
 pub mod history;
+pub mod pcapng;
 pub mod server;
+pub mod traffic;
 
 /// The host of a `connect` entry (§3 item 1).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -29,6 +29,11 @@ pub(crate) enum Reply {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Script {
     replies: BTreeMap<String, Reply>,
+    /// Per request type: the replies given in turn, the last one again once they run out (see
+    /// [`Script::answer_in_turn`]), and how many requests of each type were answered so far, over
+    /// every connection.
+    in_turn: BTreeMap<String, Vec<Reply>>,
+    served: Arc<Mutex<BTreeMap<String, usize>>>,
     delay: Duration,
     /// Per request type: how long the answer is held, and the number of keep-alive spaces sent
     /// meanwhile (see [`Script::trickled`]).
@@ -62,6 +67,26 @@ impl Script {
     pub(crate) fn answer(mut self, kind: &str, reply: Reply) -> Self {
         self.replies.insert(kind.to_string(), reply);
         self
+    }
+
+    /// The script, with `replies` for the requests of type `kind` in turn: the first request gets
+    /// the first, the next the second, and once they run out each further request the last.
+    #[must_use]
+    pub(crate) fn answer_in_turn(mut self, kind: &str, replies: Vec<Reply>) -> Self {
+        self.in_turn.insert(kind.to_string(), replies);
+        self
+    }
+
+    /// The reply to the next request of type `kind`: its next reply in turn, else its one reply.
+    fn reply(&self, kind: &str) -> Option<Reply> {
+        let Some(replies) = self.in_turn.get(kind) else {
+            return self.replies.get(kind).cloned();
+        };
+        let mut served = self.served.lock().unwrap_or_else(PoisonError::into_inner);
+        let index = served.entry(kind.to_string()).or_insert(0);
+        let reply = replies.get(*index).or(replies.last()).cloned();
+        *index += 1;
+        reply
     }
 
     /// The script, waiting `delay` before each answer.
@@ -188,7 +213,7 @@ fn serve(stream: TcpStream, script: &Script, seen: &Mutex<Vec<Value>>) {
             .unwrap_or_else(PoisonError::into_inner)
             .push(request.clone());
         thread::sleep(script.delay);
-        let answer = match script.replies.get(&kind).cloned() {
+        let answer = match script.reply(&kind) {
             Some(Reply::Result(result)) => {
                 json!({"id": id, "ok": true, "result": result}).to_string()
             }

@@ -499,6 +499,9 @@ impl CompiledRuntime {
                     self.metrics.record_cycle(start.elapsed());
                 }
                 self.cycle_counter = self.cycle_counter.saturating_add(1);
+                // Between two scans, a socket block's traffic takes the next one's number
+                // (specification 49 §8 item 3).
+                self.sockets.set_cycle(self.cycle_counter);
                 Ok(())
             }
             Err(error) => {
@@ -570,6 +573,7 @@ impl CompiledRuntime {
         // (specification 11 §6.3; specification 10 §4.8).
         self.cycle.reset_task_timing(self.current_time);
         self.cycle_counter = 0;
+        self.sockets.set_cycle(0);
         self.openot_telemetry.reset_scan_state();
         // A restart closes every socket block's connection and stops every port listening; each
         // block connects or listens anew once the program calls it again (specification 49, §4
@@ -654,6 +658,7 @@ impl CompiledRuntime {
         self.binding_names = binding_names;
         // The committed change restarts the scan counter (specification 11 §6.7.1).
         self.cycle_counter = 0;
+        self.sockets.set_cycle(0);
         // The HMI finds the changed program's blocks again; the method commands queued for the old
         // program are withdrawn, never called on the new one (specification 39 §21.2).
         self.hmi.program_changed();

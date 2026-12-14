@@ -40,13 +40,14 @@ pub use compiled::flight::FlightSettings;
 pub(crate) use compiled::trace::lock as lock_traces;
 #[cfg(test)]
 pub(crate) use compiled::trace::{ended_trace, record_cycles};
-pub use compiled::trace::{new_traces, trace_file_name, SharedTraces, TraceSlot};
+pub use compiled::trace::{new_traces, trace_file_name, utc_file_name, SharedTraces, TraceSlot};
 pub use compiled::{
     CompiledDebugger, CompiledRuntime, CompiledState, CompiledVariable, NamedVariable,
 };
 pub(crate) use hmi_methods::InvocationError;
 pub use metadata::RuntimeMetadata;
 pub use program_access::{Access, Located, PathError, ProgramRead, ProgramWrite, View, Walk};
+pub use socket_subsystem::{new_traffic, LinkView, SharedTraffic, TrafficStore};
 #[cfg(test)]
 pub(crate) use test_fixtures::{bound_runtime, empty_runtime};
 pub use trust_runtime_core::retain::{RestartMode, RetainPolicy};

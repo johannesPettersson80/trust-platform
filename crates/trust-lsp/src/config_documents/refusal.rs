@@ -42,7 +42,7 @@ pub(super) fn diagnostic(
 
 /// The bytes of `text` that `refusal` names: those of TOML's reading; else the setting that the
 /// message names, or the nearest section around it; else the key whose text the message quotes;
-/// else the document's first line.
+/// else the text in a list that the message quotes; else the document's first line.
 fn place(text: &str, schema: &Value, refusal: &ConfigRefusal) -> Range<usize> {
     if let Some(span) = &refusal.span {
         return span.clone();
@@ -54,6 +54,7 @@ fn place(text: &str, schema: &Value, refusal: &ConfigRefusal) -> Range<usize> {
     named
         .and_then(|name| lists.place_of(&name, &entries, &quoted))
         .or_else(|| key_of_quoted_text(&entries, &quoted))
+        .or_else(|| element_of_quoted_text(&entries, &quoted))
         .unwrap_or_else(|| 0..text.find('\n').unwrap_or(text.len()))
 }
 
@@ -165,6 +166,18 @@ fn key_of_quoted_text(entries: &Entries, quoted: &[&str]) -> Option<Range<usize>
         });
     let key = keys.next()?;
     keys.next().is_none().then_some(key)
+}
+
+/// The text in a list of the document that the message quotes, where the document's lists hold one
+/// such text, such as a plant's `command_sources` in `simulation.toml`.
+fn element_of_quoted_text(entries: &Entries, quoted: &[&str]) -> Option<Range<usize>> {
+    let mut elements = entries
+        .texts
+        .iter()
+        .filter(|text| text.element && quoted.contains(&text.text.as_str()))
+        .map(|text| text.bytes.clone());
+    let element = elements.next()?;
+    elements.next().is_none().then_some(element)
 }
 
 /// The entries of the document's lists: each `[[...]]` heading's table, up to the next heading

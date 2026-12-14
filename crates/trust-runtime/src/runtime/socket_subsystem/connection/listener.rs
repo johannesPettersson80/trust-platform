@@ -60,8 +60,9 @@ enum Status {
 /// A port as its task and the scan share it.
 struct Group {
     state: Mutex<GroupState>,
-    /// Wakes the port's task once the scan closed it, or changed when it tries again.
-    wake: Notify,
+    /// Wakes the port's task once the scan closed it, changed when it tries again, or took what a
+    /// block did that held what its traffic keeps (§8 item 3).
+    wake: Arc<Notify>,
 }
 
 struct GroupState {
@@ -85,6 +86,15 @@ impl GroupState {
             Status::Failed(_, at) => Some(self.retry_after(*at)),
             Status::Starting | Status::Listening => None,
         }
+    }
+
+    /// Whether what each of the port's blocks did since the scan last took it has room for more
+    /// (`State::waiting_full`), so that the port may take a client or try to listen again.
+    fn has_room(&self) -> bool {
+        !self
+            .port
+            .blocks()
+            .any(|served| served.0.lock().waiting_full())
     }
 }
 
@@ -160,7 +170,7 @@ impl Listener {
                     status: Status::Starting,
                     closing: false,
                 }),
-                wake: Notify::new(),
+                wake: Arc::new(Notify::new()),
             }),
             waiting: Some(std::time::Instant::now()),
         }
@@ -186,10 +196,29 @@ impl Group {
         }
     }
 
+    /// Waits until what each of the port's blocks did since the scan last took it has room for
+    /// more ([`GroupState::has_room`]): true, or false once the scan closed the port.
+    async fn room(&self) -> bool {
+        loop {
+            {
+                let state = self.lock();
+                if state.closing {
+                    return false;
+                }
+                if state.has_room() {
+                    return true;
+                }
+            }
+            // A wake between the read and this wait is kept for it (`Notify::notify_one`).
+            self.wake.notified().await;
+        }
+    }
+
     /// Sets the port's blocks, in the order of the walk, with their `RetryTime`. A block new to the
-    /// port shows what the port did (§8 item 2). After a failure, the blocks now on the port give
-    /// when it tries again (§5 item 1): each block shows that time, and the port's task waits for
-    /// it. Gives that time, none while the port has not failed.
+    /// port shows what the port did (§8 item 2), and wakes the port's task once the scan takes
+    /// what it did (§8 item 3). After a failure, the blocks now on the port give when it tries
+    /// again (§5 item 1): each block shows that time, and the port's task waits for it. Gives that
+    /// time, none while the port has not failed.
     fn set(&self, blocks: Vec<(Served, Duration)>) -> Option<std::time::Instant> {
         let mut state = self.lock();
         let before = state.next_attempt();
@@ -200,11 +229,12 @@ impl Group {
             .collect();
         state.port.set(blocks);
         for served in joined {
+            served.0.lock().port_wake = Some(Arc::clone(&self.wake));
             match &state.status {
                 Status::Starting => {}
                 Status::Listening => served.0.push(Event::Listening),
                 Status::Failed(failure, _) => {
-                    served.0.lock().events.push(Event::Failed(failure.clone()));
+                    served.0.lock().event(Event::Failed(failure.clone()));
                 }
             }
         }
@@ -239,7 +269,7 @@ impl Group {
         let next = state.retry_after(at);
         for served in state.port.blocks() {
             let mut block = served.0.lock();
-            block.events.push(Event::Failed(failure.clone()));
+            block.event(Event::Failed(failure.clone()));
             block.next_attempt = Some(next);
         }
         state.status = Status::Failed(failure, at);
@@ -289,8 +319,9 @@ impl Group {
             drop(state);
             tokio::spawn(serve(Arc::clone(self), served, stream, client));
         } else if let Some(recorder) = state.port.recorder() {
+            // In its place among what the recorder's own connection did (§8 item 3).
             let local = local_address(&stream);
-            recorder.0.lock().turned_away.push(Ends {
+            recorder.0.lock().turned_away(Ends {
                 local,
                 peer: client,
             });
@@ -302,10 +333,10 @@ impl Group {
 /// `RetryTime` of its blocks after it could not listen, until the scan closes it (§5 item 1).
 async fn listen(group: Arc<Group>, host: String, port: u16, allow: Arc<AllowList>) {
     let mut changes = allow.changes();
-    loop {
-        if group.lock().closing {
-            return;
-        }
+    // While the debugger holds the program, what the port's blocks did waits for the scan after
+    // it; once a block's holds what its traffic keeps, the next attempt to listen waits for that
+    // scan too (§8 item 3).
+    while group.room().await {
         let allowed = Arc::clone(&changes.borrow_and_update());
         let failure = match bind(&allowed, &host, port).await {
             Ok(listener) => {
@@ -335,23 +366,40 @@ async fn bind(allow: &SocketAllowList, host: &str, port: u16) -> Result<TcpListe
 
 /// Hands each client to its block until the scan closes the port, which gives none; or until the
 /// port cannot go on listening, which gives why: a changed list no longer allows it (§3 item 5), or
-/// the computer cannot accept a client.
+/// the computer cannot accept a client. While the debugger holds the program, what the port's
+/// blocks did waits for the scan after it; once a block's holds what its traffic keeps, the port
+/// takes no client until that scan, and the clients wait in the system's queue (§8 item 3). A
+/// client accepted while a block's filled waits for that scan too, and the port's close or end
+/// closes it.
 async fn accept(
     group: &Arc<Group>,
     listener: &TcpListener,
     (host, port): (&str, u16),
     changes: &mut watch::Receiver<Arc<SocketAllowList>>,
 ) -> Option<Failure> {
+    let mut next = None;
     loop {
+        let room = group.lock().has_room();
+        if room && let Some((stream, client)) = next.take() {
+            group.hand_over(stream, client);
+            continue;
+        }
+        // One wait on the port's wake at a time: the close while the blocks have room, the room
+        // while they have none.
         tokio::select! {
-            () = group.closed() => return None,
+            () = group.closed(), if room => return None,
+            open = group.room(), if !room => {
+                if !open {
+                    return None;
+                }
+            }
             Ok(()) = changes.changed() => {
                 if let Err(failure) = changes.borrow_and_update().check_listen(host, port) {
                     return Some(failure);
                 }
             }
-            accepted = listener.accept() => match accepted {
-                Ok((stream, SocketAddr::V4(client))) => group.hand_over(stream, client),
+            accepted = listener.accept(), if room => match accepted {
+                Ok((stream, SocketAddr::V4(client))) => next = Some((stream, client)),
                 // A port of an IPv4 address has IPv4 clients only.
                 Ok((_, SocketAddr::V6(_))) => {}
                 Err(error) if gone(&error) => {}
@@ -401,11 +449,11 @@ async fn serve(group: Arc<Group>, served: Served, stream: TcpStream, client: Soc
             let local = local_address(&stream);
             let ended = os_errors::other("set the connection's options", &error);
             let mut block = served.0.lock();
-            block.events.push(Event::Connected(Ends {
+            block.event(Event::Connected(Ends {
                 local,
                 peer: client,
             }));
-            block.events.push(Event::Ended(ended, Carried::default()));
+            block.event(Event::Ended(ended, Carried::default()));
         }
     }
     let mut state = group.lock();
@@ -413,7 +461,7 @@ async fn serve(group: Arc<Group>, served: Served, stream: TcpStream, client: Soc
     let next = state.next_attempt();
     if let Status::Failed(failure, _) = &state.status {
         let mut block = served.0.lock();
-        block.events.push(Event::Failed(failure.clone()));
+        block.event(Event::Failed(failure.clone()));
         block.next_attempt = next;
     }
 }

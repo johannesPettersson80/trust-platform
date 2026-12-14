@@ -27,6 +27,9 @@ package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise
     component "cause.rs\nSocketError values and texts (§7)" as causes
     component "history.rs\nwhat a link records: connected, closed,\nfailed, each kind at once, then counted\nand recorded less often (§8 item 2)" as historyRules
     component "history/detail.rs\nthe link's Detail in words (§9)" as detailRules
+    component "history/counts.rs\nthe link's counters: connections, failures,\nbytes each way and when they last went,\nfrom the program's start (§8 item 7)" as countRules
+    component "traffic.rs\nwhat a block's traffic keeps: the newest\n64 KiB and 4,096 pieces; a part of 256\npieces and 4,096 bytes, after a piece (§8 item 3)" as trafficRules
+    component "pcapng.rs\nrebuilds a block's traffic as IPv4/TCP\npackets between its connections' ends,\nthe events as packets and comments" as pcapngWriter
 }
 
 package "trust-runtime-core::native::reflect" as reflect #PaleTurquoise {
@@ -40,9 +43,19 @@ package "trust-runtime::runtime::link_subsystem" as links #LightCyan {
 package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
     component "SocketSubsystem\nfinds the blocks in the image's tables,\nruns them after the inputs (scan thread)" as socketSubsystem
     component "connection.rs\nConnection: shared state + Notify" as connection
-    component "network thread (tokio, one per runtime)\none task per connection: allow-list check,\nresolve and connect within Timeout,\nretry after RetryTime, sends and reads,\nat most 64 KiB not yet taken" as networkThread
+    component "network thread (tokio, one per runtime)\none task per connection: allow-list check,\nresolve and connect within Timeout,\nretry after RetryTime, sends and reads,\nat most 64 KiB not yet taken; notes its\nevents and bytes in order, each with its\nUTC time and the scans' cycle" as networkThread
+    component "traffic.rs\nTrafficStore: every block's traffic by its\nlink, one count numbering the pieces;\nand each block's LinkView as the scans\nlast showed it, stopped after a stop;\noutlives a stop, drops a block that is gone;\nkeeps the latest capture" as trafficStore
     component "os_errors.rs\nio::Error -> cause + text (os error N)" as osErrors
     component "written.rs\nWritten: each output it changed and the\nbytes it wrote, while a trace records (§11)" as written
+}
+
+package "Control Requests" as requests #Honeydew {
+    component "comm.traffic (Engineer)\ntrust-runtime-services::sockets::traffic:\na part, or a pcapng capture and its parts;\nctl traffic [--pcapng]" as commTraffic
+    component "fleet.topology\nfleet_handlers/socket_links.rs: each block\nas a tcp client or a tcp_server service\nof its runtime, its counters and latest\nerror in live (spec 11 §6.8.1a)" as fleetTopology
+}
+
+package "Devices & Connections" as devices #AliceBlue {
+    component "trust-devices view\nTCP client / TCP server connections,\ntheir Link, Last error and counters\n(spec 25 §5.13)" as devicesView
 }
 
 package "Resource Lifecycle" as lifecycle #MistyRose {
@@ -51,6 +64,7 @@ package "Resource Lifecycle" as lifecycle #MistyRose {
     component "CompiledRuntime::restart_from\ncloses every connection" as restart
     component "CompiledRuntime::apply_online_change_bytes\nthe blocks are found again" as onlineChange
     component "HostedCompiledScan\nAfterInputs hook" as observer
+    component "CompiledRuntime::execute_cycle\ncounts the scans (spec 11)" as scanCount
 }
 
 package "Event Store" as store #Lavender {
@@ -78,8 +92,9 @@ socketSubsystem --> instance : reads inputs, writes outputs\nand RxBuffer (only 
 socketSubsystem --> clientRules : order / note / take_request / write
 socketSubsystem --> bufferRules : RxBuffer, TxBuffer
 clientRules --> causes
-socketSubsystem --> historyRules : order / note / take / finish
+socketSubsystem --> historyRules : order / note / piece / take / finish /\ntarget / counts
 historyRules --> detailRules
+historyRules --> countRules
 observer --> linkSubsystem : apply_link_states(record) each scan\n(none in a replay, spec 42 §4 item 10)
 linkSubsystem --> written : notes its changed outputs while recording
 linkSubsystem --> socketSubsystem : links(): state, LastError, Detail
@@ -87,7 +102,14 @@ linkSubsystem --> linkInstance : writes outputs
 observer --> eventStore
 stopping --> eventStore
 restart --> eventStore
-socketSubsystem --> connection : open / send / receive / drop
+socketSubsystem --> connection : open / send / receive /\ntake_happened / drop
+socketSubsystem --> trafficStore : keep / retain / stopped;\nshow: at a change of state,\nelse at most every 500 ms
+trafficStore --> trafficRules
+commTraffic --> trafficStore : part / pieces /\nkeep_capture / capture_part
+commTraffic --> pcapngWriter : write(link, pieces)
+fleetTopology --> trafficStore : link_views()
+devicesView --> fleetTopology : the runtime's endpoints
+scanCount --> socketSubsystem : set_cycle
 connection --> networkThread : spawns its task
 networkThread --> allowList : check before each attempt
 networkThread --> osErrors
@@ -95,6 +117,15 @@ networkThread <--> peer : TCP
 stopping --> socketSubsystem : reset
 restart --> socketSubsystem : reset
 onlineChange --> socketSubsystem : program_changed
+
+package "Clients of the traffic" as trafficClients #Lavender {
+    component "trust_runtime_client::traffic\na part as rows (time, cycle, direction,\nlength, hex, text); a capture read\npart by part, CRC-32 and SHA-256 checked" as trafficClient
+    component "ctl traffic [--pcapng]\nprints the rows, writes the capture" as ctlTraffic
+    component "trust-lsp.devicesTraffic\ntrust_devices::canvas::traffic: read,\ncapture written by the server, name\n(spec 25 §5.15)" as devicesTraffic
+}
+ctlTraffic --> trafficClient
+devicesTraffic --> trafficClient
+trafficClient --> commTraffic : comm.traffic
 
 note bottom of socketSubsystem
   The scan never waits for the network (§10 item 1):

@@ -408,6 +408,11 @@ where; the link's latest error (§9) is the same text. The runtime gives a link'
 its cause's name and what to check, as this table gives them. So Devices & Connections shows all
 three without a rule of its own. The events and the diagnosis name the same causes (§8).
 
+- A latest error keeps its cause after the block recovers, as `LastError` keeps its text (§4),
+  while `ErrorID` reads `None` again.
+- What to check is the text of the table's last column without its code marks and its references
+  to sections, for example `the cable, a switch or the peer went down` for `PeerSilent`.
+
 | `ErrorID` | Value | `LastError` | What to check |
 |---|---|---|---|
 | `None` | 0 | empty | |
@@ -512,41 +517,92 @@ to trace a block's communication in the runtime, always, for every block, on eve
    when the engineer looks, without a capture set up beforehand.
    - It keeps the bytes it sent and received, in the pieces the runtime read and wrote. Each
      piece has its time (UTC, as the runtime's clock reads it), its direction and the cycle it
-     belongs to. Its connection's events (item 2) sit in their place among them.
-   - A computer keeps the newest 64 KiB of bytes for each block, the newest displacing the
-     oldest. A chip keeps what its chip file gives each block (specification 34 Appendix H),
-     which the chip step specifies (§10 item 2).
+     belongs to: the number of the scan that ran when the runtime read or wrote it, or, between
+     two scans, the number of the next one, as a cycle trace numbers its cycles (specification
+     11). Its connection's events (item 2) sit in their place among them.
+   - The runtime adds what a block's connection did to the block's traffic before each scan, in
+     the order it happened, so a piece is in the traffic from the next scan on. A client that a
+     server's port turned away sits in its place among the bytes of the connection of the block
+     that records it (§5 item 1). While the debugger holds the program, the pieces wait for the
+     scan after it; a stop adds them at once, as it records the events (item 2).
+     - What waits is bounded as the traffic is. Once what waits for a block holds what its
+       traffic keeps, on a computer 4,096 pieces or 64 KiB of bytes, the block's connection makes
+       no new attempt, and its port takes no client and makes no new attempt to listen, until a
+       scan takes it. A client that comes meanwhile waits for that scan.
+     - An open connection meanwhile reads no more than the block may leave untaken (§4 item 3).
+       Nothing that waits is dropped, so every event still reaches the block and its link.
+   - A computer keeps the newest 64 KiB of bytes for each block, and at most 4,096 pieces, its
+     events among them, the newest displacing the oldest. A chip keeps what its chip file gives
+     each block (specification 34 Appendix H), which the chip step specifies (§10 item 2).
+   - The traffic stays after the program stops, so that the bytes of the fault that stopped it
+     can be read. A block found at the same path when the program starts again, or after an
+     online change, continues its traffic. The traffic of a block that is no longer in the
+     program is dropped then.
    - Devices & Connections shows a link's traffic as a list: time, direction, length, and the
-     bytes in hexadecimal and as text.
+     bytes in hexadecimal and as text. It reads the list and saves a capture through
+     `trust-lsp.devicesTraffic` (specification 25 §5.15).
    - `comm.traffic` (Engineer) `{"link": "<name>"}` answers the kept traffic, oldest first, as
      `{"pieces": [...], "next": <n>}`.
      - A piece is `{"seq": <n>, "time_us": <t>, "cycle": <c>, "direction": "in" or "out",
        "data": "<base64>"}`, or an event `{"seq": <n>, "time_us": <t>, "event": {...}}` with the
-       members of item 2. `time_us` counts microseconds since 1970 (UTC).
+       members of item 2. `time_us` counts microseconds since 1970 (UTC). An event's time is
+       when the connection did what it records; for an event that the program or a stop causes,
+       such as `closed` without a cause, it is when the runtime noted it.
+     - The runtime numbers the pieces of all blocks from one count, in the order it keeps them, so
+       each number is larger than every number it gave before. A block's numbers need not follow
+       each other, and a client that follows a block's traffic never takes a new piece for one
+       it read, even after the block's traffic was dropped and began again.
      - With `"after": <n>`, it answers only the pieces after piece `n`, so that a client follows
        the traffic as it comes. `"lost": true` says that pieces after `n` were displaced before
        the request.
-     - An answer holds as many pieces as the runtime answers at once, as `trace.read` does
-       (specification 11), and `next` is the last piece it holds.
+     - An answer holds at most 256 pieces, whose bytes add up to at most 4,096, the part that
+       `trace.read` answers (specification 11); a longer piece comes alone. `next` is the last
+       piece it holds, or, when it holds none, `after`, or 0 without it.
+     - A name that no TCP or UDP block of the program has as its link is refused: `no traffic for
+       '<name>': no TCP or UDP block has this link`.
    - With `"format": "pcapng"`, it takes the traffic kept at that moment as a pcapng file and
      answers `{"capture": <id>, "bytes": L, "sha256": "..."}`. `{"capture": <id>, "offset": o}`
      answers the file's bytes in parts, as `trace.read` answers a trace's. The runtime keeps its
-     latest capture only.
+     latest capture only, and refuses a part of one before it: `no capture <id>: the runtime keeps
+     its latest capture only`.
      - The runtime sees bytes, not the network's packets, so the file is rebuilt from the pieces.
        Each piece becomes a packet of the block's protocol, a TCP segment or a UDP datagram,
-       between the block's address and port and its peer's.
-     - The TCP segments are numbered by the bytes each way. Wireshark therefore reassembles the
-       stream and decodes the protocol in it, such as EtherNet/IP, S7 communication, ADS or
-       Modbus TCP.
-     - Each event that a connection's packets show becomes those packets, with the event as
-       their comment: an attempt a SYN, an opening the SYN-ACK and ACK, a close a FIN, a refusal
-       or a reset an RST. Any other event, such as a name that does not resolve, is a comment on
-       the next packet, or on the file's section header when none follows.
+       between the two ends of the connection it went on: the block's address and port and its
+       peer's. A piece longer than one IPv4 packet carries becomes several, one after the other.
+     - The file is one section with one interface of raw IPv4 packets (`LINKTYPE_RAW`), named
+       after the link, whose times count microseconds since 1970 (UTC). Each packet says whether
+       it came in or went out, and its IPv4 and TCP checksums are right.
+     - The TCP segments are numbered by the bytes each way, each connection apart: from its SYN,
+       or from 1 each way when the traffic no longer holds its opening. Wireshark therefore
+       reassembles the stream and decodes the protocol in it, such as EtherNet/IP, S7
+       communication, ADS or Modbus TCP.
+     - Each event that a connection's packets show becomes those packets, with the event as the
+       comment of the first:
+       - an opening: the SYN, the SYN-ACK and the ACK, the SYN from the block's end for a client
+         and from the peer for a server;
+       - a close: a FIN, from the block's end when the block or a stop closed the connection, or
+         from the peer when the peer closed it;
+       - a reset: the peer's RST;
+       - a refused attempt: its SYN and the peer's RST; an attempt without an answer, or to a host
+         that cannot be reached, its SYN alone. The record of an attempt gives neither the address
+         nor the port of the block's end, so these packets have address 0.0.0.0 and port 0 there;
+         an attempt whose record names the host by its name, not its address, shows no packet;
+       - a client that a server turned away (§5 item 1): its opening and the server's FIN.
+
+       Any other event, such as a name that does not resolve or a peer that fell silent, is a
+       comment on the next packet, or on the file's section header when none follows. So is a
+       record that counts repeated events (`repeats`, item 2), of any kind. It comes when the
+       link's wait ends, after the events it counts and their bytes, so packets for it would be
+       out of place, and an opening would number anew a connection whose bytes the file has
+       already numbered.
      - The runtime writes the file; Devices & Connections only saves it.
-   - `trust-runtime ctl traffic <link> [--pcapng <file>]` prints the list, a piece per line. With
-     `--pcapng`, it reads the capture part by part, checks each part's CRC-32 and the file's
-     SHA-256, and writes the file. The file is by default `traffic-<UTC date and time>.pcapng`,
-     named as `trust-runtime ctl record` names a trace (specification 11).
+   - `trust-runtime ctl traffic <link> [--pcapng [<file>]]` prints the list, a piece per line:
+     its number, its time in UTC with microseconds, its cycle, `in` or `out`, its length, and its
+     bytes in hexadecimal and as text, a byte outside printable ASCII as `.`; an event as its
+     number, its time and its members. With `--pcapng`, it takes a capture, reads it part by part,
+     checks each part's CRC-32 and the file's SHA-256, and writes the file. The file is by default
+     `traffic-<UTC date and time>.pcapng`, named as `trust-runtime ctl record` names a trace
+     (specification 11).
    - Who sees the bytes:
      - The traffic may hold passwords that a protocol sends. So only the Engineer role reads it,
        and the runtime keeps it in memory only.
@@ -613,6 +669,20 @@ to trace a block's communication in the runtime, always, for every block, on eve
 7. **Counters:** each link counts its connections, its failures, the bytes each way and the
    datagrams it dropped (§3 item 3), and notes when bytes last went each way. Devices &
    Connections and the diagnosis show them, and the link's `Detail` sums them up (§9).
+   - A connection counts as it opens; a server counts the connection of each client it serves,
+     not a client its port turned away (§5 item 1).
+   - A failure is what makes the link `Failed` (§9): each attempt that failed, a refused address
+     among them (§3), and each end of a client's connection that neither the block nor the
+     runtime made, which item 2 records as `closed` with a cause. A server whose client leaves
+     listens again (§5 item 2), which is no failure, so its failures are its failed attempts to
+     listen. A refused send is no failure, as it is no attempt (item 2).
+   - The bytes are those of the pieces its traffic gets (item 3), so they add up what each of its
+     connections carried. The time of the latest piece each way, as the runtime's clock reads it
+     in UTC, is when bytes last went that way.
+   - They count from the program's start. An online change that keeps the block keeps them. When
+     the program stops, they take in what its connections did since the last scan, as its records
+     and its traffic do (items 2 and 3), and then stay until the program starts again, when they
+     start again from 0, as the block's outputs do.
 
 ## 9. Each block is a link
 
@@ -764,9 +834,20 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        beyond 64 KiB (§8 item 3);
      - `comm.traffic` answers the pieces in order, follows with `after`, and says `lost` when the
        pieces asked for were displaced (§8 item 3);
+     - a connection's `connected` sits before its first bytes and its `closed` after its last, and
+       the traffic can still be read after the program stopped (§8 item 3);
+     - a client turned away between two pieces of the recording block's bytes sits between them
+       (§8 item 3);
+     - while no scan takes what a block's connection did, a client that keeps reconnecting stops
+       once 64 KiB wait, a port stops taking clients once 4,096 pieces wait, and both go on once a
+       scan takes them or closes the block (§8 item 3);
      - the pcapng file is read back by a reader the test writes from the pcapng specification. It
        holds the packets with the block's addresses and ports, the sequence numbers counting the
-       bytes each way, and the events' packets and comments (§8 item 3);
+       bytes each way, and the events' packets and comments. A record that counts repeated events
+       is a comment alone, and the connection whose opening it counts keeps its numbers (§8 item
+       3);
+     - a capture's parts follow on from offset 0 with their CRC-32 and add up to the file of its
+       length and SHA-256, and a new capture takes the place of the one before (§8 item 3);
    - **Diagnosis:** it names a refusal, a missing answer and a missing entry at the right step,
      and makes no test connection to an address the list does not allow (§8 item 4);
    - **Build:** the build warns about a literal host that `[runtime.sockets]` does not allow, and
@@ -805,4 +886,7 @@ Each is specified before it is built:
 - UDP multicast;
 - limiting a server's clients by address;
 - a layer under the CODESYS profile (specification 07 §2.10) that maps CODESYS's `SysSocket`
-  calls onto these blocks, so that CODESYS socket code compiles unchanged.
+  calls onto these blocks, so that CODESYS socket code compiles unchanged. It comes after the
+  three blocks (owner, 12 December 2026), and it takes non-blocking sockets only: a blocking
+  `SysSockRecv` waits inside the scan for the network, which cannot keep its meaning when the
+  runtime does the network's work between the scans (§10 item 1).

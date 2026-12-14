@@ -16,6 +16,8 @@ mod values;
 use values::{encode, put};
 pub(super) use values::{scalar, value_bytes};
 
+use std::rc::Rc;
+
 use smol_str::SmolStr;
 use trust_hir::TypeId;
 
@@ -24,7 +26,7 @@ use super::types::{Kind, Member, Ty};
 use super::NativeError;
 use crate::harness::{AccessPart, AccessPath, LoweredApplication};
 use crate::memory::VariableStorage;
-use crate::program_model::Expr;
+use crate::program_model::{Expr, VarDef};
 use crate::value::Value;
 use trust_hir::symbols::ParamDirection;
 
@@ -71,7 +73,8 @@ pub(super) fn starting_memory(
         .map(|name| format!("{name}."))
         .collect();
     let mut start = Start {
-        constants: VariableStorage::new(),
+        constants: Rc::new(VariableStorage::new()),
+        globals: Rc::new(VariableStorage::new()),
         prefix: Some(prefix),
     };
     // The constants first, so that the initial values after them may name them.
@@ -82,8 +85,9 @@ pub(super) fn starting_memory(
             global.initializer.as_ref(),
             &global.name,
         )?;
-        start.constants.set_global(global.name.clone(), value);
+        Rc::make_mut(&mut start.constants).set_global(global.name.clone(), value);
     }
+    start.globals = Rc::clone(&start.constants);
     let mut globals = vec![0u8; model.area_g.size as usize];
     let mut retain = vec![0u8; model.area_r.size as usize];
     let mut instances = vec![0u8; model.area_p.size as usize];
@@ -169,6 +173,8 @@ pub(super) fn starting_memory(
                 })
             }))
             .collect();
+        // The program's constants first, so that its other initial values may name them.
+        let scope = start.scope(model, &def.vars, &name)?;
         for (variable, type_id, initializer, instance_path) in variables {
             let Some((member, in_retain)) = model.program_types[program].member(&variable) else {
                 continue;
@@ -180,11 +186,11 @@ pub(super) fn starting_memory(
                 (&mut instances, p_offset + place)
             };
             if instance_path {
-                start.instance_path(model, bytes, offset, ty, &name, &variable)?;
+                scope.instance_path(model, bytes, offset, ty, &name, &variable)?;
                 continue;
             }
             let path = format!("{name}.{variable}");
-            start.write(
+            scope.write(
                 model,
                 bytes,
                 offset,
@@ -334,7 +340,13 @@ fn field_offset(layout: &AreaLayout, name: &str) -> Result<u32, NativeError> {
 
 /// The values the build has worked out: the constants an initial value may name.
 struct Start {
-    constants: VariableStorage,
+    /// The constants that the initial values being worked out may name: the global constants and
+    /// those of the program or function block that declares the values, which hide a global of the
+    /// same name.
+    constants: Rc<VariableStorage>,
+    /// The global constants alone, from which the declarations of each program and function block
+    /// start.
+    globals: Rc<VariableStorage>,
     /// What an `instance-path` variable's path begins with: the configuration's and the resource's
     /// names, each with a dot, where the project declares them (specification 10 §4.8); `None` for
     /// an instance a call creates, which has no place in the configuration.
@@ -355,8 +367,10 @@ pub(super) fn instance_bytes(
     initializer: Option<&Expr>,
     name: &str,
 ) -> Result<Vec<u8>, NativeError> {
+    let storage = Rc::new(model.builder.storage().clone());
     let start = Start {
-        constants: model.builder.storage().clone(),
+        constants: Rc::clone(&storage),
+        globals: storage,
         prefix: None,
     };
     let mut bytes = vec![0u8; model.types.info(ty).size as usize];
@@ -444,6 +458,30 @@ pub(super) fn type_declares_initial_value(model: &Model<'_>, type_id: TypeId) ->
 }
 
 impl Start {
+    /// The start of the declarations of the program or function block `name`, whose variables are
+    /// `vars`: the global constants and the constants of `vars`, worked out in declaration order,
+    /// so that its other initial values may name them as they may name a global constant
+    /// (specification 44 §6.7). A constant of a structure, which the build gives no value at
+    /// compile time (specification 03 §3), is named by its starting value. The constants of the
+    /// program or block that holds an instance are not among them: a declaration's scope is its
+    /// own program organization unit (IEC 61131-3 §6.5.2.2).
+    fn scope(&self, model: &Model<'_>, vars: &[VarDef], name: &str) -> Result<Start, NativeError> {
+        let mut scope = Start {
+            constants: Rc::clone(&self.globals),
+            globals: Rc::clone(&self.globals),
+            prefix: self.prefix.clone(),
+        };
+        for var in vars.iter().filter(|var| var.constant && !var.external) {
+            let Some(initializer) = var.initializer.as_ref() else {
+                continue;
+            };
+            let path = format!("{name}.{}", var.name);
+            let value = scope.evaluate(model, var.type_id, Some(initializer), &path)?;
+            Rc::make_mut(&mut scope.constants).set_global(var.name.clone(), value);
+        }
+        Ok(scope)
+    }
+
     /// The value a variable of trust-hir's type `type_id`, named `name`, starts at: its initial
     /// value `initializer`, else its type's default.
     fn evaluate(
@@ -727,6 +765,9 @@ impl Start {
                 })
             }))
             .collect();
+        // The block's declarations name its own constants, worked out first, and the global
+        // ones; a value given to the instance is its holder's, which names the holder's.
+        let scope = self.scope(model, owner.vars(), name)?;
         for (variable, type_id, initializer, instance_path) in declared {
             // A variable the instance does not hold (a `VAR_TEMP`) lies in a frame.
             let Some(member) = members.iter().find(|member| {
@@ -736,16 +777,18 @@ impl Start {
             };
             let (place, member_ty) = (member.offset as usize, member.ty);
             if instance_path {
-                self.instance_path(model, bytes, offset + place, member_ty, name, &variable)?;
+                scope.instance_path(model, bytes, offset + place, member_ty, name, &variable)?;
                 continue;
             }
-            let value = given
+            let (start, value) = match given
                 .iter()
                 .find(|(given, _)| given.eq_ignore_ascii_case(&variable))
-                .map(|(_, value)| value)
-                .or(initializer.as_ref());
+            {
+                Some((_, value)) => (self, Some(value)),
+                None => (&scope, initializer.as_ref()),
+            };
             let path = format!("{name}.{variable}");
-            self.write(
+            start.write(
                 model,
                 bytes,
                 offset + place,

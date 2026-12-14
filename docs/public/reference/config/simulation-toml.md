@@ -154,6 +154,14 @@ convert, and after `pid:` what is no Control library `PID` with the simulation
 members `HeldMeasurement` and `MeasurementHeld` (see
 [Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
+Compile (`trust-runtime check`) reads the file as the runtime reads it when it
+starts, whatever `enabled` says, and VS Code shows what it refuses while the
+file is open: a command source or a feedback target that is neither an address
+nor a variable's path, such as `Main.Levels[1]`, a `pid:` command source, a
+model given another number of signals than it takes, or a feedback target that
+two plants write. The error is in the simulation's words, with the code
+`config.simulation`.
+
 Each model takes its own `[plants.parameters]` keys. A value in parentheses is
 the default; every number is finite.
 

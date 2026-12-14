@@ -111,6 +111,61 @@ impl Cause {
             Self::Other => "Other",
         }
     }
+
+    /// What to check, which the link's latest error gives beside its text (§7); empty for `None`.
+    #[must_use]
+    pub const fn check(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::NotAllowed => {
+                "the entry to add to runtime.toml, which the text names; for an address no entry \
+                 allows, the block's Host"
+            }
+            Self::CannotResolve => {
+                "the name's spelling; the DNS servers that the computer or the chip uses"
+            }
+            Self::Refused => {
+                "nothing listens on that port of the host: whether the device's server for that \
+                 protocol is switched on, and whether the port is right"
+            }
+            Self::NoAnswer => {
+                "whether the host is on and the address right; a firewall that drops the connection"
+            }
+            Self::Unreachable => {
+                "the network of the computer or the chip: the cable or the Wi-Fi, the address and \
+                 network mask, the gateway"
+            }
+            Self::ClosedByPeer => {
+                "the peer's own log: its limit of connections, a request it refused, an idle timeout"
+            }
+            Self::ConnectionLost => {
+                "the peer, or a device between, reset the connection (a firewall's idle timeout, a \
+                 restarted peer)"
+            }
+            Self::PeerSilent => "the cable, a switch or the peer went down",
+            Self::PortInUse => "another program, or another socket of this one, holds that local port",
+            Self::PortDenied => {
+                "the operating system's rights: on Linux a port below 1024 needs the right to bind it"
+            }
+            Self::SendBusy => "the program waits for Done before the next rising edge of Send",
+            Self::NotConnected => "the program sends only while Connected (Ready for UDP)",
+            Self::TxLengthTooLarge => "TxLength, or the size of TxBuffer",
+            Self::DatagramTooLarge => {
+                "the message's size: UDP carries at most 65,507 bytes in one datagram"
+            }
+            Self::Aborted => {
+                "the program waits for Done or Error before it switches the block off or changes \
+                 its address"
+            }
+            Self::NoBuffer => {
+                "pass a variable that keeps its value between the scans: one of a program, of a \
+                 function block instance or of a global list"
+            }
+            Self::NoFreeSocket => "fewer blocks open at once on that chip, or a chip with more",
+            Self::NoNetwork => "the chip's device.toml",
+            Self::Other => "the operating system's reason, which the text gives",
+        }
+    }
 }
 
 /// The protocol a well-known port names, which a text gives after the port (§7 item 1).

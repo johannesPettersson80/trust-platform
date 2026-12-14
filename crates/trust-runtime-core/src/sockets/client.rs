@@ -174,7 +174,9 @@ pub struct Client {
     unseen_end: Option<Failure>,
     /// The latest failure, until a connection opens or a send is done.
     error: Option<Failure>,
-    last_error: String,
+    /// The latest failure, kept after the block recovers: its text is the block's `LastError`
+    /// (§4), and its cause the one the link's latest error gives (§7).
+    latest: Option<Failure>,
     /// An online change came since the last write: the block's buffers are out of reach until
     /// the program calls it again (§4 items 5 and 6).
     changed: bool,
@@ -199,7 +201,7 @@ impl Default for Client {
             shown_connected: false,
             unseen_end: None,
             error: None,
-            last_error: String::new(),
+            latest: None,
             changed: false,
             serves: false,
             peer: None,
@@ -395,7 +397,7 @@ impl Client {
             done: core::mem::take(&mut self.done),
             error: self.error.is_some(),
             error_id: self.error.as_ref().map_or(Cause::None, Failure::cause),
-            last_error: self.last_error.clone(),
+            last_error: self.last_error().to_string(),
             state: self.state,
             client: self.peer,
         }
@@ -410,7 +412,14 @@ impl Client {
     /// The block's `LastError`, which its link shows (§9).
     #[must_use]
     pub fn last_error(&self) -> &str {
-        &self.last_error
+        self.latest.as_ref().map_or("", Failure::text)
+    }
+
+    /// The cause of the block's `LastError`, which its link's latest error gives (§7); `None`
+    /// before the block's first failure.
+    #[must_use]
+    pub fn last_cause(&self) -> Cause {
+        self.latest.as_ref().map_or(Cause::None, Failure::cause)
     }
 
     /// The send in progress, which the connection's events name.
@@ -430,7 +439,7 @@ impl Client {
     }
 
     fn fail(&mut self, failure: Failure) {
-        self.last_error = failure.text().to_string();
+        self.latest = Some(failure.clone());
         self.error = Some(failure);
     }
 }

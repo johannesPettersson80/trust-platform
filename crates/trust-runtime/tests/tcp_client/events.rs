@@ -345,7 +345,7 @@ connect = ["127.0.0.1:{port}"]
 }
 
 /// The project: a client that connects to the test's server on `port`.
-fn project(port: u16) -> Vec<(String, String)> {
+pub(super) fn project(port: u16) -> Vec<(String, String)> {
     let main = format!(
         "PROGRAM Main
 VAR

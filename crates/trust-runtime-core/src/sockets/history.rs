@@ -112,6 +112,8 @@ pub struct History {
     throttles: [Throttle; 5],
     /// What the link recorded since the runtime last took it.
     due: Vec<Record>,
+    /// The link's counters (§8 item 7).
+    counts: Counts,
 }
 
 impl History {
@@ -129,6 +131,7 @@ impl History {
             failed: None,
             throttles: Default::default(),
             due: Vec::new(),
+            counts: Counts::default(),
         }
     }
 
@@ -136,6 +139,16 @@ impl History {
     #[must_use]
     pub fn link(&self) -> &str {
         &self.link
+    }
+
+    /// Where the block connects, its `Host` and `Port`, or where a server listens, its
+    /// `LocalHost`, empty for every interface, and `Port`, as its last order gave them; none while
+    /// it is switched off.
+    #[must_use]
+    pub fn target(&self) -> Option<(&str, u16)> {
+        self.target
+            .as_ref()
+            .map(|(host, port)| (host.as_str(), *port))
     }
 
     /// Notes the block's order at `now` (§4 item 1), `carried` being what its connection carried
@@ -159,13 +172,16 @@ impl History {
         }
     }
 
-    /// Notes what the block's connection did, as the runtime took it at `now`.
+    /// Notes what the block's connection did, as the runtime took it at `now`, and counts it (§8
+    /// item 7): a connection that opened, a failed attempt, and the end of a client's connection,
+    /// which makes its link `Failed` (§9).
     pub fn note(&mut self, event: &Event, now: u64) {
         if self.target.is_none() {
             return;
         }
         match event {
             Event::Connected(ends) => {
+                self.count_connection();
                 let after_failures = self.attempts > 0;
                 let record = Record {
                     local: ends.local,
@@ -181,6 +197,7 @@ impl History {
             // A block that serves a client shows no failure of its port's listening (§5 item 1).
             Event::Failed(_) if self.listens && self.open.is_some() => {}
             Event::Failed(failure) => {
+                self.count_failure();
                 if self.listening {
                     // The server's port stopped listening: its link is down from now.
                     self.listening = false;
@@ -198,6 +215,11 @@ impl History {
                 }
             }
             Event::Ended(failure, carried) => {
+                // A server's client that leaves returns it to listening, which is no failure (§5
+                // item 2).
+                if !self.listens {
+                    self.count_failure();
+                }
                 if let Some((ends, since)) = self.open.take() {
                     let record = Record {
                         local: ends.local,
@@ -416,7 +438,12 @@ impl Throttle {
     }
 }
 
+mod counts;
 mod detail;
+
+pub use counts::Counts;
+pub use detail::bytes;
+
 #[cfg(test)]
 mod server_tests;
 #[cfg(test)]

@@ -270,6 +270,40 @@ pub trait ResourcePort {
     fn trace_stop(&self, _trace: u64) -> TraceState {
         TraceState::Unknown
     }
+    /// The part of the traffic of the TCP or UDP block whose link is `link` that follows piece
+    /// `after`, or that starts with its oldest piece without it; `None` when no such block of the
+    /// program has that link (`comm.traffic`, specification 49 §8 item 3).
+    fn traffic_part(
+        &self,
+        _link: &str,
+        _after: Option<u64>,
+    ) -> Option<trust_runtime_core::sockets::traffic::Part> {
+        None
+    }
+    /// The traffic of the TCP or UDP block whose link is `link`, every piece it keeps now, oldest
+    /// first; `None` when no such block of the program has that link (`comm.traffic` with
+    /// `"format": "pcapng"`, specification 49 §8 item 3).
+    fn traffic_pieces(
+        &self,
+        _link: &str,
+    ) -> Option<Vec<trust_runtime_core::sockets::traffic::Piece>> {
+        None
+    }
+    /// Keeps `file`, the pcapng file of a block's traffic, as the runtime's capture in place of
+    /// the one it kept before, and gives its id; `None` when this runtime keeps no capture
+    /// (specification 49 §8 item 3: the runtime keeps its latest capture only).
+    fn keep_capture(&self, _file: Vec<u8>) -> Option<u64> {
+        None
+    }
+    /// The length of the file of the capture `capture`; `None` when the runtime does not keep it.
+    fn capture_bytes(&self, _capture: u64) -> Option<usize> {
+        None
+    }
+    /// Copies the bytes of the file of the capture `capture` from `offset` into `out`, as many as
+    /// `out` holds, and gives how many it copied; `None` when the runtime does not keep it.
+    fn capture_part(&self, _capture: u64, _offset: usize, _out: &mut [u8]) -> Option<usize> {
+        None
+    }
 }
 
 /// How the runtime's program control behaves across `shutdown`: whether the runtime still answers

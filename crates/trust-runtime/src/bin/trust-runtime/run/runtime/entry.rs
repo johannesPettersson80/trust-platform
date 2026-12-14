@@ -74,6 +74,9 @@ pub fn run_runtime(
     // The slot of the cycle traces that the control link reads, which the flight recorder reports
     // its fault's trace into (specification 11 §6.8.1, "Cycle traces").
     let traces = trust_runtime::control::new_traces();
+    // The traffic of the socket blocks that the control link reads, which outlives a stop and a
+    // reload (specification 49 §8 item 3).
+    let traffic = trust_runtime::control::new_traffic();
     let logger = RuntimeLogger::for_bundle(bundle.as_ref());
     let wiring = ProgramWiring {
         debug: debug.clone(),
@@ -81,6 +84,7 @@ pub fn run_runtime(
         io_health: io_health.clone(),
         identify: identify.clone(),
         traces: traces.clone(),
+        traffic: traffic.clone(),
         runtime_id: runtime_identity.as_ref().map(|identity| identity.id.clone()),
         logger: logger.clone(),
         mesh: bundle.as_ref().map(|bundle| bundle.runtime.mesh.clone()),
@@ -334,6 +338,7 @@ pub fn run_runtime(
     let state = Arc::new(ControlState {
         transfers: trust_runtime::control::new_transfer_session(),
         traces,
+        traffic,
         debug: debug.clone(),
         identify,
         resource: control.clone(),

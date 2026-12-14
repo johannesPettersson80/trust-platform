@@ -136,9 +136,13 @@ prints the message with the `Error:` prefix and exits 1.
 Usage: trust-runtime check [OPTIONS]
 ```
 
-`check` validates required `runtime.toml` and `io.toml`, optional `ads.toml`
-and `opcua_client.toml`, the source/dependency layout, and compilation without
-writing a program image. It runs the build's checks and code generation for
+`check` validates required `runtime.toml` and `io.toml`, optional
+`simulation.toml`, `ads.toml` and `opcua_client.toml`, the source/dependency
+layout, and compilation without writing a program image. It reads
+`simulation.toml` as the runtime reads it when it starts, so a plant that the
+simulation refuses, such as one whose command source is neither an address nor
+a program variable, fails the check with the code `config.simulation` instead
+of the start. It runs the build's checks and code generation for
 this computer's CPU and needs no compiler toolchain, unless the project has a
 Rust crate with Rust POUs: then it reads the crate as the build does and checks
 it with the toolchain's cargo (`cargo check`), and the crate's errors and
@@ -812,6 +816,10 @@ Important control subcommands:
 - `firmware <image> [--wait <seconds>]` (a chip's truST firmware, while its program is stopped)
 - `record (--cycles <n> | --duration <t>) [--task <task>] [--out <file>]` (the resource's next
   cycles, saved as a cycle trace)
+- `traffic <link> [--pcapng [<file>]]` (the bytes and events that a TCP or UDP block keeps,
+  oldest first, a piece per line: its number, its time in UTC, its cycle, `in` or `out`, its length
+  and its bytes in hexadecimal and as text, or an event's members; with `--pcapng`, saved as a
+  pcapng file for Wireshark, by default `traffic-<UTC date and time>.pcapng`; Engineer)
 - `device-get`, `device-set <device.toml>`, `device-reset` (a chip's own settings: name, network,
   control token, time server, trusted keys; they apply at the chip's next boot)
 - `shutdown [--exit]`

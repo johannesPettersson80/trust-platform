@@ -89,6 +89,7 @@ const ENGINEER: &[&str] = &[
     "clock.set",
     "comm.apply",
     "comm.test",
+    "comm.traffic",
     "control.experiment.abort",
     "control.experiment.finish",
     "control.experiment.start",

@@ -35,6 +35,93 @@ fn each_cause_has_the_value_and_the_name_the_table_gives() {
     }
 }
 
+/// Catches a cause whose latest error says nothing of what to check, or the text of another cause,
+/// which would send the engineer to look in the wrong place. Each text is the table's last column
+/// without its code marks and its references to sections (§7), so `PeerSilent` drops its `(§8 item
+/// 6)` and `NoNetwork` its `(§10)`.
+#[test]
+fn each_cause_says_what_to_check_as_the_table_gives_it() {
+    let table = [
+        (Cause::None, ""),
+        (
+            Cause::NotAllowed,
+            "the entry to add to runtime.toml, which the text names; for an address no entry allows, \
+             the block's Host",
+        ),
+        (
+            Cause::CannotResolve,
+            "the name's spelling; the DNS servers that the computer or the chip uses",
+        ),
+        (
+            Cause::Refused,
+            "nothing listens on that port of the host: whether the device's server for that protocol \
+             is switched on, and whether the port is right",
+        ),
+        (
+            Cause::NoAnswer,
+            "whether the host is on and the address right; a firewall that drops the connection",
+        ),
+        (
+            Cause::Unreachable,
+            "the network of the computer or the chip: the cable or the Wi-Fi, the address and \
+             network mask, the gateway",
+        ),
+        (
+            Cause::ClosedByPeer,
+            "the peer's own log: its limit of connections, a request it refused, an idle timeout",
+        ),
+        (
+            Cause::ConnectionLost,
+            "the peer, or a device between, reset the connection (a firewall's idle timeout, a \
+             restarted peer)",
+        ),
+        (Cause::PeerSilent, "the cable, a switch or the peer went down"),
+        (
+            Cause::PortInUse,
+            "another program, or another socket of this one, holds that local port",
+        ),
+        (
+            Cause::PortDenied,
+            "the operating system's rights: on Linux a port below 1024 needs the right to bind it",
+        ),
+        (
+            Cause::SendBusy,
+            "the program waits for Done before the next rising edge of Send",
+        ),
+        (
+            Cause::NotConnected,
+            "the program sends only while Connected (Ready for UDP)",
+        ),
+        (Cause::TxLengthTooLarge, "TxLength, or the size of TxBuffer"),
+        (
+            Cause::DatagramTooLarge,
+            "the message's size: UDP carries at most 65,507 bytes in one datagram",
+        ),
+        (
+            Cause::Aborted,
+            "the program waits for Done or Error before it switches the block off or changes its \
+             address",
+        ),
+        (
+            Cause::NoBuffer,
+            "pass a variable that keeps its value between the scans: one of a program, of a function \
+             block instance or of a global list",
+        ),
+        (
+            Cause::NoFreeSocket,
+            "fewer blocks open at once on that chip, or a chip with more",
+        ),
+        (Cause::NoNetwork, "the chip's device.toml"),
+        (
+            Cause::Other,
+            "the operating system's reason, which the text gives",
+        ),
+    ];
+    for (cause, check) in table {
+        assert_eq!(cause.check(), check, "{cause:?}");
+    }
+}
+
 /// Catches a well-known port without its protocol, or a protocol given to a port that names none
 /// (§7 item 1, whose example is the first line).
 #[test]

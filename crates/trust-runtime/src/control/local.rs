@@ -43,6 +43,9 @@ pub struct LocalControl {
     /// The slot of the cycle traces that the control link reads, shared with the runtime's flight
     /// recorder (specification 11 §6.8.1, "Cycle traces").
     pub traces: crate::runtime::SharedTraces,
+    /// The traffic of the program's socket blocks, which its scan thread keeps (specification 49
+    /// §8 item 3).
+    pub traffic: crate::runtime::SharedTraffic,
 }
 
 impl ControlState {
@@ -54,6 +57,7 @@ impl ControlState {
         let state = Self {
             transfers: new_transfer_session(),
             traces: parts.traces,
+            traffic: parts.traffic,
             debug: parts.debug,
             identify: parts.identify,
             resource: parts.resource,

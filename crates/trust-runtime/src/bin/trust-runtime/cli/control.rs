@@ -191,6 +191,17 @@ pub enum ControlAction {
         key: String,
         value: String,
     },
+    /// Print the traffic that a TCP or UDP block keeps, oldest first, a piece per line: its
+    /// number, its time in UTC, its cycle, `in` or `out`, its length and its bytes, or an event's
+    /// members; or save it as a pcapng file (specification 49 §8 item 3).
+    Traffic {
+        /// The block's link, for example `tcp:Main.Client`.
+        link: String,
+        /// Save the traffic kept now as a pcapng file instead, for Wireshark: in this file, by
+        /// default `traffic-<UTC date and time>.pcapng` in the current folder.
+        #[arg(long, value_name = "FILE", num_args = 0..=1)]
+        pcapng: Option<Option<PathBuf>>,
+    },
     /// Print the newest runtime events, as the raw events.tail response.
     Events {
         /// Entries to return, from 1 to 1000. Without it the runtime default of 50 applies.

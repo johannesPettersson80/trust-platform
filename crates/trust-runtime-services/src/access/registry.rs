@@ -393,6 +393,11 @@ pub(super) const OPERATION_POLICIES: &[OperationPolicy] = &[
     operation("comm.apply", RolePolicy::Fixed(AccessRole::Engineer), false),
     operation("comm.test", RolePolicy::Fixed(AccessRole::Engineer), false),
     operation(
+        "comm.traffic",
+        RolePolicy::Fixed(AccessRole::Engineer),
+        false,
+    ),
+    operation(
         "ads.server.doctor",
         RolePolicy::Fixed(AccessRole::Engineer),
         false,

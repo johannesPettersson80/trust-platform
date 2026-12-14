@@ -4,7 +4,8 @@
 //! never reads them as Structured Text, and it answers hover and completion on them from the
 //! settings' own descriptions (specification 14 §6.6.12). The settings file's links and
 //! configuration warnings are read from its text that this store keeps, and so is the runtime's
-//! refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml`.
+//! refusal of an open `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` or
+//! `opcua_client.toml`.
 
 #[cfg(test)]
 mod comments;
@@ -120,7 +121,10 @@ static FILES: [ConfigFile; 8] = [
         ),
         summary: "the simulated plants, their wiring and timed faults",
         settings_below: no_settings_below,
-        check: None,
+        check: Some(RuntimeCheck {
+            code: "config.simulation",
+            refusal: trust_runtime::config::simulation_toml_refusal,
+        }),
         program_names: Some(program_names::simulation_toml),
         program_patterns: program_patterns::none,
     },
@@ -230,7 +234,7 @@ pub(crate) fn is_settings_file(uri: &Url) -> bool {
 }
 
 /// Whether `uri` names a configuration document whose text the runtime checks: `runtime.toml`,
-/// `io.toml`, `ads.toml` or `opcua_client.toml`.
+/// `io.toml`, `simulation.toml`, `ads.toml` or `opcua_client.toml`.
 pub(crate) fn is_checked_by_runtime(uri: &Url) -> bool {
     file_of(uri).is_some_and(|file| file.check.is_some())
 }

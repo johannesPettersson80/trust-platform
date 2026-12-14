@@ -348,6 +348,33 @@ impl ResourcePort for ControlState {
         lock_traces(&self.traces).part(name, offset, out)
     }
 
+    fn traffic_part(
+        &self,
+        link: &str,
+        after: Option<u64>,
+    ) -> Option<trust_runtime_core::sockets::traffic::Part> {
+        self.traffic.part(link, after)
+    }
+
+    fn traffic_pieces(
+        &self,
+        link: &str,
+    ) -> Option<Vec<trust_runtime_core::sockets::traffic::Piece>> {
+        self.traffic.pieces(link)
+    }
+
+    fn keep_capture(&self, file: Vec<u8>) -> Option<u64> {
+        Some(self.traffic.keep_capture(file))
+    }
+
+    fn capture_bytes(&self, capture: u64) -> Option<usize> {
+        self.traffic.capture_bytes(capture)
+    }
+
+    fn capture_part(&self, capture: u64, offset: usize, out: &mut [u8]) -> Option<usize> {
+        self.traffic.capture_part(capture, offset, out)
+    }
+
     /// The scan thread ends the recording between two scans; without one, the slot answers.
     fn trace_stop(&self, trace: u64) -> TraceState {
         let (reply, replies) = std::sync::mpsc::channel();

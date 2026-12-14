@@ -363,6 +363,63 @@ END_PROGRAM
     let _ = std::fs::remove_dir_all(project);
 }
 
+/// Specification 11 §6.8.1c: the check reads an optional `simulation.toml` as the simulation reads
+/// it when it starts, so that a plant whose command is neither an address nor a program variable,
+/// `Main.Levels[1]` (specification 46 §13.1), fails the check with the configuration's exit code,
+/// 10, and one issue with the code `config.simulation` on the file, in the simulation's words;
+/// with the address `%QL0` in its place the check passes. Wrong behaviour caught: the file left
+/// unread, so that Compile passes a project whose simulation Start refuses.
+#[test]
+fn check_reports_a_plant_that_the_simulation_refuses() {
+    let project = unique_temp_dir("check-simulation");
+    write_project_fixture(
+        &project,
+        r#"
+PROGRAM Main
+END_PROGRAM
+"#,
+    );
+    let simulation = |command: &str| {
+        format!(
+            "[simulation]\nenabled = true\n\n[[plants]]\nid = \"tank\"\nmodel = \"gravity_tank\"\n\
+             command_sources = [\"{command}\"]\nfeedback_targets = [\"%IL0\"]\n\
+             initial_state = [1.5]\ninitial_input = [0.0245]\n\n[plants.parameters]\n\
+             area_m2 = 0.2\noutflow_coefficient_m2_sqrt_m_per_s = 0.02\n"
+        )
+    };
+    let path = project.join("simulation.toml");
+    std::fs::write(&path, simulation("Main.Levels[1]")).expect("write simulation.toml");
+
+    let output = run_check(&project);
+    assert_eq!(output.status.code(), Some(10));
+    let payload = json_stdout(&output);
+    let issues = payload["issues"].as_array().expect("issues");
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0]["code"], "config.simulation");
+    assert_eq!(
+        issues[0]["message"],
+        "simulation.toml is invalid: invalid config 'plant command is neither an address nor a \
+         program variable: 'Main.Levels[1]''"
+    );
+    assert!(
+        reported_path_ends_with(
+            issues[0]["file"].as_str().unwrap_or_default(),
+            "simulation.toml"
+        ),
+        "{}",
+        issues[0]
+    );
+
+    std::fs::write(&path, simulation("%QL0")).expect("write simulation.toml");
+    let output = run_check(&project);
+    assert!(
+        output.status.success(),
+        "a plant on addresses passes: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let _ = std::fs::remove_dir_all(project);
+}
+
 #[test]
 fn check_reports_source_layout_error_with_invalid_config_exit_code() {
     let project = unique_temp_dir("check-source-layout");

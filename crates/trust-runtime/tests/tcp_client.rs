@@ -19,10 +19,16 @@ mod keep_alive;
 mod lifecycle;
 #[path = "tcp_client/links.rs"]
 mod links;
+#[path = "tcp_client/pcapng.rs"]
+mod pcapng;
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
 #[path = "tcp_client/sending.rs"]
 mod sending;
+#[path = "tcp_client/topology.rs"]
+mod topology;
+#[path = "tcp_client/traffic.rs"]
+mod traffic;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

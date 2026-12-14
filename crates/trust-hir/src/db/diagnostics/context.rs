@@ -2,6 +2,10 @@ use super::super::queries::*;
 use super::super::*;
 use crate::semantic::{QualifiedName, SemanticOutcome, SemanticRole};
 
+/// Whether `symbol` is a global: a variable or constant that a `VAR_GLOBAL` section of the file, a
+/// namespace, a configuration, a resource or a program declares. Every other declaration is local
+/// to its program organization unit, a program's own `VAR CONSTANT` among them (IEC 61131-3
+/// §6.5.2.2, specification 03 §8).
 pub(in crate::db) fn is_global_symbol(symbols: &SymbolTable, symbol: &Symbol) -> bool {
     let parent_ok = match symbol.parent {
         None => true,
@@ -23,7 +27,7 @@ pub(in crate::db) fn is_global_symbol(symbols: &SymbolTable, symbol: &Symbol) ->
             qualifier: VarQualifier::Global,
         } => parent_ok,
         SymbolKind::Constant => {
-            parent_ok && symbol.declared_qualifier != Some(VarQualifier::External)
+            parent_ok && symbol.declared_qualifier == Some(VarQualifier::Global)
         }
         _ => false,
     }

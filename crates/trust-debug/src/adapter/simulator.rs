@@ -193,6 +193,7 @@ impl Simulator {
         program.set_debug_control(served.debug.clone());
         program.set_metrics_sink(served.metrics.clone());
         program.set_io_health_sink(Some(served.io_health.clone()));
+        program.set_socket_traffic(served.traffic.clone());
         if let Some(config) = &config {
             program.set_watchdog_policy(config.watchdog);
             program.set_fault_policy(config.fault_policy);

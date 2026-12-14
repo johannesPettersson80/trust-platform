@@ -20,6 +20,7 @@ use super::wire;
 use super::words::{self, external_view, rows_of};
 use crate::inputs::Facts;
 use crate::panes::forms::Catalog;
+use crate::texts::connections as connection_texts;
 use crate::texts::forms as form_texts;
 use crate::texts::graph as texts;
 use crate::topology::{Container, Endpoint, Host, ManagedState, Runtime, RuntimeOrigin, Topology};
@@ -203,6 +204,9 @@ pub struct FleetEndpointView {
     pub kind: String,
     /// The protocol.
     pub protocol: String,
+    /// The protocol's product name, which its node's title shows, such as `Modbus TCP` or `TCP
+    /// client` (specification 25 §5.13 and §5.15).
+    pub protocol_name: String,
     /// Its product name: `Simulated I/O` and `Loopback I/O` for local I/O, else its own name or
     /// its protocol.
     pub name: String,
@@ -712,6 +716,7 @@ fn endpoint_view(
         id: endpoint.id.clone(),
         kind: endpoint.kind.clone(),
         protocol: endpoint.protocol.clone(),
+        protocol_name: connection_texts::protocol_name(&endpoint.protocol),
         name: connections::display_name(endpoint),
         role: endpoint.role.clone(),
         health: endpoint.health.clone(),
