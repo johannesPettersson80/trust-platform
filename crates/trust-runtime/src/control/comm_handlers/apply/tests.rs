@@ -723,6 +723,84 @@ fn a_form_saved_with_the_redacted_password_keeps_the_stored_password() {
     fs::remove_dir_all(&root).ok();
 }
 
+/// The refusal of a secret sent over an untrusted channel (specification 11, communication apply
+/// mutation and security).
+const SECRET_ON_UNTRUSTED: [(&str, &str); 1] = [(
+    "password",
+    "Secret fields cannot be sent over an untrusted runtime control channel.",
+)];
+
+/// Over an untrusted channel, as from a runtime's client on another computer over plain TCP, a
+/// form that keeps its stored password as `<redacted>` is applied: the marker bears no secret, and
+/// the runtime keeps the password stored in its place. A password typed over the marker is refused
+/// as a secret on that channel, and the marker beside a changed broker, or in an add, is refused as
+/// on any channel; nothing is written by a refused request, and no answer gives the stored
+/// password (specification 11, communication apply mutation and security). Wrong behaviour caught:
+/// the marker refused as a secret (until checklist G580), a typed secret let through, and the
+/// destination rule or the add's refusal lost on that channel.
+#[test]
+fn a_form_that_keeps_its_stored_password_applies_over_an_untrusted_channel() {
+    let root = project("remote-kept-password");
+    let stored = "[[io.drivers]]\nname = \"mqtt\"\n\
+         params = { broker = \"127.0.0.1:1883\", username = \"plant\", password = \"s3cret\", reconnect_ms = 500 }\n";
+    fs::write(root.join("io.toml"), stored).expect("write io.toml");
+    let remote = |fields: serde_json::Value, broker: &str, password: &str| {
+        let mut payload = json!({
+            "protocol": "mqtt",
+            "params": {
+                "broker": broker,
+                "username": "plant",
+                "password": password,
+                "reconnect_ms": 750,
+            },
+            "credential_channel": "untrusted_remote_plain_tcp",
+        });
+        for (key, value) in fields.as_object().expect("the request's fields") {
+            payload[key] = value.clone();
+        }
+        apply_request_with_project_root(Some(root.as_path()), request(payload))
+    };
+    let edit = json!({ "action": "edit", "instance_id": "mqtt:0" });
+
+    for (fields, broker, password, expected) in [
+        (
+            edit.clone(),
+            "127.0.0.1:1883",
+            "n3w-pass",
+            &SECRET_ON_UNTRUSTED[..],
+        ),
+        (
+            edit.clone(),
+            "127.0.0.1:1884",
+            "<redacted>",
+            &DESTINATION_CHANGED[..],
+        ),
+        (
+            json!({ "action": "add" }),
+            "127.0.0.1:1883",
+            "<redacted>",
+            &NOTHING_STORED[..],
+        ),
+    ] {
+        let refused = remote(fields.clone(), broker, password);
+        assert!(!refused.applied, "{fields} {password}: {refused:?}");
+        assert_eq!(refusals(&refused), expected, "{fields} {password}");
+        gives_no_password(&refused);
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("io.toml")).expect("read io.toml"),
+        stored
+    );
+
+    let kept = remote(edit, "127.0.0.1:1883", "<redacted>");
+    assert!(kept.applied, "{kept:?}");
+    let driver = first_driver_params(&root);
+    assert_eq!(driver["password"].as_str(), Some("s3cret"));
+    assert_eq!(driver["reconnect_ms"].as_integer(), Some(750));
+    gives_no_password(&kept);
+    fs::remove_dir_all(&root).ok();
+}
+
 /// A marker keeps a stored password only where the request keeps the instance's destination. With
 /// the marker, an edit or an upsert that changes the broker or the user name is refused as a
 /// changed destination; an add, and an edit or a validation of an instance that stores no password,

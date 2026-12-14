@@ -95,7 +95,8 @@ pub(super) fn apply(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply 
         &target,
         args.expected_params.as_ref(),
     );
-    if let Some(field) = write::secret_refusal(&runtime.endpoint, &payload["params"]) {
+    if let Some(field) = write::secret_refusal(&runtime.endpoint, "comm.apply", &payload["params"])
+    {
         return answered(secret_blocked(&protocol, &field));
     }
     let mut result = write::send_with_token(
@@ -128,7 +129,7 @@ pub(super) fn test(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply {
         Err(refused) => return answered(refused),
     };
     let payload = json!({ "protocol": protocol, "params": params });
-    if let Some(field) = write::secret_refusal(&runtime.endpoint, &payload["params"]) {
+    if let Some(field) = write::secret_refusal(&runtime.endpoint, "comm.test", &payload["params"]) {
         return answered(secret_blocked(&protocol, &field));
     }
     let result = match write::send_with_token(
