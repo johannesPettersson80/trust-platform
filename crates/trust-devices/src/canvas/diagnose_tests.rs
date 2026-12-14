@@ -52,8 +52,9 @@ fn example_answer() -> Value {
 /// working while a step failed, and a request for another block or of another type.
 #[test]
 fn a_diagnosis_answers_each_step_as_ctl_diagnose_prints_it_and_the_cause() {
-    let runtime =
-        FakeRuntime::start(Script::default().answer("comm.diagnose", Reply::Result(example_answer())));
+    let runtime = FakeRuntime::start(
+        Script::default().answer("comm.diagnose", Reply::Result(example_answer())),
+    );
     assert_eq!(
         result(&request(Some(&runtime))),
         json!({
@@ -130,9 +131,11 @@ fn without_steps_the_drawer_shows_why() {
         ..request(None)
     };
     let answered = result(&unreachable);
-    assert_eq!(answered.as_object().map(|object| object.len()), Some(1));
+    assert_eq!(answered.as_object().map(serde_json::Map::len), Some(1));
     assert!(
-        answered["error"].as_str().is_some_and(|text| !text.is_empty()),
+        answered["error"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty()),
         "{answered}"
     );
 }

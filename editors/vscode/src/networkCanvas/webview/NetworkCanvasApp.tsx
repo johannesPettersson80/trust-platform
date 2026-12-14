@@ -15,6 +15,7 @@ import type { InspectorNode } from "./NodeInspector";
 import { useEquipmentConnections } from "./EquipmentConnections";
 import { useBrowseSession } from "./useBrowseSession";
 import { useSocketTraffic } from "./useSocketTraffic";
+import { useSocketDiagnosis } from "./useSocketDiagnosis";
 import type { SocketTrafficTarget } from "../fleetModel";
 import { useCanvasHostState } from "./useCanvasHostState";
 import { useDiscoverActions, useDiscoverPaneLifecycle } from "./useDiscoverPane";
@@ -221,9 +222,13 @@ function Canvas() {
   // A socket block's traffic drawer (specification 25 §5.13).
   const socketTraffic = useSocketTraffic(post);
   const handleTrafficMessage = socketTraffic.handleMessage;
+  // Its diagnosis drawer (specification 25 §5.13).
+  const socketDiagnosis = useSocketDiagnosis(post);
+  const handleDiagnosisMessage = socketDiagnosis.handleMessage;
   const handleFeatureMessage = useCallback(
-    (message: unknown) => handlePlantMessage(message) || handleTrafficMessage(message),
-    [handlePlantMessage, handleTrafficMessage],
+    (message: unknown) =>
+      handlePlantMessage(message) || handleTrafficMessage(message) || handleDiagnosisMessage(message),
+    [handlePlantMessage, handleTrafficMessage, handleDiagnosisMessage],
   );
   const { graph, schema, reachable, setupMessage, discoveredAds, addGroups } = useCanvasHostState({
     handleDiscoveryMessage,
@@ -445,15 +450,23 @@ function Canvas() {
     const n = built.nodes.find((node) => node.id === selectedId);
     return n ? { id: n.id, type: n.type, data: n.data as Record<string, unknown> } : undefined;
   }, [selectedId, built.nodes]);
-  // The traffic drawer belongs to its node's inspector: it closes when another node is selected or the node is gone.
+  // The traffic and diagnosis drawers belong to their node's inspector: each closes when another node is selected or
+  // the node is gone.
   const closeTraffic = socketTraffic.close;
   const trafficNodeId = socketTraffic.view?.nodeId;
+  const closeDiagnosis = socketDiagnosis.close;
+  const diagnosisNodeId = socketDiagnosis.view?.nodeId;
   const selectedNodeId = selectedNode?.id;
   useEffect(() => {
     if (trafficNodeId !== undefined && trafficNodeId !== selectedNodeId) {
       closeTraffic();
     }
   }, [closeTraffic, selectedNodeId, trafficNodeId]);
+  useEffect(() => {
+    if (diagnosisNodeId !== undefined && diagnosisNodeId !== selectedNodeId) {
+      closeDiagnosis();
+    }
+  }, [closeDiagnosis, selectedNodeId, diagnosisNodeId]);
   const toolbarAddTarget = useMemo(() => {
     const selectedRuntime = selectedId
       ? built.nodes.find((node) => node.id === selectedId && node.type === "runtime")
@@ -817,8 +830,15 @@ function Canvas() {
       busy: formRequests.busy,
       onFocus: focusNode,
       onBrowse,
-      onTraffic: (node) =>
-        socketTraffic.open(node.id, String(node.data.name ?? ""), node.data.traffic as SocketTrafficTarget),
+      // The drawer shows the block's traffic or its diagnosis, one at a time.
+      onTraffic: (node) => {
+        socketDiagnosis.close();
+        socketTraffic.open(node.id, String(node.data.name ?? ""), node.data.traffic as SocketTrafficTarget);
+      },
+      onDiagnose: (node) => {
+        socketTraffic.close();
+        socketDiagnosis.open(node.id, String(node.data.name ?? ""), node.data.traffic as SocketTrafficTarget);
+      },
       onConfigurePlant: plantEditDraft
         ? () => {
             plantDraftOriginRef.current = { selectedId: selectedNode.id };
@@ -840,6 +860,13 @@ function Canvas() {
       onRefresh: socketTraffic.refresh,
       onSave: socketTraffic.save,
       onClose: socketTraffic.close,
+    };
+  }
+  if (socketDiagnosis.view && socketDiagnosis.view.nodeId === selectedNode?.id) {
+    drawerRoutes.diagnosis = {
+      view: socketDiagnosis.view,
+      onAgain: socketDiagnosis.again,
+      onClose: socketDiagnosis.close,
     };
   }
   if (browseTags?.protocol === "ads") {

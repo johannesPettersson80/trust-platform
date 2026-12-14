@@ -19,6 +19,9 @@ suite("Network Canvas message routing", () => {
     assert.strictEqual(decodeCanvasMessage(read), read);
     const save = { type: "trafficSave", request: 3, link: "tcp:Main.Scale" } as const;
     assert.strictEqual(decodeCanvasMessage(save), save);
+    // Its diagnosis drawer tests the block's link (specification 25 §5.13).
+    const diagnose = { type: "diagnoseSocket", request: 4, link: "tcp:Main.Scale", endpoint: "tcp://10.0.0.9:5510" } as const;
+    assert.strictEqual(decodeCanvasMessage(diagnose), diagnose);
     // The retired schema form's client-side field errors are no longer a message of the canvas.
     assert.strictEqual(decodeCanvasMessage({ type: "commApplyClientError" }), undefined);
   });
