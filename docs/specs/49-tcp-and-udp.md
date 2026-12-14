@@ -847,13 +847,21 @@ Its state:
 2. **A chip** does it with its network (`trust-platform-net`), which it polls between the scans,
    as for its Modbus TCP and MQTT drivers (specification 34).
    - **Sockets:** the chip has a fixed number of sockets for the blocks, which its chip file gives
-     (specification 34 Appendix H), each with 2 KiB buffers each way. It reserves their memory when
-     it starts, so a program's blocks take no memory at run time.
-     - An open `TcpClient` or `UdpSocket` takes one socket.
+     (specification 34 Appendix H), each with 2 KiB buffers each way. It takes them when it loads a
+     program whose blocks use them, as it claims the program's I/O drivers: one for each block,
+     and one more for a program with a `TcpServer`, at most the chip file's number. The load
+     checks that the memory left holds what the blocks' traffic may take (specification 34 §5.1.1,
+     MEM-12), so a running program's blocks never find the memory short. The sockets go back when
+     the program ends, and a program without the blocks takes none.
+     - An enabled `TcpClient` or `UdpSocket` takes one socket, which it keeps for its attempts
+       until it is switched off.
      - A listening `TcpServer` takes one, which becomes its client's connection.
      - While every block on a port has a client, one more socket listens on that port to turn
-       away the next client (§5 item 1).
-     - A block that finds no free socket reports `NoFreeSocket`.
+       away the next client (§5 item 1): a socket of the program's that no block holds then, the
+       ports taking them in the blocks' order. A port that finds none listens on no socket, and
+       the network refuses its next client with a reset, which no link records.
+     - A block that finds no free socket reports `NoFreeSocket`, and tries again after
+       `RetryTime`.
    - **Unreachable hosts:** the chip learns of a router's unreachable reports through a raw ICMP
      socket of its network. So it reports `Unreachable` as a computer does.
    - **Names:** they resolve through the DNS servers of the chip's address, DHCP's or

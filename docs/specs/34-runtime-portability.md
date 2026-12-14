@@ -1,6 +1,6 @@
 # truST Runtime Portability Specification
 
-- **Version:** 0.83 — a computer runs on a 32-bit ARMv7 CPU too, Linux on `armhf` (COMPAT-02; specification 44 §4.4); after 0.82 — a chip that cannot read its newest settings record, a sector of its settings or a trusted key admits no program, keeps the record's control token and does not take the older record (TARGET-02; specification 44 §5.11); after 0.81 — a trusted key of `[signing] trusted_keys` is 64 hexadecimal digits or 128, a signer's Ed25519 and SLH-DSA keys (TARGET-02; specification 44 §5.11); after 0.80 — a computer writes its retain file on a writer thread, so no scan waits for the storage (§10; specification 11 §6.7); after 0.79 — `SIZEOF` counts a structure's padding to natural alignment, as the block keeps it (MEM-12; specification 29 §1); after 0.78 — the deployment record's version 4 carries the flight recorder's cycles to a chip (§5.1.1, section 10); after 0.77 — a periodic task is due at its start, registration time being its first nominal deadline (SCHED-05); after 0.76 — the deployment record's version 3 lists the Rust crates of the program image (§5.1.1, section 9); after 0.75 — a `pair.service` writes the pairing record between scans as a claim does (Appendix D.2); after 0.74 — the C6's RAM code holds the scan path and no more (Appendix D.2); after 0.73 — a compiled program image imports nothing, so the bytecode engine's built-in import contracts are gone (§5.2.1, LOAD-06); after 0.72 — identify as a shared component, in every state of the resource (SERVICE-07) (0.71: a chip takes its checkpoint buffer at boot and lends it to each program, and a dropped network driver gives its socket back once its connection has ended).
+- **Version:** 0.84 — the deployment record's version 5 carries `[runtime.sockets]` to a chip, whose file gives its sockets and traffic for the TCP and UDP blocks (§5.1.1, section 11; MEM-12; Appendix D.2, H; specification 49 §10 item 2); after 0.83 — a computer runs on a 32-bit ARMv7 CPU too, Linux on `armhf` (COMPAT-02; specification 44 §4.4); after 0.82 — a chip that cannot read its newest settings record, a sector of its settings or a trusted key admits no program, keeps the record's control token and does not take the older record (TARGET-02; specification 44 §5.11); after 0.81 — a trusted key of `[signing] trusted_keys` is 64 hexadecimal digits or 128, a signer's Ed25519 and SLH-DSA keys (TARGET-02; specification 44 §5.11); after 0.80 — a computer writes its retain file on a writer thread, so no scan waits for the storage (§10; specification 11 §6.7); after 0.79 — `SIZEOF` counts a structure's padding to natural alignment, as the block keeps it (MEM-12; specification 29 §1); after 0.78 — the deployment record's version 4 carries the flight recorder's cycles to a chip (§5.1.1, section 10); after 0.77 — a periodic task is due at its start, registration time being its first nominal deadline (SCHED-05); after 0.76 — the deployment record's version 3 lists the Rust crates of the program image (§5.1.1, section 9); after 0.75 — a `pair.service` writes the pairing record between scans as a claim does (Appendix D.2); after 0.74 — the C6's RAM code holds the scan path and no more (Appendix D.2); after 0.73 — a compiled program image imports nothing, so the bytecode engine's built-in import contracts are gone (§5.2.1, LOAD-06); after 0.72 — identify as a shared component, in every state of the resource (SERVICE-07) (0.71: a chip takes its checkpoint buffer at boot and lends it to each program, and a dropped network driver gives its socket back once its connection has ended).
 - **Date:** 25 October 2026
 - **Repository:** `johannesPettersson80/trust-platform`
 - **Reviewed baseline:** `main` at `be8d81a4a7ab16ca7554b8be0f4723161ec1a47b`
@@ -706,7 +706,7 @@ new program, and `trust-runtime deploy` copies it with the program.
 | Offset | Bytes | Field |
 |---|---|---|
 | 0 | 4 | Magic `TRDR` |
-| 4 | 2 | Record version, 1 to 4 |
+| 4 | 2 | Record version, 1 to 5 |
 | 6 | 2 | Section count |
 | 8 | 4 | Record length L in bytes, header and CRC included, at most 65,536 |
 | 12 | L − 16 | The sections, in ascending order of their identifiers |
@@ -714,7 +714,8 @@ new program, and `trust-runtime deploy` copies it with the program.
 
 A section is a 2-byte identifier, 2 reserved bytes (0), a 4-byte payload length and the payload.
 Version 1 has these seven sections, each once; version 2 has them and section 8; version 3 has them,
-section 8 and section 9; version 4 has them, sections 8 and 9, and section 10:
+section 8 and section 9; version 4 has them, sections 8 and 9, and section 10; version 5 has them,
+sections 8 to 10, and section 11:
 
 | Section | Payload |
 |---|---|
@@ -728,6 +729,7 @@ section 8 and section 9; version 4 has them, sections 8 and 9, and section 10:
 | 8 Driver parameters (version 2) | The driver count (2), which is section 7's, then for each I/O driver in section 7's order: the length (4) and the UTF-8 text of the driver's `params` table as JSON (below) |
 | 9 Crates (version 3) | The crate count (2) and 2 reserved bytes, then each crate of the program image's crate table (specification 44 §5.12) in its order: the source (1: 1 a registry, 2 a path, 3 a git repository), the lengths of the name and of the version (1 + 1), a reserved byte (0), the checksum (32) as the crate table holds it, then the name and the version in UTF-8 (below) |
 | 10 Cycle traces (version 4) | The flight recorder's cycles (8, unsigned): `[runtime.trace] flight_recorder`, 0 for none (below) |
+| 11 Sockets (version 5) | The count of `connect` entries (2), then each entry's port (2) and host, a text; the count of `listen` entries (2), then each entry's port (2) and address (4), 0.0.0.0 for every interface (below) |
 
 Section 7 carries what a device without an operating system needs from the project's `runtime.toml`
 and `io.toml`: a computer reads those two files themselves at each start, and a chip never parses
@@ -801,6 +803,23 @@ every tool that writes a record write version 4 (decision of 25 November 2026, c
 section added after those of version 3, as the rule below has a later version do); a runtime that
 reads only versions 1 to 3 refuses it as an unknown version.
 
+Section 11 carries `[runtime.sockets]`, the lists of what the program's TCP and UDP blocks may
+reach (specification 49 §3), since a chip never parses `runtime.toml`. A text is a 1-byte length and
+its UTF-8 bytes, as in section 7. The host of a `connect` entry is written as `config.get` gives it
+(specification 49 §3 item 5): an IPv4 address in dotted decimal (`10.0.0.5`), a network as its first
+address and its prefix length (`10.0.1.0/24`), or a host name in lower case and without a final
+dot, at most 253 bytes. The address of a `listen` entry is its four bytes in the order it is
+written, so `192.168.10.5` is C0 A8 0A 05; an entry that is a port alone, which allows the port on
+every interface, has 0.0.0.0, an address no entry may name (specification 49 §3 item 3). The entries
+keep the order of the file. `trust-runtime build` fills the section with the runtime's own parser,
+so the lists have the meaning they have on a computer: an absent section or list has the count 0,
+which allows nothing (specification 49 §3 item 4). A computer reads `runtime.toml` itself, as for
+section 7. A record of version 1 to 4 carries no lists, so a chip's blocks then find both lists
+empty, as a computer's do without the section. `trust-runtime build` and every tool that writes a
+record write version 5 (specification 49 §10 item 2: a section added after those of version 4, as
+the rule below has a later version do); a runtime that reads only versions 1 to 4 refuses it as an
+unknown version.
+
 The identities:
 
 - **Program identity.** The SHA-256 and the length of the exact bytes of `program.stbc`.
@@ -821,7 +840,11 @@ target (ARCH-01).
 
 **Reading a record.** A runtime reads every record version it knows. A version-1 record has
 exactly sections 1 to 7, a version-2 record exactly sections 1 to 8, a version-3 record exactly
-sections 1 to 9, and a version-4 record exactly sections 1 to 10, in that order, each payload exactly as long as its content. Section 8 refuses a driver count other than section 7's and
+sections 1 to 9, a version-4 record exactly sections 1 to 10, and a version-5 record exactly
+sections 1 to 11, in that order, each payload exactly as long as its content. Section 11 refuses a
+count its payload does not hold, a port of 0, a host or an address that `runtime.toml` refuses in
+its list (specification 49 §3 items 1, 3 and 4), and a host not written as above, such as one in
+capitals or with a final dot. Section 8 refuses a driver count other than section 7's and
 a text that is not UTF-8; the driver that reads a text refuses one that is not a JSON object of its
 keys, as a computer refuses its `params`. Section 9 refuses a source other than 1, 2 or 3, an empty
 or non-UTF-8 name or version, a checksum with a byte that its source leaves zero (all 32 of a path
@@ -905,7 +928,15 @@ copies of the images, Appendix D), and
 refuses the program with `insufficient memory: the I/O drivers took <n> bytes, and <m> remain where
 the program's working memory, checkpoint buffer, debugger and the drivers' buffers need <k>`
 otherwise, its drivers released. A driver takes its fixed buffers when it is claimed, so that they
-are counted then. A chip takes the
+are counted then. A program's TCP and UDP blocks (specification 49) take their sockets the same
+way: the load takes from the chip's network one socket for each block and one more for a program
+with a `TcpServer`, at most the chip file's `[sockets] count` (Appendix H), each with 2 KiB buffers
+each way (specification 49 §10 item 2), with the drivers and before it measures what remains, so
+that the text's `<n>` counts them. What the drivers may still take then includes, for each block,
+its traffic and what waits for its scan, each at most the chip file's `traffic_bytes` of bytes and
+`traffic_pieces` pieces, with 192 bytes for each piece beside its bytes (specification 49 §8 item
+3). The sockets go back to the network when the program ends, and a program without the blocks
+takes none. A chip takes the
 checkpoint buffer, one block of its checkpoint store's largest payload, at boot, before its loop
 and any program, as it takes the loop's own buffers first, and lends it to each program that keeps
 retained values; the program's end gives it back, and its memory for programs no longer keeps the
@@ -3796,6 +3827,7 @@ Additional modernization and Rust design sources consulted on 9 October 2026:
 | 0.81 | 4 December 2026 | TARGET-02: an entry of `[signing] trusted_keys` is 64 hexadecimal digits, a signer's Ed25519 public key, or 128, the signer's Ed25519 public key followed by its SLH-DSA-SHA2-128s public key; still at most 8 entries (specification 44 §5.11, 0.61; checklist G450, the owner's decision of 4 December 2026). |
 | 0.82 | 4 December 2026 | TARGET-02: a whole settings record that the chip's firmware cannot read, such as one a later firmware stored with a setting this one does not know, still holds the settings; the chip does not take the older record, whose control token or trusted keys its owner may have replaced, keeps of the settings only the control token, read from the record's JSON alone, admits no program and answers `device.get` with why, quoting no value. A sector that the flash cannot read is taken as such a record, where it was taken as erased. Every firmware keeps the magic `TRSTDS01` and adds settings as new fields. A trusted key that the firmware cannot read, such as a later key form, leaves the chip admitting no program, naming the key, where it skipped the key and, with every key skipped, checked no signature (checklist G450d, found by the G450a review and by its own; specification 44 §5.11). |
 | 0.83 | 11 December 2026 | COMPAT-02: a computer runs compiled program images on a 32-bit ARMv7 CPU too, Linux on `armhf` (owner, 10 December 2026, issue #1128; checklist G553; specification 44 §4.4). |
+| 0.84 | 14 December 2026 | The TCP and UDP blocks on the chips (specification 49 §10 item 2, which asks for these sections before the chips' sockets are built). §5.1.1: the record's version 5 adds section 11, the `connect` and `listen` lists of `[runtime.sockets]` as `config.get` gives them, which `trust-runtime build` fills with the runtime's own parser; a record of version 1 to 4 carries none, and a runtime that reads only versions 1 to 4 refuses version 5. MEM-12: the load takes a socket for each block, and one more for a program with a `TcpServer`, with the I/O drivers, and checks the memory for the blocks' traffic and waiting pieces. Appendix H: `[sockets]` with `count`, `traffic_bytes` and `traffic_pieces`, truST's own choice, and rule 12. D.2: the C6's 4 sockets and 512 bytes of traffic in 8 pieces a block, its name servers, its raw ICMP socket for a router's unreachable reports, and the STM32U5A9's blocks without a network. |
 
 Version 0.8 divides aggregate Scope A into A1–A4, with one final batch per explicitly
 bounded scope, and adds the implementation checklist/current-checkpoint pointer.
@@ -4317,6 +4349,27 @@ board by two M0 probes on 15 October 2026 before any firmware was written.
   boot). The bench of checklist C1-21d compared, for the bench
   programs, the figure each reports in `status` with the heap the C6 holds (see that checklist
   entry).
+- **Socket blocks (specification 49 §10 item 2).** The C6's network has 4 sockets for a program's
+  TCP and UDP blocks, and each block keeps its newest 512 bytes of traffic in at most 8 pieces
+  (`chips/esp32c6.toml`, `[sockets]`). The load takes a block's socket, 2 KiB each way and the
+  stack's own record of it, from the network with the I/O drivers (MEM-12), and checks that the
+  memory left holds 2 x (512 + 8 x 192) = 4,096 bytes of traffic and waiting pieces for the block.
+  A program of two blocks thus needs some 16 KiB of the some 23 KB the C6 has for programs with
+  Wi-Fi (MEM-12). A program
+  with more blocks than fit is refused at its load with the numbers, as for its drivers; a bigger
+  board, not a smaller rule, lifts the limit (ARCH-13). The blocks' connections are stepped in the
+  network's poll between the scans, as the `modbus-tcp` and `mqtt` drivers' are: what arrived
+  after the inputs were read waits for the next scan, and a scan moves at most a socket's 2 KiB
+  each way. A name resolves through the name servers of the C6's address, DHCP's or
+  `device.toml`'s, one query at a time for the blocks, as the `mqtt` driver's broker does. A
+  router's report that a host or a network is unreachable reaches the blocks through a raw ICMP
+  socket of the network: an attempt whose SYN it names fails with `Unreachable` (codes 1 and 0,
+  `no route to <host>` and `network unreachable for <host>`), and an attempt to an address that no
+  route reaches fails so at once. A host of the C6's own network that does not answer the address
+  resolution leaves the attempt without an answer, `NoAnswer`, where Linux reports `Unreachable`.
+  The keep-alive and the limit for unacknowledged bytes are the network's own (specification 49 §8
+  item 6). The STM32U5A9 has no network, so its chip file gives no socket and its blocks report
+  `NoNetwork`.
 - **Long replies.** The C6's transfer session holds a reply of up to the capacity of its heap,
   180,160 bytes: the 98,368-byte main heap, the 64 KiB of the boot loader's reclaimed RAM and the
   16,320 bytes of LP SRAM that the firmware's `memory.rs` gives the allocator (Memory, above). `profile::transfer_session` names the figure
@@ -4609,6 +4662,7 @@ KiB.
 | `[memory.spi_flash]` | `erase_kib` | `esp32` only: flash on the chip's SPI flash interface, in the package or the module. Its size is the device's own and is read when truST is installed; `erase_kib` is its erase unit. |
 | `[[memory.ram]]` | `name`, `start`, `kib`, `dma` | One entry per RAM region: its name in the reference manual, its first address, its size, and whether DMA reaches it (the F407's CCM is for the CPU only). |
 | `[events]` | `default_capacity`, `max_capacity` | The newest events the chip's event store keeps when the project sets none, and the most a project may set (truST's own choice, H.4). The firmware sizes its event store with them, and admission refuses a project above the maximum (specification 11, the event store; §5.1.1 step 7). |
+| `[sockets]` | `count`, `traffic_bytes`, `traffic_pieces` | The sockets the chip's network has for a program's TCP and UDP blocks, each with 2 KiB buffers each way, and the traffic each block keeps: its newest `traffic_bytes` bytes, in at most `traffic_pieces` pieces, its events among them (truST's own choice, H.4; specification 49 §8 item 3, §10 item 2). A chip without a network has no socket, and its blocks report `NoNetwork`. The load of a program takes the sockets its blocks need and checks the memory their traffic may take (§5.1.1, MEM-12). |
 | `[layout]` | `vectors` | `stm32f4` and `stm32u5` only: the vector table. |
 | | `bootloader`, `partition_table` | `esp32` only: the second-stage boot loader and the partition table. |
 | | `firmware` | The truST firmware: its first slot when the file names `firmware_b`. |
@@ -4670,8 +4724,8 @@ project that needs a component it lacks, naming the chips whose files list it (A
 ### H.4 Measured and data-sheet values
 
 A value is the manufacturer's, from the documents in `sources.documents`, or truST's own choice
-(the layout, the firmware clock, the firmware and its components, and the `[events]` default and
-maximum), unless `[sources]` says otherwise. `measured` lists the values that were read on a chip,
+(the layout, the firmware clock, the firmware and its components, the `[events]` default and
+maximum, and the `[sockets]` count and traffic), unless `[sources]` says otherwise. `measured` lists the values that were read on a chip,
 and `measured_on` says on which device and when. `unchecked` lists manufacturer values that the
 repository's records do not yet confirm; a reviewer checks them against the documents before a tool
 relies on them. An entry is a key path such as `identity.device_id`. A path through an array of
@@ -4714,6 +4768,9 @@ The reader refuses a file that breaks one of these rules:
     and not empty, exactly when `measured` is not empty.
 11. The event store's capacities form a range: 1 <= `default_capacity` <= `max_capacity` <=
     1,000,000.
+12. A chip has sockets exactly when `interfaces` names `ethernet` or `wifi`: `sockets.count` is 1 to
+    64 then, and 0 otherwise. A block keeps at most what a computer keeps (specification 49 §8 item
+    3): `traffic_bytes` is 1 to 65,536, and `traffic_pieces` 1 to 4,096.
 
 ### H.6 Where the files are read
 
