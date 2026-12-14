@@ -51,7 +51,7 @@ import {
   type DiscoveredAdsFacts,
 } from "./canvasCommands";
 import { diagnoseSocket } from "./socketDiagnosis";
-import { readSocketTraffic, saveSocketCapture, trafficMessageOf } from "./socketTraffic";
+import { readSocketTraffic, replyToAsker, saveSocketCapture, trafficMessageOf } from "./socketTraffic";
 import {
   isNetworkCanvasStage,
   NETWORK_CANVAS_IO_PROTOCOLS,
@@ -1155,8 +1155,9 @@ async function socketTraffic(message: Record<string, unknown>, save: boolean): P
   if (!traffic) {
     return;
   }
+  // The answer goes to the panel that asked, while it is open (`replyToAsker`).
+  const post = replyToAsker(panel, () => panel);
   const runtime = await liveRuntimeOf(message);
-  const post = (answer: Record<string, unknown>) => void panel?.webview.postMessage(answer);
   if (save) {
     await saveSocketCapture(traffic, runtime, vscode.workspace.workspaceFolders?.[0]?.uri, post);
   } else {

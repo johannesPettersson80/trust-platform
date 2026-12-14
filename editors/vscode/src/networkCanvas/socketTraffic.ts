@@ -23,6 +23,24 @@ export function trafficMessageOf(message: Record<string, unknown>): TrafficMessa
 /** Posts a message to the canvas's webview. */
 export type PostToCanvas = (message: Record<string, unknown>) => void;
 
+/** The part of a webview panel that a reply goes through. */
+export interface ReplyPanel {
+  readonly webview: { postMessage(message: unknown): Thenable<boolean> };
+}
+
+/**
+ * Posts a reply to `asker`, the panel whose drawer asked, while `open()` is still that panel. A
+ * panel closed meanwhile gets nothing, and neither does one opened after it: its drawers count
+ * their requests from 1 again, and would take the reply for the answer to one of their own.
+ */
+export function replyToAsker(asker: ReplyPanel | undefined, open: () => ReplyPanel | undefined): PostToCanvas {
+  return (message) => {
+    if (asker !== undefined && open() === asker) {
+      void asker.webview.postMessage(message);
+    }
+  };
+}
+
 /** Reads the block's kept traffic and answers the drawer its rows, or why there are none. */
 export async function readSocketTraffic(
   message: TrafficMessage,

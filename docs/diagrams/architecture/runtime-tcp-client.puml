@@ -48,12 +48,13 @@ package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
     component "traffic.rs\nTrafficStore: every block's traffic by its\nlink, one count numbering the pieces;\nand each block's LinkView as the scans\nlast showed it, stopped after a stop;\noutlives a stop, drops a block that is gone;\nkeeps the latest capture" as trafficStore
     component "os_errors.rs\nio::Error -> cause + text (os error N)" as osErrors
     component "diagnosis.rs\nthe probe of a diagnosis: resolves a name\non a thread, finds the route by a UDP\nconnect that sends nothing, tests a port\nwith a connection closed at once" as networkProbe
+    component "turn.rs\nTurn: a block's turn on the network,\nwhich its connections and its diagnoses\nshare: attempts and test connections\nnever overlap; the open connections\n(§8 item 4)" as blockTurn
     component "written.rs\nWritten: each output it changed and the\nbytes it wrote, while a trace records (§11)" as written
 }
 
 package "Control Requests" as requests #Honeydew {
     component "comm.traffic (Engineer)\ntrust-runtime-services::sockets::traffic:\na part, or a pcapng capture and its parts;\nctl traffic [--pcapng]" as commTraffic
-    component "comm.diagnose (Engineer)\ntrust-runtime-services::sockets::diagnose:\nthe steps and the cause, through\nhost_ports.rs: the link's view and the\nruntime's [runtime.sockets] lists" as commDiagnose
+    component "comm.diagnose (Engineer)\ntrust-runtime-services::sockets::diagnose:\nthe steps and the cause, through\nhost_ports.rs: the traffic store and the\nruntime's [runtime.sockets] lists" as commDiagnose
     component "fleet.topology\nfleet_handlers/socket_links.rs: each block\nas a tcp client or a tcp_server service\nof its runtime, its counters and latest\nerror in live (spec 11 §6.8.1a)" as fleetTopology
 }
 
@@ -108,13 +109,14 @@ observer --> eventStore
 stopping --> eventStore
 restart --> eventStore
 socketSubsystem --> connection : open / send / receive /\ntake_happened / drop
-socketSubsystem --> trafficStore : keep / retain / stopped;\nshow: at a change of state,\nelse at most every 500 ms
+socketSubsystem --> trafficStore : keep / retain (links and turns) / stopped;\nshow: at a change of state,\nelse at most every 500 ms
 trafficStore --> trafficRules
 commTraffic --> trafficStore : part / pieces /\nkeep_capture / capture_part
 commTraffic --> pcapngWriter : write(link, pieces)
 fleetTopology --> trafficStore : link_views()
-commDiagnose --> trafficStore : link_view(link)
-commDiagnose --> networkProbe : diagnose_link(view, allow list)
+commDiagnose --> networkProbe : diagnose_link(store, link, allow list)
+networkProbe --> trafficStore : turn(link), link_view(link)
+networkProbe --> blockTurn : test(): waits for the attempt that runs,\nholds the next until the diagnosis ends;\nthe connection that opened since the scan
 networkProbe --> diagnoseRules : diagnose(block, allow list, probe)
 diagnoseRules --> allowList : the entry that allows\nthe name, each address, the port
 diagnoseRules --> causes : the attempt's texts
@@ -123,6 +125,7 @@ networkProbe --> peer : one test connection,\nclosed at once
 devicesView --> fleetTopology : the runtime's endpoints
 scanCount --> socketSubsystem : set_cycle
 connection --> networkThread : spawns its task
+networkThread --> blockTurn : attempt() before each attempt;\nopened(peer) until the connection closes
 networkThread --> allowList : check before each attempt
 networkThread --> osErrors
 networkThread <--> peer : TCP
