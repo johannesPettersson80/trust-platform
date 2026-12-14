@@ -21,7 +21,7 @@ const REFUSED_CHECK: &str =
 
 /// The ID of the runtime and the client's endpoint in a `fleet.topology` answer, when the answer
 /// lists the client.
-fn client_endpoint(response: &Value) -> Option<(String, Value)> {
+pub(super) fn client_endpoint(response: &Value) -> Option<(String, Value)> {
     response["result"]["hosts"]
         .as_array()?
         .iter()
@@ -41,9 +41,10 @@ fn client_endpoint(response: &Value) -> Option<(String, Value)> {
 
 /// Catches a runtime that does not list its socket blocks, lists one under another ID, kind or
 /// address, shows a refused one otherwise than in error with its attempts, its `LastError`, its
-/// cause `Refused` and what to check, and one that drops the block when the program stops, keeps
-/// its last health or loses its error: the client is switched on to a port nothing listens on,
-/// then the program stops.
+/// cause `Refused` and what to check, counts its attempts otherwise than as failures (§8 item 7),
+/// and one that drops the block when the program stops, keeps its last health or loses its error
+/// or its counters: the client is switched on to a port nothing listens on, then the program
+/// stops.
 #[test]
 fn the_runtime_lists_a_refused_client_and_after_a_stop_lists_it_stopped() {
     let refused = trust_test_support::refused_loopback_port();
@@ -99,6 +100,45 @@ fn the_runtime_lists_a_refused_client_and_after_a_stop_lists_it_stopped() {
         [&endpoint["owned"], &endpoint["supports_test"]],
         [&json!(false), &json!(false)]
     );
+    // The link's counters (specification 49 §8 item 7): a client that never connected has no
+    // connection and no bytes, so no time of a last piece, and each attempt that failed is a
+    // failure, as many as the attempts its Detail counts at the same scan.
+    let attempts: u64 = detail
+        .split_once(", attempt ")
+        .and_then(|(_, rest)| rest.split(',').next())
+        .and_then(|count| count.parse().ok())
+        .unwrap_or_else(|| panic!("the attempts in the Detail: {endpoint}"));
+    assert_eq!(
+        endpoint["live"].as_object().map(|live| {
+            let mut members: Vec<String> = live.keys().cloned().collect();
+            members.sort();
+            members
+        }),
+        Some(
+            [
+                "bytes_in",
+                "bytes_out",
+                "cause",
+                "check",
+                "connections",
+                "failures",
+                "last_error"
+            ]
+            .map(String::from)
+            .to_vec()
+        ),
+        "no time before bytes went: {endpoint}"
+    );
+    assert_eq!(
+        [
+            &endpoint["live"]["connections"],
+            &endpoint["live"]["failures"],
+            &endpoint["live"]["bytes_in"],
+            &endpoint["live"]["bytes_out"],
+        ],
+        [&json!(0), &json!(attempts), &json!(0), &json!(0)],
+        "{endpoint}"
+    );
 
     runtime.ctl_ok(&["shutdown"]);
     runtime.wait_until(WAIT, "the stop of the program", || {
@@ -122,5 +162,16 @@ fn the_runtime_lists_a_refused_client_and_after_a_stop_lists_it_stopped() {
             &json!("Refused"),
             &json!(REFUSED_CHECK),
         ]
+    );
+    // The stop keeps the counters of the last scan, which came after the scan read above: the
+    // attempts that failed meanwhile add to its failures.
+    let failures = stopped["live"]["failures"].as_u64().unwrap_or_default();
+    assert!(
+        failures >= attempts
+            && [
+                &stopped["live"]["connections"],
+                &stopped["live"]["bytes_in"]
+            ] == [&json!(0), &json!(0)],
+        "the stop keeps the counters: {stopped}"
     );
 }

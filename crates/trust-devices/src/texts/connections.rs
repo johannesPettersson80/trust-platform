@@ -87,6 +87,23 @@ pub const ROW_LAST_ERROR: &str = "Last error";
 pub const ROW_CAUSE: &str = "Cause";
 /// The row of what to check for a socket block's latest error (specification 49 §7).
 pub const ROW_CHECK: &str = "What to check";
+/// The row of the connections a socket block's link counted (specification 49 §8 item 7).
+pub const ROW_CONNECTIONS: &str = "Connections";
+/// The row of the failures a socket block's link counted.
+pub const ROW_FAILURES: &str = "Failures";
+/// The row of the bytes a socket block's connections carried each way.
+pub const ROW_BYTES: &str = "Bytes";
+/// The row of when bytes last went in on a socket block's connections.
+pub const ROW_LAST_IN: &str = "Last in";
+/// The row of when bytes last went out.
+pub const ROW_LAST_OUT: &str = "Last out";
+
+/// The bytes a socket block's connections carried each way, each already in words, as the link's
+/// `Detail` gives them (specification 49 §9): `1.2 MB in, 380 kB out`.
+#[must_use]
+pub fn carried(bytes_in: &str, bytes_out: &str) -> String {
+    format!("{bytes_in} in, {bytes_out} out")
+}
 /// The connector row of the connection's lifecycle (specification 25 §5.5).
 pub const ROW_CONNECTION: &str = "Connection";
 /// The connector row of the connection's health.

@@ -270,8 +270,10 @@ pub(crate) fn row(piece: &Value) -> Result<Row, ControlError> {
 }
 
 /// `time_us`, microseconds since 1970, as ISO 8601 in UTC with microseconds:
-/// `2026-12-13T10:15:42.123456Z`.
-pub(crate) fn utc(time_us: u64) -> String {
+/// `2026-12-13T10:15:42.123456Z`. Devices & Connections gives when a link's bytes last went so too
+/// (specification 49 §8 item 7).
+#[must_use]
+pub fn utc(time_us: u64) -> String {
     let at = time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(time_us) * 1_000)
         .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
     format!(

@@ -11,7 +11,7 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 
 use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::{Ends, LinkState};
-use trust_runtime_core::sockets::history::{Kind, Record};
+use trust_runtime_core::sockets::history::{Counts, Kind, Record};
 use trust_runtime_core::sockets::traffic::{Bytes, Content, Direction};
 
 use super::{Kept, LinkView, TrafficStore};
@@ -147,7 +147,7 @@ fn a_traffic_that_begins_again_continues_the_count() {
 
 /// The link of the client at `path` whose attempts to 10.0.0.5:502 are refused, as a scan shows it
 /// (specification 49 §7: the refusal's text, with the protocol port 502 names and the operating
-/// system's code).
+/// system's code), after its two attempts, each a failure (§8 item 7).
 fn failing(path: &str) -> LinkView {
     LinkView {
         link: SmolStr::new(format!("tcp:{path}")),
@@ -158,13 +158,18 @@ fn failing(path: &str) -> LinkView {
         last_error: "connection refused by 10.0.0.5:502 (Modbus TCP) (os error 111)".to_string(),
         cause: Cause::Refused,
         detail: "10.0.0.5:502, attempt 2, next in 5 s".to_string(),
+        counts: Counts {
+            failures: 2,
+            ..Counts::default()
+        },
     }
 }
 
-/// Catches a stop that drops the blocks' links or loses a link's address, its `LastError` or that
-/// error's cause, and one that leaves a link in the state the last scan showed: the program
-/// stopped, so the topology lists each block stopped, and a block whose communication failed can
-/// still be found.
+/// Catches a stop that drops the blocks' links or loses a link's address, its `LastError`, that
+/// error's cause or its counters, and one that leaves a link in the state the last scan showed:
+/// the program stopped, so the topology lists each block stopped, as the stop showed it last, and
+/// a block whose communication failed can still be found (specification 49 §8 item 7: the
+/// counters stay as the stop left them).
 #[test]
 fn a_stop_keeps_each_blocks_link_with_its_state_stopped() {
     let store = TrafficStore::default();

@@ -1841,9 +1841,17 @@ is specific to boards.
   `Protocol`, `Role` and `State`, then `Link`, the link's name that a
   `Comm.Link` block takes (`tcp:Main.Logix.Client`), and `Last error` while
   the block has one, followed by `Cause`, its cause's name (`Refused`), and
-  `What to check`, as specification 49 §7 gives them; a stopped block keeps
-  those its last scan showed. It is
-  no draft, has no settings to edit, and offers no `Test` (specification 49
+  `What to check`, as specification 49 §7 gives them. Then come its link's
+  counters (specification 49 §8 item 7): `Connections` and `Failures`;
+  `Bytes`, what its connections carried each way, in the units of its
+  `Detail` (`1.2 MB in, 380 kB out`); and `Last in` and `Last out`, when
+  bytes last went each way, in UTC with microseconds
+  (`2026-12-13T10:15:42.123456Z`), as the traffic gives a piece's time, once
+  bytes went that way, each time under its label on the inspector's whole
+  width, so that it is not broken. A stopped block keeps its rows: its
+  latest error as the program's last scan left it, and its counters as the
+  stop left them, with what its connections did after that scan. It is no
+  draft, has no settings to edit, and offers no `Test` (specification 49
   §9).
 - Devices and systems at the other end (external and shared systems, and
   EtherCAT SubDevices) are cards that show their name, what they present (for

@@ -3,9 +3,9 @@
 //! scan the scan adds that to the block's traffic, the link's records of the events in their
 //! place. The blocks' traffic sits in one store, which the control requests read and which
 //! outlives a stop and a restart, so that the bytes of a fault can still be read. Beside each
-//! block's traffic, the store keeps the block's link as the scans last showed it, which the fleet
-//! topology lists, and which reads stopped once the program stopped (specification 11 §6.8.1a,
-//! "Program socket blocks").
+//! block's traffic, the store keeps the block's link, which the fleet topology lists: as the scans
+//! last showed it, and once the program stopped, as the stop left it, reading stopped
+//! (specification 11 §6.8.1a, "Program socket blocks").
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,7 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
 use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::{Ends, Event, LinkState};
-use trust_runtime_core::sockets::history::Record;
+use trust_runtime_core::sockets::history::{Counts, Record};
 use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
 
 /// The traffic of the program's socket blocks, shared by the scan, which keeps it, and the control
@@ -59,7 +59,7 @@ pub(super) enum Kept {
 }
 
 /// A socket block's link as the fleet topology lists it (specification 11 §6.8.1a, "Program
-/// socket blocks"): as the program's scans last showed it, or stopped.
+/// socket blocks"): as the program's scans last showed it, or as the program's stop left it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkView {
     /// The link's name: `tcp:` for a client or `tcp_server:` for a server, and the block's
@@ -81,6 +81,8 @@ pub struct LinkView {
     pub cause: Cause,
     /// The link's `Detail` (§9).
     pub detail: String,
+    /// The link's counters, from the program's start (specification 49 §8 item 7).
+    pub counts: Counts,
 }
 
 /// The traffic of every socket block the program has, or had before it stopped, by its link's
@@ -186,7 +188,7 @@ impl TrafficStore {
     }
 
     /// The links of the program's blocks as its scans last showed them, in the program's order,
-    /// or stopped since the program stopped (`fleet.topology`).
+    /// or as its stop left them since the program stopped (`fleet.topology`).
     #[must_use]
     pub fn link_views(&self) -> Vec<LinkView> {
         self.lock().views.clone()
@@ -197,8 +199,8 @@ impl TrafficStore {
         self.lock().views = views;
     }
 
-    /// Notes that the program stopped: each block's link reads stopped, with the address and the
-    /// last error the scans last showed.
+    /// Notes that the program stopped: each block's link reads stopped, as the stop showed it
+    /// last.
     pub(super) fn stopped(&self) {
         for view in &mut self.lock().views {
             view.state = None;
