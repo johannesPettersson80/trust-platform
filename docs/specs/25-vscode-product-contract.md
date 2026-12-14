@@ -1407,7 +1407,12 @@ README that passes fails the check until it is taken off the list.
   without settings or adapter, and for an adapter on which the project's files
   configure no bus, or several; with the reason when no project folder is open
   or the project's files cannot be read. The canvas asks for the browse that a
-  pane sends with `browse_request` (§5.15). A failed browse that the runtime
+  pane sends with `browse_request` (§5.15). The project of a browse is the
+  runtime project of the active file's workspace folder, as the language server
+  finds it (`trust-lsp.projectRoot`: the folder when it holds `runtime.toml`,
+  else its `bundle` folder), else the first workspace folder; the browse runs
+  in it, so an OPC UA browse uses the certificate store that the runtime keeps
+  there (specification 11). A failed browse that the runtime
   does not classify (specification 11) is titled with what was browsed:
   `EtherCAT browse failed`, `OPC UA server browse failed` for the OPC UA
   server's globals, `ADS server browse failed`, and `OPC UA browse failed` for
