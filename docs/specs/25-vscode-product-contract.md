@@ -3461,11 +3461,19 @@ that its easier to read them".)
       in row-major order times its element type's `SIZEOF` (specification 29
       §1): in a `STRUCT OVERLAP` that holds `words AT %B0 : ARRAY[0..1] OF
       WORD` and `tail AT %B2 : WORD`, `frame.words[1]` and `frame.tail` give
-      one variable. A union's variants are variables of their own
-      (specification 02 §3.7). (14 December 2026, checklist G696: the editor
-      told such values apart by the shapes of their paths, and compared only
-      members at one relative address and the same member or element below
-      two of them.) The services are read in the order in
+      one variable. A `BOOL` in the backing, a member of the overlap at a bit
+      address or a byte address or a structure's field there, takes its bit
+      of its byte, a type of its own apart from an array's `BOOL` element,
+      which fills its byte (specification 02 §3.6, specification 44 §5.8):
+      `flag AT %X40.0 : BOOL` and `flags[0]` of
+      `flags AT %B40 : ARRAY[0..1] OF BOOL` give two variables, and
+      `whole AT %B41 : BOOL`, `bit AT %X41.0 : BOOL` and the first `BOOL`
+      field of a structure at `%B41` one. A union's
+      variants are variables of their own (specification 02 §3.7).
+      (14 December 2026, checklist G696: the editor told such values apart by
+      the shapes of their paths, and compared only members at one relative
+      address and the same member or element below two of them.) The
+      services are read in the order in
       which the file first names each, by a heading or a key, and each
       `writes` in its order, as the build reads them: after
       `services.first.heartbeat`, `services.second.writes` and then

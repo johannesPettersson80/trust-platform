@@ -100,6 +100,11 @@ const STORAGE_DEPTH: u8 = 8;
 pub enum Storage {
     /// An array: its element's type, told apart so too, and its bounds.
     Array(Box<Storage>, Vec<(i64, i64)>),
+    /// A `BOOL` in a backing that is a member of the `STRUCT OVERLAP`, at a bit address or a byte
+    /// address, or a structure's field there, which takes bit `n` of its byte: a type of its own,
+    /// apart from an array's `BOOL` element, which fills its byte (trust-runtime's native
+    /// `Types::region`; specification 02 §3.6, specification 44 §5.8).
+    Bit(u8),
     /// Every other type: itself.
     Type(TypeId),
 }
@@ -408,7 +413,15 @@ impl<'db> ProgramPaths<'db> {
                         base.checked_add(self.symbols.field_bit_offset(ty, index)?)
                     })
                 };
-                (field.name.clone(), field.type_id, place)
+                // A `BOOL` member or field in a backing takes its bit of its byte, a type of its
+                // own; an array's `BOOL` element fills its byte.
+                let bit = place.is_some()
+                    && self.symbols.resolve_alias_type(field.type_id) == TypeId::BOOL;
+                (
+                    field.name.clone(),
+                    field.type_id,
+                    place.map(|first_bit| (first_bit, bit)),
+                )
             }
             Type::Union { variants, .. } => variants
                 .iter()
@@ -425,14 +438,19 @@ impl<'db> ProgramPaths<'db> {
             },
         )?;
         let part = PathPart {
-            overlaid: place.map(|first_bit| Overlaid {
+            overlaid: place.map(|(first_bit, bit)| Overlaid {
                 first_bit,
-                storage: self.storage(member_type, 0),
+                storage: if bit {
+                    // The bit within the byte: a byte holds 8.
+                    Storage::Bit(u8::try_from(first_bit % 8).unwrap_or_default())
+                } else {
+                    self.storage(member_type, 0)
+                },
             }),
             ..PathPart::new(Named::Member, declaration.clone())
         };
         let next = At {
-            place,
+            place: place.map(|(first_bit, _)| first_bit),
             ..self.of_type(member_type, declaration)
         };
         Some((next, part))
