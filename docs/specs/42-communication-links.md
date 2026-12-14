@@ -27,6 +27,8 @@ Devices & Connections uses:
 | a TCP client block of the program (specification 49) | `tcp:<instance path>`, for example `tcp:Main.Logix.Client` |
 | a TCP server block of the program (specification 49) | `tcp_server:<instance path>` |
 | a UDP block of the program (specification 49) | `udp:<instance path>` |
+| an EtherNet/IP connection of `enip.toml` (specification 50) | `enip:<connection>`, for example `enip:line1` |
+| an EtherNet/IP message block of the program (specification 50) | `enip_msg:<instance path>` |
 
 Every driver of `io.toml` runs a link (26 October 2026, when the drivers every runtime shares
 joined the registry, specification 11 §6.5). The protocols of `io.toml` drivers are `modbus_tcp`,
