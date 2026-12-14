@@ -7,6 +7,7 @@
 //! `docs/IEC_DECISIONS.md`, 2026-12-13). Every place that refuses such a part says so in the same
 //! words.
 
+use rustc_hash::FxHashSet;
 use smol_str::SmolStr;
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
@@ -75,11 +76,19 @@ impl SymbolTable {
     }
 
     /// Whether a value of `type_id` holds members: a structure, a union, or an array of either.
+    /// The walk through the elements ends at a type that it has seen: an array whose element type
+    /// is itself, which its declaration refuses as a type that contains itself, holds none
+    /// (specification 26 §7).
     fn holds_members(&self, type_id: TypeId) -> bool {
-        match self.type_by_id(self.resolve_alias_type(type_id)) {
-            Some(Type::Struct { .. } | Type::Union { .. }) => true,
-            Some(Type::Array { element, .. }) => self.holds_members(*element),
-            _ => false,
+        let mut seen = FxHashSet::default();
+        let mut current = self.resolve_alias_type(type_id);
+        while seen.insert(current) {
+            match self.type_by_id(current) {
+                Some(Type::Struct { .. } | Type::Union { .. }) => return true,
+                Some(Type::Array { element, .. }) => current = self.resolve_alias_type(*element),
+                _ => return false,
+            }
         }
+        false
     }
 }

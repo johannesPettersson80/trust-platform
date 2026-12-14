@@ -731,6 +731,56 @@ fn a_member_in_sizeof_is_no_part_read_at_compile_time() {
     );
 }
 
+/// Specification 26 §7 and §3: the walk that asks whether a constant's type holds members ends at
+/// a type that it has seen. A constant of an array type whose element type is itself, directly
+/// (`Loop`) or through another array type (`Ring` and `Link`), read where a value is needed at
+/// compile time, in a real variable's initial value, an array's bound and a `CASE` label, leaves
+/// the analysis to report each type that contains itself, and refuses no part of a constant with
+/// members. Catches a walk that follows the elements without end: the language server's stack
+/// overflowed on `x : LREAL := C.Count` (Codex on #1219).
+#[test]
+fn a_constant_of_a_type_that_contains_itself_ends_the_walk_through_its_elements() {
+    let source = "\
+TYPE
+    Loop : ARRAY[1..1] OF Loop;
+    Ring : ARRAY[1..1] OF Link;
+    Link : ARRAY[1..1] OF Ring;
+END_TYPE
+
+PROGRAM Main
+VAR CONSTANT
+    C : Loop;
+    R : Ring;
+END_VAR
+VAR
+    i : INT;
+    x : LREAL := C.Count;
+    y : LREAL := R.Count;
+    a : ARRAY[1..C.Count] OF INT;
+END_VAR
+CASE i OF
+    R.Count: i := 1;
+END_CASE
+END_PROGRAM
+";
+    let parse = trust_syntax::parser::parse(source);
+    assert!(parse.ok(), "{:?}", parse.errors());
+    let errors = error_codes_and_messages(source);
+    for name in ["Loop", "Ring", "Link"] {
+        let cycle = (
+            DiagnosticCode::CyclicDependency,
+            format!("type '{name}' recursively contains itself by value"),
+        );
+        assert!(errors.contains(&cycle), "{name}: {errors:?}");
+    }
+    for (path, constant) in [("C.Count", "C"), ("R.Count", "R")] {
+        assert!(
+            !errors.contains(&constant_part(path, constant)),
+            "{path}: {errors:?}"
+        );
+    }
+}
+
 /// The errors of each of `sources`, a project's files in that order, as (code, message) pairs.
 fn errors_by_file(sources: &[&str]) -> Vec<Vec<(DiagnosticCode, String)>> {
     let mut db = Database::new();
