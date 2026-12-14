@@ -121,6 +121,36 @@ fn a_published_set_holds_every_new_text_and_no_removed_file() {
     );
 }
 
+/// Specification 11: publication syncs the folders whose entries changed. Wrong behaviour caught:
+/// the removal of a file that was not there syncing that file's folder, which may be missing too,
+/// so that the sync fails and takes the other changes back (Codex on #1218).
+#[test]
+fn removing_a_missing_file_syncs_no_folder_for_it() {
+    let folder = Folder::new("missing-removal");
+    let runtime = folder.write("runtime.toml", "[runtime]\nold = true\n");
+    let gone = folder.path("configs/client.toml");
+    let synced = std::cell::RefCell::new(Vec::new());
+
+    publish_with(
+        &[
+            Change::Write {
+                path: &runtime,
+                text: "[runtime]\nnew = true\n",
+            },
+            Change::Remove { path: &gone },
+        ],
+        |staged, target| fs::rename(staged, target),
+        |synced_folder| {
+            synced.borrow_mut().push(synced_folder.to_path_buf());
+            Ok(())
+        },
+    )
+    .expect("the set is published");
+
+    assert_eq!(folder.read("runtime.toml"), "[runtime]\nnew = true\n");
+    assert_eq!(synced.into_inner(), std::slice::from_ref(&folder.0));
+}
+
 /// Wrong behaviour caught: the new sidecar left in place beside the old `runtime.toml` when the
 /// rename of `runtime.toml` fails, so the project is half applied; or the staged `runtime.toml`
 /// left beside its target.

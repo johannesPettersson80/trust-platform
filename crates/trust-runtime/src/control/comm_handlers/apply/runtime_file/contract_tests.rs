@@ -993,3 +993,6 @@ fn a_sidecar_is_published_before_runtime_toml_and_removed_after_it() {
         ]
     );
 }
+
+#[path = "sidecar_ownership_tests.rs"]
+mod sidecar_ownership;

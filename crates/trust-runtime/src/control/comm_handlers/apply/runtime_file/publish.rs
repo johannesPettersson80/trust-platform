@@ -106,9 +106,13 @@ fn publish_with(
             return Err(undo(changed, earlier, &steps[done..], &created, failure));
         }
     }
+    // The folders whose entries changed: removing a file that was not there changes no folder,
+    // which may be missing too.
     let folders: BTreeSet<&Path> = changes
         .iter()
-        .map(|change| folder_of(change.path()))
+        .zip(&earlier)
+        .filter(|(change, earlier)| matches!(change, Change::Write { .. }) || earlier.is_some())
+        .map(|(change, _)| folder_of(change.path()))
         .collect();
     for folder in folders {
         if let Err(error) = sync_folder(folder) {

@@ -238,13 +238,12 @@ fn apply_opcua_client_protocol(
 
     let enabled = params_bool(&params, "enabled").unwrap_or(true);
     let existing_config_path = runtime_subsection_string(&doc, "opcua_client", "config_path");
-    let config_path = params
-        .get("config_path")
-        .and_then(toml::Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or(existing_config_path.as_deref())
-        .unwrap_or("opcua_client.toml");
+    let config_path = path_policy::sidecar_config_path(
+        request.action,
+        params.get("config_path").and_then(toml::Value::as_str),
+        existing_config_path.as_deref(),
+        "opcua_client.toml",
+    );
     let poll_interval_ms = params
         .get("poll_interval_ms")
         .and_then(toml::Value::as_integer);
@@ -459,13 +458,12 @@ fn apply_ads_protocol(
     let mut field_errors = Vec::new();
     let enabled = params_bool(&params, "enabled").unwrap_or(true);
     let existing_config_path = runtime_subsection_string(&doc, "ads", "config_path");
-    let config_path = params
-        .get("config_path")
-        .and_then(toml::Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or(existing_config_path.as_deref())
-        .unwrap_or("ads.toml");
+    let config_path = path_policy::sidecar_config_path(
+        request.action,
+        params.get("config_path").and_then(toml::Value::as_str),
+        existing_config_path.as_deref(),
+        "ads.toml",
+    );
     let ads_path = match path_policy::project_sidecar_path(project_root, config_path) {
         Ok(path) => path,
         Err(message) => {
