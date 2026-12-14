@@ -2,15 +2,19 @@
 //! connection notes what it did, its events and its bytes, in the order it did it; before each
 //! scan the scan adds that to the block's traffic, the link's records of the events in their
 //! place. The blocks' traffic sits in one store, which the control requests read and which
-//! outlives a stop and a restart, so that the bytes of a fault can still be read.
+//! outlives a stop and a restart, so that the bytes of a fault can still be read. Beside each
+//! block's traffic, the store keeps the block's link, which the fleet topology lists: as the scans
+//! last showed it, and once the program stopped, as the stop left it, reading stopped
+//! (specification 11 §6.8.1a, "Program socket blocks").
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
-use trust_runtime_core::sockets::client::{Ends, Event};
-use trust_runtime_core::sockets::history::Record;
+use trust_runtime_core::sockets::cause::Cause;
+use trust_runtime_core::sockets::client::{Ends, Event, LinkState};
+use trust_runtime_core::sockets::history::{Counts, Record};
 use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
 
 /// The traffic of the program's socket blocks, shared by the scan, which keeps it, and the control
@@ -54,8 +58,35 @@ pub(super) enum Kept {
     Event(Record, u64),
 }
 
+/// A socket block's link as the fleet topology lists it (specification 11 §6.8.1a, "Program
+/// socket blocks"): as the program's scans last showed it, or as the program's stop left it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkView {
+    /// The link's name: `tcp:` for a client or `tcp_server:` for a server, and the block's
+    /// instance path (specification 42 §2).
+    pub link: SmolStr,
+    /// The block's instance path.
+    pub path: SmolStr,
+    /// Whether the block is a `Comm.TcpServer` (§5).
+    pub serves: bool,
+    /// Where the block connects, its `Host` and `Port`, or where a server listens, its `LocalHost`
+    /// (empty for every interface) and `Port`; none while the block is switched off.
+    pub target: Option<(String, u16)>,
+    /// The link's state; none once the program stopped.
+    pub state: Option<LinkState>,
+    /// The block's `LastError`.
+    pub last_error: String,
+    /// The cause of its `LastError`, kept after the block recovers; `None` before its first
+    /// failure (specification 49 §7).
+    pub cause: Cause,
+    /// The link's `Detail` (§9).
+    pub detail: String,
+    /// The link's counters, from the program's start (specification 49 §8 item 7).
+    pub counts: Counts,
+}
+
 /// The traffic of every socket block the program has, or had before it stopped, by its link's
-/// name.
+/// name, and each block's link as the scans last showed it.
 #[derive(Debug, Default)]
 pub struct TrafficStore(Mutex<Store>);
 
@@ -64,6 +95,8 @@ struct Store {
     links: FxHashMap<SmolStr, Traffic>,
     /// The number of the last piece kept, from one count for every block (§8 item 3).
     last: u64,
+    /// The blocks' links as the scans last showed them, in the program's order.
+    views: Vec<LinkView>,
     /// The latest capture of a block's traffic as a pcapng file, with its id: the runtime keeps its
     /// latest capture only (§8 item 3).
     capture: Option<(u64, Vec<u8>)>,
@@ -139,17 +172,38 @@ impl TrafficStore {
         }
     }
 
-    /// Notes that the program's blocks have the links `links`: the traffic of every other block is
-    /// dropped, as the block is no longer in the program, and each of them has a traffic from now
-    /// on, so that `comm.traffic` answers for a block that has kept nothing yet.
+    /// Notes that the program's blocks have the links `links`: the traffic and the link of every
+    /// other block are dropped, as the block is no longer in the program, and each of them has a
+    /// traffic from now on, so that `comm.traffic` answers for a block that has kept nothing yet.
     pub(super) fn retain(&self, links: &FxHashSet<SmolStr>) {
         let mut store = self.lock();
         store.links.retain(|link, _| links.contains(link));
+        store.views.retain(|view| links.contains(&view.link));
         for link in links {
             store
                 .links
                 .entry(link.clone())
                 .or_insert_with(|| Traffic::new(Limits::COMPUTER));
+        }
+    }
+
+    /// The links of the program's blocks as its scans last showed them, in the program's order,
+    /// or as its stop left them since the program stopped (`fleet.topology`).
+    #[must_use]
+    pub fn link_views(&self) -> Vec<LinkView> {
+        self.lock().views.clone()
+    }
+
+    /// Shows `views`, the links of the program's blocks now, in place of those shown before.
+    pub(super) fn show(&self, views: Vec<LinkView>) {
+        self.lock().views = views;
+    }
+
+    /// Notes that the program stopped: each block's link reads stopped, as the stop showed it
+    /// last.
+    pub(super) fn stopped(&self) {
+        for view in &mut self.lock().views {
+            view.state = None;
         }
     }
 }

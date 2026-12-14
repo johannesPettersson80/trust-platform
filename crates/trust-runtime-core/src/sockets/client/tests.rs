@@ -145,6 +145,41 @@ fn a_failed_attempt_shows_failed_until_it_connects_again() {
     );
 }
 
+/// Catches a link's latest error whose cause a connection clears, as it clears `ErrorID`, so that
+/// the kept `LastError` would stand without its cause and what to check; and a later failure that
+/// leaves the earlier cause standing (§7: a latest error keeps its cause after the block recovers).
+#[test]
+fn the_latest_error_keeps_its_cause_after_the_block_recovers() {
+    let mut client = Client::default();
+    let on = inputs(1, true, 0, 0);
+    client.order(&on);
+    assert_eq!(
+        (client.last_cause(), client.last_error()),
+        (Cause::None, "")
+    );
+    client.note(Event::Failed(Failure::refused("10.0.0.5", 2000)));
+    client.write(&on, 0);
+    client.note(Event::Connected(ENDS));
+    let open = client.write(&inputs(2, true, 0, 0), 0);
+    assert_eq!(
+        (open.error_id, client.last_cause(), client.last_error()),
+        (
+            Cause::None,
+            Cause::Refused,
+            "connection refused by 10.0.0.5:2000"
+        )
+    );
+    client.note(Event::Ended(
+        Failure::closed_by_peer("10.0.0.5", 2000),
+        Carried::default(),
+    ));
+    client.write(&inputs(3, true, 0, 0), 0);
+    assert_eq!(
+        (client.last_cause(), client.last_error()),
+        (Cause::ClosedByPeer, "closed by 10.0.0.5:2000")
+    );
+}
+
 /// Catches `Busy` that ends before the send is done, `Done` that shows for more than one write,
 /// and a send done that leaves an earlier error standing (§4 item 4).
 #[test]

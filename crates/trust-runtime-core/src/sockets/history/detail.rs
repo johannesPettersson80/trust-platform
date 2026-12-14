@@ -87,8 +87,10 @@ fn time(ms: u64) -> String {
 }
 
 /// `count` bytes in whole `B` below 1,000, and otherwise in the largest unit of which there is at
-/// least 1, rounded down, with one decimal below 10: `999 B`, `1.0 kB`, `9.9 kB`, `380 kB`.
-fn bytes(count: u64) -> String {
+/// least 1, rounded down, with one decimal below 10: `999 B`, `1.0 kB`, `9.9 kB`, `380 kB` (§9).
+/// Devices & Connections gives a link's counted bytes so too (§8 item 7).
+#[must_use]
+pub fn bytes(count: u64) -> String {
     for (unit, name) in BYTE_UNITS {
         if count >= unit {
             let tenths = count / (unit / 10);

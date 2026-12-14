@@ -5719,14 +5719,24 @@ The runtime-file authoring boundary is project-confined and transactional.
 Every configured sidecar path is trimmed, must be relative to the selected
 project root, and must remain below that root after lexical normalization and
 existing-parent canonicalization. Absolute paths, empty paths, `..` escape,
-and symlink escape are rejected before any directory or file is changed.
+and symlink escape are rejected before any directory or file is changed, and so
+is a path that names the project's `runtime.toml`, in any letter case or
+through a link, whose text a sidecar would replace and whose removal would
+remove the project's runtime configuration.
 `runtime.toml` and every owned ADS or OPC UA sidecar are rendered completely
 in memory, parsed by their production configuration parsers, and staged before
-publication. A successful operation replaces the complete output set; a
-failure staging, validating, creating, writing, syncing, renaming, or removing
-any member preserves the complete pre-operation set. It must never publish a
-new `runtime.toml` that points to an absent, stale, or partially written
-sidecar.
+publication. Each member is staged as a synced temporary file beside its
+target, with the permissions of the file that it replaces. Publication renames
+each staged file over its target, publishing a sidecar before the
+`runtime.toml` that names it and removing a sidecar after the `runtime.toml`
+that no longer names it, and then syncs the folders whose entries changed. A successful
+operation replaces the complete output set; a failure staging, validating,
+creating, writing, syncing, renaming, or removing any member preserves the
+complete pre-operation set: every member that was already published gets its
+earlier content and permissions back, or is removed where it did not exist, and
+the staged files and the folders that the operation created are removed. It
+must never publish a new `runtime.toml` that points to an absent, stale, or
+partially written sidecar.
 
 Dry-run and Validate perform the same normalization, path-confinement,
 rendering, and production-parser checks but create no directories, temporary
@@ -5734,8 +5744,10 @@ files, sidecars, or runtime file. Add, Edit, and Upsert are byte-idempotent for
 identical normalized input. For protocols with an `enabled` field, Disable
 retains the existing owned configuration and changes only that field; Runtime
 Cloud, whose absent section denotes disabled policy, removes its cloud
-section. Remove deletes the runtime section and its owned sidecar in the same
-transaction; a missing sidecar is an idempotent success. Malformed or
+section. Remove deletes the runtime section and its owned sidecar, the one
+that `runtime.toml` names, else the protocol's default file, whatever path the
+request gives, in the same transaction; a missing sidecar is an idempotent
+success, also where its folder is gone. Malformed or
 unreadable existing input fails closed without replacing it. Unrelated runtime
 sections, comments, and ADS-server clients not supplied by an update remain
 intact. No failure response, audit entry, temporary-file name, or persisted
@@ -5844,6 +5856,44 @@ before the first heartbeat. Its detail names the age and the period, `last heart
 every 0.5 s` (without the period when the heartbeat named none), or `no heartbeat since the runtime
 started`. A service whose token is revoked is no longer listed. The offline
 topology lists no service clients, since it has no runtime evidence.
+
+###### Program socket blocks
+
+A running computer runtime's topology lists each socket block of its program among its endpoints,
+after its service clients, so that Devices & Connections shows the block like any other link
+(specification 49 §9, specification 42 §2): a `TcpClient` with kind `client`, protocol `tcp` and
+role `client`, and a `TcpServer` with kind `service`, protocol `tcp_server` and role `server`, in
+the order of their links' names. Each is named after the block's instance path
+(`Main.Logix.Client`), with the ID `endpoint:<runtime>:<link>`, `<link>` being its link's name
+(`endpoint:plc:tcp:Main.Logix.Client`), which its `params` hold as `link`: the name that a
+`Comm.Link` block and the `comm.traffic` request take. Its `address` is where the block connects,
+its `Host` and `Port` (`10.0.0.5:44818`), or where it listens, its `LocalHost` and `Port`, with
+`0.0.0.0` for every interface (`0.0.0.0:2000`). Its `live` payload holds its link's counters
+(specification 49 §8 item 7): `connections` and `failures`, `bytes_in` and `bytes_out`, and, once
+bytes went that way, `last_in_us` and `last_out_us`, when they last went in and out, in
+microseconds since 1970 (UTC), as `comm.traffic` gives a piece's time. While the block has a latest
+error, the payload also holds it (specification 49 §7): the block's `LastError` as `last_error`, the
+name its cause has in `Comm.SocketError` as `cause` (`Refused`), and what to check as `check`
+(`nothing listens on that port of the host: …`). For example `{"connections": 3, "failures": 37,
+"bytes_in": 1200512, "bytes_out": 380226, "last_in_us": 1797156942123456, "last_out_us":
+1797156941987654}`. A stopped block keeps them.
+
+Its health follows its link's state (specification 42 §3): `connecting` while the link is
+`Connecting`, `connected` while it is `Connected`, `error` while it is `Failed`, and `disabled`
+while it is `Disabled`, as a block is before the program first calls it (specification 49 §4 item
+1). Its detail is its link's `Detail` (`10.0.0.5:44818, attempt 37, next in 4 s`), or `switched off`
+for a block whose `Enable` is FALSE, whose `Detail` is empty. Its health is as of the program's last
+scan. Its address, detail and `live` payload are as of a scan less than half a second before that
+one: the runtime takes them at each scan at which the program's blocks or a link's state change, and
+otherwise at most every half second, so that a short cycle does not word each block's `Detail` at
+every scan. While the debugger holds the program they stay as the hold found them. Once the program
+stops, the runtime lists its blocks until it starts again, with the health `stopped` and the detail
+`the program stopped`. The stop takes their links once more as it closes their connections: each
+keeps its address and latest error as the program's last scan left them, and its counters take in
+what its connection did since, as its traffic does (specification 49 §8 items 3 and 7). So a block
+whose communication failed can still be found and its traffic read. A block that an online change
+removed is no longer listed from the changed program's first scan. The offline topology lists no
+socket blocks, since it has no runtime evidence.
 
 Fleet topology schema version 4 contains `hosts`, `links`, `shared`, and
 `external` arrays and omits an empty `discovered` array. IDs are deterministic
