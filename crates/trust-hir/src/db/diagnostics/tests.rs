@@ -856,3 +856,65 @@ END_PROGRAM
         "{errors:?}"
     );
 }
+
+/// Specification 03 §3 across a project's files for constants without an initial value, which the
+/// evaluation before the project's merge knows only by the other file's declarations: a global
+/// constant with members that another file declares, read by its name, through its namespace, or
+/// through a `USING` of the namespace, is refused once in the same words in a constant's `LREAL`
+/// initial value, which a real literal begins, in an `INT` one and in an array's bound. Catches the
+/// `LREAL` initial value without an error (Codex on #1219), E101 "undefined constant 'Count'" in
+/// the others, and a refusal reported twice.
+#[test]
+fn a_constant_of_another_file_without_an_initial_value_is_refused_in_the_same_words() {
+    let declarations = "\
+TYPE
+    Range : STRUCT
+        High : LREAL := 2.0;
+        Count : INT := 4;
+    END_STRUCT;
+END_TYPE
+
+VAR_GLOBAL CONSTANT
+    GLimits : Range;
+END_VAR
+
+NAMESPACE Cell
+VAR_GLOBAL CONSTANT
+    CLimits : Range;
+END_VAR
+END_NAMESPACE
+";
+    let reads = "\
+USING Cell;
+
+PROGRAM Main
+VAR CONSTANT
+    Span : LREAL := 1.5 + GLimits.High;
+    Steps : INT := GLimits.Count;
+    Width : LREAL := 1.5 + CLimits.High;
+END_VAR
+VAR
+    a : ARRAY[1..GLimits.Count] OF INT;
+    b : ARRAY[1..Cell.CLimits.Count] OF INT;
+    c : ARRAY[1..CLimits.Count] OF INT;
+END_VAR
+END_PROGRAM
+";
+    let by_message = |mut errors: Vec<(DiagnosticCode, String)>| {
+        errors.sort_by(|left, right| left.1.cmp(&right.1));
+        errors
+    };
+    let errors = errors_by_file(&[declarations, reads]);
+    assert_eq!(errors[0], vec![]);
+    assert_eq!(
+        by_message(errors[1].clone()),
+        by_message(vec![
+            constant_part("GLimits.High", "GLimits"),
+            constant_part("GLimits.Count", "GLimits"),
+            constant_part("CLimits.High", "CLimits"),
+            constant_part("GLimits.Count", "GLimits"),
+            constant_part("Cell.CLimits.Count", "Cell.CLimits"),
+            constant_part("CLimits.Count", "CLimits"),
+        ])
+    );
+}

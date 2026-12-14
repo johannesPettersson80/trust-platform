@@ -62,6 +62,10 @@ pub(super) struct SymbolCollector<'a> {
     /// Initialisers left to the check after the merge; `None` checks them at once, as a collector
     /// over the merged project symbols does.
     deferred_initializers: Option<Vec<DeferredInitializer>>,
+    /// Before a project's merge, the symbol tables of the project's other files, in file order:
+    /// they alone know a constant of another file that has no initial value
+    /// (`project_constant_with_members`).
+    other_tables: Vec<Arc<SymbolTable>>,
 }
 
 impl<'a> SymbolCollector<'a> {
@@ -72,6 +76,25 @@ impl<'a> SymbolCollector<'a> {
     /// The collector for a project analyzed under `dialect`; its table carries it to the checks.
     pub(super) fn with_dialect(mut self, dialect: Dialect) -> Self {
         self.table.set_dialect(dialect);
+        self
+    }
+
+    /// The collector of the file `file_id` before its project's merge, which knows the other
+    /// files' constants by their tables in `project_tables`.
+    pub(super) fn with_other_tables(
+        mut self,
+        project_tables: &FxHashMap<FileId, Arc<SymbolTable>>,
+        file_id: FileId,
+    ) -> Self {
+        let mut others: Vec<_> = project_tables
+            .iter()
+            .filter(|(id, _)| **id != file_id)
+            .collect();
+        others.sort_by_key(|(id, _)| id.0);
+        self.other_tables = others
+            .into_iter()
+            .map(|(_, table)| Arc::clone(table))
+            .collect();
         self
     }
 
@@ -91,6 +114,7 @@ impl<'a> SymbolCollector<'a> {
             namespace_override: None,
             declaring_scopes: None,
             deferred_initializers: project_types.map(|_| Vec::new()),
+            other_tables: Vec::new(),
         }
     }
 

@@ -687,40 +687,68 @@ impl SymbolCollector<'_> {
     /// Why `node`, a path read from `scopes` where a value is needed at compile time, is refused
     /// when it reads a member of a constant whose type holds members (specification 03 §3): a
     /// constant that this file's table holds, by its type, or else one of another file of the
-    /// project, by its initial value.
+    /// project, below `scopes` or a namespace that the read uses.
     fn constant_part(&self, node: &SyntaxNode, scopes: &[Option<SmolStr>]) -> Option<String> {
         let scope = self.scope_of(node);
+        // A `USING` makes its namespace's names visible before the global names.
+        let global = scopes
+            .iter()
+            .position(Option::is_none)
+            .unwrap_or(scopes.len());
+        let mut visible = scopes[..global].to_vec();
+        visible.extend(using_scopes_for_node(node));
+        visible.extend_from_slice(&scopes[global..]);
         constant_part_refusal_by(node, |names| match self.table.path_root(names, scope) {
             Some((taken, symbol)) => self.table.is_constant_with_members(symbol).then_some(taken),
-            None => self.project_constant_with_members(names, scopes),
+            None => self.project_constant_with_members(names, &visible),
         })
     }
 
-    /// How many of `names`, the names along a path read from `scopes`, name a constant of the
-    /// project whose initial value lists members, `(Count := 4)`, or the members of its elements,
-    /// `[(Count := 2), (Count := 3)]`: a constant of another file is known here only by its
-    /// initial value.
+    /// How many of `names`, the names along a path read from `scopes`, name a constant of another
+    /// file of the project whose type holds members: by its initial value, which lists members,
+    /// `(Count := 4)`, or the members of its elements, `[(Count := 2), (Count := 3)]`, or else by
+    /// its declaration in that file's table, which alone knows a constant without an initial
+    /// value.
     fn project_constant_with_members(
         &self,
         names: &[SmolStr],
         scopes: &[Option<SmolStr>],
     ) -> Option<usize> {
         (1..names.len()).find_map(|taken| {
-            let initial_value = if taken == 1 {
+            // Where the first `taken` names put the constant: the first name below each of
+            // `scopes`, the innermost first, or the last of them below the names before it.
+            let places: Vec<(Option<SmolStr>, &SmolStr)> = if taken == 1 {
                 scopes
                     .iter()
-                    .find_map(|scope| self.const_exprs.get(&const_key(scope, names[0].as_str())))
+                    .map(|scope| (scope.clone(), &names[0]))
+                    .collect()
             } else {
-                let scope = Some(qualified_name_string(&names[..taken - 1]));
-                self.const_exprs
-                    .get(&const_key(&scope, names[taken - 1].as_str()))
-            }?;
-            let lists_members = initial_value.kind() == SyntaxKind::InitializerList
-                || (initial_value.kind() == SyntaxKind::ArrayInitializer
-                    && initial_value
-                        .descendants()
-                        .any(|node| node.kind() == SyntaxKind::InitializerList));
-            Some(lists_members.then_some(taken))
+                vec![(
+                    Some(qualified_name_string(&names[..taken - 1])),
+                    &names[taken - 1],
+                )]
+            };
+            places.into_iter().find_map(|(scope, name)| {
+                if let Some(initial_value) = self.const_exprs.get(&const_key(&scope, name.as_str()))
+                {
+                    let lists_members = initial_value.kind() == SyntaxKind::InitializerList
+                        || (initial_value.kind() == SyntaxKind::ArrayInitializer
+                            && initial_value
+                                .descendants()
+                                .any(|node| node.kind() == SyntaxKind::InitializerList));
+                    return Some(lists_members.then_some(taken));
+                }
+                let mut path: Vec<SmolStr> = scope
+                    .iter()
+                    .flat_map(|scope| scope.split('.').map(SmolStr::new))
+                    .collect();
+                path.push(name.clone());
+                self.other_tables.iter().find_map(|table| {
+                    let symbol = table.get(table.resolve_qualified(&path)?)?;
+                    (!matches!(symbol.kind, SymbolKind::Namespace))
+                        .then(|| table.is_constant_with_members(symbol).then_some(taken))
+                })
+            })
         })?
     }
 

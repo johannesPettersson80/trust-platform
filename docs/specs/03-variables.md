@@ -368,8 +368,10 @@ END_VAR
   that it reads: `'Limits.Count' is part of the constant 'Limits', which has no value at
   compile time: use an elementary constant here`. The path may reach the member through an
   element (`Steps[1].Count`) and name the constant through its namespace
-  (`Cell.Limits.Count`). A constant's own initial value is refused once. `SIZEOF` reads only its
-  operand's type, so `SIZEOF(Limits.Count)` reads no part of the constant.
+  (`Cell.Limits.Count`) or a `USING` of it, and the constant may be declared in any file of the
+  project, with an initial value or without one. A constant's own initial value is refused
+  once. `SIZEOF` reads only its operand's type, so `SIZEOF(Limits.Count)` reads no part of the
+  constant.
 - The closed placement interpretation is recorded in
   `docs/IEC_DECISIONS.md`; accepting a qualifier never permits a variable
   section in an owner that rejects that section.
