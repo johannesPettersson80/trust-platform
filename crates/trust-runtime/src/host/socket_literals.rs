@@ -1,6 +1,6 @@
 //! The warning for a socket block's literal address that `runtime.toml` does not allow
-//! (specification 49 §8 item 5), which `trust-runtime build` gives and the language server can give
-//! with the same words.
+//! (specification 49 §8 item 5), which `trust-runtime build` and the language server give in the
+//! same words.
 //!
 //! The check reads syntax, and what trust-hir resolved of it, and nothing else: it computes no
 //! expression and resolves no name. For each call of a `Comm.TcpClient` or a `Comm.TcpServer`, or
@@ -354,11 +354,16 @@ fn owns_instance(symbols: &SymbolTable, symbol: &Symbol) -> bool {
 /// variable or the component at its path its own initial value, over the declaration's
 /// (specification 02 §3.5), or its address: a variable whose name a path holds is not read from its
 /// declaration. The names are compared without their paths: a name that a path holds for another
-/// variable can only leave a warning out, never give a wrong one.
+/// variable can only leave a warning out, never give a wrong one. The entries are read in the
+/// configurations alone, at the top of each file, since no namespace holds one (IEC 61131-3 Ed.3
+/// §6.9.2): the language server reads the names of each file of the project at each change of the
+/// file it checks.
 fn configured_names(files: &[SocketFile<'_>]) -> HashSet<String> {
     files
         .iter()
-        .flat_map(|file| file.root.descendants())
+        .flat_map(|file| file.root.children())
+        .filter(|node| node.kind() == K::Configuration)
+        .flat_map(|configuration| configuration.descendants())
         .filter(|node| node.kind() == K::ConfigInit)
         .filter_map(|entry| entry.children().find(|child| child.kind() == K::AccessPath))
         .flat_map(|path| path.children().filter(|child| child.kind() == K::Name))

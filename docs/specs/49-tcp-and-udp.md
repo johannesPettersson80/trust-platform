@@ -763,8 +763,12 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - They do not resolve names. So they give no warning for a host name when an address or a
      network entry names the same port.
    - A project without `runtime.toml` gets none of these warnings: no file names its lists.
-   - The language server shows each warning at the call, and checks again when `runtime.toml`
-     changes. `trust-runtime build` prints each on a line of its own as it prints an error of the
+   - The language server shows each warning at the call. It reads the `runtime.toml` of the
+     nearest folder above the source that holds one, as the file is saved, which is the file the
+     build and the runtime read, and checks the sources again when that file changes on disk
+     (`workspace/didChangeWatchedFiles`, specification 14 §7.6.4). It checks each source as it
+     is open, with the declarations of its project's other files.
+   - `trust-runtime build` prints each on a line of its own as it prints an error of the
      sources, `<file>:<line>:<column>: warning[sockets]: <message>`, and lists it among its issues
      in JSON (`--json`), from the call's first token to its last (specification 11 §6.8.1d).
    - They are warnings. The build goes on and the program runs; the block is refused until the

@@ -300,6 +300,7 @@ pub async fn did_change_watched_files(
     let mut indexed = 0usize;
     let mut removed = 0usize;
     let mut config_changed = false;
+    let mut lists_changed = false;
     let mut cache_by_dir: HashMap<PathBuf, IndexCache> = HashMap::new();
     let mut dirty_cache_dirs: HashSet<PathBuf> = HashSet::new();
     for change in params.changes {
@@ -311,6 +312,12 @@ pub async fn did_change_watched_files(
         }
         if is_config_file(&path) {
             config_changed = true;
+            continue;
+        }
+        // The lists that the socket blocks' warnings of the sources rest on (specification 49 §8
+        // item 5): the sources are checked again.
+        if path.file_name().is_some_and(|name| name == "runtime.toml") {
+            lists_changed = true;
             continue;
         }
         if !is_st_file(&path) {
@@ -373,6 +380,7 @@ pub async fn did_change_watched_files(
             )
             .await;
     }
+    diagnostics_refresh |= lists_changed;
 
     if config_changed {
         client
