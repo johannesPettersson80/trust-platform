@@ -1174,7 +1174,9 @@ async function socketDiagnosis(message: Record<string, unknown>): Promise<void> 
   if (!request) {
     return;
   }
-  await diagnoseSocket(request, await liveRuntimeOf(message), (answer) => void panel?.webview.postMessage(answer));
+  // The answer, which can take the block's whole `Timeout`, goes to the panel that asked, while it is open.
+  const post = replyToAsker(panel, () => panel);
+  await diagnoseSocket(request, await liveRuntimeOf(message), post);
 }
 
 /** The request that draws the canvas: the last round's answers and the extension's own facts. */
