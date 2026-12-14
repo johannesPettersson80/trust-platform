@@ -530,6 +530,61 @@ async fn the_underline_follows_a_background_pass_of_the_index() {
     while !next_underlines(&mut published, &runtime).await.is_empty() {}
 }
 
+/// To a client that does not pull diagnostics, the underline follows a source renamed on disk
+/// (specification 14 §6.6.12): the mesh's `Extra.Flow` is not underlined while `src/Extra.st`
+/// declares the namespace `Extra` with its global `Flow`, and is underlined once that file is
+/// renamed `src/Extra.txt`, which is no source, by a rename that comes without a change of the
+/// watched files. Catches a rename that publishes again only the sources' diagnostics, as until 14
+/// December 2026 (checklist G661).
+#[tokio::test(flavor = "current_thread")]
+async fn the_underline_follows_a_source_renamed_on_disk() {
+    let (client, mut service, socket) = test_client_with_socket();
+    initialize_test_client(&mut service).await;
+    let mut published = gathered(socket);
+    let server = StLanguageServer::new(client);
+    let folder = trust_test_support::unique_temp_path("config-names-renamed");
+    let runtime_toml = "[runtime.mesh]\npublish = [\"Extra.Flow\"]\n";
+    write_project(&folder, runtime_toml);
+    let source = folder.join("src").join("Extra.st");
+    std::fs::write(
+        &source,
+        "NAMESPACE Extra\nVAR_GLOBAL\n    Flow : REAL;\nEND_VAR\nEND_NAMESPACE\n",
+    )
+    .expect("the source of Extra");
+    index_folder(&server, &folder).await;
+    let runtime = Url::from_file_path(folder.join("runtime.toml")).expect("a file URI");
+    open(&server, &runtime, "toml", runtime_toml).await;
+    assert_eq!(
+        next_underlines(&mut published, &runtime).await,
+        vec![],
+        "src/Extra.st declares Extra.Flow"
+    );
+
+    let renamed = folder.join("src").join("Extra.txt");
+    std::fs::rename(&source, &renamed).expect("the rename on disk");
+    server
+        .did_rename_files(RenameFilesParams {
+            files: vec![FileRename {
+                old_uri: Url::from_file_path(&source)
+                    .expect("a file URI")
+                    .to_string(),
+                new_uri: Url::from_file_path(&renamed)
+                    .expect("a file URI")
+                    .to_string(),
+            }],
+        })
+        .await;
+    assert_eq!(
+        next_underlines(&mut published, &runtime).await,
+        vec![warning(
+            runtime_toml,
+            "Extra.Flow",
+            "The program declares no variable `Extra`."
+        )],
+        "the renamed file is no source"
+    );
+}
+
 /// To a client that does not pull diagnostics, the underline follows the pass of the workspace's
 /// indexing that forms a project the server has not formed yet, which the opening of one of its
 /// sources starts in the background (specification 14 §6.6.12, §7.6): the project folder `plant`
