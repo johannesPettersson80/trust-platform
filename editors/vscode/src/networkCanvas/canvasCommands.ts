@@ -1,7 +1,8 @@
-// The canvas's two requests to the truST language server (specification 25 §5.15):
+// The canvas's requests to the truST language server (specification 25 §5.15):
 // `trust-lsp.devicesTopology` merges what the runtimes answered into the topology and the fleet view
-// the canvas draws, and `trust-lsp.devicesCanvasAct` performs one action of the canvas. Every rule is
-// the server's (`crates/trust-devices/src/canvas`); this module forwards each request through the
+// the canvas draws, `trust-lsp.devicesCanvasAct` performs one action of the canvas, and
+// `trust-lsp.devicesTraffic` reads a socket block's traffic and saves its capture. Every rule is the
+// server's (`crates/trust-devices/src/canvas`); this module forwards each request through the
 // command the language client registers, and shows or applies the server's answer.
 
 import * as vscode from "vscode";
@@ -11,6 +12,7 @@ import type { CanvasFleet } from "./fleetModel";
 
 export const DEVICES_TOPOLOGY_COMMAND = "trust-lsp.devicesTopology";
 export const DEVICES_CANVAS_ACT_COMMAND = "trust-lsp.devicesCanvasAct";
+export const DEVICES_TRAFFIC_COMMAND = "trust-lsp.devicesTraffic";
 
 /** Shown when the language server does not answer, for example while it starts. */
 const SERVER_NOT_RUNNING = "The truST language server is not running yet.";
@@ -184,6 +186,21 @@ export async function requestCanvasAct(
     };
   }
   return answer as unknown as CanvasReply;
+}
+
+/** A request of `trust-lsp.devicesTraffic` (specification 25 §5.15). */
+export interface CanvasTrafficRequest {
+  readonly action: "read" | "capture" | "name";
+  readonly link?: string;
+  /** The absolute path that a capture is saved to. */
+  readonly file?: string;
+  readonly runtime?: CanvasLiveRuntime;
+}
+
+/** The answer of `trust-lsp.devicesTraffic`: its result, or the server's error text. */
+export async function requestCanvasTraffic(request: CanvasTrafficRequest): Promise<CanvasAnswer> {
+  const answer = await executeServerCommand(DEVICES_TRAFFIC_COMMAND, request);
+  return isRecord(answer) && answer.error === undefined ? { ok: answer } : { error: serverError(answer) };
 }
 
 /**
