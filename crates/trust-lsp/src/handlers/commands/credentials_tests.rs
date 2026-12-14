@@ -20,11 +20,12 @@ async fn experimental() -> Value {
 }
 
 /// The `initialize` answer names the channel's credential fields, the secret configuration keys
-/// and the one answer that carries a credential, as specification 25 §6.4 lists them. Catches a
+/// and the answers that carry a credential, as specification 25 §6.4 lists them. Catches a
 /// credential that the extension would not refuse under a verbose trace because the language
 /// server does not name it: Devices & Connections' runtime token (`token`) or a protocol form's
-/// password (the review of #247), a project's `runtime.toml` text, or the simulator control's new
-/// control token.
+/// password (the review of #247), a project's `runtime.toml` text, the simulator control's new
+/// control token, or a socket block's traffic, which may hold a protocol's passwords; and a
+/// capture's answer named as well, which would refuse a save that sends no credential.
 #[tokio::test]
 async fn the_initialize_answer_names_the_credentials_that_cross_the_channel() {
     let experimental = experimental().await;
@@ -36,7 +37,10 @@ async fn the_initialize_answer_names_the_credentials_that_cross_the_channel() {
                 "password", "auth_token", "token", "credential", "credentials", "secret",
                 "client_secret", "private_key"
             ],
-            "answers": [{ "command": "trust-lsp.simulatorControl", "action": "create" }],
+            "answers": [
+                { "command": "trust-lsp.simulatorControl", "action": "create" },
+                { "command": "trust-lsp.devicesTraffic", "action": "read" },
+            ],
         })
     );
     assert_eq!(experimental["typeHierarchyProvider"], json!(true));

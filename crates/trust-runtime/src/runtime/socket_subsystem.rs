@@ -19,7 +19,7 @@ mod tests;
 mod traffic;
 mod written;
 
-pub use self::traffic::{new_traffic, SharedTraffic, TrafficStore};
+pub use self::traffic::{new_traffic, LinkView, SharedTraffic, TrafficStore};
 pub(super) use self::written::Written;
 
 use std::sync::Arc;
@@ -56,6 +56,10 @@ const SHORTEST_TIMEOUT: Duration = Duration::from_millis(1);
 const SHORTEST_RETRY: Duration = Duration::from_millis(100);
 /// The defaults of `Timeout` and `RetryTime`, in milliseconds (§4).
 const DEFAULT_MILLIS: i64 = 5_000;
+/// How often at most the scans show the blocks' links to the fleet topology while the blocks and
+/// their states stay, in milliseconds (specification 11 §6.8.1a, "Program socket blocks"), so that
+/// a fast scan does not word every block's `Detail` each time.
+const SHOW_PERIOD_MS: u64 = 500;
 /// The default of `KeepAlive`, in milliseconds (§4).
 const DEFAULT_KEEP_ALIVE_MILLIS: i64 = 30_000;
 /// The longest idle time before the first probe, the largest Linux takes (§8 item 6).
@@ -193,6 +197,11 @@ pub(super) struct SocketSubsystem {
     written: Vec<Written>,
     /// The blocks' traffic, which the control requests read (§8 item 3).
     traffic: SharedTraffic,
+    /// When the scans last showed the blocks' links to the fleet topology, by the clock.
+    shown_at: Option<u64>,
+    /// The links and their states that the scans last showed, in the blocks' order: none since
+    /// the program stopped, as the topology shows the links stopped.
+    shown: Vec<(SmolStr, LinkState)>,
 }
 
 /// The clock of the links' events: milliseconds since the subsystem started, which only go
@@ -249,12 +258,25 @@ impl SocketSubsystem {
     /// Closes every connection, stops listening and forgets the blocks: the resource stopped or
     /// restarted, and a block connects or listens anew once the program calls it again (§4 item 7,
     /// §5 item 6). Each link's last records wait for [`Self::take_records`] (§8 item 2), and its
-    /// traffic, with what its connection did since the last scan, stays (§8 item 3).
+    /// traffic, with what its connection did since the last scan, stays (§8 item 3), its link
+    /// reading stopped in the fleet topology (specification 11 §6.8.1a, "Program socket blocks"):
+    /// its address and latest error as the last scan left them, its counters with what its
+    /// connection did since, as its traffic has it (§8 item 7).
     pub(super) fn reset(&mut self) {
         let now = self.clock.now();
-        for block in self.blocks.drain(..) {
+        let mut views = Vec::new();
+        for mut block in self.blocks.drain(..) {
+            let mut view = block.view(&self.clock, now);
             self.records.extend(block.finish(now, &self.traffic));
+            view.counts = block.history.counts();
+            views.push(view);
         }
+        // A stop that finds no block, as a second one does, leaves the links the first one showed.
+        if !views.is_empty() {
+            self.traffic.show(views);
+        }
+        self.traffic.stopped();
+        self.shown.clear();
         self.listeners.clear();
         self.program = None;
     }
@@ -303,6 +325,40 @@ impl SocketSubsystem {
             listeners.set(blocks.iter().filter_map(Block::port));
         }
         listeners.start(network, allow);
+        self.show(now);
+    }
+
+    /// Shows the blocks' links to the fleet topology at `now` (specification 11 §6.8.1a, "Program
+    /// socket blocks"): at once when the blocks or a link's state changed since the last show, and
+    /// otherwise at most every [`SHOW_PERIOD_MS`], for the times and counts their `Detail` gives.
+    fn show(&mut self, now: u64) {
+        let unchanged = self
+            .blocks
+            .iter()
+            .map(|block| (block.history.link(), block.client.state()))
+            .eq(self
+                .shown
+                .iter()
+                .map(|(link, state)| (link.as_str(), *state)));
+        if unchanged
+            && self
+                .shown_at
+                .is_some_and(|at| now.saturating_sub(at) < SHOW_PERIOD_MS)
+        {
+            return;
+        }
+        self.shown_at = Some(now);
+        self.shown = self
+            .blocks
+            .iter()
+            .map(|block| (SmolStr::new(block.history.link()), block.client.state()))
+            .collect();
+        let views = self
+            .blocks
+            .iter()
+            .map(|block| block.view(&self.clock, now))
+            .collect();
+        self.traffic.show(views);
     }
 
     /// What the runtime wrote into the blocks in the scans it noted them for, in the order it
@@ -350,7 +406,7 @@ impl SocketSubsystem {
         if declares {
             for (path, at, serves) in blocks_of(program) {
                 let kept = match previous.remove(&path) {
-                    Some(block) if block.serves != serves => {
+                    Some(mut block) if block.serves != serves => {
                         self.records.extend(block.finish(now, &self.traffic));
                         None
                     }
@@ -365,11 +421,11 @@ impl SocketSubsystem {
         self.ports_changed = true;
         let mut gone: Vec<Block> = previous.into_values().collect();
         gone.sort_by(|one, other| one.path.cmp(&other.path));
-        for block in gone {
+        for mut block in gone {
             self.records.extend(block.finish(now, &self.traffic));
         }
         // The traffic of a block that is no longer in the program is dropped, after its last
-        // pieces were added above (§8 item 3).
+        // pieces were added above (§8 item 3), and so is its link in the fleet topology.
         let links: FxHashSet<SmolStr> = self
             .blocks
             .iter()
@@ -441,11 +497,11 @@ impl Block {
         }
     }
 
-    /// The link's last records as the runtime closes the block's connection at `now`, dropping
-    /// the block (§8 item 2): what the connection did since the last scan, which the close takes,
-    /// then the history's last records. The block's traffic in `traffic` takes them too (§8 item
-    /// 3).
-    fn finish(mut self, now: u64, traffic: &TrafficStore) -> Vec<Record> {
+    /// The link's last records as the runtime closes the block's connection at `now`, before it
+    /// drops the block (§8 item 2): what the connection did since the last scan, which the close
+    /// takes and the link counts (§8 item 7), then the history's last records. The block's traffic
+    /// in `traffic` takes them too (§8 item 3).
+    fn finish(&mut self, now: u64, traffic: &TrafficStore) -> Vec<Record> {
         let last = self
             .connection
             .take()
@@ -457,13 +513,13 @@ impl Block {
             self.records.push(record);
         }
         traffic.keep(self.history.link(), std::mem::take(&mut self.to_keep));
-        self.records
+        std::mem::take(&mut self.records)
     }
 
     /// Notes at `now` what the block's connection did since the scan last took it, in the order it
     /// happened: its link notes each event and each client its port turned away, whose records the
-    /// traffic keeps at their time, and the traffic keeps each piece of bytes (§5 item 1, §8 items
-    /// 2 and 3). The events, for the block's rules.
+    /// traffic keeps at their time, and the traffic keeps each piece of bytes, which the link
+    /// counts (§5 item 1, §8 items 2, 3 and 7). The events, for the block's rules.
     fn note_happened(&mut self, happened: Vec<Happened>, now: u64) -> Vec<Event> {
         let mut events = Vec::new();
         for item in happened {
@@ -478,6 +534,8 @@ impl Block {
                     self.place_records(now, time_us);
                 }
                 Happened::Bytes(bytes, time_us) => {
+                    self.history
+                        .piece(bytes.direction, bytes.data.len(), time_us);
                     self.to_keep.push(Kept::Bytes(bytes, time_us));
                 }
             }
@@ -507,6 +565,31 @@ impl Block {
             state,
             last_error: self.client.last_error().to_string(),
             detail: self.history.detail(state, now, carried, next),
+        }
+    }
+
+    /// The block's link at `now` as the fleet topology lists it (specification 11 §6.8.1a,
+    /// "Program socket blocks").
+    fn view(&self, clock: &Clock, now: u64) -> LinkView {
+        let SocketLink {
+            name,
+            state,
+            last_error,
+            detail,
+        } = self.link(clock, now);
+        LinkView {
+            link: name,
+            path: self.path.clone(),
+            serves: self.serves,
+            target: self
+                .history
+                .target()
+                .map(|(host, port)| (host.to_string(), port)),
+            state: Some(state),
+            last_error,
+            cause: self.client.last_cause(),
+            detail,
+            counts: self.history.counts(),
         }
     }
 

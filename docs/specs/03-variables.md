@@ -696,6 +696,7 @@ END_VAR
 
 **Rules**:
 - VAR_EXTERNAL creates a reference to VAR_GLOBAL declared in the associated program, configuration, or resource. (IEC 61131-3 Ed.3, 6.5.2.2, Figure 8)
+- Only a `VAR_GLOBAL` section declares a global; every other declaration is local to its program organization unit. (IEC 61131-3 Ed.3, 6.5.2.2) A program's own `VAR CONSTANT` or `VAR_STAT CONSTANT` is therefore local to the program, as its other `VAR` declarations are: a global of the same name is not a duplicate declaration of it, the program's own code reads its own constant (local names take precedence, §7 "Name Resolution"), and a `VAR_EXTERNAL` does not find it. A program's `VAR_GLOBAL CONSTANT` is a global.
 - Type must exactly match the VAR_GLOBAL declaration. (IEC 61131-3 Ed.3, 6.5.2.2)
 - VAR_EXTERNAL cannot declare an initial value. (IEC 61131-3 Ed.3, 6.5.1.3)
 - VAR_EXTERNAL CONSTANT is required when the referenced VAR_GLOBAL is CONSTANT. (IEC 61131-3 Ed.3, Figure 8)

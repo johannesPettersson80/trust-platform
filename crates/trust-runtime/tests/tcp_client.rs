@@ -25,6 +25,8 @@ mod pcapng;
 mod runtime_process;
 #[path = "tcp_client/sending.rs"]
 mod sending;
+#[path = "tcp_client/topology.rs"]
+mod topology;
 #[path = "tcp_client/traffic.rs"]
 mod traffic;
 

@@ -146,21 +146,40 @@ pub(crate) fn send_with_token(
     params: &Value,
     timeout: Duration,
 ) -> Result<Value, String> {
+    connect_with_token(endpoint, token, timeout)?
+        .request(entry, Some(params.clone()))
+        .map_err(error_text)
+}
+
+/// A client of the runtime at `endpoint` with `token`, which waits `timeout` for each answer.
+///
+/// # Errors
+///
+/// `endpoint` is not a control endpoint, or the client cannot connect or times out; the error is
+/// the client's text.
+pub(crate) fn connect_with_token(
+    endpoint: &str,
+    token: Option<&str>,
+    timeout: Duration,
+) -> Result<ControlClient, String> {
     let Some(address) = ControlEndpoint::parse(endpoint.trim()) else {
         return Err(format!("{endpoint} is not a control endpoint."));
     };
-    let mut client = ControlClient::connect(&address, token, timeout)
+    let client = ControlClient::connect(&address, token, timeout)
         .map_err(|error| error.to_string())?
         .with_response_limit(RESPONSE_LINE_LIMIT);
     client
         .set_timeout(timeout)
         .map_err(|error| error.to_string())?;
-    client
-        .request(entry, Some(params.clone()))
-        .map_err(|error| match error {
-            ControlError::Refused { error, .. } => error,
-            other => other.to_string(),
-        })
+    Ok(client)
+}
+
+/// The text of a failed request: the runtime's own for a refusal, else the client's.
+pub(crate) fn error_text(error: ControlError) -> String {
+    match error {
+        ControlError::Refused { error, .. } => error,
+        other => other.to_string(),
+    }
 }
 
 /// The secret field that `params` would carry over plain TCP to another computer, when it carries

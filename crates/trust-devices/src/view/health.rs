@@ -148,13 +148,20 @@ pub fn tone_of(word: &str) -> Tone {
 }
 
 /// Whether a connection with the health word `word` needs attention: every word but the
-/// healthy, configured, disabled, stopped and simulated ones, and never a blank one.
+/// healthy, connecting, configured, disabled, stopped and simulated ones, and never a blank one.
+/// A server that waits for a client is connecting (specification 25 §5.13).
 #[must_use]
 pub fn needs_attention(word: &str) -> bool {
     let word = normalized(word);
     !matches!(
         word.as_str(),
-        "connected" | "configured" | "configured_policy" | "disabled" | "stopped" | "simulate"
+        "connected"
+            | "connecting"
+            | "configured"
+            | "configured_policy"
+            | "disabled"
+            | "stopped"
+            | "simulate"
     ) && !word.is_empty()
 }
 
