@@ -26,6 +26,11 @@ mod client_connections;
 #[path = "runtime_file/sidecar_text.rs"]
 mod sidecar_text;
 
+#[path = "runtime_file/publish.rs"]
+mod publish;
+
+use publish::{publish, Change, PublishFailure};
+
 pub(super) use expose::{exposes_globals, not_a_server};
 
 pub(super) fn apply_runtime_protocol(
@@ -158,21 +163,12 @@ fn write_checked(
         };
     }
 
-    if let Err(response) = ensure_parent_dir(runtime_path, protocol.as_str(), request.action) {
-        return *response;
-    }
-    if let Err(error) = std::fs::write(runtime_path, patched) {
-        return blocked_response(
-            protocol,
-            String::new(),
-            request.action,
-            vec![field_error(
-                "_",
-                format!("failed to write {}: {error}", runtime_path.display()),
-            )],
-            Some(runtime_path.display().to_string()),
-            None,
-        );
+    let runtime = Change::Write {
+        path: runtime_path,
+        text: &patched,
+    };
+    if let Err(failure) = publish(&[runtime]) {
+        return publish_refusal(protocol, request.action, failure);
     }
 
     CommApplyResponse {
@@ -242,13 +238,12 @@ fn apply_opcua_client_protocol(
 
     let enabled = params_bool(&params, "enabled").unwrap_or(true);
     let existing_config_path = runtime_subsection_string(&doc, "opcua_client", "config_path");
-    let config_path = params
-        .get("config_path")
-        .and_then(toml::Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or(existing_config_path.as_deref())
-        .unwrap_or("opcua_client.toml");
+    let config_path = path_policy::sidecar_config_path(
+        request.action,
+        params.get("config_path").and_then(toml::Value::as_str),
+        existing_config_path.as_deref(),
+        "opcua_client.toml",
+    );
     let poll_interval_ms = params
         .get("poll_interval_ms")
         .and_then(toml::Value::as_integer);
@@ -385,70 +380,15 @@ fn apply_opcua_client_protocol(
             snippet: None,
         };
     }
-    if let Err(response) = ensure_parent_dir(&runtime_path, protocol.as_str(), request.action) {
-        return *response;
-    }
-    if let Err(error) = std::fs::write(&runtime_path, runtime_text) {
-        return blocked_response(
-            protocol,
-            String::new(),
-            request.action,
-            vec![field_error(
-                "_",
-                format!("failed to write {}: {error}", runtime_path.display()),
-            )],
-            Some(runtime_path.display().to_string()),
-            None,
-        );
-    }
-    if let Some(opcua_client_text) = opcua_client_text {
-        if let Some(parent) = opcua_client_path.parent()
-            && let Err(error) = std::fs::create_dir_all(parent)
-        {
-            return blocked_response(
-                protocol,
-                String::new(),
-                request.action,
-                vec![field_error(
-                    "_",
-                    format!("failed to create {}: {error}", parent.display()),
-                )],
-                Some(opcua_client_path.display().to_string()),
-                None,
-            );
-        }
-        if let Err(error) = std::fs::write(&opcua_client_path, opcua_client_text) {
-            return blocked_response(
-                protocol,
-                String::new(),
-                request.action,
-                vec![field_error(
-                    "_",
-                    format!("failed to write {}: {error}", opcua_client_path.display()),
-                )],
-                Some(opcua_client_path.display().to_string()),
-                None,
-            );
-        }
-    }
-    if request.action == CommApplyAction::Remove {
-        match std::fs::remove_file(&opcua_client_path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return blocked_response(
-                    protocol,
-                    String::new(),
-                    request.action,
-                    vec![field_error(
-                        "_",
-                        format!("failed to remove {}: {error}", opcua_client_path.display()),
-                    )],
-                    Some(opcua_client_path.display().to_string()),
-                    None,
-                );
-            }
-        }
+    let changes = sidecar_changes(
+        request.action,
+        &runtime_path,
+        &runtime_text,
+        &opcua_client_path,
+        opcua_client_text.as_deref(),
+    );
+    if let Err(failure) = publish(&changes) {
+        return publish_refusal(protocol, request.action, failure);
     }
 
     CommApplyResponse {
@@ -518,13 +458,12 @@ fn apply_ads_protocol(
     let mut field_errors = Vec::new();
     let enabled = params_bool(&params, "enabled").unwrap_or(true);
     let existing_config_path = runtime_subsection_string(&doc, "ads", "config_path");
-    let config_path = params
-        .get("config_path")
-        .and_then(toml::Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or(existing_config_path.as_deref())
-        .unwrap_or("ads.toml");
+    let config_path = path_policy::sidecar_config_path(
+        request.action,
+        params.get("config_path").and_then(toml::Value::as_str),
+        existing_config_path.as_deref(),
+        "ads.toml",
+    );
     let ads_path = match path_policy::project_sidecar_path(project_root, config_path) {
         Ok(path) => path,
         Err(message) => {
@@ -647,51 +586,15 @@ fn apply_ads_protocol(
             snippet: None,
         };
     }
-    if let Err(response) = ensure_parent_dir(&runtime_path, protocol.as_str(), request.action) {
-        return *response;
-    }
-    if let Err(error) = std::fs::write(&runtime_path, runtime_text) {
-        return blocked_response(
-            protocol,
-            String::new(),
-            request.action,
-            vec![field_error(
-                "_",
-                format!("failed to write {}: {error}", runtime_path.display()),
-            )],
-            Some(runtime_path.display().to_string()),
-            None,
-        );
-    }
-    if let Some(ads_text) = ads_text {
-        if let Some(parent) = ads_path.parent()
-            && let Err(error) = std::fs::create_dir_all(parent)
-        {
-            return blocked_response(
-                protocol,
-                String::new(),
-                request.action,
-                vec![field_error(
-                    "_",
-                    format!("failed to create {}: {error}", parent.display()),
-                )],
-                Some(ads_path.display().to_string()),
-                None,
-            );
-        }
-        if let Err(error) = std::fs::write(&ads_path, ads_text) {
-            return blocked_response(
-                protocol,
-                String::new(),
-                request.action,
-                vec![field_error(
-                    "_",
-                    format!("failed to write {}: {error}", ads_path.display()),
-                )],
-                Some(ads_path.display().to_string()),
-                None,
-            );
-        }
+    let changes = sidecar_changes(
+        request.action,
+        &runtime_path,
+        &runtime_text,
+        &ads_path,
+        ads_text.as_deref(),
+    );
+    if let Err(failure) = publish(&changes) {
+        return publish_refusal(protocol, request.action, failure);
     }
 
     CommApplyResponse {
@@ -778,27 +681,49 @@ fn default_runtime_doc(
         })
 }
 
-fn ensure_parent_dir(
-    path: &Path,
-    protocol: &str,
+/// The changes of an apply that writes `runtime.toml` and the sidecar that it owns, in the order
+/// of their publication (specification 11 §6.8.1a). A Remove removes the sidecar, and a missing
+/// sidecar counts as removed; any other action writes the sidecar's text where it has one. The
+/// sidecar is written before `runtime.toml` and removed after it, so that a stop between the two
+/// never leaves a `runtime.toml` that names a sidecar that is not in place.
+fn sidecar_changes<'a>(
     action: CommApplyAction,
-) -> Result<(), Box<CommApplyResponse>> {
-    let Some(parent) = path.parent() else {
-        return Ok(());
+    runtime_path: &'a Path,
+    runtime_text: &'a str,
+    sidecar_path: &'a Path,
+    sidecar_text: Option<&'a str>,
+) -> Vec<Change<'a>> {
+    let runtime = Change::Write {
+        path: runtime_path,
+        text: runtime_text,
     };
-    std::fs::create_dir_all(parent).map_err(|error| {
-        Box::new(blocked_response(
-            protocol.to_string(),
-            String::new(),
-            action,
-            vec![field_error(
-                "_",
-                format!("failed to create {}: {error}", parent.display()),
-            )],
-            Some(path.display().to_string()),
-            None,
-        ))
-    })
+    if action == CommApplyAction::Remove {
+        vec![runtime, Change::Remove { path: sidecar_path }]
+    } else if let Some(text) = sidecar_text {
+        let sidecar = Change::Write {
+            path: sidecar_path,
+            text,
+        };
+        vec![sidecar, runtime]
+    } else {
+        vec![runtime]
+    }
+}
+
+/// The refusal of an apply whose files could not be published: every file is as it was.
+fn publish_refusal(
+    protocol: String,
+    action: CommApplyAction,
+    failure: PublishFailure,
+) -> CommApplyResponse {
+    blocked_response(
+        protocol,
+        String::new(),
+        action,
+        vec![field_error("_", failure.message)],
+        Some(failure.path.display().to_string()),
+        None,
+    )
 }
 
 fn normalized_params(
