@@ -654,7 +654,7 @@ name in capital letters, so a lookup is one binary search), one 32-byte record p
 | 4 | Type index (§5.8) |
 | 1 | Area id (§7.1); 0 for a symbol that holds no storage (a program root, a POU) |
 | 1 | Flags: bit 0 retained, bit 1 constant, bit 2 input, bit 3 output, bit 4 in-out, bit 5 program root, bit 6 FB or class instance, bit 7 directly addressed |
-| 1 | More flags: bit 0 marked `{attribute 'noinit'}` (§6.7; specification 10 §4.8); bit 1 hidden by `{attribute 'hide'}` or its POU's `{attribute 'hide_all_locals'}`, which the lists of variables a reader browses leave out (specification 10 §4.8); the other bits zero |
+| 1 | More flags: bit 0 marked `{attribute 'noinit'}` (§6.7; specification 10 §4.8); bit 1 hidden by `{attribute 'hide'}` or its POU's `{attribute 'hide_all_locals'}`, or added to a program instance by truST (below), which the lists of variables a reader browses leave out (specification 10 §4.8); the other bits zero |
 | 1 | Owner of a global (control-studio-runtime-protocol annex E2.3): 0 none known, as for a variable that is no global, one that programs of several tasks write, directly or through the POUs their calls reach, or one that a method an interface's call may run writes; 1 to 127 the task at that index less one of the task table (§5.5), whose programs are the only ones that write it, through their bodies or their calls; 128 a global no program writes; 129 a global only programs outside every task write. A member of a global carries its global's. The build takes it from trust-hir's analysis of the programs' writes along their calls, which W012 uses too (specification 28 §6) |
 | 4 | Offset in the area |
 | 4 | Size in bytes (the whole variable, padding excluded) |
@@ -672,7 +672,15 @@ of an array in row-major order within its declared bounds; an index list of an o
 array's (§7.3); a path outside the program is refused with its reason. A walk of the type table finds every function block and class instance where it is
 declared, the elements of an array of instances in row-major order. The private state of a library block, which no program
 declares (a timer's start time, the memory of `R_TRIG`, IEC §6.6.3.5.3), is in the type table's
-member list, for its layout, and has no symbol, as the runtime does not name it either. Frame variables (`VAR` of functions and methods, `VAR_TEMP`)
+member list, for its layout, and has no symbol, as the runtime does not name it either. A program
+instance also holds what its program does not declare: each method's `VAR_STAT` variables
+(specification 01 §3), named `__STAT::<program>::<method>::<name>`, and each edge-qualified input's
+trigger (specification 10 §7.9), named `__TRIG_<input>`. They have symbols, through which an
+online change carries their values by name (§12.2), and are hidden (more flags, bit 1), as no
+declared name begins with `__` (IEC 61131-3 §6.1.2): the debugger's lists and the OPC UA server
+leave them out (specification 10 §4.8). (Until 14 December 2026, checklist G664, they were not
+hidden: the debugger listed them among a program's locals, and the OPC UA server published a
+method's `INT` static that an `expose` pattern matched.) Frame variables (`VAR` of functions and methods, `VAR_TEMP`)
 have symbols with area 7 (stack) and the offset in their frame, for the debugger only.
 
 A debug image (§13.2) has one POU symbol for each POU whose code it holds: a program type's body,
