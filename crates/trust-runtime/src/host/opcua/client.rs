@@ -639,8 +639,47 @@ fn keep_out_of_version_control(pki_dir: &Path) {
     }
 }
 
+/// The application names and URIs with which an earlier truST made the client's key pair, one for
+/// each of its operations (until checklist G624): the runtime client's, the discovery's, the
+/// test's and the browse's.
+#[cfg(feature = "opcua-wire")]
+const EARLIER_CLIENT_IDENTITIES: [(&str, &str); 4] = [
+    (
+        "truST OPC UA runtime client",
+        "urn:trust:runtime:opcua:persistent-client",
+    ),
+    ("truST OPC UA discovery", "urn:trust:runtime:opcua:discover"),
+    ("truST OPC UA test", "urn:trust:runtime:opcua:test"),
+    ("truST OPC UA browse", "urn:trust:runtime:opcua:browse"),
+];
+
+/// The application name and URI that the client presents with its certificate store `pki_dir`:
+/// those of [`EARLIER_CLIENT_IDENTITIES`] that the store's certificate names, by its common name
+/// and its first subject alternative name, where an earlier truST made it, as a store that
+/// `TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR` names may hold, so that a server that trusts the
+/// certificate and checks its URI keeps accepting the client (OPC UA Part 4 §5.6.2); else the
+/// client's one name and URI (specification 11).
+#[cfg(feature = "opcua-wire")]
+fn client_identity(pki_dir: &Path) -> (&'static str, &'static str) {
+    let (certificate, _) =
+        ::opcua::crypto::CertificateStore::new(pki_dir).read_own_cert_and_pkey_optional();
+    certificate
+        .and_then(|certificate| {
+            let name = certificate.common_name().ok()?;
+            EARLIER_CLIENT_IDENTITIES
+                .into_iter()
+                .find(|(earlier, uri)| {
+                    *earlier == name
+                        && certificate.is_application_uri_valid(uri)
+                            == ::opcua::types::StatusCode::Good
+                })
+        })
+        .unwrap_or((OPCUA_CLIENT_APPLICATION_NAME, OPCUA_CLIENT_APPLICATION_URI))
+}
+
 /// The OPC UA client, as the one application that every session and discovery presents, with its
-/// certificate store `pki_dir`, which gets its key pair at its first use, and its `.gitignore`.
+/// certificate store `pki_dir`, which gets its key pair at its first use, and its `.gitignore`;
+/// a store that an earlier truST made keeps the identity of its certificate ([`client_identity`]).
 #[cfg(feature = "opcua-wire")]
 fn build_opcua_client(
     pki_dir: &Path,
@@ -650,9 +689,10 @@ fn build_opcua_client(
         RuntimeError::ControlError(format!("create OPC UA client PKI: {err}").into())
     })?;
     keep_out_of_version_control(pki_dir);
+    let (application_name, application_uri) = client_identity(pki_dir);
     ::opcua::client::prelude::ClientBuilder::new()
-        .application_name(OPCUA_CLIENT_APPLICATION_NAME)
-        .application_uri(OPCUA_CLIENT_APPLICATION_URI)
+        .application_name(application_name)
+        .application_uri(application_uri)
         .product_uri("urn:trust:runtime")
         .pki_dir(pki_dir)
         .create_sample_keypair(true)

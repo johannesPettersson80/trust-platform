@@ -539,3 +539,97 @@ fn the_client_store_is_kept_with_the_projects_runtime_files() {
         );
     }
 }
+
+/// Specification 11, OPC UA client configuration: a store whose certificate an earlier truST made
+/// under the name of one of its client's operations keeps that identity, so that the client presents
+/// the name and the URI that the certificate names, and keeps the certificate; a new store gets
+/// the client's one identity in a key pair of its own; a certificate that names a known name with
+/// another URI, which truST never made, is no earlier identity. Wrong behaviour caught: the client's
+/// one URI presented with an earlier certificate, which a server refuses as
+/// `Bad_CertificateUriInvalid` (Codex on #1220), a new key pair made over the store's own, and an
+/// identity taken from a certificate's name alone.
+#[cfg(feature = "opcua-wire")]
+#[test]
+fn a_store_that_an_earlier_client_made_keeps_its_identity() {
+    let root = trust_test_support::unique_temp_path("trust-opcua-client-identity");
+    let made = |folder: &str, name: &str, uri: &str| {
+        let store = root.join(folder);
+        ::opcua::crypto::CertificateStore::new(&store)
+            .create_and_store_application_instance_cert(
+                &::opcua::crypto::X509Data {
+                    key_size: 2048,
+                    common_name: name.to_owned(),
+                    organization: name.to_owned(),
+                    organizational_unit: name.to_owned(),
+                    country: "IE".to_owned(),
+                    state: "Dublin".to_owned(),
+                    alt_host_names: vec![uri.to_owned(), "localhost".to_owned()],
+                    certificate_duration_days: 365,
+                },
+                false,
+            )
+            .expect("a store's key pair");
+        store
+    };
+    let own = |store: &std::path::Path| {
+        std::fs::read(store.join("own").join("cert.der")).expect("the store's certificate")
+    };
+    let presented = |store: &std::path::Path| {
+        let description = build_opcua_client(store, false)
+            .expect("the client")
+            .application_description();
+        (
+            description.application_name.text.as_ref().to_owned(),
+            description.application_uri.as_ref().to_owned(),
+        )
+    };
+
+    for (index, (name, uri)) in [
+        (
+            "truST OPC UA runtime client",
+            "urn:trust:runtime:opcua:persistent-client",
+        ),
+        ("truST OPC UA discovery", "urn:trust:runtime:opcua:discover"),
+        ("truST OPC UA test", "urn:trust:runtime:opcua:test"),
+        ("truST OPC UA browse", "urn:trust:runtime:opcua:browse"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let store = made(&format!("earlier-{index}"), name, uri);
+        let certificate = own(&store);
+        assert_eq!(
+            presented(&store),
+            (name.to_owned(), uri.to_owned()),
+            "{name}"
+        );
+        assert_eq!(own(&store), certificate, "{name}: a new key pair");
+    }
+
+    let new = root.join("new");
+    assert_eq!(
+        presented(&new),
+        (
+            "truST OPC UA client".to_owned(),
+            OPCUA_CLIENT_APPLICATION_URI.to_owned()
+        )
+    );
+    let made_by_the_client = ::opcua::crypto::CertificateStore::new(&new)
+        .read_own_cert_and_pkey()
+        .expect("the client's key pair")
+        .0;
+    assert_eq!(
+        made_by_the_client.is_application_uri_valid(OPCUA_CLIENT_APPLICATION_URI),
+        ::opcua::types::StatusCode::Good
+    );
+
+    let foreign = made("foreign", "truST OPC UA test", "urn:example:plant-client");
+    assert_eq!(
+        presented(&foreign),
+        (
+            "truST OPC UA client".to_owned(),
+            OPCUA_CLIENT_APPLICATION_URI.to_owned()
+        )
+    );
+    std::fs::remove_dir_all(&root).ok();
+}

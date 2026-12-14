@@ -1401,7 +1401,17 @@ and the one certificate of its certificate store, whose first subject
 alternative name is that URI: OPC UA Part 4 §5.6.2 lets a server refuse a
 certificate that names another application URI than the session
 (`Bad_CertificateUriInvalid`). Endpoint and server discovery present the same
-name and URI.
+name and URI. A store that an earlier truST made keeps the identity of its
+certificate, as a store that `TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR` names may:
+where the certificate's common name and its first subject alternative name are
+the name and the URI of one of the client's earlier operations, the runtime
+client (`truST OPC UA runtime client`,
+`urn:trust:runtime:opcua:persistent-client`), discovery
+(`truST OPC UA discovery`, `urn:trust:runtime:opcua:discover`), the test
+(`truST OPC UA test`, `urn:trust:runtime:opcua:test`) or browsing
+(`truST OPC UA browse`, `urn:trust:runtime:opcua:browse`), every session
+presents that name and URI, so that a server that trusts the certificate and
+checks its URI keeps accepting the client.
 
 The client's certificate store holds its key pair (`own/cert.der` and
 `private/private.pem`, made at the store's first use), the server certificates
@@ -1423,7 +1433,8 @@ operation used the temporary folder, which a restart may empty: the client then
 made a new key pair and forgot every server that it trusted, and its sessions
 presented four application URIs with the one certificate. After an upgrade, the
 first session makes the key pair in the project's store, and each server trusts
-the new certificate once.)
+the new certificate once; a store that `TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR`
+names keeps its key pair and the identity that its certificate names.)
 
 Certificate listing, clearing, and explicit rejected-certificate promotion are
 closed over the configured client PKI directory. They consider only regular
