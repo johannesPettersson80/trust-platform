@@ -504,3 +504,53 @@ END_FUNCTION_BLOCK
         ])
     );
 }
+
+/// Specification 03 §3 in a namespace's global constants: a constant without an initial value,
+/// `Limits : Range;`, is read from its namespace and from a namespace inside it, and each read of
+/// a member is refused once in its words: after a real literal in a constant's `LREAL` initial
+/// value, in an `INT` one and in an array's bound. Catches the reads looked up from the global
+/// scope, which the collection has returned to when it works the constants out, so that the
+/// `LREAL` initial values had no error and the `INT` one E101 "undefined constant 'Count'" (Codex
+/// on #1219).
+#[test]
+fn a_constant_of_a_namespace_is_read_from_its_namespace_and_refused_in_its_words() {
+    let source = "\
+TYPE
+    Range : STRUCT
+        High : LREAL := 2.0;
+        Count : INT := 4;
+    END_STRUCT;
+END_TYPE
+
+NAMESPACE Cell
+VAR_GLOBAL CONSTANT
+    Limits : Range;
+    Span : LREAL := 1.5 + Limits.High;
+    Steps : INT := Limits.Count;
+END_VAR
+VAR_GLOBAL
+    Buffer : ARRAY[1..Limits.Count] OF INT;
+END_VAR
+NAMESPACE Line
+VAR_GLOBAL CONSTANT
+    Width : LREAL := 1.5 + Limits.High;
+END_VAR
+END_NAMESPACE
+END_NAMESPACE
+";
+    let parse = trust_syntax::parser::parse(source);
+    assert!(parse.ok(), "{:?}", parse.errors());
+    let by_message = |mut errors: Vec<(DiagnosticCode, String)>| {
+        errors.sort_by(|left, right| left.1.cmp(&right.1));
+        errors
+    };
+    assert_eq!(
+        by_message(error_codes_and_messages(source)),
+        by_message(vec![
+            constant_part("Limits.High", "Limits"),
+            constant_part("Limits.Count", "Limits"),
+            constant_part("Limits.Count", "Limits"),
+            constant_part("Limits.High", "Limits"),
+        ])
+    );
+}

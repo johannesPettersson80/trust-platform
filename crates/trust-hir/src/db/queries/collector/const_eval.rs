@@ -759,7 +759,7 @@ impl SymbolCollector<'_> {
     }
 
     /// The scope from which `node` names its operands: that of its program organization unit,
-    /// else the scope being collected.
+    /// else that of its namespace, else the scope being collected.
     fn scope_of(&self, node: &SyntaxNode) -> ScopeId {
         node.ancestors()
             .find(|ancestor| is_pou_kind(ancestor.kind()))
@@ -770,6 +770,26 @@ impl SymbolCollector<'_> {
             .and_then(|name| name_from_node(&name))
             .and_then(|(name, range)| self.table.lookup_by_name_range(name.as_str(), range))
             .and_then(|pou| self.table.scope_for_owner(pou))
+            .or_else(|| self.namespace_scope_of(node))
             .unwrap_or_else(|| self.table.current_scope())
+    }
+
+    /// The scope of the namespace that holds `node`, the innermost one. The constants are worked
+    /// out after the collection has left every namespace, so the scope being collected no longer
+    /// tells: a namespace's `VAR_GLOBAL CONSTANT Span : LREAL := 1.5 + Limits.High;` reads the
+    /// `Limits` of its namespace.
+    fn namespace_scope_of(&self, node: &SyntaxNode) -> Option<ScopeId> {
+        let mut namespaces: Vec<_> = node
+            .ancestors()
+            .filter(|ancestor| ancestor.kind() == SyntaxKind::Namespace)
+            .collect();
+        namespaces.reverse();
+        let mut path = Vec::new();
+        for namespace in namespaces {
+            let (parts, _) = qualified_name_parts(&namespace)?;
+            path.extend(parts.into_iter().map(|(name, _)| name));
+        }
+        let namespace = self.table.resolve_qualified(&path)?;
+        self.table.scope_for_owner(namespace)
     }
 }
