@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import * as vscode from "vscode";
 
 import { DEVICES_TRAFFIC_COMMAND } from "../../networkCanvas/canvasCommands";
-import { readSocketTraffic, saveSocketCapture } from "../../networkCanvas/socketTraffic";
+import { readSocketTraffic, replyToAsker, saveSocketCapture, type ReplyPanel } from "../../networkCanvas/socketTraffic";
 
 const { JSDOM } = require("jsdom") as {
   JSDOM: new (html: string, options: { url: string }) => any;
@@ -283,6 +283,31 @@ suite("Network Canvas — a socket block's traffic", function () {
         assert.strictEqual(traffic.view, undefined);
       },
     );
+  });
+
+  test("an answer goes to the panel that asked, and not after it closed", () => {
+    // Catches the answer of a read that a closed panel asked posted to the panel opened after it,
+    // whose drawer counts its requests from 1 again and would draw that answer as its own block's.
+    const posted: Array<[string, unknown]> = [];
+    const panelNamed = (name: string): ReplyPanel => ({
+      webview: {
+        postMessage: (message: unknown) => {
+          posted.push([name, message]);
+          return Promise.resolve(true);
+        },
+      },
+    });
+    const asker = panelNamed("asker");
+    let open: ReplyPanel | undefined = asker;
+    const post = replyToAsker(asker, () => open);
+    const answer = { type: "trafficRows", request: 1, error: NO_RUNTIME };
+    post(answer);
+    assert.deepStrictEqual(posted, [["asker", answer]]);
+    open = undefined;
+    post(answer);
+    open = panelNamed("reopened");
+    post(answer);
+    assert.deepStrictEqual(posted, [["asker", answer]], "a closed panel's answer is dropped");
   });
 
   suite("through the language server", function () {
