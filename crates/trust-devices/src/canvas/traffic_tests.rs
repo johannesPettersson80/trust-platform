@@ -110,7 +110,8 @@ fn a_link_that_no_block_has_answers_the_runtimes_refusal() {
 }
 
 /// Catches a capture whose bytes are answered instead of written, written elsewhere than the file
-/// the user chose, or answered without its length and SHA-256; and a capture not taken as pcapng.
+/// the user chose, or answered without its length, SHA-256 and notice; and a capture not taken as
+/// pcapng.
 /// The runtime answers the capture's id, length and SHA-256, then its one part, 01 02 03 with the
 /// CRC-32 55bc801d (Python's zlib), from offset 0.
 #[test]
@@ -133,7 +134,10 @@ fn a_capture_is_written_to_the_file_the_user_chose() {
     .expect("the capture");
     assert_eq!(
         answer,
-        json!({"file": file, "bytes": 3, "sha256": ONE_TO_THREE_SHA256})
+        json!({
+            "file": file, "bytes": 3, "sha256": ONE_TO_THREE_SHA256,
+            "notice": format!("Saved the traffic of tcp:Main.Scale to {}, 3 bytes.", file.display())
+        })
     );
     assert_eq!(std::fs::read(&file).expect("the saved file"), [1, 2, 3]);
     assert_eq!(

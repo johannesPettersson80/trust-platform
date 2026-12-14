@@ -1,6 +1,13 @@
 // Data contract sent from the extension panel to the React Flow webview.
 import type { RuntimeNodeControl } from "./runtimeNodeControls";
-import type { CanvasAdsClientSummary, CanvasLook, CanvasPill, CanvasSummaryRow, CanvasTone } from "../fleetModel";
+import type {
+  CanvasAdsClientSummary,
+  CanvasLook,
+  CanvasPill,
+  CanvasSummaryRow,
+  CanvasTone,
+  SocketTrafficTarget,
+} from "../fleetModel";
 
 // One canvas, fed from the graph that `trust-lsp.devicesTopology` answers.
 
@@ -91,6 +98,8 @@ export interface NCEndpoint {
   dimmed?: boolean;
   // The target the browse pane opens with, for an ADS or OPC UA client connection (server's answer).
   browseTarget?: Record<string, unknown>;
+  // For a socket block, the traffic its inspector's `Traffic` opens (server's answer, specification 25 §5.13).
+  traffic?: SocketTrafficTarget;
   // Whether a filter that hides it reports it (server's answer).
   attention?: boolean;
   // The ADS client's summary (server's answer).
@@ -408,6 +417,8 @@ export interface EndpointNodeData extends Record<string, unknown> {
   hover?: readonly CanvasSummaryRow[];
   dimmed: boolean;
   browseTarget?: Record<string, unknown>;
+  // For a socket block, the traffic its inspector's `Traffic` opens (server's answer, specification 25 §5.13).
+  traffic?: SocketTrafficTarget;
   live?: {
     value?: unknown;
     last_seen_ms?: number;

@@ -5719,14 +5719,24 @@ The runtime-file authoring boundary is project-confined and transactional.
 Every configured sidecar path is trimmed, must be relative to the selected
 project root, and must remain below that root after lexical normalization and
 existing-parent canonicalization. Absolute paths, empty paths, `..` escape,
-and symlink escape are rejected before any directory or file is changed.
+and symlink escape are rejected before any directory or file is changed, and so
+is a path that names the project's `runtime.toml`, in any letter case or
+through a link, whose text a sidecar would replace and whose removal would
+remove the project's runtime configuration.
 `runtime.toml` and every owned ADS or OPC UA sidecar are rendered completely
 in memory, parsed by their production configuration parsers, and staged before
-publication. A successful operation replaces the complete output set; a
-failure staging, validating, creating, writing, syncing, renaming, or removing
-any member preserves the complete pre-operation set. It must never publish a
-new `runtime.toml` that points to an absent, stale, or partially written
-sidecar.
+publication. Each member is staged as a synced temporary file beside its
+target, with the permissions of the file that it replaces. Publication renames
+each staged file over its target, publishing a sidecar before the
+`runtime.toml` that names it and removing a sidecar after the `runtime.toml`
+that no longer names it, and then syncs the folders whose entries changed. A successful
+operation replaces the complete output set; a failure staging, validating,
+creating, writing, syncing, renaming, or removing any member preserves the
+complete pre-operation set: every member that was already published gets its
+earlier content and permissions back, or is removed where it did not exist, and
+the staged files and the folders that the operation created are removed. It
+must never publish a new `runtime.toml` that points to an absent, stale, or
+partially written sidecar.
 
 Dry-run and Validate perform the same normalization, path-confinement,
 rendering, and production-parser checks but create no directories, temporary
@@ -5734,8 +5744,10 @@ files, sidecars, or runtime file. Add, Edit, and Upsert are byte-idempotent for
 identical normalized input. For protocols with an `enabled` field, Disable
 retains the existing owned configuration and changes only that field; Runtime
 Cloud, whose absent section denotes disabled policy, removes its cloud
-section. Remove deletes the runtime section and its owned sidecar in the same
-transaction; a missing sidecar is an idempotent success. Malformed or
+section. Remove deletes the runtime section and its owned sidecar, the one
+that `runtime.toml` names, else the protocol's default file, whatever path the
+request gives, in the same transaction; a missing sidecar is an idempotent
+success, also where its folder is gone. Malformed or
 unreadable existing input fails closed without replacing it. Unrelated runtime
 sections, comments, and ADS-server clients not supplied by an update remain
 intact. No failure response, audit entry, temporary-file name, or persisted

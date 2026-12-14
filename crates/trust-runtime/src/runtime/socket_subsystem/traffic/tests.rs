@@ -5,15 +5,17 @@
 //! with a block that is no longer in the program. The expected values are worked out from the
 //! specifications.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 use smol_str::SmolStr;
 use std::net::{Ipv4Addr, SocketAddrV4};
+use std::sync::Arc;
 
 use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::{Ends, LinkState};
 use trust_runtime_core::sockets::history::{Counts, Kind, Record};
 use trust_runtime_core::sockets::traffic::{Bytes, Content, Direction};
 
+use super::super::turn::Turn;
 use super::{Kept, LinkView, TrafficStore};
 
 fn bytes(data: Vec<u8>) -> Kept {
@@ -61,8 +63,12 @@ fn numbers(store: &TrafficStore, link: &str) -> Vec<u64> {
         .collect()
 }
 
-fn links(names: &[&str]) -> FxHashSet<SmolStr> {
-    names.iter().copied().map(SmolStr::new).collect()
+/// The links `names`, each with a block's turn of its own.
+fn links(names: &[&str]) -> FxHashMap<SmolStr, Arc<Turn>> {
+    names
+        .iter()
+        .map(|name| (SmolStr::new(name), Arc::default()))
+        .collect()
 }
 
 /// Catches pieces numbered for each block on its own: a client that follows one block would then
@@ -110,13 +116,19 @@ fn a_block_keeps_the_newest_64_kib() {
 }
 
 /// Catches the traffic of a block that is gone kept, a block that has kept nothing refused as
-/// unknown, and the traffic of a block that stays dropped.
+/// unknown, and the traffic of a block that stays dropped. Beside it, a diagnosis that finds no
+/// turn for a block in the program, which would test beside its attempts (§8 item 4), or another
+/// block's.
 #[test]
 fn the_traffic_of_a_block_no_longer_in_the_program_is_dropped() {
     let store = TrafficStore::default();
     store.keep("tcp:Main.a", vec![bytes(vec![1])]);
     store.keep("tcp:Main.b", vec![bytes(vec![2])]);
-    store.retain(&links(&["tcp:Main.b", "tcp_server:Main.c"]));
+    let retained = links(&["tcp:Main.b", "tcp_server:Main.c"]);
+    store.retain(&retained);
+    let turn = store.turn("tcp:Main.b").expect("b's turn");
+    assert!(Arc::ptr_eq(&turn, &retained["tcp:Main.b"]), "b's own turn");
+    assert!(store.turn("tcp:Main.a").is_none(), "a's turn is gone");
     assert!(store.part("tcp:Main.a", None).is_none(), "a is gone");
     assert_eq!(numbers(&store, "tcp:Main.b"), [2]);
     let c = store

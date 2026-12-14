@@ -29,6 +29,7 @@ use trust_runtime_core::sockets::{AddressCheck, NameCheck, SocketAllowList};
 use super::os_errors::{self, Doing};
 use super::tcp_options;
 use super::traffic::{utc_us, Happened};
+use super::turn::{Attempt, Turn};
 
 mod listener;
 #[cfg(test)]
@@ -150,6 +151,8 @@ struct Waiting {
     host: String,
     port: u16,
     from: std::time::Instant,
+    /// The block's turn, which its attempts take (§8 item 4).
+    turn: Arc<Turn>,
 }
 
 struct Shared {
@@ -305,13 +308,14 @@ impl Shared {
 
 impl Connection {
     /// Starts connecting to `host` and `port` with `timing`, as `allow` allows, as a task of the
-    /// network thread.
+    /// network thread, whose attempts take the block's `turn` (§8 item 4).
     pub(super) fn open(
         network: &mut Network,
         host: &str,
         port: u16,
         timing: Timing,
         allow: &Arc<AllowList>,
+        turn: &Arc<Turn>,
     ) -> Self {
         let mut connection = Self {
             shared: Arc::new(Shared::new(timing, Arc::clone(&network.cycle))),
@@ -319,6 +323,7 @@ impl Connection {
                 host: host.to_string(),
                 port,
                 from: std::time::Instant::now(),
+                turn: Arc::clone(turn),
             }),
         };
         connection.start(network, allow);
@@ -351,6 +356,7 @@ impl Connection {
                     waiting.host,
                     waiting.port,
                     Arc::clone(allow),
+                    waiting.turn,
                 ));
             }
             Err(error) => {
@@ -484,8 +490,9 @@ impl Drop for Connection {
 
 /// The connection's task: an attempt, the exchange while it is open, and `RetryTime` before the
 /// next attempt, until the scan closes it. The next attempt comes when the failed attempt or the
-/// end said it would (§9).
-async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>) {
+/// end said it would (§9). Each attempt takes the block's `turn`, so that it never overlaps the
+/// test connection of the block's diagnosis (§8 item 4).
+async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>, turn: Arc<Turn>) {
     let mut lookup = Lookup::default();
     loop {
         // While the debugger holds the program, what the connection did waits for the scan after
@@ -494,23 +501,40 @@ async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>
         if !shared.room().await {
             return;
         }
+        // While the block's diagnosis runs, the attempt waits for it to end (§8 item 4).
+        let attempt = tokio::select! {
+            () = shared.closed() => return,
+            attempt = turn.attempt() => attempt,
+        };
         let Some(timing) = shared.next_timing() else {
             return;
         };
         let allowed = allow.current();
-        let attempt = tokio::select! {
+        let reached = tokio::select! {
             () = shared.closed() => return,
-            attempt = connect(&host, port, &timing, &allowed, &mut lookup) => attempt,
+            reached = connect(&host, port, &timing, &allowed, &mut lookup) => reached,
         };
-        let next = match attempt {
+        let next = match reached {
             Ok((stream, reached)) => {
                 let silence = tcp_options::silence(timing.keep_alive);
-                match exchange(&shared, stream, reached, (&host, port), silence).await {
+                match exchange(
+                    &shared,
+                    stream,
+                    reached,
+                    (&host, port),
+                    silence,
+                    Some(attempt),
+                )
+                .await
+                {
                     Some(next) => next,
                     None => return,
                 }
             }
-            Err(failure) => shared.lock().down(Event::Failed(failure)),
+            Err(failure) => {
+                drop(attempt);
+                shared.lock().down(Event::Failed(failure))
+            }
         };
         tokio::select! {
             () = shared.closed() => return,
@@ -659,20 +683,25 @@ struct Sending {
 
 /// Runs an open connection to `host` and `port`, which reached `peer`, until it ends: its reads
 /// and its sends, side by side, counting the bytes each way (§8 item 2). A peer that answered
-/// nothing for `silence` lost it (§8 item 6). None when the scan closed it; when it ended
-/// otherwise, the time of the next attempt.
+/// nothing for `silence` lost it (§8 item 6). A client's connection comes with the `attempt` that
+/// opened it, which its block's turn counts open until it closes (§8 item 4). None when the scan
+/// closed it; when it ended otherwise, the time of the next attempt.
 async fn exchange(
     shared: &Shared,
     stream: TcpStream,
     peer: SocketAddrV4,
     (host, port): (&str, u16),
     silence: Duration,
+    attempt: Option<Attempt<'_>>,
 ) -> Option<std::time::Instant> {
     let local = match stream.local_addr() {
         Ok(SocketAddr::V4(local)) => Some(local),
         _ => None,
     };
     let ends = Ends { local, peer };
+    // A client's diagnosis sees the connection open, and tests no port beside it, until it
+    // closes (§8 item 4).
+    let opened = attempt.map(|attempt| attempt.opened(peer));
     let (mut reader, mut writer) = stream.into_split();
     {
         let mut state = shared.lock();
@@ -710,6 +739,7 @@ async fn exchange(
             }
         };
         let Some(room) = room else {
+            drop(opened);
             linger(reader, writer).await;
             return None;
         };
@@ -768,7 +798,10 @@ async fn exchange(
         state.event(Event::SendFailed(id, ended.clone()));
     }
     let carried = state.carried;
-    Some(state.down(Event::Ended(ended, carried)))
+    let next = state.down(Event::Ended(ended, carried));
+    drop(state);
+    drop(opened);
+    Some(next)
 }
 
 /// A count of bytes as the counters of a connection keep it.
