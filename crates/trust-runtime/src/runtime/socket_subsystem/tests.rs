@@ -1,5 +1,6 @@
 //! The timing a block's inputs give its attempts and its connections (specification 49 §4 item 1,
-//! §8 item 6), and a replay, which has no network (§11).
+//! §8 item 6), a replay, which has no network (§11), and the turn a block's diagnosis takes (§8
+//! item 4).
 
 mod recording;
 mod topology;
@@ -153,4 +154,41 @@ fn a_replay_connects_to_nothing() {
     assert_eq!(report.cycles, 2, "{report:?}");
     std::thread::sleep(Duration::from_millis(500));
     assert!(listener.accept().is_err(), "the replay connected");
+}
+
+#[test]
+fn the_turn_a_diagnosis_takes_is_the_one_the_blocks_connection_takes() {
+    // Specification 49 §8 item 4: the block's next attempt waits while its diagnosis runs. The
+    // diagnosis takes the turn that the traffic store gives for the block's link; while the test
+    // holds it, the scan that starts the client's attempt to a listener of this computer makes no
+    // connection within 300 ms, 30 times the task's interval; once it is let go, the client
+    // connects. Catches a block whose connections take a turn of their own, beside which a
+    // diagnosis would test while the block attempts.
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let program = connecting_program(port);
+    let mut harness = TestHarness::from_sources(&[ALARM, COMM, program.as_str()]).unwrap();
+    let allowed = format!("127.0.0.1:{port}").parse::<ConnectEntry>().unwrap();
+    harness
+        .runtime_mut()
+        .set_socket_allow_list(SocketAllowList::new(vec![allowed], Vec::new()));
+    let store = crate::runtime::new_traffic();
+    harness.runtime_mut().set_socket_traffic(store.clone());
+    // The first scan finds the block, before the program calls it.
+    harness.cycle();
+    let turn = store.turn("tcp:P1.c").expect("the client's turn");
+    let testing = turn.test();
+    harness.cycle();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        listener.accept().is_err(),
+        "no attempt while the diagnosis runs"
+    );
+    drop(testing);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while listener.accept().is_err() {
+        assert!(std::time::Instant::now() < deadline, "the client connects");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
