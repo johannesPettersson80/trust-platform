@@ -312,8 +312,14 @@ fn refused_by_the_build(trust: &Url) -> Vec<String> {
 /// relative address, of one type and of others, one at another address, two structures of one
 /// type at one address, `BOOL`s at two bits of one byte and again at the first, a `WORD` and a
 /// member of `Code`, a type that names `WORD`, at one address, two arrays of them at one address,
-/// and members of two subranges of `INT` with the same bounds and an `INT` at one address; and a
-/// union with two variants of one type, which do not share their storage (specification 02 §3.7).
+/// and members of two subranges of `INT` with the same bounds and an `INT` at one address; members
+/// whose bytes other paths reach through an array or a structure (specification 02 §3.6): an array
+/// of `WORD`s at bytes 20 to 23 and a `WORD` at byte 22, its element 1; an array of `WORD`s at
+/// bytes 0 to 3, over `word_a` and `word_c`; an `INT` at byte 4, the `x` of `pair_a`; a `Mixed`, a
+/// `BYTE` and a `WORD` that natural alignment puts at byte 2 (4 bytes), at byte 24 and a `WORD` at
+/// byte 26, its `w`; and an array of two `Mixed`s at byte 28, each 4 bytes, and a `WORD` at byte
+/// 34, the `w` of element 1; and a union with two variants of one type, which do not share their
+/// storage (specification 02 §3.7).
 const SHARED_PROGRAM: &str = "\
 TYPE
     Code : WORD;
@@ -322,6 +328,10 @@ TYPE
     Pair : STRUCT
         x : INT;
         y : INT;
+    END_STRUCT;
+    Mixed : STRUCT
+        b : BYTE;
+        w : WORD;
     END_STRUCT;
     Frame : STRUCT OVERLAP
         word_a AT %B0 : WORD;
@@ -341,6 +351,14 @@ TYPE
         small_a AT %B16 : Small;
         small_b AT %B16 : Tiny;
         level AT %B16 : INT;
+        words AT %B20 : ARRAY[0..1] OF WORD;
+        tail AT %B22 : WORD;
+        cells AT %B0 : ARRAY[0..1] OF WORD;
+        total AT %B4 : INT;
+        mixed AT %B24 : Mixed;
+        mixed_w AT %B26 : WORD;
+        mixes AT %B28 : ARRAY[0..1] OF Mixed;
+        mixes_w AT %B34 : WORD;
     END_STRUCT;
     Cell : UNION
         count : INT;
@@ -373,11 +391,15 @@ END_CONFIGURATION
 /// `WORD`s that the array of `Code`s holds at the same index, and the member of the subrange `Tiny`
 /// at the address of the member of `Small`, a subrange of the same bounds; and it writes the
 /// union's other variant, a variable of its own, and `recipe` writes `level`, an `INT` there, as
-/// another variable than `Small`'s member.
+/// another variable than `Small`'s member. `dosing` writes too what `recipe` reaches by other
+/// paths: the `WORD` at byte 22 that `recipe` writes as element 1 of the array at byte 20; the two
+/// elements of the array at byte 0, which are `word_a` and `word_c`; the `INT` at byte 4, which is
+/// `pair_a.x`; and the `WORD`s at bytes 26 and 34, the `w` of `mixed` and of element 1 of
+/// `mixes`; and it writes element 0 of the array at byte 20, which no other text names.
 const SHARED_TRUST: &str = "\
 services.recipe.heartbeat = \"500ms\"
-services.dosing.writes = [\"Main.target\", \"Main.frame.word_b\", \"Main.frame.pair_b.x\", \"Main.frame.flag_c\", \"Main.cell.level\", \"Main.frame.code_b\", \"Main.frame.codes_b[1]\", \"Main.frame.small_b\"]
-services.recipe.writes = [\"Main.target\", \"Main.frame.word_a\", \"Main.frame.low\", \"Main.frame.whole\", \"Main.frame.word_c\", \"Main.frame.pair_a.x\", \"Main.frame.pair_a.y\", \"Main.frame.flag_a\", \"Main.frame.flag_b\", \"Main.cell.count\", \"Main.frame.code_a\", \"Main.frame.codes_a[1]\", \"Main.frame.small_a\", \"Main.frame.level\"]
+services.dosing.writes = [\"Main.target\", \"Main.frame.word_b\", \"Main.frame.pair_b.x\", \"Main.frame.flag_c\", \"Main.cell.level\", \"Main.frame.code_b\", \"Main.frame.codes_b[1]\", \"Main.frame.small_b\", \"Main.frame.tail\", \"Main.frame.cells[0]\", \"Main.frame.cells[1]\", \"Main.frame.total\", \"Main.frame.mixed_w\", \"Main.frame.mixes_w\", \"Main.frame.words[0]\"]
+services.recipe.writes = [\"Main.target\", \"Main.frame.word_a\", \"Main.frame.low\", \"Main.frame.whole\", \"Main.frame.word_c\", \"Main.frame.pair_a.x\", \"Main.frame.pair_a.y\", \"Main.frame.flag_a\", \"Main.frame.flag_b\", \"Main.cell.count\", \"Main.frame.code_a\", \"Main.frame.codes_a[1]\", \"Main.frame.small_a\", \"Main.frame.level\", \"Main.frame.words[1]\", \"Main.frame.mixed.w\", \"Main.frame.mixes[1].w\"]
 ";
 
 /// Specification 25 §12.6 with specification 48 RU-63: the services are read in the order in which
@@ -385,14 +407,19 @@ services.recipe.writes = [\"Main.target\", \"Main.frame.word_a\", \"Main.frame.l
 /// first; and two members of a `STRUCT OVERLAP` at the same relative address that are of one type
 /// are one variable, as is the same member below two structures of one type there; a type that
 /// names another type is that type, as the build keeps it, within an array too, and two subranges
-/// of one base with the same bounds are one type. Members of other types, a subrange's and its
-/// base's among them, at other addresses or at other bits are other variables, and so are a
-/// union's variants (specification 02 §3.7). The underlines are exactly what the build's check
-/// refuses. Catches `recipe`'s texts underlined, as the file's text order would underline them, a
-/// member that shares another's storage taken for another variable, a member of a type that names
-/// `WORD` taken for another variable than a `WORD` there, in an array too, a subrange's member
-/// told apart from another's by its name or taken for its base's, and a union's variant taken for
-/// its other variant.
+/// of one base with the same bounds are one type. A value that paths of other shapes reach, an
+/// array's element and a member, a structure's field and a member, is one variable where both lie
+/// at the same place of the backing with the same type: an element at its index times its type's
+/// `SIZEOF`, and a structure's field where natural alignment puts it (specification 02 §3.6).
+/// Members of other types, a subrange's and its base's among them, at other addresses or at other
+/// bits are other variables, and so are a union's variants (specification 02 §3.7). The underlines
+/// are exactly what the build's check refuses. Catches `recipe`'s texts underlined, as the file's
+/// text order would underline them, a member that shares another's storage taken for another
+/// variable, a member of a type that names `WORD` taken for another variable than a `WORD` there,
+/// in an array too, a subrange's member told apart from another's by its name or taken for its
+/// base's, a union's variant taken for its other variant, paths of two shapes to one place told
+/// apart by their shapes (Codex on #1211), and a structure's field or an element placed without
+/// the padding or the stride of `SIZEOF`.
 #[tokio::test]
 async fn writes_are_read_in_the_order_of_the_services_and_shared_storage_is_one_variable() {
     let server = StLanguageServer::new(test_client());
@@ -425,6 +452,12 @@ async fn writes_are_read_in_the_order_of_the_services_and_shared_storage_is_one_
             again("Main.frame.code_b", "Main.frame.code_a"),
             again("Main.frame.codes_b[1]", "Main.frame.codes_a[1]"),
             again("Main.frame.small_b", "Main.frame.small_a"),
+            again("Main.frame.tail", "Main.frame.words[1]"),
+            again("Main.frame.cells[0]", "Main.frame.word_a"),
+            again("Main.frame.cells[1]", "Main.frame.word_c"),
+            again("Main.frame.total", "Main.frame.pair_a.x"),
+            again("Main.frame.mixed_w", "Main.frame.mixed.w"),
+            again("Main.frame.mixes_w", "Main.frame.mixes[1].w"),
         ]
     );
     let told: Vec<String> = underlined

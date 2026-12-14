@@ -67,19 +67,21 @@ pub struct PathPart {
     /// Whether the step names a constant, or a member or an element of one, which no write
     /// changes (IEC 61131-3 §6.5.4, `CONSTANT`).
     pub constant: bool,
-    /// Where the step's member lies in the backing that it shares with the other members of its
-    /// `STRUCT OVERLAP`, at its relative address (specification 02 §3.6). `None` for every other
-    /// step: a union's variants do not share their storage (§3.7).
+    /// Where the step's value lies in the backing of the outermost `STRUCT OVERLAP` that holds it,
+    /// which the structure's members share (specification 02 §3.6): a member of the structure at
+    /// its relative address, and below it a structure's field and an array's element where the
+    /// layout of `SIZEOF` puts them. `None` outside every overlap, and below a union's variant,
+    /// whose variants do not share their storage (§3.7).
     pub overlaid: Option<Overlaid>,
 }
 
-/// Where a member of a `STRUCT OVERLAP` at its relative address lies in the backing of its
-/// structure, which the other members share: two members of one structure at the same first bit
-/// and of the same type are one value, as the runtime keeps a value by its place and its type
-/// (specification 02 §3.6; specification 44 §5.7).
+/// Where a value lies in the backing of a `STRUCT OVERLAP`, which the structure's members share:
+/// two values in one structure's backing at the same first bit and of the same type are one value,
+/// whichever members and elements reach them, as the runtime keeps a value by its place and its
+/// type (specification 02 §3.6; specification 44 §5.7).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Overlaid {
-    /// Its first bit in its structure's backing.
+    /// Its first bit in the structure's backing.
     pub first_bit: u128,
     /// Its type, as the build tells types apart.
     pub storage: Storage,
@@ -287,6 +289,7 @@ impl<'db> ProgramPaths<'db> {
             owner: Some(program),
             ty: None,
             declaration: declaration.clone(),
+            place: None,
         };
         Some((at, PathPart::new(Named::Instance, declaration)))
     }
@@ -297,6 +300,7 @@ impl<'db> ProgramPaths<'db> {
             owner: Some(namespace),
             ty: None,
             declaration: declaration.clone(),
+            place: None,
         };
         (at, PathPart::new(Named::Namespace, declaration))
     }
@@ -306,7 +310,7 @@ impl<'db> ProgramPaths<'db> {
         match *step {
             PathStep::Name(name) => match at.owner {
                 Some(owner) => self.member(owner, name),
-                None => self.field(at.ty?, name),
+                None => self.field(at, name),
             },
             PathStep::Index(indices) => {
                 let Some(Type::Array {
@@ -324,8 +328,24 @@ impl<'db> ProgramPaths<'db> {
                 if !within {
                     return None;
                 }
-                let part = PathPart::new(Named::Element, at.declaration.clone());
-                Some((self.of_type(*element, at.declaration.clone()), part))
+                // An element in a backing lies there at its position, in row-major order, its
+                // element type's `SIZEOF` from the next (specification 02 §3.6).
+                let place = at.place.and_then(|base| {
+                    let stride = u128::from(self.symbols.size_in_bytes(*element)?).checked_mul(8)?;
+                    base.checked_add(stride.checked_mul(row_major(indices, dimensions)?)?)
+                });
+                let part = PathPart {
+                    overlaid: place.map(|first_bit| Overlaid {
+                        first_bit,
+                        storage: self.storage(*element, 0),
+                    }),
+                    ..PathPart::new(Named::Element, at.declaration.clone())
+                };
+                let next = At {
+                    place,
+                    ..self.of_type(*element, at.declaration.clone())
+                };
+                Some((next, part))
             }
         }
     }
@@ -362,26 +382,33 @@ impl<'db> ProgramPaths<'db> {
         ))
     }
 
-    /// The member `name` of the structure or union `ty`, declared in its type. The runtime reaches
-    /// a union's member as it reaches a structure's (specification 44 §5.7, §13.3).
-    fn field(&self, ty: TypeId, name: &str) -> Option<(At, PathPart)> {
-        let (member, member_type, overlaid) = match self.symbols.type_by_id(ty)? {
-            Type::Struct { fields, .. } => fields
-                .iter()
-                .find(|field| field.name.eq_ignore_ascii_case(name))
-                .map(|field| {
-                    let overlaid = self
-                        .symbols
-                        .is_overlapping_struct_type(ty)
-                        .then_some(field.address.as_deref())
-                        .flatten()
+    /// The member `name` of the structure or union of the value at `at`, declared in its type. The
+    /// runtime reaches a union's member as it reaches a structure's (specification 44 §5.7,
+    /// §13.3).
+    fn field(&self, at: &At, name: &str) -> Option<(At, PathPart)> {
+        let ty = at.ty?;
+        let (member, member_type, place) = match self.symbols.type_by_id(ty)? {
+            Type::Struct { fields, .. } => {
+                let index = fields
+                    .iter()
+                    .position(|field| field.name.eq_ignore_ascii_case(name))?;
+                let field = &fields[index];
+                // A member of an overlap lies in the backing at its relative address, of the
+                // outermost overlap where one holds this one; a structure's field in a backing
+                // lies there where `SIZEOF` lays it out (specification 02 §3.6).
+                let place = if self.symbols.is_overlapping_struct_type(ty) {
+                    field
+                        .address
+                        .as_deref()
                         .and_then(|address| relative_address_bit_interval(address, 0))
-                        .map(|(first_bit, _)| Overlaid {
-                            first_bit,
-                            storage: self.storage(field.type_id, 0),
-                        });
-                    (field.name.clone(), field.type_id, overlaid)
-                })?,
+                        .and_then(|(first_bit, _)| at.place.unwrap_or(0).checked_add(first_bit))
+                } else {
+                    at.place.and_then(|base| {
+                        base.checked_add(self.symbols.field_bit_offset(ty, index)?)
+                    })
+                };
+                (field.name.clone(), field.type_id, place)
+            }
             Type::Union { variants, .. } => variants
                 .iter()
                 .find(|variant| variant.name.eq_ignore_ascii_case(name))
@@ -397,10 +424,17 @@ impl<'db> ProgramPaths<'db> {
             },
         )?;
         let part = PathPart {
-            overlaid,
+            overlaid: place.map(|first_bit| Overlaid {
+                first_bit,
+                storage: self.storage(member_type, 0),
+            }),
             ..PathPart::new(Named::Member, declaration.clone())
         };
-        Some((self.of_type(member_type, declaration), part))
+        let next = At {
+            place,
+            ..self.of_type(member_type, declaration)
+        };
+        Some((next, part))
     }
 
     /// The type `ty` as the build tells types apart ([`Storage`]). `depth` counts the arrays that
@@ -431,6 +465,7 @@ impl<'db> ProgramPaths<'db> {
             owner,
             ty: Some(resolved),
             declaration,
+            place: None,
         }
     }
 
@@ -548,6 +583,21 @@ struct At {
     ty: Option<TypeId>,
     /// The declaration of what the path names.
     declaration: DefinitionResult,
+    /// Where what the path names lies in the backing of the outermost `STRUCT OVERLAP` that holds
+    /// it, its first bit there; `None` outside every overlap.
+    place: Option<u128>,
+}
+
+/// The position of the element `indices` of an array of `dimensions` among its elements, in
+/// row-major order, as the runtime lays them out (specification 44 §5.7).
+fn row_major(indices: &[i64], dimensions: &[(i64, i64)]) -> Option<u128> {
+    let mut position: u128 = 0;
+    for (index, (low, high)) in indices.iter().zip(dimensions) {
+        let length = u128::try_from(high.checked_sub(*low)?.checked_add(1)?).ok()?;
+        let offset = u128::try_from(index.checked_sub(*low)?).ok()?;
+        position = position.checked_mul(length)?.checked_add(offset)?;
+    }
+    Some(position)
 }
 
 /// Adds `part` to `parts`: a member or an element of a constant is a constant too.

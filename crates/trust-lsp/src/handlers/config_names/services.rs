@@ -55,10 +55,12 @@ fn kind_in_words(kind: NotElementary) -> &'static str {
 type Variable = (Vec<Step>, Vec<Vec<i64>>);
 
 /// What a step of a path names, for telling variables apart. Two paths whose steps are all alike
-/// name one value: a member of a `STRUCT OVERLAP` at its relative address is its place in its
-/// structure's backing with its type, so that two such members at the same first bit and of the
-/// same type are one value; an element is its array's, which the step before it names, at its
-/// indices; and every other step, a union's variant among them, is its declaration.
+/// name one value: an element is its array's, which the step before it names, at its indices;
+/// every other step, a union's variant among them, is its declaration; and from the first member
+/// of a `STRUCT OVERLAP` that a path names, the steps are the one place in the structure's backing
+/// and the type of the value that the path names, whichever members and elements reach it, so
+/// that two paths into one backing that end at the same first bit with the same type name one
+/// value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Step {
     Declared(FileId, TextRange),
@@ -102,20 +104,38 @@ impl Given {
 fn variable(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<Variable> {
     let parts = super::resolve(paths, name)?;
     let path = super::path_of(name)?;
+    // Where the path's value lies in an overlap's backing, the steps end at the member of the
+    // overlap that starts the steps in that backing, with the value's place there; a value below
+    // a union's variant in a backing, which has none, is told apart by its steps.
+    let (named, place) = match parts.last()?.overlaid.clone() {
+        Some(place) => {
+            let first = parts
+                .iter()
+                .rposition(|part| part.overlaid.is_none())
+                .map_or(0, |outside| outside + 1);
+            (&parts[..first], Some(place))
+        }
+        None => (&parts[..], None),
+    };
+    let elements = named
+        .iter()
+        .filter(|part| part.named == Named::Element)
+        .count();
     let indices = super::steps_of(&path)
         .into_iter()
         .filter_map(|step| match step {
             PathStep::Index(indices) => Some(indices.to_vec()),
             PathStep::Name(_) => None,
         })
+        .take(elements)
         .collect();
-    let steps = parts
+    let steps = named
         .iter()
-        .map(|part| match (&part.overlaid, part.named) {
-            (Some(overlaid), _) => Step::Overlaid(overlaid.clone()),
-            (None, Named::Element) => Step::Element,
-            (None, _) => Step::Declared(part.declaration.file_id, part.declaration.range),
+        .map(|part| match part.named {
+            Named::Element => Step::Element,
+            _ => Step::Declared(part.declaration.file_id, part.declaration.range),
         })
+        .chain(place.map(Step::Overlaid))
         .collect();
     Some((steps, indices))
 }

@@ -3384,13 +3384,21 @@ that its easier to read them".)
       as `Main.target`: a variable has one service that writes it. `` Two
       texts give one variable where they name the same variable, member or
       element, so that `MAIN.TARGET` gives `Main.target`, and where they
-      name two members of one `STRUCT OVERLAP` at the same relative address
-      that are of the same type, which share their storage (specification 02
-      §3.6), or the same member or element below two such members, as the
-      build tells variables apart by their place and their type, one type for
-      each layout and meaning (specification 48 RU-63); a union's variants
-      are variables of their own
-      (specification 02 §3.7). The services are read in the order in
+      name two values in the backing of one `STRUCT OVERLAP` that lie at the
+      same place and are of the same type, which share their storage
+      (specification 02 §3.6), whichever members and elements reach them, as
+      the build tells variables apart by their place and their type, one type
+      for each layout and meaning (specification 48 RU-63). A member of the
+      overlap lies at its relative address; below it, a structure's field
+      lies where `SIZEOF` lays it out, and an array's element at its position
+      in row-major order times its element type's `SIZEOF` (specification 29
+      §1): in a `STRUCT OVERLAP` that holds `words AT %B0 : ARRAY[0..1] OF
+      WORD` and `tail AT %B2 : WORD`, `frame.words[1]` and `frame.tail` give
+      one variable. A union's variants are variables of their own
+      (specification 02 §3.7). (14 December 2026, checklist G696: the editor
+      told such values apart by the shapes of their paths, and compared only
+      members at one relative address and the same member or element below
+      two of them.) The services are read in the order in
       which the file first names each, by a heading or a key, and each
       `writes` in its order, as the build reads them: after
       `services.first.heartbeat`, `services.second.writes` and then
