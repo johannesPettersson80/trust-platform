@@ -125,11 +125,7 @@ pub(crate) fn send_control(
     params: &Value,
 ) -> Result<Value, String> {
     if matches!(entry, "comm.apply" | "comm.test")
-        && let Some(field) = secret_refusal(
-            endpoint,
-            entry,
-            params.get("params").unwrap_or(&Value::Null),
-        )
+        && let Some(field) = secret_refusal(endpoint, entry, params)
     {
         return Ok(secret_blocked_answer(params, &field));
     }
@@ -186,20 +182,28 @@ pub(crate) fn error_text(error: ControlError) -> String {
     }
 }
 
-/// The secret field that the request `entry` (`comm.apply` or `comm.test`) would carry in `params`
-/// over plain TCP to another computer, when it carries one (specification 25 §5.9): `endpoint` is
-/// a `tcp://` endpoint whose host is not this computer, and a value under a secret key
-/// (specification 11 §6.9.7) is a text that is not blank, at any depth. In a `comm.apply` the
-/// marker `<redacted>` is no secret, as the runtime keeps the value stored in its place; in a
-/// `comm.test`, whose probe reads the value it is given, it is one. A Unix socket, a serial line
-/// and a loopback address stay on this computer.
+/// The secret field that the request `entry` (`comm.apply` or `comm.test`), whose `protocol` and
+/// `params` `request` gives, would carry over plain TCP to another computer, when it carries one
+/// (specification 25 §5.9): `endpoint` is a `tcp://` endpoint whose host is not this computer, and
+/// a value under a secret key (specification 11 §6.9.7) is a text that is not blank, at any depth.
+/// The marker `<redacted>` is no secret in a `comm.apply` of an `io.toml` connection, as the
+/// runtime keeps the value stored in its place; in a `comm.test`, whose probe reads the value it is
+/// given, and in a `comm.apply` of a protocol that `runtime.toml` configures, which takes the text
+/// as it is given, it is one. A Unix socket, a serial line and a loopback address stay on this
+/// computer.
 #[must_use]
-pub(crate) fn secret_refusal(endpoint: &str, entry: &str, params: &Value) -> Option<String> {
+pub(crate) fn secret_refusal(endpoint: &str, entry: &str, request: &Value) -> Option<String> {
     let endpoint = endpoint.trim();
     let remote = endpoint.starts_with("tcp://")
         && address::endpoint_host(endpoint).is_some_and(|host| !address::is_loopback(&host));
     if remote {
-        secret_field(params, entry == "comm.apply")
+        let protocol = request
+            .get("protocol")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let marker_kept = entry == "comm.apply"
+            && trust_runtime::control::comm_apply_keeps_stored_secrets(protocol);
+        secret_field(request.get("params").unwrap_or(&Value::Null), marker_kept)
     } else {
         None
     }

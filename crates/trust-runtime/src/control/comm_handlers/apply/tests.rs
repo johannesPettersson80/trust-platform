@@ -938,3 +938,43 @@ fn a_redacted_empty_password_stays_empty_as_the_routes_keep_it() {
     assert_eq!(driver["reconnect_ms"].as_integer(), Some(750));
     fs::remove_dir_all(&root).ok();
 }
+
+/// A protocol that `runtime.toml` configures keeps no stored value by the marker `<redacted>`, so
+/// over an untrusted channel the marker under a secret key is refused as a secret there, and
+/// nothing is written; only an `io.toml` driver's protocol keeps a stored value by it, the rule
+/// that the editor asks (specification 11, communication apply mutation and security). Wrong
+/// behaviour caught: the marker let through into `runtime.toml`, where it would be taken as the
+/// password itself, and the editor's rule told otherwise than the runtime.
+#[test]
+fn the_marker_is_a_secret_in_a_runtime_protocol_on_an_untrusted_channel() {
+    let root = project("remote-runtime-marker");
+    let stored = "[resource]\nname = \"Plant\"\n";
+    fs::write(root.join("runtime.toml"), stored).expect("write runtime.toml");
+    for (protocol, key) in [("opcua", "password"), ("mesh", "auth_token")] {
+        let refused = apply_request_with_project_root(
+            Some(root.as_path()),
+            request(json!({
+                "protocol": protocol,
+                "params": { key: "<redacted>" },
+                "credential_channel": "untrusted_remote_plain_tcp",
+            })),
+        );
+        assert!(!refused.applied, "{protocol}: {refused:?}");
+        assert_eq!(refusals(&refused), SECRET_ON_UNTRUSTED, "{protocol}");
+        assert!(
+            !crate::control::comm_apply_keeps_stored_secrets(protocol),
+            "{protocol}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("runtime.toml")).expect("read runtime.toml"),
+        stored
+    );
+    for protocol in ["mqtt", "modbus-tcp"] {
+        assert!(
+            crate::control::comm_apply_keeps_stored_secrets(protocol),
+            "{protocol}"
+        );
+    }
+    fs::remove_dir_all(&root).ok();
+}
