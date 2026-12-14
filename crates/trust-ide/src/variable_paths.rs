@@ -331,7 +331,8 @@ impl<'db> ProgramPaths<'db> {
                 // An element in a backing lies there at its position, in row-major order, its
                 // element type's `SIZEOF` from the next (specification 02 §3.6).
                 let place = at.place.and_then(|base| {
-                    let stride = u128::from(self.symbols.size_in_bytes(*element)?).checked_mul(8)?;
+                    let stride =
+                        u128::from(self.symbols.size_in_bytes(*element)?).checked_mul(8)?;
                     base.checked_add(stride.checked_mul(row_major(indices, dimensions)?)?)
                 });
                 let part = PathPart {

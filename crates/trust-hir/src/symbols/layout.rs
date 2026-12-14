@@ -5,8 +5,8 @@
 
 use super::table::SymbolTable;
 use crate::types::{
-    pack_alignment, packed_layout, relative_address_bit_interval, Type, TypeId,
-    NATURAL_PACK_MODE, POINTER_REFERENCE_HANDLE_SIZE_BYTES,
+    pack_alignment, packed_layout, relative_address_bit_interval, Type, TypeId, NATURAL_PACK_MODE,
+    POINTER_REFERENCE_HANDLE_SIZE_BYTES,
 };
 
 impl SymbolTable {
