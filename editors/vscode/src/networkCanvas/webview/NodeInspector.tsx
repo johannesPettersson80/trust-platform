@@ -40,6 +40,8 @@ interface Props {
   onClose: () => void;
   onFocus: (nodeId: string) => void;
   onBrowse?: (node: InspectorNode) => void; // §0.5.2 browse what the endpoint exposes (tags/channels/globals)
+  /** A socket block's `Traffic`: opens the block's traffic in the drawer (specification 25 §5.13). */
+  onTraffic?: (node: InspectorNode) => void;
   /** A saved plant's Configure plant: opens its setup editor (specification 47 §6.1). */
   onConfigurePlant?: () => void;
   /** A saved plant's Open in Control Studio (specification 47 §14.1). */
@@ -70,7 +72,7 @@ function editBreadcrumb(protocol: string): string {
 }
 
 
-export function NodeInspector({ node, schema, params, reachable, applyResult, onClose, onFocus, onBrowse, onConfigurePlant, onOpenControlStudio, post, busy = false }: Props) {
+export function NodeInspector({ node, schema, params, reachable, applyResult, onClose, onFocus, onBrowse, onTraffic, onConfigurePlant, onOpenControlStudio, post, busy = false }: Props) {
   const protocol = str(node.data.protocol);
   const protoSchema = useMemo(
     () => (node.type === "endpoint" ? schema?.protocols.find((p) => p.id === protocol) : undefined),
@@ -183,6 +185,8 @@ export function NodeInspector({ node, schema, params, reachable, applyResult, on
         busy={busy}
         onBrowse={onBrowse && browse ? () => onBrowse(node) : undefined}
         browseLabel={browse?.label}
+        // The server gives a socket block's connection the traffic that `Traffic` opens.
+        onTraffic={onTraffic && node.data.traffic ? () => onTraffic(node) : undefined}
         runtimeControls={runtimeControls}
       onControl={onControl}
       onIdentify={
@@ -211,6 +215,7 @@ function SummaryView({
   busy,
   onBrowse,
   browseLabel,
+  onTraffic,
   runtimeControls,
   onControl,
   onIdentify,
@@ -225,6 +230,7 @@ function SummaryView({
   busy: boolean;
   onBrowse?: () => void;
   browseLabel?: string;
+  onTraffic?: () => void;
   runtimeControls?: RuntimeNodeControl[];
   onControl?: (control: RuntimeNodeControl) => void;
   onIdentify?: () => void;
@@ -418,7 +424,10 @@ function SummaryView({
             {onBrowse && (
               <button onClick={onBrowse} className="trust-button">{browseLabel ?? "Browse"}</button>
             )}
-            <button onClick={() => onFocus(node.id)} className="trust-button" style={onEdit || onTest || onBrowse ? undefined : { flex: 1 }}>Focus</button>
+            {onTraffic && (
+              <button onClick={onTraffic} className="trust-button" style={{ flex: 1 }}>Traffic</button>
+            )}
+            <button onClick={() => onFocus(node.id)} className="trust-button" style={onEdit || onTest || onBrowse || onTraffic ? undefined : { flex: 1 }}>Focus</button>
           </>
         )}
       </footer>

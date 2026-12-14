@@ -442,7 +442,16 @@ async fn serve(group: Arc<Group>, served: Served, stream: TcpStream, client: Soc
     match options {
         Ok(()) => {
             let silence = tcp_options::silence(keep_alive);
-            exchange(&served.0, stream, client, (&host, client.port()), silence).await;
+            // A server's diagnosis makes no test connection: its connections take no turn.
+            exchange(
+                &served.0,
+                stream,
+                client,
+                (&host, client.port()),
+                silence,
+                None,
+            )
+            .await;
         }
         Err(error) => {
             // The block sees the client come and go, and why.
