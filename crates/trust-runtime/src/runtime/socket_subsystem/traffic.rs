@@ -11,7 +11,7 @@ use std::net::SocketAddrV4;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use smol_str::SmolStr;
 use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::{Ends, Event, LinkState};
@@ -19,6 +19,7 @@ use trust_runtime_core::sockets::diagnose::Block;
 use trust_runtime_core::sockets::history::{Counts, Record};
 use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
 
+use super::turn::Turn;
 use super::{timing, Times};
 use crate::value::{format_user_value, Value};
 
@@ -154,6 +155,8 @@ struct Store {
     last: u64,
     /// The blocks' links as the scans last showed them, in the program's order.
     views: Vec<LinkView>,
+    /// Each block's turn on the network, by its link's name, which its diagnoses take (§8 item 4).
+    turns: FxHashMap<SmolStr, Arc<Turn>>,
     /// The latest capture of a block's traffic as a pcapng file, with its id: the runtime keeps its
     /// latest capture only (§8 item 3).
     capture: Option<(u64, Vec<u8>)>,
@@ -229,19 +232,27 @@ impl TrafficStore {
         }
     }
 
-    /// Notes that the program's blocks have the links `links`: the traffic and the link of every
-    /// other block are dropped, as the block is no longer in the program, and each of them has a
-    /// traffic from now on, so that `comm.traffic` answers for a block that has kept nothing yet.
-    pub(super) fn retain(&self, links: &FxHashSet<SmolStr>) {
+    /// Notes that the program's blocks have the links `links`, each with the block's turn on the
+    /// network: the traffic and the link of every other block are dropped, as the block is no
+    /// longer in the program, and each of them has a traffic from now on, so that `comm.traffic`
+    /// answers for a block that has kept nothing yet.
+    pub(super) fn retain(&self, links: &FxHashMap<SmolStr, Arc<Turn>>) {
         let mut store = self.lock();
-        store.links.retain(|link, _| links.contains(link));
-        store.views.retain(|view| links.contains(&view.link));
-        for link in links {
+        store.links.retain(|link, _| links.contains_key(link));
+        store.views.retain(|view| links.contains_key(&view.link));
+        for link in links.keys() {
             store
                 .links
                 .entry(link.clone())
                 .or_insert_with(|| Traffic::new(Limits::COMPUTER));
         }
+        store.turns.clone_from(links);
+    }
+
+    /// The turn on the network of the block whose link is `link`, which its diagnosis takes (§8
+    /// item 4); none when no block has that link.
+    pub(super) fn turn(&self, link: &str) -> Option<Arc<Turn>> {
+        self.lock().turns.get(link).cloned()
     }
 
     /// The links of the program's blocks as its scans last showed them, in the program's order,

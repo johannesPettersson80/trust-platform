@@ -125,3 +125,74 @@ END_VAR
         DiagnosticCode::DuplicateDeclaration,
     );
 }
+
+/// Specification 03 §8 and IEC 61131-3 §6.5.2.2: only a `VAR_GLOBAL` section declares a global, and
+/// every other declaration is local to its program organization unit. A program's own
+/// `VAR CONSTANT` and `VAR_STAT CONSTANT` are local to the program, so a configuration's global
+/// constants of the same names repeat nothing, and a `VAR_EXTERNAL` finds no global in a program's
+/// own constant. A program's `VAR_GLOBAL CONSTANT` is a global, which a `VAR_EXTERNAL CONSTANT`
+/// finds. Catches a program's own constant taken for a global (checklist G678), which refused the
+/// first project with 'duplicate global declaration' and linked the second's `VAR_EXTERNAL` to it,
+/// a fix that leaves `VAR_STAT CONSTANT` a global, and one that takes no constant for a global.
+#[test]
+fn a_programs_own_constant_is_local_to_the_program() {
+    let own_constants = r#"
+PROGRAM Main
+VAR CONSTANT
+    Default : INT := 1;
+END_VAR
+VAR_STAT CONSTANT
+    Limit : INT := 3;
+END_VAR
+END_PROGRAM
+
+CONFIGURATION Conf
+VAR_GLOBAL CONSTANT
+    Default : INT := 2;
+    Limit : INT := 4;
+END_VAR
+END_CONFIGURATION
+"#;
+    assert_eq!(
+        error_messages_by_file(&[own_constants]),
+        vec![Vec::<String>::new()]
+    );
+
+    let external_of_an_own_constant = r#"
+PROGRAM Main
+VAR CONSTANT
+    Default : INT := 1;
+END_VAR
+END_PROGRAM
+
+FUNCTION_BLOCK Reader
+VAR_EXTERNAL CONSTANT
+    Default : INT;
+END_VAR
+END_FUNCTION_BLOCK
+"#;
+    assert_eq!(
+        error_messages_by_file(&[external_of_an_own_constant]),
+        vec![vec![
+            "VAR_EXTERNAL 'Default' has no matching VAR_GLOBAL".to_string()
+        ]]
+    );
+
+    let global_constant_of_a_program = r#"
+PROGRAM Main
+VAR_GLOBAL CONSTANT
+    Shared : INT := 1;
+END_VAR
+END_PROGRAM
+
+FUNCTION_BLOCK Reader
+VAR_EXTERNAL CONSTANT
+    Shared : INT;
+END_VAR
+END_FUNCTION_BLOCK
+"#;
+    assert_eq!(
+        error_messages_by_file(&[global_constant_of_a_program]),
+        vec![Vec::<String>::new()]
+    );
+}

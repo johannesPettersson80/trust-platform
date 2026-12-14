@@ -18,6 +18,7 @@ mod tcp_options;
 #[cfg(test)]
 mod tests;
 mod traffic;
+mod turn;
 mod written;
 
 pub use self::diagnosis::diagnose_link;
@@ -27,7 +28,7 @@ pub(super) use self::written::Written;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use smol_str::SmolStr;
 use trust_runtime_core::native::image::{type_kind, Header, Image, TypeRecord};
 use trust_runtime_core::native::memory::Place;
@@ -43,6 +44,7 @@ use crate::value::{format_user_value, Duration as PlcTime, EnumValue, Value};
 
 use self::connection::{AllowList, Connection, Last, Listeners, Network, Timing};
 use self::traffic::{utc_us, Happened, Kept};
+use self::turn::Turn;
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
 
 /// The client block the runtime runs (§4).
@@ -154,6 +156,8 @@ struct Block {
     error_type: Option<SmolStr>,
     client: Client,
     connection: Option<Connection>,
+    /// Its turn on the network, which its connections and diagnoses share (§8 item 4).
+    turn: Arc<Turn>,
     /// A server's `LocalHost` and `Port` while it is enabled on them (§5 item 1).
     listens_on: Option<(String, u16)>,
     /// The times its connection was last given.
@@ -428,11 +432,11 @@ impl SocketSubsystem {
             self.records.extend(block.finish(now, &self.traffic));
         }
         // The traffic of a block that is no longer in the program is dropped, after its last
-        // pieces were added above (§8 item 3), and so is its link in the fleet topology.
-        let links: FxHashSet<SmolStr> = self
+        // pieces were added above (§8 item 3), and so are its link in the topology and its turn.
+        let links: FxHashMap<SmolStr, Arc<Turn>> = self
             .blocks
             .iter()
-            .map(|block| SmolStr::new(block.history.link()))
+            .map(|block| (SmolStr::new(block.history.link()), Arc::clone(&block.turn)))
             .collect();
         self.traffic.retain(&links);
         declares
@@ -456,6 +460,9 @@ impl Block {
                 Some(Value::Enum(value)) => Some(value.type_name().clone()),
                 _ => None,
             };
+        let turn = kept
+            .as_ref()
+            .map_or_else(Arc::default, |kept| Arc::clone(&kept.turn));
         let (client, connection, listens_on, times, history) = match kept {
             Some(block) => {
                 let mut client = block.client;
@@ -491,6 +498,7 @@ impl Block {
             members,
             client,
             connection,
+            turn,
             listens_on,
             times,
             history,
@@ -646,8 +654,9 @@ impl Block {
             Order::Keep => {}
             Order::Connect { host, port } => {
                 // The connection to the old address closed above, as the new one starts.
-                self.connection =
-                    Some(Connection::open(network, &host, port, timing(times), allow));
+                let turn = &self.turn;
+                let opened = Connection::open(network, &host, port, timing(times), allow, turn);
+                self.connection = Some(opened);
                 self.times = Some(times);
             }
             Order::Listen { host, port } => {

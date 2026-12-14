@@ -666,6 +666,13 @@ to trace a block's communication in the runtime, always, for every block, on eve
        step 4 makes no test connection: a device that serves one connection at a time could
        refuse it, or drop the block's. Its result is then `not tested: the block's connection to
        <peer> is open`, which does not fail.
+     - The test connection never overlaps the block's own attempts. A diagnosis that starts while
+       the block attempts waits for that attempt to end, which it does within the block's
+       `Timeout` (§4 item 1). The block's next attempt then waits until the diagnosis ends. Two
+       diagnoses of one block run one after the other.
+     - A connection that opened after the scan the link shows counts as open: step 4 makes no
+       test connection, and step 5 gives the address it reached and since when, with the
+       counters as that scan left them.
    - A client's results, with a well-known port's protocol after the port as §7 item 1 gives it.
      A step that took several addresses gives each one's result, joined by `; `:
      - `name`: `plc7.plant.local resolves to 10.0.1.7, 10.0.1.8`, or the §7 text of
@@ -976,7 +983,9 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      - it names a refusal, a missing answer and a missing entry at the right step, with the
        results and the cause that item 4 words;
      - it makes no test connection to an address the list does not allow, nor while the block's
-       own connection is open;
+       own connection is open, nor while the block attempts, and the block makes no attempt while
+       the diagnosis runs;
+     - a connection that opened after the scan the link shows counts as open;
      - of a name that resolves to two addresses, the first refusing, it tests both in order and
        the second accepts, and once `Timeout` has passed it leaves the second untested; steps 1
        to 4 end within `Timeout` together;
