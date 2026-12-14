@@ -554,3 +554,56 @@ END_NAMESPACE
         ])
     );
 }
+
+/// Specification 03 §3 and specification 04 §9 across a project's files: in the namespace `Cell`,
+/// which uses `Library`, the name `Limits` names another file's `Library.Limits`, a constant of
+/// the structure `Range` without an initial value, before this file's global elementary `Limits`.
+/// Its members are refused once in its words, after a real literal in a constant's `LREAL` initial
+/// value and in an `INT` one, while outside `Cell` the global `Limits` stays the elementary
+/// constant that `Twice` doubles. Catches the global `Limits` taken before the project's merge, so
+/// that the `LREAL` initial value had no error and the `INT` one E101 "undefined constant 'Count'"
+/// (Codex on #1219).
+#[test]
+fn a_used_namespace_of_another_file_comes_before_the_global_names() {
+    let library = "\
+TYPE
+    Range : STRUCT
+        High : LREAL := 2.0;
+        Count : INT := 4;
+    END_STRUCT;
+END_TYPE
+
+NAMESPACE Library
+VAR_GLOBAL CONSTANT
+    Limits : Range;
+END_VAR
+END_NAMESPACE
+";
+    let reads = "\
+VAR_GLOBAL CONSTANT
+    Limits : INT := 5;
+    Twice : INT := 2 * Limits;
+END_VAR
+
+NAMESPACE Cell
+USING Library;
+VAR_GLOBAL CONSTANT
+    Span : LREAL := 1.5 + Limits.High;
+    Steps : INT := Limits.Count;
+END_VAR
+END_NAMESPACE
+";
+    let by_message = |mut errors: Vec<(DiagnosticCode, String)>| {
+        errors.sort_by(|left, right| left.1.cmp(&right.1));
+        errors
+    };
+    let errors = errors_by_file(&[library, reads]);
+    assert_eq!(errors[0], vec![]);
+    assert_eq!(
+        by_message(errors[1].clone()),
+        by_message(vec![
+            constant_part("Limits.High", "Limits"),
+            constant_part("Limits.Count", "Limits"),
+        ])
+    );
+}
