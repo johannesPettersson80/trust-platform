@@ -153,7 +153,8 @@ suite("Network Canvas — a socket block's diagnosis", function () {
     const modbus = { ...SCALE, id: "endpoint:RESOURCE:modbus_tcp:0", data: { ...SCALE.data, protocol: "modbus_tcp", traffic: undefined } };
     await withRendered(
       () => React.createElement(NodeInspector, { ...common, node: modbus }),
-      (container) => assert.strictEqual(button(container, "Diagnose"), undefined),
+      (container) =>
+        assert.strictEqual(button(container, "Diagnose")?.textContent, undefined, "no Diagnose on another connection"),
     );
   });
 
@@ -198,7 +199,7 @@ suite("Network Canvas — a socket block's diagnosis", function () {
       (container) => {
         assert.strictEqual(container.querySelector('[role="alert"]')?.textContent, NO_RUNTIME);
         assert.deepStrictEqual(listed(container), []);
-        assert.strictEqual(container.querySelector('[role="status"]'), null);
+        assert.strictEqual(container.querySelector('[role="status"]')?.textContent, undefined, "no cause beside an error");
       },
     );
   });
@@ -238,6 +239,47 @@ suite("Network Canvas — a socket block's diagnosis", function () {
         assert.strictEqual(diagnosis.view.steps, undefined);
         await act(async () => diagnosis.close());
         assert.strictEqual(diagnosis.view, undefined);
+      },
+    );
+  });
+
+  test("traffic or diagnosis, one drawer at a time, closed when another node is selected", async () => {
+    // Specification 25 §5.13. Catches both drawers open at once, and a drawer left open when another node is
+    // selected, which would come back when its node is selected again.
+    const { useSocketDrawers, useSocketDrawerRoutes } = loadWebview("useSocketDrawers.ts");
+    const posted: Array<Record<string, unknown>> = [];
+    let drawers: any;
+    let routes: any;
+    let select: (nodeId: string | undefined) => void = () => undefined;
+    function Harness() {
+      const [selected, setSelected] = React.useState<string | undefined>(SCALE.id);
+      select = setSelected;
+      drawers = useSocketDrawers((message: Record<string, unknown>) => posted.push(message));
+      routes = useSocketDrawerRoutes(drawers, selected);
+      return null;
+    }
+    await withRendered(
+      () => React.createElement(Harness),
+      async () => {
+        await act(async () => drawers.onTraffic(SCALE));
+        assert.deepStrictEqual(Object.keys(routes), ["traffic"]);
+        await act(async () => drawers.onDiagnose(SCALE));
+        assert.deepStrictEqual(Object.keys(routes), ["diagnosis"]);
+        await act(async () => drawers.onTraffic(SCALE));
+        assert.deepStrictEqual(Object.keys(routes), ["traffic"]);
+        assert.deepStrictEqual(
+          posted.map((message) => message.type),
+          ["trafficRead", "diagnoseSocket", "trafficRead"],
+        );
+        await act(async () => select("runtime:WeighingRes"));
+        assert.deepStrictEqual(Object.keys(routes), []);
+        await act(async () => select(SCALE.id));
+        assert.deepStrictEqual(Object.keys(routes), [], "the drawer stays closed");
+        await act(async () => drawers.onDiagnose(SCALE));
+        assert.deepStrictEqual(Object.keys(routes), ["diagnosis"]);
+        await act(async () => select(undefined));
+        await act(async () => select(SCALE.id));
+        assert.deepStrictEqual(Object.keys(routes), [], "the diagnosis closes as the traffic does");
       },
     );
   });
