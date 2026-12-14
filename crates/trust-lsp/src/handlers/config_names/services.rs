@@ -105,8 +105,8 @@ fn variable(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<Variable> {
     let parts = super::resolve(paths, name)?;
     let path = super::path_of(name)?;
     // Where the path's value lies in an overlap's backing, the steps end at the member of the
-    // overlap that starts the steps in that backing, with the value's place there; a value below
-    // a union's variant in a backing, which has none, is told apart by its steps.
+    // overlap that starts the steps in that backing, with the value's place there, a union's
+    // variant's too.
     let (named, place) = match parts.last()?.overlaid.clone() {
         Some(place) => {
             let first = parts

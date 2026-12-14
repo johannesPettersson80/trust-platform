@@ -3469,10 +3469,23 @@ that its easier to read them".)
       `flags AT %B40 : ARRAY[0..1] OF BOOL` give two variables, and
       `whole AT %B41 : BOOL`, `bit AT %X41.0 : BOOL` and the first `BOOL`
       field of a structure at `%B41` one. A union's
-      variants are variables of their own (specification 02 §3.7).
+      variants are variables of their own (specification 02 §3.7). The
+      running program holds each of them, one after another where a
+      structure of them would hold them (specification 44 §5.8), and so
+      does a backing: a union's variant lies there at that place, and a
+      union there takes the bytes of all its variants, more than its
+      `SIZEOF`, the largest variant's, in a structure and as an array's
+      element too. With `Cell : UNION count : INT; level : INT;
+      END_UNION`, `a AT %B0 : Cell` and `b AT %B0 : Cell`, `frame.a.count`
+      and `frame.b.count` give one variable, and `frame.b.level` lies at
+      byte 2, apart from `frame.a.count`; a `WORD` after a `Cell` in a
+      structure lies 4 bytes after its start, and element 1 of an
+      `ARRAY[0..1] OF Cell` 4 bytes after element 0.
       (14 December 2026, checklist G696: the editor told such values apart by
       the shapes of their paths, and compared only members at one relative
-      address and the same member or element below two of them.) The
+      address and the same member or element below two of them; a union's
+      variant in a backing had no place there, so two members of one union
+      type at one address were told apart by their names.) The
       services are read in the order in
       which the file first names each, by a heading or a key, and each
       `writes` in its order, as the build reads them: after

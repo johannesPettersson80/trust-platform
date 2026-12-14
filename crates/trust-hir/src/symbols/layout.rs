@@ -1,7 +1,9 @@
 //! How a running program lays out a value's bytes, as `SIZEOF` gives them (specification 02 §3.5.2
 //! and §3.6; specification 29 §1): the size and the alignment of a type, and where a structure's
-//! field starts in it. The editor tells apart two paths into the backing of a `STRUCT OVERLAP` by
-//! this layout, as the build does (specification 25 §12.6).
+//! field or a union's variant starts in it. A running program holds each variant of a union, so
+//! that a union takes more bytes there than its `SIZEOF`, its largest variant's (specification 02
+//! §3.7; specification 44 §5.8). The editor tells apart two paths into the backing of a `STRUCT
+//! OVERLAP` by the layout that the program holds, as the build does (specification 25 §12.6).
 
 use super::table::SymbolTable;
 use crate::types::{
@@ -16,7 +18,17 @@ impl SymbolTable {
     /// type without a fixed size, such as a function block, an open array or a string without a
     /// length, and for a type that holds itself.
     pub fn size_in_bytes(&self, ty: TypeId) -> Option<u64> {
-        self.size_in_bytes_within(ty, &mut Vec::new())
+        self.size_in_bytes_within(ty, &mut Vec::new(), false)
+    }
+
+    /// The bytes that a running program holds for a value of type `ty`, in its storage and in the
+    /// backing of a `STRUCT OVERLAP`: its `SIZEOF`, except that a union holds each of its
+    /// variants, one after another where a structure of them would hold them, at natural
+    /// alignment, and so takes more than its largest variant (specification 02 §3.7;
+    /// specification 44 §5.8); a structure or an array that holds a union holds it so too. `None`
+    /// where [`Self::size_in_bytes`] gives none.
+    pub fn held_size_in_bytes(&self, ty: TypeId) -> Option<u64> {
+        self.size_in_bytes_within(ty, &mut Vec::new(), true)
     }
 
     /// The alignment that a member of type `ty` keeps in a structure (specification 02 §3.5.2,
@@ -27,34 +39,51 @@ impl SymbolTable {
         self.alignment_in_bytes_within(ty, &mut Vec::new())
     }
 
-    /// Where the field `index` of the structure `ty` starts in the structure's bytes, in bits
-    /// (specification 02 §3.5.2 and §3.6): at its relative address in a structure whose fields
-    /// have them, and else where the structure's pack mode lays it out, at natural alignment
-    /// without the attribute. `None` for a type that is no structure, a field that it does not
-    /// have, and a structure whose size is not fixed.
+    /// Where the member `index` of the structure or union `ty` starts in the bytes that a running
+    /// program holds for it, in bits (specification 02 §3.5.2, §3.6 and §3.7; specification 44
+    /// §5.8): a structure's field at its relative address in a structure whose fields have them,
+    /// and else where the structure's pack mode lays it out, at natural alignment without the
+    /// attribute; a union's variant where a structure of its variants would hold it, at natural
+    /// alignment. Each member before it takes the bytes of [`Self::held_size_in_bytes`]. `None`
+    /// for a type that is neither, a member that it does not have, and a type whose size is not
+    /// fixed.
     pub fn field_bit_offset(&self, ty: TypeId, index: usize) -> Option<u128> {
         let resolved = self.resolve_alias_type(ty);
-        let Some(Type::Struct { fields, .. }) = self.type_by_id(resolved) else {
-            return None;
+        let (types, mode): (Vec<TypeId>, _) = match self.type_by_id(resolved)? {
+            Type::Struct { fields, .. } => {
+                let field = fields.get(index)?;
+                if fields.iter().any(|field| field.address.is_some()) {
+                    let address = field.address.as_deref()?;
+                    return relative_address_bit_interval(address, 0)
+                        .map(|(first_bit, _)| first_bit);
+                }
+                (
+                    fields.iter().map(|field| field.type_id).collect(),
+                    self.struct_pack(resolved).unwrap_or(NATURAL_PACK_MODE),
+                )
+            }
+            Type::Union { variants, .. } => (
+                variants.iter().map(|variant| variant.type_id).collect(),
+                NATURAL_PACK_MODE,
+            ),
+            _ => return None,
         };
-        let field = fields.get(index)?;
-        if fields.iter().any(|field| field.address.is_some()) {
-            let address = field.address.as_deref()?;
-            return relative_address_bit_interval(address, 0).map(|(first_bit, _)| first_bit);
-        }
-        let mode = self.struct_pack(resolved).unwrap_or(NATURAL_PACK_MODE);
-        let mut members = Vec::with_capacity(fields.len());
-        for field in fields {
-            members.push((
-                self.size_in_bytes(field.type_id)?,
-                self.alignment_in_bytes(field.type_id)?,
-            ));
+        let mut members = Vec::with_capacity(types.len());
+        for ty in types {
+            members.push((self.held_size_in_bytes(ty)?, self.alignment_in_bytes(ty)?));
         }
         let offset = *packed_layout(&members, mode)?.offsets.get(index)?;
         u128::from(offset).checked_mul(8)
     }
 
-    fn size_in_bytes_within(&self, type_id: TypeId, stack: &mut Vec<TypeId>) -> Option<u64> {
+    /// The bytes of `type_id`, as `SIZEOF` gives them, or as a running program holds them where
+    /// `held` ([`Self::held_size_in_bytes`]).
+    fn size_in_bytes_within(
+        &self,
+        type_id: TypeId,
+        stack: &mut Vec<TypeId>,
+        held: bool,
+    ) -> Option<u64> {
         if stack.contains(&type_id) {
             return None;
         }
@@ -62,9 +91,9 @@ impl SymbolTable {
 
         let ty = self.type_by_id(type_id)?;
         let result = match ty {
-            Type::Alias { target, .. } => self.size_in_bytes_within(*target, stack),
-            Type::Subrange { base, .. } => self.size_in_bytes_within(*base, stack),
-            Type::Enum { base, .. } => self.size_in_bytes_within(*base, stack),
+            Type::Alias { target, .. } => self.size_in_bytes_within(*target, stack, held),
+            Type::Subrange { base, .. } => self.size_in_bytes_within(*base, stack, held),
+            Type::Enum { base, .. } => self.size_in_bytes_within(*base, stack, held),
             Type::Array {
                 element,
                 dimensions,
@@ -75,7 +104,7 @@ impl SymbolTable {
                 {
                     None
                 } else {
-                    let element_size = self.size_in_bytes_within(*element, stack)?;
+                    let element_size = self.size_in_bytes_within(*element, stack, held)?;
                     let len = dimensions.iter().try_fold(1u64, |total, (lower, upper)| {
                         let len = upper.checked_sub(*lower)?.checked_add(1)?;
                         let len = u64::try_from(len).ok()?;
@@ -93,7 +122,7 @@ impl SymbolTable {
                         let width = if matches!(self.type_by_id(resolved), Some(Type::Bool)) {
                             1
                         } else {
-                            u128::from(self.size_in_bytes_within(field.type_id, stack)?)
+                            u128::from(self.size_in_bytes_within(field.type_id, stack, held)?)
                                 .checked_mul(8)?
                         };
                         let (_, field_end) = relative_address_bit_interval(address, width)?;
@@ -108,17 +137,29 @@ impl SymbolTable {
                     let mut members = Vec::with_capacity(fields.len());
                     for field in fields {
                         members.push((
-                            self.size_in_bytes_within(field.type_id, stack)?,
+                            self.size_in_bytes_within(field.type_id, stack, held)?,
                             self.alignment_in_bytes(field.type_id)?,
                         ));
                     }
                     packed_layout(&members, mode).map(|layout| layout.size)
                 }
             }
+            // A running program holds each variant, as a structure of them at natural alignment
+            // (specification 44 §5.8); `SIZEOF` reserves the largest (specification 02 §3.7).
+            Type::Union { variants, .. } if held => {
+                let mut members = Vec::with_capacity(variants.len());
+                for variant in variants {
+                    members.push((
+                        self.size_in_bytes_within(variant.type_id, stack, held)?,
+                        self.alignment_in_bytes(variant.type_id)?,
+                    ));
+                }
+                packed_layout(&members, NATURAL_PACK_MODE).map(|layout| layout.size)
+            }
             Type::Union { variants, .. } => {
                 let mut max = 0u64;
                 for variant in variants {
-                    max = max.max(self.size_in_bytes_within(variant.type_id, stack)?);
+                    max = max.max(self.size_in_bytes_within(variant.type_id, stack, held)?);
                 }
                 Some(max)
             }

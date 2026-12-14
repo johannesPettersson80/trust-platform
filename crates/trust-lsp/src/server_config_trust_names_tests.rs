@@ -321,8 +321,12 @@ fn refused_by_the_build(trust: &Url) -> Vec<String> {
 /// 34, the `w` of element 1; `BOOL` members at bit 0 of byte 40 and of byte 41, at a bit address
 /// and at a byte address, over an array of two `BOOL`s at byte 40, each of which fills its byte,
 /// and a `BOOL` member at bit 0 of byte 42, over a structure of two `BOOL`s at byte 42, whose
-/// first takes that bit; and a union with two variants of one type, which do not share their storage (specification 02
-/// §3.7).
+/// first takes that bit; two members of `Cell`, a union of two `INT`s, at byte 44, whose variants
+/// the program holds one after another, at bytes 44 and 46, and an `INT` at byte 46; a structure
+/// of a `Cell` and a `WORD` at byte 48, whose `Cell` takes 4 bytes and puts its `WORD` at byte 52,
+/// and a `WORD` at byte 52; and an array of two `Cell`s at byte 56, each 4 bytes, and an `INT` at
+/// byte 60, the first variant of element 1 (specification 02 §3.7; specification 44 §5.8); and,
+/// outside the overlap, a `Cell`, whose two variants do not share their storage (§3.7).
 const SHARED_PROGRAM: &str = "\
 TYPE
     Code : WORD;
@@ -338,6 +342,14 @@ TYPE
     END_STRUCT;
     Mixed : STRUCT
         b : BYTE;
+        w : WORD;
+    END_STRUCT;
+    Cell : UNION
+        count : INT;
+        level : INT;
+    END_UNION;
+    Held : STRUCT
+        c : Cell;
         w : WORD;
     END_STRUCT;
     Frame : STRUCT OVERLAP
@@ -372,11 +384,14 @@ TYPE
         bit_y AT %X41.0 : BOOL;
         flags_s AT %B42 : Flags;
         bit_z AT %X42.0 : BOOL;
+        cell_a AT %B44 : Cell;
+        cell_b AT %B44 : Cell;
+        cell_w AT %B46 : INT;
+        held_s AT %B48 : Held;
+        held_w AT %B52 : WORD;
+        cells_u AT %B56 : ARRAY[0..1] OF Cell;
+        cells_w AT %B60 : INT;
     END_STRUCT;
-    Cell : UNION
-        count : INT;
-        level : INT;
-    END_UNION;
 END_TYPE
 
 PROGRAM Line
@@ -412,11 +427,15 @@ END_CONFIGURATION
 /// writes the `BOOL` members at bit 0 of byte 40, at a bit address, and of byte 41, at a byte
 /// address, and of byte 42; `dosing` writes the `BOOL` elements that fill bytes 40 and 41, other
 /// variables, and the member at bit 0 of byte 41 at a bit address and the structure's `BOOL` at
-/// bit 0 of byte 42, the same variables.
+/// bit 0 of byte 42, the same variables. `recipe` writes the first variant of `cell_a` and the
+/// `INT` at byte 46, the `WORD` at byte 52 and the `INT` at byte 60; `dosing` writes the first
+/// variant of `cell_b`, the same variable, its second variant, at byte 46, the `w` of `held_s`, at
+/// byte 52, and the first variant of element 1 of `cells_u`, at byte 60, the same variables too,
+/// and the first variant of element 0, at byte 56, which no other text names.
 const SHARED_TRUST: &str = "\
 services.recipe.heartbeat = \"500ms\"
-services.dosing.writes = [\"Main.target\", \"Main.frame.word_b\", \"Main.frame.pair_b.x\", \"Main.frame.flag_c\", \"Main.cell.level\", \"Main.frame.code_b\", \"Main.frame.codes_b[1]\", \"Main.frame.small_b\", \"Main.frame.tail\", \"Main.frame.cells[0]\", \"Main.frame.cells[1]\", \"Main.frame.total\", \"Main.frame.mixed_w\", \"Main.frame.mixes_w\", \"Main.frame.words[0]\", \"Main.frame.bytes_x[0]\", \"Main.frame.bit_y\", \"Main.frame.bytes_x[1]\", \"Main.frame.flags_s.a\"]
-services.recipe.writes = [\"Main.target\", \"Main.frame.word_a\", \"Main.frame.low\", \"Main.frame.whole\", \"Main.frame.word_c\", \"Main.frame.pair_a.x\", \"Main.frame.pair_a.y\", \"Main.frame.flag_a\", \"Main.frame.flag_b\", \"Main.cell.count\", \"Main.frame.code_a\", \"Main.frame.codes_a[1]\", \"Main.frame.small_a\", \"Main.frame.level\", \"Main.frame.words[1]\", \"Main.frame.mixed.w\", \"Main.frame.mixes[1].w\", \"Main.frame.bit_x\", \"Main.frame.whole_bool\", \"Main.frame.bit_z\"]
+services.dosing.writes = [\"Main.target\", \"Main.frame.word_b\", \"Main.frame.pair_b.x\", \"Main.frame.flag_c\", \"Main.cell.level\", \"Main.frame.code_b\", \"Main.frame.codes_b[1]\", \"Main.frame.small_b\", \"Main.frame.tail\", \"Main.frame.cells[0]\", \"Main.frame.cells[1]\", \"Main.frame.total\", \"Main.frame.mixed_w\", \"Main.frame.mixes_w\", \"Main.frame.words[0]\", \"Main.frame.bytes_x[0]\", \"Main.frame.bit_y\", \"Main.frame.bytes_x[1]\", \"Main.frame.flags_s.a\", \"Main.frame.cell_b.count\", \"Main.frame.cell_b.level\", \"Main.frame.held_s.w\", \"Main.frame.cells_u[1].count\", \"Main.frame.cells_u[0].count\"]
+services.recipe.writes = [\"Main.target\", \"Main.frame.word_a\", \"Main.frame.low\", \"Main.frame.whole\", \"Main.frame.word_c\", \"Main.frame.pair_a.x\", \"Main.frame.pair_a.y\", \"Main.frame.flag_a\", \"Main.frame.flag_b\", \"Main.cell.count\", \"Main.frame.code_a\", \"Main.frame.codes_a[1]\", \"Main.frame.small_a\", \"Main.frame.level\", \"Main.frame.words[1]\", \"Main.frame.mixed.w\", \"Main.frame.mixes[1].w\", \"Main.frame.bit_x\", \"Main.frame.whole_bool\", \"Main.frame.bit_z\", \"Main.frame.cell_a.count\", \"Main.frame.cell_w\", \"Main.frame.held_w\", \"Main.frame.cells_w\"]
 ";
 
 /// Specification 25 §12.6 with specification 48 RU-63: the services are read in the order in which
@@ -430,8 +449,12 @@ services.recipe.writes = [\"Main.target\", \"Main.frame.word_a\", \"Main.frame.l
 /// `SIZEOF`, and a structure's field where natural alignment puts it (specification 02 §3.6). A
 /// `BOOL` member, at a bit address or a byte address, and a structure's `BOOL` field there take
 /// their bit of their byte, a type of its own apart from an array's `BOOL` element, which fills
-/// its byte (specification 44 §5.8). Members of other types, a subrange's and its base's among them, at other addresses or at other
-/// bits are other variables, and so are a union's variants (specification 02 §3.7). The underlines
+/// its byte (specification 44 §5.8). A union's variant in the backing lies where the program
+/// holds it, its variants one after another, so a union there takes the bytes of all of them, in
+/// a structure and as an array's element too, not its `SIZEOF` (specification 02 §3.7;
+/// specification 44 §5.8). Members of other types, a subrange's and its base's among them, at
+/// other addresses or at other bits are other variables, and so are a union's variants
+/// (specification 02 §3.7). The underlines
 /// are exactly what the build's check refuses. Catches `recipe`'s texts underlined, as the file's
 /// text order would underline them, a member that shares another's storage taken for another
 /// variable, a member of a type that names `WORD` taken for another variable than a `WORD` there,
@@ -439,8 +462,10 @@ services.recipe.writes = [\"Main.target\", \"Main.frame.word_a\", \"Main.frame.l
 /// base's, a union's variant taken for its other variant, paths of two shapes to one place told
 /// apart by their shapes (Codex on #1211), a structure's field or an element placed without the
 /// padding or the stride of `SIZEOF`, a `BOOL` member taken for the `BOOL` element that fills
-/// its byte (Codex on #1211), and a `BOOL` member at a byte address, or a structure's `BOOL`
-/// field, told apart from a member at its bit.
+/// its byte (Codex on #1211), a `BOOL` member at a byte address, or a structure's `BOOL` field,
+/// told apart from a member at its bit, one variant of two members of a union at one address told
+/// apart by the members (Codex on #1211), a union's variants laid over each other, and a field
+/// after a union, or an array's element of a union, placed by the union's `SIZEOF`.
 #[tokio::test]
 async fn writes_are_read_in_the_order_of_the_services_and_shared_storage_is_one_variable() {
     let server = StLanguageServer::new(test_client());
@@ -481,6 +506,10 @@ async fn writes_are_read_in_the_order_of_the_services_and_shared_storage_is_one_
             again("Main.frame.mixes_w", "Main.frame.mixes[1].w"),
             again("Main.frame.bit_y", "Main.frame.whole_bool"),
             again("Main.frame.flags_s.a", "Main.frame.bit_z"),
+            again("Main.frame.cell_b.count", "Main.frame.cell_a.count"),
+            again("Main.frame.cell_b.level", "Main.frame.cell_w"),
+            again("Main.frame.held_s.w", "Main.frame.held_w"),
+            again("Main.frame.cells_u[1].count", "Main.frame.cells_w"),
         ]
     );
     let told: Vec<String> = underlined

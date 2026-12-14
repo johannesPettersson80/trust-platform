@@ -69,9 +69,10 @@ pub struct PathPart {
     pub constant: bool,
     /// Where the step's value lies in the backing of the outermost `STRUCT OVERLAP` that holds it,
     /// which the structure's members share (specification 02 §3.6): a member of the structure at
-    /// its relative address, and below it a structure's field and an array's element where the
-    /// layout of `SIZEOF` puts them. `None` outside every overlap, and below a union's variant,
-    /// whose variants do not share their storage (§3.7).
+    /// its relative address, and below it a structure's field, a union's variant and an array's
+    /// element where the running program holds them, the layout of `SIZEOF` but for a union,
+    /// which holds each of its variants one after another (§3.7; specification 44 §5.8). `None`
+    /// outside every overlap.
     pub overlaid: Option<Overlaid>,
 }
 
@@ -333,11 +334,12 @@ impl<'db> ProgramPaths<'db> {
                 if !within {
                     return None;
                 }
-                // An element in a backing lies there at its position, in row-major order, its
-                // element type's `SIZEOF` from the next (specification 02 §3.6).
+                // An element in a backing lies there at its position, in row-major order, the
+                // bytes that the program holds for its element type from the next: its `SIZEOF`,
+                // or more for a union, which holds each variant (specification 02 §3.6, §3.7).
                 let place = at.place.and_then(|base| {
                     let stride =
-                        u128::from(self.symbols.size_in_bytes(*element)?).checked_mul(8)?;
+                        u128::from(self.symbols.held_size_in_bytes(*element)?).checked_mul(8)?;
                     base.checked_add(stride.checked_mul(row_major(indices, dimensions)?)?)
                 });
                 let part = PathPart {
@@ -393,42 +395,44 @@ impl<'db> ProgramPaths<'db> {
     /// §13.3).
     fn field(&self, at: &At, name: &str) -> Option<(At, PathPart)> {
         let ty = at.ty?;
-        let (member, member_type, place) = match self.symbols.type_by_id(ty)? {
+        let (index, member, member_type, address) = match self.symbols.type_by_id(ty)? {
             Type::Struct { fields, .. } => {
                 let index = fields
                     .iter()
                     .position(|field| field.name.eq_ignore_ascii_case(name))?;
                 let field = &fields[index];
-                // A member of an overlap lies in the backing at its relative address, of the
-                // outermost overlap where one holds this one; a structure's field in a backing
-                // lies there where `SIZEOF` lays it out (specification 02 §3.6).
-                let place = if self.symbols.is_overlapping_struct_type(ty) {
-                    field
-                        .address
-                        .as_deref()
-                        .and_then(|address| relative_address_bit_interval(address, 0))
-                        .and_then(|(first_bit, _)| at.place.unwrap_or(0).checked_add(first_bit))
-                } else {
-                    at.place.and_then(|base| {
-                        base.checked_add(self.symbols.field_bit_offset(ty, index)?)
-                    })
-                };
-                // A `BOOL` member or field in a backing takes its bit of its byte, a type of its
-                // own; an array's `BOOL` element fills its byte.
-                let bit = place.is_some()
-                    && self.symbols.resolve_alias_type(field.type_id) == TypeId::BOOL;
                 (
+                    index,
                     field.name.clone(),
                     field.type_id,
-                    place.map(|first_bit| (first_bit, bit)),
+                    field.address.clone(),
                 )
             }
-            Type::Union { variants, .. } => variants
-                .iter()
-                .find(|variant| variant.name.eq_ignore_ascii_case(name))
-                .map(|variant| (variant.name.clone(), variant.type_id, None))?,
+            Type::Union { variants, .. } => {
+                let index = variants
+                    .iter()
+                    .position(|variant| variant.name.eq_ignore_ascii_case(name))?;
+                let variant = &variants[index];
+                (index, variant.name.clone(), variant.type_id, None)
+            }
             _ => return None,
         };
+        // A member of an overlap lies in the backing at its relative address, of the outermost
+        // overlap where one holds this one; a structure's field and a union's variant in a
+        // backing lie there where the running program holds them (specification 02 §3.6, §3.7).
+        let place = if self.symbols.is_overlapping_struct_type(ty) {
+            address
+                .as_deref()
+                .and_then(|address| relative_address_bit_interval(address, 0))
+                .and_then(|(first_bit, _)| at.place.unwrap_or(0).checked_add(first_bit))
+        } else {
+            at.place
+                .and_then(|base| base.checked_add(self.symbols.field_bit_offset(ty, index)?))
+        };
+        // A `BOOL` member, field or variant in a backing takes its bit of its byte, a type of its
+        // own; an array's `BOOL` element fills its byte.
+        let bit = place.is_some() && self.symbols.resolve_alias_type(member_type) == TypeId::BOOL;
+        let place = place.map(|first_bit| (first_bit, bit));
         let declaration = definition_of_field(
             self.db,
             &FieldTarget {
