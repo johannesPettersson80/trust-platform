@@ -627,3 +627,9 @@ pub fn update_advice(advice: &trust_runtime_client::VersionAdvice) -> String {
         }
     }
 }
+
+/// The notice of a socket block's capture saved to `file`, `bytes` long (specification 25 §5.15).
+#[must_use]
+pub fn capture_saved(link: &str, file: &str, bytes: usize) -> String {
+    format!("Saved the traffic of {link} to {file}, {bytes} bytes.")
+}

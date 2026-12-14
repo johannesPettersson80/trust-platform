@@ -8,6 +8,7 @@ const CANVAS_MESSAGE_TYPES = [
   "addOpcuaConnection", "copyText", "setSearch", "setPinnedNode", "focusFault",
   "openQuickAdd", "setStage", "openRuntimePane", "openRuntimeSettings", "openRuntimeLogs",
   "runtimeConnect", "runtimeDisconnect", "setRuntimeAuthToken", "setAsRunTarget", "identifyRuntime",
+  "trafficRead", "trafficSave",
   "runtimeManagedStart", "runtimeManagedStop", "runtimeManagedLogs",
   "plantEdit", "plantSave", "plantRemove", "openControlStudio",
 ] as const;

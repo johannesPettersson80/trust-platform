@@ -60,6 +60,7 @@ package "Control Requests" as requests #Honeydew {
 
 package "Devices & Connections" as devices #AliceBlue {
     component "trust-devices view\nTCP client / TCP server connections,\ntheir Link, Last error and counters\n(spec 25 §5.13)" as devicesView
+    component "Traffic drawer (webview)\nTrafficPanel, useSocketTraffic;\nsocketTraffic.ts: Refresh, Save capture…\n(spec 25 §5.13)" as trafficDrawer
 }
 
 package "Resource Lifecycle" as lifecycle #MistyRose {
@@ -139,6 +140,7 @@ package "Clients of the traffic and the diagnosis" as trafficClients #Lavender {
 }
 ctlTraffic --> trafficClient
 devicesTraffic --> trafficClient
+trafficDrawer --> devicesTraffic : read / name / capture\nat the view's link and endpoint
 trafficClient --> commTraffic : comm.traffic
 diagnoseClient --> commDiagnose : comm.diagnose
 

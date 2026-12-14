@@ -6,8 +6,8 @@
 
 use serde_json::{json, Value};
 
-use super::tests::{answered, connection, endpoint, fleet_of, runtime};
-use super::{CanvasFleet, ExternalView, FleetHostView};
+use super::tests::{answered, connection, endpoint, fleet_of, report as host_report, runtime};
+use super::{CanvasFleet, ExternalView, FleetHostView, TrafficTarget};
 use crate::view::types::{ArrowAt, Look, Row, Tone};
 
 /// The canvas's clock in these tests, in milliseconds since the Unix epoch.
@@ -477,6 +477,94 @@ fn each_connection_is_titled_with_its_protocols_product_name() {
             ("Press line", "Modbus TCP"),
             ("Line bus", "field bus"),
         ]
+    );
+}
+
+#[test]
+fn a_socket_blocks_connection_opens_its_traffic_at_its_runtime() {
+    // Specification 25 §5.13: a socket block's inspector offers `Traffic`, which reads the block's
+    // traffic by its link from the control endpoint of the block's runtime, here the endpoint the
+    // runtime answered at, and for the extension's simulator, whose node names no endpoint, from
+    // the simulator's own target (§5.12). A connection of another protocol offers none, even one
+    // whose settings hold a `link`. A wrong implementation offers it for every connection, reads
+    // another runtime, or leaves the link to the canvas.
+    let with_link = |mut endpoint: Value, link: &str| {
+        endpoint["params"] = json!({ "link": link });
+        endpoint
+    };
+    let fleet = running_fleet(report(
+        &[
+            with_link(
+                endpoint(
+                    "endpoint:RESOURCE:tcp:Main.Scale",
+                    "tcp",
+                    "Main.Scale",
+                    "connected",
+                    "Up.",
+                ),
+                "tcp:Main.Scale",
+            ),
+            with_link(
+                endpoint(
+                    "endpoint:RESOURCE:tcp_server:Main.Hmi",
+                    "tcp_server",
+                    "Main.Hmi",
+                    "connecting",
+                    "every interface, port 2000",
+                ),
+                "tcp_server:Main.Hmi",
+            ),
+            with_link(
+                endpoint(
+                    "endpoint:RESOURCE:modbus_tcp:0",
+                    "modbus_tcp",
+                    "Press line",
+                    "connected",
+                    "Up.",
+                ),
+                "modbus:press",
+            ),
+        ],
+        &json!([]),
+        &json!([]),
+    ));
+    let line = runtime(&fleet, "line");
+    let at_line = |link: &str| {
+        Some(TrafficTarget {
+            link: link.to_string(),
+            control_endpoint: Some("tcp://10.0.0.5:9901".to_string()),
+        })
+    };
+    assert_eq!(
+        connection(line, "Main.Scale").traffic,
+        at_line("tcp:Main.Scale")
+    );
+    assert_eq!(
+        connection(line, "Main.Hmi").traffic,
+        at_line("tcp_server:Main.Hmi")
+    );
+    assert_eq!(connection(line, "Press line").traffic, None);
+    assert_eq!(
+        serde_json::to_value(&connection(line, "Main.Scale").traffic).expect("its JSON"),
+        json!({ "link": "tcp:Main.Scale", "controlEndpoint": "tcp://10.0.0.5:9901" })
+    );
+
+    let simulated = fleet_of(json!({
+        "primary": answered("unix:///tmp/trust-sim.sock", "Simulator", host_report(
+            "host:pc", "10.0.0.2", "line", "connected",
+            &[with_link(
+                endpoint("endpoint:RESOURCE:tcp:Main.Scale", "tcp", "Main.Scale", "connected", "Up."),
+                "tcp:Main.Scale",
+            )],
+        )),
+        "simulator_endpoint": "unix:///tmp/trust-sim.sock",
+    }));
+    assert_eq!(
+        connection(runtime(&simulated, "Simulator"), "Main.Scale").traffic,
+        Some(TrafficTarget {
+            link: "tcp:Main.Scale".to_string(),
+            control_endpoint: None
+        })
     );
 }
 
