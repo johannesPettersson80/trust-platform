@@ -80,6 +80,43 @@ platform; explicit external I/O codecs retain their separately checked encoding.
 | 20 | `DWORD` | Bit string of 32 | `16#0000_0000` | 32 |
 | 21 | `LWORD` | Bit string of 64 | `16#0000_0000_0000_0000` | 64 |
 
+### Address-Width Integers (Vendor Extension)
+
+CODESYS's three pseudo data types are integers as wide as an address of the target the program is
+built for (CODESYS help, "Data Type: __UXINT, __XINT, __XWORD"), and truST has them as CODESYS has
+them:
+
+| Keyword | Description | Default Value | Bits | On a 32-bit target | On a 64-bit target |
+|---------|-------------|---------------|------|--------------------|--------------------|
+| `__XINT` | Signed integer as wide as an address | `0` | 32 or 64 | `DINT` | `LINT` |
+| `__UXINT` | Unsigned integer as wide as an address | `0` | 32 or 64 | `UDINT` | `ULINT` |
+| `__XWORD` | Bit string as wide as an address | `16#0` | 32 or 64 | `DWORD` | `LWORD` |
+
+An address takes 4 bytes on the 32-bit targets, the chips and ARMv7, and 8 on a 64-bit computer
+(specification 44 §4.4 and §7.2): a value of these types has 32 bits on the former and 64 on the
+latter, and `SIZEOF` gives 4 or 8, as it does for a pointer (specification 29 §1).
+
+- **Checking.** The language server checks a program once for every target, so it checks a value of
+  these types as the 64-bit type it is on a computer, as CODESYS checks it for a 64-bit device:
+  `__XINT` as `LINT`, `__UXINT` as `ULINT`, `__XWORD` as `LWORD`. Each takes the values, the
+  operators and the standard functions of that type, and is the same type as it for an assignment,
+  a comparison and a reference's or a pointer's target. A hover and a diagnostic name it as it is
+  declared.
+- **On a 32-bit target.** A value stays within 32 bits. An integer value outside the 32-bit range,
+  the result of an operator, an assignment of a wider value or a literal, is an overflow, the
+  runtime error of an integer that leaves its type (specification 05 §3); an explicit conversion
+  into the type converts as one into `DINT` or `UDINT` does under the project's conversion rules
+  (specification 07 §2.10, §2.11). A `__XWORD` keeps the low-order 32 bits of a value, as a bit
+  string cut to its width does, and `NOT`, `SHL`, `ROL` and `ROR` work in 32 bits.
+- **Storage.** 8 bytes on every target, the value extended by its sign (`__XINT`) or by zeros, so
+  that a program's layout is the same for every target (specification 44 §6.2).
+- **Conversions.** The typed conversions name them as CODESYS does, `__XINT_TO_DINT`,
+  `DINT_TO___XINT`, `__UXINT_TO_UDINT`, `__XWORD_TO_DWORD`, and the overloaded ones `TO___XINT`,
+  `TO___UXINT` and `TO___XWORD` (specification 07 §2.11).
+- **Profiles.** They hold under every profile. The three names are reserved words, and a
+  conversion's name that holds one is an identifier (specification 01); IEC 61131-3 Ed.3 §6.1.2
+  allows no identifier with two leading or embedded underscores, so no valid IEC program changes.
+
 ### Partial Access to ANY_BIT Variables (Table 17, Section 6.6.1.3)
 
 Variables of type `BYTE`, `WORD`, `DWORD`, and `LWORD` support partial
@@ -746,7 +783,28 @@ END_IF;
   the destination with that value and is not conditional on the destination's
   previous value. An incompatible typed pointer is a compile-time error rather
   than a reinterpretation or dynamic cast.
-- Pointer arithmetic is not supported
+- **Indexing a pointer**, as CODESYS indexes one: for `p : POINTER TO T` and an integer `i`,
+  `p[i]` is the `T` that lies `i` places of `SIZEOF(T)` bytes after the one `p` points at, so
+  `p[0]` is `p^`. It is an implicit dereference: `p[i]` reads and writes as `p^` does, `p[i][j]`
+  indexes a `POINTER TO ARRAY`, and `p[i].x` selects a member. It takes one index of any integer
+  type; `p[i, j]` is refused.
+- **Bounded to the object.** A pointer reaches the object it points at, from where it points to
+  the object's end: the variable `ADR` named, and for an element of an array (`ADR(a[k])`) the
+  array from that element to its end. `ADR(p[i])` points into the same object as `p`, at its
+  element `i`. An index that reaches outside, past the object's end or below 0, is the runtime error
+  `IndexOutOfBounds` (specification 44 §6.5), raised before any read or write: never a read or a
+  write beside the object. Indexing a `NULL` pointer is the runtime error of a `NULL` dereference.
+  Example: with `a : ARRAY[0..9] OF INT` and `p := ADR(a[2])`, `p[0]` is `a[2]`, `p[7]` is `a[9]`,
+  and `p[8]` and `p[-1]` stop the program with `IndexOutOfBounds`.
+- **A pointer and `0`.** A pointer compared with `0` (`p = 0`, `p <> 0`, `0 <> p`) is compared with
+  `NULL`, and `0` assigned to a pointer, by `:=`, as a declaration's initial value or as a call's
+  argument, assigns `NULL`, as CODESYS code tests and clears a pointer. The `0` is an integer
+  literal of value zero without a type prefix. Any other number, and `0` for a `REF_TO` or a
+  `REFERENCE TO`, whose null is IEC's `NULL` (§6.4.4.10.2), stays a type error.
+- Pointer arithmetic (`p + 1`) is not supported: `p[i]` reaches the elements after `p`.
+- These rules hold under every profile: `POINTER TO` is no IEC type, and IEC 61131-3 Ed.3
+  §6.4.4.10.3, NOTE 2, leaves reference arithmetic outside the standard, so no valid IEC program
+  changes. Under a CODESYS profile `ADR` of an array also binds a `POINTER TO BYTE` (section 4.4).
 - Because `POINTER TO` accepts any supported type reference, the parser accepts
   compositions such as `POINTER TO ARRAY[*] OF BYTE`. This is a syntax
   composition rule for the truST pointer extension; the semantic legality of
@@ -805,6 +863,14 @@ extension boundary. They are product behavior, not IEC reference requirements:
 - Dereference reads and writes follow the declared target type recursively.
   A `NULL` dereference fails before any read or write; a failed indirect write
   leaves all storage unchanged.
+- Under a CODESYS `vendor_profile`, `ADR(a)` of an array also binds a `POINTER TO BYTE`, in an
+  assignment and as a call's argument, as CODESYS code passes a buffer: the pointer points at the
+  array's first byte and reaches its bytes, `SIZEOF(a)` of them, so `p[i]` is the array's byte `i`
+  (`docs/IEC_DEVIATIONS.md` DEV-039). As DEV-039's other bindings, the binding is silent from an
+  `ADR` and a warning from another pointer to the array. The array's elements are of a type that
+  holds no reference, pointer, interface or function block or class instance at any depth, whose
+  bytes a program may write; any other array stays a type error, as does the binding under the other
+  profiles.
 
 ## 5. Type Conversion Rules (Figures 11-12, Section 6.4.2)
 
