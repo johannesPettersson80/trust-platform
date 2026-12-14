@@ -381,24 +381,78 @@ listen = [2000, "192.168.10.5:2222"]
 1. **Opening:** while `Enable` is TRUE, the runtime opens the socket on `LocalHost` and
    `LocalPort`, which `listen` must allow unless `LocalPort` is 0 (§3 item 3). A failure to open
    it is tried again after `RetryTime`, for as long as `Enable` stays TRUE.
+   - `LocalHost` is empty, for every interface, or an IPv4 address of the computer, as a
+     `TcpServer`'s is (§5 item 1). With `LocalPort` 0 no entry of `listen` is needed, but a
+     `LocalHost` that is `0.0.0.0` or no IPv4 address is still refused with `NotAllowed`: `not
+     allowed: LocalHost <LocalHost> is no address of this computer; leave LocalHost empty for
+     every interface`.
+   - Opening takes no time on the network, so the link is `Connecting` only until the write
+     after the socket opened. With `LocalPort` 0, the network chooses the port each time the
+     socket opens; the events and the link's `Detail` give it (§8 item 2, §9).
+   - The socket does not open with `PortInUse` when another socket holds the port, another
+     `UdpSocket` of the program included, with `PortDenied`, or with `Other` and where it opens:
+     `open a socket on every interface, port 5005: <the operating system's reason>`.
+   - A changed `listen` applies at once (§3 item 5): a socket on a port that it no longer allows
+     closes with `NotAllowed` and is tried again after `RetryTime`, as a server's port stops
+     listening (§5 item 1). A changed `connect` applies to the next send and the next datagram.
+   - Another error of the open socket closes it with `Other` (`receive on every interface, port
+     5005: <the operating system's reason>`), and it opens again after `RetryTime`. Windows
+     reports an ICMP message that refused an earlier datagram as an error of the socket's next
+     receive; the runtime ignores it, as Linux and macOS report none to a socket that sends to
+     several hosts.
+   - A change of `LocalHost` or `LocalPort` closes the socket and opens it on the new address, and
+     `Enable` FALSE closes it. A send in progress then ends with `Aborted`. A change of
+     `RemoteHost` or `RemotePort` only changes where the next send goes.
+   - The socket may send to a broadcast address, which only an address entry of `connect` allows
+     (§3 item 1).
+   - The runtime acts on the inputs as the block's last call left them, and before its first call
+     the block does nothing (§4 item 1).
 2. **Receiving:** each write (§4 item 2) puts into `RxBuffer`, from its first element, the oldest
    datagram not yet written.
    - It writes one datagram per write and never splits one across scans. A datagram longer than
      `RxBuffer` is cut to it, and `Truncated` is set.
+   - `Received` is how many of its bytes are in `RxBuffer`, and `FromHost` and `FromPort` say where
+     it came from. Elements beyond `Received` keep what they held. A write that finds no datagram
+     sets `Received` to 0, `Truncated` to FALSE, `FromHost` empty and `FromPort` 0, so a program
+     sees each datagram, an empty one too, by its `FromPort`.
    - Datagrams wait in the order they arrived, as many as the network holds. A datagram the
-     network cannot hold is lost, as UDP loses datagrams.
+     network cannot hold is lost, as UDP loses datagrams. On a computer, the runtime keeps the
+     datagrams a block has not taken until they hold 64 KiB or number 4,096, and then reads no more
+     of the socket until the block takes one; the operating system's buffer holds what comes
+     meanwhile, as far as it can.
+   - The datagrams of a socket that closed wait for the block until the socket opens again. Those
+     it has not taken then are dropped, as a connection's bytes are (§4 item 3).
    - With `LocalPort` 0, only datagrams from a host and port that `connect` allows are taken (§3
-     item 3).
+     item 3). An address or a network entry allows its addresses at its port. A host-name entry
+     allows, at its port, the addresses that the name resolved to for the block's sends since the
+     socket opened, as no address names the name. Each datagram is checked against the lists as
+     they are when it arrives. A datagram from elsewhere is dropped before the program sees it:
+     the link counts it and records it as `turned_away` (§8 items 2 and 7).
 3. **Sending:** a rising edge of `Send` asks for a send of the first `TxLength` bytes of
-   `TxBuffer`, as one datagram, to `RemoteHost` and `RemotePort`.
+   `TxBuffer`, as one datagram, to `RemoteHost` and `RemotePort` as the runtime reads them when it
+   takes the request.
    - The runtime checks the request in the order of §4 item 4, where an open connection means an
      open socket. It then refuses a `TxLength` above 65,507 bytes, the most an IPv4 datagram
      carries (`DatagramTooLarge`). Last, it checks `RemoteHost` and `RemotePort` against
-     `connect`, resolving a name as §3 item 2 says.
-   - `Busy` and `Done` follow §4 item 4.
+     `connect`, resolving a name as §3 item 2 says. A UDP socket has no `Timeout`, so a name's
+     resolution ends within 5 s, the default `Timeout` of a `TcpClient`: `cannot resolve <host>
+     within T#5s`.
+   - A `TxLength` of 0 sends a datagram without bytes, as UDP allows.
+   - The datagram goes to the first address the lists allow. The network may refuse it with
+     `Unreachable` (`no route to <host>`, `network unreachable for <host>`) or `Other` (`send to
+     <host>:<port>: <the operating system's reason>`).
+   - `Busy` and `Done` follow §4 item 4: `Busy` stays TRUE until the runtime has handed the
+     datagram to the network, and `Done` is TRUE from the next write. A send that the checks or the
+     network refuse ends with `Error`, its `ErrorID` and its text at the next write.
+   - A send is no attempt to open the socket. One that fails leaves the socket open and its link
+     `Connected`, records no event and counts no failure (§8 items 2 and 7), as a refused send of a
+     `TcpClient` does. UDP gives no answer of its own, so a datagram that is lost on its way shows
+     only in the program's protocol, as a reply that does not come.
 4. **Online change** follows §4 item 6: a block at the same path with the same `LocalHost` and
-   `LocalPort` keeps its socket.
-5. **Stop, start and the debugger** follow §4 item 7.
+   `LocalPort` keeps its socket, and its datagrams wait until the program calls it again.
+5. **Stop, start and the debugger** follow §4 item 7: stopping the resource closes every socket,
+   and starting it opens them anew. While the debugger holds the program, the sockets stay open
+   and their datagrams wait, as item 2 bounds them.
 
 ## 7. Errors
 
@@ -416,8 +470,8 @@ three without a rule of its own. The events and the diagnosis name the same caus
 | `ErrorID` | Value | `LastError` | What to check |
 |---|---|---|---|
 | `None` | 0 | empty | |
-| `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen` for a server on every interface, or `not allowed: <LocalHost>:<port> is not in [runtime.sockets] listen` for a server on one address, or `not allowed: LocalHost 0.0.0.0 is no address of this computer; leave LocalHost empty for every interface`, or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect`, or `not allowed: <address> is no address to reach` for `0.0.0.0` and a multicast address, which no entry allows (§3 item 1) | the entry to add to `runtime.toml`, which the text names; for an address no entry allows, the block's `Host` |
-| `CannotResolve` | 2 | `cannot resolve <host>`, or `cannot resolve <host> within <Timeout>` when the name servers have not answered within the attempt's `Timeout` | the name's spelling; the DNS servers that the computer or the chip uses |
+| `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen` for a server on every interface, or `not allowed: <LocalHost>:<port> is not in [runtime.sockets] listen` for a server on one address, or `not allowed: LocalHost 0.0.0.0 is no address of this computer; leave LocalHost empty for every interface`, the same for a UDP socket with `LocalPort` 0 whose `LocalHost` is no IPv4 address (§6 item 1), or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect`, or `not allowed: <address> is no address to reach` for `0.0.0.0` and a multicast address, which no entry allows (§3 item 1) | the entry to add to `runtime.toml`, which the text names; for an address no entry allows, the block's `Host` |
+| `CannotResolve` | 2 | `cannot resolve <host>`, or `cannot resolve <host> within <Timeout>` when the name servers have not answered within the attempt's `Timeout`, for a UDP socket's send within `T#5s` (§6 item 3) | the name's spelling; the DNS servers that the computer or the chip uses |
 | `Refused` | 3 | `connection refused by <host>:<port>` | nothing listens on that port of the host: whether the device's server for that protocol is switched on, and whether the port is right |
 | `NoAnswer` | 4 | `no answer from <host>:<port> within <Timeout>` | whether the host is on and the address right; a firewall that drops the connection |
 | `Unreachable` | 5 | `no route to <host>`, or `network unreachable for <host>` | the network of the computer or the chip: the cable or the Wi-Fi, the address and network mask, the gateway |
@@ -430,7 +484,7 @@ three without a rule of its own. The events and the diagnosis name the same caus
 | `NotConnected` | 12 | `send refused: not connected` | the program sends only while `Connected` (`Ready` for UDP) |
 | `TxLengthTooLarge` | 13 | `send refused: TxLength <n> exceeds TxBuffer (<m> bytes)` | `TxLength`, or the size of `TxBuffer` |
 | `DatagramTooLarge` | 14 | `send refused: <n> bytes exceed a datagram (65,507)` | the message's size: UDP carries at most 65,507 bytes in one datagram |
-| `Aborted` | 15 | `send aborted: Enable went FALSE`, or `send aborted: Host or Port changed`, or for a server `send aborted: LocalHost or Port changed` | the program waits for `Done` or `Error` before it switches the block off or changes its address |
+| `Aborted` | 15 | `send aborted: Enable went FALSE`, or `send aborted: Host or Port changed`, or for a server `send aborted: LocalHost or Port changed`, or for a UDP socket `send aborted: LocalHost or LocalPort changed` | the program waits for `Done` or `Error` before it switches the block off or changes its address |
 | `NoBuffer` | 16 | `no RxBuffer: <why>`, or `no TxBuffer: <why>` | pass a variable that keeps its value between the scans: one of a program, of a function block instance or of a global list |
 | `NoFreeSocket` | 17 | `no free socket: the device has <n> for blocks` | fewer blocks open at once on that chip, or a chip with more (§10) |
 | `NoNetwork` | 18 | `the device serves no network: name one in device.toml` | the chip's `device.toml` (§10) |
@@ -485,6 +539,14 @@ to trace a block's communication in the runtime, always, for every block, on eve
      attempt to listen. For `failed` and `listening`, `peer` is where the block listens: `every
      interface, port 2000` or `192.168.10.5, port 2000`. After `listening`, the attempts are
      counted anew, as after a connection's end.
+   - For a UDP socket, `connected` is its socket opening, with `local` the address and port it
+     receives on (`0.0.0.0:5005` for every interface) and `peer` the same in words (`every
+     interface, port 5005`), each with the port the network chose for `LocalPort` 0. `closed` is
+     the socket closing, with how long it was open and the bytes of its datagrams each way; its
+     cause is `None` when the block or the runtime closed it, as for a connection, and otherwise
+     the error that closed it (§6 item 1). `failed` is an attempt to open it, `peer` being where
+     it receives. `turned_away` is a datagram that a socket with `LocalPort` 0 dropped (§6 item
+     2), with the local and the sender's address and port. A send records nothing (§6 item 3).
    - A link records an event of a kind at once. For a minute after it, the link counts further
      events of that kind instead of recording them. When the minute ends, it records the last of
      them, with how many came as `repeats`, and waits twice as long before it records the next,
@@ -523,7 +585,9 @@ to trace a block's communication in the runtime, always, for every block, on eve
      piece has its time (UTC, as the runtime's clock reads it), its direction and the cycle it
      belongs to: the number of the scan that ran when the runtime read or wrote it, or, between
      two scans, the number of the next one, as a cycle trace numbers its cycles (specification
-     11). Its connections' events sit in their place among them, with the members of item 2:
+     11). A UDP socket's piece is a datagram, one without bytes too, with the address and port it
+     came from or went to; a datagram that a socket with `LocalPort` 0 dropped is none (§6 item
+     2). Its connections' events sit in their place among them, with the members of item 2:
      - each opening and end of a connection, even while the link counts them instead of
        recording them (item 2), so that each connection's bytes lie between its own opening and
        end, as a device that opens a connection for each request shows;
@@ -556,7 +620,8 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - `comm.traffic` (Engineer) `{"link": "<name>"}` answers the kept traffic, oldest first, as
      `{"pieces": [...], "next": <n>}`.
      - A piece is `{"seq": <n>, "time_us": <t>, "cycle": <c>, "direction": "in" or "out",
-       "data": "<base64>"}`, or an event `{"seq": <n>, "time_us": <t>, "event": {...}}` with the
+       "data": "<base64>"}`, a UDP socket's with `"peer": "<address>:<port>"`, where its datagram
+       came from or went to, or an event `{"seq": <n>, "time_us": <t>, "event": {...}}` with the
        members of item 2. `time_us` counts microseconds since 1970 (UTC). An event's time is
        when the connection did what it records; for an event that the program or a stop causes,
        such as `closed` without a cause, it is when the runtime noted it. A record that counts
@@ -609,11 +674,16 @@ to trace a block's communication in the runtime, always, for every block, on eve
        record that counts repeated events (`repeats`, item 2), such as failed attempts: it comes
        when the link's wait ends, after the bytes that came meanwhile, so packets for it would be
        out of place.
+     - A UDP socket's datagram becomes one UDP datagram between the socket's address and port and
+       the datagram's sender or receiver, whole, since an IPv4 packet carries 65,507 bytes of it;
+       its IPv4 and UDP checksums are right. A socket on every interface has the address 0.0.0.0
+       at its end, since the runtime does not see which of its addresses a datagram used. UDP has
+       no opening or close, so each of a UDP socket's events is a comment.
      - The runtime writes the file; Devices & Connections only saves it.
    - `trust-runtime ctl traffic <link> [--pcapng [<file>]]` prints the list, a piece per line:
-     its number, its time in UTC with microseconds, its cycle, `in` or `out`, its length, and its
-     bytes in hexadecimal and as text, a byte outside printable ASCII as `.`; an event as its
-     number, its time and its members. With `--pcapng`, it takes a capture, reads it part by part,
+     its number, its time in UTC with microseconds, its cycle, `in` or `out`, for a UDP socket's
+     datagram `from` or `to` and its peer, its length, and its bytes in hexadecimal and as text, a
+     byte outside printable ASCII as `.`; an event as its number, its time and its members. With `--pcapng`, it takes a capture, reads it part by part,
      checks each part's CRC-32 and the file's SHA-256, and writes the file. The file is by default
      `traffic-<UTC date and time>.pcapng`, named as `trust-runtime ctl record` names a trace
      (specification 11).
@@ -738,6 +808,27 @@ to trace a block's communication in the runtime, always, for every block, on eve
        - `connection`: `The block is switched off.` or `The program is stopped.`
        - No failed step: `The server listens on port <port>; it serves <client>.`, or `The
          server listens on port <port>; no client is connected.`
+   - A UDP socket's steps are `name`, `list`, `route`, `port` and `connection`. It tests the route
+     alone on the network, and its socket stays as it is:
+     - `name` and `route` take its `RemoteHost` and `RemotePort` as a client's take its `Host` and
+       `Port`, and end within 5 s together, as a send's resolution does (§6 item 3). A socket
+       without a `RemoteHost` has neither.
+     - `list` gives what a server's gives for its `LocalHost` and `LocalPort`, or `LocalPort 0
+       needs no entry`, or for such a socket the §7 text of its refused `LocalHost`; then, after
+       `; `, what a client's gives for its `RemoteHost` and `RemotePort`.
+     - `port`: `not tested: UDP has no connection to try`, which does not fail, once the steps
+       before it passed.
+     - `connection`: an open socket is `open since <UTC> on every interface, port 5005` (or `on
+       192.168.10.5, port 5005`), then `last in <UTC>` and `last out <UTC>` as a client's. One
+       that is not open is as a client's. The counters end with `<n> datagrams dropped` (§8 item
+       7).
+     - The cause is the first failed step's: for `name`, `route` and the part of `list` for
+       `RemoteHost`, a client's; for the part of `list` for `LocalHost` and `LocalPort`, a
+       server's; for `connection`, `The block is switched off.`, `The program is stopped.`, or
+       `The socket is not open: <its latest error>.`, or without one `The socket is not open
+       yet.`
+     - No failed step: `The socket is open on every interface, port 5005.`, or `on <LocalHost>,
+       port <port>.`
    - For example: "Nothing listens on port 102 (S7 communication) of 10.0.1.7: the host refused
      the test connection in 1 ms."
    - `comm.diagnose` answers `{"steps": [{"step": "name", "result": "...", "ok": true, "ms": <n>},
@@ -799,6 +890,10 @@ to trace a block's communication in the runtime, always, for every block, on eve
      runtime made, which item 2 records as `closed` with a cause. A server whose client leaves
      listens again (§5 item 2), which is no failure, so its failures are its failed attempts to
      listen. A refused send is no failure, as it is no attempt (item 2).
+   - A UDP socket's connections are the times its socket opened, its failures its failed attempts
+     to open it and each close of its socket that neither the block nor the runtime made, and the
+     datagrams it dropped those of §6 item 2. A send that fails counts nothing (§6 item 3). The TCP
+     blocks drop no datagram.
    - The bytes are those of the pieces its traffic gets (item 3), so they add up what each of its
      connections carried. The time of the latest piece each way, as the runtime's clock reads it
      in UTC, is when bytes last went that way.
@@ -840,6 +935,12 @@ Its state:
     port 2000` or `listening on 192.168.10.5, port 2000`; with a client, the client's address and
     port as for a connection; failing to listen, where it listens in place of `Host` and `Port`,
     for example `every interface, port 2000, attempt 3, next in 4 s`;
+  - a UDP socket that is open: where it receives, with the port the network chose for
+    `LocalPort` 0, how long its socket has been open, the bytes of its datagrams each way, and,
+    once the link dropped datagrams (§6 item 2), how many since the program started, for example
+    `every interface, port 5005, open 5 s, 120 B in, 40 B out, 3 datagrams dropped`; opening, where
+    it receives, `every interface, port 5005`; failing as a server, `every interface, port 5005,
+    attempt 3, next in 4 s`;
   - switched off: nothing.
   - A time is given in its two largest units of `d`, `h`, `min` and `s`, rounded down, and
     without the smaller of the two when that is 0: `0 s`, `45 s`, `12 min 5 s`, `2 h 13 min`,
@@ -918,6 +1019,11 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      runs it as its README does. `tcp_client` is a weighing station whose `TcpClient` asks a scale
      for its weight, a reading that comes in two parts, and that loses the scale and finds it
      again: the causes, the retries, the link's alarm and the events (§4, §7, §8 item 2, §9).
+     `udp_socket` is a tank whose level transmitter answers a request datagram with its reading:
+     a `UdpSocket` with `LocalPort` 0 asks every second, a second `UdpSocket` of the project plays
+     the transmitter on its own port, and the program shows the reading and where it came from:
+     the datagrams, the traffic with each datagram's peer, the events and the diagnosis (§6, §8
+     items 2 to 4, §9).
 2. **Native tests of the runtime.** Each takes its expected values from this specification and
    names the rule it holds. None needs the rights of an administrator.
    - **Exchange:**
@@ -1011,10 +1117,30 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
    - **Server:** two `TcpServer` blocks on one port serve two clients, and a third client is closed
      at once with a `turned_away` event (§5 item 1);
    - **UDP:**
-     - a datagram longer than `RxBuffer` is cut and `Truncated`, and two datagrams arrive in two
-       writes (§6 item 2);
+     - a socket on a port `listen` allows takes a datagram from a socket the test runs, with
+       `Received`, `FromHost` and `FromPort`, and its send reaches the test's socket as one
+       datagram, `Busy` and `Done` following §4 item 4 (§6 items 2 and 3);
+     - a datagram longer than `RxBuffer` is cut and `Truncated`, two datagrams arrive in two
+       writes, and a write without a datagram clears `Received`, `Truncated`, `FromHost` and
+       `FromPort` (§6 item 2);
      - a socket with `LocalPort` 0 drops and counts a datagram from a host `connect` does not
-       allow (§3 item 3).
+       allow and records it as `turned_away`, and takes a datagram from an address that a name
+       entry's name resolved to for its send (§3 item 3, §6 item 2);
+     - the refusals of a send come in their order with their causes and texts: `SendBusy`,
+       `NotConnected`, `TxLengthTooLarge`, `DatagramTooLarge` above 65,507 bytes, `NotAllowed`
+       for a host `connect` does not allow and for a broadcast address no address entry names; a
+       refused send leaves the link `Connected` and records nothing (§6 item 3, §7);
+     - a port `listen` does not allow fails with `NotAllowed`, and a port another socket holds
+       with `PortInUse`; a `LocalHost` of `0.0.0.0` is refused with `LocalPort` 0 too (§6 item
+       1);
+     - a change of `LocalPort` closes the socket with `closed` and opens it on the new port with
+       `connected`, and `Enable` FALSE closes it (§6 item 1, §8 item 2);
+     - an online change keeps the socket of a block at the same path (§6 item 4);
+     - the traffic holds each datagram with its peer, and the pcapng file holds UDP datagrams with
+       the right checksums and the events as comments (§8 item 3);
+     - the diagnosis gives a UDP socket's steps and cause (§8 item 4);
+     - the link's `Detail`, its counters with the datagrams dropped, and its endpoint in the fleet
+       topology (§8 item 7, §9).
 3. **On a chip:** the device-in-the-loop case runs a `TcpClient` and a `UdpSocket` of an ESP32-C6
    against the bench computer over the reviewed topology. It includes a peer that falls silent
    (the bench computer drops the chip's packets), which the block reports as `PeerSilent` within
