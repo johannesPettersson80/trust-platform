@@ -743,12 +743,20 @@ to trace a block's communication in the runtime, always, for every block, on eve
      ```
 5. **Before the program runs:** the language server and `trust-runtime build` warn when the
    project's `runtime.toml` does not allow a block's address, naming the entry to add. The
-   warning is the sentence `ctl diagnose` gives as the cause of that refusal (item 4).
+   warning is the sentence `ctl diagnose` gives as the cause of that refusal (item 4), with the
+   code `sockets`.
    - They check an address written as literals, in the block's call or in its instance's initial
      values: a client's `Host` and `Port`; a server's `LocalHost` and `Port`; and a UDP socket's
-     `LocalHost`, `LocalPort`, `RemoteHost` and `RemotePort`.
+     `LocalHost`, `LocalPort`, `RemoteHost` and `RemotePort`. A block that extends one of these
+     blocks is checked as the block it extends.
    - Each call of a block is checked with the inputs it gives. For an input it does not give,
      they take the instance's initial value, or else the input's declared initial value.
+   - They read those initial values only for an instance that a variable holds itself, in a
+     program, a function, a method or a global list. Elsewhere the initial value may come from
+     another declaration, so a call is checked only with the inputs it gives: for an array
+     element, a member of a function block or a class, a parameter, an external variable, and a
+     variable whose name the path of a `VAR_CONFIG` entry holds (specification 02 §3.5).
+   - A call that gives an input by its position, without the input's name, is not checked.
    - A call is checked when each part of the address is a literal there. A client's `Host` and
      `Port` must both be written, since the declared `''` and `0` are no address. A server's
      `Port` must be written; its `LocalHost` may be left empty, which means every interface (§5).
@@ -756,8 +764,9 @@ to trace a block's communication in the runtime, always, for every block, on eve
      network entry names the same port.
    - A project without `runtime.toml` gets none of these warnings: no file names its lists.
    - The language server shows each warning at the call, and checks again when `runtime.toml`
-     changes. `trust-runtime build` prints it with its file and line, and lists it among its
-     issues in JSON (`--json`).
+     changes. `trust-runtime build` prints each on a line of its own as it prints an error of the
+     sources, `<file>:<line>:<column>: warning[sockets]: <message>`, and lists it among its issues
+     in JSON (`--json`), from the call's first token to its last (specification 11 §6.8.1d).
    - They are warnings. The build goes on and the program runs; the block is refused until the
      list allows its address (§7).
    - An address the program computes is checked when the block uses it (§3).

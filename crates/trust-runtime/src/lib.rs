@@ -197,6 +197,11 @@ pub mod setup;
 #[cfg(feature = "full")]
 #[path = "host/simulation.rs"]
 pub mod simulation;
+/// The warning for a socket block's literal address that `runtime.toml` does not allow, for the
+/// build and the language server (specification 49 §8 item 5).
+#[cfg(feature = "full")]
+#[path = "host/socket_literals.rs"]
+pub mod socket_literals;
 /// The value that a variable of a declared type holds as a compiled program starts.
 #[cfg(feature = "full")]
 #[path = "host/starting_values.rs"]

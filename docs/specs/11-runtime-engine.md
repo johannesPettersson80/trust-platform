@@ -7048,9 +7048,11 @@ order, each with its `name`, `version`, `source` (`registry`, `path` or `git`)
 and `checksum` (the registry archive's SHA-256 or the git commit in lowercase
 hexadecimal, null for a path crate), an empty list for a project without a
 Rust crate; `source_count` equals the number of reported source paths. `--ci` and `--json` print the same object with
-the `warnings` count and the `issues` of the compiler's warnings of the project's
-Rust crate (specification 48 RU-44), one per warning, as below; none for a
-project without a crate.
+the `warnings` count and the `issues`: first one per call of a socket block whose literal address
+the project's `runtime.toml` does not allow (specification 49 §8 item 5), with the code `sockets`,
+the `severity` `warning`, the cause as its `message`, the source's `file`, and the call's `line`,
+`column`, `end_line` and `end_column`, counted as in section 6.8.1c; then one per compiler warning
+of the project's Rust crate (specification 48 RU-44), as below. A project with neither has none.
 A build whose sources have errors, or that meets a construct it does not compile
 yet at a place it knows, writes no image. Its error text gives each error of the
 sources on a line of its own, `<file>:<line>:<column>: <severity>[<code>]:
@@ -7076,8 +7078,10 @@ project does. Human mode
 reports the written image, whether it is a debug or a release image, its bytes
 with its code, read-only data and starting memory, the memory figure with its
 parts, the public key that signed it, and the source count with at most the
-first five collected paths and the number omitted, and writes each compiler
-warning of the project's Rust crate to stderr as the compiler writes it.
+first five collected paths and the number omitted. It writes to stderr each warning of a socket
+block's literal address on a line of its own, as it writes an error of the sources:
+`<file>:<line>:<column>: warning[sockets]: <message>`; and each compiler warning of the project's
+Rust crate as the compiler writes it.
 
 An image runs the one resource it was built from (specification 44 NX-03), so
 a build refuses a project whose `runtime.toml` `[resource] name` is not the

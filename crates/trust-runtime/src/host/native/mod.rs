@@ -355,6 +355,10 @@ pub struct Build {
     /// What the build warns of: a task whose Rust POUs may take longer than its interval, or that
     /// calls one in a loop without a bound (specification 48 RU-47).
     pub warnings: Vec<String>,
+    /// What the build warns of at a place in the sources: a socket block's literal address that
+    /// the project's `runtime.toml` does not allow (specification 49 §8 item 5); none for a
+    /// project without `runtime.toml`.
+    pub source_warnings: Vec<crate::harness::SourceDiagnostic>,
     /// The compiler's warnings of the project's Rust crate, each where it is (specification 48
     /// RU-44); none for a project without a crate.
     pub crate_warnings: Vec<RustDiagnostic>,
@@ -545,13 +549,15 @@ pub fn scan_crate_graph(
 }
 
 /// What a build takes from the project beyond its Structured Text: its Rust crate, when it declares
-/// Rust POUs, the variables its services may write (specification 48 §9, RU-63), and its `[build]
-/// embed_source`, none for its target's default (specification 44 §5.3).
+/// Rust POUs, the variables its services may write (specification 48 §9, RU-63), its `[build]
+/// embed_source`, none for its target's default (specification 44 §5.3), and the lists of its
+/// `runtime.toml`, none without one (specification 49 §3).
 #[derive(Default)]
 struct ProjectParts {
     crate_build: Option<CrateBuild>,
     services: Vec<rust_pous::ServiceWrites>,
     embed_source: Option<bool>,
+    sockets: Option<trust_runtime_core::sockets::SocketAllowList>,
 }
 
 /// The Rust crate a build compiles with the program, and the crate cargo links (specification 48
@@ -600,6 +606,7 @@ pub fn build_project(
             crate_build,
             services,
             embed_source: settings::embed_source(project)?,
+            sockets: crate::socket_literals::allow_list(project),
         },
     )
 }
@@ -746,6 +753,7 @@ fn build_sources(
         crate_build,
         services,
         embed_source,
+        sockets,
     } = parts;
     let (project, krate, timing) = match crate_build {
         Some(CrateBuild {
@@ -924,6 +932,7 @@ fn build_sources(
             .as_ref()
             .and_then(|configuration| configuration.resource_name.clone()),
         warnings,
+        source_warnings: front.socket_warnings(sockets.as_ref()),
         crate_warnings,
         crates,
     })
