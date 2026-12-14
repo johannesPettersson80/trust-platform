@@ -172,6 +172,10 @@ input that the call leaves out is taken from the instance's initial value, else 
 declaration, where the build can read them. An address that the program computes is checked when
 the block uses it.
 
+The editor shows the same warning at the call while the program is written. It reads
+`runtime.toml` as the file is saved, and checks the open sources again when that file changes on
+disk.
+
 | Member | Kind | Meaning |
 | --- | --- | --- |
 | `Enable` | input | holds the connection while TRUE; FALSE closes it |
