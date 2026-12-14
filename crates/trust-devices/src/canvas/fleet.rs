@@ -256,6 +256,10 @@ pub struct FleetEndpointView {
     /// holds connections (specification 25 §5.4); without one the pane opens with `params`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub browse_target: Option<Value>,
+    /// For a socket block of the program, the traffic that its inspector's `Traffic` opens
+    /// (specification 25 §5.13).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub traffic: Option<TrafficTarget>,
     /// Whether it needs attention: its health is neither good nor a quiet state, so a filter that
     /// hides it reports it (specification 25 §5.5).
     pub attention: bool,
@@ -622,6 +626,7 @@ fn runtime_view(
                 search,
                 &haystack,
                 &runtime.health,
+                traffic_target(runtime, endpoint, control_endpoint),
                 catalog,
                 card.project,
             )
@@ -690,14 +695,48 @@ fn identify(runtime: &Runtime) -> CanvasActionState {
     }
 }
 
+/// The traffic of a socket block's connection: the block's link, and the control endpoint of its
+/// runtime, through which `trust-lsp.devicesTraffic` reads it (specification 25 §5.13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrafficTarget {
+    /// The block's link (`tcp:Main.Scale`).
+    pub link: String,
+    /// The control endpoint of the block's runtime; none for the simulator, which the extension
+    /// reaches through its own target, as `identify` does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control_endpoint: Option<String>,
+}
+
+/// The traffic that the inspector of `endpoint`, a connection of `runtime`, opens (specification
+/// 25 §5.13): a socket block's, while its runtime answered this round, the extension's simulator
+/// included, read through the runtime's control endpoint as `Identify` reaches it (§5.12). A
+/// runtime that did not answer is not asked.
+fn traffic_target(
+    runtime: &Runtime,
+    endpoint: &Endpoint,
+    control_endpoint: Option<&str>,
+) -> Option<TrafficTarget> {
+    let answered = matches!(
+        runtime.origin,
+        RuntimeOrigin::Answered | RuntimeOrigin::Simulator
+    );
+    let link = connections::socket_link(endpoint)?;
+    answered.then(|| TrafficTarget {
+        link,
+        control_endpoint: control_endpoint.map(str::to_owned),
+    })
+}
+
 /// The view of `endpoint`, a connection of the runtime whose search text is `runtime` and whose
-/// health word is `runtime_health`; `project` says whether that runtime is the open project's own
-/// (specification 25 §5.9).
+/// health word is `runtime_health`, with the traffic its inspector opens; `project` says whether
+/// that runtime is the open project's own (specification 25 §5.9).
 fn endpoint_view(
     endpoint: &Endpoint,
     search: &Search,
     runtime: &str,
     runtime_health: &str,
+    traffic: Option<TrafficTarget>,
     catalog: Option<&Catalog>,
     project: bool,
 ) -> FleetEndpointView {
@@ -738,6 +777,7 @@ fn endpoint_view(
             .params
             .as_ref()
             .and_then(|params| browse_target(&endpoint.protocol, params)),
+        traffic,
         attention: needs_attention(&endpoint.health),
         ads_summary: (endpoint.protocol == "ads").then(|| {
             views::ads_summary(

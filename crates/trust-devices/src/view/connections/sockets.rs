@@ -16,6 +16,20 @@ use crate::view::types::Row;
 /// The protocols of the program's socket blocks (specification 42 §2).
 const SOCKET_PROTOCOLS: [&str; 2] = ["tcp", "tcp_server"];
 
+/// The link of a socket block's connection, which `Comm.Link` takes and whose traffic its
+/// inspector's `Traffic` opens (`tcp:Main.Scale`); none for a connection that is no socket block.
+pub(crate) fn link(endpoint: &Endpoint) -> Option<String> {
+    if !SOCKET_PROTOCOLS.contains(&endpoint.protocol.trim()) {
+        return None;
+    }
+    non_empty(scalar(
+        endpoint
+            .params
+            .as_ref()
+            .and_then(|params| params.get("link")),
+    ))
+}
+
 /// The `Link` row, then the rows `Last error`, `Cause` and `What to check` while the block has an
 /// error, then the [`counters`]; none for a connection that is no socket block.
 pub(super) fn rows(endpoint: &Endpoint) -> Vec<Row> {

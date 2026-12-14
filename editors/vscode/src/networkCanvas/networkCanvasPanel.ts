@@ -46,9 +46,11 @@ import {
   requestCanvasAct,
   requestCanvasTopology,
   type CanvasGatheredReports,
+  type CanvasLiveRuntime,
   type CanvasTopologyRequest,
   type DiscoveredAdsFacts,
 } from "./canvasCommands";
+import { readSocketTraffic, replyToAsker, saveSocketCapture, trafficMessageOf } from "./socketTraffic";
 import {
   isNetworkCanvasStage,
   NETWORK_CANVAS_IO_PROTOCOLS,
@@ -867,6 +869,12 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
     case "identifyRuntime":
       await identifyRuntime(message);
       break;
+    case "trafficRead":
+      await socketTraffic(message, false);
+      break;
+    case "trafficSave":
+      await socketTraffic(message, true);
+      break;
     case "runtimeConnect":
       // Connect (attach) to a remote runtime by its control endpoint — never a remote "Start". A failed
       // Connect changed nothing; its failure stays on this runtime's node (spec 25 §5.1).
@@ -1115,22 +1123,42 @@ async function handlePlantRemove(message: Record<string, unknown>): Promise<void
 }
 
 /**
- * `Identify` of a runtime node (specification 25 §5.12): the server asks the runtime through the
- * node's control endpoint with the token stored for it, or, for the simulator, whose node names no
- * endpoint, through the simulator target of the last round, and the canvas shows its answer.
+ * The runtime that a node's request reaches (specification 25 §5.12 and §5.13): the control endpoint
+ * that the message names, with the token stored for it, or, for the simulator, whose node names no
+ * endpoint, the simulator target of the last round.
  */
-async function identifyRuntime(message: Record<string, unknown>): Promise<void> {
-  const name = typeof message.name === "string" ? message.name : "";
+async function liveRuntimeOf(message: Record<string, unknown>): Promise<CanvasLiveRuntime | undefined> {
   const endpoint =
     typeof message.endpoint === "string" && message.endpoint.length > 0
       ? message.endpoint
       : undefined;
-  const runtime = endpoint
+  return endpoint
     ? { endpoint, token: await getControlAuthToken(endpoint) }
     : lastSimulatorTarget?.endpoint
       ? { endpoint: lastSimulatorTarget.endpoint, token: lastSimulatorTarget.authToken }
       : undefined;
-  await presentCanvasReply(await requestCanvasAct("identify", { name }, { runtime }));
+}
+
+/** `Identify` of a runtime node (specification 25 §5.12): the server asks the runtime, and the canvas shows its answer. */
+async function identifyRuntime(message: Record<string, unknown>): Promise<void> {
+  const name = typeof message.name === "string" ? message.name : "";
+  await presentCanvasReply(await requestCanvasAct("identify", { name }, { runtime: await liveRuntimeOf(message) }));
+}
+
+/** The traffic drawer's list and `Save capture…` of a socket block (specification 25 §5.13). */
+async function socketTraffic(message: Record<string, unknown>, save: boolean): Promise<void> {
+  const traffic = trafficMessageOf(message);
+  if (!traffic) {
+    return;
+  }
+  // The answer goes to the panel that asked, while it is open (`replyToAsker`).
+  const post = replyToAsker(panel, () => panel);
+  const runtime = await liveRuntimeOf(message);
+  if (save) {
+    await saveSocketCapture(traffic, runtime, vscode.workspace.workspaceFolders?.[0]?.uri, post);
+  } else {
+    await readSocketTraffic(traffic, runtime, post);
+  }
 }
 
 /** The request that draws the canvas: the last round's answers and the extension's own facts. */

@@ -41,7 +41,7 @@ pub use add::{CanvasAddEntry, CanvasAddGroup};
 pub use ads_tags::PortSelection;
 pub use fleet::{
     CanvasActionState, CanvasFleet, ExternalView, FleetContainerView, FleetEndpointView,
-    FleetFault, FleetHostView, FleetLinkView, FleetRuntimeView,
+    FleetFault, FleetHostView, FleetLinkView, FleetRuntimeView, TrafficTarget,
 };
 pub use local::{
     CanvasBanner, CanvasBannerAction, CanvasFailure, CanvasManaged, CanvasSession, CanvasSetup,
