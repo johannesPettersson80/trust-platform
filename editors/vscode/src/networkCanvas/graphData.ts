@@ -77,6 +77,7 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
       formParams: ep.formParams,
       formNote: ep.formNote,
       browseTarget: ep.browseTarget,
+      traffic: ep.traffic,
       attention: ep.attention,
       adsSummary: ep.adsSummary,
       summary: ep.summary,

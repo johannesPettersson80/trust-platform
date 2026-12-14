@@ -1858,6 +1858,21 @@ is specific to boards.
   stop left them, with what its connections did after that scan. It is no
   draft, has no settings to edit, and offers no `Test` (specification 49
   §9).
+- A socket block's inspector offers `Traffic`, which opens the block's
+  traffic in the drawer (specification 49 §8 item 3). The drawer lists a row
+  for each piece, oldest first: its time in UTC, `in` or `out`, its length,
+  and its bytes in hexadecimal and as text; an event's row shows its time and
+  its members. It reads the traffic that the block's runtime keeps when it
+  opens and again on `Refresh`, through `trust-lsp.devicesTraffic` `read`
+  (§5.15), from the control endpoint of the block's runtime with the token
+  stored for it, or for the simulator from its own target, as `identify`
+  reaches a runtime node. It says so when pieces were displaced before they
+  were read, and shows the runtime's refusal, or why the runtime cannot be
+  reached, in place of the list. `Save capture…` asks where to save the
+  block's capture, offering the name that `name` answers in the open
+  project's folder, saves it through `capture`, and shows the server's notice,
+  which names the file and its length. While the language client's trace logs
+  message parameters, the drawer shows the trace's refusal instead (§6.4).
 - Devices and systems at the other end (external and shared systems, and
   EtherCAT SubDevices) are cards that show their name, what they present (for
   example `MQTT broker`), their status, and, when the runtime reports them, the
@@ -2119,8 +2134,10 @@ notices:
     absolute path. The runtime takes the traffic kept at that moment as a
     pcapng file; the server reads it part by part, checks each part's CRC-32
     and the file's length and SHA-256, writes it to `file`, and answers `file`,
-    its length as `bytes`, and its `sha256`. The capture's bytes therefore
-    never cross the language server's channel.
+    its length as `bytes`, its `sha256`, and the `notice` that Devices &
+    Connections shows (`Saved the traffic of tcp:Main.Scale to
+    /home/user/traffic-20261213T101542Z.pcapng, 1234 bytes.`). The capture's
+    bytes therefore never cross the language server's channel.
   - `name`: the name a capture's file has by default,
     `traffic-<UTC date and time>.pcapng` (`traffic-20261213T101542Z.pcapng`),
     as `trust-runtime ctl traffic --pcapng` names it.

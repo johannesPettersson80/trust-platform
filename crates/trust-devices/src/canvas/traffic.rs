@@ -13,6 +13,7 @@ use trust_runtime_client::{traffic, ControlClient};
 use super::act::LiveRuntime;
 use crate::actions::write;
 use crate::engine::ReplyError;
+use crate::texts::graph as texts;
 
 /// The wait for each of the runtime's answers.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
@@ -78,7 +79,9 @@ pub fn traffic(request: &CanvasTrafficRequest) -> Result<Value, ReplyError> {
                     format!("Cannot write {}: {error}", file.display()),
                 )
             })?;
-            Ok(json!({ "file": file, "bytes": taken.file.len(), "sha256": taken.sha256 }))
+            let bytes = taken.file.len();
+            let notice = texts::capture_saved(&request.link, &file.display().to_string(), bytes);
+            Ok(json!({ "file": file, "bytes": bytes, "sha256": taken.sha256, "notice": notice }))
         }
     }
 }
