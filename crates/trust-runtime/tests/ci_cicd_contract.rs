@@ -22,6 +22,44 @@ fn measuring_alone() -> RwLockWriteGuard<'static, ()> {
     MEASURING.write().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Whether this run fails a probe on its bound: Linux x86-64, the system of specification 22's
+/// reference environment ("CI performance reference-environment contract"). A run on Windows, macOS
+/// or an ARM computer measures another machine, whose result the specification calls informative
+/// only, as specification 11's web IDE gates do (`web_ide_performance_gate`): it records each
+/// measurement beside its bound in the test log and still checks the command's result.
+const ASSERTS_BOUNDS: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+
+/// Records `measured` beside its `bound` in the test log and, where this run asserts the bounds,
+/// fails when `within`, the specification's comparison of the two, does not hold.
+fn check_bound(what: &str, within: bool, measured: &str, bound: &str) {
+    eprintln!(
+        "CI timing probe: {what} {measured}, bound {bound}{}",
+        if ASSERTS_BOUNDS {
+            ""
+        } else {
+            " (recorded, not asserted: not the reference environment's system)"
+        }
+    );
+    assert!(
+        within || !ASSERTS_BOUNDS,
+        "{what} {measured} is past its bound {bound}"
+    );
+}
+
+/// Specification 22: a measurement past its bound fails a probe on Linux x86-64 and is recorded
+/// without failing on every other system. Catches a probe that no longer fails on the reference
+/// environment's system, and one that fails on a Windows or macOS runner again (checklist G654: one
+/// Windows runner took 2.302 s for the filtered single-test path, which took 0.29 to 0.42 s in four
+/// other Windows runs).
+#[test]
+#[cfg_attr(
+    all(target_os = "linux", target_arch = "x86_64"),
+    should_panic(expected = "the filtered single-test path 2.302s is past its bound 2 s")
+)]
+fn a_measurement_past_its_bound_fails_only_on_the_reference_environments_system() {
+    check_bound("the filtered single-test path", false, "2.302s", "2 s");
+}
+
 fn beside_measurements() -> RwLockReadGuard<'static, ()> {
     MEASURING.read().unwrap_or_else(PoisonError::into_inner)
 }
@@ -270,10 +308,11 @@ fn ci_clean_setup_first_passing_test_is_under_ten_minutes() {
     assert_success(&tests, "test --ci --output json");
 
     let elapsed = started.elapsed();
-    assert!(
+    check_bound(
+        "the first passing test path",
         elapsed < Duration::from_secs(600),
-        "expected first passing test path under 10 minutes, got {:.2}s",
-        elapsed.as_secs_f64()
+        &format!("{:.2}s", elapsed.as_secs_f64()),
+        "600 s",
     );
 
     let _ = std::fs::remove_dir_all(project);
@@ -291,10 +330,11 @@ fn ci_single_test_feedback_is_under_two_seconds_for_small_project() {
     );
     assert_success(&tests, "test --ci --output json --filter CI_Passes");
     let elapsed = started.elapsed();
-    assert!(
+    check_bound(
+        "the filtered single-test path",
         elapsed < Duration::from_secs(2),
-        "expected single-test feedback under 2 seconds, got {:.3}s",
-        elapsed.as_secs_f64()
+        &format!("{:.3}s", elapsed.as_secs_f64()),
+        "2 s",
     );
 
     let payload: serde_json::Value =
@@ -335,24 +375,32 @@ fn ci_run_all_tests_scales_roughly_linearly_for_small_projects() {
     // 4x tests should stay within a loose envelope and not show runaway per-test cost.
     let small_per_test = small_elapsed.as_secs_f64() / 10.0;
     let large_per_test = large_elapsed.as_secs_f64() / 40.0;
-    assert!(
+    check_bound(
+        "the 40-test run",
         large_elapsed <= small_elapsed.saturating_mul(12),
-        "expected bounded scaling envelope: small={:.3}s large={:.3}s",
-        small_elapsed.as_secs_f64(),
-        large_elapsed.as_secs_f64()
+        &format!("{:.3}s", large_elapsed.as_secs_f64()),
+        &format!(
+            "12 times the 10-test run's {:.3}s",
+            small_elapsed.as_secs_f64()
+        ),
     );
-    assert!(
+    check_bound(
+        "the 40-test run's time per test",
         large_per_test <= (small_per_test * 3.0),
-        "expected per-test cost to stay bounded: small={small_per_test:.5}s/test large={large_per_test:.5}s/test"
+        &format!("{large_per_test:.5}s"),
+        &format!("3 times the 10-test run's {small_per_test:.5}s"),
     );
-    assert!(
+    check_bound(
+        "the 40-test run's time per test",
         large_per_test <= 0.100,
-        "expected small-project all-tests throughput under 100ms/test, got {large_per_test:.5}s/test"
+        &format!("{large_per_test:.5}s"),
+        "0.100 s",
     );
-    assert!(
+    check_bound(
+        "the 40-test run",
         large_elapsed <= Duration::from_secs(10),
-        "expected small-project all-tests run under 10 seconds, got {:.3}s",
-        large_elapsed.as_secs_f64()
+        &format!("{:.3}s", large_elapsed.as_secs_f64()),
+        "10 s",
     );
 
     let _ = std::fs::remove_dir_all(small);

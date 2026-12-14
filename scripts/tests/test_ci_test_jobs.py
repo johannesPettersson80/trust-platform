@@ -167,6 +167,26 @@ class CiTestJobTests(unittest.TestCase):
         self.assertEqual(len(versions), 1, "both workflows install the same nextest")
         self.assertGreaterEqual(versions.pop(), (0, 9, 145))
 
+    def test_the_ci_timing_probes_run_alone_and_their_figures_stay_in_the_log(self) -> None:
+        # Catches a profile that drops a passing probe's figures: the probes assert their bounds on
+        # Linux x86-64 only and record them on every other system (specification 22, G654), so the
+        # log is where a Windows or macOS run's figures are read.
+        profile = tomllib.loads((ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8"))
+        overrides = [
+            override
+            for override in profile["profile"]["ci"]["overrides"]
+            if "test(=ci_single_test_feedback_is_under_two_seconds_for_small_project)"
+            in override["filter"]
+        ]
+        self.assertEqual(len(overrides), 1, "the probes have one override")
+        for probe in (
+            "ci_clean_setup_first_passing_test_is_under_ten_minutes",
+            "ci_run_all_tests_scales_roughly_linearly_for_small_projects",
+        ):
+            self.assertIn(f"test(={probe})", overrides[0]["filter"])
+        self.assertEqual(overrides[0].get("threads-required"), "num-test-threads")
+        self.assertEqual(overrides[0].get("success-output"), "final")
+
     def test_the_scan_overhead_comparison_runs_alone_and_its_figures_stay_in_the_log(self) -> None:
         # Catches the OpenOT scan-overhead comparison beside other tests again: a loaded runner failed
         # it on #1025 (5 December 2026, W68), and on the builder it went wrong only beside load. Also

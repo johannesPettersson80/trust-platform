@@ -14,7 +14,9 @@ leak-timeout = { period = "500ms", result = "fail" }
 
 # A test that asserts how long something takes runs alone: it takes every test thread, so that no
 # other test of any program runs beside it (specification 22). Under `cargo test` the program's own
-# measurement lock does that for its program.
+# measurement lock does that for its program. The CI timing probes record each measurement beside
+# its bound and assert it on Linux x86-64 only, the reference environment's system: the log keeps
+# the figures of every run, on every system (G654).
 [[profile.ci.overrides]]
 filter = '''
 binary(ci_cicd_contract) & (
@@ -24,6 +26,7 @@ binary(ci_cicd_contract) & (
 )
 '''
 threads-required = "num-test-threads"
+success-output = "final"
 
 [[profile.ci.overrides]]
 filter = 'binary(web_ide_performance_gate)'

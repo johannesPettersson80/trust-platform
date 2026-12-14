@@ -1415,6 +1415,17 @@ is informative only and cannot satisfy this contract. These probes do not
 claim portable latency, clean setup, compilation speed, or arbitrary-project
 scaling.
 
+CI's suite runs the probes on every system, and each probe records every
+measurement beside its bound in the test log, which keeps a passing probe's
+output too (`success-output = "final"` in `.config/nextest.toml`). On Linux
+x86-64, the reference environment's system, a measurement past its bound fails
+the probe. On Windows, macOS or an ARM computer the probe records it without
+failing on its bound, as specification 11's web IDE gates do, since such a run
+measures another machine; it still fails on the command's result and on its
+count of cases. (Until 14 December 2026, checklist G654, every system failed on
+the bounds: one Windows runner took 2.302 s for the filtered single-test path,
+which took 0.29 to 0.42 s in the four Windows runs of 13 and 14 December 2026.)
+
 ### Registry initialization CLI contract
 
 `trust-runtime registry init` preserves the explicit root, visibility, and
