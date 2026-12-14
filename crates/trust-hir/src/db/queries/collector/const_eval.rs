@@ -707,8 +707,8 @@ impl SymbolCollector<'_> {
     /// How many of `names`, the names along a path read from `scopes`, name a constant of another
     /// file of the project whose type holds members: by its initial value, which lists members,
     /// `(Count := 4)`, or the members of its elements, `[(Count := 2), (Count := 3)]`, or else by
-    /// its declaration in that file's table, which alone knows a constant without an initial
-    /// value.
+    /// its declaration in that file's table, whose type tells for a constant without an initial
+    /// value and for one that copies another constant (`Fallback : Range := Default;`).
     fn project_constant_with_members(
         &self,
         names: &[SmolStr],
@@ -729,25 +729,31 @@ impl SymbolCollector<'_> {
                 )]
             };
             places.into_iter().find_map(|(scope, name)| {
-                if let Some(initial_value) = self.const_exprs.get(&const_key(&scope, name.as_str()))
-                {
-                    let lists_members = initial_value.kind() == SyntaxKind::InitializerList
+                let initial_value = self.const_exprs.get(&const_key(&scope, name.as_str()));
+                if initial_value.is_some_and(|initial_value| {
+                    initial_value.kind() == SyntaxKind::InitializerList
                         || (initial_value.kind() == SyntaxKind::ArrayInitializer
                             && initial_value
                                 .descendants()
-                                .any(|node| node.kind() == SyntaxKind::InitializerList));
-                    return Some(lists_members.then_some(taken));
+                                .any(|node| node.kind() == SyntaxKind::InitializerList))
+                }) {
+                    return Some(Some(taken));
                 }
                 let mut path: Vec<SmolStr> = scope
                     .iter()
                     .flat_map(|scope| scope.split('.').map(SmolStr::new))
                     .collect();
                 path.push(name.clone());
-                self.other_tables.iter().find_map(|table| {
-                    let symbol = table.get(table.resolve_qualified(&path)?)?;
-                    (!matches!(symbol.kind, SymbolKind::Namespace))
-                        .then(|| table.is_constant_with_members(symbol).then_some(taken))
-                })
+                self.other_tables
+                    .iter()
+                    .find_map(|table| {
+                        let symbol = table.get(table.resolve_qualified(&path)?)?;
+                        (!matches!(symbol.kind, SymbolKind::Namespace))
+                            .then(|| table.is_constant_with_members(symbol).then_some(taken))
+                    })
+                    // A constant that no other table knows, whose initial value lists no members,
+                    // holds none that this file can tell.
+                    .or_else(|| initial_value.map(|_| None))
             })
         })?
     }

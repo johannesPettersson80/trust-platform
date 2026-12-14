@@ -1,3 +1,4 @@
+use super::precollect::const_block_is_precollectable;
 use super::*;
 use crate::db::diagnostics::is_expression_kind;
 use crate::db::queries::collector::const_utils::{
@@ -15,7 +16,13 @@ impl SymbolCollector<'_> {
             .descendants()
             .filter(|node| node.kind() == SyntaxKind::VarBlock)
         {
-            let is_constant_block = var_block_is_constant(&block);
+            let constancy = if !var_block_is_constant(&block) {
+                Constancy::Variable
+            } else if const_block_is_precollectable(&block) {
+                Constancy::Evaluated
+            } else {
+                Constancy::NotEvaluated
+            };
             for declaration in block
                 .children()
                 .filter(|node| node.kind() == SyntaxKind::VarDecl)
@@ -47,10 +54,7 @@ impl SymbolCollector<'_> {
                     continue;
                 };
                 self.check_variable_initializer_constant_expression(
-                    type_id,
-                    &expr,
-                    scope,
-                    is_constant_block,
+                    type_id, &expr, scope, constancy,
                 );
             }
         }
@@ -61,7 +65,7 @@ impl SymbolCollector<'_> {
         type_id: TypeId,
         expr: &SyntaxNode,
         scope: ScopeId,
-        is_constant_block: bool,
+        constancy: Constancy,
     ) {
         let resolved = self.table.resolve_alias_type(type_id);
         let Some(target) = self.table.type_by_id(resolved) else {
@@ -73,9 +77,11 @@ impl SymbolCollector<'_> {
         }
         if !target.is_integer() {
             match self.initializer_const_violation(expr, scope) {
-                // A constant's initial value is worked out with the other constants, which say
-                // once that it reads a part of a constant with members (`evaluate_constants`).
-                Some(InitializerConstViolation::ConstantPart(_)) if is_constant_block => {}
+                // An evaluated constant's initial value is worked out with the other constants,
+                // which say once that it reads a part of a constant with members
+                // (`evaluate_constants`).
+                Some(InitializerConstViolation::ConstantPart(_))
+                    if constancy == Constancy::Evaluated => {}
                 Some(violation) => self.report_initializer_violation(expr, violation),
                 None => {}
             }
@@ -102,8 +108,20 @@ impl SymbolCollector<'_> {
             return;
         }
 
-        if is_constant_block {
-            return;
+        match constancy {
+            Constancy::Variable => {}
+            // The constant evaluation judges an evaluated constant's integer initial value.
+            Constancy::Evaluated => return,
+            // It does not work out a constant input's, output's, temporary's or static's, which is
+            // refused here when it reads a part of a constant with members, as a variable's is.
+            Constancy::NotEvaluated => {
+                if let Some(violation @ InitializerConstViolation::ConstantPart(_)) =
+                    self.initializer_const_violation(expr, scope)
+                {
+                    self.report_initializer_violation(expr, violation);
+                }
+                return;
+            }
         }
 
         // A literal whose exact value fits the declared integer type is a valid constant; the
@@ -496,6 +514,19 @@ impl SymbolCollector<'_> {
         }
         InitializerReferenceResolution::NotFound
     }
+}
+
+/// Whose check an initial value of a declaration's block has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Constancy {
+    /// A variable's: this check judges it.
+    Variable,
+    /// A constant's that the constant evaluation works out with the other constants and judges
+    /// (`evaluate_constants`): a constant `VAR`, `VAR_GLOBAL` or `VAR_EXTERNAL` block's.
+    Evaluated,
+    /// A constant's that the constant evaluation does not work out: a constant input's, output's,
+    /// in-out's, temporary's or static's (`const_block_is_precollectable`).
+    NotEvaluated,
 }
 
 enum InitializerConstViolation {
