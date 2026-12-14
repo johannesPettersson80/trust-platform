@@ -64,6 +64,8 @@ mod browse_tests;
 #[cfg(test)]
 mod client_form_tests;
 #[cfg(test)]
+mod client_section_form_tests;
+#[cfg(test)]
 mod form_params_tests;
 #[cfg(test)]
 mod local_tests;

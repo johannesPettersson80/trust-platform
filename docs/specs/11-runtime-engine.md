@@ -5978,7 +5978,17 @@ mesh's form, whose fields are objects, refused on Save with `Enter a JSON
 object.`)
 
 ADS and OPC UA client endpoint projections retain the configured connection
-denominator and order. ADS parameters expose route name, target identity,
+denominator and order. Beside the connections, each client's parameters give
+its section of `runtime.toml` as the file stores it, live and offline:
+`enabled`, `config_path` and `worker_tick_interval_ms` of `[runtime.ads]`, and
+`enabled`, `config_path` and `poll_interval_ms` of `[runtime.opcua_client]`, so
+that a form that shows the client saves them as it shows them. A running
+runtime gives the section that it started with, as it does for its other
+services (specification 34, STATE-08). (14 December 2026, checklist G586: the
+parameters gave the connections alone, so the client's form showed the
+section's defaults, and a Save of a client whose connections another file holds
+wrote them to the default file, pointed `runtime.toml` there and reset the
+interval.) ADS parameters expose route name, target identity,
 host, AMS port, whether a local identity is set, transport class, automatic
 route policy, and point mapping, but never a route credential. Symbol points
 and index-group points remain distinct. OPC UA parameters expose endpoint,
