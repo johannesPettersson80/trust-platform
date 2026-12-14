@@ -14,6 +14,7 @@ include!("tests/authorization_trace.rs");
 include!("tests/core.rs");
 include!("tests/fleet_web_bound_address.rs");
 include!("tests/fleet_mesh_params.rs");
+include!("tests/fleet_client_params.rs");
 include!("tests/control_endpoint_source_contract.rs");
 include!("tests/control_request_boundary_contract.rs");
 include!("tests/io_write_integer_literals.rs");
