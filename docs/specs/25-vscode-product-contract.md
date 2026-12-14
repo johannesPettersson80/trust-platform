@@ -2366,14 +2366,26 @@ file VS Code shows in Problems, the last Compile and the selected target's
 status, and shows the answer.
 
 - An error in a Structured Text source (`.st`, `.pou`) blocks a verb with
-  `Fix N error(s) to <verb>.`. An error in `runtime.toml` or `trust-lsp.toml`
-  (any letter case) blocks it with `Fix runtime.toml to <verb>.`, also beside
-  source errors. Errors in other files do not gate.
+  `Fix N error(s) to <verb>.`. An error in a configuration file blocks it with
+  `Fix <file> to <verb>.`, also beside source errors. The configuration files
+  are those whose text the runtime checks, `runtime.toml`, `io.toml`,
+  `simulation.toml`, `ads.toml` and `opcua_client.toml` (§12.3), and the
+  project's settings file by each of its names, `trust-lsp.toml`,
+  `.trust-lsp.toml` and `trustlsp.toml`, in any letter case. A file in a folder
+  of the HMI is none of them, whatever its name (`hmi/pages/io.toml`,
+  specification 14 §6.6.12). The reason names each configuration file in
+  error once, in that order, as a sentence lists them: `Fix runtime.toml and
+  io.toml to start.`, `Fix runtime.toml, io.toml and ads.toml to start.`.
+  Errors in other files do not gate.
 - Without errors in Problems, a failed Compile blocks the same way, by the kind
-  of its error issues: an issue about `runtime.toml` or `trust-lsp.toml`, or
-  whose code names the configuration (such as `config.resource`), is a settings
-  error, and the count is the report's error count. A Compile that passed, is
-  stale after a save or has not run blocks nothing.
+  of its error issues: an issue about a configuration file, or whose code names
+  the configuration (such as `config.resource`), is a settings error of its
+  file, else of `runtime.toml`, and the count is the report's error count. A
+  Compile that passed, is stale after a save or has not run blocks nothing.
+- (Until 14 December 2026, checklist G629, every settings error was named
+  `runtime.toml`, also one in `trust-lsp.toml`, and an error in `io.toml`,
+  `simulation.toml`, `ads.toml`, `opcua_client.toml`, `.trust-lsp.toml` or
+  `trustlsp.toml` in Problems did not gate.)
 - Only Start is gated as the primary action. The sidebar's Update running
   simulation is gated by Problems and the last Compile; the
   `trust-lsp.debug.reload` command by Problems alone.
