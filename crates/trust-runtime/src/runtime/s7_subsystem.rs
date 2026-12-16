@@ -175,6 +175,16 @@ impl S7Subsystem {
             .collect()
     }
 
+    /// Tells each worker that the program stops, before the rest of the stop closes anything: an end
+    /// that its connection meets from then on is the stop's, which [`Self::reset`] records as
+    /// `closed` with no cause (§5 item 7, §8 item 2). A peer that the stop itself closes, a
+    /// simulated CPU on a socket block of the same program, would otherwise end it first.
+    pub(super) fn begin_stop(&self) {
+        for running in self.connections.iter().filter_map(|connection| connection.running.as_ref()) {
+            running.bridge.shared().close();
+        }
+    }
+
     /// Closes every connection, as a stop, a restart or the runtime's end does (§5 item 7): each
     /// worker ends, within a fraction of a second, and its link's last records are returned, a
     /// `closed` event with the cause `None` among them for an open connection. The counters start

@@ -509,6 +509,41 @@ fn a_stop_closes_the_connection_and_the_next_scan_opens_it_anew() {
     );
 }
 
+/// Specification 51 §5 item 7 and §8 item 2: a stop ends the connection with `closed` and no cause,
+/// also when the peer closes as the stop begins, as a simulated CPU on a socket block of the same
+/// program does when the stop closes the socket blocks. The worker waits for an answer when the
+/// peer closes. Catches a worker that records the peer's close that it meets once the stop began,
+/// so that the stop's `closed` with no cause is lost.
+#[test]
+fn a_peer_that_closes_as_the_stop_begins_leaves_the_stops_closed_with_no_cause() {
+    let mut rig = Rig::start(
+        Behaviour::default(),
+        Some(&data_block([0x42, 0xC8, 0, 0], [0; 4])),
+    );
+    rig.scan_until("the connection", |rig| {
+        rig.status().state == LinkKind::Connected && rig.status().counts.requests >= 2
+    });
+    // The next request waits for an answer: its timeout, 500 ms, outlasts what follows.
+    rig.cpu.behave(|behaviour| behaviour.silent = true);
+    std::thread::sleep(Duration::from_millis(100));
+
+    rig.harness.runtime().s7_connections().begin_stop();
+    rig.cpu.drop_connections();
+    std::thread::sleep(Duration::from_millis(100));
+    rig.harness.runtime_mut().close_sockets();
+    rig.scan();
+    let closed = rig.events_of("closed");
+    let [event] = closed.as_slice() else {
+        panic!("one closed event: {:?}", rig.events);
+    };
+    assert_eq!(
+        event.error,
+        Some(Cause::None.name()),
+        "the stop's close: {:?}",
+        rig.events
+    );
+}
+
 /// Specification 51 §4 item 6: a point whose global the program does not declare, one declared
 /// with another type, and a `<var>_quality` of another type than `Comm.S7Quality` each refuse the
 /// start, naming the point and the global. Catches a point bound to nothing that fails at run

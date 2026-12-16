@@ -176,6 +176,10 @@ impl CompiledRuntime {
     /// again with the next scan (specification 51 §5 item 7), and the sessions of the EtherNet/IP
     /// message blocks end (specification 50 §6 item 6): its cyclic connections go on.
     pub fn close_sockets(&mut self) {
+        // The S7 workers learn of the stop first, so that a peer that the stop closes, a simulated
+        // CPU on a socket block of the program, ends their connections as the stop, not as the
+        // peer's close (specification 51 §5 item 7, §8 item 2).
+        self.s7.begin_stop();
         self.sockets.reset();
         self.record_socket_events();
         self.close_s7();

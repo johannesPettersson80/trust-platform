@@ -120,6 +120,12 @@ fn run(connection: &S7Connection, shared: &Shared, allow: &AllowList, after_fail
                 }
             }
         };
+        // An end that the connection meets once the program stops is the stop's, which the stop
+        // records as `closed` with no cause (§5 item 7, §8 item 2): a peer of the same program, a
+        // simulated CPU on a socket block, closes with it.
+        if shared.stopping() {
+            return;
+        }
         let now = shared.now_ms();
         let mut state = shared.lock();
         if state.opened.is_some() {

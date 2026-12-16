@@ -592,13 +592,10 @@ impl CompiledRuntime {
         self.openot_telemetry.reset_scan_state();
         // A restart closes every socket block's connection and stops every port listening; each
         // block connects or listens anew once the program calls it again (specification 49, §4
-        // item 7 and §5 item 6). Their links record it (§8 item 2).
-        self.sockets.reset();
-        self.record_socket_events();
-        // The S7 connections end with the program's run, and open again with its next scan
-        // (specification 51 §5 item 7).
-        self.close_s7();
-        self.reset_enip_messages();
+        // item 7 and §5 item 6). Their links record it (§8 item 2). The S7 connections end with
+        // the program's run, and open again with its next scan (specification 51 §5 item 7), as
+        // the sessions of the EtherNet/IP message blocks do: as a stop closes them.
+        self.close_sockets();
         // The HMI finds the restarted program's blocks again and withdraws the method commands
         // queued for it before the restart (specification 39 §21.2).
         self.hmi.program_changed();
