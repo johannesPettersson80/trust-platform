@@ -262,6 +262,47 @@ and the running program keeps running. The refusal lists each such binding as
 Either way, the runtime's audit log keeps the deployment, with the bindings that it accepted as
 broken (see [Deploy and rollback](../operate/deploy-rollback.md#audit-records)).
 
+### Links and QR codes
+
+A link opens the runtime display at one page, or at the panel of one machine. Print it as a QR
+code and stick it on the machine: an operator scans it with a phone and lands on that machine's
+panel.
+
+A link names a page or a machine, and nothing else. It holds no PLC address, no tag and no
+password, so a swapped or copied sticker cannot read or write anything that the page does not. The
+display still asks for a login before a control works, and every command is still checked against
+the runtime's write policy and the user's role.
+
+| Link (after the runtime's address) | Opens |
+| --- | --- |
+| `/hmi` | the start page |
+| `/hmi/overview` | the page `overview` |
+| `/hmi/overview?focus=p-101` | the page, with the object `p-101` outlined for five seconds |
+| `/hmi?instance=Main.P101` | the panel of the equipment `Main.P101`, over the first page that has an object that opens it |
+| `/hmi/overview?lang=sv` | the page in Swedish, when the project has that language; the display then has no language button |
+
+A page name has letters, digits, `-` and `_` only. An instance is a variable's path, for example
+`Plant.Pumps[2]`. Any other link, with another path, another parameter, a fragment or a name that
+cannot be a page or an instance, is not followed at all: the display opens the start page. So
+does a link to a page or an equipment that the project does not have. The display then says why
+in a message at the top, which stays until you close it.
+
+To make a link, open the page in the HMI Builder. With nothing selected, the inspector has a
+**Link** section for the page. Select an object that opens a panel for an instance, and its
+inspector has one for that equipment. A popup or a panel file, and an object that opens no panel,
+has none.
+
+- **Runtime address** is the address that a phone or a panel reaches the runtime at. It starts as
+  the web server of the selected run target, and stays empty for the simulator, which has no web
+  server. Type one to change it: `http://` or `https://`, a host name or an IP address and, if
+  needed, a port, for example `http://plc.local:8080`. A user name, a password, a path, a query
+  or a fragment is refused with its reason, so a link never carries a credential. The address is
+  remembered for the workspace and is no file of the project: it is never deployed.
+- **Copy link** puts the link on the clipboard.
+- **QR code** shows the link as a QR code, and **Save QR code** saves it as an SVG file named after
+  the page or the equipment, for example `overview-link.svg`, ready to print. The code holds the
+  link's text and nothing else, with enough redundancy that a scuffed sticker still scans.
+
 ## Create and refine with your agent
 
 Use your existing VS Code Agent conversation or Codex IDE conversation. truST supplies nine
