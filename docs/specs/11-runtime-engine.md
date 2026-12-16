@@ -3210,10 +3210,18 @@ Production runtimes are started via the CLI (`trust-runtime run`) using a **proj
 - Loading the program image (`program.tpi`) that `trust-runtime build` wrote and admitting it on
   this computer, with the statement budget of `[resource] max_statements_per_scan` and the trusted
   keys of the computer's `device.toml` (specification 44 §8.8, §10.2, §5.11). A project without
-  `program.tpi` is refused with "missing program.tpi at <path> (run `trust-runtime build` to build
-  the project)", and one that holds only the bytecode engine's `program.stbc` with "the project
-  holds program.stbc of the bytecode engine, which this runtime does not run: rebuild the project
-  with `trust-runtime build --project <dir>`".
+  `program.tpi` starts without a program, as a chip without an installed program does
+  (specification 34 STATE-08): the control endpoint, the web UI and the process's other services
+  run, `status` reports `stopped` without a fault, `program.active` answers `null`, and `restart`
+  is refused with `resource_not_running` and `no installed program: <reason>` until
+  `program.install` installs a program (specification 34 §11.2), which the next `restart` starts as
+  it starts the installed program after a `shutdown`. The reason is "missing program.tpi at <path>
+  (run `trust-runtime build` to build the project)", and for a project that holds only the bytecode
+  engine's `program.stbc` "the project holds program.stbc of the bytecode engine, which this
+  runtime does not run: rebuild the project with `trust-runtime build --project <dir>`". So a
+  computer that truST was installed on over SSH (specification 34 TARGET-11) runs its runtime
+  before the first deployment. The commands that check or copy a project, `validate`, `deploy` and
+  the registry's, refuse such a project with the same reason.
 - Loading runtime configuration (`runtime.toml`).
 - Initializing I/O drivers (`io.toml` or system IO config).
 - Initializing retain storage (if configured).
