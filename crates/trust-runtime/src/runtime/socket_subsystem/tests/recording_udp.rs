@@ -295,11 +295,11 @@ fn a_recording_keeps_a_datagrams_bytes_and_the_outputs_that_say_where_it_came_fr
     // `taken` 3, `origin` the peer's port, `mix` 21 22 13 14 and `cut` 1, and a replay without a
     // network gives these outputs in every cycle. Catches the bytes not kept, or kept for the
     // whole buffer (the second datagram's write would hold 21 22 13 14), or for an empty datagram;
-    // an output kept at every write (`Ready`, `State` and the rest in every cycle), left out
-    // (`Truncated`, `FromHost`, `FromPort`), kept under another output's name, or kept from another
-    // source than a link; a write that gives an output back its old value left out (the replay
-    // would count a datagram in every scan after the first); and a replay that gives the bytes in
-    // another scan than the recording did (`mix` or `seen` differ in that cycle).
+    // an output kept at every write (`Ready` in every cycle), left out (`Truncated`, `FromHost`,
+    // `FromPort`), kept under another output's name, or kept from another source than a link; a
+    // write that gives an output back its old value left out (the replay would count a datagram in
+    // every scan after the first); and a replay that does not write the bytes back into `Rx` (`mix`
+    // differs in the cycle that takes the first datagram).
     let peer = Peer::new();
     let source = format!("{RECEIVING}{CONFIG}");
     let (mut harness, port) = opened(&source, &peer);
@@ -401,9 +401,10 @@ fn a_replay_gives_a_socket_that_answers_the_recorded_outputs_and_sends_nothing()
     // peer gets one datagram of A1 A2 A3 from the block's port; `Done` is TRUE for one write, so
     // the trace holds `Done` written TRUE and, in the next cycle, FALSE, and the program counts
     // `finished` 1 and `failed` 0. A replay without a network gives the same outputs in every cycle,
-    // and the peer hears nothing of it. Catches a replay that sends (the peer hears the answer
-    // again), a recording that keeps no `Done` (the replay would count no `finished`), and a replay
-    // that differs from the recording.
+    // and the peer hears nothing of it. Catches a recording that keeps no `Done` (the trace holds
+    // no write of it, and the replay would count no `finished`); a replay that runs the sockets
+    // (its first cycle counts no datagram taken, `taken` 0 where the recording's is 1); and a
+    // replay that sends, which the peer would hear.
     let peer = Peer::new();
     let source = answering(peer.port);
     let (mut harness, port) = opened(&source, &peer);
