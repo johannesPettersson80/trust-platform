@@ -46,6 +46,8 @@ mod project_root;
 mod run_entry;
 mod simulation_speed;
 mod simulator_control;
+
+pub(super) use simulation_speed::{save_time_scale, saved_time_scale};
 mod st_tests;
 
 /// Whether a CONFIGURATION entry can run in the simulator.

@@ -16,8 +16,9 @@
 //!   (§4.4) and the run target that the HMI Builder's Live mode and Deploy talk to (specification
 //!   39 §11 item 6).
 //! - `trust-lsp.runTargets` `{ action: "controller" | "controllerConnect" | "controllerDisconnect" |
-//!   "controllerAct" | "controllerDeploy", … }`: the controller bar of the selected target, the
-//!   window's connection, the bar's checked control requests, and Download and Online Change (§6.1).
+//!   "controllerAct" | "controllerDeploy" | "controllerSpeed", … }`: the controller bar of the
+//!   selected target, the window's connection, the bar's checked control requests, Download and
+//!   Online Change, and the speed of a runtime that the window connects to (§6.1).
 //! - `trust-lsp.runTargets` `{ action: "liveIo" | "liveIoAct" | "runningValues", … }`: Live Values
 //!   read, written, forced and released, and a source's running values (specification 14 §7.1.3),
 //!   over the window's connection, without a debug session (§4.1).
@@ -35,6 +36,7 @@ mod endpoint;
 mod hmi_target;
 mod live_values;
 mod managed;
+mod project_name;
 // One control request to a runtime; HMI Deploy asks its runtime's topology through it.
 pub(super) mod request;
 mod selection;
@@ -97,6 +99,7 @@ fn run_targets(state: &ServerState, argument: Value) -> Result<Value, String> {
         "controllerDisconnect" => Ok(runtime_controller::disconnect(state, &argument)),
         "controllerAct" => runtime_controller::act(state, argument),
         "controllerDeploy" => runtime_controller::deploy(state, argument),
+        "controllerSpeed" => runtime_controller::speed(state, argument),
         "unavailable" => unavailable::answer(state, argument),
         "" => Err("trust-lsp.runTargets needs an action.".to_owned()),
         other => Err(format!("trust-lsp.runTargets has no action {other}.")),

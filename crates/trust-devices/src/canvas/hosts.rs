@@ -4,7 +4,11 @@
 //! endpoint is kept, and any other text is refused with the address help. An endpoint already in
 //! the fleet is not added twice. Without a token the canvas focuses the runtime drawn for the new
 //! endpoint, which says what it needs. The canvas stores the token and the label and writes the
-//! fleet setting the reply names.
+//! fleet setting the reply names. A non-empty trimmed label is handed back with the workspace's
+//! endpoint names, keyed by the normalized endpoint; a blank or absent label leaves the result
+//! unchanged.
+
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -14,8 +18,8 @@ use crate::actions::runtimes::normalize_endpoint;
 use crate::texts::forms::RUNTIME_ADDRESS_HELP;
 use crate::topology::configured_runtime_id;
 
-/// The arguments of `add_host`: the typed address, the fleet's endpoints and whether a token was
-/// typed.
+/// The arguments of `add_host`: the typed address, the fleet's endpoints, whether a token was
+/// typed, the typed label, and the names the workspace already saved for endpoints.
 #[derive(Debug, Deserialize)]
 pub(super) struct AddHostArgs {
     #[serde(default)]
@@ -24,10 +28,15 @@ pub(super) struct AddHostArgs {
     fleet_endpoints: Vec<String>,
     #[serde(default)]
     token: bool,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    endpoint_labels: BTreeMap<String, String>,
 }
 
 /// `add_host`: the normalized endpoint, whether the fleet already holds it, the fleet's endpoints
-/// with it, and the runtime to focus when no token was typed. An empty address does nothing.
+/// with it, and the runtime to focus when no token was typed. A non-empty trimmed label updates the
+/// endpoint's name in `endpoint_labels`. An empty address does nothing.
 pub(super) fn add_host(args: &AddHostArgs) -> CanvasReply {
     if args.endpoint.trim().is_empty() {
         return CanvasReply::nothing();
@@ -41,16 +50,23 @@ pub(super) fn add_host(args: &AddHostArgs) -> CanvasReply {
         fleet_endpoints.push(endpoint.clone());
     }
     let focus = (!args.token).then(|| configured_runtime_id(&endpoint));
+    let label = args.label.trim();
+    let mut result = json!({
+        "endpoint": endpoint,
+        "already": already,
+        "fleet_endpoints": fleet_endpoints,
+        "focus": focus,
+    });
+    if !label.is_empty() {
+        let mut labels = args.endpoint_labels.clone();
+        labels.insert(endpoint.clone(), label.to_owned());
+        result["endpoint_labels"] = json!(labels);
+    }
     CanvasReply {
         applied: !already,
         notice: already.then(|| CanvasNotice::info(format!("{endpoint} is already in the fleet."))),
         refresh: true,
-        result: Some(json!({
-            "endpoint": endpoint,
-            "already": already,
-            "fleet_endpoints": fleet_endpoints,
-            "focus": focus,
-        })),
+        result: Some(result),
         ..CanvasReply::nothing()
     }
 }

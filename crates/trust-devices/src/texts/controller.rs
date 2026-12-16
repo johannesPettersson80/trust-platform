@@ -22,6 +22,67 @@ pub const STOPPING: &str = "Stopping…";
 pub const STATUS_UNAVAILABLE: &str = "Status unavailable";
 /// Added to the state while a debug session of the extension is attached.
 pub const DEBUGGING: &str = " · Debugging";
+/// The status line's mark while a debug session of the extension is attached.
+pub const DEBUGGER_ATTACHED: &str = "Debugger attached";
+/// The status line's mark while a debugger holds the program.
+pub const BREAKPOINT: &str = "Breakpoint";
+
+/// The status line of a runtime that the window is connected to: `Connected · Running`.
+#[must_use]
+pub fn connected_line(state: &str) -> String {
+    format!("Connected · {state}")
+}
+
+/// The status line of a runtime that the window is not connected to.
+pub const DISCONNECTED: &str = "Disconnected";
+/// The status line's state of a connected runtime that is stopped and has no installed program:
+/// `Connected · Empty`.
+pub const EMPTY: &str = "Empty";
+
+/// Why the speed of a runtime that the window is not connected to cannot change.
+pub const SPEED_CONNECT_FIRST: &str = "Connect first";
+/// Why the speed of a connected runtime without a program cannot change.
+pub const SPEED_DOWNLOAD_FIRST: &str = "Download first";
+/// Why the speed of a connected runtime whose program is stopped cannot change.
+pub const SPEED_START_FIRST: &str = "Start first";
+/// Why the speed of a runtime whose clock or I/O is real cannot change.
+pub const SPEED_REAL_TIME_ONLY: &str = "Real time only";
+/// Why the speed of a runtime that reports no usable speed cannot change.
+pub const SPEED_UNAVAILABLE: &str = "Speed unavailable";
+/// Why the speed of a program that is starting or stopping cannot change.
+pub const SPEED_NOT_RUNNING: &str = "Not running";
+
+/// Why the speed of a runtime cannot change for a connection whose role may not set it:
+/// `Engineer access required`.
+#[must_use]
+pub fn speed_role_needed(required: &str) -> String {
+    format!("{} access required", super::graph::capitalized(required))
+}
+
+/// The speed in words, from the runtime's own words for it, which put the multiplier before the
+/// number (`×5`, `×3.2 of ×5`) and are empty at 1×: `5×`, `3.2× of 5×`, or `scale×` without
+/// words.
+#[must_use]
+pub fn speed(runtime_words: &str, scale: u32) -> String {
+    let words = runtime_words.trim();
+    if words.is_empty() {
+        return format!("{scale}×");
+    }
+    words
+        .split(' ')
+        .map(|word| {
+            word.strip_prefix('×')
+                .map_or_else(|| word.to_owned(), |number| format!("{number}×"))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The message after a runtime took the speed `scale`.
+#[must_use]
+pub fn speed_changed(scale: u32) -> String {
+    format!("The simulation runs at {scale}×.")
+}
 
 /// Start of a stopped program.
 pub const START: &str = "Start";
@@ -96,19 +157,7 @@ pub const INSTALLING_A_PROGRAM: &str = "Installing a program";
 /// What Online Change is called in its role reason.
 pub const CHANGING_THE_PROGRAM: &str = "Changing the running program";
 
-/// The next step of a runtime that the extension is not connected to.
-pub const NEXT_CONNECT: &str = "Connect to see the program's state and control it.";
-/// The next step of a runtime without an installed program.
-pub const NEXT_NO_PROGRAM: &str = "No program is installed. Download installs the saved project.";
-
-/// The next step of a stopped program whose installed program `program.active` names.
-#[must_use]
-pub fn next_stopped(sequence: u64, sha256: &str) -> String {
-    let short = sha256.get(..12).unwrap_or(sha256);
-    format!("Start runs installed program #{sequence} ({short}).")
-}
-
-/// The next step of a faulted program, with the fault that `status` reports.
+/// The attention line of a faulted program, with the fault that `status` reports.
 #[must_use]
 pub fn next_faulted(fault: Option<&str>) -> String {
     match fault {

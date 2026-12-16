@@ -97,6 +97,15 @@ pub(crate) struct RuntimeStatus {
     pub(crate) fault: Option<String>,
     /// Whether the runtime runs a simulated clock (`simulation_enabled`).
     pub(crate) simulation_enabled: bool,
+    /// Whether every attached I/O is simulated as well (`simulated`), so that the clock may run
+    /// faster than real time; `None` when the runtime does not say.
+    pub(crate) simulated: Option<bool>,
+    /// The speed the simulated clock is set to (`simulation_time_scale`), a whole number from 1 to
+    /// 100; `None` when the runtime reports no such speed.
+    pub(crate) simulation_time_scale: Option<u32>,
+    /// The runtime's words for its speed (`simulation_speed_text`): empty at 1×, `×N` above it and
+    /// `×A of ×N` while it falls behind (specification 35, B9.2).
+    pub(crate) simulation_speed_text: String,
 }
 
 impl RuntimeStatus {
@@ -163,6 +172,13 @@ impl RuntimeStatus {
             fault: text("fault"),
             simulation_enabled: value.get("simulation_enabled").and_then(Value::as_bool)
                 == Some(true),
+            simulated: value.get("simulated").and_then(Value::as_bool),
+            simulation_time_scale: value
+                .get("simulation_time_scale")
+                .and_then(Value::as_u64)
+                .and_then(|scale| u32::try_from(scale).ok())
+                .filter(|scale| (1..=100).contains(scale)),
+            simulation_speed_text: text("simulation_speed_text").unwrap_or_default(),
         }
     }
 }

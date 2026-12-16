@@ -29,6 +29,8 @@
 //! endpoint disabled.`); with no runtime connected nothing changes (`keep`, `Runtime already
 //! stopped.`).
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 use serde_json::{json, Value};
 use trust_devices::actions::managed_label;
@@ -41,8 +43,6 @@ use super::{decode, endpoint::remote_label, non_blank};
 pub(super) const SIMULATOR: &str = "simulator";
 /// The id of the workspace project's own runtime (specification 25 §5.1).
 pub(super) const PROJECT: &str = "project";
-/// The name of the workspace project's own runtime.
-pub(super) const PROJECT_LABEL: &str = "This project's runtime";
 
 /// The lifecycle snapshot of the extension: the runtime settings and the debug session.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -69,6 +69,9 @@ pub(super) struct Snapshot {
     /// Whether the project's own runtime answers at that endpoint.
     #[serde(default)]
     pub(super) project_reachable: bool,
+    /// The name of the project's own runtime, as Live Values reported it (`project_name`).
+    #[serde(default)]
+    pub(super) project_label: Option<String>,
     /// The target name of the debug session, as the Simulator's launch or a Connect gave it.
     #[serde(default)]
     pub(super) target_label: Option<String>,
@@ -114,6 +117,10 @@ struct Args {
     managed: Vec<Managed>,
     #[serde(default)]
     selected_id: Option<String>,
+    /// The names that the user gave runtimes in Devices & Connections, saved for this workspace
+    /// by control endpoint (§5.1).
+    #[serde(default)]
+    endpoint_labels: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -166,10 +173,16 @@ struct Target {
 }
 
 impl Target {
-    /// Its label, and the endpoint whose place tells it apart from a target of the same label.
-    fn labelled(&self) -> (&str, Option<&str>) {
+    /// Its label, and the endpoint whose place tells it apart from a target of the same label: the
+    /// project's own runtime's is `project_endpoint`.
+    fn labelled<'a>(&'a self, project_endpoint: &'a str) -> (&'a str, Option<&'a str>) {
         let remote = self.kind == Kind::Remote;
-        (&self.label, self.run_endpoint.as_deref().filter(|_| remote))
+        let endpoint = if self.project {
+            Some(project_endpoint.trim()).filter(|endpoint| !endpoint.is_empty())
+        } else {
+            self.run_endpoint.as_deref().filter(|_| remote)
+        };
+        (&self.label, endpoint)
     }
 }
 
@@ -177,14 +190,40 @@ impl Target {
 /// (specification 25 §5.1).
 type Status = (&'static str, &'static str, Option<&'static str>);
 
+/// Devices & Connections' names by control endpoint: the names that the user saved for this
+/// workspace first, then those of the open panels for the other endpoints.
+pub(super) fn with_saved_names(
+    saved: &BTreeMap<String, String>,
+    shown: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut names: Vec<(String, String)> = saved
+        .iter()
+        .filter(|(_, name)| !name.trim().is_empty())
+        .map(|(endpoint, name)| (endpoint.trim().to_owned(), name.trim().to_owned()))
+        .collect();
+    let others: Vec<(String, String)> = shown
+        .iter()
+        .filter(|(endpoint, _)| !names.iter().any(|(saved, _)| saved == endpoint))
+        .cloned()
+        .collect();
+    names.extend(others);
+    names
+}
+
 /// `{ ok: true, options, remotes, selected, selectionValid }` for `argument`, a runtime named as
 /// Devices & Connections names it in `names` and two of one name told apart (§5.1).
 pub(super) fn answer(argument: Value, names: &[(String, String)]) -> Result<Value, String> {
     let args: Args = decode(argument)?;
+    let names = with_saved_names(&args.endpoint_labels, names);
     let remotes = remotes(&args.fleet_endpoints);
     let requested = args.selected_id.as_deref().unwrap_or_default();
-    let mut options = options(&remotes, &args.managed, &args.snapshot, requested, names);
-    let labels = names::placed(options.iter().map(Target::labelled));
+    let mut options = options(&remotes, &args.managed, &args.snapshot, requested, &names);
+    let project_endpoint = args.snapshot.project_endpoint.as_str();
+    let labels = names::placed(
+        options
+            .iter()
+            .map(|option| option.labelled(project_endpoint)),
+    );
     for (option, label) in options.iter_mut().zip(labels) {
         option.label = label;
     }
@@ -322,13 +361,13 @@ pub(super) fn stop(argument: Value) -> Result<Value, String> {
 
 /// The name of the runtime the extension is connected to, as HMI Live gives it, and as the side
 /// panel's list and the status bar name its entry (specification 25 §6.9): the project's own
-/// runtime by that name when `project_listed` and the endpoint is its, else the name the
-/// extension gave it ([`given_name`]), else `runtime` for another local control socket or no
-/// endpoint, else the endpoint without its scheme.
+/// runtime by its own name ([`project_label`]) when `project_listed` and the endpoint is its, else
+/// the name the extension gave it ([`given_name`]), else `runtime` for another local control
+/// socket or no endpoint, else the endpoint without its scheme.
 pub(super) fn runtime_name(snapshot: &Snapshot, project_listed: bool) -> String {
     let endpoint = snapshot.endpoint.trim();
     if project_listed && is_project_runtime(endpoint, &snapshot.project_endpoint) {
-        return PROJECT_LABEL.to_owned();
+        return project_label(snapshot, &[]);
     }
     if let Some(name) = given_name(snapshot) {
         return name;
@@ -341,6 +380,27 @@ pub(super) fn runtime_name(snapshot: &Snapshot, project_listed: bool) -> String 
     } else {
         remote_label(endpoint)
     }
+}
+
+/// The name of the workspace project's own runtime (§5.1), which a project of several runtimes
+/// lists by its own name: the name `shown` (Devices & Connections' names by control endpoint)
+/// gives its endpoint, else the name Live Values reported for it, else its endpoint without the
+/// scheme, else `runtime`.
+fn project_label(snapshot: &Snapshot, shown: &[(String, String)]) -> String {
+    let endpoint = snapshot.project_endpoint.trim();
+    let named = (!endpoint.is_empty())
+        .then(|| names::devices_name(shown, endpoint))
+        .flatten()
+        .map(str::to_owned);
+    named
+        .or_else(|| non_blank(snapshot.project_label.as_deref()))
+        .unwrap_or_else(|| {
+            if endpoint.is_empty() {
+                "runtime".to_owned()
+            } else {
+                remote_label(endpoint)
+            }
+        })
 }
 
 /// Whether the runtime at `endpoint` is the workspace project's own, whose control endpoint is
@@ -435,7 +495,7 @@ fn options(
     if project_listed {
         options.push(Target {
             id: PROJECT.to_owned(),
-            label: PROJECT_LABEL.to_owned(),
+            label: project_label(snapshot, shown),
             kind: Kind::Remote,
             run_endpoint: None,
             project: true,
@@ -448,7 +508,11 @@ fn options(
         let name = names::devices_name(shown, id).map(str::to_owned);
         name.or_else(|| given().flatten()).unwrap_or(label)
     };
-    for (id, label) in remotes {
+    // A configured runtime at the project's endpoint is the project's runtime, listed once.
+    for (id, label) in remotes
+        .iter()
+        .filter(|(id, _)| !(project_listed && id == project_endpoint))
+    {
         options.push(Target {
             id: id.clone(),
             label: named(id, label.clone()),
@@ -527,7 +591,7 @@ fn project(snapshot: &Snapshot) -> Status {
         return (
             "unreachable",
             "Not running",
-            Some("This project's runtime is not running."),
+            Some("The selected runtime is not running."),
         );
     }
     // The project's own probe tells whether it answers: the configured endpoint is not probed while

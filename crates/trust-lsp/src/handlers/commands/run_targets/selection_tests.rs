@@ -69,6 +69,173 @@ fn a_runtime_has_its_panel_name_and_two_of_one_name_show_where_they_run() {
     );
 }
 
+/// The labels of the options of `answer`, in their order.
+fn labels(answer: &Value) -> Vec<&str> {
+    answer["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .filter_map(|option| option["label"].as_str())
+        .collect()
+}
+
+/// Specification 25 §5.1 (owner, 14 December 2026: "A project can have 10 runtimes"): the Target
+/// list offers every runtime by its own name, the project's own runtime among them, and each one
+/// selectable. Catches the project's runtime listed as "This project's runtime", which says
+/// nothing once a project has several runtimes, and a runtime left out of the list.
+#[test]
+fn every_runtime_is_listed_by_its_own_name() {
+    let names = [
+        ("tcp://10.0.0.2:9901".to_owned(), "Conveyor PLC".to_owned()),
+        ("tcp://10.0.0.3:9901".to_owned(), "Packaging PLC".to_owned()),
+    ];
+    let mut project = with_project(snapshot("simulate", "stopped", ""), true);
+    project["projectEndpoint"] = json!("tcp://127.0.0.1:18080");
+    let answer = answer(
+        json!({
+            "snapshot": project,
+            "fleetEndpoints": ["tcp://10.0.0.2:9901", "tcp://10.0.0.3:9901"],
+        }),
+        &names,
+    )
+    .expect("an answer");
+    assert_eq!(
+        labels(&answer),
+        ["Simulator", "Tank PLC", "Conveyor PLC", "Packaging PLC"]
+    );
+    assert_eq!(
+        ids(&answer),
+        [
+            "simulator",
+            "project",
+            "tcp://10.0.0.2:9901",
+            "tcp://10.0.0.3:9901"
+        ]
+    );
+}
+
+/// Specification 25 §5.1 (owner, 14 December 2026: "The names should come from Devices &
+/// Connections"): a name the user typed in Devices & Connections, saved for this workspace by
+/// control endpoint, names its runtime while no panel is open and before an open panel's name.
+/// Catches names that the Target list forgets when Devices & Connections closes or VS Code
+/// reloads, and a saved name that an open panel's resource name replaces.
+#[test]
+fn a_name_saved_in_devices_and_connections_names_its_runtime() {
+    let saved = json!({
+        "tcp://10.0.0.2:9901": "Conveyor PLC",
+        "tcp://10.0.0.3:9901": "  Packaging PLC  ",
+        "tcp://10.0.0.4:9901": "   ",
+    });
+    let argument = json!({
+        "snapshot": snapshot("simulate", "stopped", ""),
+        "fleetEndpoints": ["tcp://10.0.0.2:9901", "tcp://10.0.0.3:9901", "tcp://10.0.0.4:9901"],
+        "endpointLabels": saved,
+    });
+    let closed = answer(argument.clone(), &[]).expect("an answer");
+    assert_eq!(
+        labels(&closed),
+        [
+            "Simulator",
+            "Conveyor PLC",
+            "Packaging PLC",
+            "10.0.0.4:9901"
+        ],
+        "a blank saved name names nothing"
+    );
+    let shown = [
+        ("tcp://10.0.0.2:9901".to_owned(), "Cpu".to_owned()),
+        ("tcp://10.0.0.4:9901".to_owned(), "Safety PLC".to_owned()),
+    ];
+    let open = answer(argument, &shown).expect("an answer");
+    assert_eq!(
+        labels(&open),
+        ["Simulator", "Conveyor PLC", "Packaging PLC", "Safety PLC"]
+    );
+}
+
+/// Specification 25 §5.1: four runtimes on one computer, the project's own among them, are four
+/// entries. Catches the project's runtime listed twice, once as the project's and once by its
+/// address in the configured runtimes.
+#[test]
+fn four_runtimes_on_one_computer_are_listed_once_each() {
+    let endpoints = [
+        "tcp://127.0.0.1:9101",
+        "tcp://127.0.0.1:9102",
+        "tcp://127.0.0.1:9103",
+        "tcp://127.0.0.1:9104",
+    ];
+    let mut project = snapshot("simulate", "stopped", "");
+    project["projectEndpoint"] = json!(endpoints[0]);
+    project["projectReachable"] = json!(true);
+    project["projectLabel"] = json!("Cpu");
+    let answer = answer(
+        json!({
+            "snapshot": project,
+            "fleetEndpoints": endpoints,
+            "endpointLabels": {
+                "tcp://127.0.0.1:9101": "Conveyor PLC",
+                "tcp://127.0.0.1:9102": "Packaging PLC",
+                "tcp://127.0.0.1:9103": "Safety PLC",
+                "tcp://127.0.0.1:9104": "Palletizing PLC",
+            },
+        }),
+        &[],
+    )
+    .expect("an answer");
+    assert_eq!(
+        labels(&answer),
+        [
+            "Simulator",
+            "Conveyor PLC",
+            "Packaging PLC",
+            "Safety PLC",
+            "Palletizing PLC"
+        ]
+    );
+    assert_eq!(
+        ids(&answer),
+        [
+            "simulator",
+            "project",
+            "tcp://127.0.0.1:9102",
+            "tcp://127.0.0.1:9103",
+            "tcp://127.0.0.1:9104"
+        ]
+    );
+}
+
+/// Specification 25 §5.1: the name Devices & Connections gives the project's endpoint comes before
+/// the resource name, and the project's runtime and another of the same name are each followed by
+/// where they run, the project's by its own endpoint. Catches a name typed in Devices &
+/// Connections that the picker ignores, two entries "Cpu" that cannot be told apart, and the
+/// project's runtime placed on this computer while it answers on another host.
+#[test]
+fn the_project_runtime_is_named_like_any_other() {
+    let mut project = with_project(snapshot("simulate", "stopped", ""), true);
+    project["projectEndpoint"] = json!("tcp://192.168.0.20:18080");
+    project["projectLabel"] = json!("Cpu");
+    let names = [("tcp://10.0.0.2:9901".to_owned(), "cpu".to_owned())];
+    let argument = json!({ "snapshot": project, "fleetEndpoints": ["tcp://10.0.0.2:9901"] });
+    let both = answer(argument.clone(), &names).expect("an answer");
+    assert_eq!(
+        labels(&both),
+        [
+            "Simulator",
+            "Cpu (192.168.0.20:18080)",
+            "cpu (10.0.0.2:9901)"
+        ]
+    );
+    let renamed = [
+        names[0].clone(),
+        (
+            "tcp://192.168.0.20:18080".to_owned(),
+            "Filler PLC".to_owned(),
+        ),
+    ];
+    let named = answer(argument, &renamed).expect("an answer");
+    assert_eq!(labels(&named), ["Simulator", "Filler PLC", "cpu"]);
+}
+
 /// The list is the Simulator, the managed runtimes, the configured runtimes (each once, blank ones
 /// left out), then the runtime the extension is online with when nothing names it and no managed
 /// runtime has its endpoint. Catches a duplicated remote, a blank entry, and a second entry for a
@@ -282,10 +449,10 @@ fn a_runtime_has_the_name_the_extension_gave() {
     assert_eq!(target["label"], "Cpu", "the side panel's Target agrees");
     assert_eq!(target["statusLabel"], "Debugging disabled");
 
-    // The project's own runtime keeps that name on every surface, whatever Connect called it.
+    // The project's own runtime keeps its own name on every surface, whatever Connect called it.
     let mut own = with_project(disabled.clone(), true);
     own["projectEndpoint"] = json!(endpoint);
-    assert_eq!(name(own, true), "This project's runtime");
+    assert_eq!(name(own, true), PROJECT_NAME);
 
     let mut unnamed = disabled.clone();
     unnamed["failure"]["label"] = json!("  ");
@@ -304,10 +471,15 @@ fn a_runtime_has_the_name_the_extension_gave() {
 
 const PROJECT_ENDPOINT: &str = "unix:///home/user/tank/.trust-runtime/control.sock";
 
-/// `snapshot` with the project's own runtime at [`PROJECT_ENDPOINT`], answering or not.
+/// The name Live Values reports for the project's own runtime: its resource name (§5.1).
+const PROJECT_NAME: &str = "Tank PLC";
+
+/// `snapshot` with the project's own runtime at [`PROJECT_ENDPOINT`], answering or not, named
+/// [`PROJECT_NAME`].
 fn with_project(mut snapshot: Value, reachable: bool) -> Value {
     snapshot["projectEndpoint"] = json!(PROJECT_ENDPOINT);
     snapshot["projectReachable"] = json!(reachable);
+    snapshot["projectLabel"] = json!(PROJECT_NAME);
     snapshot
 }
 
@@ -330,15 +502,16 @@ fn a_runtime_that_answers_without_a_session_is_not_connected_on_any_surface() {
         "snapshot": own,
         "selectedId": "project",
     }));
-    assert_eq!(answer["selected"]["label"], "This project's runtime");
+    assert_eq!(answer["selected"]["label"], PROJECT_NAME);
     assert_eq!(answer["selected"]["statusLabel"], "Not connected");
 }
 
-/// The project's own runtime is listed as `This project's runtime` after the managed runtimes and
-/// before the configured ones while it answers, as a runtime to connect to whose selection names no
-/// endpoint; while it does not answer and is not selected, it is not listed (specification 25
-/// §5.1). Catches a runtime started from the command line that the picker never offers, a stale
-/// endpoint file listed as a runtime, and an entry that points the settings at today's endpoint.
+/// The project's own runtime is listed by its own name after the managed runtimes and before the
+/// configured ones while it answers, as a runtime to connect to whose selection names no endpoint;
+/// while it does not answer and is not selected, it is not listed (specification 25 §5.1).
+/// Catches a runtime started from the command line that the picker never offers, a stale endpoint
+/// file listed as a runtime, an entry that points the settings at today's endpoint, and the
+/// project's runtime named by its relation to the project, as if a project had one runtime.
 #[test]
 fn the_project_runtime_is_listed_while_it_answers() {
     let answer = select(json!({
@@ -352,7 +525,7 @@ fn the_project_runtime_is_listed_while_it_answers() {
         ["simulator", "cell1", "project", "tcp://10.0.0.2:9901"]
     );
     let project = &answer["options"][2];
-    assert_eq!(project["label"], "This project's runtime");
+    assert_eq!(project["label"], PROJECT_NAME);
     assert_eq!(project["kind"], "remote");
     assert_eq!(project["project"], true);
     assert_eq!(project["runEndpoint"], Value::Null);
@@ -406,6 +579,12 @@ fn the_project_runtime_status() {
         ),
     ];
     for (snapshot, status, status_label) in cases {
+        // Without a name or an endpoint reported, the project's runtime is `runtime`.
+        let expected_label = if snapshot.get("projectLabel").is_some() {
+            PROJECT_NAME
+        } else {
+            "runtime"
+        };
         let answer = select(json!({
             "action": "selection",
             "snapshot": snapshot,
@@ -414,12 +593,12 @@ fn the_project_runtime_status() {
         let selected = &answer["selected"];
         assert_eq!(answer["selectionValid"], true, "{snapshot}");
         assert_eq!(selected["id"], "project", "{snapshot}");
-        assert_eq!(selected["label"], "This project's runtime", "{snapshot}");
+        assert_eq!(selected["label"], expected_label, "{snapshot}");
         assert_eq!(selected["status"], status, "{snapshot}");
         assert_eq!(selected["statusLabel"], status_label, "{snapshot}");
-        let waits = (status == "unreachable").then(|| {
-            json!({ "state": "Not running", "reason": "This project's runtime is not running." })
-        });
+        let waits = (status == "unreachable").then(
+            || json!({ "state": "Not running", "reason": "The selected runtime is not running." }),
+        );
         assert_eq!(selected["controller"]["absent"], json!(waits), "{snapshot}");
     }
 }
@@ -440,7 +619,7 @@ fn the_project_runtime_is_its_only_entry() {
     assert_eq!(answer["selectionValid"], true);
     assert_eq!(answer["selected"]["id"], "project");
     assert_eq!(answer["selected"]["status"], "connected");
-    assert_eq!(answer["selected"]["label"], "This project's runtime");
+    assert_eq!(answer["selected"]["label"], PROJECT_NAME);
 
     let mut gone = with_project(snapshot("online", "stopped", PROJECT_ENDPOINT), false);
     gone["endpointReachable"] = json!(false);
@@ -651,7 +830,7 @@ fn the_selected_target_names_what_the_controller_bar_reads() {
     project["projectReachable"] = json!(false);
     assert_eq!(
         controller(project, "project")["absent"],
-        json!({ "state": "Not running", "reason": "This project's runtime is not running." })
+        json!({ "state": "Not running", "reason": "The selected runtime is not running." })
     );
     let mut probed = snapshot("online", "stopped", "tcp://10.0.0.2:9901");
     probed["endpointProbed"] = json!(true);

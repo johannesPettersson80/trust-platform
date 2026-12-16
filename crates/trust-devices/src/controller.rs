@@ -1,8 +1,9 @@
 //! The sidebar's controller bar (specification 25 §6.1). From the facts of the selected target it
 //! decides the state in words, every control with its label, whether it is available and why
-//! not, the confirmation it asks and the control request it sends, whether the speed row shows,
-//! and the next-step line. The language server gathers the facts and sends the request the user
-//! chose; the extension draws this answer and maps each control's `id` to its icon.
+//! not, the confirmation it asks and the control request it sends, the speed row, and the line
+//! that says why the target needs attention. The language server gathers the facts and sends the
+//! request the user chose; the extension draws this answer and maps each control's `id` to its
+//! icon.
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -14,10 +15,12 @@ use crate::view::status::{ProgramControl, ProgramState, RuntimeStatus};
 
 pub mod names;
 mod sending;
+mod speed;
 #[cfg(test)]
 mod tests;
 
 pub use sending::Sending;
+pub use speed::{speed_request, SpeedRow};
 
 /// The restart mode that `Start` sends after a Stop: `warm`, so the RETAIN variables keep the
 /// values they had when the program stopped and every other variable takes its initial value, as
@@ -132,8 +135,7 @@ pub enum TargetKind {
     /// A runtime.
     #[default]
     Runtime,
-    /// The open project's own runtime, `This project's runtime`, whose second line names its
-    /// resource beside where it runs.
+    /// The open project's own runtime, whose location names its resource beside where it runs.
     ProjectRuntime,
 }
 
@@ -199,7 +201,8 @@ pub struct Control {
     /// Why it is not available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Whether it is the one filled-primary control: the one the next step names.
+    /// Whether it is the main action of the state (Connect, Download, Start or Resume) and can
+    /// act now. The side panel draws no control filled.
     pub primary: bool,
     /// The question it asks before it acts.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -276,8 +279,13 @@ pub struct Bar {
     pub location: Option<String>,
     /// The state in words.
     pub state: String,
-    /// The colour of the state's dot.
+    /// The colour of the state, as the status bar shows it.
     pub tone: Tone,
+    /// The colour of the status line's dot. A runtime that the window connects to has a green dot
+    /// while it is connected, whatever the state of its program, a red one when its program
+    /// faulted or it does not answer, and a neutral one before Connect, as the owner approved the
+    /// bar on 14 December 2026. Any other target's dot has the colour of its state.
+    pub dot: Tone,
     /// `Connect` or `Disconnect`, for a runtime that the extension does not launch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<Control>,
@@ -293,11 +301,37 @@ pub struct Bar {
     pub online_change: Control,
     /// `Debug`, or `End Debug` while a debug session of the extension is attached.
     pub debug: Control,
-    /// Whether the simulation speed row shows.
-    pub speed: bool,
-    /// The next step.
+    /// The simulation speed row; `None` hides it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speed: Option<SpeedRow>,
+    /// Why the target needs attention: it does not answer, could not start or faulted, its
+    /// debugging is disabled, or a compile error holds Start back. The usual next step is shown
+    /// by the speed row and the controls' reasons instead, as in the approved bar.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+    /// The id of the control that the toolbar's run place shows: `stop` while the program runs,
+    /// is held by a debugger, is faulted, is starting or is stopping; else `start`, which reads
+    /// `Resume` while the program is paused.
+    pub run: &'static str,
+    /// The id of the control that the toolbar's transfer place shows: `onlineChange` while the
+    /// program has a scan to act on, else `download`.
+    pub transfer: &'static str,
+    /// The status line's words: the state, after `Connected · ` for a runtime that the window is
+    /// connected to, and without the debugger, which `debugger` shows.
+    pub line: String,
+    /// The mark at the end of the status line while a debugger is attached or holds the program.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub debugger: Option<DebuggerMark>,
+}
+
+/// The status line's mark of a debugger: `kind` `attached` or `breakpoint`, and its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DebuggerMark {
+    /// `attached` while a debug session of the extension is attached, `breakpoint` while a
+    /// debugger holds the program.
+    pub kind: &'static str,
+    /// The mark's words.
+    pub label: &'static str,
 }
 
 impl Bar {
@@ -388,6 +422,25 @@ impl Phase {
         }
     }
 
+    /// The control that the toolbar's run place shows (specification 25 §6.1).
+    fn run(self) -> &'static str {
+        match self {
+            Self::Running | Self::Held | Self::Faulted | Self::Starting | Self::Stopping => "stop",
+            Self::NotConnected | Self::Unknown | Self::NoProgram | Self::Stopped | Self::Paused => {
+                "start"
+            }
+        }
+    }
+
+    /// The control that the toolbar's transfer place shows (specification 25 §6.1).
+    fn transfer(self) -> &'static str {
+        if self.live() {
+            "onlineChange"
+        } else {
+            "download"
+        }
+    }
+
     fn tone(self) -> Tone {
         match self {
             Self::Running => Tone::Running,
@@ -410,6 +463,9 @@ impl Phase {
     }
 }
 
+/// The reason `debug_hold` names for a hold at a breakpoint (specification 13, "Stopped Events").
+const BREAKPOINT_HOLD: &str = "breakpoint";
+
 /// The bar of the target that `facts` describe.
 #[must_use]
 pub fn bar(facts: &Facts<'_>) -> Bar {
@@ -421,26 +477,61 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
     let failure = facts
         .failure
         .filter(|_| facts.owner != Owner::Session && phase == Phase::Stopped);
-    let mut state = absent
-        .map_or(phase.words(), |absent| absent.state)
-        .to_owned();
+    let words = absent.map_or(phase.words(), |absent| absent.state);
+    let mut state = words.to_owned();
     if facts.debugging && phase.live() {
         state.push_str(texts::DEBUGGING);
     }
-    let speed = facts.owner == Owner::Simulator
-        || status
-            .as_ref()
-            .is_some_and(|status| status.simulation_enabled);
+    // The status line names a debugger's hold with its mark, after the state `Paused`.
+    let shown = if phase == Phase::Held {
+        texts::PAUSED
+    } else {
+        words
+    };
+    // The status line of a runtime that the window connects to says whether it is connected
+    // (`Disconnected`, `Connected · Running`), as the owner approved the bar on 14 December 2026.
+    let line = match facts.owner {
+        Owner::Session if facts.connected && phase == Phase::NoProgram => {
+            texts::connected_line(texts::EMPTY)
+        }
+        Owner::Session if facts.connected => texts::connected_line(shown),
+        Owner::Session if absent.is_none() => texts::DISCONNECTED.to_owned(),
+        _ => shown.to_owned(),
+    };
+    // Only a hold that the runtime reports as a breakpoint's is marked `Breakpoint`: a pause or
+    // a step of the debugger holds the program as well, and is no breakpoint.
+    let at_breakpoint = phase == Phase::Held
+        && status.as_ref().and_then(|status| status.hold.as_deref()) == Some(BREAKPOINT_HOLD);
+    let debugger = if at_breakpoint {
+        Some(DebuggerMark {
+            kind: "breakpoint",
+            label: texts::BREAKPOINT,
+        })
+    } else {
+        (facts.debugging && phase.live()).then_some(DebuggerMark {
+            kind: "attached",
+            label: texts::DEBUGGER_ATTACHED,
+        })
+    };
+    let speed = speed::row(facts, phase, status.as_ref(), absent.is_some());
     let launches = facts.owner != Owner::Session;
     let simulator = facts.owner == Owner::Simulator;
+    let tone = if absent.is_some() || failure.is_some() {
+        Tone::Faulted
+    } else {
+        phase.tone()
+    };
+    let dot = match facts.owner {
+        Owner::Session if tone == Tone::Faulted => Tone::Faulted,
+        Owner::Session if facts.connected => Tone::Running,
+        Owner::Session => Tone::Neutral,
+        Owner::Simulator | Owner::Managed => tone,
+    };
     let mut bar = Bar {
         location: location(facts),
         state,
-        tone: if absent.is_some() || failure.is_some() {
-            Tone::Faulted
-        } else {
-            phase.tone()
-        },
+        tone,
+        dot,
         session: (facts.owner == Owner::Session).then(|| session(facts, absent)),
         start: gated(
             start(facts, phase, status.as_ref()),
@@ -459,9 +550,13 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
             .map(|absent| absent.reason.to_owned())
             .or_else(|| failure.map(texts::start_failed))
             .or_else(|| next(facts, phase, status.as_ref())),
+        run: phase.run(),
+        transfer: phase.transfer(),
+        line,
+        debugger,
     };
     mark_primary(&mut bar, phase);
-    // A main action that the compile gate holds back says why in the next-step line.
+    // A main action that the compile gate holds back says why in the attention line.
     if let Some(reason) = main_control(&mut bar, phase)
         .filter(|control| !control.enabled && control.id == "start")
         .and_then(|control| control.reason.clone())
@@ -776,19 +871,11 @@ fn debug(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Con
     }
 }
 
+/// The attention line of a faulted program and of a connected runtime that keeps debugging
+/// disabled; `None` for every other state.
 fn next(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Option<String> {
-    let step = match phase {
-        Phase::NotConnected => Some(texts::NEXT_CONNECT.to_owned()),
-        Phase::NoProgram => Some(texts::NEXT_NO_PROGRAM.to_owned()),
-        Phase::Stopped if facts.owner == Owner::Session => match &facts.installed {
-            Installed::Program { sequence, sha256 } => Some(texts::next_stopped(*sequence, sha256)),
-            Installed::Empty | Installed::Unknown => None,
-        },
-        Phase::Faulted => Some(texts::next_faulted(
-            status.and_then(|status| status.fault.as_deref()),
-        )),
-        _ => None,
-    };
+    let step = (phase == Phase::Faulted)
+        .then(|| texts::next_faulted(status.and_then(|status| status.fault.as_deref())));
     let debugging_disabled = facts.owner == Owner::Session
         && phase.live()
         && status.is_some_and(|status| status.debug_enabled == Some(false));
@@ -799,14 +886,14 @@ fn next(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Opti
     }
 }
 
-/// Fills the one control that the next step names: Connect, Download, Start or Resume.
+/// Marks the main action of the state: Connect, Download, Start or Resume.
 fn mark_primary(bar: &mut Bar, phase: Phase) {
     if let Some(control) = main_control(bar, phase) {
         control.primary = control.enabled;
     }
 }
 
-/// The main action of the state, which the next step names.
+/// The main action of the state.
 fn main_control(bar: &mut Bar, phase: Phase) -> Option<&mut Control> {
     match phase {
         Phase::NotConnected => bar.session.as_mut(),

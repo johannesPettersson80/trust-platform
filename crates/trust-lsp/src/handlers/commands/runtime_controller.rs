@@ -20,6 +20,12 @@
 //!   is never followed by the same request.
 //! - `controllerDeploy` `{ …the same, control, expected, confirmed?, runtime }`: a Download or an
 //!   Online Change (`deploy`), which builds the saved project in `folder` for the target first.
+//! - `controllerSpeed` `{ …the same, expected, speed }`: the speed of a runtime that the window
+//!   connects to, sent when the bar's speed row still offers a change for the target it was drawn
+//!   for, then saved as the project's speed in `folder` (specification 35, B9.2).
+//!
+//! The bar's speed row of a target whose runtime gives no speed shows the speed that the project
+//! in `folder` saves, which its next start runs at.
 //!
 //! A request goes to the target's `endpoint` with its `authToken`; the Simulator without an
 //! endpoint is reached at the control that the language server named for `folder` (§6.8), and a
@@ -31,10 +37,13 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use trust_devices::controller::{
-    bar, Absent, Control, Facts, Gate, Installed, Owner, Process, Sending, TargetKind,
+    bar, speed_request, Absent, Bar, Control, Facts, Gate, Installed, Owner, Process, Sending,
+    TargetKind,
 };
 use trust_devices::texts::controller as texts;
+use trust_runtime::scheduler::validate_time_scale;
 
+use super::project::{save_time_scale, saved_time_scale};
 use super::run_targets::connect::{
     authenticate, debug_disabled, ConnectArgs, Network, OPEN_DEVICES,
 };
@@ -44,6 +53,8 @@ use crate::state::controller::Connection;
 use crate::state::ServerState;
 
 mod deploy;
+#[cfg(test)]
+mod speed_tests;
 #[cfg(test)]
 mod tests;
 
@@ -129,6 +140,16 @@ struct ActArgs {
     expected: Value,
     #[serde(default)]
     confirmed: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SpeedArgs {
+    #[serde(flatten)]
+    target: Target,
+    #[serde(default)]
+    expected: Value,
+    speed: i64,
 }
 
 /// The target's facts as they were read.
@@ -251,8 +272,66 @@ pub(super) fn disconnect(state: &ServerState, argument: &Value) -> Value {
 pub(super) fn answer(state: &ServerState, argument: Value) -> Result<Value, String> {
     let target: Target = decode(argument)?;
     let observed = observe(state, &target)?;
-    let bar = bar(&facts(&target, &observed));
+    let mut bar = bar(&facts(&target, &observed));
+    with_saved_speed(&mut bar, &target);
     Ok(json!({ "ok": true, "bar": bar, "expected": observed.expected() }))
+}
+
+/// The speed row of a target whose runtime gives no speed shows the speed that the project in the
+/// target's folder saves, which its next start runs at (specification 35, B9.2).
+fn with_saved_speed(bar: &mut Bar, target: &Target) {
+    let Some(row) = bar
+        .speed
+        .as_mut()
+        .filter(|row| row.text.is_none() && row.reason.is_none())
+    else {
+        return;
+    };
+    let scale = non_blank(target.folder.as_deref())
+        .map_or(1, |folder| saved_time_scale(Path::new(&folder)));
+    row.text = Some(texts::speed("", scale));
+    row.scale = Some(scale);
+}
+
+/// `controllerSpeed`: the speed of a runtime that the window connects to, sent after the target is
+/// read again, then saved as the project's speed.
+pub(super) fn speed(state: &ServerState, argument: Value) -> Result<Value, String> {
+    let args: SpeedArgs = decode(argument)?;
+    let scale = validate_time_scale(args.speed)
+        .map_err(|message| format!("The simulation speed {message}."))?;
+    let _one = state.controller.command.try_lock().ok_or(texts::BUSY)?;
+    let _sending = sending(state, &args.target)?;
+    let observed = observe(state, &args.target)?;
+    if observed.owner != Owner::Session {
+        return Err(texts::OWN_COMMAND.to_owned());
+    }
+    if observed.expected() != args.expected {
+        return Err(texts::CHANGED.to_owned());
+    }
+    let row = bar(&facts(&args.target, &observed))
+        .speed
+        .ok_or(texts::CHANGED)?;
+    if let Some(reason) = row.reason {
+        return Err(reason);
+    }
+    let Reach { endpoint, token } = reach(state, &args.target);
+    let endpoint = endpoint.ok_or(texts::CHANGED)?;
+    let request = speed_request(scale);
+    match send(
+        &endpoint,
+        token.as_deref(),
+        request.kind,
+        request.params,
+        ACT_TIMEOUT,
+    ) {
+        Outcome::Result(_) => {}
+        Outcome::Refused { error, .. } => return Err(texts::refused(&error)),
+        Outcome::Transport(_) | Outcome::Malformed(_) => return Err(texts::NO_ANSWER.to_owned()),
+    }
+    if let Some(folder) = non_blank(args.target.folder.as_deref()) {
+        save_time_scale(Path::new(&folder), scale)?;
+    }
+    Ok(json!({ "ok": true, "message": texts::speed_changed(scale) }))
 }
 
 /// `controllerAct`: the chosen control's request, after the target is read again.

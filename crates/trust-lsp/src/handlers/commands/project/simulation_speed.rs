@@ -70,10 +70,7 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
         } => {
             let speed = validate_time_scale(speed)
                 .map_err(|message| format!("The simulation speed {message}."))?;
-            let file = simulation_file(&folder);
-            let text = read_file(&file)?;
-            std::fs::write(&file, with_time_scale(text.as_deref(), speed))
-                .map_err(|error| format!("Could not save {}: {error}", file.display()))?;
+            let file = save_time_scale(&folder, speed)?;
             let live = target
                 .filter(applies_at_once)
                 .map(|_| json!({ "request": "config.set", "params": { "simulation.time_scale": speed } }));
@@ -86,6 +83,25 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
 /// a control endpoint (specification 35, A2.4: the selected target decides where a speed goes).
 fn applies_at_once(target: &Target) -> bool {
     target.kind == "simulator" && target.status == "running" && !target.endpoint.trim().is_empty()
+}
+
+/// The speed that the `simulation.toml` of the project in `folder` saves: 1 when it saves none.
+pub(in crate::handlers::commands) fn saved_time_scale(folder: &Path) -> u32 {
+    read_file(&simulation_file(folder))
+        .ok()
+        .map_or(1, |text| saved_speed(text.as_deref()))
+}
+
+/// Saves `scale` as the speed of the project in `folder`, and gives the file it is saved in.
+pub(in crate::handlers::commands) fn save_time_scale(
+    folder: &Path,
+    scale: u32,
+) -> Result<PathBuf, String> {
+    let file = simulation_file(folder);
+    let text = read_file(&file)?;
+    std::fs::write(&file, with_time_scale(text.as_deref(), scale))
+        .map_err(|error| format!("Could not save {}: {error}", file.display()))?;
+    Ok(file)
 }
 
 fn simulation_file(folder: &Path) -> PathBuf {

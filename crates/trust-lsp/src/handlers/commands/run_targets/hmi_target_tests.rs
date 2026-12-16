@@ -106,10 +106,11 @@ fn a_runtime_without_a_session_has_the_status_bar_name() {
     let mut own = snapshot("online", "stopped", project, true, None);
     own["projectEndpoint"] = json!(project);
     own["projectReachable"] = json!(true);
+    own["projectLabel"] = json!("Tank PLC");
     own["failure"] = json!({ "kind": "debug_disabled", "endpoint": project, "label": "Cpu" });
     assert_eq!(
         target_of(own),
-        json!({ "endpoint": project, "label": "This project's runtime", "simulator": false })
+        json!({ "endpoint": project, "label": "Tank PLC", "simulator": false })
     );
 }
 

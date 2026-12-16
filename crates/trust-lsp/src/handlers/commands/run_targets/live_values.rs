@@ -5,11 +5,13 @@
 //! configuration never make a target simulated.
 //!
 //! - `liveValues` `{ runtimeMode, endpoint?, authToken?, endpointEnabled?, inlineValuesEnabled?,
-//!   session?, projectEndpoint? }`, `session` the debug session's configuration (`request`,
-//!   `endpoint`, `authToken`, `controlEndpoint`, `controlAuthToken`, `targetLabel`) or `null`, and
-//!   `projectEndpoint` the workspace project's own control endpoint: `{ ok: true, status,
-//!   adsReport }`, `status` the panel's runtime status with the name of its runtime (specification
-//!   25 §6.9), what each section's rows may do and whether the project's own runtime answers, and
+//!   session?, projectEndpoint?, projectFolder? }`, `session` the debug session's configuration
+//!   (`request`, `endpoint`, `authToken`, `controlEndpoint`, `controlAuthToken`, `targetLabel`) or
+//!   `null`, `projectEndpoint` the workspace project's own control endpoint and `projectFolder` its
+//!   runtime folder: `{ ok: true, status, adsReport }`, `status` the panel's runtime status with
+//!   the name of its runtime (specification 25 §6.9), the name of the project's own runtime
+//!   (`projectLabel`, §5.1), what each section's rows may do and whether the project's own runtime
+//!   answers, and
 //!   `adsReport` the runtime's `ads.status` answer while an online target answers without a
 //!   session. Without a session, the window's connection to the target (§6.1) is read as the
 //!   target, with the token Connect authenticated with, and `windowConnection` says so: Live
@@ -17,14 +19,18 @@
 //! - `speed` `{ endpoint, authToken? }`: `{ ok: true, read }`, the simulation facts and speeds that
 //!   the runtime's `status` reports, `null` when it cannot be read.
 
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use trust_devices::controller::names;
 
+use super::project_name::project_name;
 use super::request::{reachable, send, Outcome};
-use super::selection::{is_project_runtime, PROJECT_LABEL};
+use super::selection::{is_project_runtime, with_saved_names};
 use super::{decode, non_blank};
 use crate::handlers::commands::live_io::window_connection;
 use crate::state::ServerState;
@@ -90,9 +96,23 @@ struct LiveArgs {
     /// --json` reports it (specification 11 §6.8.0a).
     #[serde(default)]
     project_endpoint: Option<String>,
+    /// The workspace project's runtime folder, whose runtime has the project's endpoint.
+    #[serde(default)]
+    project_folder: Option<PathBuf>,
+    /// The names that the user gave runtimes in Devices & Connections, saved for this workspace
+    /// by control endpoint (§5.1).
+    #[serde(default)]
+    endpoint_labels: BTreeMap<String, String>,
     /// The endpoint of the window's connection when it is the connection to the target.
     #[serde(skip)]
     window: Option<String>,
+    /// The name of the project's own runtime (`project_name`), which the answer reports.
+    #[serde(skip)]
+    project_label: Option<String>,
+    /// The runtimes' names by control endpoint, the saved ones first, as the Target list names
+    /// them (§5.1).
+    #[serde(skip)]
+    names: Vec<(String, String)>,
 }
 
 #[derive(Deserialize)]
@@ -123,6 +143,12 @@ pub(super) fn answer(state: &ServerState, action: &str, argument: Value) -> Resu
         args.window = Some(endpoint);
         args.auth_token = token;
     }
+    args.names = with_saved_names(&args.endpoint_labels, &state.devices.runtime_names());
+    args.project_label = project_name(
+        &args.names,
+        args.project_endpoint.as_deref().unwrap_or_default(),
+        args.project_folder.as_deref(),
+    );
     let (status, ads) = live_values(&args, &Network);
     Ok(json!({ "ok": true, "status": status, "adsReport": ads }))
 }
@@ -285,17 +311,27 @@ fn live_values(args: &LiveArgs, runtimes: &dyn Runtimes) -> (Value, Option<Value
         status.insert("cycleIntervalMs".into(), json!(cycle));
     }
     status.insert("runtimeState".into(), json!(state));
-    // The project's own runtime has that name here as in the side panel and the status bar, before
-    // the name a Connect gave the debug session; another runtime has the session's name (§6.9).
+    // A runtime has its own name here as in the Target list, the side panel and the status bar,
+    // before the name a Connect gave the debug session: the project's own runtime its name, and
+    // another runtime the name saved for its endpoint, else the one Devices & Connections gives
+    // it; else the session's name. The Simulator keeps its session's name (§5.1, §6.9).
     let project = non_blank(args.project_endpoint.as_deref()).unwrap_or_default();
-    let label =
-        if (mode == "online" || state == "connected") && is_project_runtime(&endpoint, &project) {
-            Some(PROJECT_LABEL.to_owned())
-        } else {
-            session.and_then(|session| non_blank(session.target_label.as_deref()))
-        };
+    let session_label = || session.and_then(|session| non_blank(session.target_label.as_deref()));
+    let online = mode == "online" || state == "connected";
+    let label = if online && is_project_runtime(&endpoint, &project) {
+        args.project_label.clone().or_else(session_label)
+    } else if online {
+        names::devices_name(&args.names, &endpoint)
+            .map(str::to_owned)
+            .or_else(session_label)
+    } else {
+        session_label()
+    };
     if let Some(label) = label {
         status.insert("targetLabel".into(), json!(label));
+    }
+    if let Some(name) = &args.project_label {
+        status.insert("projectLabel".into(), json!(name));
     }
     status.insert("endpoint".into(), json!(endpoint));
     status.insert("endpointConfigured".into(), json!(!configured.is_empty()));

@@ -4,7 +4,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    bar, Absent, Bar, Control, Facts, Gate, Installed, Owner, Process, Request, TargetKind, Tone,
+    bar, Absent, Bar, Control, DebuggerMark, Facts, Gate, Installed, Owner, Process, Request,
+    TargetKind, Tone,
 };
 
 const NAME: &str = "Line 3";
@@ -77,7 +78,7 @@ fn program_controls(bar: &Bar) -> [&Control; 6] {
 fn a_runtime_known_not_to_answer_waits_before_connect() {
     // Catches a bar that offers Connect, or says only "Not connected", for a runtime whose probe
     // failed or for the project's own runtime that is not running (specification 25 §5.1 and
-    // §6.1): Connect is disabled with the reason, which the next-step line repeats, and the dot is
+    // §6.1): Connect is disabled with the reason, which the attention line repeats, and the dot is
     // red for a target that does not answer. A runtime that is connected is read, whatever the
     // probe said before.
     let absent = Absent {
@@ -128,10 +129,10 @@ fn a_runtime_without_a_connection_offers_only_connect() {
     for control in program_controls(&bar) {
         assert_eq!(reason(control), "Connect to the target first.");
     }
-    assert_eq!(
-        bar.next.as_deref(),
-        Some("Connect to see the program's state and control it.")
-    );
+    // The approved bar says what to do first in the speed row (`Connect first`), not in a line
+    // of its own, and its dot is grey until Connect (owner, 14 December 2026).
+    assert_eq!(bar.next, None);
+    assert_eq!(bar.dot, Tone::Neutral);
 }
 
 #[test]
@@ -156,10 +157,7 @@ fn start_of_a_stopped_program_is_a_warm_restart() {
         "The program is stopped. Download installs a program."
     );
     assert_eq!(reason(&bar.debug), "Start the program before you debug it.");
-    assert_eq!(
-        bar.next.as_deref(),
-        Some("Start runs installed program #3 (0123456789ab).")
-    );
+    assert_eq!(bar.next, None, "the speed row says Start first");
 }
 
 #[test]
@@ -285,10 +283,7 @@ fn an_empty_store_points_to_download() {
         "No program is installed. Download one first."
     );
     assert!(bar.download.enabled && bar.download.primary);
-    assert_eq!(
-        bar.next.as_deref(),
-        Some("No program is installed. Download installs the saved project.")
-    );
+    assert_eq!(bar.next, None, "the speed row says Download first");
 }
 
 #[test]
@@ -400,7 +395,7 @@ fn the_simulator_launches_and_has_no_download() {
         bar.debug.enabled,
         "Debug launches the Simulator under the debugger"
     );
-    assert!(bar.speed);
+    assert!(bar.speed.is_some(), "the Simulator has its speed row");
 
     let running = Facts {
         process: Process::Running,
@@ -428,13 +423,16 @@ fn the_simulator_launches_and_has_no_download() {
 }
 
 #[test]
-fn only_a_simulated_clock_shows_the_speed_row() {
-    // Catches a speed row on a physical PLC.
+fn a_physical_plc_shows_that_it_runs_in_real_time_only() {
+    // Catches a speed change offered for a physical PLC: its row says why its speed stays 1×.
     let answer = status("running", "admin");
-    assert!(!bar(&session(&answer, installed())).speed);
-    let mut simulated = answer.clone();
-    simulated["simulation_enabled"] = json!(true);
-    assert!(bar(&session(&simulated, installed())).speed);
+    let speed = bar(&session(&answer, installed()))
+        .speed
+        .expect("the speed row");
+    assert_eq!(
+        (speed.text.as_deref(), speed.reason.as_deref()),
+        (Some("1×"), Some("Real time only"))
+    );
 }
 
 #[test]
@@ -591,7 +589,7 @@ fn the_project_runtime_names_its_resource_before_where_it_runs() {
 #[test]
 fn the_compile_gate_holds_back_what_builds_or_debugs_the_saved_project_here() {
     // Catches a Simulator started, updated or debugged with errors in Problems, a gated Start
-    // still filled-primary or without its reason in the next-step line, and a connected runtime's
+    // still marked primary or without its reason in the attention line, and a connected runtime's
     // Start, which builds nothing, held back by local errors (specification 25 §6.6).
     let gate = Gate {
         start: Some("Fix 2 errors to start."),
@@ -638,10 +636,7 @@ fn the_compile_gate_holds_back_what_builds_or_debugs_the_saved_project_here() {
         ..session(&status, installed())
     });
     assert!(connected.start.enabled && connected.start.primary);
-    assert_eq!(
-        connected.next.as_deref(),
-        Some("Start runs installed program #3 (0123456789ab).")
-    );
+    assert_eq!(connected.next, None, "no compile error holds it back");
     assert!(
         connected.download.enabled,
         "its own build names its first error"
@@ -649,7 +644,7 @@ fn the_compile_gate_holds_back_what_builds_or_debugs_the_saved_project_here() {
 }
 
 /// Specification 25 §6.1: a Simulator whose last Start failed stays Stopped, in red, and its
-/// next-step line gives the lifecycle's reason until it runs. Catches a failed Start that the bar
+/// attention line gives the lifecycle's reason until it runs. Catches a failed Start that the bar
 /// shows as an ordinary stop, so that the user who pressed Start in Live Values or the sidebar
 /// sees no reason, and a reason that outlives the run that followed.
 #[test]
@@ -696,4 +691,237 @@ fn a_simulator_whose_start_failed_says_why_while_it_stays_stopped() {
         failed.next.as_deref(),
         "the reason does not outlive the run"
     );
+}
+
+#[test]
+fn the_toolbar_places_follow_the_program() {
+    // Catches a toolbar that offers Start for a running program, Download for a program that runs
+    // (so that the user would stop it to change it), or Stop in place of Resume for a paused one:
+    // Start or Stop share one place, Download or Online Change another (specification 25 §6.1).
+    let cases = [
+        (
+            "stopped",
+            installed(),
+            "start",
+            "download",
+            "Connected · Stopped",
+        ),
+        (
+            "stopped",
+            Installed::Empty,
+            "start",
+            "download",
+            "Connected · Empty",
+        ),
+        (
+            "running",
+            installed(),
+            "stop",
+            "onlineChange",
+            "Connected · Running",
+        ),
+        (
+            "paused",
+            installed(),
+            "start",
+            "onlineChange",
+            "Connected · Paused",
+        ),
+        (
+            "faulted",
+            installed(),
+            "stop",
+            "onlineChange",
+            "Connected · Faulted",
+        ),
+    ];
+    for (state, program, run, transfer, line) in cases {
+        let answer = status(state, "admin");
+        let bar = bar(&session(&answer, program));
+        assert_eq!(
+            (bar.run, bar.transfer, bar.line.as_str()),
+            (run, transfer, line),
+            "{state}"
+        );
+        assert_eq!(bar.debugger, None, "{state}: no debugger is attached");
+    }
+}
+
+#[test]
+fn a_runtime_without_a_connection_keeps_start_and_download_in_their_places() {
+    // Catches a status line that says Connected before Connect (the approved `Disconnected`),
+    // and empty toolbar places.
+    let answer = status("running", "admin");
+    let facts = Facts {
+        connected: false,
+        status: None,
+        ..session(&answer, installed())
+    };
+    let bar = bar(&facts);
+    assert_eq!(
+        (bar.run, bar.transfer, bar.line.as_str()),
+        ("start", "download", "Disconnected")
+    );
+    assert_eq!(
+        bar.state, "Not connected",
+        "the status bar's words stay the state's"
+    );
+}
+
+#[test]
+fn the_status_line_marks_the_debugger_apart_from_the_state() {
+    // Catches "Paused in the debugger · Debugging" squeezed into the status line, and a debugger
+    // that the line does not show: the state stays plain and the mark names the debugger
+    // (specification 25 §6.1), while the status bar keeps both (§6.9).
+    let running = status("running", "admin");
+    let attached = bar(&Facts {
+        debugging: true,
+        ..session(&running, installed())
+    });
+    assert_eq!(attached.line, "Connected · Running");
+    assert_eq!(
+        attached.debugger,
+        Some(DebuggerMark {
+            kind: "attached",
+            label: "Debugger attached"
+        })
+    );
+    assert_eq!(attached.state, "Running · Debugging");
+    let mut held = status("paused", "admin");
+    held["debug_hold"] = json!({ "reason": "breakpoint" });
+    let at_breakpoint = bar(&Facts {
+        debugging: true,
+        ..session(&held, installed())
+    });
+    assert_eq!(
+        (
+            at_breakpoint.line.as_str(),
+            at_breakpoint.run,
+            at_breakpoint.transfer
+        ),
+        ("Connected · Paused", "stop", "onlineChange")
+    );
+    assert_eq!(
+        at_breakpoint.debugger,
+        Some(DebuggerMark {
+            kind: "breakpoint",
+            label: "Breakpoint"
+        })
+    );
+    // The debugger's pause holds the program too, but it is no breakpoint: the mark stays
+    // `Debugger attached` (owner, 13 and 14 December 2026).
+    held["debug_hold"] = json!({ "reason": "pause" });
+    let paused = bar(&Facts {
+        debugging: true,
+        ..session(&held, installed())
+    });
+    assert_eq!(paused.line, "Connected · Paused");
+    assert_eq!(
+        paused.debugger,
+        Some(DebuggerMark {
+            kind: "attached",
+            label: "Debugger attached"
+        })
+    );
+}
+
+#[test]
+fn the_simulator_has_the_same_toolbar_places() {
+    // Catches a Simulator toolbar whose places differ from a runtime's, and a Simulator status
+    // line that says Connected, which only a runtime that the window connects to says.
+    let stopped = Facts {
+        owner: Owner::Simulator,
+        name: "Simulator",
+        endpoint: None,
+        process: Process::Stopped,
+        connected: false,
+        status: None,
+        installed: Installed::Unknown,
+        debugging: false,
+        saved_change: true,
+        project: PROJECT,
+        unsaved: 0,
+        gate: Gate::default(),
+        absent: None,
+        failure: None,
+        kind: TargetKind::Runtime,
+    };
+    let idle = bar(&stopped);
+    assert_eq!(
+        (idle.run, idle.transfer, idle.line.as_str()),
+        ("start", "download", "Stopped")
+    );
+    let running = bar(&Facts {
+        process: Process::Running,
+        ..stopped
+    });
+    assert_eq!(
+        (running.run, running.transfer, running.line.as_str()),
+        ("stop", "onlineChange", "Running")
+    );
+}
+
+#[test]
+fn the_dot_of_a_connected_runtime_is_green_whatever_its_program_does() {
+    // Specification 25 §6.1 (owner, 14 December 2026: the approved bar): a runtime that the window
+    // connects to has a grey dot before Connect and a green one while it is connected, also while
+    // its program is empty, stopped or held at a breakpoint; red when its program faulted or it
+    // does not answer. Any other target's dot has its state's colour. Catches a connected,
+    // stopped runtime drawn with a grey dot, as if it were not connected, and a faulted program
+    // drawn green.
+    let disconnected = bar(&Facts {
+        connected: false,
+        status: None,
+        ..session(&Value::Null, Installed::Unknown)
+    });
+    assert_eq!(disconnected.dot, Tone::Neutral);
+    let absent = Absent {
+        state: "Not reachable",
+        reason: "Not reachable — open Devices & Connections to start or diagnose this runtime.",
+    };
+    let unreachable = bar(&Facts {
+        connected: false,
+        status: None,
+        absent: Some(absent),
+        ..session(&Value::Null, Installed::Unknown)
+    });
+    assert_eq!(unreachable.dot, Tone::Faulted);
+    let stopped = status("stopped", "admin");
+    let mut held = status("paused", "admin");
+    held["debug_hold"] = json!({ "reason": "breakpoint" });
+    let running = status("running", "admin");
+    for (answer, installed, line) in [
+        (&stopped, Installed::Empty, "Connected · Empty"),
+        (&stopped, installed(), "Connected · Stopped"),
+        (&running, installed(), "Connected · Running"),
+        (&held, installed(), "Connected · Paused"),
+    ] {
+        let connected = bar(&session(answer, installed));
+        assert_eq!(
+            (connected.line.as_str(), connected.dot),
+            (line, Tone::Running)
+        );
+    }
+    let mut faulted = status("faulted", "admin");
+    faulted["fault"] = json!("division by zero");
+    assert_eq!(bar(&session(&faulted, installed())).dot, Tone::Faulted);
+    let simulator = |process| Facts {
+        owner: Owner::Simulator,
+        name: "Simulator",
+        endpoint: None,
+        process,
+        connected: false,
+        status: None,
+        installed: Installed::Unknown,
+        debugging: false,
+        saved_change: false,
+        project: PROJECT,
+        unsaved: 0,
+        gate: Gate::default(),
+        absent: None,
+        failure: None,
+        kind: TargetKind::Runtime,
+    };
+    assert_eq!(bar(&simulator(Process::Stopped)).dot, Tone::Neutral);
+    assert_eq!(bar(&simulator(Process::Running)).dot, Tone::Running);
 }

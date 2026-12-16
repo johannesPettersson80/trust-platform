@@ -71,10 +71,12 @@ fn connect_reads_status_and_changes_nothing() {
     assert_eq!(bar["bar"]["state"], "Stopped");
     assert_eq!(bar["bar"]["location"], "on this computer");
     assert_eq!(bar["bar"]["session"]["id"], "disconnect");
+    assert_eq!(bar["bar"]["line"], "Connected · Stopped");
     assert_eq!(
-        bar["bar"]["next"],
-        "Start runs installed program #3 (0123456789ab)."
+        bar["bar"]["dot"], "running",
+        "a connected runtime's dot is green"
     );
+    assert_eq!(bar["bar"]["next"], Value::Null);
     assert_eq!(
         bar["expected"],
         json!({
