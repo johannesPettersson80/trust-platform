@@ -53,6 +53,8 @@ pub struct RuntimeConfig {
     pub observability: HistorianConfig,
     pub ads: AdsRuntimeConfig,
     pub ads_server: AdsServerRuntimeConfig,
+    /// `[runtime.enip]`: the EtherNet/IP connections (specification 50 §5 item 1).
+    pub enip: EnipRuntimeConfig,
     pub opcua_client: OpcUaClientRuntimeConfig,
     /// `[runtime.s7]`: whether the S7 connections of `s7.toml` run (specification 51 §4).
     pub s7: S7RuntimeConfig,
@@ -548,6 +550,22 @@ impl Default for AdsRuntimeConfig {
     }
 }
 
+/// `[runtime.enip]` (specification 50 §5 item 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnipRuntimeConfig {
+    pub enabled: bool,
+    pub config_path: PathBuf,
+}
+
+impl Default for EnipRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            config_path: PathBuf::from("enip.toml"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpcUaClientRuntimeConfig {
     pub enabled: bool,
@@ -603,6 +621,8 @@ pub struct RuntimeBundle {
     pub io: IoConfig,
     pub ads: Option<crate::ads::AdsClientConfig>,
     pub ads_config_hash: Option<String>,
+    /// The connections of `enip.toml`, when `[runtime.enip]` is on (specification 50 §5).
+    pub enip: Option<crate::enip::EnipConfig>,
     pub opcua_client: Option<crate::opcua::OpcUaClientConfig>,
     pub opcua_client_config_hash: Option<String>,
     /// The connections of `s7.toml`, when `[runtime.s7]` switches them on (specification 51 §4).

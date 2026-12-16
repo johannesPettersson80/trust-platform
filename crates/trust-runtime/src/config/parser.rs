@@ -191,6 +191,9 @@ struct RuntimeSection {
     /// The Beckhoff ADS server: lets external ADS clients read, and where allowed write, selected
     /// globals of this runtime. Only plain, unencrypted ADS is served. Absent: off.
     ads_server: Option<AdsServerSection>,
+    /// The EtherNet/IP client: reads and writes the tags of Logix controllers, as described in
+    /// `enip.toml`. Absent: off.
+    enip: Option<EnipSection>,
     /// The OPC UA client: reads selected nodes from external OPC UA servers, as described in
     /// `opcua_client.toml`. Absent: off.
     opcua_client: Option<OpcUaClientSection>,
@@ -740,6 +743,17 @@ struct S7Section {
     enabled: Option<bool>,
     /// The S7 file with the CPUs and the points to read and write. A relative path is in the
     /// project folder. Absent: `s7.toml`.
+    config_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EnipSection {
+    /// Starts the EtherNet/IP connections described in `config_path` when the runtime starts.
+    /// Needs that file. Absent: `false`.
+    enabled: Option<bool>,
+    /// The EtherNet/IP file with the connections and the points to exchange. A relative path is
+    /// in the project folder. Absent: `enip.toml`.
     config_path: Option<String>,
 }
 

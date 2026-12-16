@@ -16,4 +16,5 @@
 | use MQTT | [MQTT](external-systems/mqtt.md) |
 | use OPC UA | [OPC UA](external-systems/opc-ua.md) |
 | use Beckhoff ADS / TwinCAT symbols | [Beckhoff ADS](external-systems/ads.md) |
+| read and write the tags of a Logix controller | [EtherNet/IP](external-systems/ethernet-ip.md) |
 | use EtherCAT, GPIO, simulated, or loopback I/O | [Devices And Fieldbus](devices-and-fieldbus/index.md) |

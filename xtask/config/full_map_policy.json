@@ -196,6 +196,14 @@
     },
     {
       "from": "trust-runtime",
+      "to": "trust-enip",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "EtherNet/IP communication (specification 50)",
+      "rationale": "The EtherNet/IP driver's connections and the Comm library's message block build and check every frame with the one EtherNet/IP protocol crate (specification 50); trust-enip has no dependencies."
+    },
+    {
+      "from": "trust-runtime",
       "to": "trust-tcads-native",
       "kind": "normal",
       "status": "allowed",

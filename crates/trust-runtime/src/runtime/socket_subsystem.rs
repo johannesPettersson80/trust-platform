@@ -20,7 +20,7 @@ mod traffic;
 mod written;
 
 pub use self::traffic::{new_traffic, LinkView, SharedTraffic, TrafficStore};
-pub(super) use self::written::Written;
+pub(super) use self::written::{buffer_variable, Written};
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -897,7 +897,7 @@ fn enumerated(type_name: &SmolStr, name: &str, value: i64) -> Value {
 }
 
 /// The buffer the in-out member at `member` names, after the checks of a dereference (§2 item 5).
-fn buffer_at<P: ProgramRead + ?Sized>(
+pub(super) fn buffer_at<P: ProgramRead + ?Sized>(
     program: &P,
     member: Option<Located>,
 ) -> Result<Buffer, OutOfReach> {
@@ -958,12 +958,12 @@ fn blocks_of<P: ProgramRead + ?Sized>(program: &P) -> Vec<(SmolStr, Located, boo
 }
 
 /// The value at the member `at`, when the block has it and it reads.
-fn read<P: ProgramRead + ?Sized>(program: &P, at: Option<Located>) -> Option<Value> {
+pub(super) fn read<P: ProgramRead + ?Sized>(program: &P, at: Option<Located>) -> Option<Value> {
     program.read_at(&at?).ok()
 }
 
 /// The count at the member `at`; 0 when it does not read as one.
-fn count<P: ProgramRead + ?Sized>(program: &P, at: Option<Located>) -> u32 {
+pub(super) fn count<P: ProgramRead + ?Sized>(program: &P, at: Option<Located>) -> u32 {
     match read(program, at) {
         Some(Value::UDInt(count)) => count,
         _ => 0,
@@ -972,7 +972,7 @@ fn count<P: ProgramRead + ?Sized>(program: &P, at: Option<Located>) -> u32 {
 
 /// Writes a member the block declares through the runtime's checks. A member the runtime refuses
 /// keeps its value; the block shows the rest.
-fn write(program: &mut dyn ProgramWrite, at: Option<Located>, value: Value) {
+pub(super) fn write(program: &mut dyn ProgramWrite, at: Option<Located>, value: Value) {
     if let Some(at) = at {
         let _ = program.write_at(&at, &value);
     }

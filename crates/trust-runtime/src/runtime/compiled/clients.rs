@@ -155,9 +155,11 @@ impl CompiledRuntime {
 
     /// Takes `allow`, `[runtime.sockets]`, as what the program's socket blocks may reach from
     /// their next attempt on, those of the blocks already connecting included (specification 49
-    /// §3). The program's S7 connections reach the same list (specification 51 §3).
+    /// §3). The program's S7 connections reach the same list (specification 51 §3), and so do its
+    /// EtherNet/IP message blocks (specification 50 §3).
     pub fn set_socket_allow_list(&mut self, allow: trust_runtime_core::sockets::SocketAllowList) {
         self.s7.set_allow_list(allow.clone());
+        self.enip_messages.set_allow_list(allow.clone());
         self.sockets.set_allow_list(allow);
     }
 
@@ -171,11 +173,13 @@ impl CompiledRuntime {
     /// the resource stops, and each block connects or listens anew once the program runs and calls
     /// it again (specification 49 §4 item 7 and §5 item 6).
     /// The bytes already handed to the network still go. The S7 connections close too, and open
-    /// again with the next scan (specification 51 §5 item 7).
+    /// again with the next scan (specification 51 §5 item 7), and the sessions of the EtherNet/IP
+    /// message blocks end (specification 50 §6 item 6): its cyclic connections go on.
     pub fn close_sockets(&mut self) {
         self.sockets.reset();
         self.record_socket_events();
         self.close_s7();
+        self.reset_enip_messages();
     }
 
     /// Registers the connections of `config`, an `s7.toml`, whose points bind this program's

@@ -54,6 +54,7 @@ impl RuntimeBundle {
             ));
         };
         let ads = load_bundle_ads_config(&root, &runtime)?;
+        let enip = load_bundle_enip_config(&root, &runtime)?;
         let opcua_client = load_bundle_opcua_client_config(&root, &runtime)?;
         let s7 = load_bundle_s7_config(&root, &runtime)?;
         let image = std::fs::read(&image_path).map_err(|err| {
@@ -74,6 +75,7 @@ impl RuntimeBundle {
             io,
             ads: ads.as_ref().map(|loaded| loaded.config.clone()),
             ads_config_hash: ads.map(|loaded| loaded.config_hash),
+            enip,
             opcua_client: opcua_client.as_ref().map(|loaded| loaded.config.clone()),
             opcua_client_config_hash: opcua_client.map(|loaded| loaded.config_hash),
             s7: s7.as_ref().map(|loaded| loaded.config.clone()),
@@ -170,6 +172,35 @@ fn load_bundle_ads_config(
     }))
 }
 
+/// The connections of `enip.toml` when `[runtime.enip]` is on; a missing or malformed file stops
+/// the start (specification 50 §5 item 1).
+fn load_bundle_enip_config(
+    root: &Path,
+    runtime: &RuntimeConfig,
+) -> Result<Option<crate::enip::EnipConfig>, RuntimeError> {
+    if !runtime.enip.enabled {
+        return Ok(None);
+    }
+    let config_path = if runtime.enip.config_path.is_relative() {
+        root.join(&runtime.enip.config_path)
+    } else {
+        runtime.enip.config_path.clone()
+    };
+    if !config_path.is_file() {
+        return Err(RuntimeError::InvalidBundle(
+            format!(
+                "runtime.enip.enabled=true but the EtherNet/IP config is missing at {}",
+                config_path.display()
+            )
+            .into(),
+        ));
+    }
+    let text = std::fs::read_to_string(&config_path).map_err(|err| {
+        RuntimeError::InvalidConfig(format!("{}: {err}", config_path.display()).into())
+    })?;
+    crate::enip::parse_enip_toml(&text).map(Some)
+}
+
 fn load_bundle_opcua_client_config(
     root: &Path,
     runtime: &RuntimeConfig,
@@ -252,6 +283,16 @@ pub fn validate_io_toml_text(text: &str) -> Result<(), RuntimeError> {
 /// The refusal of [`validate_io_toml_text`].
 pub(crate) fn io_config_from_text(text: &str) -> Result<IoConfig, RuntimeError> {
     parser::parse_io_toml_from_text(text, "io.toml")
+}
+
+/// Whether the EtherNet/IP driver takes `text`, an `enip.toml`, as it reads the file when it
+/// starts (specification 50 §5 item 2).
+///
+/// # Errors
+///
+/// The refusal of the text, naming the connection, the point and the key.
+pub fn validate_enip_toml_text(text: &str) -> Result<(), RuntimeError> {
+    crate::enip::parse_enip_toml(text).map(|_| ())
 }
 
 pub fn validate_opcua_client_toml_text(text: &str) -> Result<(), RuntimeError> {
