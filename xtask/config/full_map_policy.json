@@ -2444,7 +2444,7 @@
         "module_name": "sockets",
         "path": "crates/trust-runtime-core/src/sockets",
         "owner": "runtime/sockets",
-        "rationale": "Specification 49 shares the TCP and UDP blocks' rules across platforms. The sockets namespace groups separate portable contracts, each in its own module with its tests beside it: the allow list (section 3), the client's link state and send rules (section 4), the in-out buffers (section 2), the causes and their texts (section 7), the link's records and Detail (sections 8 item 2 and 9), the traffic (section 8 item 3) and its pcapng file; the 5000-line boundary is not a single implementation file or mixed owner.",
+        "rationale": "Specification 49 shares the TCP and UDP blocks' rules across platforms. The sockets namespace groups separate portable contracts, each in its own module with its tests beside it: the allow list (section 3), the client's link state and send rules (section 4), the in-out buffers (section 2), the causes and their texts (section 7), the link's records and Detail (sections 8 item 2 and 9), the traffic (section 8 item 3) and its pcapng file, and the diagnosis of a link (section 8 item 4); the 5000-line boundary is not a single implementation file or mixed owner.",
         "review_date": "2026-12-13",
         "split_plan": "Keep each contract in its focused module and its tests beside it. A further protocol or capture format gets modules of its own under sockets, not a larger file; split an individual file approaching 1000 lines by its semantic responsibility, keeping one portable implementation that every runtime uses."
       },

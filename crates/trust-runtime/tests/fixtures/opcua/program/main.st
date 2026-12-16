@@ -14,4 +14,11 @@ VAR
     {attribute 'hide'}
     secret : INT := 9;
 END_VAR
+METHOD Tally : INT
+VAR_STAT
+    calls : INT := 100;
+END_VAR
+    calls := calls + 1;
+    Tally := calls;
+END_METHOD
 END_PROGRAM

@@ -5,8 +5,6 @@
 //! for each kind of event it records, whatever the record holds, so that every link keeps to the
 //! same rule. The times are milliseconds from a clock of the caller's own that only goes forward.
 
-use alloc::vec::Vec;
-
 /// How long a link counts the events of a kind after it recorded one, at first: a minute, in
 /// milliseconds.
 pub(crate) const MINUTE: u64 = 60_000;
@@ -51,27 +49,27 @@ impl<R> Default for Throttle<R> {
 
 impl<R: Repeats> Throttle<R> {
     /// Takes `record`, which came at `now`: recorded into `due` at once, or counted.
-    pub fn offer(&mut self, record: R, now: u64, due: &mut Vec<R>) {
+    pub fn offer(&mut self, record: R, now: u64, due: &mut impl Extend<R>) {
         self.flush(now, due);
         self.last = now;
         if self.until.is_some() {
             let count = self.counted.as_ref().map_or(0, |(_, count)| *count);
             self.counted = Some((record, count.saturating_add(1)));
         } else {
-            due.push(record);
+            due.extend([record]);
             self.until = Some(now.saturating_add(self.wait));
         }
     }
 
     /// Ends each wait that has ended by `now`, recording the last event it counted into `due`.
-    pub fn flush(&mut self, now: u64, due: &mut Vec<R>) {
+    pub fn flush(&mut self, now: u64, due: &mut impl Extend<R>) {
         while let Some(until) = self.until
             && now >= until
         {
             match self.counted.take() {
                 Some((mut record, count)) => {
                     record.set_repeats(count);
-                    due.push(record);
+                    due.extend([record]);
                     if until.saturating_sub(self.last) >= MINUTE {
                         self.end();
                     } else {
@@ -86,10 +84,10 @@ impl<R: Repeats> Throttle<R> {
 
     /// Records the last event counted in the current wait into `due` before the wait ends, with
     /// how many came: the link records nothing after it.
-    pub fn finish(&mut self, due: &mut Vec<R>) {
+    pub fn finish(&mut self, due: &mut impl Extend<R>) {
         if let Some((mut record, count)) = self.counted.take() {
             record.set_repeats(count);
-            due.push(record);
+            due.extend([record]);
         }
         self.end();
     }
@@ -104,6 +102,7 @@ impl<R: Repeats> Throttle<R> {
 #[cfg(test)]
 mod tests {
     use alloc::vec;
+    use alloc::vec::Vec;
 
     use super::*;
 

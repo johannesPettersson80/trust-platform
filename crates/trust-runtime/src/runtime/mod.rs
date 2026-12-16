@@ -49,7 +49,9 @@ pub use compiled::{
 pub(crate) use hmi_methods::InvocationError;
 pub use metadata::RuntimeMetadata;
 pub use program_access::{Access, Located, PathError, ProgramRead, ProgramWrite, View, Walk};
-pub use socket_subsystem::{new_traffic, LinkView, SharedTraffic, TrafficStore};
+pub use socket_subsystem::{
+    diagnose_link, new_traffic, LinkTimes, LinkView, SharedTraffic, TrafficStore,
+};
 #[cfg(test)]
 pub(crate) use test_fixtures::{bound_runtime, empty_runtime};
 pub use trust_runtime_core::retain::{RestartMode, RetainPolicy};

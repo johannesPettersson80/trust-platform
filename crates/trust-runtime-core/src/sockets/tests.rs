@@ -220,6 +220,101 @@ fn a_text_that_is_no_host_name_is_refused_without_resolving() {
     assert_eq!(list.check_name("10.0.0.256", 102), NameCheck::Refused);
 }
 
+/// §8 item 4: a diagnosis names the entry that allows an address, as `runtime.toml` writes it, by
+/// the rules of §3 item 1, and why none does. Catches naming the network entry for its own
+/// broadcast address, an entry of another port, and a later entry before the first that allows.
+#[test]
+fn the_entry_that_allows_an_address_is_the_first_that_does() {
+    let list = example();
+    let entry = |address: &str, port| {
+        list.address_entry(ip(address), port)
+            .map(ToString::to_string)
+    };
+    assert_eq!(entry("10.0.1.7", 102), Ok("10.0.1.0/24:102".into()));
+    assert_eq!(entry("10.0.0.5", 44818), Ok("10.0.0.5:44818".into()));
+    assert_eq!(entry("10.0.1.255", 2222), Ok("10.0.1.255:2222".into()));
+    assert_eq!(entry("10.0.1.255", 102), Err(AddressCheck::Broadcast));
+    assert_eq!(entry("10.0.1.7", 44818), Err(AddressCheck::NotListed));
+    assert_eq!(entry("0.0.0.0", 102), Err(AddressCheck::NoDestination));
+    let both = self::list(&["10.0.0.0/8:102", "10.0.1.7:102"]);
+    assert_eq!(
+        both.address_entry(ip("10.0.1.7"), 102)
+            .map(ToString::to_string),
+        Ok("10.0.0.0/8:102".into())
+    );
+}
+
+/// §8 item 4: the entry that allows a name, and for each address it resolved to the name's entry
+/// or the one that allows the address itself, by the rules of §3 items 1 and 2. Catches an entry
+/// named for an address its check refuses, and the name's entry named for the limited broadcast,
+/// which only an address entry allows.
+#[test]
+fn the_entry_that_allows_a_name_or_its_addresses() {
+    let list = example();
+    let name = |text: &str, port| list.name_entry(text, port).map(ToString::to_string);
+    assert_eq!(
+        name("PLC7.Plant.Local.", 48898),
+        Some("plc7.plant.local:48898".into())
+    );
+    assert_eq!(name("plc7.plant.local", 102), None);
+    assert_eq!(name("plc 7", 48898), None);
+    let resolved = |check, name: &str, address: &str, port| {
+        list.resolved_entry(check, name, ip(address), port)
+            .map(ToString::to_string)
+    };
+    assert_eq!(
+        resolved(NameCheck::Allowed, "plc7.plant.local", "10.9.9.9", 48898),
+        Some("plc7.plant.local:48898".into())
+    );
+    assert_eq!(
+        resolved(NameCheck::Resolve, "scanner.plant.local", "10.0.1.20", 102),
+        Some("10.0.1.0/24:102".into())
+    );
+    assert_eq!(
+        resolved(NameCheck::Resolve, "scanner.plant.local", "10.9.9.9", 102),
+        None
+    );
+    assert_eq!(
+        resolved(NameCheck::Allowed, "plc7.plant.local", "224.0.0.1", 48898),
+        None
+    );
+    assert_eq!(
+        resolved(NameCheck::Refused, "scanner.plant.local", "10.0.1.20", 102),
+        None
+    );
+    let broadcast = self::list(&["plc7.plant.local:2222", "255.255.255.255:2222"]);
+    assert_eq!(
+        broadcast
+            .resolved_entry(
+                NameCheck::Allowed,
+                "plc7.plant.local",
+                ip("255.255.255.255"),
+                2222
+            )
+            .map(ToString::to_string),
+        Some("255.255.255.255:2222".into())
+    );
+}
+
+/// §8 item 4: the entry of `listen` that allows a server's port, by the rules of §3 item 3.
+/// Catches the entry of one interface named for every interface, or for another interface.
+#[test]
+fn the_entry_that_allows_a_listening_port() {
+    let list = example();
+    let entry = |local: Option<&str>, port| {
+        list.listen_entry(local.map(ip), port)
+            .map(|entry| (entry.address, entry.port))
+    };
+    assert_eq!(entry(None, 2000), Some((None, 2000)));
+    assert_eq!(entry(Some("192.168.10.5"), 2000), Some((None, 2000)));
+    assert_eq!(
+        entry(Some("192.168.10.5"), 2222),
+        Some((Some(ip("192.168.10.5")), 2222))
+    );
+    assert_eq!(entry(None, 2222), None);
+    assert_eq!(entry(Some("192.168.10.6"), 2222), None);
+}
+
 /// §3 item 4. Catches an empty list read as no restriction.
 #[test]
 fn an_empty_list_allows_nothing() {

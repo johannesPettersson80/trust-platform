@@ -402,3 +402,100 @@ async fn a_pattern_is_listed_in_a_program_whose_types_hold_themselves() {
         )
     );
 }
+
+/// A program whose globals the ADS server publishes by their declared types, each worked out by
+/// hand from specification 11: `Note`, a `STRING[255]`, and `Count`, an `INT`; not `Log`, a
+/// `STRING[5000]` of more characters than the server's default limit of 4,096, nor `Rows`, an
+/// array of arrays.
+const DECLARED: &str = "\
+VAR_GLOBAL
+    Note : STRING[255];
+    Log : STRING[5000];
+    Rows : ARRAY[1..2] OF ARRAY[1..3] OF INT;
+    Count : INT;
+END_VAR
+";
+
+/// Hovering a pattern of the ADS server's `expose` lists the globals that the server publishes by
+/// their declared types, as the runtime does (specification 11, "ADS server runtime publication
+/// and lifecycle"): `global.*` matches `global.Count` and `global.Note` of 2. Catches the globals
+/// listed by the values that they start with, by which every `STRING`, empty as it starts, and
+/// the array of arrays were listed, 4 of 4.
+#[tokio::test]
+async fn the_ads_server_lists_the_globals_that_their_declared_types_publish() {
+    let text = "[runtime.ads_server]\nexpose = [\"global.*\"]\n";
+    let (server, runtime) = project(&[("src/Declared.st", DECLARED)], text).await;
+    assert_eq!(
+        listed(&server, &runtime, text, "global.*").await.as_deref(),
+        Some(
+            "**Matches 2 of the 2 globals that the ADS server can publish**\n\n\
+             - `global.Count`\n- `global.Note`"
+        )
+    );
+}
+
+/// The ADS server publishes no `STRING` declared longer than the file's `max_string_bytes`
+/// (specification 11, "ADS server runtime publication and lifecycle"), and a pattern's matches
+/// follow that limit (specification 25 §12.6). In the program of [`DECLARED`], with
+/// `max_string_bytes = 8192`, `Log`, a `STRING[5000]`, is published: `global.*` matches
+/// `global.Count`, `global.Log` and `global.Note` of 3, and `global.Log` is not underlined. With
+/// `max_string_bytes = 200`, `Note`, a `STRING[255]`, is not: `global.*` matches `global.Count` of
+/// 1, and `global.Note` is underlined. With `max_string_bytes = 0`, which the runtime refuses, no
+/// pattern is listed or underlined. Catches the server's default limit of 4,096 read whatever the
+/// file sets, by which `global.Log` was underlined under 8,192 and `global.Note` listed under 200
+/// (checklist G658, from the review of #1231).
+#[tokio::test]
+async fn the_ads_servers_matches_follow_the_files_string_limit() {
+    let wider = "[runtime.ads_server]\nmax_string_bytes = 8192\n\
+                 expose = [\"global.*\", \"global.Log\"]\n";
+    let (server, runtime) = project(&[("src/Declared.st", DECLARED)], wider).await;
+    assert_eq!(
+        listed(&server, &runtime, wider, "global.*")
+            .await
+            .as_deref(),
+        Some(
+            "**Matches 3 of the 3 globals that the ADS server can publish**\n\n\
+             - `global.Count`\n- `global.Log`\n- `global.Note`"
+        )
+    );
+    assert_eq!(
+        pattern_underlines(&pulled(&server, runtime.clone()).await),
+        Vec::new()
+    );
+
+    let narrower = "[runtime.ads_server]\nmax_string_bytes = 200\n\
+                    expose = [\"global.*\", \"global.Note\"]\n";
+    let (server, runtime) = project(&[("src/Declared.st", DECLARED)], narrower).await;
+    assert_eq!(
+        listed(&server, &runtime, narrower, "global.*")
+            .await
+            .as_deref(),
+        Some(
+            "**Matches 1 of the 1 global that the ADS server can publish**\n\n\
+             - `global.Count`"
+        )
+    );
+    assert_eq!(
+        pattern_underlines(&pulled(&server, runtime.clone()).await),
+        vec![(
+            "No global that the ADS server can publish matches `global.Note`: the server \
+             publishes nothing for it."
+                .to_owned(),
+            range(narrower, "\"global.Note\"", "global.Note"),
+        )]
+    );
+
+    let refused = "[runtime.ads_server]\nmax_string_bytes = 0\nexpose = [\"global.Nothing\"]\n";
+    let (server, runtime) = project(&[("src/Declared.st", DECLARED)], refused).await;
+    assert_eq!(
+        pattern_underlines(&pulled(&server, runtime.clone()).await),
+        Vec::new()
+    );
+    let shown = listed(&server, &runtime, refused, "global.Nothing").await;
+    assert!(
+        shown
+            .as_deref()
+            .is_none_or(|text| !text.starts_with("**Matches")),
+        "{shown:?}"
+    );
+}

@@ -287,6 +287,54 @@ fn a_structures_field_and_an_arrays_element_within_its_bounds() {
     }
 }
 
+/// A union and a program with a variable of it, whose program runs under its own name.
+const UNION_TYPES: &str = "\
+TYPE
+    Packet : UNION
+        Raw : DWORD;
+        Halves : ARRAY[0..1] OF WORD;
+    END_UNION;
+END_TYPE
+";
+
+const UNION_PROGRAM: &str = "\
+PROGRAM Main
+VAR
+    Payload : Packet;
+END_VAR
+END_PROGRAM
+";
+
+/// Specification 44 §5.7 and §13.3: a member of a union is reached as a structure's field is, by
+/// its name in any case and declared in its union, and an element of a union's array member where
+/// that member is. Catches a union's member that names nothing, which the editor underlines though
+/// the runtime and the build take it, and a name that the union does not declare taken for one.
+#[test]
+fn a_unions_member_is_declared_in_its_union() {
+    let project = Project::new(&[UNION_TYPES, UNION_PROGRAM]);
+    let main = project.at(Named::Instance, 1, "PROGRAM Main", "Main");
+    let payload = project.at(Named::ProgramVariable, 1, "Payload : Packet", "Payload");
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("payload"), Name("RAW")]),
+        Some(vec![
+            main.clone(),
+            payload.clone(),
+            project.at(Named::Member, 0, "Raw : DWORD", "Raw"),
+        ])
+    );
+    let halves = project.at(Named::Member, 0, "Halves : ARRAY", "Halves");
+    let mut half = halves.clone();
+    half.0 = Named::Element;
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("Payload"), Name("Halves"), Index(&[1])]),
+        Some(vec![main, payload, halves, half])
+    );
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("Payload"), Name("Low")]),
+        None
+    );
+}
+
 /// A name that the program does not declare names nothing. Catches a path that stops resolving at
 /// its first unknown name and answers what it had found.
 #[test]
@@ -332,6 +380,64 @@ fn a_namespaces_global_is_named_below_its_namespace() {
         ])
     );
     assert_eq!(project.resolved(&[Name("Pressure")]), None);
+}
+
+/// Two programs in namespaces, `Cell` and `Line` in `Plant`, each with a `VAR_GLOBAL`, after an
+/// empty source.
+const NAMESPACED: &[&str] = &[
+    "",
+    "\
+NAMESPACE Cell
+PROGRAM Filler
+VAR_GLOBAL
+    Shared : INT := 3;
+END_VAR
+END_PROGRAM
+END_NAMESPACE
+
+NAMESPACE Plant
+NAMESPACE Line
+PROGRAM Packer
+VAR_GLOBAL
+    Speed : REAL;
+END_VAR
+END_PROGRAM
+END_NAMESPACE
+END_NAMESPACE
+",
+];
+
+/// The global that a program's `VAR_GLOBAL` declares in a namespace keeps its namespaces' names
+/// before its own, as the runtime names it (specification 10, "Namespace-owned globals retain
+/// their qualified names"): `Cell.Shared`, and in nested namespaces `Plant.Line.Speed`. Its own
+/// name alone, below only the inner namespace, below only the outer one or below another
+/// namespace names nothing: the runtime has no such variable. Catches the namespace's step that
+/// finds only the namespace's own globals, which left `Cell.Shared` underlined (checklist G665),
+/// such a global named by its own name alone, and a global of a program of another or an inner
+/// namespace named below this one.
+#[test]
+fn a_programs_global_in_a_namespace_is_named_below_its_namespaces() {
+    let project = Project::new(NAMESPACED);
+    assert_eq!(
+        project.resolved(&[Name("Cell"), Name("Shared")]),
+        Some(vec![
+            project.at(Named::Namespace, 1, "NAMESPACE Cell", "Cell"),
+            project.at(Named::Global, 1, "Shared : INT", "Shared"),
+        ])
+    );
+    assert_eq!(
+        project.resolved(&[Name("Plant"), Name("Line"), Name("Speed")]),
+        Some(vec![
+            project.at(Named::Namespace, 1, "NAMESPACE Plant", "Plant"),
+            project.at(Named::Namespace, 1, "NAMESPACE Line", "Line"),
+            project.at(Named::Global, 1, "Speed : REAL", "Speed"),
+        ])
+    );
+    assert_eq!(project.resolved(&[Name("Shared")]), None);
+    assert_eq!(project.resolved(&[Name("Speed")]), None);
+    assert_eq!(project.resolved(&[Name("Line"), Name("Speed")]), None);
+    assert_eq!(project.resolved(&[Name("Plant"), Name("Speed")]), None);
+    assert_eq!(project.resolved(&[Name("Cell"), Name("Speed")]), None);
 }
 
 /// A path that stops naming something resolves as far as it names something: every step before
@@ -465,7 +571,7 @@ fn a_step_that_names_a_property_of_an_instance_is_told() {
 }
 
 /// A step says whether it names a constant, or a member or an element of one, which no write
-/// changes (IEC 61131-3 §6.5.6): a program's `VAR CONSTANT` (`Main.Limit`), an element of a
+/// changes (IEC 61131-3 §6.5.4): a program's `VAR CONSTANT` (`Main.Limit`), an element of a
 /// constant array (`Main.Bounds[1]`) and a configuration's `VAR_GLOBAL CONSTANT` (`MaxTemp`); a
 /// variable and its members are none. Catches a constant not marked, and an element of a constant
 /// taken for a variable that a write changes.

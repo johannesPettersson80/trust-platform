@@ -1,8 +1,9 @@
 //! The TCP client example as its README runs it (specification 49 §3, §4, §7, §8 item 2 and §9):
 //! the weighing station connects to its simulated scale and reads the weight, which the scale sends
 //! in two parts; it loses the scale, which it reports as `ClosedByPeer` and then `Refused`, raises
-//! its link's alarm after the link's delay, and finds the scale again by itself. Without its
-//! `connect` entry, the station is refused with the entry to add.
+//! its link's alarm after the link's delay, and finds the scale again by itself; `ctl diagnose`
+//! names the refused port (§8 item 4). Without its `connect` entry, the station is refused with
+//! the entry to add, which the diagnosis names too.
 
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -306,6 +307,42 @@ fn the_tcp_client_example_weighs_loses_its_scale_and_finds_it_again() {
         );
         let refusal = asked.elapsed();
 
+        // Step 8's diagnosis (§8 item 4): the list allows the scale's address, the test
+        // connection to its port is refused, and the station's own connection is not open, so
+        // the command names the cause and ends with 1. Catches a refusal named at another step or
+        // in other words, and a diagnosis that ends with 0 while the link fails.
+        let diagnosis = runtime.ctl(&["diagnose", "tcp:Station.Scale"]);
+        let printed = String::from_utf8_lossy(&diagnosis.stdout);
+        let lines: Vec<&str> = printed.lines().collect();
+        assert_eq!(diagnosis.status.code(), Some(1), "{printed}");
+        assert_eq!(lines.len(), 5, "{printed}");
+        assert_eq!(
+            lines[0],
+            format!("list        ok        0 ms  allowed by \"{peer}\"")
+        );
+        assert!(
+            lines[1].starts_with("route       ok ")
+                && lines[1].ends_with(" ms  127.0.0.1 from 127.0.0.1"),
+            "{printed}"
+        );
+        assert!(
+            lines[2].starts_with("port        failed ")
+                && lines[2].contains(&format!(" ms  connection refused by {peer}")),
+            "{printed}"
+        );
+        assert!(
+            lines[3].starts_with("connection  failed    0 ms  ")
+                && lines[3].contains("; 1 connection, "),
+            "{printed}"
+        );
+        let cause = format!(
+            "Nothing listens on port {port} of 127.0.0.1: the host refused the test connection in "
+        );
+        assert!(
+            lines[4].starts_with(&cause) && lines[4].ends_with(" ms."),
+            "{printed}"
+        );
+
         // Step 9: the link's alarm, after its delay without the scale.
         runtime.wait_until(WAIT + ALARM_DELAY, "the link's alarm", || {
             value(&runtime, "Station.ScaleLink.LinkFailed.Active") == true
@@ -405,6 +442,27 @@ fn the_tcp_client_example_without_its_connect_entry_is_refused_with_the_entry_to
                 Value::from("Failed"),
                 Value::from(text.as_str())
             ]
+        );
+        // The diagnosis names the entry to add at its list step, and has no route and no port
+        // step: it makes no test connection to an address the list does not allow (§8 item 4).
+        let diagnosis = runtime.ctl(&["diagnose", "tcp:Station.Scale"]);
+        let printed = String::from_utf8_lossy(&diagnosis.stdout);
+        let lines: Vec<&str> = printed.lines().collect();
+        assert_eq!(diagnosis.status.code(), Some(1), "{printed}");
+        assert_eq!(lines.len(), 3, "{printed}");
+        assert_eq!(lines[0], format!("list        failed    0 ms  {text}"));
+        assert!(
+            lines[1].starts_with(&format!(
+                "connection  failed    0 ms  Failed · 127.0.0.1:{port}, attempt "
+            )),
+            "{printed}"
+        );
+        assert_eq!(
+            lines[2],
+            format!(
+                "[runtime.sockets] connect does not allow 127.0.0.1:{port}; add \"127.0.0.1:{port}\" \
+                 to it."
+            )
         );
         runtime.ctl_ok(&["shutdown", "--exit"]);
         let status = runtime.wait_for_exit(WAIT);

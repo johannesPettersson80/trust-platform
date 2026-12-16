@@ -36,8 +36,9 @@ A setting that names a variable of your program links the name to the variable's
 see what hovering the declaration in its Structured Text source shows, and Go to Definition (`F12`) opens the source at
 the declaration. These are the names of the mesh's `publish` and the values of its `subscribe`, the `path` of each HMI
 write rule, the `variable` of each alert and the OpenOT producers in `runtime.toml`, the `tag` of each mapping of an
-`mqtt` driver in `io.toml`, the `var` of each point in `opcua_client.toml` and `ads.toml`, and each command source and
-feedback target of a plant in `simulation.toml`. Each is read as the runtime reads its setting:
+`mqtt` driver in `io.toml`, the `var` of each point in `opcua_client.toml` and `ads.toml`, each command source and
+feedback target of a plant in `simulation.toml`, and each variable that a service may write, its `writes` in
+`trust.toml`. Each is read as the runtime, or for `trust.toml` the build, reads its setting:
 
 - an MQTT `tag` names a program instance and its variable: in the example `communication/mqtt_traffic_light`,
   `MainInstance.Green` names `Green` of the program that `config.st` runs as `PROGRAM MainInstance WITH MainTask :
@@ -68,7 +69,10 @@ feedback target of a plant in `simulation.toml`. Each is read as the runtime rea
   function block's instance, such as `Main.V1.Setpoint`, is not underlined, because the plant reads and writes a
   property that the program keeps as an alias of a variable. After `pid:`, a feedback target names a controller, an
   instance of the Control library's `PID`, such as `pid:Main.TIC101`, and the name after `pid:` goes to the
-  controller's declaration.
+  controller's declaration;
+- a text of a service's `writes` in `trust.toml` names a variable that the service may write, as the mesh's `publish`
+  names one, a member or an element included: in the example `rust_service`, `Heater.price_setpoint` names
+  `price_setpoint` of the program that `config.st` runs as `PROGRAM Heater WITH MainTask : HeaterControl;`.
 
 A program instance has the name that the configuration gives it; in a project without a configuration, each program
 runs under its own name. A global that a program declares in its `VAR_GLOBAL` is named by its own name, and a global of
@@ -78,8 +82,9 @@ and goes nowhere.
 Such a name is underlined, and Problems says why, such as ``Program instance `Main` has no variable `Sped`.`` or ``More
 than one program instance declares `Mode`: `Backup.Mode`, `Main.Mode`.``. The underline is an error where the runtime
 would refuse to start: an MQTT `tag` and a point's `var`; and so it is for an OpenOT producer, which the runtime reads
-after each scan and faults at the first, and for a plant's command source or feedback target, with which the plant
-faults at its first publish. In the mesh, where the runtime runs and leaves the name out, it is a warning, and so it is
+after each scan and faults at the first, for a plant's command source or feedback target, with which the plant
+faults at its first publish, and for a text of a service's `writes`, with which the build refuses the project. In the
+mesh, where the runtime runs and leaves the name out, it is a warning, and so it is
 for a write rule's `path`, which then covers no point: ``The program declares no global variable, program instance or
 namespace `Lop`. The rule covers no point.``, and for an alert's `variable`, as the alert then never fires. A name of
 something that its setting does not take is underlined too, such as a global in an MQTT `tag`, and so is a name of a
@@ -109,6 +114,16 @@ string, a time, an enumeration's value, a structure or an array, ``A plant conve
 `PID`, `` `Main.Speed` is no instance of the Control library's `PID`. ``, or a `PID` from a Control library older than
 the plants' extension, `` `Main.TIC101` is a `PID` without the simulation members `HeldMeasurement` and
 `MeasurementHeld`. ``.
+
+A text of a service's `writes` is underlined as an error as well where the build would refuse the project with it
+(Problems shows the build's reason in the editor's words): where it names a constant, `` `Main.Limit` is a constant: the
+build refuses a service that writes it. ``; a value that a service's write cannot give as one value, a structure, a
+union, an array, a reference, a pointer or an interface, `` `Main.Recipe` is a structure; a service writes a variable
+of an elementary type, an enumeration or a subrange. ``, so name its members or its elements instead; and a variable
+that the service, or a service before it in the file, gives already, also by another spelling, such as `MAIN.TARGET`
+for `Main.target`, or `Speed` alone for `Main.Speed`: `` `[services.recipe]` writes this variable already, as
+`Main.target`: a variable has one service that writes it. ``. A text that the build does not read as a path, such as
+`Main. Speed` with its space, is underlined as a name that names nothing.
 
 Such a name follows a rename in your program's sources. Renaming (`F2`) a variable, a member, a program instance, a
 global or a namespace renames it in each name of these files that names it, part by part, and changes nothing else in
@@ -185,9 +200,10 @@ It is the check that Compile makes of the file, so the error goes when the file 
 
 One error shows at a time, the first that the runtime finds; once you fix it, the next one, if there is one, shows. The
 error goes when the file closes. A check that needs more than the file, such as whether the program declares the
-resource that `runtime.toml` names, comes with Compile and Start. While `runtime.toml` shows an error, Start, Update
-and Debug wait for the fix, with the reason `Fix runtime.toml to start.` (`to update.`, `to debug.`), as after a Compile
-that refuses the file.
+resource that `runtime.toml` names, comes with Compile and Start. While one of these files or `trust-lsp.toml` shows an
+error, Start, Update and Debug wait for the fix, with a reason that names the file, such as `Fix io.toml to start.`
+(`to update.`, `to debug.`), as after a Compile that refuses the file. Errors in several of them are named together:
+`Fix runtime.toml and io.toml to start.`.
 
 truST changes the file only when you choose a suggestion, and adds nothing else to it beyond these errors and the
 warnings that it reports for `trust-lsp.toml`. Another extension's formatting of TOML files works as before, and its

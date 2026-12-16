@@ -10,7 +10,7 @@ use crate::error::RuntimeError;
 
 /// The marker that stands for a stored secret in what a client reads, and that keeps it in what a
 /// client saves.
-pub(crate) const SECRET_MARKER: &str = "<redacted>";
+pub const SECRET_MARKER: &str = "<redacted>";
 
 /// Checks that `requested`, the parameters of the driver `driver` that a request saves, keep the
 /// authentication destination of `stored`, the parameters that they replace, where they keep a

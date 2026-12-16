@@ -202,6 +202,13 @@ pub enum ControlAction {
         #[arg(long, value_name = "FILE", num_args = 0..=1)]
         pcapng: Option<Option<PathBuf>>,
     },
+    /// Test a TCP or UDP block's link step by step: the name, the `[runtime.sockets]` entry, the
+    /// route, a test connection to the port and the block's own connection, a line each, then the
+    /// cause in one sentence (specification 49 §8 item 4). Ends with 1 when a step failed.
+    Diagnose {
+        /// The block's link, for example `tcp:Main.Client`.
+        link: String,
+    },
     /// Print the newest runtime events, as the raw events.tail response.
     Events {
         /// Entries to return, from 1 to 1000. Without it the runtime default of 50 applies.

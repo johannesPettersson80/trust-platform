@@ -626,7 +626,7 @@ Accepted keys:
 | `max_frame_bytes` | integer | `65536` | Maximum accepted AMS/TCP frame size. |
 | `max_sumup_items` | integer | `512` | Maximum sum-up request items. |
 | `max_write_bytes` | integer | `8192` | Maximum single write payload. |
-| `max_string_bytes` | integer | `4096` | Maximum string payload exposed or accepted. |
+| `max_string_bytes` | integer | `4096` | Longest `STRING`, in characters, that the server publishes; a global declared longer is not published. |
 | `read_timeout_ms` | integer | `5000` | Socket read timeout. |
 | `idle_timeout_ms` | integer | `60000` | Idle client timeout. |
 | `min_notification_cycle_ms` | integer | `50` | Lower bound for accepted notification cycle requests. |

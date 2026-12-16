@@ -29,6 +29,7 @@ fn connected() -> Record {
         kind: Kind::Connected,
         local: None,
         peer: String::from("10.0.0.5:502"),
+        address: None,
         error: None,
         text: None,
         attempts: None,

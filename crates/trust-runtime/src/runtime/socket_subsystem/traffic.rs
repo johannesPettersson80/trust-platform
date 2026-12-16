@@ -7,15 +7,21 @@
 //! last showed it, and once the program stopped, as the stop left it, reading stopped
 //! (specification 11 §6.8.1a, "Program socket blocks").
 
+use std::net::SocketAddrV4;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use smol_str::SmolStr;
 use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::{Ends, Event, LinkState};
+use trust_runtime_core::sockets::diagnose::Block;
 use trust_runtime_core::sockets::history::{Counts, Record};
 use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
+
+use super::turn::Turn;
+use super::{timing, Times};
+use crate::value::{format_user_value, Value};
 
 /// The traffic of the program's socket blocks, shared by the scan, which keeps it, and the control
 /// requests, which read it.
@@ -83,6 +89,58 @@ pub struct LinkView {
     pub detail: String,
     /// The link's counters, from the program's start (specification 49 §8 item 7).
     pub counts: Counts,
+    /// The block's `Timeout` and `KeepAlive`, as its connection was last given them; none before
+    /// it first connected or listened (§4 item 1, §8 item 6).
+    pub times: Option<LinkTimes>,
+    /// Its open connection: the address and port it reached, or a server's client, and since when,
+    /// in microseconds since 1970 (UTC); none once the program stopped.
+    pub open: Option<(SocketAddrV4, u64)>,
+}
+
+/// A block's `Timeout` and `KeepAlive`, which its diagnosis takes (specification 49 §8 item 4).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkTimes {
+    /// `Timeout` as an attempt counts it, in milliseconds.
+    pub timeout_ms: u64,
+    /// `Timeout` as the program gave it, for example `T#3s`.
+    pub timeout: String,
+    /// `KeepAlive` as the program gave it; none when the block sends no probes.
+    pub keep_alive: Option<String>,
+}
+
+impl LinkTimes {
+    /// A block's `Timeout` as its attempts count it and as the program gave it, and its
+    /// `KeepAlive` as the program gave it, none when it sends no probes, from its `times`.
+    pub(super) fn of(times: Times) -> Self {
+        let timing = timing(times);
+        Self {
+            timeout_ms: u64::try_from(timing.timeout.as_millis()).unwrap_or(u64::MAX),
+            timeout: timing.timeout_text,
+            keep_alive: timing
+                .keep_alive
+                .map(|_| format_user_value(&Value::Time(times.keep_alive))),
+        }
+    }
+}
+
+impl LinkView {
+    /// The block as its diagnosis tests it (specification 49 §8 item 4).
+    #[must_use]
+    pub fn diagnosed(&self) -> Block {
+        let times = self.times.clone().unwrap_or_default();
+        Block {
+            serves: self.serves,
+            target: self.target.clone(),
+            state: self.state,
+            detail: self.detail.clone(),
+            last_error: self.last_error.clone(),
+            timeout_ms: times.timeout_ms,
+            timeout: times.timeout,
+            keep_alive: times.keep_alive,
+            open: self.open,
+            counts: self.counts,
+        }
+    }
 }
 
 /// The traffic of every socket block the program has, or had before it stopped, by its link's
@@ -97,6 +155,8 @@ struct Store {
     last: u64,
     /// The blocks' links as the scans last showed them, in the program's order.
     views: Vec<LinkView>,
+    /// Each block's turn on the network, by its link's name, which its diagnoses take (§8 item 4).
+    turns: FxHashMap<SmolStr, Arc<Turn>>,
     /// The latest capture of a block's traffic as a pcapng file, with its id: the runtime keeps its
     /// latest capture only (§8 item 3).
     capture: Option<(u64, Vec<u8>)>,
@@ -172,19 +232,33 @@ impl TrafficStore {
         }
     }
 
-    /// Notes that the program's blocks have the links `links`: the traffic and the link of every
-    /// other block are dropped, as the block is no longer in the program, and each of them has a
-    /// traffic from now on, so that `comm.traffic` answers for a block that has kept nothing yet.
-    pub(super) fn retain(&self, links: &FxHashSet<SmolStr>) {
+    /// Notes that the program's blocks have the links `links`, each with the block's turn on the
+    /// network: the traffic and the link of every other block are dropped, as the block is no
+    /// longer in the program, and each of them has a traffic from now on, so that `comm.traffic`
+    /// answers for a block that has kept nothing yet.
+    pub(super) fn retain(&self, links: &FxHashMap<SmolStr, Arc<Turn>>) {
         let mut store = self.lock();
-        store.links.retain(|link, _| links.contains(link));
-        store.views.retain(|view| links.contains(&view.link));
-        for link in links {
+        store.links.retain(|link, _| links.contains_key(link));
+        store.views.retain(|view| links.contains_key(&view.link));
+        for link in links.keys() {
             store
                 .links
                 .entry(link.clone())
                 .or_insert_with(|| Traffic::new(Limits::COMPUTER));
         }
+        store.turns.clone_from(links);
+    }
+
+    /// The turn on the network of the block whose link is `link`, which its diagnosis takes (§8
+    /// item 4); none when no block has that link.
+    pub(super) fn turn(&self, link: &str) -> Option<Arc<Turn>> {
+        self.lock().turns.get(link).cloned()
+    }
+
+    /// The turn on the network that a block found at `link` takes: the one the link has, which a
+    /// diagnosis that still runs holds after the resource restarted, or else a new one (§8 item 4).
+    pub(super) fn turn_or_new(&self, link: &str) -> Arc<Turn> {
+        self.turn(link).unwrap_or_default()
     }
 
     /// The links of the program's blocks as its scans last showed them, in the program's order,
@@ -192,6 +266,17 @@ impl TrafficStore {
     #[must_use]
     pub fn link_views(&self) -> Vec<LinkView> {
         self.lock().views.clone()
+    }
+
+    /// The link of the block whose link is `link`, as [`link_views`](Self::link_views) gives it;
+    /// none when no block has that link (`comm.diagnose`).
+    #[must_use]
+    pub fn link_view(&self, link: &str) -> Option<LinkView> {
+        self.lock()
+            .views
+            .iter()
+            .find(|view| view.link == link)
+            .cloned()
     }
 
     /// Shows `views`, the links of the program's blocks now, in place of those shown before.
@@ -204,6 +289,8 @@ impl TrafficStore {
     pub(super) fn stopped(&self) {
         for view in &mut self.lock().views {
             view.state = None;
+            // The stop closed its connection.
+            view.open = None;
         }
     }
 }

@@ -17,6 +17,7 @@ fn each_target_has_its_number_its_address_size_and_its_kind() {
         (3, Target::X86_64, 8, true),
         (4, Target::Aarch64, 8, true),
         (5, Target::Armv7, 4, true),
+        (0x4d53_4157, Target::Wasm, 4, false),
     ];
     for (raw, target, pointer_bytes, computer) in targets {
         assert_eq!(Target::from_raw(raw), Some(target), "{raw}");

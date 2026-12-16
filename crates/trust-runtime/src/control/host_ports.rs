@@ -363,6 +363,14 @@ impl ResourcePort for ControlState {
         self.traffic.pieces(link)
     }
 
+    /// The block as the scans last showed it, tested against the `[runtime.sockets]` lists the
+    /// blocks have now. The steps run on this client's thread, which they hold up to the block's
+    /// `Timeout`, after the block's attempt that runs, if one does (specification 49 §8 item 4).
+    fn diagnose_link(&self, link: &str) -> Option<trust_runtime_core::sockets::diagnose::Report> {
+        let allow = self.settings.lock().ok()?.sockets.clone();
+        crate::runtime::diagnose_link(&self.traffic, link, &allow)
+    }
+
     fn keep_capture(&self, file: Vec<u8>) -> Option<u64> {
         Some(self.traffic.keep_capture(file))
     }
