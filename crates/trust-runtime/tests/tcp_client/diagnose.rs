@@ -2,11 +2,14 @@
 //! `trust-runtime` and printed by `ctl diagnose`: the steps and the cause, in the item's columns
 //! and words, and its end with 1 when a step failed.
 
+use std::net::TcpListener;
 use std::process::Output;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use super::runtime_process::{describe, ExampleRuntime, Runtime};
-use super::{hold, Server};
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -17,6 +20,36 @@ fn runtime(name: &'static str, port: u16) -> Runtime {
         .library("libraries/alarm")
         .library("libraries/comm")
         .start()
+}
+
+/// A server that takes each connection as it comes and holds it open to the end of the test,
+/// counting it: a connection beside one it holds is counted too, where [`super::Server`] takes the
+/// next connection only once the one it serves ends.
+struct Holding {
+    port: u16,
+    connections: Arc<AtomicUsize>,
+}
+
+impl Holding {
+    fn start() -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a listener");
+        let port = listener.local_addr().expect("its address").port();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&connections);
+        thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming().flatten() {
+                counted.fetch_add(1, Ordering::SeqCst);
+                held.push(stream);
+            }
+        });
+        Self { port, connections }
+    }
+
+    /// The connections the server took.
+    fn connections(&self) -> usize {
+        self.connections.load(Ordering::SeqCst)
+    }
 }
 
 /// `ctl diagnose tcp:P1.c`, once a line of the answer is `shown`. The connection step shows the
@@ -76,12 +109,16 @@ fn ctl_diagnose_names_a_port_where_nothing_listens() {
 /// Catches a test connection beside the block's open connection, which a device that serves one
 /// connection at a time could answer by dropping the block's, a working link reported as failed,
 /// and a link that no block has diagnosed as nothing: the client holds its connection to the
-/// test's server, which counts every connection it takes.
+/// test's server, which counts every connection it takes, one beside another too.
 #[test]
 fn ctl_diagnose_tests_no_port_beside_the_open_connection() {
-    let server = Server::start(hold);
+    let server = Holding::start();
     let port = server.port;
     let runtime = runtime("tcp-client-diagnose-open", port);
+    // The block's connection first: a diagnosis before the block's first attempt tests the port
+    // itself, as the block has no connection yet (§8 item 4). No diagnosis ran so far, so the
+    // first connection that the server takes is the block's.
+    runtime.wait_until(WAIT, "the block's connection", || server.connections() == 1);
     // A diagnosis between the connection's opening and the next scan shows it open with that
     // earlier scan's counters, 0 connections: wait for the scan that counted it.
     let output = diagnosed(&runtime, "the scan that counted the connection", |line| {
