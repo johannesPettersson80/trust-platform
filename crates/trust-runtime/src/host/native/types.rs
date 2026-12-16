@@ -323,6 +323,11 @@ impl<'a> Types<'a> {
         hir: TypeId,
         pointer_bytes: u64,
     ) -> Result<u64, NativeError> {
+        // CODESYS's integers as wide as an address take the address width, as a pointer does, though
+        // they are stored in 8 bytes on every target (specification 02 §1, specification 29 §1).
+        if symbols.is_address_width_integer(hir) {
+            return Ok(pointer_bytes);
+        }
         let id = crate::harness::import_hir_type_to_runtime(&mut self.registry, symbols, hir)
             .map_err(|error| NativeError::Compile(error.to_string()))?;
         trust_runtime_core::value::size_of_type_for_target(id, &self.registry, pointer_bytes)

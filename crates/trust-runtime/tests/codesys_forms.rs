@@ -512,3 +512,79 @@ fn an_arrays_address_passes_a_buffer_to_a_function() {
     harness.assert_eq("second", Value::UInt(1027));
     harness.assert_eq("third", Value::UInt(1541));
 }
+
+/// A program that uses all five forms, as CODESYS code that scans a received buffer does, and
+/// stops where the buffer ends (specification 02 §1, §4.2 and §4.4, specification 08 §1; the owner's
+/// decisions of 11 December 2026). Worked by hand: `delay` is `Standard.TON` with `PT` 10 ms, so
+/// its `Q` rises on the third call after the starting edge (specification 08 §5); `p := ADR(buffer)`
+/// is a `POINTER TO BYTE` to the 8 bytes 10, 20, ..., 80; `unset := 0` is `NULL`, so `p <> 0` and
+/// `unset = 0` both hold; the loop adds `p[0]` to `p[7]` as `__UXINT`: 10 + 20 + 30 + 40 + 50 + 60 +
+/// 70 + 80 = 360, which `TO___XWORD` makes the `__XWORD` 360; `p[7]` is 80. Then `pick` is 8, one
+/// past the buffer: the cycle ends with `IndexOutOfBounds` for the index 8 and the bounds 0 and 7,
+/// and `last` keeps 80, so that no byte beside the buffer was read. Catches any one of the five
+/// forms failing to build with the others, a sum that misses a byte or adds one beside the buffer,
+/// and an index that is not bounded to the buffer.
+#[test]
+fn a_program_that_uses_all_five_forms_runs_and_stops_at_the_end_of_its_buffer() {
+    let source = r#"
+        PROGRAM Main
+        VAR
+            delay : Standard.TON;
+            start : BOOL;
+            ready : BOOL;
+            buffer : ARRAY[0..7] OF BYTE := [10, 20, 30, 40, 50, 60, 70, 80];
+            p : POINTER TO BYTE;
+            unset : POINTER TO BYTE;
+            i : __XINT;
+            total : __UXINT;
+            bits : __XWORD;
+            pick : DINT := 7;
+            named : BOOL;
+            unnamed : BOOL;
+            last : BYTE;
+        END_VAR
+        delay(IN := start, PT := T#10ms);
+        ready := delay.Q;
+        p := ADR(buffer);
+        unset := 0;
+        named := p <> 0;
+        unnamed := unset = 0;
+        total := 0;
+        FOR i := 0 TO 7 DO
+            total := total + TO___UXINT(BYTE_TO_USINT(p[i]));
+        END_FOR;
+        bits := TO___XWORD(total);
+        last := p[pick];
+        END_PROGRAM
+    "#;
+    let session =
+        CompileSession::from_source(source).with_conversion_profile(ConversionProfile::Codesys);
+    let mut harness = TestHarness::from_session(session).expect("the five forms build together");
+
+    harness.set_input("start", false);
+    harness.cycle();
+    harness.set_input("start", true);
+    for _ in 0..3 {
+        harness.advance_time(Duration::from_millis(5));
+        let cycle = harness.cycle();
+        assert!(cycle.errors.is_empty(), "{:?}", cycle.errors);
+    }
+    harness.assert_eq("ready", Value::Bool(true));
+    harness.assert_eq("named", Value::Bool(true));
+    harness.assert_eq("unnamed", Value::Bool(true));
+    harness.assert_eq("total", Value::ULInt(360));
+    harness.assert_eq("bits", Value::LWord(360));
+    harness.assert_eq("last", Value::Byte(80));
+
+    harness.set_input("pick", 8i32);
+    let cycle = harness.cycle();
+    assert_eq!(
+        cycle.errors,
+        vec![RuntimeError::IndexOutOfBounds {
+            index: 8,
+            lower: 0,
+            upper: 7,
+        }]
+    );
+    harness.assert_eq("last", Value::Byte(80));
+}
