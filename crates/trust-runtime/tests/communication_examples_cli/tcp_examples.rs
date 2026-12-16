@@ -105,6 +105,10 @@ pub(super) fn wait_for_value(
     expected: &str,
     what: &str,
 ) {
+    // A read before the runtime's first completed scan answers `no completed scan`.
+    runtime.wait_until(WAIT, "the first completed scan", || {
+        runtime.snapshot().is_some()
+    });
     let deadline = Instant::now() + WAIT;
     let mut seen: Vec<Value> = Vec::new();
     loop {
