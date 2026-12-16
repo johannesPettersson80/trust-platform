@@ -27,9 +27,9 @@ use alloc::vec::Vec;
 use core::fmt;
 use smol_str::SmolStr;
 
-/// The record version this runtime writes; it reads this version and versions 1 to 3
+/// The record version this runtime writes; it reads this version and versions 1 to 4
 /// (specification 34 §5.1.1).
-pub const RECORD_VERSION: u16 = 4;
+pub const RECORD_VERSION: u16 = 5;
 /// The largest record a runtime reads or writes, in bytes.
 pub const RECORD_MAX_BYTES: usize = 65_536;
 

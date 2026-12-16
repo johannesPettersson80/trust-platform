@@ -53,6 +53,10 @@ pub struct Configuration {
     /// flight recorder keeps the last `n` to `2n` (specification 11 §6.8.1); 0 keeps none, as
     /// in a record of version 1 to 3.
     pub flight_recorder: u64,
+    /// `[runtime.sockets]`, which section 11 carries: what the program's TCP and UDP blocks may
+    /// reach (specification 49 §3); both lists empty, allowing nothing, in a record of version 1
+    /// to 4.
+    pub sockets: crate::sockets::SocketAllowList,
 }
 
 impl Default for Configuration {
@@ -79,6 +83,7 @@ impl Default for Configuration {
             io_drivers: Vec::new(),
             safe_state: Vec::new(),
             flight_recorder: 0,
+            sockets: crate::sockets::SocketAllowList::default(),
         }
     }
 }

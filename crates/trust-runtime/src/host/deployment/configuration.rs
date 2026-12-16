@@ -64,7 +64,8 @@ fn load_io(project: &Path) -> Result<Option<IoConfig>, RuntimeError> {
     }
 }
 
-/// Section 7's runtime fields and section 10's flight recorder, from `runtime.toml`.
+/// Section 7's runtime fields, section 10's flight recorder and section 11's socket lists, from
+/// `runtime.toml`.
 fn from_runtime(
     runtime: &RuntimeConfig,
     io_drivers: Vec<IoDriver>,
@@ -96,6 +97,9 @@ fn from_runtime(
         io_drivers,
         safe_state,
         flight_recorder: runtime.flight_recorder,
+        // `[runtime.sockets]` as the runtime's own parser read it (specification 34 §5.1.1,
+        // section 11).
+        sockets: runtime.sockets.clone(),
     })
 }
 

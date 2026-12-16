@@ -2,12 +2,14 @@
 //! order of their identifiers, and a CRC-32.
 //!
 //! Version 1 has exactly the sections 1 to 7, version 2 adds section 8, the drivers' parameters,
-//! version 3 section 9, the Rust crates of the program image, and version 4 section 10, the
-//! flight recorder's cycles. A later version adds sections with new identifiers after them and
-//! decodes the sections before them with the functions below.
+//! version 3 section 9, the Rust crates of the program image, version 4 section 10, the flight
+//! recorder's cycles, and version 5 section 11, the lists of `[runtime.sockets]`. A later version
+//! adds sections with new identifiers after them and decodes the sections before them with the
+//! functions below.
 
 mod configuration;
 mod crates;
+mod sockets;
 
 use super::{
     ApplicationIdentity, Capabilities, Contracts, DeploymentRecord, DeploymentRecordError,
@@ -35,8 +37,10 @@ const VERSION_1_SECTIONS: u16 = 7;
 const VERSION_2_SECTIONS: u16 = 8;
 /// The sections of version 3: version 2's and section 9.
 const VERSION_3_SECTIONS: u16 = 9;
-/// The sections of version 4, the version this runtime writes: version 3's and section 10.
-const SECTION_COUNT: u16 = 10;
+/// The sections of version 4: version 3's and section 10.
+const VERSION_4_SECTIONS: u16 = 10;
+/// The sections of version 5, the version this runtime writes: version 4's and section 11.
+const SECTION_COUNT: u16 = 11;
 
 const APPLICATION: u16 = 1;
 const CONTRACTS: u16 = 2;
@@ -48,6 +52,7 @@ const CONFIGURATION: u16 = 7;
 const DRIVER_PARAMETERS: u16 = 8;
 const CRATES: u16 = 9;
 const CYCLE_TRACES: u16 = 10;
+const SOCKETS: u16 = 11;
 
 const APPLICATION_BYTES: usize = 32 + 4 + 2 + 2 + 4 + 32 + 32;
 const CONTRACTS_BYTES: usize = 2 + 2 + 1 + 1 + 2;
@@ -179,6 +184,14 @@ impl DeploymentRecord {
         section(&mut out, CYCLE_TRACES, CYCLE_TRACES_BYTES, |out| {
             out.extend_from_slice(&self.configuration.flight_recorder.to_le_bytes());
         });
+        let mut socket_bytes = Vec::new();
+        socket_bytes
+            .try_reserve_exact(sockets::encoded_len(&self.configuration.sockets))
+            .map_err(|_| Error::Memory)?;
+        sockets::encode(&self.configuration.sockets, &mut socket_bytes)?;
+        section(&mut out, SOCKETS, socket_bytes.len(), |out| {
+            out.extend_from_slice(&socket_bytes);
+        });
         let crc = crc32::checksum(&out);
         out.extend_from_slice(&crc.to_le_bytes());
         debug_assert_eq!(out.len(), length);
@@ -200,6 +213,7 @@ impl DeploymentRecord {
             + configuration::parameters_len(&self.configuration)
             + crates::encoded_len(&self.crates)
             + CYCLE_TRACES_BYTES
+            + sockets::encoded_len(&self.configuration.sockets)
             + CRC_BYTES
     }
 
@@ -231,6 +245,7 @@ impl DeploymentRecord {
             1 => VERSION_1_SECTIONS,
             2 => VERSION_2_SECTIONS,
             3 => VERSION_3_SECTIONS,
+            4 => VERSION_4_SECTIONS,
             RECORD_VERSION => SECTION_COUNT,
             other => return Err(Error::Version(other)),
         };
@@ -291,6 +306,9 @@ impl DeploymentRecord {
         if section_count >= CYCLE_TRACES {
             configuration.flight_recorder =
                 read_section(CYCLE_TRACES, payload(CYCLE_TRACES)?, Reader::u64)?;
+        }
+        if section_count >= SOCKETS {
+            configuration.sockets = read_section(SOCKETS, payload(SOCKETS)?, sockets::read)?;
         }
         Ok(Self {
             application: read_section(APPLICATION, payload(APPLICATION)?, read_application)?,

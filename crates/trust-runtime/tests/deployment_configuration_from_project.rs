@@ -17,6 +17,7 @@ use trust_runtime::runtime_core::deployment::{
     Configuration, ControlMode, DeploymentRecord, GpioInput, GpioOutput, HangAction, IoDriver,
     LogLevel, SafeStateEntry, TaskOverride,
 };
+use trust_runtime::runtime_core::sockets::{ListenEntry, SocketAllowList};
 use trust_runtime::value::{Duration, Value};
 use trust_runtime::watchdog::{FaultPolicy, RetainMode, WatchdogAction, WatchdogPolicy};
 
@@ -53,6 +54,10 @@ capacity = 200
 
 [runtime.trace]
 flight_recorder = 600
+
+[runtime.sockets]
+connect = ["PLC7.Plant.Local.:502", " 10.0.1.0/24:102 "]
+listen = [2000, "192.168.10.5:4840"]
 
 [runtime.retain]
 mode = "file"
@@ -243,6 +248,19 @@ fn the_configuration_section_carries_runtime_and_io_settings() {
         // runtime.trace.flight_recorder = 600, which section 10 carries (specification 34
         // §5.1.1).
         flight_recorder: 600,
+        // [runtime.sockets] as the runtime's parser reads it, which section 11 carries: the name in
+        // lower case and without its final dot, the spaces around an entry dropped, and the port
+        // alone for every interface (specification 49 §3 items 4 and 5).
+        sockets: SocketAllowList::new(
+            vec![
+                "plc7.plant.local:502".parse().unwrap(),
+                "10.0.1.0/24:102".parse().unwrap(),
+            ],
+            vec![
+                ListenEntry::every_interface(2000).unwrap(),
+                "192.168.10.5:4840".parse().unwrap(),
+            ],
+        ),
     };
     assert_eq!(built_configuration(&root), expected);
     let _ = std::fs::remove_dir_all(root);
@@ -287,6 +305,9 @@ fn defaults_fill_the_section_when_settings_are_absent() {
         safe_state: Vec::new(),
         // runtime.trace is absent: no flight recorder.
         flight_recorder: 0,
+        // runtime.sockets is absent: both lists empty, allowing nothing (specification 49 §3 item
+        // 4).
+        sockets: SocketAllowList::default(),
     };
     assert_eq!(built_configuration(&root), expected);
     let _ = std::fs::remove_dir_all(root);
