@@ -373,3 +373,23 @@ fn a_servers_place_names_its_interface_and_its_port() {
         "192.168.10.5, port 44818 (EtherNet/IP)"
     );
 }
+
+/// Specification 49 §7 and §10 item 2: a chip's blocks report `NoFreeSocket`, `no free socket: the
+/// device has <n> for blocks`, and `NoNetwork`, `the device serves no network: name one in
+/// device.toml`, whose values are 17 and 18. Catches a text that gives the chip's count of sockets
+/// wrongly, or files either under another cause.
+#[test]
+fn a_chips_failures_name_its_sockets_and_its_network() {
+    let no_free_socket = Failure::no_free_socket(4);
+    assert_eq!(no_free_socket.cause(), Cause::NoFreeSocket);
+    assert_eq!(
+        no_free_socket.text(),
+        "no free socket: the device has 4 for blocks"
+    );
+    let no_network = Failure::no_network();
+    assert_eq!(no_network.cause(), Cause::NoNetwork);
+    assert_eq!(
+        no_network.text(),
+        "the device serves no network: name one in device.toml"
+    );
+}

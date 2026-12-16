@@ -16,6 +16,7 @@ pub mod cause;
 pub mod client;
 pub mod diagnose;
 pub mod history;
+pub mod link;
 pub mod pcapng;
 pub mod server;
 pub mod traffic;

@@ -465,6 +465,25 @@ impl Failure {
         Self::new(Cause::Aborted, "send aborted: LocalHost or Port changed")
     }
 
+    /// A chip has no free socket for the block (§10 item 2): `count` is the sockets its network
+    /// has for the blocks.
+    #[must_use]
+    pub fn no_free_socket(count: usize) -> Self {
+        Self::new(
+            Cause::NoFreeSocket,
+            &format!("no free socket: the device has {count} for blocks"),
+        )
+    }
+
+    /// A chip serves no network (§10 item 2).
+    #[must_use]
+    pub fn no_network() -> Self {
+        Self::new(
+            Cause::NoNetwork,
+            "the device serves no network: name one in device.toml",
+        )
+    }
+
     /// A buffer out of reach, for `why` (§4 item 5).
     #[must_use]
     pub fn no_buffer(buffer: BufferName, why: &str) -> Self {
