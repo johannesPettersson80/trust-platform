@@ -2,12 +2,12 @@
 # truST data folder and no Rust toolchain, runs the documented "Start on the simulator" journey (examples/
 # memory_marker_counter: Start, the simulator running, Live Values) and the first-program journey, as the acceptance
 # journeys run them on linux-x64. The journals, screenshots and VS Code's logs are kept. A probe branch only: it runs on
-# a push to probe/g717-windows-simulator and on no other event.
+# a push to probe/g717-windows-simulator-b and on no other event.
 name: Probe G717 Windows simulator (b, a PLC-like control section)
 
 on:
   push:
-    branches: [probe/g717-windows-simulator]
+    branches: [probe/g717-windows-simulator-b]
 
 permissions:
   contents: read
