@@ -9,7 +9,7 @@
   "docs/diagrams/architecture/full-software-map-generated.puml": "2125dbe9ab8fc0391bcef916c9c86fa8584f9285a430c4161ebf7cf064246e25",
   "docs/diagrams/architecture/hmi-agent-authoring.puml": "db0c4020f1926a8aee18de27a78d815a9e174216ad81fdadc88e9821d6c22b78",
   "docs/diagrams/architecture/hmi-editor-live.puml": "70d38e644bd6d1b0cd337319c501f379a376be27053920be1ba9c47ccf11847b",
-  "docs/diagrams/architecture/hmi-runtime-display.puml": "0b36236dff24cc524d6b132e5ec7dc5cf1bcc0f02b8a77bb6bfba1278516cf1b",
+  "docs/diagrams/architecture/hmi-runtime-display.puml": "6899f1a7770187468061ec3b2eade14ca13466f9682f125343e3ec4309fdcadb",
   "docs/diagrams/architecture/hmi-symbol-editor.puml": "ff8914315f62dc9ed2cad0ca2948c1ab80b9050bc2e1784c2686984d6d154695",
   "docs/diagrams/architecture/oip-live-link.puml": "463e2980c45f9ec15b0c621723685cb16069ef2892e81ac0577e5e2bcab14d08",
   "docs/diagrams/architecture/openot-database-persistence.puml": "d282c7810d61c4f45c768c94046a6e20a870649ae713c796e4498713a8af5d73",
