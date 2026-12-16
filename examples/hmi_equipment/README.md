@@ -87,8 +87,8 @@ its holding output needs that output as its starting value.
   names a page or a machine and nothing else, so you can print it as a QR code for the machine: in the HMI
   Builder, select P-101 on the Overview page and look at the **Link** section of the inspector, where **Save QR
   code** writes the code as an SVG file (HMI Builder guide, "Links and QR codes"). On a phone the display folds
-  its side bar into a **Menu** button and gives the page the whole width (HMI Builder guide, "The display on a
-  phone").
+  its side bar into a **Menu** button and lays each page out again for the screen's width, so that nothing
+  scrolls sideways (HMI Builder guide, "The display on a phone").
 
 ## Reference
 

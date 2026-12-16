@@ -305,10 +305,11 @@ has none.
 
 ### The display on a phone
 
-The runtime display lays itself out for the width of the browser window, so a link opened on a
-phone fits the screen. Below 600 pixels wide, which is a phone held upright and a narrow desktop
-window, the display changes in these ways. At 600 pixels and wider, a phone held sideways (about 844
-pixels) included, it is the display of a panel or a tablet, with its side bar or tabs, as before.
+The runtime display lays itself out for the browser window, so a link opened on a phone fits the
+screen. A window below 600 pixels wide or below 480 pixels high is a phone display: a phone held
+upright, a phone held sideways (about 844 × 390 pixels) and a narrow desktop window. From 600
+pixels wide and 480 pixels high on it is the display of a panel or a tablet, with its side bar or
+tabs, as before. On a phone display:
 
 - **A menu button replaces the side bar and the tabs.** The button, named **Menu**, stands at the
   start of the top bar. It opens a drawer over the page from the left edge. The drawer lists the
@@ -316,31 +317,53 @@ pixels) included, it is the display of a panel or a tablet, with its side bar or
   bar's tools: the clock, the language, the day or night button and the user's **Log in** or
   **Log out**. Choose a page, tap outside the drawer or press **Esc** to close it. With the
   keyboard, **Enter** or **Space** on the button opens and closes the drawer.
-- **The page has the whole width.** The page is laid out for the width of the screen as it is on
-  any smaller screen: blocks follow one another and the page scrolls vertically. A page scrolls
-  sideways only as that layout's last resort: a block that holds a control stays at least 44 pixels
-  high, so a panel with a wide, low input can stay wider than the phone. Make such a control
-  narrower. Texts and lists keep their size in a smaller box too, so a long note or a list with
-  many columns can be cut off: look at every page in the phone preview.
+- **The page has the whole width and scrolls vertically only.** The page is laid out again for the
+  width of the screen, with a margin of 16 pixels at each side: nothing scrolls sideways, neither
+  the page nor a block on it. The blocks follow one another from the top, in the reading order of
+  your design, and the page ends 16 pixels below the last block.
+  - A table, a trend, an event log, an alarm list, a text, a panel and a group are as wide as the
+    screen less the margins, and keep the size of their text. A table, a trend, an event log and
+    an alarm list keep the height you designed. A text grows by the lines its words need; a text
+    that shows a value keeps one line.
+  - A panel or group set to **As designed, scaled** in the inspector's **Smaller screens** section
+    lets its objects flow row by row, as **Row** does: they keep their sizes, and an object wider
+    than the panel gets narrower (a control), is as wide as the panel (a text, a table, a trend)
+    or shrinks in proportion (anything else). **Column** and **Grid** work as before.
+  - A control (a button, a switch, a selector, a slider, a setpoint, a number entry or a page
+    button) stays at least 44 pixels high and gets narrower only, down to 44 pixels. Its label is
+    never cut: a button's text wraps inside the button, and the button grows by the lines. The
+    label of another control stays where it is when it fits, and otherwise wraps above the
+    control, which grows by the lines.
+  - The process graphic, which is the equipment, the lines, the images and the pipes between
+    them, scales as a whole to the width when it is wider, and its texts keep their size. A panel
+    that holds equipment a pipe ends at belongs to it and scales with it, so that no pipe is cut.
+    A valve or a pump with a click, and a control in the graphic, has a touch area of at least
+    44 × 44 pixels around its drawing, however small the graphic scales it. Where two areas
+    overlap, a press goes to the drawing that is nearer.
+  - The alarm list shows each alarm as a row of two lines: its mark, its priority and its time on
+    the first, its message, which wraps, on the second. **Acknowledge** is a button of 44 × 44
+    pixels at the end of the row, on the alarms that can be acknowledged. The tag, the value and
+    the state are left out; open the alarm for them.
+  - A gauge, a bar or a value that is no wider than the screen keeps its size.
 - **The top bar fits the row.** It keeps the title and the alarm counter. The counter shows its
   mark and the number of alarms, and screen readers still read "3 alarms". While an alarm
   sounds, **Silence** stays in the row. The **SIMULATION** badge, with its speed, and the newest
   alarm stand in their own rows under it, so neither is cut off.
 - **Panels and dialogs fit the screen.** A popup, the panel of a machine and the login or number
   entry dialog are never wider or higher than the screen less a margin, and their buttons keep the
-  size of a fingertip, 44 pixels. A panel drawn wider than the screen is laid out again for the
-  screen's width; anything taller than the screen scrolls inside it, and a control that cannot get
-  smaller than 44 pixels can make the panel scroll sideways inside its window. A panel taller
-  than the screen scrolls on a phone held sideways too, under its header, so its **Close** button
-  stays in view.
+  size of a fingertip, 44 pixels. A popup and a panel are laid out by the same rules at the width
+  of the screen; anything taller than the screen scrolls inside it, under its header on a phone held
+  sideways too, so its **Close** button stays in view.
 
 The language and the day or night button work in the drawer as in the top bar, and the display
 remembers them in the same way.
 
 To see the result without a phone, choose **Phone portrait 390 × 844** or **Phone landscape
-844 × 390** in the **Screen size** menu of the HMI Builder's design view. The portrait preview
-shows the phone display. The landscape preview is 844 pixels wide, so it shows the display as a
-tablet gets it, with the side bar.
+844 × 390** in the **Screen size** menu of the HMI Builder's design view. Both show the page as
+the phone display lays it out, in the page area of the screen less the top bar's row, at the full
+width, since the pages are in the drawer. The preview shows the page, not the drawer, which opens
+in the runtime display. Look at every page in both previews: a page designed for a wide screen is
+laid out again, and the preview shows where.
 
 ## Create and refine with your agent
 
