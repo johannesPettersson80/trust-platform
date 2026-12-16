@@ -1,0 +1,74 @@
+# Probe for GitHub issue #1227 (checklist G717): the packaged 0.45.0 Windows extension in a fresh VS Code, with an empty
+# truST data folder and no Rust toolchain, runs the documented "Start on the simulator" journey (examples/
+# memory_marker_counter: Start, the simulator running, Live Values) and the first-program journey, as the acceptance
+# journeys run them on linux-x64. The journals, screenshots and VS Code's logs are kept. A probe branch only: it runs on
+# a push to probe/g717-windows-simulator and on no other event.
+name: Probe G717 Windows simulator
+
+on:
+  push:
+    branches: [probe/g717-windows-simulator]
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    name: Start on the simulator (win32-x64, 0.45.0)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24.21.0"
+          cache: 'npm'
+          cache-dependency-path: editors/vscode/package-lock.json
+
+      - name: Take the released win32-x64 package of 0.45.0
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.45.0 --repo "$GITHUB_REPOSITORY" --pattern 'trust-lsp-win32-x64-0.45.0.vsix' --dir "$RUNNER_TEMP/vsix"
+
+      - name: Build the journeys
+        working-directory: editors/vscode
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          npx tsc -p ./
+
+      - name: Run Start on the simulator and the first program
+        working-directory: editors/vscode
+        shell: pwsh
+        run: |
+          $vsix = (Get-ChildItem "$env:RUNNER_TEMP\vsix\*.vsix" | Select-Object -First 1).FullName
+          node out/acceptance/runAcceptance.js --vsix $vsix --out "$env:RUNNER_TEMP\acceptance" --journey memory-marker-counter --journey first-program
+          exit $LASTEXITCODE
+
+      - name: Gather VS Code's logs
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $logs = "$env:RUNNER_TEMP\acceptance\vscode-logs"
+          New-Item -ItemType Directory -Force $logs | Out-Null
+          Get-ChildItem "$env:TEMP" -Directory -Filter 'trust-acc-*' -ErrorAction SilentlyContinue | ForEach-Object {
+            Get-ChildItem $_.FullName -Directory -Filter 'ud-*' | ForEach-Object {
+              $source = Join-Path $_.FullName 'logs'
+              if (Test-Path $source) { Copy-Item -Recurse $source (Join-Path $logs $_.Name) }
+            }
+          }
+          Get-Process | Where-Object { $_.ProcessName -match 'trust' } | Format-Table Id, ProcessName, StartTime -AutoSize | Out-String | Write-Output
+
+      - name: Keep the journals, screenshots and logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: g717-windows-simulator
+          path: ${{ runner.temp }}/acceptance
+          retention-days: 14
+          if-no-files-found: warn
