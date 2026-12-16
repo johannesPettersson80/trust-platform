@@ -979,7 +979,8 @@ Its state:
      - A block that finds no free socket reports `NoFreeSocket`, and tries again after
        `RetryTime`.
    - **Unreachable hosts:** the chip learns of a router's unreachable reports through a raw ICMP
-     socket of its network. So it reports `Unreachable` as a computer does.
+     socket of its network. So it reports `Unreachable` as a computer does. A report about a UDP
+     datagram changes nothing, as on a computer (§6 item 1).
    - **Names:** they resolve through the DNS servers of the chip's address, DHCP's or
      `device.toml`'s, as for its MQTT driver (specification 34).
    - **No network:** on a chip without one, every block reports `NoNetwork`.
@@ -992,6 +993,13 @@ Its state:
    - A chip moves at most its sockets' 2 KiB each way between two scans, so a large buffer fills
      over more scans there.
    - A chip has as many sockets as its chip file gives, and keeps less traffic (§8 item 3).
+   - A chip carries a datagram of at most 1,472 bytes, an Ethernet payload less IPv4's and UDP's
+     headers, since its network does not fragment IPv4 packets: a send of more ends with `Other`
+     and `send to <host>:<port>: Message too long`, where a computer sends up to 65,507 bytes (§6
+     item 3; specification 34 Appendix D.2).
+   - A chip answers a diagnosis with a reply that comes when its steps have ended, over several of
+     its scans, and no scan waits for it; the report is a computer's (§8 item 4; specification 34
+     PORT-05).
    - Only a computer's texts end with an operating system's code (§7 item 2).
 
 ## 11. Record and replay
