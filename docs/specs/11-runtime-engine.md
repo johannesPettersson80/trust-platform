@@ -7197,10 +7197,12 @@ its line from 0 and its character in UTF-16 code units, as the editor does
 project's `vendor_profile` selects, as the project's build does (specification
 14, 7.6). A source file of the project that the runtime cannot read, one over
 the file limit or not UTF-8, is left out of these analyses, and a request for
-that file itself is refused as its read is, `too_large` or `not_found`; a
-rename, which must change every file that names the symbol, is refused while
-such a file exists, with an error that names the file and why it cannot be
-read. The IDE has one of these requests under way at a time, since the runtime
+that file itself is refused as its read is, `too_large`, `internal` or
+`not_found` (below); a rename, which must change every file that names the
+symbol, is refused while such a file exists, with the status of that file's
+refusal and an error that names the file and why it cannot be read,
+`<file>: <error>`, such as `big.st: source file exceeds limit (262145 >
+262144 bytes)`. The IDE has one of these requests under way at a time, since the runtime
 answers them one after another and admits only four requests with a body at
 once, saves and formats among them (section 6.9.7); a request that still waits
 when a newer one of its kind for the same file comes is not sent, and the
@@ -7291,7 +7293,11 @@ configured limit; one byte over returns `too_large`. The IDE checks a project
 file before it opens it: a file over the limit returns `too_large` without
 being read, and a path that is not a regular file, such as a folder, a named
 pipe or a device, returns `not_found` without being opened, so that no request
-waits in the read of a pipe. The file then opens without waiting and without
+waits in the read of a pipe. A file that the runtime cannot open or read, as
+for want of permission, or whose text is not UTF-8, returns `internal` with the
+error `source file cannot be read: <cause>`, such as `source file cannot be
+read: its text is not UTF-8`, so that a client never takes it for a missing
+file. The file then opens without waiting and without
 following a symbolic link, and the open file is checked in the same way before
 it is read, so a path that becomes a named pipe or a link after the check holds
 no request and leads nowhere else either. A read takes at most one
@@ -7302,7 +7308,9 @@ file's current text first: a write to a file that a read refuses changes
 nothing. Workspace search passes over the files that a read refuses. (7
 December 2026, checklist G482: these requests read a file whole before they
 compared its size with the limit, search read every file of the project whole,
-and a named pipe held a request until a writer came.) Fingerprints contain exact
+and a named pipe held a request until a writer came. 16 December 2026,
+checklist G500: a file that could not be read or was not UTF-8 returned
+`not_found`, which named a missing file.) Fingerprints contain exact
 byte length and the filesystem modification time in Unix-epoch milliseconds.
 Glob inputs are trimmed; absent or blank input disables that filter, malformed
 syntax returns `invalid_input`, and a valid pattern is preserved as the

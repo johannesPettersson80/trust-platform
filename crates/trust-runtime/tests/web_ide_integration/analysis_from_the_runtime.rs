@@ -456,13 +456,75 @@ fn a_rename_while_a_project_file_cannot_be_read_names_it_and_writes_nothing() {
     assert_eq!(
         answer["error"],
         json!(format!(
-            "big.st cannot be read: source file exceeds limit ({} > {limit} bytes)",
+            "big.st: source file exceeds limit ({} > {limit} bytes)",
             limit + 1
         ))
     );
     for (file, text) in [("lib.st", library), ("main.st", program)] {
         assert_eq!(
             std::fs::read_to_string(project.join(file)).expect("read a project file"),
+            text,
+            "{file}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(project);
+}
+
+/// A project file whose text is not UTF-8 is a file that the runtime cannot read, not a missing
+/// one (specification 11, 6.8.1e: it "returns `internal` with the error `source file cannot be
+/// read: <cause>`"). `bad.st` holds `x`, then the bytes 0xFF and 0xFE, which no UTF-8 text holds.
+/// Opening it answers 500 with `source file cannot be read: its text is not UTF-8`; renaming `Pump`
+/// in `main.st`, which needs every file, is refused with 500 and the error `bad.st: source file
+/// cannot be read: its text is not UTF-8`, and no file changes. Catches 404 `source file not
+/// found`, which told the browser that the file did not exist (checklist G500).
+#[test]
+fn a_file_whose_text_is_not_utf8_is_refused_as_unreadable_and_not_as_missing() {
+    let project = make_project("analysis-file-not-utf8");
+    let library = "FUNCTION_BLOCK Pump\nVAR_INPUT\n  run : BOOL;\nEND_VAR\nEND_FUNCTION_BLOCK\n";
+    let program = "PROGRAM Main\nVAR\n  pump : Pump;\nEND_VAR\nEND_PROGRAM\n";
+    let unreadable: &[u8] = &[b'x', 0xFF, 0xFE, b'\n'];
+    std::fs::write(project.join("lib.st"), library).expect("write lib.st");
+    std::fs::write(project.join("main.st"), program).expect("write main.st");
+    std::fs::write(project.join("bad.st"), unreadable).expect("write bad.st");
+    let state = control_state(source_fixture(), ControlMode::Debug, None);
+    let base = start_test_server(state, project.clone(), WebAuthMode::Local);
+    let token = editor_token(&base);
+    let session = [("X-Trust-Ide-Session", token.as_str())];
+
+    let (status, opened) = request_json(
+        "GET",
+        &format!("{base}/api/ide/file?path=bad.st"),
+        None,
+        &session,
+    );
+    assert_eq!(status, 500, "{opened}");
+    assert_eq!(
+        opened["error"],
+        json!("source file cannot be read: its text is not UTF-8")
+    );
+
+    let (status, renamed) = request_json(
+        "POST",
+        &format!("{base}/api/ide/rename"),
+        Some(json!({
+            "path": "main.st",
+            "position": { "line": 2, "character": 10 },
+            "new_name": "Mixer",
+        })),
+        &session,
+    );
+    assert_eq!(status, 500, "{renamed}");
+    assert_eq!(
+        renamed["error"],
+        json!("bad.st: source file cannot be read: its text is not UTF-8")
+    );
+    for (file, text) in [
+        ("lib.st", library.as_bytes()),
+        ("main.st", program.as_bytes()),
+        ("bad.st", unreadable),
+    ] {
+        assert_eq!(
+            std::fs::read(project.join(file)).expect("read a project file"),
             text,
             "{file}"
         );

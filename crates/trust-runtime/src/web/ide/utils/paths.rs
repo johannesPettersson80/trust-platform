@@ -120,15 +120,20 @@ pub(in crate::web::ide) fn source_fingerprint(path: &Path) -> Result<SourceFinge
 
 /// The text of the project file at `path`, read only when it is a regular file of at most
 /// `max_file_bytes` bytes (specification 11, 6.8.1e), as `web::project_files` reads it: a file over
-/// the limit is `too_large`, and every other refusal `not_found`.
+/// the limit is `too_large`; a file that cannot be opened or read, or whose text is not UTF-8, is
+/// `internal` with the cause, so that a client never takes it for a missing file; and nothing at the
+/// path, or no regular file, is `not_found`.
 pub(in crate::web::ide) fn read_source_with_limit(
     path: &Path,
     max_file_bytes: usize,
 ) -> Result<String, IdeError> {
+    use crate::web::project_files::ProjectFileError;
     crate::web::project_files::read_text(path, max_file_bytes).map_err(|error| match error {
-        crate::web::project_files::ProjectFileError::TooLarge { size, limit } => {
-            source_too_large(size, limit)
-        }
+        ProjectFileError::TooLarge { size, limit } => source_too_large(size, limit),
+        ProjectFileError::Unreadable(cause) => IdeError::new(
+            IdeErrorKind::Internal,
+            format!("source file cannot be read: {cause}"),
+        ),
         _ => source_not_found(),
     })
 }

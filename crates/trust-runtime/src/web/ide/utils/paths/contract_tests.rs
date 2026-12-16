@@ -173,6 +173,24 @@ fn source_read_missing_file_is_not_found() {
 }
 
 #[test]
+fn source_read_of_a_file_whose_text_is_not_utf8_is_internal_and_says_why() {
+    // Specification 11, 6.8.1e: a file whose text is not UTF-8 "returns `internal` with the error
+    // `source file cannot be read: <cause>`". `main.st` holds `x`, then the bytes 0xFF and 0xFE,
+    // which no UTF-8 text holds, and a line end. Wrong behaviour: `not_found` with "source file
+    // not found", which names a missing file (checklist G500).
+    let fixture = TempPath::new("read-not-utf8");
+    let path = fixture.root.join("main.st");
+    std::fs::write(&path, [b'x', 0xFF, 0xFE, b'\n']).expect("write source");
+    let error = read_source_with_limit(&path, 100).expect_err("not UTF-8");
+    assert_eq!(error.kind(), IdeErrorKind::Internal);
+    assert_eq!(error.status_code(), 500);
+    assert_eq!(
+        error.to_string(),
+        "source file cannot be read: its text is not UTF-8"
+    );
+}
+
+#[test]
 fn source_read_refuses_a_folder_as_not_found() {
     // Specification 11, 6.8.1e: "a path that is not a regular file, such as a folder, a named pipe
     // or a device, returns `not_found`". The folder holds a file, so its size is above the limit of
@@ -240,7 +258,7 @@ fn source_read_answers_a_named_pipe_at_once_as_not_found() {
 fn source_read_refuses_a_file_over_the_limit_without_opening_it() {
     // Specification 11, 6.8.1e: "a file over the limit returns `too_large` without being read".
     // Only root may open this 3-byte file, so a read that opens it before comparing its size with
-    // the limit of 2 fails, with `not_found`; for root the answer is `too_large` either way. Wrong
+    // the limit of 2 fails, with `internal`; for root the answer is `too_large` either way. Wrong
     // behaviour: opening the file, and reading it whole, before its size is compared.
     use std::os::unix::fs::PermissionsExt;
     let fixture = TempPath::new("read-unopened");

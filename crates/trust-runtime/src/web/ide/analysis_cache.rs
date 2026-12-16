@@ -251,7 +251,7 @@ impl WebIdeState {
                 Err(error) => {
                     return Err(IdeError::new(
                         error.kind(),
-                        format!("{normalized} cannot be read: {error}"),
+                        format!("{normalized}: {error}"),
                     ));
                 }
             };
