@@ -38,7 +38,7 @@ impl SymbolCollector<'_> {
                     let mut end = 0;
                     for field in fields {
                         let width = self.storage_bits(field.type_id, stack)?;
-                        let (_, field_end) = super::types::relative_address_bit_interval(
+                        let (_, field_end) = crate::types::relative_address_bit_interval(
                             field.address.as_deref()?,
                             width,
                         )?;

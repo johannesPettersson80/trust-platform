@@ -2,7 +2,8 @@
 
 use super::super::key_path::read;
 use super::{
-    ads_toml, io_toml, opcua_client_toml, runtime_toml, simulation_toml, NameRule, ProgramName,
+    ads_toml, io_toml, opcua_client_toml, runtime_toml, simulation_toml, trust_toml, NameRule,
+    ProgramName,
 };
 use crate::config_documents::key_path::Entries;
 
@@ -139,6 +140,67 @@ fn simulation_toml_names_the_plants_signals() {
             named("Main.Command", NameRule::PlantValue),
             named("GVL_IO.lrLevel", NameRule::PlantValue),
             named("Line1.TIC101", NameRule::PlantController),
+        ]
+    );
+}
+
+/// `trust.toml`: each text of a service's `writes`, with the service's name, in the order of the
+/// file (specification 48 RU-63); no other setting of a service, and no `writes` outside a
+/// `[services.<name>]`. Catches a text of another setting read as a name, a service's name lost,
+/// which telling a variable that two services give needs, and a text with an escape, whose bytes
+/// are not its text.
+#[test]
+fn trust_toml_names_each_text_of_a_services_writes() {
+    let text = "writes = [\"Main.top\"]\n\n\
+                [services.recipe]\npackage = \"recipe-service\"\nheartbeat = \"500ms\"\n\
+                writes = [\"Recipe.target\", 'Line.speed', \"Te\\u006DpA\"]\n\
+                credentials = \"secrets/recipe.token\"\n\n\
+                [services.dosing]\nwrites = [\"Recipe.target\"]\n\
+                endpoint = \"tcp://127.0.0.1:47800\"\n";
+    let found: Vec<(String, NameRule, Option<String>)> = trust_toml(&read(text, 0).1)
+        .into_iter()
+        .map(|name| {
+            assert_eq!(&text[name.bytes.clone()], name.text, "{name:?}");
+            (name.text, name.rule, name.service)
+        })
+        .collect();
+    let write = |text: &str, service: &str| {
+        (
+            text.to_owned(),
+            NameRule::ServiceWrite,
+            Some(service.to_owned()),
+        )
+    };
+    assert_eq!(
+        found,
+        vec![
+            write("Recipe.target", "recipe"),
+            write("Line.speed", "recipe"),
+            write("Recipe.target", "dosing"),
+        ]
+    );
+}
+
+/// `trust.toml`'s writes come in the order in which the build reads them: the services in the order
+/// in which the file first names each, here `first` by its heartbeat, and each service's `writes` in
+/// its order (specification 48 RU-63). Catches `second`'s write, which the file writes before
+/// `first`'s, read first, so that `first`'s would be taken for the later one.
+#[test]
+fn trust_toml_reads_the_services_in_the_order_that_the_file_first_names_them() {
+    let text = "services.first.heartbeat = \"500ms\"\n\
+                services.second.writes = [\"Main.target\"]\n\
+                services.first.writes = [\"Main.target\", \"Main.speed\"]\n";
+    let found: Vec<(String, Option<String>)> = trust_toml(&read(text, 0).1)
+        .into_iter()
+        .map(|name| (name.text, name.service))
+        .collect();
+    let write = |text: &str, service: &str| (text.to_owned(), Some(service.to_owned()));
+    assert_eq!(
+        found,
+        vec![
+            write("Main.target", "first"),
+            write("Main.speed", "first"),
+            write("Main.target", "second"),
         ]
     );
 }

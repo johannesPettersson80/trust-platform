@@ -43,7 +43,7 @@ pub enum PathError {
     /// dimension's bounds.
     Index(SmolStr),
     /// The path names a constant, or a member or an element of one, which no write changes
-    /// (IEC 61131-3 §6.5.6, `CONSTANT`).
+    /// (IEC 61131-3 §6.5.4, `CONSTANT`).
     Constant(SmolStr),
     /// The path names an instance of a function block, a class or a program, or an array of
     /// them, which holds no value of its own.
@@ -116,6 +116,15 @@ fn steps(path: &str) -> Result<Vec<Step<'_>>, PathError> {
         }
         rest = rest.strip_prefix('.').ok_or_else(syntax)?;
     }
+}
+
+/// Whether `path` is written as a path that names a variable is read: names joined by `.`, each
+/// name of letters, digits and `_` and followed by any number of index lists `[i, j]`, as every
+/// lookup below reads it. The editor asks it of a service's `writes` (specification 25 §12.6), so
+/// that it refuses the paths that the build refuses before it looks one up.
+#[must_use]
+pub fn is_variable_path(path: &str) -> bool {
+    steps(path).is_ok()
 }
 
 /// The variable, member or element `path` names, compared without case (IEC 61131-3 §6.1.2): its
