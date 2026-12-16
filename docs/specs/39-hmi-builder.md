@@ -236,7 +236,8 @@ editor, Live mode and the runtime feed it the same way.
    button shows its command's outcome by a sign at its right end as well as its outline:
    … pending, ✓ applied or confirmed, ! refused or not confirmed, ? unknown.
 4. **Scaling:** runtime pages scale uniformly to fit a screen at least their design size; on a
-   smaller screen they adapt (§4.5).
+   smaller screen they adapt (§4.5). Below 600 px wide the display is a phone display (§4
+   item 11).
 5. **Themes:**
    - the editor shell uses truST's existing webview design tokens and follows the VS Code theme;
    - the canvas previews the runtime theme selected in `screen.toml`;
@@ -264,7 +265,8 @@ editor, Live mode and the runtime feed it the same way.
 5. Adaptive display (phase 3):
    - process graphics scale uniformly;
    - layout containers (rows, columns, grids) rearrange their content for smaller screens;
-   - the editor previews 1920×1080, 1280×800, 1024×768, and tablet in portrait and landscape.
+   - the editor previews 1920×1080, 1280×800, 1024×768, tablet in portrait and landscape, and
+     phone in portrait and landscape.
 
    Decided on 3 October 2026 while the user was away, approved by the user on 3 October 2026:
    - **When.** A page area at least the design size shows the page scaled uniformly to fit, as
@@ -299,10 +301,11 @@ editor, Live mode and the runtime feed it the same way.
      object, as many columns as fit. An object wider than the container's inner width shrinks
      to it, in proportion, as a scaled block does. The container grows downward to hold them.
    - **Previews.** In Design mode the top bar offers the screen sizes: the design size,
-     1920 × 1080, 1280 × 800, 1024 × 768, tablet landscape 1180 × 820 and tablet portrait
-     820 × 1180. The canvas then shows the page as the runtime lays it out in that screen's page
-     area (the screen less its top bar and navigation, item 7), read-only, until the design size
-     is chosen again.
+     1920 × 1080, 1280 × 800, 1024 × 768, tablet landscape 1180 × 820, tablet portrait
+     820 × 1180, phone portrait 390 × 844 and phone landscape 844 × 390 (added on 16 December
+     2026, item 11). The canvas then shows the page as the runtime lays it out in that screen's
+     page area (the screen less its top bar and navigation, item 7; a screen below 600 px wide
+     less its top bar alone, item 11), read-only, until the design size is chosen again.
 
 Decided on 2 October 2026 while the user was away, approved by the user on 3 October 2026:
 
@@ -319,13 +322,15 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    on the left or the right) or tabs (48 px high, under the top bar). The page scales uniformly
    to fit the space that remains (§3.5). The navigation appears when at least two pages are not
    hidden. Each template chooses a size that fits its panel together with its top bar and
-   navigation.
+   navigation. Below 600 px wide the navigation is in the menu and the page has the full width
+   (item 11).
 8. **Top bar.** It shows what `[top_bar]` turns on: the title and the logo (an image under
    `hmi/assets/`), the clock (local time with seconds), the alarm counter and the newest alarm
    (§13.6), and the page title. The session, the logged-in user and role with Log out or Log in
    (§12.4), sits at the top bar's right end in every top bar; `user` in `[top_bar]` is kept as
    the file says it and changes nothing (29 October 2026: a top bar without it left the session
-   floating over the page's edge). Without a top bar, the session shows at the top right. Refined on 7 October 2026, when a new screen kept its
+   floating over the page's edge; below 600 px wide it is in the top bar's menu, item 11).
+   Without a top bar, the session shows at the top right. Refined on 7 October 2026, when a new screen kept its
    folder's name: a new screen's title is its project folder's name in words (`room-heating` is
    "Room heating"), and the screen settings edit it.
    While the runtime runs a simulation, a **SIMULATION** badge shows in the top bar, or at the top
@@ -340,7 +345,8 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    speed when it is above 1×, else `null`; `speed_achieved` is the achieved speed as text, to one
    decimal rounded down, when it is behind, else `null`. The page shows those words and translates
    only the phrase "{achieved} of {configured}" for its language. The badge is never hidden by a
-   page setting.
+   page setting, and below 600 px wide it stays in view in a row of its own under the top bar
+   (item 11).
 9. **Popups.** A popup file `hmi/popups/<name>.toml` has `format`, `title`, `size` (its design
    size), optionally `pinnable = true`, and objects and pipes as a page has. An object opens it
    with `[object.click] popup = "<name>"`, and a page button goes to its page with
@@ -350,6 +356,8 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    - It is modal: the page behind is dimmed and takes no presses. A pinnable popup has a pin
      button; a pinned popup stays open beside the page, and the page can be used again.
    - It closes with its close button or Escape.
+   - On a phone display it is no wider and no higher than the screen less 16 px, and its controls
+     keep their sizes (item 11).
 10. **Templates.** The editor's New HMI Screen action creates `hmi/screen.toml` and a first page
     from a template:
     - **Operator panel:** for a 1920 × 1080 panel, a top bar with title, clock, alarms and user,
@@ -364,6 +372,70 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
 
     Unless the program already calls `Hmi.Display`, it also adds the HMI library, a `Screens`
     program that calls it and its task, so the new screen shows live values (§18 phase 5).
+11. **Phone display.** Decided with the owner on 16 December 2026 ("Build the hmi so that it
+    fits"), when a link opened on a phone (§11.2) showed the side bar over half the screen, a page
+    cut off at the edge and a top bar that ran past it: below a width the menu folds into a
+    button and the page uses the full width. The breakpoint, the drawer and the top bar's rules
+    below were worked out while building it, for the owner to change. The runtime's answers do
+    not change; the display lays itself out.
+    - **When.** The display is a phone display when its width, the browser window's width in CSS
+      pixels, is below 600 px. Only the width decides, never the device's name or its
+      orientation: a narrow desktop window is a phone display, and a phone turned sideways,
+      844 px wide, is not (it shows the display of items 7 and 8, as a tablet does). 600 px is
+      where Material Design's compact window size class ends, the widths of phones held upright;
+      Material and Apple's layout guidance both choose a layout by the size of the window, not by
+      the device, and Ignition Perspective folds its navigation into a menu icon below a width of
+      its own. A 232 px side bar would take 39 % of 600 px and 59 % of 390 px. At 600 px and
+      wider nothing in this item applies.
+    - **Menu.** The side bar and the tabs are not shown. A menu button, 44 × 44 px, stands at the
+      start of the top bar, whatever navigation style and side the screen has. It is named
+      "Menu" (one of truST's own words, §14.5) and has `aria-expanded`, `"true"` while the drawer
+      is open, and `aria-controls` naming the drawer. A top bar always has the button, because
+      the drawer always holds the top bar's tools. A screen with navigation and no top bar shows
+      a strip of the top bar's height (56 px) at the top with the menu button alone; a screen
+      with neither has no menu.
+    - **Drawer.** The button opens a drawer over the page, from the left edge, under the top
+      bar's row of 56 px: `min(320 px, the width less 48 px)` wide and as high as the screen
+      below that row, scrolling when its contents are taller. The rest of the screen below the
+      row is dimmed. From the top it lists the pages as the side bar does (order, groups with
+      their names, icons, the open page marked, items 3 and 6), then the top bar's tools: the
+      clock, the language button (§14.5), the day or night button and the session (§12.4). Each
+      page and each control in it is at least 44 px high. A screen without navigation lists no
+      pages.
+    - **Closing.** Choosing a page, a tap or click outside the drawer and the button, Escape, or
+      the button itself closes the drawer. While it is open the page behind takes no presses and
+      no focus. Enter or Space on the button opens and closes it. Opening moves the focus to the
+      open page's entry, or to the first control when there are no pages; closing with Escape or
+      the button returns it to the button. A drawer that is open when the window grows to 600 px
+      closes.
+    - **Top bar.** The top bar is a row of 56 px with the menu button, the title, the alarm
+      counter and, while an alarm sounds, Silence. When the top bar shows the page title, it
+      stands under the title in smaller text. A title that does not fit ends in an ellipsis. The
+      counter shortens to its priority mark and the number of alarms, and keeps the words of
+      §13.6 item 7 ("3 alarms") as its accessible name; with no alarm it keeps "No alarms".
+      Under the row stand, each only while it has something to show, the SIMULATION badge with
+      its words and speed in full (item 8), the newest alarm with its mark, message (ending in
+      an ellipsis when it does not fit) and time, and the note on shelved, suppressed and
+      out-of-service alarms (§13.6 item 7). The clock, the language button, the day or night
+      button and the session are in the drawer. A screen without a top bar keeps its simulation
+      badge, language button and session where item 8 puts them, none wider than the screen less
+      16 px.
+    - **Page area.** It is the screen less the top bar's row and the rows under it, at the full
+      width of the screen. The page is laid out for that width by item 5, so a block never
+      loses the width of a side bar; a row that appears or goes changes the height only, and
+      the page scrolls vertically when it is taller.
+    - **Popups, panels and dialogs.** A popup (item 9), a panel opened for equipment (§8.7) and a
+      dialog (login, number entry, settings, an alarm) are no wider and no higher than the
+      screen less 16 px; what is taller scrolls inside it. A popup or panel whose design size is
+      wider than that is laid out as a page is in a smaller page area (item 5), so that its
+      controls keep their sizes. Its header buttons (Settings, Pin and Close) are 44 × 44 px.
+    - **Nothing past the edge.** At 360 px and at 390 px wide nothing of the display reaches
+      beyond the screen: not the top bar, its rows, the drawer, a popup, a dialog or a notice.
+      The page itself scrolls sideways only as the last resort of item 5.
+    - **Previews.** The editor previews phone portrait 390 × 844 and phone landscape 844 × 390
+      (item 5). Phone portrait is a phone display, so its page area is the screen less the top
+      bar's row, at the full width. Phone landscape, at 844 px, is not, so its page area is the
+      screen less the top bar and the side bar or tabs (item 7).
 
 ## 5. Objects and components
 
@@ -1578,7 +1650,7 @@ Decided with the owner on 12 December 2026: a QR code on a machine opens that ma
 a phone or a panel. A link names a page or a machine and nothing else, never a PLC address, a tag
 or a value, so a swapped sticker can only open what the project's own pages offer and can read or
 write no tag. The devices and tags stay engineered in the project, and a write still needs a login
-and a role (§12).
+and a role (§12). The display fits a phone's width (§4 item 11).
 
 1. **Forms.** A link is the runtime's web address, such as `http://plc.local:8080` (the
    *address*), followed by one of three forms:
@@ -1727,7 +1799,7 @@ backend change, delivered with its own tests in milestone 1B.
 ### 12.4 Sessions
 
 1. The runtime HMI requires login when any control exists. The user and role are shown in the
-   top bar.
+   top bar (below 600 px wide, in the top bar's menu, §4 item 11).
 2. Sessions expire after an idle time and after an absolute time, both configured in the runtime.
 3. On expiry the page stays visible read-only, the controls are disabled at once, and a login
    prompt appears. Pending commands are not resent.
@@ -2003,7 +2075,8 @@ operator to act; anything that needs no action is an event.
    blinks once a second while any of them is unacknowledged; the number and badge stay fully
    visible throughout. Beside it the newest alarm shows its mark, message
    and time. Shelved, suppressed and out-of-service alarms follow as a note with their counts, for
-   example "2 shelved · 1 out of service".
+   example "2 shelved · 1 out of service". Below 600 px wide the counter shortens to its mark and
+   the number, and the newest alarm and the note stand in rows under the top bar (§4 item 11).
 8. **Stale:** while the value stream is closed or its updates are stale (§5.3, item 2), the
    alarm counter, the newest alarm, the alarm list and the equipment marks are marked stale, and
    nothing blinks.
@@ -2244,7 +2317,8 @@ switches the language of the runtime display with one click.
    for the language, else as written. The message a program gives an alarm is a text of the
    project too, shown in the alarm list, the alarm banner and the event log. The editor lists
    every text without a translation.
-5. **Runtime display:** a language button in the top bar, or at the top right without one, lists
+5. **Runtime display:** a language button in the top bar (below 600 px wide, in its menu, §4
+   item 11), or at the top right without one, lists
    the project's languages by their own names (Svenska, Deutsch, 日本語, …). Choosing one redraws
    the page at once and is remembered by that browser; `?lang=<tag>` in the address fixes a panel
    to a language; without either, the first language applies. Numbers, dates and times follow
@@ -2740,7 +2814,8 @@ Deliverables:
 
 Done when all of these hold:
 - **Adaptive display:** one page shown at 1920×1080, 1280×800 and tablet sizes passes the visual
-  checks, with no overlaps and the minimum sizes kept.
+  checks, with no overlaps and the minimum sizes kept. Phone sizes follow from 16 December 2026
+  (§4 item 11).
 - **My Symbols:** an imported SVG symbol with named parts animates in Live mode and in the runtime.
 - **Screen tests:** an operator-journey test and a screenshot comparison run in CI, and both fail
   on a deliberate break.
@@ -2971,6 +3046,13 @@ Every behaviour is test-first: the failing test before the code, the same test g
 - **Links** (§11.2): every form, every refusal, the page or panel a link opens, the start page
   with its message for an unknown or refused link, no value or address in the answer, the Viewer
   role before the link is read, and a QR code whose content is the link.
+- **Phone display** (§4 item 11): in a browser at 360 and 390 px wide, on the equipment example
+  and two more examples with pages of a process graphic, a trend and an alarm list, nothing
+  scrolls sideways and no part of the top bar, its rows, the drawer, a popup, a dialog or a notice
+  lies past the screen's edge; the menu button's name, `aria-expanded` and keyboard use; what
+  closes the drawer; the controls at 44 × 44 px and text at 14 px; a popup within the screen less
+  16 px; and at 1280 × 800 and 1024 × 768 the navigation and the page area in the boxes they had
+  before the phone display.
 - **Routing:** route computation.
 - **Generation:** both directions, including repeated runs.
 - **VS Code:** integration tests registered in `editors/vscode/src/test/suite/index.ts`.
@@ -3190,6 +3272,17 @@ write still needs a login and a role. §11.2 follows it. Decided while building 
 change: a link that the display cannot follow shows the start page with a message and is followed
 in no part (§11.2 items 2 and 3), the simulator has no address to suggest (§11.2 item 6), and a
 panel placed on a page (§8.9) is reached by the link to its page.
+
+### Phone display — 16 December 2026
+
+Decided with the owner: "Build the hmi so that it fits", answering the proposal that below about
+600 px wide the menu folds into a button and the page uses the full width, so that the link or QR
+code on a machine (§11.2) opens a display that fits a phone. §4 item 11 follows it. Decided while
+building it, for the owner to change: the breakpoint is 600 px of width alone, so a phone turned
+sideways (844 px) keeps the full display; the menu button is always at the start of the top bar and
+the drawer opens from the left, whatever side the side bar has; the top bar's clock, language
+button, day or night button and session move into the drawer while the alarm counter, Silence and
+the simulation badge stay in view; and a popup that is wider than the screen is laid out as a page.
 
 ## 21. Rebuild contract — 7 October 2026
 
