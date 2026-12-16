@@ -370,7 +370,9 @@ fn a_real_that_is_not_finite_is_not_written() {
 /// Catches a point that fails the connection, or a failure that is not worded: the tag `Missing`
 /// is not in the controller, so its quality is `Error` (2) and the other point goes on being `Good`;
 /// a tag whose type is `DINT` for a `UDINT` global fails with the words of §4 item 2. The events
-/// are `connected` and a `point_failed` for each point with its cause (§5 item 5, §8 item 2).
+/// are `connected` and one `point_failed`, that of the first point to fail, `ghost`, with its
+/// cause: the second point fails within the minute that the link counts the kind (§8 item 2), and
+/// the link's `Detail` names both points (§9).
 #[test]
 fn a_point_that_fails_does_not_fail_the_connection() {
     let controller = Controller::start(0);
@@ -419,22 +421,48 @@ fn a_point_that_fails_does_not_fail_the_connection() {
             )
         })
         .collect();
-    assert_eq!(failed.len(), 2, "{events:?}");
-    assert_eq!(failed[0].0, "ghost");
-    assert_eq!(failed[0].1, "TagNotFound");
-    assert_eq!(failed[1].0, "count");
-    assert_eq!(failed[1].1, "TypeMismatch");
+    assert_eq!(failed.len(), 1, "{events:?}");
+    assert_eq!((failed[0].0, failed[0].1), ("ghost", "TagNotFound"));
+    assert!(
+        failed[0]
+            .2
+            .starts_with("tag Missing not found in the controller: "),
+        "{}",
+        failed[0].2
+    );
+}
+
+/// Catches a global of another type than the tag's that fails without the words of §7: a `UDINT`
+/// global over a `DINT` tag is a `TypeMismatch`, worded `tag Count is DINT in the controller,
+/// count is UDINT: declare count as DINT`, which the point's event carries (§4 item 2, §7).
+#[test]
+fn a_global_of_the_wrong_type_fails_with_the_words_of_the_type_rule() {
+    let controller = Controller::start(0);
+    controller.add("Count", DataType::Atomic(code::DINT), 4, dints(&[3]), true);
+    let mut unsigned = dint_point("count", "count_quality", "Count", Access::Read);
+    unsigned.shape = TypeShape::Elementary(type_kind::UDINT);
+    unsigned.initial = Value::UDInt(0);
+    let mut rig = Rig::new(controller, NORMAL, &[unsigned]);
+    rig.until("the error", |rig| rig.quality("count_quality") == 2);
+    let failed: Vec<EnipRecord> = records(&rig)
+        .into_iter()
+        .filter(|record| record.event == EnipEvent::PointFailed)
+        .collect();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].point.as_deref(), Some("count"));
+    assert_eq!(failed[0].error.as_deref(), Some("TypeMismatch"));
     assert_eq!(
-        failed[1].2,
-        "tag Count is DINT in the controller, count is UDINT: declare count as DINT"
+        failed[0].text.as_deref(),
+        Some("tag Count is DINT in the controller, count is UDINT: declare count as DINT")
     );
 }
 
 /// Catches a connection that is not closed by a controller that hangs up, and a quality that stays
 /// `Good` over it: the controller ends the connection at its next request, which is the link's
 /// failure `ConnectionLost`, the quality is `Stale` (0) and the global keeps its value; after
-/// `retry_ms` a new session opens and the exchange goes on. The events are `connected`, `closed`
-/// with the cause and `open_ms`, and `connected` again (§5 item 6, §8 item 2).
+/// `retry_ms` a new session opens and the exchange goes on. The events are `connected` and
+/// `closed` with the cause and `open_ms`; the second `connected` comes within the minute that the
+/// link counts the kind, so it is counted and not recorded (§5 item 6, §8 item 2).
 #[test]
 fn a_connection_that_ends_is_closed_and_opened_again_after_the_retry_time() {
     let controller = Controller::start(0);
@@ -463,14 +491,7 @@ fn a_connection_that_ends_is_closed_and_opened_again_after_the_retry_time() {
     assert_eq!(rig.controller.count("register"), 2);
     let events = records(&rig);
     let kinds: Vec<EnipEvent> = events.iter().map(|record| record.event).collect();
-    assert_eq!(
-        kinds,
-        [
-            EnipEvent::Connected,
-            EnipEvent::Closed,
-            EnipEvent::Connected
-        ]
-    );
+    assert_eq!(kinds, [EnipEvent::Connected, EnipEvent::Closed]);
     assert_eq!(events[1].error.as_deref(), Some("ConnectionLost"));
     assert!(events[1].open_ms.is_some());
     assert!(events[0].session.is_some());

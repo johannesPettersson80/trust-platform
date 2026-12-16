@@ -304,7 +304,7 @@ impl Bridge {
     /// store (§8 item 2).
     #[must_use]
     pub fn take_records(&self) -> Vec<EnipRecord> {
-        std::mem::take(&mut self.shared.lock().records)
+        self.shared.lock().take_records()
     }
 
     /// The connection's link as it stands now (§9).

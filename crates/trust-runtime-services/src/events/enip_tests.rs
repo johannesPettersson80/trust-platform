@@ -22,7 +22,7 @@ fn record(event: EnipEvent, link: &str, peer: &str) -> EnipRecord {
         attempts: None,
         down_ms: None,
         open_ms: None,
-        dropped: None,
+        repeats: None,
     }
 }
 
@@ -54,7 +54,7 @@ fn the_specifications_failed_event_has_its_exact_json() {
 /// Catches members that do not apply given as null or zero, and a name of an event that is not
 /// the specification's: a session that opened after failures gives `session`, `attempts` and
 /// `down_ms` and no `error`; one the runtime ended gives `open_ms` and neither `error` nor `text`;
-/// a point's event gives its `point`; and the events a link left out are given as `dropped`.
+/// a point's event gives its `point`; and the events a link counted are given as `repeats`.
 #[test]
 fn each_event_gives_only_the_members_that_apply() {
     let time = Duration::from_millis(5);
@@ -93,7 +93,7 @@ fn each_event_gives_only_the_members_that_apply() {
             point: Some(String::from("line1_speed")),
             error: Some(String::from("TagNotFound")),
             text: Some(String::from("tag Speed not found in the controller")),
-            dropped: Some(7),
+            repeats: Some(7),
             ..record(EnipEvent::PointFailed, "enip:line1", "10.0.0.5:44818")
         }),
         time,
@@ -102,7 +102,7 @@ fn each_event_gives_only_the_members_that_apply() {
         runtime_event_to_json(point),
         json!({"type": "enip", "link": "enip:line1", "event": "point_failed",
             "peer": "10.0.0.5:44818", "point": "line1_speed", "error": "TagNotFound",
-            "text": "tag Speed not found in the controller", "dropped": 7,
+            "text": "tag Speed not found in the controller", "repeats": 7,
             "time_ns": 5_000_000_i64})
     );
     let recovered = RuntimeEvent::Enip {

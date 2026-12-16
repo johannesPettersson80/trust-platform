@@ -17,9 +17,6 @@ use super::session::{Session, Target};
 use super::tags::{is_point_failure, TagData, MAX_CIP_BYTES};
 use crate::value::Value;
 
-/// How many records wait for a scan to take them at most.
-const MAX_PENDING_RECORDS: usize = 256;
-
 /// How a connection stands (§9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -130,8 +127,7 @@ pub struct State {
     pub opened: Option<Instant>,
     /// The points, in the file's order.
     pub points: Vec<PointState>,
-    /// What the link recorded since the scans last took it.
-    pub records: Vec<EnipRecord>,
+    /// The link's events, which the scans take (§8 item 2).
     recorder: Recorder,
 }
 
@@ -171,7 +167,6 @@ impl Shared {
                 next_attempt: None,
                 opened: None,
                 points,
-                records: Vec::new(),
                 recorder,
             }),
             wake: Condvar::new(),
@@ -309,29 +304,22 @@ pub fn run(shared: &Shared) {
 
 impl State {
     fn record_connected(&mut self, session: u32, attempts: u32, down_ms: Option<u64>) {
-        let record = self.recorder.connected(session, attempts, down_ms);
-        self.push(record);
+        self.recorder
+            .connected(session, attempts, down_ms, Instant::now());
     }
 
     fn record_failed(&mut self, failure: &Failure) {
-        let record = self.recorder.failed(failure, self.attempts);
-        self.push(record);
+        self.recorder.failed(failure, self.attempts, Instant::now());
     }
 
     fn record_closed(&mut self, failure: Option<&Failure>, open_ms: u64) {
-        let record = self.recorder.closed(failure, open_ms);
-        self.push(record);
+        self.recorder.closed(failure, open_ms, Instant::now());
     }
 
-    /// Keeps `record` for the scans to take. A runtime that does not scan (a program stopped,
-    /// say) takes none, and the limiter allows 30 an interval, so the oldest go past this count.
-    fn push(&mut self, record: Option<EnipRecord>) {
-        if let Some(record) = record {
-            if self.records.len() >= MAX_PENDING_RECORDS {
-                self.records.remove(0);
-            }
-            self.records.push(record);
-        }
+    /// What the link recorded since the scans last took it, oldest first (§8 item 2): the events
+    /// recorded at once, and the last of those counted whose wait has ended, with how many came.
+    pub fn take_records(&mut self) -> Vec<EnipRecord> {
+        self.recorder.take(Instant::now())
     }
 
     /// Sets why the point `index` failed, or that it did not: its read or write, or its tag.
@@ -356,18 +344,18 @@ impl State {
             .as_ref()
             .or(point.value_error.as_ref())
             .map(|failure| (failure.cause(), failure.clone()));
-        let record = match now {
+        match now {
             Some((cause, failure)) if cause != point.reported => {
                 point.reported = cause;
-                self.recorder.point_failed(&point.var, &failure)
+                self.recorder
+                    .point_failed(&point.var, &failure, Instant::now());
             }
             None if point.reported != Cause::None => {
                 point.reported = Cause::None;
-                self.recorder.point_recovered(&point.var)
+                self.recorder.point_recovered(&point.var, Instant::now());
             }
-            _ => None,
-        };
-        self.push(record);
+            _ => {}
+        }
     }
 }
 

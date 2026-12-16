@@ -242,6 +242,13 @@ impl Failure {
         Self::new(Cause::NoBuffer, &format!("no Data: {why}"))
     }
 
+    /// The thread that runs a block's messages ended without answering the one it held (§7
+    /// item 4).
+    #[must_use]
+    pub fn worker_stopped() -> Self {
+        Self::new(Cause::Other, "the message's worker stopped")
+    }
+
     /// `what` failed, for the operating system's reason `error`.
     #[must_use]
     pub fn other(what: &str, error: &io::Error) -> Self {

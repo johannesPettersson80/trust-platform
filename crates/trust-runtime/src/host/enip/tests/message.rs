@@ -234,6 +234,9 @@ fn a_failed_message_fails_the_link_until_one_succeeds() {
 
 /// Catches a session kept after the controller ended it: the next message opens a new one. The
 /// failure is `ConnectionLost`, the session is gone, and the next read registers again (§6 item 6).
+/// The second `connected` comes within the minute that the link counts the kind, so it is counted
+/// and recorded when the block goes, with `repeats` 1 and the attempts of the failure before it,
+/// before the `closed` of the session that is open then (§8 item 2).
 #[test]
 fn a_session_the_controller_ended_is_opened_again_by_the_next_message() {
     let controller = Controller::start(0);
@@ -249,15 +252,15 @@ fn a_session_the_controller_ended_is_opened_again_by_the_next_message() {
     let kinds: Vec<EnipEvent> = events.iter().map(|record| record.event).collect();
     assert_eq!(
         kinds,
-        [
-            EnipEvent::Connected,
-            EnipEvent::Failed,
-            EnipEvent::Closed,
-            EnipEvent::Connected
-        ]
+        [EnipEvent::Connected, EnipEvent::Failed, EnipEvent::Closed]
     );
     assert_eq!(events[2].error.as_deref(), Some("ConnectionLost"));
-    assert_eq!(events[3].attempts, Some(1));
+    machine.close();
+    let last = machine.take_records();
+    let kinds: Vec<EnipEvent> = last.iter().map(|record| record.event).collect();
+    assert_eq!(kinds, [EnipEvent::Connected, EnipEvent::Closed]);
+    assert_eq!((last[0].attempts, last[0].repeats), (Some(1), Some(1)));
+    assert_eq!((last[1].error.clone(), last[1].repeats), (None, None));
 }
 
 /// Catches a connection made to a host that `[runtime.sockets] connect` does not list (§3 item 2):
@@ -380,4 +383,76 @@ fn closing_the_machine_ends_the_session() {
     let last = events.last().expect("an event");
     assert_eq!(last.event, EnipEvent::Closed);
     assert_eq!(last.error, None);
+}
+
+/// Catches a block that stays busy for ever when its thread ends without answering, one that fails
+/// with another cause or other words, a link that stays `Connected`, and a stopped thread that is
+/// not replaced (§7 item 4, §8 item 2). A message is handed to a thread that holds it: while it
+/// lives, nothing comes and the machine is busy. When it ends, as one that panicked does, with its
+/// side of the channel dropped, the next `poll` gives the failure `Other` with the words `the
+/// message's worker stopped`, no longer busy; the link is `Failed` with the same words and has
+/// recorded one `failed` event, `attempts` 1; and the next message starts another thread, which
+/// reads the tag.
+#[test]
+fn a_worker_that_stopped_fails_its_message_and_the_next_message_starts_another() {
+    let controller = Controller::start(0);
+    controller.add("Speed", dint(), 4, dints(&[1234]), true);
+    let mut machine = machine(&controller);
+    let end = machine.hold_worker();
+    machine
+        .start(read(&controller, "Speed", 1))
+        .expect("the stand-in takes the message");
+    assert!(machine.busy());
+    assert!(machine.poll().is_none(), "the thread lives and holds it");
+    assert!(machine.busy());
+
+    drop(end);
+    wait_until("the thread ends", || machine.worker_ended());
+    let failure = machine
+        .poll()
+        .expect("the stopped thread is noticed")
+        .expect_err("the message fails");
+    assert_eq!(failure.cause(), Cause::Other);
+    assert_eq!(failure.text(), "the message's worker stopped");
+    assert_eq!((failure.status(), failure.ext_status()), (0, 0));
+    assert!(!machine.busy());
+    assert!(machine.poll().is_none(), "the failure is given once");
+    let snapshot = machine.snapshot();
+    assert_eq!(snapshot.state, BlockState::Failed);
+    assert_eq!(snapshot.cause, Cause::Other);
+    assert_eq!(snapshot.last_error, "the message's worker stopped");
+    let events = machine.take_records();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].event, EnipEvent::Failed);
+    assert_eq!(events[0].error.as_deref(), Some("Other"));
+    assert_eq!(
+        events[0].text.as_deref(),
+        Some("the message's worker stopped")
+    );
+    assert_eq!(events[0].attempts, Some(1));
+
+    let done = run(&mut machine, read(&controller, "Speed", 1)).expect("another thread reads");
+    assert_eq!(done.bytes, dints(&[1234]));
+    assert_eq!(machine.snapshot().state, BlockState::Connected);
+    assert_eq!(controller.count("register"), 1, "its own session");
+}
+
+/// Catches a thread that ended while it held no message being reported as a failed message: with
+/// nothing in flight there is nothing to fail, so `poll` gives nothing, the link stays `Unknown`
+/// and records nothing, and the next message starts another thread (§7 item 4, "the message it
+/// holds").
+#[test]
+fn a_worker_that_stopped_without_a_message_fails_nothing() {
+    let controller = Controller::start(0);
+    controller.add("Speed", dint(), 4, dints(&[1234]), true);
+    let mut machine = machine(&controller);
+    let end = machine.hold_worker();
+    drop(end);
+    wait_until("the thread ends", || machine.worker_ended());
+    assert!(machine.poll().is_none());
+    assert!(!machine.busy());
+    assert_eq!(machine.snapshot().state, BlockState::Unknown);
+    assert!(machine.take_records().is_empty());
+    let done = run(&mut machine, read(&controller, "Speed", 1)).expect("another thread reads");
+    assert_eq!(done.bytes, dints(&[1234]));
 }

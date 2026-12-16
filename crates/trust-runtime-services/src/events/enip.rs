@@ -4,6 +4,7 @@
 use alloc::string::String;
 
 use serde_json::json;
+use trust_runtime_core::throttle::Repeats;
 use trust_runtime_core::value::Duration;
 
 /// What an EtherNet/IP link recorded.
@@ -60,8 +61,15 @@ pub struct EnipRecord {
     pub down_ms: Option<u64>,
     /// How long the ended session was open.
     pub open_ms: Option<u64>,
-    /// The events the link left out, to keep to 30 a minute, since its last recorded event.
-    pub dropped: Option<u32>,
+    /// How many events of its kind came while the link counted them, the record being the last
+    /// (specification 50 §8 item 2).
+    pub repeats: Option<u32>,
+}
+
+impl Repeats for EnipRecord {
+    fn set_repeats(&mut self, count: u32) {
+        self.repeats = Some(count);
+    }
 }
 
 /// The JSON form of an `enip` event: its type, the members that apply to its kind, and its time.
@@ -107,8 +115,8 @@ pub fn members_of(record: &EnipRecord) -> serde_json::Map<String, serde_json::Va
     if let Some(open_ms) = record.open_ms {
         put("open_ms", json!(open_ms));
     }
-    if let Some(dropped) = record.dropped {
-        put("dropped", json!(dropped));
+    if let Some(repeats) = record.repeats {
+        put("repeats", json!(repeats));
     }
     members
 }
