@@ -971,6 +971,38 @@ Validation constraints:
 | always | `config_path`, when given, must not be blank | `config_path = "opcua_client.toml"` |
 | always | `poll_interval_ms >= 10` | `poll_interval_ms = 250` |
 
+### `[runtime.enip]`
+
+This optional section enables the EtherNet/IP driver for Logix controllers: the
+cyclic exchange of the tags that [`enip.toml`](enip-toml.md) lists with the
+program's global variables. `runtime.toml` only controls whether that project
+source file is loaded. A connection's host does not need an entry in
+[`[runtime.sockets]`](#runtimesockets), because `enip.toml` is the list of what
+the runtime exchanges; the `Comm.EnipMessage` block, whose host comes from the
+program, does.
+
+Defaults when omitted:
+
+```toml
+[runtime.enip]
+enabled = false
+config_path = "enip.toml"
+```
+
+Accepted keys:
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | Loads `enip.toml` and starts a worker for each of its connections at runtime startup. |
+| `config_path` | string | `enip.toml` | Path to the EtherNet/IP file. A relative path is in the project folder. |
+
+Validation constraints:
+
+| Condition | Requirement | Example |
+| --- | --- | --- |
+| `enabled = true` | `config_path` must point at a readable, valid EtherNet/IP file | `config_path = "enip.toml"` |
+| always | `config_path`, when given, must not be blank | `config_path = "enip.toml"` |
+
 ### `[runtime.sockets]`
 
 This optional section lists what the program's socket blocks may reach, such as the Comm

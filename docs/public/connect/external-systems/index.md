@@ -8,6 +8,7 @@
 | MQTT | brokered event and message exchange | [MQTT](mqtt.md) |
 | OPC UA | exposing runtime variables to OPC UA clients | [OPC UA](opc-ua.md) |
 | Beckhoff ADS | importing TwinCAT symbols into truST globals, or exposing truST globals to ADS clients | [Beckhoff ADS](ads.md) |
+| EtherNet/IP | reading and writing the tags of Allen-Bradley Logix controllers | [EtherNet/IP](ethernet-ip.md) |
 
 ## Picking The Right Protocol
 
@@ -19,6 +20,8 @@
   selected runtime globals as ADS symbols. ADS setup runs from the selected
   runtime host; truST mDNS runtime discovery is not the same thing as ADS target
   discovery or ADS server routing.
+- Choose EtherNet/IP when the other side is a ControlLogix or CompactLogix controller whose tags the
+  program reads or writes, cyclically from `enip.toml` or one at a time with `Comm.EnipMessage`.
 
 ## Related
 
