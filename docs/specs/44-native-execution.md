@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.70 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.72 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -640,23 +640,6 @@ A located structure or array is one record per leaf, each at its own address (sp
 in its variable from bit 8. The kernel builds its process image and task state from these records
 as it does today from `RESOURCE_META`.
 
-#### 5.6.1 Copying a directly represented value in WebAssembly
-
-The host and compiled code exchange a process image for directly represented variables
-(IEC 61131-3 §6.5.5.2, §6.8.2 and Table 62). At the beginning of a cycle the guest copies the
-input and marker bindings into their typed places. On success it copies the output and marker
-bindings back. An input never publishes and an output never samples. The sequence of copies is
-the binding order in §5.6. A reference to a field includes the field's byte offset.
-
-The width of a packed bit is zero. Its typed value is a byte, 0 or 1. Publishing a nonzero
-value sets just that bit. A raw scalar copies its 1, 2, 4 or 8 little-endian bytes. The time
-codec reads four unsigned bytes of milliseconds as eight signed bytes of nanoseconds. It
-publishes nonnegative whole milliseconds, truncating towards zero, with an overflow fault on
-a negative duration or a result above 4,294,967,295. Before writing any destination, check
-the whole operation for range, width, bit number, codec and overflow errors. All three
-images precede the typed storage, so no copy can alter a later copy's source. A malformed
-binding reports a module error. A failed operation leaves all destinations unchanged.
-
 ### 5.7 Symbol table
 
 Sorted by canonical name (IEC §6.1.2: identifiers are case-insensitive; the canonical name is the
@@ -669,7 +652,7 @@ name in capital letters, so a lookup is one binary search), one 32-byte record p
 | 4 | Type index (§5.8) |
 | 1 | Area id (§7.1); 0 for a symbol that holds no storage (a program root, a POU) |
 | 1 | Flags: bit 0 retained, bit 1 constant, bit 2 input, bit 3 output, bit 4 in-out, bit 5 program root, bit 6 FB or class instance, bit 7 directly addressed |
-| 1 | More flags: bit 0 marked `{attribute 'noinit'}` (§6.7; specification 10 §4.8); bit 1 hidden by `{attribute 'hide'}` or its POU's `{attribute 'hide_all_locals'}`, which the lists of variables a reader browses leave out (specification 10 §4.8); the other bits zero |
+| 1 | More flags: bit 0 marked `{attribute 'noinit'}` (§6.7; specification 10 §4.8); bit 1 hidden by `{attribute 'hide'}` or its POU's `{attribute 'hide_all_locals'}`, or added to a program instance by truST (below), which the lists of variables a reader browses leave out (specification 10 §4.8); the other bits zero |
 | 1 | Owner of a global (control-studio-runtime-protocol annex E2.3): 0 none known, as for a variable that is no global, one that programs of several tasks write, directly or through the POUs their calls reach, or one that a method an interface's call may run writes; 1 to 127 the task at that index less one of the task table (§5.5), whose programs are the only ones that write it, through their bodies or their calls; 128 a global no program writes; 129 a global only programs outside every task write. A member of a global carries its global's. The build takes it from trust-hir's analysis of the programs' writes along their calls, which W012 uses too (specification 28 §6) |
 | 4 | Offset in the area |
 | 4 | Size in bytes (the whole variable, padding excluded) |
@@ -687,7 +670,15 @@ of an array in row-major order within its declared bounds; an index list of an o
 array's (§7.3); a path outside the program is refused with its reason. A walk of the type table finds every function block and class instance where it is
 declared, the elements of an array of instances in row-major order. The private state of a library block, which no program
 declares (a timer's start time, the memory of `R_TRIG`, IEC §6.6.3.5.3), is in the type table's
-member list, for its layout, and has no symbol, as the runtime does not name it either. Frame variables (`VAR` of functions and methods, `VAR_TEMP`)
+member list, for its layout, and has no symbol, as the runtime does not name it either. A program
+instance also holds what its program does not declare: each method's `VAR_STAT` variables
+(specification 01 §3), named `__STAT::<program>::<method>::<name>`, and each edge-qualified input's
+trigger (specification 10 §7.9), named `__TRIG_<input>`. They have symbols, through which an
+online change carries their values by name (§12.2), and are hidden (more flags, bit 1), as no
+declared name begins with `__` (IEC 61131-3 §6.1.2): the debugger's lists and the OPC UA server
+leave them out (specification 10 §4.8). (Until 14 December 2026, checklist G664, they were not
+hidden: the debugger listed them among a program's locals, and the OPC UA server published a
+method's `INT` static that an `expose` pattern matched.) Frame variables (`VAR` of functions and methods, `VAR_TEMP`)
 have symbols with area 7 (stack) and the offset in their frame, for the debugger only.
 
 A debug image (§13.2) has one POU symbol for each POU whose code it holds: a program type's body,
@@ -1767,6 +1758,83 @@ so the simulator never does less than the bytecode engine's simulator did. A lau
 without the toolchain installs it first (§4.6); a build that fails, for a construct the generator
 does not compile yet too (NX-15), ends the launch with its diagnostic in the debug console.
 
+### 8.10 In a WebAssembly host
+
+**NX-17. The runtime in a WebAssembly host.** `trust_platform_wasm.wasm`, the crate
+`trust-platform-wasm` built for `wasm32-unknown-unknown`, is the runtime a chip runs: the shared
+resource loop, its services and the kernel (specification 34 §7), with a platform adapter whose ports
+are the imports of NX-19. Any host that supplies those imports runs it: a browser, Node.js, an
+application that embeds a WebAssembly engine, or a simulator. truST holds no code of any one host.
+One instance is one device, with one resource, its control link, its storage and its installed
+program; several instances in one host are several devices, each in its own memory (specification
+34 ARCH-15). In everything else it is a chip: it installs, checks and starts programs (§10), keeps
+retained values (§11), changes a program online (§12), debugs it and serves its Live Values (§13),
+answers the control protocol under its access rules (specification 11 §6.8, §6.9), keeps device
+settings and pairings (specification 34 TARGET-02; specification 11 §6.9.6), and runs on simulation
+time when its host asks (specification 46 §6.1). Its process I/O is its host's: the host gives the
+input image and takes the output image at each cycle (`inputs`, `outputs`), in place of the drivers
+that touch no real I/O, `simulated`, `sim`, `noop` and `none` (specification 46 §6.1 item 5). A
+program whose record enables any other driver, `loopback` among them, does not start, with the
+reason a chip gives for a driver it does not carry out (specification 34 ARCH-13): `the installed
+application uses the <name> driver, which the WebAssembly host does not carry out`. It runs images
+built for `wasm32v1-none` (§4.4) and refuses any other with §10.2's target text. `status` names its platform `wasm`, and its identity is
+`wasm-` followed by the host's identifier in 16 lower-case hexadecimal digits.
+
+**NX-18. A program in a WebAssembly host.** An image's module (§4.4) runs in the instance's memory
+and function table. Before the host sees the module, the instance checks that it:
+
+1. imports only `env.memory`, `env.__indirect_function_table` and, as it needs them, the globals
+   `env.__memory_base`, `env.__table_base` and `env.__stack_pointer`;
+2. has no start function, no memory or table of its own, and no export `__wasm_apply_data_relocs`
+   or `__wasm_call_ctors`, which only a dynamic loader runs: its data needs no relocation and it
+   has no constructors;
+3. gives its data and table sizes and alignments in a `dylink.0` section, and keeps each active
+   data and element segment inside those sizes from its imported base;
+4. exports `trust_entry_0` to `trust_entry_<n-1>` for the image's `n` entries, each a function of
+   type `(i32) -> i32`. An export whose name is `trust_entry_` and a number is an entry; the build's
+   other exports, such as `trust_entry_p0` and `trust_entry_cold`, are left unbound.
+
+A module that fails a check is refused as the image check refuses it (§10.2), before any of its code
+runs. The instance then keeps memory for the module's data, aligned as the module asks and at least
+to 16 bytes, with the task stack of 1 MiB above it, and asks the host to instantiate the module
+(`bind`) with `__memory_base` at the data and `__stack_pointer` at the top of the stack. The host
+installs the module's entries in the instance's table in order and returns the slot of the first;
+the kernel calls entry `i` through the slot `first + i` with the address of the kernel context
+(§8.3). When the program is dropped, at a stop, at the load of another program, or at the commit or
+refusal of an online change, the instance frees the program's memory and asks the host to release
+the module and its slots (`unbind`). The candidate of an online change has its own memory and slots,
+so a refused change leaves the running program as it was. The program shares the instance's memory
+and table, so it is trusted as a chip trusts its program: by the installation and signing rules of
+§5.11 and §10.
+
+**NX-19. The host interface, version 1.** The instance exports the functions below, its `memory` and
+its `__indirect_function_table`, and imports the functions of the module `trust`. The integers are
+WebAssembly's `i32` and `i64`, unsigned unless the table says otherwise. A pointer and a length name
+bytes of the instance's memory for that call only. The host checks each range, keeps instances apart,
+and never calls an instance from inside one of its imports.
+
+| Export | Contract |
+|---|---|
+| `trust_interface_version() -> u32` | 1, this interface. A host refuses an instance whose version it does not implement. |
+| `trust_boot(id: u64, boot: u32, cause: u32, program: u32, checkpoint: u32) -> i32` | Boots the instance, once. `id` is its identity (NX-17). `boot` is the host's boot count, one more at each boot, which transfers and `last_reset` report. `cause` says how the instance before it on the same storage ended, which `status` and `capabilities` report as `last_reset`: 0 `power_on`, the host's first start or a start of its own; 1 `panic`, a trap; 2 `watchdog`, the host's watchdog (`watchdog`); 3 `requested`, the instance's `reset`. `program` and `checkpoint` are the bytes of each program slot and each checkpoint slot, whole units of 4,096 bytes. The instance reads its device settings and starts the installed program warm, as a chip does at power-on, and returns 0; a program that cannot start leaves the resource stopped with the reason, and the call still returns 0. A second call, or arguments the instance cannot use, return a negative value, with the reason through `diagnostic`. |
+| `trust_simulation(speed: u32) -> i32` | Runs the program on simulation time at `speed`, 1 to 100 (specification 46 §6.1), from the first scan; `config.set` of `simulation.time_scale` changes the speed later. It is called after `trust_boot` and before the first `trust_poll`, and returns 0; otherwise, or for a speed outside the range, a negative value with the reason. |
+| `trust_poll() -> i32` | One pass of the resource loop: it serves the control link, takes the work that is due, runs a scan that is due, and waits (`wait_until_ns`). It returns 0, or a negative value when a port failed. The host calls it again. |
+| `trust_resource_state() -> u32` | The resource's state: 1 stopped, 2 running, 3 paused, 4 faulted. 0 before `trust_boot`, and when called from inside an import. |
+
+| Import | Contract |
+|---|---|
+| `monotonic_ns() -> u64` | Nanoseconds from an origin the host chooses, which never go back. The loop takes its cycle grid and its waits from it. A host that drives its process in steps, such as a co-simulation, may advance it to each wait's deadline at once: the run is then as fast as the host and repeats exactly. |
+| `utc_ms() -> i64` | The wall clock in milliseconds since the Unix epoch, signed: negative when the host has none, and the instance then refuses a program that reads the date (§10.2). |
+| `wake_count() -> u32`, `wait_until_ns(deadline: u64, observed: u32) -> i32` | `wake_count` counts the host's events for the instance, such as a control frame received. `wait_until_ns` returns 1 at `deadline` on `monotonic_ns`, and 0 at once when the count is no longer `observed` or at an event before the deadline; a negative value is a failure. A host that cannot block returns 0 at once and calls `trust_poll` again at the deadline or at the next event: the loop takes nothing before it is due. While the debugger holds a scan (§13.2), the loop serves the link and waits inside `trust_poll`, so a host that debugs a program blocks there until an event, a browser in a worker. |
+| `watchdog(ms: u32) -> i32`, `feed()` | `watchdog` sets the interval of the instance's watchdog from the program's cycle watchdog (§8.4) and returns 0 when the host takes it. `feed` starts the interval again. When an interval passes without a `feed`, the host ends the instance and boots it again, as a chip's watchdog resets the chip; a host that cannot end a call in progress runs the instance in a worker or a thread that it can end. |
+| `inputs(ptr, len) -> i32`, `outputs(ptr, len, safe: u32) -> i32` | The process image (specification 34 §9). `inputs` fills the input image of `len` bytes at the start of a scan; `outputs` takes the output image after the scan, with `safe` 1 when it is the safe state of the fault policy. 0, or another value when the host cannot, which faults the scan as a driver's failure does. |
+| `receive(ptr, capacity, peer) -> u32`, `send(ptr, len) -> i32` | The control link (specification 11 §6.8), with a chip's frames of at most 8,192 bytes (specification 34 PORT-05): a longer reply is read in parts with `transfer.get`. `receive` copies one request, a JSON line without its line end, and returns its length; 0 when none waits; or its length, above `capacity`, for a request that does not fit, which is answered with an error. The host fills the 19 bytes at `peer`: 0 for a local client, or 4 or 6 for a network client over IPv4 or IPv6, then the address in 16 bytes (an IPv4 address in the first four) and the port, big-endian. The access rules and the control token treat a local client as trust-runtime's local socket and a network client as its TCP client. `send` sends one reply to the client of the last request received and returns 0, or another value when it cannot. |
+| `read(area, offset, ptr, len) -> i32`, `program(area, offset, ptr, len) -> i32`, `erase(area, offset, len) -> i32` | Durable storage, which outlives the instance, in eight areas: 0 and 1 the program slots of `program` bytes each, 2 and 3 the checkpoint slots of `checkpoint` bytes each, 4 and 5 the two sectors of the device settings and 6 and 7 the two of the pairings, 4,096 bytes each. An erased byte reads `0xff`; `program` writes whole 4-byte units into erased bytes; `erase` erases whole units of 4,096 bytes. 0, or another value for a failure. The instance alone orders, checks and recovers what the areas hold (§10, §11; specification 34 TARGET-02). |
+| `random(ptr, len)` | Fills `len` bytes from a cryptographically secure generator, such as a browser's `crypto.getRandomValues`, Node.js's `crypto.randomFillSync` or the operating system's. Pairing codes and tokens come from it (specification 11 §6.9.6). |
+| `bind(code, len, data, stack, slots, alignment, count) -> u32`, `unbind(first: u32)` | `bind` instantiates the module of `len` bytes at `code` (NX-18) with `__memory_base` at `data`, `__stack_pointer` at `stack`, and `__table_base` at `slots` free table slots aligned to `alignment` for the module's own table entries. It installs the module's exports `trust_entry_0` to `trust_entry_<count-1>` in the `count` slots after those, in order, and returns the first of them, or 0 when it cannot. `unbind(first)` releases that module and all its slots. |
+| `reset()` | After the reply to a `device.reset` (specification 34 TARGET-02): the host lets the current `trust_poll` return, ends the instance and boots a new one from the same storage. |
+| `diagnostic(ptr, len)` | UTF-8 text for the host's log: why a boot or an export failed. |
+
 ## 9. Determinism and numerics
 
 **NX-12.** For the same image, inputs and logical times, every device computes the same bytes. The
@@ -2532,6 +2600,8 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.67 | 11 December 2026 | §10.3: a failed `cacheflush` fails the module's load with Linux's error, as a failed mapping does. |
 | 0.68 | 12 December 2026 | §4.6: linux-armhf's bundle is built on a linux-x64 runner, not in an ARMv7 container, whose emulated 32-bit programs could not read ext4's folders: the runner's compiler builds its libraries, rustup's ARMv7 compiler, which the bundle carries, its procedural macro library in `cross`'s ARMv7 image, and the release's own ARMv7 `trust-runtime` writes it, the ARMv7 programs under QEMU's user emulation. The bundle's sizes with linux-armhf's, measured: the bundle file about 185 to 285 MB and the installed bundle about 605 to 835 MB (linux-armhf 282 MB and 831 MB). `trust-runtime toolchain bundle` refuses a folder whose compiler is one for another platform's computers. |
 | 0.70 | 16 December 2026 | §4.4: the target `wasm32v1-none` builds a program image for a WebAssembly host: the target field `WASM`, 4-byte addresses, one position-independent module that imports its memory and function table, and entry `i` exported as `trust_entry_<i>` with `code_offset` `i`. A project with Rust POUs does not build for it (specification 48 RU-04). The image checks, signatures and stack analysis treat it as a CPU target's image. The status line names the current version (it named 0.42). |
+| 0.71 | 16 December 2026 | §5.6.1, the copy of directly represented values by a WebAssembly guest, is removed with the module `trust_plc_abi::guest` that carried it: it served one simulator's exchange, and no truST runtime or tool used it. |
+| 0.72 | 16 December 2026 | §8.10, NX-17 to NX-19: the runtime in a WebAssembly host, the crate `trust-platform-wasm`, which any host runs through the host interface of NX-19, version 1; a program's module checked before the host instantiates it in the instance's memory and table, the build's other exports left unbound and a module that needs a dynamic loader's relocations or constructors refused (owner, 16 December 2026: the WebAssembly runtime is generic, and a host adopts it). |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

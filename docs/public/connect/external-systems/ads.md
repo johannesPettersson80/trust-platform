@@ -345,6 +345,29 @@ Fail-closed defaults matter:
 - `writes_enabled = false` by default, and write-back also requires the symbol
   to match `writable`.
 
+### Which globals become symbols
+
+Each exposed global becomes a symbol of its declared type, named and sized as
+TwinCAT names and sizes it, so a TwinCAT, pyads or .NET ADS client reads it as it
+reads a TwinCAT variable:
+
+| Declared in Structured Text | ADS type | Bytes |
+| --- | --- | --- |
+| `BOOL`, an integer, `REAL`, `LREAL`, `BYTE` to `LWORD` | the same name | the type's size |
+| a subrange such as `INT (0..100)` | its base type, `INT` | the base type's size |
+| `STRING[255]` | `STRING(255)` | 256: up to 255 bytes of text and a zero byte |
+| `STRING` | `STRING(80)` | 81 |
+| `ARRAY[1..2] OF STRING[20]` | `ARRAY [1..2] OF STRING(20)` | 42 |
+| `ARRAY[0..1, 1..2] OF DINT` | `ARRAY [0..1,1..2] OF DINT` | 16 |
+
+A `STRING` symbol's size follows its declaration, never the text that it holds:
+a `STRING[255]` that holds `ok` is still 256 bytes, so the symbol table stays the
+same while the program runs. A `STRING` declared longer than `max_string_bytes`
+(4,096 characters unless you set it) is not published; raise `max_string_bytes`
+to publish it. A `WSTRING`, `CHAR`, `WCHAR`, enumeration, time or date, array of
+arrays, structure or function block instance is not published. Hovering a
+pattern of `expose` in VS Code lists the globals that it publishes.
+
 The ADS server listens on ADS router TCP port `48898`. The configured
 `ads_port` is the logical AMS target port that external ADS clients use; `851`
 is the normal TwinCAT PLC runtime port and is also the default truST ADS server

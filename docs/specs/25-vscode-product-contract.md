@@ -2693,49 +2693,6 @@ in UTF-16 code units and the end after the last character (specification 11
 build without diagnostics clears them, and they stay after the session ends until
 the next build. They lie in `.rs` files, so they do not gate (§6.6).
 
-### 6.11 Open Industry Project Live Link
-
-The project selected for Start owns the simulation connection. The Rust client speaks
-[OIP Live Link v1](https://github.com/Open-Industry-Project/Open-Industry-Project/blob/e24241506570856ba8a08973f003d9cee6bfa7ed/docs/live-link.md)
-at `http://127.0.0.1:5190` on the desktop running the simulator. The connection neither
-uses a proxy nor follows redirects. Only pairing proceeds without authentication. The
-engineer chooses permissions and approves them in OIP. The editor keeps a pairing in
-secret storage, outside project files, diagnostics and logs.
-
-An attached view displays running values only after a version 1 hello identifies a
-module whose source SHA-256 matches the current project. A new hello clears the previous
-observations and forces. A new program, a changed source, a missing tag, a stale connection
-or a disconnected stream must never leave the old value in the editor. Samples carry
-simulation time and a scan number. They are an observation stream, unsuitable as a
-lossless replay of IEC 61131-3 §6.8.2 task releases.
-
-The first values event is a snapshot. A single event may contain all 5,000 watched
-names and their values, including escaped strings. The client must read a complete
-snapshot even when its JSON line exceeds the request body's 1 MiB limit. It bounds
-the stream separately and clears observations if a line exceeds that bound or
-an event ends prematurely. Later events replace only the values they name.
-Missing names lose their values. The current hello supplies the initial forced names.
-An inventory identifies one program and its list of named variables and types.
-
-Before a load, the engineer confirms the destination window and the program to replace.
-The client checks the pair's digest locally and reads the current state again. Version 1
-follows the active OIP window and cannot atomically identify a project for control or
-replacement. The confirmation must explain this limitation. A load while running needs
-a separate reload or restart to become active. A restart loses the simulated state.
-Controls, writes, forces and releases follow their granted permissions and the current
-program identity. Never retry a mutation automatically. A rejected or interrupted command
-reports what happened. Closing a viewer detaches it without stopping the simulator.
-Only a hello with an explicit null program and a stopped simulation matches a confirmed
-empty destination. An absent identity never authorizes replacing a running program.
-An upload must match both the build's digest and the v1 manifest's module digest.
-Verify the new program after starting it. For OIP v1 the module id hashes the lowercase
-hex module digest, one LF and the exact compact UTF-8 manifest sent in the upload.
-Two builds with the same source can have different program ids. Check both the source
-and the id before displaying a sample. A stopped inventory is empty with a null id.
-Use the step response's time and count to report a completed physics step. A hello
-can still show the previous tick. An interrupted or unacknowledged operation is
-never reported as completed, even after an HTTP success.
-
 ## 7. Libraries
 
 - Libraries is reachable from the project sidebar and `Open Libraries`.
@@ -3754,7 +3711,7 @@ that its easier to read them".)
   | Setting | The names that its patterns match |
   | --- | --- |
   | `expose` in `[runtime.opcua]` | the variables that the OPC UA server can publish: each global by its name and each variable of a program instance as `Instance.Variable`, but no instance of a function block or a class, no hidden variable (specification 10 §4.8) and no variable of a type that the server does not publish (specification 11, "OPC UA server surface, security, and cold start") |
-  | `expose` in `[runtime.ads_server]` | the globals that the ADS server can publish, each as `global.Name`, or `<namespace>.global.Name` with a `symbol_namespace`, and by its name alone, but no instance and no global of a type that the server does not publish (specification 11, "ADS server runtime publication and lifecycle") |
+  | `expose` in `[runtime.ads_server]` | the globals that the ADS server can publish, each as `global.Name`, or `<namespace>.global.Name` with a `symbol_namespace`, and by its name alone, but no instance and no global of a type that the server does not publish, a `STRING` declared longer than the file's `max_string_bytes` among them (specification 11, "ADS server runtime publication and lifecycle") |
   | `writable` in `[runtime.ads_server]` | the globals that the patterns of `expose` publish, named as there |
   | `include` in `[runtime.observability]` | the variables that the historian can record: each global by its name and each variable of a program instance as `Instance.Variable`, a structure and an instance of a function block or a class by each of its members (`Main.Recipe.Temp`, `Main.Timer.Q`), and an array by each of its elements, named by its declared subscripts (`Main.Levels[1]`), each of a type that the historian records (specification 11, "Runtime historian recording and export contract"); an entry that equals a name records it, though as a pattern its `[1]` matches only the character `1` |
 
@@ -3787,7 +3744,9 @@ that its easier to read them".)
 
   A text that is no glob pattern, such as `Main.[`, is neither listed nor
   underlined here: the runtime refuses the file (§12.3); nor is a pattern of
-  `writable` while a pattern of `expose` is no glob pattern. A pattern that
+  `writable` while a pattern of `expose` is no glob pattern, nor a pattern of
+  the ADS server while its `max_string_bytes` is no whole number from 1, which
+  the runtime refuses. A pattern that
   the file writes with an escape or as a multi-line string, such as
   `"global.\u0054empA"`, which the runtime reads as `global.TempA`, is neither
   listed nor underlined, as its text in the file is not the pattern, but it

@@ -174,9 +174,11 @@ fn opcua_interop_reads_exposed_scalars_with_reference_client() {
 /// The interop fixture's `expose = ["counter", "ready", "name", "App.*"]` publishes the globals by
 /// their names and then the program instance `App`'s variable `level` as `App.level`, an `INT` as
 /// the signed 16-bit integer of specification 11's projection, but not its hidden `secret`
-/// (specification 10 §4.8), although `App.*` matches it. Catches a program's variables left out of
-/// the server, which made every pattern naming one match nothing (G353), and a hidden variable
-/// published.
+/// (specification 10 §4.8), although `App.*` matches it, nor its method `Tally`'s `INT` static
+/// `calls`, which the instance holds under an internal name (specification 44 §5.7). Catches a
+/// program's variables left out of the server, which made every pattern naming one match nothing
+/// (G353), a hidden variable published, and a method's static published under its internal name
+/// (G664).
 #[test]
 fn opcua_publishes_a_program_variable_by_its_instance_path_but_not_a_hidden_one() {
     let server = start_fixture_server("interop");

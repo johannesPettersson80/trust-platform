@@ -100,6 +100,14 @@ fn status_reports_identity_modes_settings_and_platform_blocks() {
     assert_eq!(value["simulation_enabled"], json!(false));
     assert_eq!(value["simulation_time_scale"], json!(1));
     assert_eq!(value["simulation_warning"], json!(""));
+    // Specification 46 §6.1 item 6 and specification 35 A2.4 and B9.2: every runtime reports the
+    // target's kind and the speed words. Drivers named `z-last` and `a-first` touch real I/O, and
+    // without simulation the target is physical at 1x, with no achieved speed.
+    assert_eq!(value["simulated"], json!(false));
+    assert_eq!(value["simulation_only_io"], json!(false));
+    assert_eq!(value["simulation_achieved_time_scale"], Value::Null);
+    assert_eq!(value["simulation_speed_text"], json!(""));
+    assert_eq!(value["simulation_speed_behind"], json!(false));
     // Specification 44 §5.11: a device without a list of trusted keys admits every image whose
     // signature, if any, verifies, and says so.
     assert_eq!(value["signature"], json!("none"));

@@ -149,6 +149,8 @@ trust-devices.workspace = true
 # The MQTT client of the device-in-the-loop lab test (`tests/device_in_the_loop.rs`) and its TLS.
 rumqttc.workspace = true
 native-tls.workspace = true
+# The engine of the WebAssembly runtime's host in `tests/wasm_runtime.rs` (specification 44 NX-19).
+wasmi.workspace = true
 
 # A managed runtime that `fleet runtime start` begins holds no handle of the command's caller: the
 # command clears the inherit flag of its standard handles first (Windows hands a started process

@@ -243,7 +243,8 @@ fn path_of(names: &[&str]) -> Vec<String> {
 /// The reading gives each string that a key is given, with the key's names and the string's first
 /// byte, the first byte of each `[[...]]` heading, and the bytes of each inline table that is an
 /// element of a list, whether the document writes a list's entries as headings or inline. A
-/// number, a table that is a value and an element that is no table are none of these. It also
+/// number, a table that is a value and an element that is no table are none of these; a number
+/// that a key is given is among its numbers, `unit_id = 2` as 2. It also
 /// gives each heading, with its first byte and the bytes of its last name, each key before its
 /// `=`, with the bytes of its last name, and each string that a key is given or that a list holds,
 /// with all of its bytes (specification 25 §12.6). Wrong behaviour caught: a driver's name read
@@ -320,6 +321,7 @@ fn the_reading_gives_the_strings_and_the_list_entries() {
                     text: "mqtt".into(),
                 },
             ],
+            numbers: vec![(path_of(&["io", "drivers", "params", "unit_id"]), Some(2))],
         }
     );
     let inline_name = |text: &str, needle: &str| at(text, needle)..at(text, needle) + needle.len();
@@ -392,6 +394,35 @@ fn the_reading_gives_the_strings_and_the_list_entries() {
                     text: "x".into(),
                 },
             ],
+            numbers: vec![],
         }
+    );
+}
+
+/// Each value other than a string that a key is given is among the document's numbers, in the
+/// order of the document: a whole number from 0 to 2^63 - 1, the largest that TOML holds, as its
+/// value, written in decimal, with `_` between its digits or in hexadecimal (`0x10` is 16), and
+/// every other value as none: a negative number, 2^63, a fraction, a boolean and a date. An element of a list is not, nor is a
+/// string. Wrong behaviour caught: a setting's number read in another base or with its sign left
+/// out, so that `-1` read as 1, or a list's numbers read as the setting's value.
+#[test]
+fn the_reading_gives_the_value_of_each_number_that_a_key_is_given() {
+    let text = "[runtime.ads_server]\nmax_string_bytes = 8192\nmax_symbols = 1_000\n\
+                ads_port = 0x10\nmax_clients = -1\nmax_frame_bytes = 9223372036854775808\n\
+                read_timeout_ms = 1.5\nenabled = true\nsince = 1979-05-27\n\
+                ports = [1, 2]\nlisten = \"5\"\n";
+    let runtime = |name: &str| path_of(&["runtime", "ads_server", name]);
+    assert_eq!(
+        read(text, 0).1.numbers,
+        vec![
+            (runtime("max_string_bytes"), Some(8192)),
+            (runtime("max_symbols"), Some(1000)),
+            (runtime("ads_port"), Some(16)),
+            (runtime("max_clients"), None),
+            (runtime("max_frame_bytes"), None),
+            (runtime("read_timeout_ms"), None),
+            (runtime("enabled"), None),
+            (runtime("since"), None),
+        ]
     );
 }
