@@ -204,7 +204,22 @@ fn check_exports(
 ) -> Result<(), String> {
     for export in section {
         let export = export.map_err(|error| error.to_string())?;
-        let Some(number) = export.name.strip_prefix("trust_entry_") else {
+        // Code that a dynamic loader runs after it instantiates a module: no host runs it, so data
+        // that needs relocating, or constructors, would be left undone (rule 2).
+        if matches!(
+            export.name,
+            "__wasm_apply_data_relocs" | "__wasm_call_ctors"
+        ) {
+            return Err(format!(
+                "the module exports {}, which no host runs",
+                export.name
+            ));
+        }
+        // An entry is `trust_entry_` and a number; the build's other symbols (`trust_entry_p0`,
+        // `trust_entry_cold` and the rest) are exported beside the entries, and nothing binds them.
+        let Some(number) = export.name.strip_prefix("trust_entry_").filter(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        }) else {
             continue;
         };
         let index = number

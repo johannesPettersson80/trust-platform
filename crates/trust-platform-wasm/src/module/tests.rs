@@ -17,6 +17,16 @@ fn section(id: u8, payload: &[u8]) -> Vec<u8> {
 /// slots aligned to 2^0; `before_code` (a start section) and `after_code` (a data section) take
 /// their places in the binary format's order.
 fn module(argument: u8, export: &str, before_code: &[Vec<u8>], after_code: &[Vec<u8>]) -> Vec<u8> {
+    exporting(argument, &[export], before_code, after_code)
+}
+
+/// [`module`] with its one function exported under each name of `exports`.
+fn exporting(
+    argument: u8,
+    exports: &[&str],
+    before_code: &[Vec<u8>],
+    after_code: &[Vec<u8>],
+) -> Vec<u8> {
     let mut module = b"\0asm\x01\0\0\0".to_vec();
     module.extend(section(0, b"\x08dylink.0\x01\x04\x20\x03\x02\x00"));
     module.extend(section(1, &[1, 0x60, 1, argument, 1, 0x7f]));
@@ -25,10 +35,13 @@ fn module(argument: u8, export: &str, before_code: &[Vec<u8>], after_code: &[Vec
         b"\x02\x03env\x06memory\x02\x00\x00\x03env\x0d__memory_base\x03\x7f\x00",
     ));
     module.extend(section(3, &[1, 0]));
-    let mut exports = vec![1, u8::try_from(export.len()).unwrap()];
-    exports.extend_from_slice(export.as_bytes());
-    exports.extend([0, 0]);
-    module.extend(section(7, &exports));
+    let mut section_bytes = vec![u8::try_from(exports.len()).unwrap()];
+    for export in exports {
+        section_bytes.push(u8::try_from(export.len()).unwrap());
+        section_bytes.extend_from_slice(export.as_bytes());
+        section_bytes.extend([0, 0]);
+    }
+    module.extend(section(7, &section_bytes));
     for extra in before_code {
         module.extend(extra);
     }
@@ -86,6 +99,41 @@ fn an_entry_of_another_type_and_a_missing_extra_or_misnamed_entry_are_refused() 
         inspect(&module(0x7f, "trust_entry_00", &[], &[]), 1).unwrap_err(),
         "the module exports trust_entry_00"
     );
+}
+
+#[test]
+fn the_builds_other_symbols_beside_the_entries_are_not_entries() {
+    // Specification 44 §4.4: the build exports its own entry symbols (`trust_entry_p0`,
+    // `trust_entry_cold`, `trust_entry_warm`) beside `trust_entry_<i>`. Catches a check that takes
+    // them for misnamed entries, which refused every program the build writes.
+    let built = exporting(
+        0x7f,
+        &[
+            "trust_entry_0",
+            "trust_entry_p0",
+            "trust_entry_cold",
+            "trust_entry_warm",
+        ],
+        &[],
+        &[],
+    );
+    valid(&built);
+    assert!(inspect(&built, 1).is_ok(), "{:?}", inspect(&built, 1));
+}
+
+#[test]
+fn a_module_that_needs_a_loader_to_run_its_relocations_or_constructors_is_refused() {
+    // Specification 44 NX-18 rule 2: a dynamic loader calls these after it instantiates a module,
+    // and no host does. Catches a module whose data pointers would stay unrelocated, or whose
+    // constructors would never run, and that would then run with wrong values.
+    for name in ["__wasm_apply_data_relocs", "__wasm_call_ctors"] {
+        let needs_a_loader = exporting(0x7f, &["trust_entry_0", name], &[], &[]);
+        valid(&needs_a_loader);
+        assert_eq!(
+            inspect(&needs_a_loader, 1).unwrap_err(),
+            format!("the module exports {name}, which no host runs")
+        );
+    }
 }
 
 #[test]
