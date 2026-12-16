@@ -43,6 +43,8 @@ pub struct Settings {
     pub max_data: usize,
     /// Ends the connection, without a reply, at this many `SendRRData` requests; none never.
     pub hang_up_at: Option<u32>,
+    /// How long each `SendRRData` waits for its answer, as a busy controller's does.
+    pub delay: Duration,
 }
 
 #[derive(Debug)]
@@ -85,6 +87,7 @@ impl Controller {
                 silent: false,
                 max_data: 400,
                 hang_up_at: None,
+                delay: Duration::ZERO,
             },
             log: Vec::new(),
             requests: 0,
@@ -254,12 +257,13 @@ fn serve(mut stream: TcpStream, inner: &Mutex<Inner>, stop: &AtomicBool) {
                 return;
             }
             command::SEND_RR_DATA => {
-                let (silent, hang_up) = {
+                let (silent, hang_up, delay) = {
                     let mut inner = lock(inner);
                     inner.requests += 1;
                     (
                         inner.settings.silent,
                         inner.settings.hang_up_at == Some(inner.requests),
+                        inner.settings.delay,
                     )
                 };
                 if hang_up {
@@ -268,6 +272,7 @@ fn serve(mut stream: TcpStream, inner: &Mutex<Inner>, stop: &AtomicBool) {
                 if silent {
                     continue;
                 }
+                thread::sleep(delay);
                 if header.session != session {
                     // A controller refuses a handle it did not give.
                     encap::message(

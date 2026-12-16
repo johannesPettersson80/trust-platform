@@ -404,6 +404,14 @@ fn deadline(shared: &Shared) -> Instant {
     Instant::now() + shared.config.timeout
 }
 
+/// Whether the exchange is to end. The worker looks between its requests, so that a stop ends it
+/// after the request it is in, within one `timeout_ms`, and it sends no further request (§5 item
+/// 7). A tag read or written in parts is one request here: its parts share one deadline, and a
+/// write in parts ends, so that no tag is left half written.
+fn stopping(shared: &Shared) -> bool {
+    shared.lock().stop
+}
+
 fn millis(time: Duration) -> u64 {
     u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
@@ -413,6 +421,9 @@ fn millis(time: Duration) -> u64 {
 fn learn(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
     let count = shared.lock().points.len();
     for index in 0..count {
+        if stopping(shared) {
+            return Ok(());
+        }
         let (tag, var, layout) = {
             let mut state = shared.lock();
             let point = &mut state.points[index];
@@ -463,6 +474,9 @@ fn learn(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
 fn write_pending(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
     let count = shared.lock().points.len();
     for index in 0..count {
+        if stopping(shared) {
+            return Ok(());
+        }
         let job = {
             let state = shared.lock();
             let point = &state.points[index];
@@ -563,6 +577,9 @@ fn read_points(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
     let mut batch: Vec<&Read> = Vec::new();
     let (mut request, mut reply) = (request_base, reply_base);
     for read in &reads {
+        if stopping(shared) {
+            return Ok(());
+        }
         if request_base + 2 + read.request > MAX_CIP_BYTES
             || reply_base + 2 + read.reply > MAX_CIP_BYTES
         {
@@ -577,6 +594,9 @@ fn read_points(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
         request += 2 + read.request;
         reply += 2 + read.reply;
         batch.push(read);
+    }
+    if stopping(shared) {
+        return Ok(());
     }
     read_batch(shared, session, &batch)
 }

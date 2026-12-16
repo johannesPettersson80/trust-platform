@@ -2,7 +2,7 @@
 //! controller, as the scan sees it through the globals of a stand-in program.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use smol_str::SmolStr;
 use trust_enip::cause::Cause;
@@ -618,4 +618,74 @@ fn the_bridge_names_the_globals_it_changed_and_only_those() {
     });
     let named: Vec<&str> = second.iter().map(SmolStr::as_str).collect();
     assert_eq!(named, ["speed"]);
+}
+
+/// The tags of [`slow_points`].
+const SLOW_TAGS: [&str; 6] = ["P1", "P2", "P3", "P4", "P5", "P6"];
+
+/// Six `DINT` points of `access` on the tags `P1` to `P6`, whose globals `p1` to `p6` hold 7, and
+/// a controller that holds the tags at 0 and answers each request after 250 ms.
+fn slow_points(access: Access) -> (Controller, Vec<Point>) {
+    const NAMES: [(&str, &str); 6] = [
+        ("p1", "p1_quality"),
+        ("p2", "p2_quality"),
+        ("p3", "p3_quality"),
+        ("p4", "p4_quality"),
+        ("p5", "p5_quality"),
+        ("p6", "p6_quality"),
+    ];
+    let controller = Controller::start(0);
+    controller.settings(|settings| settings.delay = Duration::from_millis(250));
+    let points = NAMES
+        .iter()
+        .zip(SLOW_TAGS)
+        .map(|(&(var, quality), tag)| {
+            controller.add(tag, DataType::Atomic(code::DINT), 4, dints(&[0]), true);
+            let mut point = dint_point(var, quality, tag, access);
+            point.initial = Value::DInt(7);
+            point
+        })
+        .collect();
+    (controller, points)
+}
+
+/// Specification 50 §5 item 7: a stop ends the worker after the request it is in. The worker
+/// learns the six points' types one request each from a controller that answers each after
+/// 250 ms, and the stop comes once the first is answered. Catches a worker that learns the other
+/// points first: it would ask all six, and take about a second more to end.
+#[test]
+fn a_stop_while_the_types_are_learned_ends_after_the_request_in_flight() {
+    let (controller, points) = slow_points(Access::Read);
+    let mut rig = Rig::new(controller, NORMAL, &points);
+    wait_until("the first type", || rig.controller.count("read_tag P1") == 1);
+    let started = Instant::now();
+    assert!(rig.worker.shutdown(), "the worker ended");
+    let took = started.elapsed();
+    let asked = SLOW_TAGS
+        .iter()
+        .filter(|tag| rig.controller.count(&format!("read_tag {tag}")) > 0)
+        .count();
+    assert!(asked <= 2, "{:?}", rig.controller.log());
+    assert!(took < Duration::from_millis(900), "{took:?}");
+}
+
+/// Specification 50 §5 item 7: a stop sends no further write. After the connection the worker
+/// writes the six points' values one request each, to a controller that answers each after
+/// 250 ms, and the stop comes once the first write is answered. Catches a worker that writes the
+/// rest of the values after the stop: the controller would hold all six.
+#[test]
+fn a_stop_while_values_are_written_sends_no_further_write() {
+    let (controller, points) = slow_points(Access::Write);
+    let mut rig = Rig::new(controller, NORMAL, &points);
+    rig.until("the first write", |rig| rig.controller.count("write_tag P1") == 1);
+    let started = Instant::now();
+    assert!(rig.worker.shutdown(), "the worker ended");
+    let took = started.elapsed();
+    let written: Vec<&str> = SLOW_TAGS
+        .iter()
+        .copied()
+        .filter(|tag| rig.controller.bytes(tag) == Some(dints(&[7])))
+        .collect();
+    assert!(written.len() <= 2, "{written:?} {:?}", rig.controller.log());
+    assert!(took < Duration::from_millis(900), "{took:?}");
 }

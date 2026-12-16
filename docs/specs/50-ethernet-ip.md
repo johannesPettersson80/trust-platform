@@ -262,9 +262,12 @@ Controllers Data Access", for the Logix tag services.
 6. **Failures.** A connection that fails closes, waits `retry_ms` and connects again; its points
    are `Stale` meanwhile. A reply that does not come within `timeout_ms` closes the connection
    (`NoReply`), since a later reply could otherwise be taken for the next request's.
-7. **Stopping.** When the runtime shuts down, each worker ends its session (`UnRegisterSession`)
-   and closes its connection, and the connection's link records what it counted and the end of
-   its session in the event store (§8 item 2). A resource that stops and starts again keeps its
+7. **Stopping.** When the runtime shuts down, each worker finishes what it is doing, an attempt
+   to connect or a request, which takes at most `timeout_ms`, and sends no further request: a tag
+   read or written in parts is one request, whose parts share that time, so that no tag is left
+   half written. It then ends its
+   session (`UnRegisterSession`) and closes its connection, and the connection's link records what
+   it counted and the end of its session in the event store (§8 item 2). A resource that stops and starts again keeps its
    connections, as the ADS and OPC UA clients do; the program sees their values again at its
    first scan.
 
