@@ -1,8 +1,10 @@
 //! What a link of the EtherNet/IP driver records into the event store (specification 50 §8
 //! item 2): the events of its sessions and points. Each kind is recorded at once and then less
 //! and less often while it repeats, by the rule every link keeps (specification 49 §8 item 2),
-//! whose code is [`trust_runtime_core::throttle`].
+//! whose code is [`trust_runtime_core::throttle`]. The kinds count apart, and so do the points of
+//! a connection.
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use trust_runtime_core::throttle::Throttle;
@@ -14,11 +16,12 @@ use super::failure::Failure;
 /// stopped, say) takes none, so the oldest go past this count.
 const MAX_PENDING_RECORDS: usize = 256;
 
-/// The kinds of event a link records (§8 item 2).
-const KINDS: usize = 5;
+/// What an event counts with (§8 item 2): its kind, and for the event of a point, the point.
+/// `connected`, `failed` and `closed` have no point, so each counts for the whole link.
+type Counts = (u8, Option<String>);
 
-/// The place of the throttle of `kind`.
-const fn index(kind: EnipEvent) -> usize {
+/// The place of `kind` among the kinds, which orders what the recorder hands out at one time.
+const fn index(kind: EnipEvent) -> u8 {
     match kind {
         EnipEvent::Connected => 0,
         EnipEvent::Failed => 1,
@@ -29,7 +32,8 @@ const fn index(kind: EnipEvent) -> usize {
 }
 
 /// The events of one link: builds each with the members that apply to its kind, records it by
-/// the throttle of its kind (§8 item 2), and keeps what was recorded for the scans to take.
+/// the throttle of its kind, and of its point when it has one (§8 item 2), and keeps what was
+/// recorded for the scans to take.
 ///
 /// The throttles run on milliseconds from the first time they are given, so that a test gives
 /// each call its own time and the runtime gives `Instant::now()`.
@@ -40,8 +44,10 @@ pub struct Recorder {
     slot: Option<u8>,
     /// The time the throttles' clock counts from: the first one the recorder was given.
     epoch: Option<Instant>,
-    /// One for each kind of event, at its [`index`].
-    throttles: [Throttle<EnipRecord>; KINDS],
+    /// One for each kind and point an event came with. The points are those of the connection's
+    /// file, so there are at most three throttles and two for each point, which keeps the
+    /// history bounded.
+    throttles: BTreeMap<Counts, Throttle<EnipRecord>>,
     /// What the link recorded since the scans last took it, oldest first.
     due: Vec<EnipRecord>,
 }
@@ -56,7 +62,7 @@ impl Recorder {
             peer,
             slot,
             epoch: None,
-            throttles: Default::default(),
+            throttles: BTreeMap::new(),
             due: Vec::new(),
         }
     }
@@ -119,18 +125,19 @@ impl Recorder {
     /// last of those it counted whose wait has ended, with how many came.
     pub fn take(&mut self, now: Instant) -> Vec<EnipRecord> {
         let now = self.millis(now);
-        for throttle in &mut self.throttles {
+        for throttle in self.throttles.values_mut() {
             throttle.flush(now, &mut self.due);
         }
         std::mem::take(&mut self.due)
     }
 
-    /// The link's last records at `now`, when its block goes (§8 item 2): the last event of each
-    /// kind that it counted, with how many came, and then `closed`, with no cause, for a session
-    /// that was open for `open_ms`. The link records nothing after them.
+    /// The link's last records at `now`, when its block or its connection goes (§8 item 2): the
+    /// last event of each kind, and of each point, that it counted, with how many came, and then
+    /// `closed`, with no cause, for a session that was open for `open_ms`. That `closed` is not
+    /// counted with the earlier ones of its kind. The link records nothing after them.
     pub fn finish(&mut self, open_ms: Option<u64>, now: Instant) {
         let now = self.millis(now);
-        for throttle in &mut self.throttles {
+        for throttle in self.throttles.values_mut() {
             throttle.flush(now, &mut self.due);
             throttle.finish(&mut self.due);
         }
@@ -142,10 +149,15 @@ impl Recorder {
         self.keep_newest();
     }
 
-    /// Records `record`, which came at `now`, by the throttle of its kind.
+    /// Records `record`, which came at `now`, by the throttle of its kind, and of its point when
+    /// it names one.
     fn offer(&mut self, record: EnipRecord, now: Instant) {
         let now = self.millis(now);
-        self.throttles[index(record.event)].offer(record, now, &mut self.due);
+        let counts = (index(record.event), record.point.clone());
+        self.throttles
+            .entry(counts)
+            .or_default()
+            .offer(record, now, &mut self.due);
         self.keep_newest();
     }
 
@@ -303,14 +315,36 @@ mod tests {
         assert_eq!(counted(&recorder.take(at(460_000))), [(Some(7), Some(1))]);
     }
 
+    /// What tells a record apart in the tests that need its point: its event, its point, its
+    /// `attempts` and its `repeats`.
+    type Seen<'a> = (EnipEvent, Option<&'a str>, Option<u32>, Option<u32>);
+
+    /// The `Seen` of each record, where `counted` does not tell the events apart.
+    fn named(records: &[EnipRecord]) -> Vec<Seen<'_>> {
+        records
+            .iter()
+            .map(|record| {
+                (
+                    record.event,
+                    record.point.as_deref(),
+                    record.attempts,
+                    record.repeats,
+                )
+            })
+            .collect()
+    }
+
     /// Catches one throttle for the whole link, which would count the `failed` that follows the
-    /// `connected`, and one for each point, which would record the second point's failure at once.
-    /// Of 6 events in 5 s, each of the first 3 kinds is recorded at once, the failure of point `a`
-    /// is, and its recovery, whose kind is another; the failure of point `b` is the second of its
-    /// kind within the minute, so it is counted, and recorded at 63 s, a minute after the first,
-    /// with `repeats` 1.
+    /// `connected`; one for each kind that counts the points together, which would count the
+    /// failure of the second point with the first's and record it only a minute later (§8 item 2);
+    /// and one for each point that counts its failure with its recovery. Of 7 events in 6 s, each
+    /// of the first 3 kinds is recorded at once; so are the failure of point `a`, the failure of
+    /// point `b`, which is another point, and the recovery of `a`, which is another kind. The
+    /// failure of `a` at 6 s is the second of its kind and its point within the minute, so it is
+    /// counted, and recorded at 63 s, a minute after the first, with `repeats` 1; nothing else
+    /// comes in between.
     #[test]
-    fn the_kinds_count_apart_and_the_points_of_a_kind_count_together() {
+    fn the_kinds_count_apart_and_each_point_counts_by_its_name() {
         let (mut recorder, at) = recorder();
         let failure = failure();
         recorder.connected(7, 0, None, at(0));
@@ -319,7 +353,8 @@ mod tests {
         recorder.point_failed("a", &failure, at(3_000));
         recorder.point_failed("b", &failure, at(4_000));
         recorder.point_recovered("a", at(5_000));
-        let taken = recorder.take(at(5_000));
+        recorder.point_failed("a", &failure, at(6_000));
+        let taken = recorder.take(at(6_000));
         let now: Vec<(EnipEvent, Option<&str>)> = taken
             .iter()
             .map(|record| (record.event, record.point.as_deref()))
@@ -331,40 +366,96 @@ mod tests {
                 (EnipEvent::Failed, None),
                 (EnipEvent::Closed, None),
                 (EnipEvent::PointFailed, Some("a")),
+                (EnipEvent::PointFailed, Some("b")),
                 (EnipEvent::PointRecovered, Some("a")),
             ]
         );
         assert!(recorder.take(at(62_999)).is_empty());
         let later = recorder.take(at(63_000));
-        assert_eq!(later.len(), 1);
-        assert_eq!(later[0].event, EnipEvent::PointFailed);
-        assert_eq!(later[0].point.as_deref(), Some("b"));
-        assert_eq!(later[0].repeats, Some(1));
+        assert_eq!(
+            named(&later),
+            [(EnipEvent::PointFailed, Some("a"), None, Some(1))]
+        );
     }
 
-    /// Catches a stop that loses what was counted, one that records `closed` before it or gives
-    /// it a cause, and `closed` counted as a repeat of an earlier one: a `failed` at 0 s is
-    /// recorded at once, another at 10 s is counted, and the block goes at 20 s with its session
-    /// open for 15 s. The link then records the counted `failed` with `repeats` 1 and `closed`
-    /// with no cause, in that order, and nothing after.
+    /// Catches a point whose events are counted with another's by the throttle of the kind alone:
+    /// the points `a` and `b` each fail at once, 1 s apart, and each is counted for its own
+    /// minute, so `b`'s second failure, at 50 s, is recorded at 61 s, a minute after its first,
+    /// and `a`'s, at 55 s, at 60 s, a minute after its first, each with `repeats` 1 and in the
+    /// order in which the waits end.
+    #[test]
+    fn each_point_has_its_own_minute() {
+        let (mut recorder, at) = recorder();
+        let failure = failure();
+        recorder.point_failed("a", &failure, at(0));
+        recorder.point_failed("b", &failure, at(1_000));
+        recorder.point_failed("b", &failure, at(50_000));
+        recorder.point_failed("a", &failure, at(55_000));
+        assert_eq!(recorder.take(at(55_000)).len(), 2, "one at once for each");
+        assert_eq!(
+            named(&recorder.take(at(60_000))),
+            [(EnipEvent::PointFailed, Some("a"), None, Some(1))]
+        );
+        assert_eq!(
+            named(&recorder.take(at(61_000))),
+            [(EnipEvent::PointFailed, Some("b"), None, Some(1))]
+        );
+    }
+
+    /// Catches a stop that loses what was counted, for a kind or for a point, one that records
+    /// `closed` before it or gives it a cause, and `closed` counted as a repeat of an earlier one:
+    /// a `failed` at 0 s is recorded at once, another at 10 s is counted; the point `a` fails at
+    /// 1 s, recorded at once, and again at 2 s, counted; the point `b` fails at 3 s, recorded at
+    /// once. The block, or the connection, goes at 20 s with its session open for 15 s. The link
+    /// then records the counted `failed` with `repeats` 1, the counted `point_failed` of `a` with
+    /// `repeats` 1 and `closed` with no cause, in that order, and nothing after; `b` counted none.
     #[test]
     fn a_stop_records_what_was_counted_and_then_closed() {
         let (mut recorder, at) = recorder();
         let failure = failure();
         recorder.failed(&failure, 1, at(0));
         recorder.failed(&failure, 2, at(10_000));
+        recorder.point_failed("a", &failure, at(1_000));
+        recorder.point_failed("a", &failure, at(2_000));
+        recorder.point_failed("b", &failure, at(3_000));
         recorder.finish(Some(15_000), at(20_000));
         let last = recorder.take(at(20_000));
         assert_eq!(
-            counted(&last),
-            [(Some(1), None), (Some(2), Some(1)), (None, None)]
+            named(&last),
+            [
+                (EnipEvent::Failed, None, Some(1), None),
+                (EnipEvent::PointFailed, Some("a"), None, None),
+                (EnipEvent::PointFailed, Some("b"), None, None),
+                (EnipEvent::Failed, None, Some(2), Some(1)),
+                (EnipEvent::PointFailed, Some("a"), None, Some(1)),
+                (EnipEvent::Closed, None, None, None),
+            ]
         );
-        assert_eq!(last[2].event, EnipEvent::Closed);
         assert_eq!(
-            (last[2].error.clone(), last[2].open_ms),
+            (last[5].error.clone(), last[5].open_ms),
             (None, Some(15_000))
         );
         assert!(recorder.take(at(3_600_000)).is_empty());
+    }
+
+    /// Catches a `closed` at the stop that is counted with the one that came a few seconds before
+    /// it, and so is not recorded: a session ended with a cause at 5 s, which is recorded at once,
+    /// and a second, opened after it, is open for 8 s when the runtime shuts down at 20 s. The
+    /// stop records its `closed` with `open_ms` 8000 and no cause, though the wait of the kind
+    /// runs to 65 s.
+    #[test]
+    fn the_closed_of_a_stop_is_not_counted_with_the_one_before() {
+        let (mut recorder, at) = recorder();
+        let failure = failure();
+        recorder.closed(Some(&failure), 4_000, at(5_000));
+        assert_eq!(recorder.take(at(5_000)).len(), 1, "recorded at once");
+        recorder.finish(Some(8_000), at(20_000));
+        let last = recorder.take(at(20_000));
+        assert_eq!(named(&last), [(EnipEvent::Closed, None, None, None)]);
+        assert_eq!(
+            (last[0].error.clone(), last[0].open_ms),
+            (None, Some(8_000))
+        );
     }
 
     /// Catches the members of one kind given to another, and a counted event that loses its own:
