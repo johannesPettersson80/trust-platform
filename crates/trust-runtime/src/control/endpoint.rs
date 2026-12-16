@@ -53,7 +53,8 @@ pub use file::{
     ENDPOINT_FILE,
 };
 pub use gitignore::{
-    ensure_endpoint_dir_ignored, ENDPOINT_DIR_GITIGNORE, ENDPOINT_DIR_GITIGNORE_LINE,
+    ensure_endpoint_dir_ignored, gitignore_with_endpoint_dir, ENDPOINT_DIR_GITIGNORE,
+    ENDPOINT_DIR_GITIGNORE_LINE,
 };
 
 use defaults::default_binding_endpoint;

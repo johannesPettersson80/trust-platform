@@ -8971,7 +8971,17 @@ first, so a write to a file that a read refuses changes nothing, while an
 unwritten (`<file> would exceed the file limit (<size> > 262144 bytes)`); and a
 source write creates missing folders only inside `src`. Selecting system I/O
 removes the project's `io.toml` whatever it holds; a symbolic link is removed,
-never the file that it leads to. `st/files` lists a source that a read refuses
+never the file that it leads to, and so is a link that leads nowhere. `POST
+/api/setup/apply` writes `runtime.toml`, `.gitignore` and, unless it selects
+system I/O, `io.toml` in the folder that the request names, which is the project
+for these rules: it reads each of them first in the same way, so that a file
+that a read refuses at one of those names, a symbolic link or a named pipe among
+them, refuses the setup before it writes anything, and it replaces each file
+whole through a temporary file that it renames over it. (16 December 2026,
+checklist G512: the setup wrote each file in place, through a symbolic link
+into the file that it leads to, and waited in a named pipe until another
+process opened it; selecting system I/O kept a link that leads nowhere.)
+`st/files` lists a source that a read refuses
 with a null `revision` and `bytes` and an `error` that gives the reason, and
 `st/validate` refuses a project that holds one. (7 December 2026, checklist
 G489: these routes read a file whole with no limit, a named pipe held such a

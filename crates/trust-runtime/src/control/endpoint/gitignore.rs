@@ -22,18 +22,34 @@ pub const ENDPOINT_DIR_GITIGNORE: &str =
 /// Returns an error when the file cannot be read or written.
 pub fn ensure_endpoint_dir_ignored(project_root: &Path, default_text: &str) -> io::Result<()> {
     let path = project_root.join(".gitignore");
-    match fs::read_to_string(&path) {
-        Ok(text) if lists_endpoint_dir(&text) => Ok(()),
-        Ok(mut text) => {
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(ENDPOINT_DIR_GITIGNORE);
-            fs::write(&path, text)
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::write(&path, default_text),
-        Err(error) => Err(error),
+    let existing = match fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    match gitignore_with_endpoint_dir(existing.as_deref(), default_text) {
+        Some(text) => fs::write(&path, text),
+        None => Ok(()),
     }
+}
+
+/// The text that a project's `.gitignore` takes so that it lists the endpoint folder: `existing`
+/// with the folder's lines appended, or `default_text` where the project has no `.gitignore`; `None`
+/// when `existing` already has a line that ignores the folder, so that nothing is written.
+#[must_use]
+pub fn gitignore_with_endpoint_dir(existing: Option<&str>, default_text: &str) -> Option<String> {
+    let Some(existing) = existing else {
+        return Some(default_text.to_string());
+    };
+    if lists_endpoint_dir(existing) {
+        return None;
+    }
+    let mut text = existing.to_string();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(ENDPOINT_DIR_GITIGNORE);
+    Some(text)
 }
 
 /// Whether a `.gitignore` already has a line that ignores the endpoint folder at the project root.

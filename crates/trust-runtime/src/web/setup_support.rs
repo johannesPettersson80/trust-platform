@@ -354,11 +354,9 @@ fn write_io_config(
     let io_path = project_root.join("io.toml");
     let use_system = payload.use_system_io.unwrap_or(false);
     if use_system {
-        if io_path.exists() {
-            std::fs::remove_file(&io_path).map_err(|err| {
-                RuntimeError::ControlError(format!("failed to remove io.toml: {err}").into())
-            })?;
-        }
+        remove_io_toml(&io_path).map_err(|err| {
+            RuntimeError::ControlError(format!("failed to remove io.toml: {err}").into())
+        })?;
         return Ok((
             "✓ Using system I/O config. Restart the runtime to apply.".to_string(),
             String::new(),
@@ -393,6 +391,16 @@ fn write_io_config(
         "✓ I/O config saved. Restart the runtime to apply.".to_string(),
         io_text,
     ))
+}
+
+/// Removes the project's `io.toml` at `path` whatever it is, for the system I/O: a symbolic link
+/// itself, never the file that it leads to, and a link that leads nowhere too. Nothing there is no
+/// error.
+fn remove_io_toml(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
 }
 
 /// The drivers of the stored configuration `stored`, which a save replaces.
@@ -629,30 +637,11 @@ pub(super) fn apply_setup(
     let write_system_io = payload.write_system_io.unwrap_or(defaults.write_system_io);
     let overwrite_system_io = payload.overwrite_system_io.unwrap_or(false);
 
-    let runtime_path = bundle_root.join("runtime.toml");
     let runtime_text =
         crate::bundle_template::render_runtime_toml(&SmolStr::new(resource_name), cycle_ms);
     crate::config::validate_runtime_toml_text(&runtime_text)?;
-    std::fs::write(&runtime_path, runtime_text).map_err(|err| {
-        RuntimeError::InvalidConfig(format!("failed to write runtime.toml: {err}").into())
-    })?;
-    // The runtime's endpoint file can hold a token, so the project ignores its folder (spec 11,
-    // section 6.8.0a). An existing .gitignore is kept and only gains that line.
-    crate::control::endpoint::ensure_endpoint_dir_ignored(
-        &bundle_root,
-        crate::control::endpoint::ENDPOINT_DIR_GITIGNORE,
-    )
-    .map_err(|err| {
-        RuntimeError::InvalidConfig(format!("failed to write .gitignore: {err}").into())
-    })?;
-
-    let io_path = bundle_root.join("io.toml");
-    if use_system_io {
-        if io_path.exists() {
-            std::fs::remove_file(&io_path).map_err(|err| {
-                RuntimeError::InvalidConfig(format!("failed to remove io.toml: {err}").into())
-            })?;
-        }
+    let io_text = if use_system_io {
+        None
     } else {
         let template =
             crate::bundle_template::build_io_config_auto(driver.as_str()).map_err(|err| {
@@ -660,10 +649,36 @@ pub(super) fn apply_setup(
             })?;
         let io_text = crate::bundle_template::render_io_toml(&template);
         crate::config::validate_io_toml_text(&io_text)?;
-        std::fs::write(&io_path, io_text).map_err(|err| {
-            RuntimeError::InvalidConfig(format!("failed to write io.toml: {err}").into())
-        })?;
+        Some(io_text)
+    };
+
+    // The folder that the request names is the project's boundary. Each file that the setup writes
+    // is read first by the web interface's rules, so that a symbolic link, a named pipe or another
+    // file that a read refuses at one of those names refuses the setup before it writes anything,
+    // and each is replaced whole through a temporary file renamed over it (specification 11,
+    // 6.9.7). Selecting system I/O removes `io.toml` whatever it holds.
+    let serialized = io_config_saves();
+    project_files::read_project_text(&bundle_root, "runtime.toml")?;
+    let gitignore = project_files::read_project_text(&bundle_root, ".gitignore")?;
+    if io_text.is_some() {
+        project_files::read_project_text(&bundle_root, "io.toml")?;
     }
+    write_setup_file(&bundle_root, "runtime.toml", &runtime_text)?;
+    // The runtime's endpoint file can hold a token, so the project ignores its folder (spec 11,
+    // section 6.8.0a). An existing .gitignore is kept and only gains that line.
+    if let Some(text) = crate::control::endpoint::gitignore_with_endpoint_dir(
+        gitignore.as_deref(),
+        crate::control::endpoint::ENDPOINT_DIR_GITIGNORE,
+    ) {
+        write_setup_file(&bundle_root, ".gitignore", &text)?;
+    }
+    match io_text {
+        Some(io_text) => write_setup_file(&bundle_root, "io.toml", &io_text)?,
+        None => remove_io_toml(&bundle_root.join("io.toml")).map_err(|err| {
+            RuntimeError::InvalidConfig(format!("failed to remove io.toml: {err}").into())
+        })?,
+    }
+    drop(serialized);
 
     if write_system_io {
         let options = SetupOptions {
@@ -678,9 +693,20 @@ pub(super) fn apply_setup(
     Ok("✓ Setup applied. Restart the runtime to load the new configuration.".to_string())
 }
 
+/// Replaces the file `name` of the project at `bundle_root` with `text`, whole, through a synced
+/// temporary file renamed over it, so that a stop leaves the old file or the new one.
+fn write_setup_file(bundle_root: &Path, name: &str, text: &str) -> Result<(), RuntimeError> {
+    crate::deployment::program_store::write_atomic(&bundle_root.join(name), text.as_bytes())
+        .map_err(|err| RuntimeError::InvalidConfig(format!("failed to write {name}: {err}").into()))
+}
+
 #[cfg(test)]
 #[path = "setup_support/contract_tests.rs"]
 mod contract_tests;
+
+#[cfg(all(test, unix))]
+#[path = "setup_support/apply_file_tests.rs"]
+mod apply_file_tests;
 
 #[cfg(test)]
 #[path = "setup_support/driver_enabled_tests.rs"]
