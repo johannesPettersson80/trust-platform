@@ -1157,9 +1157,414 @@ Each is specified before it is built:
 - TLS on a `TcpClient` and a `TcpServer`;
 - IPv6 addresses, networks and names;
 - UDP multicast;
-- limiting a server's clients by address;
-- a layer under the CODESYS profile (specification 07 §2.10) that maps CODESYS's `SysSocket`
-  calls onto these blocks, so that CODESYS socket code compiles unchanged. It comes after the
-  three blocks (owner, 12 December 2026), and it takes non-blocking sockets only: a blocking
-  `SysSockRecv` waits inside the scan for the network, which cannot keep its meaning when the
-  runtime does the network's work between the scans (§10 item 1).
+- limiting a server's clients by address.
+
+The layer under the CODESYS profile that maps CODESYS's `SysSocket` calls onto these blocks, so
+that CODESYS socket code compiles unchanged, was a later step too (owner, 12 December 2026). It is
+specified in §14.
+
+## 14. The SysSocket layer
+
+A CODESYS program reaches the network through the `SysSocket` library: `SysSockCreate`,
+`SysSockConnect`, `SysSockSend` and the calls that go with them. The SysSocket layer lets such a
+program build and run unchanged under the CODESYS profile (specification 07 §2.10) on the sockets
+of this specification. Each socket the program creates is one of the three blocks, and each call
+works on it as §4 to §6 say. It takes **non-blocking sockets only** (item 5). The owner asked for
+the layer on 12 December 2026. Where CODESYS's own help is silent, the choices below are decided
+under the owner's delegation of 16 December 2026 ("do whats best and most professional"), as
+PLC practice and the CODESYS help give them, for the owner to review; item 11 lists them.
+
+Every rule of §3 to §9 holds for a socket made this way, because it is one of the blocks: `connect`
+and `listen` of `[runtime.sockets]` list what it may reach (§3), a refusal and a failure have the
+causes and texts of §7, its link `tcp:<path>`, `tcp_server:<path>` or `udp:<path>` keeps its
+events and traffic and is diagnosed as any link is (§8, §9), and a recording keeps what the runtime
+writes into it (§11). The layer has no list, no rule and no text of its own for any of them. In
+particular `SysSockSendTo` sends through the `Comm.UdpSocket` of its socket, so that the runtime
+checks its destination with the one rule of §3 item 1 and §6 item 3, whatever that rule is.
+
+1. **The library.** `libraries/syssocket` is a Structured Text package, `SysSocket`, which depends
+   on the Comm library (§2). A project adds it to `[dependencies]` as it adds Comm, and sets
+   `[project] vendor_profile` to `codesys`, `beckhoff` or `twincat`, whose pointer rules let
+   `ADR(array)` bind the `POINTER TO BYTE` that the calls take (specification 02 §4.4). It
+   declares CODESYS's names with CODESYS's types, members and values, in the global namespace,
+   since a CODESYS project names a library's elements without the library's name in front:
+   - the types `RTS_IEC_HANDLE`, `RTS_IEC_RESULT`, `SOCKADDRESS`, `INADDR`, `UDINT_IN_BYTES`,
+     `UDINT_IN_WORDS`, `SOCKET_FD_SET` and `SOCKET_TIMEVAL`;
+   - the constants of `SysSocket Interfaces`'s list that the supported calls take or return, among
+     them `SOCKET_AF_INET`, `SOCKET_STREAM`, `SOCKET_DGRAM`, `SOCKET_IPPROTO_TCP`,
+     `SOCKET_IPPROTO_UDP`, `SOCKET_SOL`, the `SOCKET_SO_*` options, `SOCKET_TCP_NODELAY`,
+     `SOCKET_FIONBIO`, `SOCKET_FIONREAD`, `SOCKET_MSG_*`, `SOCKET_SD_*`, `SOCKET_INADDR_*` and
+     `SOCKET_FD_SETSIZE`, and `RTS_INVALID_HANDLE`;
+   - the result codes as the constants of the namespace `Errors`, `Errors.ERR_OK` and the rest of
+     the codes that item 6 names, as CODESYS's list `Errors` (`CmpErrors2 Interfaces`), which is
+     `qualified_only`, has them (specification 04, "USING Directive", rule 7);
+   - the functions of item 4 with CODESYS's names, parameters and result types, among them
+     `__XINT` for a length (specification 02 §1), `REFERENCE TO SOCKET_FD_SET` for the
+     `SysSockFd*` calls and `POINTER TO RTS_IEC_RESULT` for `pResult`.
+
+   A name that a call is written with in front, such as `SysSocket_Implementation.SysSockBind`,
+   is not declared (item 11 D1). The calls that item 10 lists as unsupported are not declared
+   either, so that a program that uses one does not build, and the build names it.
+2. **Where it runs, and what Rust owns.** A compiled program calls nothing in the runtime
+   (specification 34 LOAD-06), so a `SysSock*` function is no function of the runtime: it is a
+   function of the library, in Structured Text, which runs inside the scan like any program
+   function and works on a table of sockets that the library owns (item 3). It never waits and
+   never touches the network. It reads what the runtime wrote into the socket's block before the
+   scan, copies bytes between the program's buffer and the socket's, sets the block's inputs and
+   calls it, as a program calls a block (§4 item 2). The runtime then does the work between the
+   scans, with the rules of §4 to §6. So the rules split in two:
+   - **The runtime, in Rust, owns every rule that depends on the network:** what a block's state
+     and latest error mean as a CODESYS result. With each write of a block of the layer (item 3),
+     it writes two outputs that the blocks of the Comm library have not: `SockResult`, the result
+     code that the block's state and latest error give (item 6), and `SockWrites`, how many times
+     the runtime has written the block, which lets a call tell a new write from the last one. The
+     mapping is a function of the portable core (`trust-runtime-core`, `sockets::codesys`), the
+     same on every runtime (§10 item 3), and the core's tests prove it. A recording keeps the two
+     outputs as it keeps the others (§11).
+   - **Structured Text owns only what the call's own arguments decide, which no step between the
+     scans can answer in time:** the checks of a call's address family, type, protocol, size,
+     pointers and flags, the copying of bytes, the bookkeeping of which handle is in which state,
+     and the reading of the two outputs. It adds no cause, no text of a network failure and no
+     address rule.
+3. **Handles and the table.** `RTS_IEC_HANDLE` is `POINTER TO BYTE`, as CODESYS declares it. The
+   library owns 16 slots, one socket each, in global lists that keep their values between the
+   scans (§2 item 5), and a handle points at one byte of its slot, so that no handle of another
+   variable, and none of a closed socket, names a socket. `RTS_INVALID_HANDLE` is the `NULL`
+   pointer: CODESYS gives it the value -1, which a pointer of truST's cannot hold, and a program
+   compares the name. A call with any other handle answers `ERR_SOCK_NOTSOCKET`.
+   - A slot holds a `Comm.TcpClient`, a `Comm.TcpServer` and a `Comm.UdpSocket`, derived each
+     with the two outputs of item 2, of which at most one is enabled, and a send buffer, a
+     receive buffer and, for a stream, a hold of the received bytes that the program has not
+     taken. Its blocks are `SysSocket.Tcp[n]`, `SysSocket.Srv[n]` and `SysSocket.Udp[n]`, so that
+     their links are `tcp:SysSocket.Tcp[3]`, `tcp_server:SysSocket.Srv[3]` and
+     `udp:SysSocket.Udp[3]` (§9).
+   - **Limits:** 16 slots; a send or a datagram of at most 4,096 bytes a call; 4,096 bytes
+     received a write, and 8,192 held. A listening socket takes up to 4 slots to wait for clients
+     (item 8), and an accepted client one. A larger send is accepted in part (item 7), and a larger
+     datagram is refused (`ERR_SOCK_MSGSIZE`) or, when received, cut (§6 item 2). A chip with less
+     memory for the library's lists than 16 slots take needs a library of smaller lists, which a
+     chip's project makes by changing the two constants at the top of `syssocket/src/slots.st`.
+4. **The calls.** What a call does, as a socket of the table, and what it answers (item 6 gives the
+   codes, item 7 what a call answers while the block has nothing yet):
+   - `SysSockCreate(af, type, protocol, pResult)` takes a free slot for a stream socket
+     (`SOCKET_STREAM` with protocol 0 or `SOCKET_IPPROTO_TCP`) or a datagram socket
+     (`SOCKET_DGRAM` with 0 or `SOCKET_IPPROTO_UDP`), blocking (item 5), and answers its handle.
+     It answers `RTS_INVALID_HANDLE` with `ERR_SOCK_AFUNSUPPORTED` for another family than
+     `SOCKET_AF_INET`, `ERR_SOCK_PROTOUNSUPPORTED` for another type or protocol, and
+     `ERR_SOCK_NOBUFFER` when every slot is taken. `pResult` may be `NULL`.
+   - `SysSockIoctl`: `SOCKET_FIONBIO` with a value other than 0 makes the socket non-blocking, 0
+     makes it blocking; `SOCKET_FIONREAD` gives the bytes a `SysSockRecv` could take now, or the
+     length of the datagram a `SysSockRecvFrom` could take. Another command answers
+     `ERR_NOT_SUPPORTED`.
+   - `SysSockSetOption` takes `SOCKET_SO_KEEPALIVE`, which sets the block's `KeepAlive` to `T#30s`
+     for a value other than 0 and to `T#0s` for 0 (§8 item 6), and answers `ERR_OK` without effect
+     for the options that the blocks have always, or that no block needs: `SOCKET_SO_REUSEADDR`,
+     `SOCKET_SO_REUSEPORT`, `SOCKET_SO_BROADCAST`, `SOCKET_SO_LINGER`, `SOCKET_SO_SNDBUF`,
+     `SOCKET_SO_RCVBUF`, `SOCKET_SO_SNDTIMEO`, `SOCKET_SO_RCVTIMEO` and `SOCKET_TCP_NODELAY`
+     (a block sends at once, §4 item 4, and never waits). Another option answers
+     `ERR_NOT_SUPPORTED`. `SysSockGetOption` gives `SOCKET_SO_ERROR`, the failure that no call
+     has reported yet (0 for none), and `SOCKET_SO_TYPE`; another option answers
+     `ERR_NOT_SUPPORTED`.
+   - `SysSockBind`: for a datagram socket it enables the `Comm.UdpSocket` on the address and port
+     (`LocalHost` empty for `SOCKET_INADDR_ANY`, `LocalPort`), so that it opens between the scans
+     (§6 item 1); for a stream socket it remembers them for `SysSockListen`. It answers `ERR_OK`;
+     a refusal of the open (`NotAllowed`, `PortInUse`, `PortDenied`, §7) shows at the next call
+     that reads or sends (D4). A second bind answers `ERR_PARAMETER`.
+   - `SysSockConnect` enables the `Comm.TcpClient` on `Host` (the address, as dotted text) and
+     `Port`. It answers by item 7.
+   - `SysSockListen(h, backlog)` turns a bound stream socket into a listener and takes up to
+     `backlog` slots, at most 4, as servers on the address and port (item 8). It answers `ERR_OK`;
+     a `backlog` below 1 or a socket not bound answers `ERR_PARAMETER`.
+   - `SysSockAccept` answers by item 8.
+   - `SysSockSend` and `SysSockRecv` work on a stream socket, `SysSockSendTo` and `SysSockRecvFrom`
+     on a datagram socket; the other pair answers `ERR_NOT_SUPPORTED`. Each takes `diFlags` of
+     `SOCKET_MSG_NONE` or `SOCKET_MSG_DONTWAIT` (which makes the one call non-blocking, item 5);
+     another flag answers `ERR_NOT_SUPPORTED`. A length below 1 or a `NULL` buffer answers `0`
+     with `ERR_PARAMETER`. Item 7 gives the rest.
+   - `SysSockSelect` answers by item 9.
+   - `SysSockClose` disables the socket's block, so that the runtime closes the connection or the
+     socket (§4 item 1, §6 item 1), and answers `ERR_OK`. The slot is free again once the runtime
+     has written the disabled block, the scan after. On a listener it closes the slots that wait
+     for clients, and the clients not yet accepted, too. `SysSockShutdown` with
+     `SOCKET_SD_BOTH` answers `ERR_OK` and does nothing; the close that follows ends the socket.
+     One direction only answers `ERR_NOT_SUPPORTED`, since no block half-closes.
+   - `SysSockGetPeerName` gives the address and port of a connected stream socket's peer, and
+     `SysSockGetSockName` the local address and port that a socket was bound to; the local port
+     of a connection that no bind named is chosen by the network and not known to the program (a
+     block does not give it), and answers `ERR_NOT_SUPPORTED`.
+   - `SysSockInetAddr`, `SysSockInetNtoa`, `SysSockHtons`, `SysSockNtohs`, `SysSockHtonl`,
+     `SysSockNtohl`, `SysSockFdZero`, `SysSockFdInit` and `SysSockFdIsset` work on the program's
+     values only, as CODESYS's do. The byte order is the target's, little-endian on every target
+     of truST, so the conversions swap the bytes; an address given as text that is no dotted
+     decimal address of four numbers from 0 to 255 answers `ERR_PARAMETER`.
+5. **Blocking sockets are refused.** A socket is blocking until `SysSockIoctl` sets it
+   non-blocking, as in CODESYS. A call that would wait for the network on a blocking socket
+   (`SysSockConnect`, `SysSockAccept`, `SysSockSend`, `SysSockRecv`, `SysSockSendTo` and
+   `SysSockRecvFrom`, unless `SOCKET_MSG_DONTWAIT` makes it non-blocking) does nothing else: it
+   answers `ERR_NOT_SUPPORTED`, and `0` or `RTS_INVALID_HANDLE` where it answers a count or a
+   handle. A blocking call waits inside the scan, which cannot keep its meaning when the runtime
+   does the network's work between the scans (§10 item 1); a program that waits in a loop of one
+   scan for a byte would never receive it, and the watchdog would end the scan (specification 11).
+   The refusal can be seen:
+   - the answer is a code a program tests, and no operation is done on the network;
+   - the socket's `SysSocket.Info[n].LastError` (item 3) says why, in the words of §7, at most 120
+     characters: `<call> refused: the socket is blocking; make it non-blocking with SysSockIoctl and
+     SOCKET_FIONBIO`, and `SysSocket.Info[n].Refusals` counts them;
+   - the calls that wait for nothing (`SysSockBind`, `SysSockListen`, `SysSockIoctl`,
+     `SysSockSetOption`, `SysSockClose` and the others) work on a blocking socket, since one of
+     them makes it non-blocking; a socket that `SysSockAccept` returns is as non-blocking as its
+     listener (D9).
+   - `SysSockSelect` does not wait either: a finite timeout is taken as 0 (item 9), and a timeout
+     that waits without end (`NULL` or -1 and -1) is refused as a blocking call is.
+
+   What to check, for the program's author: that it calls `SysSockIoctl(h, SOCKET_FIONBIO,
+   ADR(one))` with `one <> 0` after `SysSockCreate`, and that it calls each socket call once a scan
+   and acts on `ERR_SOCK_WOULDBLOCK`.
+6. **Results.** A call answers an `RTS_IEC_RESULT` of CmpErrors2's `Errors`, in `pResult` or as its
+   own value. The runtime writes `SockResult`, with the outputs of each write, for the block's
+   state and latest error: the code of the error when `Error` is TRUE, and otherwise `ERR_OK`
+   for a block that is `Connected`, `ERR_SOCK_WOULDBLOCK` for one that resolves, connects, listens
+   without a client or opens, and `ERR_SOCK_NOTCONNECTED` for one that is `Disabled`. The codes of
+   the causes of §7 are:
+
+   | `ErrorID` (§7) | Code | Value |
+   |---|---|---|
+   | `None` | `ERR_OK` | 16#0 |
+   | `NotAllowed` | `ERR_SECURITY_CHECKS_FAILED` | 16#39 |
+   | `CannotResolve` | `ERR_SOCK_HOSTNOTFOUND` | 16#20B |
+   | `Refused` | `ERR_SOCK_CONNREFUSED` | 16#209 |
+   | `NoAnswer` | `ERR_SOCK_TIMEDOUT` | 16#20A |
+   | `Unreachable` | `ERR_SOCK_HOSTUNREACHABLE` | 16#20C |
+   | `ClosedByPeer` | `ERR_SOCK_CLOSED` | 16#211 |
+   | `ConnectionLost` | `ERR_SOCK_CLOSED` | 16#211 |
+   | `PeerSilent` | `ERR_SOCK_TIMEDOUT` | 16#20A |
+   | `PortInUse` | `ERR_SOCK_ADDRINUSE` | 16#207 |
+   | `PortDenied` | `ERR_SECURITY_CHECKS_FAILED` | 16#39 |
+   | `SendBusy` | `ERR_SOCK_WOULDBLOCK` | 16#206 |
+   | `NotConnected` | `ERR_SOCK_NOTCONNECTED` | 16#20E |
+   | `TxLengthTooLarge` | `ERR_SOCK_NOBUFFER` | 16#205 |
+   | `DatagramTooLarge` | `ERR_SOCK_MSGSIZE` | 16#210 |
+   | `Aborted` | `ERR_SOCK_CLOSED` | 16#211 |
+   | `NoBuffer` | `ERR_SOCK_NOBUFFER` | 16#205 |
+   | `NoFreeSocket` | `ERR_SOCK_NOBUFFER` | 16#205 |
+   | `NoNetwork` | `ERR_SOCK_NOTINITIALIZED` | 16#201 |
+   | `Other` | `ERR_FAILED` | 16#1 |
+
+   The calls themselves add `ERR_PARAMETER` (16#2) for an argument they refuse,
+   `ERR_SOCK_NOTSOCKET` (16#202) for a handle that is none, `ERR_SOCK_AFUNSUPPORTED` (16#203),
+   `ERR_SOCK_PROTOUNSUPPORTED` (16#204), `ERR_SOCK_ISCONNECTED` (16#20D, item 7),
+   `ERR_NOT_SUPPORTED` (16#18) for a mode, option or form that the layer does not take, and
+   `ERR_OK`. The codes carry CODESYS's values (`CmpErrors2 Interfaces`).
+7. **What a call answers while the block has nothing yet.** A call that a socket cannot answer yet
+   answers `ERR_SOCK_WOULDBLOCK`, as CODESYS does on a non-blocking socket ("the call would
+   otherwise wait"), and never waits. A program polls: it calls once a scan, and the runtime's
+   write of the scan after (§4 item 2) brings the answer. The calls read the writes as follows.
+   - **`SysSockConnect`.** The first call on a stream socket enables the block and answers
+     `ERR_SOCK_WOULDBLOCK`. Each later call with the same address and port answers by the block's
+     write: `ERR_SOCK_WOULDBLOCK` while it connects, `ERR_OK` once it is connected, on each call,
+     and the code of the failure when it failed (item 6), which the call repeats until the
+     program closes the socket. The block connects once: the layer sets `RetryTime` to `T#24h` and
+     disables the block when it fails, so that a failed connect is not tried again behind the
+     program's back, and gives `Timeout` as `T#30s`. A call with another address or port
+     answers `ERR_SOCK_ISCONNECTED`, and changes nothing. A stream socket that was bound to a
+     local port other than 0 answers `ERR_NOT_SUPPORTED`: a `Comm.TcpClient` connects from a port
+     that the network chooses. The address is the numbers of `sin_addr`, written as the dotted
+     text that `Host` takes (§4); the port is `sin_port` converted from network order.
+   - **`SysSockSend`.** A socket that is not connected answers `0` with `ERR_SOCK_NOTCONNECTED`
+     while it is fresh or connecting, and with the code of its end after that. A failure of an
+     earlier send, which the block shows with `Error` while it stays connected, is answered once,
+     by the next call that sends or receives, and then cleared (D6). While the previous send is
+     `Busy`, or while more than 4,096 received bytes wait unread, it answers `0` with
+     `ERR_SOCK_WOULDBLOCK`. Otherwise it copies the first `min(diBufferSize, 4,096)` bytes into
+     the send buffer, calls the block with a rising edge of `Send` and `TxLength` of that
+     number, answers the number as accepted and `ERR_OK`, and the block's `Busy` is TRUE from
+     that call (§4 item 4). The program sends the rest in later calls. One send is in progress at
+     a time, so a program sends again from the scan after `Busy` fell, as §4 item 4 says.
+   - **`SysSockRecv`.** Each write of the block's bytes into `RxBuffer` (§4 item 3) is moved on
+     the next call into the hold, and the call copies `min(diBufferSize, held)` bytes out of it,
+     in order, answers that number and `ERR_OK`. A call that finds none answers `0` with
+     `ERR_SOCK_WOULDBLOCK` while the socket is connected, `ERR_SOCK_NOTCONNECTED` while it is
+     fresh or connecting, and, once the connection has ended and the runtime has written a
+     block with no bytes left (§4 item 3), with the code of its end: `ERR_SOCK_CLOSED` for a peer
+     that closed it, or a code of item 6. No byte is lost or reordered, and bytes that arrived
+     before the end are answered first.
+   - **`SysSockSendTo`.** A datagram socket opens at the first bind or, if none was made, at its
+     first call that sends or receives, on a port that the network chooses (§6 item 1). While the
+     socket is not open the call answers `0` with `ERR_SOCK_WOULDBLOCK`, since a block that is
+     not open refuses a send (`NotConnected`, §4 item 4), and the program calls again in a
+     later scan (D7). When it is open the call checks the length (`ERR_SOCK_MSGSIZE` above 4,096
+     bytes, `ERR_PARAMETER` for 0 bytes, as CODESYS says), sets `RemoteHost` and `RemotePort` from
+     `pSockAddr`, copies the bytes, calls the block with a rising edge of `Send` and answers the
+     length. **The runtime then takes the request and checks the destination as it does for
+     every `Comm.UdpSocket`** (§6 item 3): `connect` of `[runtime.sockets]` must allow
+     it, a broadcast address needs an address entry, and a refused send ends with `Error` and its
+     cause at the next write. The call that follows reports it, as a failure of an earlier send
+     is reported (above), with the code of item 6: `ERR_SECURITY_CHECKS_FAILED` for
+     `NotAllowed`. The layer checks no address itself.
+   - **`SysSockRecvFrom`.** Each write of a datagram (§6 item 2) is kept by the next call. It copies
+     `min(diBufferSize, length)` bytes, the rest of a longer datagram being dropped as
+     CODESYS's does on a datagram socket, fills `pSockAddr` with the sender (`sin_family`, and
+     `sin_port` and `sin_addr` in network order) and `pdiSockAddrSize`, and answers the number and
+     `ERR_OK`. A datagram of 0 bytes answers `0` with `ERR_OK` and the sender. Without a datagram
+     it answers `0` with `ERR_SOCK_WOULDBLOCK`, or `ERR_SOCK_NOTCONNECTED` for a socket not open
+     after a failed open, with the code of the failure. A datagram that the program has not
+     taken before the next write of its block is replaced by it, as UDP loses datagrams that
+     the receiver does not take (§6 item 2, D8).
+   - **Reading what a write shows.** A call reads a block's outputs once the runtime has written
+     them, so an answer is as new as the last write: a call in the scan that sets the block's
+     inputs reads what the scan before it left, as §4 item 1 says.
+8. **A server.** A socket that `SysSockBind` named and `SysSockListen` turned into a listener holds
+   no connection itself. The layer takes up to `min(backlog, 4)` free slots as pending, enables
+   their `Comm.TcpServer` on the listener's `LocalHost` and `Port` (§5 item 1: `listen` of
+   `[runtime.sockets]` must allow them, and one listener of the runtime serves them all, each new
+   client going to the first pending slot, the others turned away, §5 item 1), and takes
+   another when one is taken or none is free yet.
+   - `SysSockAccept` on a listener answers the handle of a pending slot whose server is
+     `Connected`: it fills `pSockAddr` with the client (`ClientHost` and `ClientPort`) and
+     `pdiSockAddrSize`, answers `ERR_OK`, and makes the slot a socket of the program, which is as
+     non-blocking as its listener. It then takes a free slot to wait in its place.
+   - Without a client it answers `RTS_INVALID_HANDLE` with `ERR_SOCK_WOULDBLOCK`; when a pending
+     server failed to listen it answers with the code of that failure (`NotAllowed`, `PortInUse`,
+     `PortDenied`, item 6); when no slot is pending and none is free, `ERR_SOCK_NOBUFFER`.
+   - A client that connects while no slot is pending is turned away at once, as §5 item 1 says
+     for a port whose blocks are taken; the link of the first server on the port records it.
+   - A socket that `SysSockAccept` returned is a stream socket in all else. When its client closes
+     the connection, the layer disables its block at once, so that the block does not serve the
+     next client: the handle is that connection's alone.
+   - A slot that waits for a client is no handle of the program; `SysSockClose` of the listener
+     frees it.
+9. **Select.** `SysSockSelect` takes the sets of handles that the program filled with the
+   `SysSockFd*` calls and answers at once, leaving only the ready handles in each set:
+   - a handle is ready for reading when a read would not answer `ERR_SOCK_WOULDBLOCK`: a stream
+     socket with bytes held, a datagram socket with a datagram, a listener with a client waiting,
+     and a socket whose connection ended and whose bytes have all been taken (a read answers its
+     end);
+   - for writing when a send would be accepted: a connected stream socket whose send is not busy,
+     an open datagram socket whose send is not busy, and a socket whose connect ended, whether it
+     connected or failed (a program finds out which with `SysSockGetOption` and
+     `SOCKET_SO_ERROR`);
+   - for an exceptional condition when the connection failed.
+   - It answers `ERR_OK` and `pdiReady`, the number of ready handles over the three sets, when any
+     is ready, and otherwise `ERR_SOCK_TIMEDOUT` and 0. It never waits: a timeout of any length is
+     0 (D10), and one that waits without end is refused (item 5).
+10. **Calls the layer does not take, and why.** They are not declared (item 1), so that a program
+    that uses one does not build, and the build names the call.
+    - `SysSockRecvMsg`: a message structure for ancillary data, which no block has;
+      `SysSockRecvFrom` gives the datagram and its sender.
+    - `SysSockCreateUdp`, `SysSockCloseUdp`, `SysSockSendToUdp`, `SysSockRecvFromUdp`,
+      `SysSockRecvFromUdp2` and `SysSockGetRecvSizeUdp`: a second interface for UDP, with a
+      handle of its own, which waits for the network inside its calls. `SysSockCreate` with
+      `SOCKET_DGRAM` gives the same socket.
+    - `SysSockGetHostByName` and `SysSockGetHostName`: the runtime resolves a name for a block, under
+      the rules of §3 item 2, and `connect` lists what a name may reach. A program that
+      resolves a name itself would reach an address that the list never saw named. A program gives
+      the address, which `connect` then allows, or a block's `Host` the name.
+    - `SysSockPing`: no block sends ICMP.
+    - `SysSockGetFirstAdapterInfo`, `SysSockGetNextAdapterInfo`, `SysSockGetSubnetMask`,
+      `SysSockSetIPAddress`, `SysSockSetIpAddressAndNetMask`, `SysSockSetSubnetMask` and
+      `SysSockSetDefaultGateway`: they read and change the computer's own network settings,
+      which the operating system and the deployment own, not a program.
+    - `SysSockGetOSHandle`: the operating system's descriptor, which the runtime keeps.
+    - Forms of the supported calls that answer `ERR_NOT_SUPPORTED`: raw, sequenced and reliable
+      datagram sockets; `connect`, `send` and `recv` on a datagram socket (a block takes the
+      destination of each send and every sender); `SOCKET_MSG_OOB`, `SOCKET_MSG_PEEK` and the other
+      flags; a stream socket's local port before `connect`; the options of multicast and the
+      other options that item 4 does not name; and one direction of `SysSockShutdown`.
+11. **Decisions.** Each is a choice for the owner to review, with what CODESYS's help says and
+    why. The CODESYS help is the source unless a decision says otherwise.
+    - **D1 Names.** The names are global, as a CODESYS project reaches them. The prefixes
+      `SysSocket_Implementation.` and `SysSocket_Interfaces.` that a program may write are not
+      declared: a second set of the library's 30 calls and types under those names would give
+      each name two declarations, and no program can use both. A program that writes one drops it.
+    - **D2 Handles.** `RTS_IEC_HANDLE` is the pointer CODESYS declares, so that a variable of that
+      type and a comparison with `RTS_INVALID_HANDLE` build unchanged. A variable of type `UDINT`
+      that takes a handle, as CODESYS V2 programs had, is a type error.
+    - **D3 Connect.** CODESYS's help says nothing of a non-blocking `SysSockConnect`'s answers. The
+      layer answers as a non-blocking connect of the operating systems does: not yet,
+      `ERR_SOCK_WOULDBLOCK`; done, `ERR_OK`, which a program that tests only for success finds
+      on its call; another address, `ERR_SOCK_ISCONNECTED`.
+    - **D4 Where a failure shows.** A bind, a listen and the first send are answered `ERR_OK` or as
+      accepted, and a failure that the runtime finds between the scans, such as `NotAllowed` or
+      `PortInUse`, shows at the next call that reads or sends on the socket, as a failure of the
+      network does on any non-blocking socket; the block's link and its events show it at once
+      (§8).
+    - **D5 One send at a time, and a full hold.** A block takes one send in progress (§4 item 4),
+      so a second call in the same scan, and a call while the send is `Busy`, answers
+      `ERR_SOCK_WOULDBLOCK`, as a non-blocking socket does whose send buffer is full, and a send
+      of more than 4,096 bytes is accepted in part. The throughput of a socket is at most 4,096
+      bytes a scan, and less while the network is slow to take them. A call that sends also calls
+      the block, so that the runtime writes the bytes that came meanwhile into a hold that has no
+      room for them: while more than 4,096 received bytes wait unread, `SysSockSend` answers
+      `ERR_SOCK_WOULDBLOCK` and the block is not called, so that no byte is lost. A program that
+      sends and never reads stops sending once the peer has sent it 4,096 bytes more than it took;
+      a program that reads in each scan never does. An operating system's socket keeps sending
+      while its receive buffer is full.
+    - **D6 A failure of a send.** A send that failed after it was accepted is reported once, by
+      the next call that sends or receives, and cleared, as the operating systems report a
+      socket's pending error (`SOCKET_SO_ERROR`).
+    - **D7 A datagram socket that is not open.** `SysSockBind` answers at once, and the socket
+      opens between the scans, so a `SysSockSendTo` in the same scan answers `ERR_SOCK_WOULDBLOCK`.
+      The program calls again in a later scan. CODESYS opens in the call.
+    - **D8 A datagram not taken.** A datagram that the program has not taken before the block's
+      next write is replaced by the next (§6 item 2).
+    - **D9 Accepted sockets.** They are non-blocking as their listener is (the operating systems
+      differ: Linux does not pass the flag on, BSD does), so that a program that makes only the
+      listener non-blocking is not refused at each call. At most 4 clients wait, whatever
+      `backlog` says.
+    - **D10 Select.** It never waits, so that a scan never does; a finite timeout is taken as 0. A
+      program that waits on `SysSockSelect` to pace its loop is paced by its scan instead.
+    - **D11 Codes without a CODESYS counterpart.** CODESYS's list has no code for a refusal by
+      `[runtime.sockets]`; `ERR_SECURITY_CHECKS_FAILED`, which it describes as a generic failure of
+      a security check, is the nearest, and `PortDenied`, a refusal of the operating system's
+      rights, takes it too. A connection that was reset, aborted, or whose peer went silent, is
+      `ERR_SOCK_CLOSED` or `ERR_SOCK_TIMEDOUT` as the nearest, and a cause the layer cannot place,
+      `ERR_FAILED`.
+    - **D12 Options.** Those in item 4 are accepted because no block needs them (a block sends at
+      once and never waits); `SOCKET_SO_KEEPALIVE` is off, as an operating system's default is,
+      until the program turns it on.
+    - **D13 Length 0.** A send or receive of 0 bytes answers `ERR_PARAMETER`, as CODESYS's help
+      says of `SysSockSendTo`; the operating systems' own answer differs.
+    - **D14 Connect timeout and retry.** An attempt takes at most `T#30s` and the block tries once
+      (item 7); an operating system's own timeout is longer, and a program that wants another
+      time closes the socket itself.
+12. **The guide, the example and the tests.**
+    - `docs/guides/COMM_LIBRARY_GUIDE.md` has a chapter on the layer: how a project adds it, the
+      CODESYS code of a TCP client, a TCP server and a UDP socket that builds unchanged, each
+      with the real answers of its run, the table of item 6 and the list of item 10. A test
+      builds and runs each of its examples.
+    - `examples/communication/syssocket` is a runnable project that a CODESYS program of the
+      kind in `SysSocket` code talks to a device its own second program plays, with a README as
+      specification 25 §3.5 sets it out, and a native test runs it as its README does.
+    - **Native tests of the core** (`trust-runtime-core`, `sockets::codesys`): each of the 20
+      causes has its code of item 6, a `Connected` block without error answers `ERR_OK`, a
+      connecting one `ERR_SOCK_WOULDBLOCK`, a disabled one `ERR_SOCK_NOTCONNECTED`, and an error
+      outranks the state, a connected block with a failed send answering the failure's code.
+    - **Native tests of the runtime** (`crates/trust-runtime/tests/syssocket.rs`), each taking
+      its expected values from this section, against sockets the test runs on this computer:
+      - a client connects (`ERR_SOCK_WOULDBLOCK`, then `ERR_OK`), sends 10 bytes that the test's
+        server receives whole, and receives the server's reply in order, a read smaller than the
+        reply taking it in parts (items 4 and 7);
+      - a connect to an address that `connect` does not list answers
+        `ERR_SECURITY_CHECKS_FAILED` and the block's link shows `NotAllowed` with the text of §7
+        (§3, §7);
+      - a connect to a port nothing listens on answers `ERR_SOCK_CONNREFUSED`; a peer that closes
+        after sending bytes is answered the bytes first and then `ERR_SOCK_CLOSED` (item 7);
+      - a server binds, listens and accepts two clients with their addresses and ports, a third
+        client is turned away, and the accepted sockets serve and close independently (item 8);
+      - a datagram socket binds, receives a datagram with its sender and sends one to the
+        test's socket, one datagram each (items 4 and 7);
+      - **`SysSockSendTo` has the rule of `Comm.UdpSocket`'s send:** for each of a host that
+        `connect` lists, one it does not list, a broadcast address that only an address entry
+        names and a host name that an entry names, a program that sends through `SysSockSendTo`
+        and one that sends through a block get the same decision, and a refused one is the
+        block's `NotAllowed` with the text of §7 (§3 item 1, §6 item 3);
+      - a blocking socket's call is refused with `ERR_NOT_SUPPORTED`, does nothing on the network,
+        and the socket's `LastError` says why in the words of item 5; the same socket works after
+        `SOCKET_FIONBIO`; `SOCKET_MSG_DONTWAIT` makes one call non-blocking (item 5);
+      - `SysSockSelect` reports a socket readable when bytes are held and writable when the
+        send is not busy, answers `ERR_SOCK_TIMEDOUT` without any, and refuses a timeout that
+        waits without end (item 9);
+      - a socket closed frees its slot the scan after, 16 sockets at once are the most, and
+        the 17th answers `ERR_SOCK_NOBUFFER` (item 3);
+      - the library's calls with a handle that is none, a length of 0, a family or protocol that is
+        refused, answer the codes of item 4.
