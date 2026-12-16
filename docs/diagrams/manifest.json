@@ -36,6 +36,6 @@
   "docs/diagrams/debug/debug-threads.puml": "4fed9498216aba135cca3439ac2efd5e92dbe58f77fb56307a670447a4775859",
   "docs/diagrams/hir/hir-semantics.puml": "8c53c12ebe302c3c4b4cc119023e46305006e4b4170e12e80782541413c000aa",
   "docs/diagrams/lsp/compiled-binding-sources.puml": "d239446b9578abb6b71b07ac1ad450e4c89374464a284ae232787f28eb1909c5",
-  "docs/diagrams/lsp/lsp-request-flow.puml": "f46b49003843ba7f9927f9e709a4700a1b45c6f1f821f1549c48a90ac92e8f94",
+  "docs/diagrams/lsp/lsp-request-flow.puml": "82db12bdc8ffa5f43b9b8ce9db2cefa1b558ef23cd2e138ce0e60155df0d8c30",
   "docs/diagrams/syntax/syntax-pipeline.puml": "082465d51489d70275cde5bd70bb454c4ea683b64f8363568f074a39f5201c8a"
 }
