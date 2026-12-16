@@ -162,6 +162,8 @@ fn apply(
                 ads: &ads,
                 opcua: &opcua,
                 sockets: None,
+                enip: None,
+                enip_messages: None,
                 input_len: 0,
             },
             now_ms,

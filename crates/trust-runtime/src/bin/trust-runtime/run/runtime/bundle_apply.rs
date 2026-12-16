@@ -41,7 +41,28 @@ fn apply_bundle_services(
     }
 
     start_ads_runtime(program, bundle)?;
+    start_enip_runtime(program, bundle)?;
     start_opcua_client_runtime(program, bundle)?;
+    Ok(())
+}
+
+/// Starts the EtherNet/IP connections of `enip.toml`, each binding the program's globals
+/// (specification 50 §5 items 3 and 4).
+fn start_enip_runtime(
+    runtime: &mut trust_runtime::CompiledRuntime,
+    bundle: &RuntimeBundle,
+) -> anyhow::Result<()> {
+    if !bundle.runtime.enip.enabled {
+        return Ok(());
+    }
+    let Some(config) = bundle.enip.as_ref() else {
+        anyhow::bail!("runtime.enip.enabled=true but no EtherNet/IP config was loaded");
+    };
+    for connection in &config.connections {
+        runtime
+            .start_enip_connection(connection)
+            .map_err(anyhow::Error::from)?;
+    }
     Ok(())
 }
 

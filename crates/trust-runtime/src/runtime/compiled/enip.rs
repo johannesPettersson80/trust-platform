@@ -1,0 +1,55 @@
+//! The EtherNet/IP driver of a compiled program on a computer (specification 50): its cyclic
+//! connections bind the program's globals by name and cross at the boundaries of its scan, and its
+//! `Comm.EnipMessage` blocks run beside it. What their links recorded goes into the event store.
+
+use super::CompiledRuntime;
+use crate::debug::RuntimeEvent;
+use crate::error::RuntimeError;
+
+impl CompiledRuntime {
+    /// Registers and starts the EtherNet/IP connection `connection`, whose points bind this
+    /// program's globals (specification 50 §5 items 3 and 4).
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::InvalidConfig`] for a point the program does not hold, whose type no tag
+    /// takes, or whose quality global is not a `Comm.PointQuality`, naming the point; and
+    /// [`RuntimeError::IoTransport`] for a connection whose worker does not start.
+    pub fn start_enip_connection(
+        &mut self,
+        connection: &crate::enip::EnipConnection,
+    ) -> Result<(), RuntimeError> {
+        let failed = |why: &dyn std::fmt::Display| {
+            format!("EtherNet/IP connection '{}': {why}", connection.name)
+        };
+        let bindings = crate::enip::resolve(self, &connection.points)
+            .map_err(|why| RuntimeError::InvalidConfig(failed(&why).into()))?;
+        let (bridge, worker) = crate::enip::start(connection.clone(), bindings)
+            .map_err(|error| RuntimeError::IoTransport(failed(&error).into()))?;
+        self.enip.add_connection(bridge, worker);
+        Ok(())
+    }
+
+    /// Closes the session of every `Comm.EnipMessage` block: the resource stopped or restarted, and
+    /// each block connects anew once the program calls it again (specification 50 §6 item 6). The
+    /// cyclic connections go on, as the clients of the other protocols do.
+    pub(super) fn reset_enip_messages(&mut self) {
+        self.enip_messages.reset();
+        self.record_enip_events();
+    }
+
+    /// Hands what the EtherNet/IP links recorded outside a scan to the event store at the current
+    /// logical time (specification 50 §8 item 2).
+    pub(super) fn record_enip_events(&mut self) {
+        let mut records = self.enip.take_records();
+        records.extend(self.enip_messages.take_records());
+        if let Some(debug) = &self.debug {
+            for record in records {
+                debug.push_runtime_event(RuntimeEvent::Enip {
+                    record: Box::new(record),
+                    time: self.current_time,
+                });
+            }
+        }
+    }
+}

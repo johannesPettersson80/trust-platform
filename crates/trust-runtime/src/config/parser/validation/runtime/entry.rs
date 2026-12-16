@@ -37,6 +37,7 @@ impl RuntimeToml {
             observability,
             ads,
             ads_server,
+            enip,
             opcua_client,
             opcua,
             sockets: sockets_section,
@@ -95,6 +96,7 @@ impl RuntimeToml {
         let observability = parse_observability_section(observability)?;
         let ads = parse_ads_section(ads)?;
         let ads_server = parse_ads_server_section(ads_server)?;
+        let enip = parse_enip_section(enip)?;
         let opcua_client = parse_opcua_client_section(opcua_client)?;
         let opcua = parse_opcua_section(opcua)?;
         let sockets = sockets::allow_list(sockets_section)?;
@@ -154,6 +156,7 @@ impl RuntimeToml {
             observability,
             ads,
             ads_server,
+            enip,
             opcua_client,
             opcua,
             sockets,

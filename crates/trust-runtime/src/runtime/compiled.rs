@@ -7,6 +7,7 @@
 
 mod clients;
 mod debugger;
+mod enip;
 pub(crate) mod flight;
 mod identify;
 mod io_config;
@@ -84,6 +85,10 @@ pub struct CompiledRuntime {
     /// The ADS and OPC UA clients of the configuration, whose points bind the program's globals.
     ads: AdsSubsystem,
     opcua_client: OpcUaClientSubsystem,
+    /// The EtherNet/IP connections of the configuration and the program's `Comm.EnipMessage`
+    /// blocks (specification 50).
+    enip: super::enip_subsystem::EnipSubsystem,
+    enip_messages: super::enip_message_subsystem::EnipMessageSubsystem,
     /// The OpenOT telemetry, which publishes after each scan.
     openot_telemetry: OpenOtTelemetrySubsystem,
     /// The MQTT tags past the program's own process image, and the bytes they lie in, which the
@@ -260,6 +265,8 @@ impl CompiledRuntime {
             fault_policy: FaultPolicy::Halt,
             ads: AdsSubsystem::new(),
             opcua_client: OpcUaClientSubsystem::new(),
+            enip: super::enip_subsystem::EnipSubsystem::default(),
+            enip_messages: super::enip_message_subsystem::EnipMessageSubsystem::default(),
             openot_telemetry: OpenOtTelemetrySubsystem::new(),
             tags: Vec::new(),
             extra,
@@ -372,6 +379,8 @@ impl CompiledRuntime {
             debugger: self.debugger.as_ref(),
             ads: &mut self.ads,
             opcua: &mut self.opcua_client,
+            enip: replay.is_none().then_some(&mut self.enip),
+            enip_messages: replay.is_none().then_some(&mut self.enip_messages),
             tags: &self.tags,
             extra: &self.extra,
             tasks: &self.tasks,
@@ -580,6 +589,7 @@ impl CompiledRuntime {
         // item 7 and §5 item 6). Their links record it (§8 item 2).
         self.sockets.reset();
         self.record_socket_events();
+        self.reset_enip_messages();
         // The HMI finds the restarted program's blocks again and withdraws the method commands
         // queued for it before the restart (specification 39 §21.2).
         self.hmi.program_changed();
@@ -663,6 +673,7 @@ impl CompiledRuntime {
         // program are withdrawn, never called on the new one (specification 39 §21.2).
         self.hmi.program_changed();
         self.sockets.program_changed();
+        self.enip_messages.program_changed();
         if let Some(debug) = &self.debug {
             debug.begin_lifecycle(self.cycle.generation());
             // Control Studio's experiments, transactions and recordings of the old program end with

@@ -8085,6 +8085,7 @@ dependencies = [
  "trust-ads-server",
  "trust-chips",
  "trust-devices",
+ "trust-enip",
  "trust-hir",
  "trust-ide",
  "trust-plc-abi",

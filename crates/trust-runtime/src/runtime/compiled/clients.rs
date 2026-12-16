@@ -157,6 +157,7 @@ impl CompiledRuntime {
     /// their next attempt on, those of the blocks already connecting included (specification 49
     /// §3).
     pub fn set_socket_allow_list(&mut self, allow: trust_runtime_core::sockets::SocketAllowList) {
+        self.enip_messages.set_allow_list(allow.clone());
         self.sockets.set_allow_list(allow);
     }
 
@@ -173,6 +174,7 @@ impl CompiledRuntime {
     pub fn close_sockets(&mut self) {
         self.sockets.reset();
         self.record_socket_events();
+        self.reset_enip_messages();
     }
 
     /// Hands what the socket blocks' links recorded outside a scan, as their connections closed, to

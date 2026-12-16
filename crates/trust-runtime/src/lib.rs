@@ -86,6 +86,11 @@ pub mod error {
 #[cfg(feature = "full")]
 #[path = "host/device_link.rs"]
 pub mod device_link;
+/// The EtherNet/IP driver for Logix controllers: cyclic points and the message block
+/// (specification 50).
+#[cfg(feature = "full")]
+#[path = "host/enip/mod.rs"]
+pub mod enip;
 /// Where the reported execution backend came from.
 #[cfg(feature = "full")]
 #[path = "host/execution_backend.rs"]

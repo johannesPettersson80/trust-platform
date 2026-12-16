@@ -14,6 +14,7 @@ trust-syntax = { workspace = true, optional = true }
 trust-hir = { workspace = true, optional = true }
 trust-ide = { workspace = true, optional = true }
 trust-plcopen = { workspace = true, optional = true }
+trust-enip = { workspace = true, optional = true }
 trust-ads-core = { workspace = true, optional = true }
 trust-tcads-native = { workspace = true, optional = true }
 trust-ads-server = { workspace = true, optional = true }
@@ -196,6 +197,7 @@ full = [
     "dep:trust-hir",
     "dep:trust-ide",
     "dep:trust-plcopen",
+    "dep:trust-enip",
     "dep:trust-ads-core",
     "dep:trust-tcads-native",
     # A computer runs compiled programs with the chips' compiled cycle (specification 44 §8.8).
