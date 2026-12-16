@@ -163,6 +163,29 @@ fn the_switch_off_is_recorded(runtime: &runtime_process::Runtime, peer: &str) {
 /// the first, so the link counted it, and records it now with its `repeats`; and the connection's
 /// end, `closed` with no cause, the time it was open and the bytes each way, last (§5 item 7, §8
 /// item 2).
+/// Waits until the link's newest event is the stop's `closed` with no cause; fails with the link's
+/// events and the runtime's logs when it does not come within `WAIT`, so that a failure shows what
+/// the link recorded instead.
+fn the_stop_comes(runtime: &runtime_process::Runtime) {
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        let events = events_of(runtime, "s7:press1");
+        if events
+            .last()
+            .is_some_and(|event| event["event"] == "closed" && event["error"] == "None")
+        {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no `closed` with no cause after the stop within {WAIT:?}; the link's events: \
+             {events:?}\n{}",
+            runtime.diagnostics()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 fn the_stop_is_recorded(runtime: &runtime_process::Runtime, peer: &str) {
     let events = events_of(runtime, "s7:press1");
     let (stopped, earlier) = events.split_last().expect("the link's events");
@@ -323,11 +346,7 @@ fn the_s7_example_exchanges_its_points_loses_its_cpu_and_finds_it_again() {
         runtime.wait_until(WAIT, "the stop of the program", || {
             runtime.ctl_ok(&["status"]).contains("state=stopped")
         });
-        runtime.wait_until(WAIT, "the stop to be recorded", || {
-            events_of(&runtime, "s7:press1")
-                .last()
-                .is_some_and(|event| event["event"] == "closed" && event["error"] == "None")
-        });
+        the_stop_comes(&runtime);
         the_stop_is_recorded(&runtime, &peer);
 
         runtime.ctl_ok(&["shutdown", "--exit"]);
