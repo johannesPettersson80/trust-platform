@@ -303,8 +303,8 @@ fn a_client_that_comes_as_the_first_leaves_is_a_socket_of_its_own() {
 
 /// Catches a listen on the handle of a client that a listener accepted, which answers
 /// `ERR_PARAMETER` as for a socket of a server, turns the client's socket into a listener so that it
-/// serves no more, or takes a slot (§14 items 4 and 8): a listener of backlog 1 is handle 0 (slot
-/// 1) and accepts a client as handle 1 (slot 2); `SysSockListen` on handle 1 answers
+/// serves no more, or takes a slot (§14 items 4 and 8): a listener of backlog 1, handle 0 in slot 1,
+/// accepts a client as handle 1 in slot 2; `SysSockListen` on handle 1 answers
 /// `ERR_SOCK_ISCONNECTED` (16#20D); slot 2 stays a stream socket (`Stream`, 1), the slot after the
 /// one that waits for the next client is not taken (slot 4 `Free`, 0), and the client's 2 bytes
 /// `hi` are received through handle 1.
