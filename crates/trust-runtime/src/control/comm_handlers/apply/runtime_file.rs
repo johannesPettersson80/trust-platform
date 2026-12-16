@@ -31,6 +31,7 @@ mod publish;
 
 use publish::{publish, Change, PublishFailure};
 
+pub(super) use client_connections::keep_tested_login;
 pub(super) use expose::{exposes_globals, not_a_server};
 
 pub(super) fn apply_runtime_protocol(

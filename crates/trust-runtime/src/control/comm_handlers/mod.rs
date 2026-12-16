@@ -107,8 +107,12 @@ pub(super) fn handle_comm_compare(
     search::handle_comm_compare(id, params, state)
 }
 
-pub(super) fn handle_comm_test(id: u64, params: Option<serde_json::Value>) -> ControlResponse {
-    probe::handle_comm_test(id, params)
+pub(super) fn handle_comm_test(
+    id: u64,
+    params: Option<serde_json::Value>,
+    state: &ControlState,
+) -> ControlResponse {
+    probe::handle_comm_test(id, params, state.project_root.as_deref())
 }
 
 pub(super) fn static_comm_schema_value(

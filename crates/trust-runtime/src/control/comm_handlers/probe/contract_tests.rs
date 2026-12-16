@@ -6,11 +6,15 @@ use serde_json::{json, Value as JsonValue};
 use super::*;
 
 fn request(protocol: &str, params: JsonValue) -> CommTestResponse {
-    test_request(CommTestRequest {
-        protocol: protocol.to_string(),
-        params,
-        credential_channel: None,
-    })
+    test_request(
+        CommTestRequest {
+            protocol: protocol.to_string(),
+            params,
+            credential_channel: None,
+            instance_id: None,
+        },
+        None,
+    )
 }
 
 fn request_with_channel(
@@ -18,11 +22,22 @@ fn request_with_channel(
     params: JsonValue,
     credential_channel: Option<&str>,
 ) -> CommTestResponse {
-    test_request(CommTestRequest {
-        protocol: protocol.to_string(),
-        params,
-        credential_channel: credential_channel.map(str::to_string),
-    })
+    test_request(
+        CommTestRequest {
+            protocol: protocol.to_string(),
+            params,
+            credential_channel: credential_channel.map(str::to_string),
+            instance_id: None,
+        },
+        None,
+    )
+}
+
+/// Whether the audit details of a request with `params` say that it sends a secret.
+fn secret_values_present(params: &JsonValue) -> bool {
+    super::super::apply::sanitized_apply_audit_details(&json!({ "params": params }))
+        ["secret_fields_present"]
+        == json!(true)
 }
 
 fn field_error_for(response: &CommTestResponse, field: &str) -> bool {
@@ -58,7 +73,7 @@ fn unused_loopback_address() -> (trust_test_support::RefusedPort, String) {
 
 #[test]
 fn missing_test_params_fail_at_control_envelope_boundary() {
-    let response = handle_comm_test(41, None);
+    let response = handle_comm_test(41, None, None);
     assert!(!response.ok);
     assert!(response.result.is_none());
     assert_eq!(response.error.as_deref(), Some("missing params"));
@@ -72,7 +87,7 @@ fn missing_or_non_string_protocol_fails_deserialization() {
         json!({ "protocol": 7, "params": {} }),
         json!({ "protocol": [], "params": {} }),
     ] {
-        let response = handle_comm_test(42, Some(params));
+        let response = handle_comm_test(42, Some(params), None);
         assert!(!response.ok);
         assert!(response.result.is_none());
         assert!(response
@@ -251,10 +266,10 @@ fn empty_or_non_string_secret_values_do_not_create_credentials() {
     }
 }
 
-/// A Test's probe reads the value it is given, so the marker `<redacted>` of a stored secret counts
-/// as a secret in a `comm.test` (specification 11, communication apply mutation and security).
-/// Wrong behaviour caught: a Test over an untrusted channel that carries the marker to a probe,
-/// which would sign in with it.
+/// A Test that names no instance keeps no stored value, and its probe would read the value it is
+/// given, so the marker `<redacted>` of a stored secret counts as a secret in such a `comm.test`
+/// (specification 11, communication apply mutation and security). Wrong behaviour caught: a Test
+/// over an untrusted channel that carries the marker to a probe, which would sign in with it.
 #[test]
 fn the_marker_of_a_stored_secret_is_a_secret_in_a_test() {
     assert!(secret_values_present(&json!({ "password": "<redacted>" })));

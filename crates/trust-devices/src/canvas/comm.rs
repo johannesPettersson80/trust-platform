@@ -112,10 +112,11 @@ pub(super) fn apply(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply 
     answered(result)
 }
 
-/// `comm_test`: sends the form's `comm.test` to the runtime that serves the live data and answers
-/// the test's result: `test_ok` with the runtime's detail, else `blocked` with the detail or, for
-/// a failed OPC UA client test, the server's recovery text (specification 25 §5.10). An OPC UA
-/// client test tests the first of its connections, whose parameters `comm.test` reads.
+/// `comm_test`: sends the form's `comm.test` ([`test_payload`]) to the runtime that serves the live
+/// data and answers the test's result: `test_ok` with the runtime's detail, else `blocked` with the
+/// detail or, for a failed OPC UA client test, the server's recovery text (specification 25
+/// §5.10). An OPC UA client test tests the first of its connections, whose parameters `comm.test`
+/// reads.
 pub(super) fn test(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply {
     let Some(protocol) = protocol_id(&args.protocol) else {
         return CanvasReply::nothing();
@@ -123,11 +124,10 @@ pub(super) fn test(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply {
     let Some(runtime) = request.live() else {
         return answered(blocked(&protocol, texts::TEST_NEEDS_REACHABLE));
     };
-    let params = match form_params(&protocol, args) {
-        Ok(params) => tested_params(&protocol, params),
+    let payload = match form_params(&protocol, args) {
+        Ok(params) => test_payload(&protocol, args, params),
         Err(refused) => return answered(refused),
     };
-    let payload = json!({ "protocol": protocol, "params": params });
     if let Some(field) = write::secret_refusal(&runtime.endpoint, "comm.test", &payload) {
         return answered(secret_blocked(&protocol, &field));
     }
@@ -425,6 +425,19 @@ fn form_params(protocol: &str, args: &FormArgs) -> Result<Map<String, Value>, Va
 
 /// The parameters that `comm.test` tests: an OPC UA client's first connection when it holds a list
 /// of them, else the parameters themselves.
+/// The form's `comm.test` request: its protocol, the parameters that [`tested_params`] gives, and,
+/// for a configured `io.toml` connection of the open project's runtime ([`target`]), its instance
+/// ID, by which the runtime keeps the stored values that the form holds as the marker `<redacted>`
+/// (specification 11, communication apply mutation and security; specification 25 §5.9). A test
+/// of the add form or of a connection of another runtime names none.
+fn test_payload(protocol: &str, args: &FormArgs, params: Map<String, Value>) -> Value {
+    let mut payload = json!({ "protocol": protocol, "params": tested_params(protocol, params) });
+    if let Ok(Target::Instance { instance, .. }) = target(args, protocol) {
+        payload["instance_id"] = Value::String(instance);
+    }
+    payload
+}
+
 pub(super) fn tested_params(protocol: &str, params: Map<String, Value>) -> Map<String, Value> {
     if protocol != "opcua_client" {
         return params;

@@ -319,7 +319,11 @@ fn comm_test_answer(request: &Value, untrusted: bool) -> Value {
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
-    if untrusted && secret_values_present(&params["params"], false) {
+    let marker_kept = trust_runtime::control::comm_test_keeps_stored_secrets(
+        &protocol,
+        params["instance_id"].as_str(),
+    );
+    if untrusted && secret_values_present(&params["params"], marker_kept) {
         let mut answer = comm_test_result(&protocol, true, false, "Connection test was blocked.");
         answer["field_errors"] = json!([{ "field": "password", "message": SECRET_REFUSAL }]);
         return answer;
@@ -363,8 +367,8 @@ const SECRET_REFUSAL: &str =
 
 /// Whether `params` holds a non-empty secret field, as the runtime's `secret_values_present` reads
 /// it: the keys of `apply.rs`'s `is_secret_key`, at any depth. The marker `<redacted>` is none
-/// where `marker_kept`, as in the runtime's `comm.apply` of an `io.toml` instance
-/// (`apply/stored_secrets.rs`, `sends_secret`).
+/// where `marker_kept`, as in the runtime's `comm.apply` of an `io.toml` instance and its
+/// `comm.test` that names one (`apply/stored_secrets.rs`, `sends_secret`).
 fn secret_values_present(params: &Value, marker_kept: bool) -> bool {
     match params {
         Value::Object(values) => values.iter().any(|(key, value)| {

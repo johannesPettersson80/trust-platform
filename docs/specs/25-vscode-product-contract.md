@@ -1525,11 +1525,15 @@ README that passes fails the check until it is taken off the list.
   and nothing is applied. The marker `<redacted>` is no secret in an Apply of
   an `io.toml` connection, as the runtime keeps the stored value in its place,
   so such a form that keeps a stored secret applies at a runtime on another
-  computer. In a Test, whose probe reads the value it is given, and in an
-  Apply of a protocol that `runtime.toml` configures, which takes the text as
-  it is given, it counts as one (specification 11, communication apply
-  mutation and security). (14 December 2026, checklist G580: such a form could
-  not be applied at a runtime on another computer.)
+  computer. A Test of a connection of the open project's own runtime names its
+  `io.toml` instance, as an Apply does, and the runtime keeps the stored value
+  there too, so such a form tests at a runtime on another computer. In a Test
+  that names no instance, such as the add form's, whose probe would read the
+  marker as the value, and in an Apply of a protocol that `runtime.toml`
+  configures, which takes the text as it is given, it counts as one
+  (specification 11, communication apply mutation and security). (14 December
+  2026, checklist G580: such a form could not be applied at a runtime on
+  another computer. 16 December 2026, checklist G700: nor tested.)
 - The form writes into the open project's files and applies at its run target,
   so it changes only a connection of the open project's own runtime: the
   project's configured runtime, the simulator that runs the project, or the
@@ -1610,7 +1614,11 @@ README that passes fails the check until it is taken off the list.
 - `Test` of an OPC UA client tests its first connection, whose parameters
   `comm.test` reads, from the summary and from the edit form alike
   (26 October 2026: the edit form used to send the whole list of
-  connections, which the test could not read).
+  connections, which the test could not read). A connection whose login the
+  project's files store signs in with that login, which the runtime keeps as
+  an Apply does, while the form's login fields stay empty (specification 11,
+  communication apply mutation and security; 16 December 2026, checklist
+  G700: the test asked for the password).
 
 ### 5.11 Layout of the redesigned panel
 

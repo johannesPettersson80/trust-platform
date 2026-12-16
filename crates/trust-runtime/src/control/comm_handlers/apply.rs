@@ -19,10 +19,12 @@ use super::{ControlResponse, ControlState};
 mod io_file;
 mod runtime_file;
 mod stored_secrets;
+mod tested;
 mod validation;
 
 pub(super) mod ads_runtime;
 
+pub(super) use tested::{kept_for_test, test_sends_secret};
 use validation::{field_from_error, validate_schema_fields};
 
 #[cfg(test)]
@@ -714,7 +716,20 @@ fn instance_slot(
             .iter()
             .position(|stored| same_driver(stored.name.as_str(), driver)));
     }
-    let Some((instance_protocol, index)) = parse_instance_id(request.instance_id.as_deref()) else {
+    let (index, stored) = selected_instance(drivers, protocol, request.instance_id.as_deref())?;
+    shown_instance(stored, request)?;
+    Ok(Some(index))
+}
+
+/// The stored instance that `instance_id`, `protocol:index`, selects of `drivers`, with its index.
+/// An ID that is missing or not `protocol:index`, and an instance that is missing or of another
+/// protocol, fail closed (specification 11, communication apply mutation).
+fn selected_instance<'a>(
+    drivers: &'a [IoDriverConfig],
+    protocol: &str,
+    instance_id: Option<&str>,
+) -> Result<(usize, &'a IoDriverConfig), CommFieldError> {
+    let Some((instance_protocol, index)) = parse_instance_id(instance_id) else {
         return Err(field_error(
             "instance_id",
             "Choose the configured instance to update.",
@@ -738,8 +753,7 @@ fn instance_slot(
             "Configured instance belongs to a different protocol.",
         ));
     }
-    shown_instance(stored, request)?;
-    Ok(Some(index))
+    Ok((index, stored))
 }
 
 /// Writes `driver_config` in place of the instance at `slot` ([`instance_slot`]), or after the

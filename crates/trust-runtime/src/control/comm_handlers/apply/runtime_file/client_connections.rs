@@ -6,8 +6,11 @@
 //! was typed again). An Add writes its connections beside those that the file holds (checklist
 //! G585: it wrote only its own, and every stored connection was gone).
 
+use std::path::Path;
+
 use toml::map::Map;
 use toml::Value;
+use toml_edit::DocumentMut;
 
 use crate::opcua::{
     parse_opcua_client_access, OpcUaMessageSecurityMode, OpcUaSecurityPolicy,
@@ -230,6 +233,47 @@ fn given(table: &Map<String, Value>, key: &str) -> bool {
     table
         .get(key)
         .is_some_and(|value| value.as_str().is_none_or(|text| !text.trim().is_empty()))
+}
+
+/// The login fields of an OPC UA client connection, which a test keeps where it leaves them blank.
+const LOGIN: [&str; 2] = ["username", "password"];
+
+/// Puts in `connection`, the OPC UA client connection that a `comm.test` tests, the login that the
+/// client file of the project at `project_root` stores for the connection with the same name for
+/// the same endpoint, as an apply writes it ([`keep_login`]): the user name where the test leaves
+/// it out or blank, and the password beside the stored user name while the connection keeps the
+/// stored security (specification 11, communication apply mutation and security). The client file
+/// is the one that `runtime.toml` names, `opcua_client.toml` where it names none; nothing is kept
+/// where neither can be read.
+pub(in crate::control::comm_handlers::apply) fn keep_tested_login(
+    project_root: &Path,
+    connection: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    let named = std::fs::read_to_string(project_root.join("runtime.toml"))
+        .ok()
+        .and_then(|text| text.parse::<DocumentMut>().ok())
+        .and_then(|doc| super::runtime_subsection_string(&doc, "opcua_client", "config_path"));
+    let file = super::path_policy::project_sidecar_path(
+        project_root,
+        named.as_deref().unwrap_or("opcua_client.toml"),
+    )
+    .ok()
+    .and_then(|path| std::fs::read_to_string(path).ok());
+    let stored = stored_connections(file.as_deref());
+    let tested = super::super::json_to_toml(&serde_json::Value::Object(connection.clone()));
+    let Value::Table(mut tested) = tested else {
+        return;
+    };
+    keep_login(&mut tested, &stored);
+    for key in LOGIN {
+        let blank = connection
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .is_none_or(|text| text.trim().is_empty());
+        if blank && let Some(kept) = text(&tested, key) {
+            connection.insert(key.to_owned(), serde_json::Value::String(kept.to_owned()));
+        }
+    }
 }
 
 #[cfg(test)]

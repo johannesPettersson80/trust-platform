@@ -5441,6 +5441,12 @@ usable controls.
 an absent request or protocol fails at the control-envelope boundary, while a
 present non-object `params` value returns a structured `params` field error
 before protocol work rather than being reinterpreted as an empty target.
+A test of a connection's form may name, as `instance_id`, the `io.toml`
+instance that the form edits, protocol-qualified as an edit's (`mqtt:0`); an
+ID that is not `protocol:index`, that names another protocol, or that names
+no stored instance of its protocol is a field error on `instance_id` before
+protocol work. The test then keeps the values that the project stores for that
+instance ("Communication apply mutation and security" below).
 Protocol normalization follows the communication-schema rules. The supported set is exactly Modbus TCP,
 MQTT, OPC UA client, simulated I/O, and loopback I/O. Simulated and loopback
 return successful `local_driver` evidence without opening a socket. EtherCAT
@@ -5556,13 +5562,24 @@ The marker `<redacted>` bears no secret ("Fleet endpoint parameters" below): a
 request for an `io.toml` instance whose secret-keyed values are the marker
 passes an untrusted channel, since the runtime keeps the value stored in the
 marker's place by the rules below, so that nothing secret travels, and a
-secret typed over the marker is refused there as any other. A `comm.test`,
-whose probe reads the value it is given, and a protocol that `runtime.toml`
-configures, which keeps no stored value by the marker, count the marker as a
-secret on an untrusted channel. (14 December 2026, checklist G580: an MQTT
-connection's form that kept its stored password could not be applied at a
+secret typed over the marker is refused there as any other. A `comm.test` that
+names its `io.toml` instance keeps the stored value in the marker's place by
+the same rules, with the same refusals of a changed destination and of a marker
+with nothing stored, before its probe reads the parameters, so the marker bears
+no secret there either. A `comm.test` that names no instance, whose probe would
+read the marker as the value, and a protocol that `runtime.toml` configures,
+which keeps no stored value by the marker, count the marker as a secret on an
+untrusted channel. A `comm.test` of an OPC UA client connection keeps the
+login that the client file named by `runtime.toml` stores for the connection
+with the same `name` and `endpoint_url`, as an apply writes it: the user name
+where the test leaves it out or blank, and the password beside the stored user
+name while the connection keeps its stored security. So the probe signs in with
+the stored login, which never travels. (14 December 2026, checklist G580: an
+MQTT connection's form that kept its stored password could not be applied at a
 runtime on another computer, since the editor and the runtime both counted the
-marker as a secret.)
+marker as a secret. 16 December 2026, checklist G700: a test of such a form was
+refused at a runtime on another computer, and a test of an OPC UA client
+connection that signs in with a stored login asked for its password.)
 Authorization and complete request validation precede mutation. Field errors
 are stable and cause no configuration write to be attempted.
 

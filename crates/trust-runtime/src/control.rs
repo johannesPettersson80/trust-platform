@@ -196,6 +196,16 @@ pub fn comm_apply_keeps_stored_secrets(protocol: &str) -> bool {
     comm_handlers::protocol_to_driver(protocol).is_some()
 }
 
+/// Whether a `comm.test` of `protocol` that names `instance_id` keeps a stored secret where its
+/// parameters give the marker `<redacted>`: a test that names its `io.toml` instance does, as an
+/// apply of that instance, so that the marker bears no secret there; a test that names none, whose
+/// probe would read the marker as the value, keeps nothing (specification 11, communication apply
+/// mutation and security).
+#[must_use]
+pub fn comm_test_keeps_stored_secrets(protocol: &str, instance_id: Option<&str>) -> bool {
+    instance_id.is_some() && comm_apply_keeps_stored_secrets(protocol)
+}
+
 /// Apply a communication setup change directly to project files.
 pub fn offline_comm_apply_json(
     project_root: &Path,

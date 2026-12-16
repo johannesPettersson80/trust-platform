@@ -475,6 +475,48 @@ fn apply_to_the_running_runtime_names_the_connection_that_the_inspector_shows() 
 }
 
 #[test]
+fn a_test_names_the_saved_connection_that_the_inspector_shows() {
+    // Specification 25 §5.9 and specification 11, communication apply mutation and security: the
+    // `comm.test` of a saved connection of the open project's runtime names its instance,
+    // `modbus_tcp:1`, by which the runtime keeps the values that the project stores for it, such
+    // as a password that the form holds as `<redacted>`; the add form's test and the test of a
+    // connection of another runtime name none. A wrong implementation names no instance, so that
+    // the runtime cannot keep the stored password and a test at a runtime on another computer is
+    // refused (until checklist G700), or names one for a connection of another runtime.
+    let runtime = FakeRuntime::start(Script::running());
+
+    for (connection, project) in [
+        (Some(node("modbus_tcp:1")), true),
+        (None, true),
+        (Some(node("modbus_tcp:1")), false),
+    ] {
+        let mut args = json!({
+            "protocol": "modbus_tcp",
+            "values": modbus_values("10.0.0.9:502", 2),
+            "schema": catalog(),
+            "project": project,
+        });
+        if let Some(connection) = connection {
+            args["connection"] = json!(connection);
+        }
+        let reply = act_json(json!({
+            "op": "comm_test",
+            "runtime": { "endpoint": runtime.endpoint },
+            "args": args,
+        }));
+        assert!(reply.result.is_some(), "{reply:?}");
+    }
+
+    let named: Vec<Value> = runtime
+        .requests()
+        .into_iter()
+        .filter(|request| request["type"] == "comm.test")
+        .map(|request| request["params"]["instance_id"].clone())
+        .collect();
+    assert_eq!(named, [json!("modbus_tcp:1"), Value::Null, Value::Null]);
+}
+
+#[test]
 fn apply_of_the_add_form_answers_the_node_of_the_connection_that_it_added() {
     // Specification 25 §5.9: a successful `Apply to running runtime` of the add form closes it and
     // selects the connection that it added, whose node Rust names from the runtime's answer, as it

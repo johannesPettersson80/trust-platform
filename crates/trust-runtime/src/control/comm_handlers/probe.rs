@@ -1,10 +1,11 @@
 use std::net::{Ipv6Addr, TcpStream, ToSocketAddrs};
+use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::apply::sanitized_apply_audit_details;
+use super::apply::{kept_for_test, test_sends_secret};
 use super::contract::COMM_SCHEMA_VERSION;
 use super::schema::normalize_protocol;
 use super::ControlResponse;
@@ -15,12 +16,20 @@ const MAX_TEST_TIMEOUT_MS: u64 = 5_000;
 #[path = "probe/contract_tests.rs"]
 mod contract_tests;
 
+#[cfg(test)]
+#[path = "probe/kept_tests.rs"]
+mod kept_tests;
+
 #[derive(Debug, Deserialize)]
 struct CommTestRequest {
     protocol: String,
     #[serde(default)]
     params: serde_json::Value,
     credential_channel: Option<String>,
+    /// The `io.toml` instance whose form the test tests, `protocol:index`, whose stored values the
+    /// test keeps (specification 11, communication apply mutation and security).
+    #[serde(default)]
+    instance_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -50,7 +59,13 @@ struct CommProtocolError {
     message: String,
 }
 
-pub(super) fn handle_comm_test(id: u64, params: Option<serde_json::Value>) -> ControlResponse {
+/// Answers a `comm.test` request of the runtime whose project is at `project_root`, whose stored
+/// values the test keeps ([`kept_for_test`]).
+pub(super) fn handle_comm_test(
+    id: u64,
+    params: Option<serde_json::Value>,
+    project_root: Option<&Path>,
+) -> ControlResponse {
     let params = match params {
         Some(params) => params,
         None => return ControlResponse::error(id, "missing params".into()),
@@ -61,7 +76,7 @@ pub(super) fn handle_comm_test(id: u64, params: Option<serde_json::Value>) -> Co
             return ControlResponse::error(id, format!("invalid comm.test payload: {error}"))
         }
     };
-    let response = test_request(request);
+    let response = test_request(request, project_root);
     match serde_json::to_value(response) {
         Ok(value) => ControlResponse::ok(id, value),
         Err(error) => ControlResponse::error(
@@ -72,11 +87,15 @@ pub(super) fn handle_comm_test(id: u64, params: Option<serde_json::Value>) -> Co
 }
 
 pub(super) fn probe_value(protocol: &str, params: serde_json::Value) -> serde_json::Value {
-    let response = test_request(CommTestRequest {
-        protocol: protocol.to_string(),
-        params,
-        credential_channel: None,
-    });
+    let response = test_request(
+        CommTestRequest {
+            protocol: protocol.to_string(),
+            params,
+            credential_channel: None,
+            instance_id: None,
+        },
+        None,
+    );
     serde_json::to_value(response).unwrap_or_else(|error| {
         json!({
             "schema_version": COMM_SCHEMA_VERSION,
@@ -90,7 +109,7 @@ pub(super) fn probe_value(protocol: &str, params: serde_json::Value) -> serde_js
     })
 }
 
-fn test_request(request: CommTestRequest) -> CommTestResponse {
+fn test_request(request: CommTestRequest, project_root: Option<&Path>) -> CommTestResponse {
     let protocol = normalize_protocol(request.protocol.as_str());
     if protocol.is_empty() {
         return CommTestResponse {
@@ -111,7 +130,8 @@ fn test_request(request: CommTestRequest) -> CommTestResponse {
             "Communication test params must be an object.",
         );
     }
-    if secret_values_present(&request.params)
+    let instance_id = request.instance_id.as_deref();
+    if test_sends_secret(&protocol, instance_id, &request.params)
         && request.credential_channel.as_deref() != Some("trusted_same_host")
     {
         return blocked(
@@ -120,6 +140,13 @@ fn test_request(request: CommTestRequest) -> CommTestResponse {
             "Secret fields cannot be sent over an untrusted runtime control channel.",
         );
     }
+    let mut params = request.params;
+    if let serde_json::Value::Object(values) = &mut params
+        && let Err(error) = kept_for_test(project_root, &protocol, instance_id, values)
+    {
+        return blocked(protocol, &error.field, &error.message);
+    }
+    let request = CommTestRequest { params, ..request };
     match protocol.as_str() {
         "modbus_tcp" => match validated_timeout_ms(&request.params, "timeout_ms") {
             Ok(timeout) => tcp_probe(
@@ -589,13 +616,6 @@ fn field_error(field: impl Into<String>, message: impl Into<String>) -> CommFiel
     }
 }
 
-fn secret_values_present(params: &serde_json::Value) -> bool {
-    sanitized_apply_audit_details(&json!({ "params": params }))
-        .get("secret_fields_present")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::TcpListener;
@@ -606,21 +626,29 @@ mod tests {
     #[test]
     fn modbus_probe_reports_tcp_success_and_failure() {
         let address = spawn_one_shot_listener();
-        let success = test_request(CommTestRequest {
-            protocol: "modbus_tcp".to_string(),
-            params: json!({ "address": address, "timeout_ms": 250 }),
-            credential_channel: None,
-        });
+        let success = test_request(
+            CommTestRequest {
+                protocol: "modbus_tcp".to_string(),
+                params: json!({ "address": address, "timeout_ms": 250 }),
+                credential_channel: None,
+                instance_id: None,
+            },
+            None,
+        );
         assert!(success.supported);
         assert!(success.ok, "expected success, got {}", success.detail);
         assert_eq!(success.detail, "Modbus device port is reachable.");
 
         let (_held, refused) = unused_loopback_address();
-        let failure = test_request(CommTestRequest {
-            protocol: "modbus_tcp".to_string(),
-            params: json!({ "address": refused, "timeout_ms": 50 }),
-            credential_channel: None,
-        });
+        let failure = test_request(
+            CommTestRequest {
+                protocol: "modbus_tcp".to_string(),
+                params: json!({ "address": refused, "timeout_ms": 50 }),
+                credential_channel: None,
+                instance_id: None,
+            },
+            None,
+        );
         assert!(failure.supported);
         assert!(!failure.ok);
         assert!(failure
@@ -631,20 +659,28 @@ mod tests {
     #[test]
     fn mqtt_probe_reports_tcp_success_and_field_failures() {
         let address = spawn_one_shot_listener();
-        let success = test_request(CommTestRequest {
-            protocol: "mqtt".to_string(),
-            params: json!({ "broker": format!("mqtt://{address}"), "timeout_ms": 250 }),
-            credential_channel: None,
-        });
+        let success = test_request(
+            CommTestRequest {
+                protocol: "mqtt".to_string(),
+                params: json!({ "broker": format!("mqtt://{address}"), "timeout_ms": 250 }),
+                credential_channel: None,
+                instance_id: None,
+            },
+            None,
+        );
         assert!(success.supported);
         assert!(success.ok, "expected success, got {}", success.detail);
         assert_eq!(success.detail, "MQTT broker port is reachable.");
 
-        let missing = test_request(CommTestRequest {
-            protocol: "mqtt".to_string(),
-            params: json!({}),
-            credential_channel: None,
-        });
+        let missing = test_request(
+            CommTestRequest {
+                protocol: "mqtt".to_string(),
+                params: json!({}),
+                credential_channel: None,
+                instance_id: None,
+            },
+            None,
+        );
         assert!(missing.supported);
         assert!(!missing.ok);
         assert!(missing
@@ -652,11 +688,15 @@ mod tests {
             .iter()
             .any(|error| error.field == "broker"));
 
-        let unresolved = test_request(CommTestRequest {
-            protocol: "mqtt".to_string(),
-            params: json!({ "broker": "127.0.0.1:notaport" }),
-            credential_channel: None,
-        });
+        let unresolved = test_request(
+            CommTestRequest {
+                protocol: "mqtt".to_string(),
+                params: json!({ "broker": "127.0.0.1:notaport" }),
+                credential_channel: None,
+                instance_id: None,
+            },
+            None,
+        );
         assert!(unresolved.supported);
         assert!(!unresolved.ok);
         assert!(unresolved
@@ -669,17 +709,21 @@ mod tests {
     #[test]
     fn opcua_client_probe_reports_structured_unreachable_error() {
         let (_held, refused) = unused_loopback_address();
-        let response = test_request(CommTestRequest {
-            protocol: "opcua_client".to_string(),
-            params: json!({
-                "endpoint_url": format!("opc.tcp://{refused}/trust-test"),
-                "security_policy": "none",
-                "security_mode": "none",
-                "auth": "anonymous",
-                "trust_server_certificate": true,
-            }),
-            credential_channel: None,
-        });
+        let response = test_request(
+            CommTestRequest {
+                protocol: "opcua_client".to_string(),
+                params: json!({
+                    "endpoint_url": format!("opc.tcp://{refused}/trust-test"),
+                    "security_policy": "none",
+                    "security_mode": "none",
+                    "auth": "anonymous",
+                    "trust_server_certificate": true,
+                }),
+                credential_channel: None,
+                instance_id: None,
+            },
+            None,
+        );
 
         assert!(response.supported);
         assert!(!response.ok);

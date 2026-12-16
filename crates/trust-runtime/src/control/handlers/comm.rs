@@ -46,7 +46,7 @@ pub(super) fn dispatch(request: &ControlRequest, state: &ControlState) -> Option
             state,
         ),
         "comm.test" => {
-            super::super::comm_handlers::handle_comm_test(request.id, request.params.clone())
+            super::super::comm_handlers::handle_comm_test(request.id, request.params.clone(), state)
         }
         _ => return None,
     };

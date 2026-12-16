@@ -186,11 +186,11 @@ pub(crate) fn error_text(error: ControlError) -> String {
 /// `params` `request` gives, would carry over plain TCP to another computer, when it carries one
 /// (specification 25 §5.9): `endpoint` is a `tcp://` endpoint whose host is not this computer, and
 /// a value under a secret key (specification 11 §6.9.7) is a text that is not blank, at any depth.
-/// The marker `<redacted>` is no secret in a `comm.apply` of an `io.toml` connection, as the
-/// runtime keeps the value stored in its place; in a `comm.test`, whose probe reads the value it is
-/// given, and in a `comm.apply` of a protocol that `runtime.toml` configures, which takes the text
-/// as it is given, it is one. A Unix socket, a serial line and a loopback address stay on this
-/// computer.
+/// The marker `<redacted>` is no secret in a `comm.apply` of an `io.toml` connection and in a
+/// `comm.test` that names its `io.toml` instance, as the runtime keeps the value stored in its
+/// place; in a `comm.test` that names none, whose probe reads the value it is given, and in a
+/// `comm.apply` of a protocol that `runtime.toml` configures, which takes the text as it is given,
+/// it is one. A Unix socket, a serial line and a loopback address stay on this computer.
 #[must_use]
 pub(crate) fn secret_refusal(endpoint: &str, entry: &str, request: &Value) -> Option<String> {
     let endpoint = endpoint.trim();
@@ -201,8 +201,14 @@ pub(crate) fn secret_refusal(endpoint: &str, entry: &str, request: &Value) -> Op
             .get("protocol")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let marker_kept = entry == "comm.apply"
-            && trust_runtime::control::comm_apply_keeps_stored_secrets(protocol);
+        let marker_kept = match entry {
+            "comm.apply" => trust_runtime::control::comm_apply_keeps_stored_secrets(protocol),
+            "comm.test" => trust_runtime::control::comm_test_keeps_stored_secrets(
+                protocol,
+                request.get("instance_id").and_then(Value::as_str),
+            ),
+            _ => false,
+        };
         secret_field(request.get("params").unwrap_or(&Value::Null), marker_kept)
     } else {
         None
