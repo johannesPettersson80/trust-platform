@@ -101,17 +101,19 @@ fn a_global_of_a_namespace_commands_the_plant_and_receives_its_feedback() {
     assert!((value(harness.runtime(), "GVL_IO.Measurement") - 19.0).abs() < 1e-12);
 }
 
-/// A plant converts a program variable of an integer type, a bit string, `REAL` or `LREAL`,
-/// whatever its number (an `LINT` past 2^53, an `LWORD` at its largest, a `LREAL` that is no
-/// number), and no `BOOL`, time, string, character or enumeration's value (Specification 46 §13.1:
-/// integer, bit-string, `REAL` and `LREAL` values are converted; `BOOL`, character, string,
+/// A plant converts a program variable of type `BOOL`, an integer type, a bit string, `REAL` or
+/// `LREAL`, whatever its number (an `LINT` past 2^53, an `LWORD` at its largest, a `LREAL` that is
+/// no number), and no time, string, character or enumeration's value (Specification 46 §13.1:
+/// `BOOL`, integer, bit-string, `REAL` and `LREAL` values are converted; character, string,
 /// aggregate and reference commands are invalid). Catches a type that the plant's reads and writes
-/// refuse told as one that it converts, a bit string that they convert told as one that they
-/// refuse, and a value's number counted in place of its type.
+/// refuse told as one that it converts, a `BOOL` or a bit string that they convert told as one
+/// that they refuse, and a value's number counted in place of its type.
 #[test]
-fn a_plant_converts_a_variable_of_an_integer_or_bit_string_type_real_or_lreal() {
+fn a_plant_converts_a_variable_of_a_bool_integer_or_bit_string_type_real_or_lreal() {
     use crate::value::{Duration, EnumValue, Value};
     let numbers = [
+        Value::Bool(false),
+        Value::Bool(true),
         Value::SInt(-1),
         Value::Int(0),
         Value::DInt(0),
@@ -131,7 +133,6 @@ fn a_plant_converts_a_variable_of_an_integer_or_bit_string_type_real_or_lreal() 
         assert!(plant_converts(&value), "{value:?}");
     }
     let others = [
-        Value::Bool(true),
         Value::Time(Duration::from_millis(250)),
         Value::String("Idle".into()),
         Value::Char(b'A'),
@@ -292,4 +293,66 @@ fn a_bit_string_signal_is_read_and_written_as_an_unsigned_integer() {
         .expect_err("300 is past a BYTE's 255");
     assert!(error.to_string().contains("Main.Measurement"), "{error}");
     assert_eq!(measured(&harness), Some(Value::Byte(7)));
+}
+
+/// Specification 46 §13.1 and §13.2: a `BOOL` is a plant signal at a variable's path as at an
+/// address. A `BOOL` command is read as 0 or 1, the value that IEC 61131-3 gives `BOOL_TO_*`
+/// (Tables 24 and 25), as a pump's on/off command is; a `BOOL` target takes 0 as `FALSE` and 1 as
+/// `TRUE`, and any other value faults the plant naming the target, which keeps its value. Worked
+/// by hand with the static gain, `Main.Running` starting at the opposite of `Main.PumpOn`: gain 1
+/// and `Main.PumpOn := TRUE` give 1 in an `LREAL` target and `TRUE` in `Main.Running`, and `FALSE`
+/// gives `FALSE`; gain 0.5 and `TRUE` give 0.5, which no `BOOL` holds, so the plant faults naming
+/// `Main.Running`, which keeps its `FALSE`. Catches the variable path's refusal of a `BOOL` (`TypeMismatch`, checklist
+/// G614), a `BOOL` read as anything but 0 or 1, and a value that a `BOOL` target rounds.
+#[test]
+fn a_bool_signal_is_read_as_0_or_1_and_written_from_0_or_1_alone() {
+    use crate::value::Value;
+    let pump = |gain: f64, target: &str| {
+        load(&format!(
+            "[simulation]\nenabled = true\nplant_step_ms = 100\n\n[[plants]]\nid = \"pump\"\n\
+             model = \"static_gain\"\ncommand_sources = [\"Main.PumpOn\"]\n\
+             feedback_targets = [\"{target}\"]\n[plants.parameters]\ngain = {gain:?}\n"
+        ))
+        .expect("a BOOL is a valid command source and feedback target")
+    };
+    let published = |gain: f64, pump_on: bool, target: &str| {
+        let (pump_on, running) = if pump_on {
+            ("TRUE", "FALSE")
+        } else {
+            ("FALSE", "TRUE")
+        };
+        let source = format!(
+            "PROGRAM Main VAR PumpOn : BOOL := {pump_on}; Flow : LREAL := 7.0; \
+             Running : BOOL := {running}; END_VAR END_PROGRAM"
+        );
+        let mut harness = TestHarness::from_source(&source).unwrap();
+        let mut system = PlantSystem::new(&pump(gain, target).plant_system);
+        system
+            .advance(Duration::from_millis(100), harness.runtime())
+            .unwrap();
+        let published = system.publish(harness.runtime_mut());
+        let value = harness
+            .runtime()
+            .with_program_view(|program| program.value(target));
+        (published, value)
+    };
+
+    for (gain, pump_on, target, expected) in [
+        (1.0, true, "Main.Flow", Value::LReal(1.0)),
+        (1.0, true, "Main.Running", Value::Bool(true)),
+        (1.0, false, "Main.Running", Value::Bool(false)),
+    ] {
+        let (published, value) = published(gain, pump_on, target);
+        published.unwrap_or_else(|error| panic!("PumpOn {pump_on} into {target}: {error}"));
+        assert_eq!(value, Some(expected), "PumpOn {pump_on} into {target}");
+    }
+
+    let (published, value) = published(0.5, true, "Main.Running");
+    let error = published.expect_err("0.5 is no BOOL");
+    assert!(error.to_string().contains("Main.Running"), "{error}");
+    assert_eq!(
+        value,
+        Some(Value::Bool(false)),
+        "the target keeps its value"
+    );
 }

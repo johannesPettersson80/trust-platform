@@ -5,7 +5,7 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::{invalid, ActuatorSection, RuntimeError, UncertaintySection, ValiditySection};
+use super::{finite, invalid, ActuatorSection, RuntimeError, UncertaintySection, ValiditySection};
 use crate::config::choices::one_of;
 use crate::simulation::values;
 
@@ -45,7 +45,8 @@ pub(crate) struct PlantSection {
     /// inputs: one, or for `state_space` and `discrete_state_space` one for each column of `b`.
     /// Each is a `%Q` output or `%M` memory address, such as `%QL0`, or the path of a program
     /// variable without an address, such as `Main.Command` or `GVL_IO.lrPumpCommand`, and holds a
-    /// number, not a `BOOL` or text. Several plants may read the same command.
+    /// number or a `BOOL`, which the plant reads as 0 or 1, not text. Several plants may read the
+    /// same command.
     pub(super) command_sources: Vec<String>,
     /// Where the plant writes its measurements before each scan, in the order of the model's
     /// outputs: one; two for `gravity_tank_cascade` (the two levels) and `robot_joint` (the angle,
@@ -53,7 +54,8 @@ pub(crate) struct PlantSection {
     /// input address, such as `%IL0`; the path of a program variable without an address, which
     /// the program must only read; or `pid:` and the path of a `PID` of the Control library, such
     /// as `pid:Main.TIC101`, which then gets the measurement in place of the one that the program
-    /// passes it. No other plant or coupling, nor a joint while physics is on, may write a target
+    /// passes it. A `BOOL` target takes 0 as `FALSE` and 1 as `TRUE`, and any other value faults
+    /// the plant. No other plant or coupling, nor a joint while physics is on, may write a target
     /// that overlaps one of these, as `%IW2` overlaps `%IL0`.
     pub(super) feedback_targets: Vec<String>,
     /// Where the plant writes the value that its actuator applies, one entry for each command, in
@@ -138,6 +140,15 @@ pub(super) struct PlantParametersSection {
     /// `static_gain`, `first_order`, `first_order_dead_time`, `integrator`,
     /// `integrator_dead_time` and `second_order`. Absent: `0`.
     pub(super) output_bias: Option<f64>,
+    /// The lowest value of the integrator's state: a finite number, not above `state_maximum`, to
+    /// which a lower state is raised at the end of each plant step, such as the level 0 of an
+    /// empty tank. `initial_state` may not lie below it. For `integrator`. Absent: no lower
+    /// limit.
+    pub(super) state_minimum: Option<f64>,
+    /// The highest value of the integrator's state: a finite number, not below `state_minimum`, to
+    /// which a higher state is lowered at the end of each plant step, such as the level of a full
+    /// tank. `initial_state` may not lie above it. For `integrator`. Absent: no upper limit.
+    pub(super) state_maximum: Option<f64>,
     /// The curve's inputs: at least two finite numbers, each larger than the one before.
     /// `piecewise_linear` needs it, with as many `output_points`.
     pub(super) input_points: Option<Vec<f64>>,
@@ -175,8 +186,15 @@ pub(super) struct PlantParametersSection {
     pub(super) input_delays_s: Option<Vec<f64>>,
     /// The dead time in seconds before a command reaches the model: a finite number of at least 0,
     /// not rounded to whole steps, and at most 99997 plant steps, so 9999.7 s at a step of 100 ms.
-    /// For `first_order_dead_time` and `integrator_dead_time`. Absent: `0`.
+    /// `integrator_dead_time` needs it; for `first_order_dead_time` absent means `0`.
     pub(super) dead_time_s: Option<f64>,
+    /// The longest dead time in seconds that the model holds commands for, so that a
+    /// `set_parameter` event or a `parameter` uncertainty may raise `dead_time_s` up to it while
+    /// the plant runs: a finite number, not below `dead_time_s`. A longer effective dead time
+    /// faults the plant. It counts toward the at most 99997 plant steps in place of `dead_time_s`.
+    /// For `first_order_dead_time` and `integrator_dead_time`. Absent: the longest dead time that
+    /// the file sets, in `dead_time_s` or in a `set_parameter` event.
+    pub(super) dead_time_max_s: Option<f64>,
     /// The input that the model sees until the first command has passed the dead time: a finite
     /// number. `integrator_dead_time` needs it; for `first_order_dead_time` absent means
     /// `input_bias`.
@@ -208,12 +226,20 @@ pub(super) struct PlantParametersSection {
 impl PlantParametersSection {
     pub(super) fn validate_for_model(&self, model: &str) -> Result<(), RuntimeError> {
         let allowed: &[&str] = match model {
-            "static_gain" | "integrator" => &["gain", "input_bias", "output_bias"],
+            "static_gain" => &["gain", "input_bias", "output_bias"],
+            "integrator" => &[
+                "gain",
+                "input_bias",
+                "output_bias",
+                "state_minimum",
+                "state_maximum",
+            ],
             "integrator_dead_time" => &[
                 "gain",
                 "input_bias",
                 "output_bias",
                 "dead_time_s",
+                "dead_time_max_s",
                 "initial_delayed_input",
             ],
             "first_order" => &["gain", "time_constant_s", "input_bias", "output_bias"],
@@ -223,6 +249,7 @@ impl PlantParametersSection {
                 "input_bias",
                 "output_bias",
                 "dead_time_s",
+                "dead_time_max_s",
                 "initial_delayed_input",
             ],
             "piecewise_linear" => &["input_points", "output_points"],
@@ -252,6 +279,8 @@ impl PlantParametersSection {
             ("time_constant_s", self.time_constant_s.is_some()),
             ("input_bias", self.input_bias.is_some()),
             ("output_bias", self.output_bias.is_some()),
+            ("state_minimum", self.state_minimum.is_some()),
+            ("state_maximum", self.state_maximum.is_some()),
             ("input_points", self.input_points.is_some()),
             ("output_points", self.output_points.is_some()),
             (
@@ -265,6 +294,7 @@ impl PlantParametersSection {
             ("d", self.d.is_some()),
             ("input_delays_s", self.input_delays_s.is_some()),
             ("dead_time_s", self.dead_time_s.is_some()),
+            ("dead_time_max_s", self.dead_time_max_s.is_some()),
             (
                 "initial_delayed_input",
                 self.initial_delayed_input.is_some(),
@@ -296,6 +326,64 @@ impl PlantParametersSection {
         }
         Ok(())
     }
+
+    /// The bounds of an `integrator`'s state (specification 46 §7.4): each finite where it is
+    /// given, and the minimum not above the maximum.
+    pub(super) fn integrator_bounds(&self) -> Result<(Option<f64>, Option<f64>), RuntimeError> {
+        let minimum = self
+            .state_minimum
+            .map(|value| finite("plants.parameters.state_minimum", value))
+            .transpose()?;
+        let maximum = self
+            .state_maximum
+            .map(|value| finite("plants.parameters.state_maximum", value))
+            .transpose()?;
+        if let (Some(minimum), Some(maximum)) = (minimum, maximum)
+            && minimum > maximum
+        {
+            return invalid(format!(
+                "plants.parameters.state_minimum {minimum} must not exceed state_maximum {maximum}"
+            ));
+        }
+        Ok((minimum, maximum))
+    }
+
+    /// The longest dead time of a delayed model whose dead time is `dead_time_s` (specification 46
+    /// §7.3): `dead_time_max_s` where the file gives it, finite and not below `dead_time_s`, else
+    /// `dead_time_s`, which the plant's `set_parameter` events raise once they are read.
+    pub(super) fn dead_time_maximum(&self, dead_time_s: f64) -> Result<f64, RuntimeError> {
+        let Some(maximum) = self.dead_time_max_s else {
+            return Ok(dead_time_s);
+        };
+        let maximum = finite("plants.parameters.dead_time_max_s", maximum)?;
+        if maximum < dead_time_s {
+            return invalid(format!(
+                "plants.parameters.dead_time_max_s {maximum} must not be below dead_time_s {dead_time_s}"
+            ));
+        }
+        Ok(maximum)
+    }
+}
+
+/// Refuses the first state of a plant `id` whose integrator holds its state within `minimum` and
+/// `maximum` when it lies outside them (specification 46 §7.4).
+pub(super) fn check_initial_state_within(
+    id: &str,
+    state: f64,
+    minimum: Option<f64>,
+    maximum: Option<f64>,
+) -> Result<(), RuntimeError> {
+    if let Some(minimum) = minimum.filter(|minimum| state < *minimum) {
+        return invalid(format!(
+            "plant '{id}': initial_state [{state}] lies below parameters.state_minimum {minimum}"
+        ));
+    }
+    if let Some(maximum) = maximum.filter(|maximum| state > *maximum) {
+        return invalid(format!(
+            "plant '{id}': initial_state [{state}] lies above parameters.state_maximum {maximum}"
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

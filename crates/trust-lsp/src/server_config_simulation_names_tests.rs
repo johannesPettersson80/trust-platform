@@ -161,21 +161,21 @@ async fn a_plants_signal_goes_to_its_declaration() {
 
 /// Each signal with which the plant would fault at its first publish is underlined as an error,
 /// with the reason of specification 25 §12.6: a name that names nothing, also after `pid:`; a
-/// value that the plant does not convert, a `STRING`, an array, a `BOOL`, a `TIME` and an
-/// enumeration's value; an instance, which holds no value; a namespace; after `pid:` a variable
-/// that is no `PID` and a `PID` without the simulation members. An address, a value that the
-/// plant converts (`LREAL`, a `DINT` named alone, a namespace's global), a property that the
-/// program keeps as an alias (`Main.V1.Setpoint`), which the plant reads as the runtime's name
-/// lookup finds it, and the Control library's `PID` are not underlined. Catches a fault left
-/// untold, a converted value, an alias or a controller underlined, and a warning where the plant
-/// faults.
+/// value that the plant does not convert, a `STRING`, an array, a `TIME` and an enumeration's
+/// value; an instance, which holds no value; a namespace; after `pid:` a variable that is no
+/// `PID` and a `PID` without the simulation members. An address, a value that the plant converts
+/// (`LREAL`, a `DINT` named alone, a namespace's global, a `BOOL`, which it takes as 0 or 1,
+/// specification 46 §13.2), a property that the program keeps as an alias (`Main.V1.Setpoint`),
+/// which the plant reads as the runtime's name lookup finds it, and the Control library's `PID`
+/// are not underlined. Catches a fault left untold, a converted value, an alias or a controller
+/// underlined, and a warning where the plant faults.
 #[tokio::test]
 async fn a_plants_signal_with_which_it_would_fault_is_an_error() {
     let (server, uri_of) = project().await;
     let none = |name: &str| {
         format!(
-            "A plant converts only an integer, a bit string, `REAL` or `LREAL`, and `{name}` is \
-             none."
+            "A plant converts only a `BOOL`, an integer, a bit string, `REAL` or `LREAL`, and \
+             `{name}` is none."
         )
     };
     assert_eq!(
@@ -227,11 +227,6 @@ async fn a_plants_signal_with_which_it_would_fault_is_an_error() {
                 ("pid:GVL_IO", "GVL_IO"),
                 "`GVL_IO` is a namespace; `pid:` names an instance of the Control library's \
                  `PID`."
-            ),
-            error(
-                SIMULATION,
-                ("Main.Running", "Main.Running"),
-                &none("Main.Running")
             ),
             error(
                 SIMULATION,

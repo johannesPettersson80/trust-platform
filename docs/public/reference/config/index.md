@@ -107,8 +107,8 @@ the historian names each on its own, ``The historian names the values below `Mai
 records.
 
 A plant's command source or feedback target is underlined as an error as well where the plant would fault at its first
-publish: where it names a variable whose value the plant does not convert to a number or from one, such as a `BOOL`, a
-string, a time, an enumeration's value, a structure or an array, ``A plant converts only an integer, a bit string,
+publish: where it names a variable whose value the plant does not convert to a number or from one, such as a string, a
+time, an enumeration's value, a structure or an array, ``A plant converts only a `BOOL`, an integer, a bit string,
 `REAL` or `LREAL`, and `Main.Label` is none.``; and after `pid:`, where it names no instance of the Control library's
 `PID`, `` `Main.Speed` is no instance of the Control library's `PID`. ``, or a `PID` from a Control library older than
 the plants' extension, `` `Main.TIC101` is a `PID` without the simulation members `HeldMeasurement` and
@@ -199,9 +199,10 @@ It is the check that Compile makes of the file, so the error goes when the file 
 
 One error shows at a time, the first that the runtime finds; once you fix it, the next one, if there is one, shows. The
 error goes when the file closes. A check that needs more than the file, such as whether the program declares the
-resource that `runtime.toml` names, comes with Compile and Start. While `runtime.toml` shows an error, Start, Update
-and Debug wait for the fix, with the reason `Fix runtime.toml to start.` (`to update.`, `to debug.`), as after a Compile
-that refuses the file.
+resource that `runtime.toml` names, comes with Compile and Start. While one of these files or `trust-lsp.toml` shows an
+error, Start, Update and Debug wait for the fix, with a reason that names the file, such as `Fix io.toml to start.`
+(`to update.`, `to debug.`), as after a Compile that refuses the file. Errors in several of them are named together:
+`Fix runtime.toml and io.toml to start.`.
 
 truST changes the file only when you choose a suggestion, and adds nothing else to it beyond these errors and the
 warnings that it reports for `trust-lsp.toml`. Another extension's formatting of TOML files works as before, and its

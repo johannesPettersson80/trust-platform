@@ -1407,7 +1407,12 @@ README that passes fails the check until it is taken off the list.
   without settings or adapter, and for an adapter on which the project's files
   configure no bus, or several; with the reason when no project folder is open
   or the project's files cannot be read. The canvas asks for the browse that a
-  pane sends with `browse_request` (§5.15). A failed browse that the runtime
+  pane sends with `browse_request` (§5.15). The project of a browse is the
+  runtime project of the active file's workspace folder, as the language server
+  finds it (`trust-lsp.projectRoot`: the folder when it holds `runtime.toml`,
+  else its `bundle` folder), else the first workspace folder; the browse runs
+  in it, so an OPC UA browse uses the certificate store that the runtime keeps
+  there (specification 11). A failed browse that the runtime
   does not classify (specification 11) is titled with what was browsed:
   `EtherCAT browse failed`, `OPC UA server browse failed` for the OPC UA
   server's globals, `ADS server browse failed`, and `OPC UA browse failed` for
@@ -1448,6 +1453,17 @@ README that passes fails the check until it is taken off the list.
 - The add form's Save and `Apply to running runtime` apply `add` to a protocol
   that holds several instances and can be added to, and `upsert` to any other
   protocol; an edit applies the action it names.
+- `Apply to running runtime` of a configured connection applies the form's
+  values and leaves the connection on or off as it is, as an edit of a device
+  in CODESYS or TwinCAT keeps whether it is enabled. For an I/O connection of
+  `io.toml` it applies `edit` to the connection's instance, which keeps its
+  `enabled` (specification 11, communication apply mutation), in the canvas's
+  inspector and in the Devices & Connections panel's form alike; a protocol
+  that one section of the project's files configures takes its `enabled` from
+  the form's values, as its Save does. Only Enable turns a disabled connection
+  on. (16 December 2026, checklist G535: the Apply sent `upsert`, which writes
+  the instance enabled, so applying a disabled connection's values to the
+  running runtime turned it on, and the runtime started it at its next start.)
 - The canvas's forms send one request at a time. From a form's Save, Enable,
   Disable, `Confirm remove`, Test or `Apply to running runtime` until its
   answer is shown, those actions of every form are disabled and a second click
@@ -1489,8 +1505,10 @@ README that passes fails the check until it is taken off the list.
   Devices & Connections panel's form, which keeps this section (§5.14), does the
   same with the parameters of the store that it writes, and after its own `Apply
   to running runtime`, Enable or Disable it shows the connection again as the
-  answer's `params` say that the runtime stored it, so that its next action
-  names what it wrote. (9 December 2026, checklist G549: such a form's Remove
+  runtime stored it: with the answer's `params`, so that its next action names
+  what it wrote, and on or off as that action left it, so that after an Apply
+  the form of a disabled connection still offers Enable and no Disable.
+  (9 December 2026, checklist G549: such a form's Remove
   removed the next connection of the protocol, and its Save wrote over it.)
 - The inspector's form of a connection that the project's files configure shows
   and edits the parameters that the files hold, as CODESYS and TwinCAT edit the
@@ -2383,14 +2401,26 @@ file VS Code shows in Problems, the last Compile and the selected target's
 status, and shows the answer.
 
 - An error in a Structured Text source (`.st`, `.pou`) blocks a verb with
-  `Fix N error(s) to <verb>.`. An error in `runtime.toml` or `trust-lsp.toml`
-  (any letter case) blocks it with `Fix runtime.toml to <verb>.`, also beside
-  source errors. Errors in other files do not gate.
+  `Fix N error(s) to <verb>.`. An error in a configuration file blocks it with
+  `Fix <file> to <verb>.`, also beside source errors. The configuration files
+  are those whose text the runtime checks, `runtime.toml`, `io.toml`,
+  `simulation.toml`, `ads.toml` and `opcua_client.toml` (§12.3), and the
+  project's settings file by each of its names, `trust-lsp.toml`,
+  `.trust-lsp.toml` and `trustlsp.toml`, in any letter case. A file in a folder
+  of the HMI is none of them, whatever its name (`hmi/pages/io.toml`,
+  specification 14 §6.6.12). The reason names each configuration file in
+  error once, in that order, as a sentence lists them: `Fix runtime.toml and
+  io.toml to start.`, `Fix runtime.toml, io.toml and ads.toml to start.`.
+  Errors in other files do not gate.
 - Without errors in Problems, a failed Compile blocks the same way, by the kind
-  of its error issues: an issue about `runtime.toml` or `trust-lsp.toml`, or
-  whose code names the configuration (such as `config.resource`), is a settings
-  error, and the count is the report's error count. A Compile that passed, is
-  stale after a save or has not run blocks nothing.
+  of its error issues: an issue about a configuration file, or whose code names
+  the configuration (such as `config.resource`), is a settings error of its
+  file, else of `runtime.toml`, and the count is the report's error count. A
+  Compile that passed, is stale after a save or has not run blocks nothing.
+- (Until 14 December 2026, checklist G629, every settings error was named
+  `runtime.toml`, also one in `trust-lsp.toml`, and an error in `io.toml`,
+  `simulation.toml`, `ads.toml`, `opcua_client.toml`, `.trust-lsp.toml` or
+  `trustlsp.toml` in Problems did not gate.)
 - Only Start is gated as the primary action. The sidebar's Update running
   simulation is gated by Problems and the last Compile; the
   `trust-lsp.debug.reload` command by Problems alone.
@@ -2517,49 +2547,6 @@ in UTF-16 code units and the end after the last character (specification 11
 §6.8.1c). The extension shows them as they are, in place of the last build's: a
 build without diagnostics clears them, and they stay after the session ends until
 the next build. They lie in `.rs` files, so they do not gate (§6.6).
-
-### 6.11 Open Industry Project Live Link
-
-The project selected for Start owns the simulation connection. The Rust client speaks
-[OIP Live Link v1](https://github.com/Open-Industry-Project/Open-Industry-Project/blob/e24241506570856ba8a08973f003d9cee6bfa7ed/docs/live-link.md)
-at `http://127.0.0.1:5190` on the desktop running the simulator. The connection neither
-uses a proxy nor follows redirects. Only pairing proceeds without authentication. The
-engineer chooses permissions and approves them in OIP. The editor keeps a pairing in
-secret storage, outside project files, diagnostics and logs.
-
-An attached view displays running values only after a version 1 hello identifies a
-module whose source SHA-256 matches the current project. A new hello clears the previous
-observations and forces. A new program, a changed source, a missing tag, a stale connection
-or a disconnected stream must never leave the old value in the editor. Samples carry
-simulation time and a scan number. They are an observation stream, unsuitable as a
-lossless replay of IEC 61131-3 §6.8.2 task releases.
-
-The first values event is a snapshot. A single event may contain all 5,000 watched
-names and their values, including escaped strings. The client must read a complete
-snapshot even when its JSON line exceeds the request body's 1 MiB limit. It bounds
-the stream separately and clears observations if a line exceeds that bound or
-an event ends prematurely. Later events replace only the values they name.
-Missing names lose their values. The current hello supplies the initial forced names.
-An inventory identifies one program and its list of named variables and types.
-
-Before a load, the engineer confirms the destination window and the program to replace.
-The client checks the pair's digest locally and reads the current state again. Version 1
-follows the active OIP window and cannot atomically identify a project for control or
-replacement. The confirmation must explain this limitation. A load while running needs
-a separate reload or restart to become active. A restart loses the simulated state.
-Controls, writes, forces and releases follow their granted permissions and the current
-program identity. Never retry a mutation automatically. A rejected or interrupted command
-reports what happened. Closing a viewer detaches it without stopping the simulator.
-Only a hello with an explicit null program and a stopped simulation matches a confirmed
-empty destination. An absent identity never authorizes replacing a running program.
-An upload must match both the build's digest and the v1 manifest's module digest.
-Verify the new program after starting it. For OIP v1 the module id hashes the lowercase
-hex module digest, one LF and the exact compact UTF-8 manifest sent in the upload.
-Two builds with the same source can have different program ids. Check both the source
-and the id before displaying a sample. A stopped inventory is empty with a null id.
-Use the step response's time and count to report a completed physics step. A hello
-can still show the previous tick. An interrupted or unacknowledged operation is
-never reported as completed, even after an HTTP success.
 
 ## 7. Libraries
 
@@ -3456,8 +3443,8 @@ that its easier to read them".)
     program instance, as `Program.Instance`. ``;
   - a plant's command source or feedback target that names a variable whose
     value the plant does not convert to a number or from one (specification 46
-    §13.1, §13.2), such as a `BOOL`, a string, a time, an enumeration's value, a
-    structure or an array: ``A plant converts only an integer, a bit string,
+    §13.1, §13.2), such as a string, a time, an enumeration's value, a structure
+    or an array: ``A plant converts only a `BOOL`, an integer, a bit string,
     `REAL` or `LREAL`, and `Main.Label` is none.``; after `pid:`, what is no
     instance of the Control library's `PID`, as the runtime tells it (an
     instance of `Control.PID` or of a block derived from it, or of a block named
@@ -3564,7 +3551,9 @@ that its easier to read them".)
   A program's `VAR_GLOBAL` is a global, named by its own name, as the runtime
   lifts it into the global table (specification 10); a namespace's global is
   named below its namespace, `Utility.Pressure`, as it keeps its qualified
-  name. The underline follows the program: it comes and goes as the sources
+  name, and so is the `VAR_GLOBAL` of a program that a namespace declares:
+  `Cell.Shared`, not `Shared`, for `PROGRAM Filler` in `NAMESPACE Cell`. The
+  underline follows the program: it comes and goes as the sources
   change, an open source as it is typed. An empty text is not underlined, nor
   is a name of a file in a folder whose program the editor does not analyse.
   It is not the runtime's refusal of the file's text (§12.3), and both show

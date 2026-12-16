@@ -1,7 +1,24 @@
 use super::*;
 
-pub(super) fn ads_client_params(config: &AdsClientConfig) -> serde_json::Value {
+use crate::config::{AdsRuntimeConfig, OpcUaClientRuntimeConfig};
+
+/// A client section's interval in whole milliseconds, as `runtime.toml` stores it.
+fn interval_ms(interval: crate::value::Duration) -> u64 {
+    u64::try_from(interval.as_millis()).unwrap_or_default()
+}
+
+/// The parameters of the ADS client as the fleet topology gives them, live and offline: its
+/// section of `runtime.toml` (`enabled`, `config_path` and `worker_tick_interval_ms`) beside its
+/// connections, so that a form that shows the client saves them as it shows them (specification
+/// 11, fleet endpoint parameters; checklist G586).
+pub(super) fn ads_client_params(
+    section: &AdsRuntimeConfig,
+    config: &AdsClientConfig,
+) -> serde_json::Value {
     json!({
+        "enabled": section.enabled,
+        "config_path": section.config_path.to_string_lossy(),
+        "worker_tick_interval_ms": interval_ms(section.worker_tick_interval),
         "connections": config.connections.iter().map(|connection| {
             json!({
                 "name": connection.route.name,
@@ -63,8 +80,17 @@ pub(super) fn ads_access_name(access: PointAccess) -> &'static str {
     }
 }
 
-pub(super) fn opcua_client_params(config: &OpcUaClientConfig) -> serde_json::Value {
+/// The parameters of the OPC UA client as the fleet topology gives them, live and offline: its
+/// section of `runtime.toml` (`enabled`, `config_path` and `poll_interval_ms`) beside its
+/// connections, as `ads_client_params` does.
+pub(super) fn opcua_client_params(
+    section: &OpcUaClientRuntimeConfig,
+    config: &OpcUaClientConfig,
+) -> serde_json::Value {
     json!({
+        "enabled": section.enabled,
+        "config_path": section.config_path.to_string_lossy(),
+        "poll_interval_ms": interval_ms(section.poll_interval),
         "connections": config.connections.iter().map(|connection| {
             json!({
                 "name": connection.name.to_string(),

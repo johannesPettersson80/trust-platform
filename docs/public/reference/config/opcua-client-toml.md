@@ -117,11 +117,39 @@ Connections, or set `trust_server_certificate = true` for a server that you
 know, which also trusts a certificate that the client rejected before. The
 server must trust the client's certificate as well; how depends on the server.
 
-The client keeps its own key pair and the server certificates that it trusts or
-rejected in the folder that the environment variable
-`TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR` names, or else in
-`trust-runtime-opcua-client` in the system's temporary folder, which a restart
-may empty. Set the variable to keep them across restarts.
+The client is one OPC UA application: every session that it opens, for a
+connection, a connection test, browsing, or a one-shot read or write, presents
+the application URI `urn:trust:runtime:opcua:client` and the one certificate of
+its certificate store, which names that URI. A server therefore trusts the
+client once, for all of these.
+
+The certificate store holds the client's key pair (`own/cert.der` and
+`private/private.pem`, made when the store is first used), the server
+certificates that it trusts (`trusted/`), and those that it rejected
+(`rejected/`). It is `security/opcua/client-connections/` in the folder of the
+project's runtime files: the project folder, or the program store's folder for
+a runtime that runs from a program store. A restart, a deployment, and a
+rollback keep it. The folder holds the client's private key: keep it private.
+The client writes a `.gitignore` of `*` into it, so that git leaves it out of
+the project's repository.
+
+| Store | Used by |
+| --- | --- |
+| `<project>/security/opcua/client-connections/` | the runtime's connections, a connection test and browsing in Devices & Connections, `trust-runtime comm test` and `comm browse-symbols --project`, and `comm opcua-trust --project` |
+| `trust-runtime-opcua-client` in the system's temporary folder | endpoint and server discovery, `comm browse-symbols` and `comm opcua-trust` without `--project` |
+
+The environment variable `TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR` names another
+folder, which every operation then uses.
+
+To see or clear the server certificates that a project's client trusts, run
+`trust-runtime comm opcua-trust list --project <project>` or `clear`, or the
+command **Clear Trusted OPC UA Server Certificates** in VS Code, which acts on
+the store of the active file's runtime project.
+
+Versions up to 0.45 kept the store in the temporary folder for every project,
+where a restart could empty it. After an upgrade, the client makes a new key
+pair in the project's store at its first session, and each server must trust
+the new certificate once.
 
 ## Runtime Activation
 

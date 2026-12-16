@@ -5,17 +5,16 @@ use toml_edit::{value, Array, ArrayOfTables, DocumentMut, InlineTable, Item, Tab
 use super::{field_error, CommFieldError};
 use crate::config::IoDriverConfig;
 
+/// The text of the `io.toml` at `path`, or of a new one, with `drivers` written in place of its
+/// drivers. Everything else stays as stored, the safe state among it: no `comm.apply` action owns
+/// the safe state, so a file without one gets none (specification 11, communication apply
+/// mutation).
 pub(super) fn render_io_toml(
     path: &Path,
     drivers: &[IoDriverConfig],
-    safe_state: &[(String, String)],
 ) -> Result<String, CommFieldError> {
     let mut doc = load_io_doc(path)?;
     let io = ensure_table(doc.as_table_mut(), "io")?;
-    io.insert(
-        "safe_state",
-        Item::Value(Value::Array(safe_state_array(safe_state))),
-    );
     if drivers.is_empty() {
         io.remove("drivers");
         io.insert("driver", value("none"));
@@ -52,17 +51,6 @@ fn ensure_table<'a>(parent: &'a mut Table, key: &str) -> Result<&'a mut Table, C
         .get_mut(key)
         .and_then(Item::as_table_mut)
         .ok_or_else(|| field_error(key, "Expected a TOML table."))
-}
-
-fn safe_state_array(safe_state: &[(String, String)]) -> Array {
-    let mut array = Array::new();
-    for (address, output_value) in safe_state {
-        let mut entry = InlineTable::new();
-        entry.insert("address", Value::from(address.as_str()));
-        entry.insert("value", Value::from(output_value.as_str()));
-        array.push(Value::InlineTable(entry));
-    }
-    array
 }
 
 fn driver_tables(drivers: &[IoDriverConfig]) -> ArrayOfTables {
@@ -157,7 +145,6 @@ safe_state = [{ address = "%QX0.0", value = "FALSE" }]
                 params: toml::Value::Table(params),
                 enabled: true,
             }],
-            &[("%QX0.0".to_string(), "FALSE".to_string())],
         )
         .expect("render io.toml");
 

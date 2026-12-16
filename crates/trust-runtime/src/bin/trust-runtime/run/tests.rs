@@ -874,6 +874,90 @@ access = "read"
         .expect("shutdown OPC UA client worker");
 }
 
+/// Specification 11, "OPC UA client configuration, trust, and one-shot operation integrity": a
+/// runtime's OPC UA client connections keep the client's certificate store in the folder of the
+/// project's runtime files, which for a runtime on a program store's `current` link is the store
+/// folder. The connection's first attempt makes the client's key pair there, even when the server
+/// does not answer, and the store's `.gitignore` of `*`. Catches a runtime that keeps the store in
+/// the temporary folder, which a restart may empty, or in the bundle that `current` names, which
+/// the next deployment replaces.
+#[cfg(all(unix, feature = "opcua-wire"))]
+#[test]
+fn opcua_runtime_keeps_the_client_store_beside_the_program_store() {
+    let store = unique_temp_dir("opcua-client-store");
+    std::fs::create_dir_all(store.join("bundles").join("b1")).expect("a bundle");
+    std::os::unix::fs::symlink(
+        std::path::Path::new("bundles").join("b1"),
+        store.join("current"),
+    )
+    .expect("the current link");
+    let mut runtime = compiled_program(
+        "VAR_GLOBAL\n    opc_value : INT;\nEND_VAR\n\nPROGRAM Main\nEND_PROGRAM\n",
+    );
+    let mut bundle = test_bundle();
+    bundle.root = store.join("current");
+    bundle.runtime.opcua_client.enabled = true;
+    bundle.runtime.opcua_client.poll_interval = Duration::from_millis(10);
+    // Port 0, where no server can listen: the connection's attempt fails at once.
+    bundle.opcua_client = Some(
+        trust_runtime::opcua::parse_opcua_client_toml(
+            r#"
+[[connections]]
+name = "line1"
+endpoint_url = "opc.tcp://127.0.0.1:0/trust"
+security_policy = "none"
+security_mode = "none"
+auth = "anonymous"
+
+[[connections.points]]
+var = "opc_value"
+node_id = "ns=2;s=Value"
+type = "int"
+access = "read"
+"#,
+        )
+        .expect("parse OPC UA client config"),
+    );
+
+    super::start_opcua_client_runtime(&mut runtime, &bundle).expect("start OPC UA client runtime");
+    let in_store = |folder: &std::path::Path| {
+        folder
+            .join("security")
+            .join("opcua")
+            .join("client-connections")
+            .join("own")
+            .join("cert.der")
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !in_store(&store).is_file() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the client made no key pair in the store folder within 10 s"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    runtime
+        .reset_opcua_client_connections()
+        .expect("shutdown OPC UA client worker");
+    assert!(
+        !in_store(&store.join("bundles").join("b1")).exists(),
+        "the bundle holds no client store"
+    );
+    assert_eq!(
+        std::fs::read_to_string(
+            store
+                .join("security")
+                .join("opcua")
+                .join("client-connections")
+                .join(".gitignore")
+        )
+        .ok()
+        .as_deref(),
+        Some("*\n"),
+        "the store keeps the client's private key out of version control"
+    );
+}
+
 #[cfg(feature = "opcua-wire")]
 #[test]
 fn opcua_runtime_start_is_disabled_noop_and_missing_config_is_fail_closed() {
@@ -1133,6 +1217,10 @@ fn runtime_settings_project_effective_bundle_and_cli_selection() {
     bundle.runtime.discovery.service_name = smol_str::SmolStr::new("settings-proof");
     bundle.runtime.opcua.enabled = true;
     bundle.runtime.opcua.listen = smol_str::SmolStr::new("127.0.0.1:4841");
+    bundle.runtime.ads.config_path = std::path::PathBuf::from("configs/plc.toml");
+    bundle.runtime.ads.worker_tick_interval = trust_runtime::value::Duration::from_millis(50);
+    bundle.runtime.opcua_client.config_path = std::path::PathBuf::from("configs/client.toml");
+    bundle.runtime.opcua_client.poll_interval = trust_runtime::value::Duration::from_millis(500);
     let simulation = super::SimulationPlan {
         enabled: true,
         time_scale: 9,
@@ -1155,6 +1243,18 @@ fn runtime_settings_project_effective_bundle_and_cli_selection() {
     assert_eq!(settings.discovery.service_name, "settings-proof");
     assert!(settings.opcua.enabled);
     assert_eq!(settings.opcua.listen, "127.0.0.1:4841");
+    // The clients' sections, which the fleet topology gives beside their connections
+    // (specification 11, fleet endpoint parameters; checklist G586).
+    assert_eq!(
+        settings.ads_client.config_path,
+        std::path::PathBuf::from("configs/plc.toml")
+    );
+    assert_eq!(settings.ads_client.worker_tick_interval.as_millis(), 50);
+    assert_eq!(
+        settings.opcua_client.config_path,
+        std::path::PathBuf::from("configs/client.toml")
+    );
+    assert_eq!(settings.opcua_client.poll_interval.as_millis(), 500);
     assert!(settings.simulation.enabled);
     assert_eq!(settings.simulation.time_scale, 9);
     assert_eq!(settings.simulation.warning, "simulation warning");

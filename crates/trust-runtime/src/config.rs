@@ -81,3 +81,5 @@ mod persistence_tls_tests;
 mod openot_ring_tests;
 #[cfg(test)]
 mod persistence_ca_tests;
+#[cfg(test)]
+mod safe_state_tests;
