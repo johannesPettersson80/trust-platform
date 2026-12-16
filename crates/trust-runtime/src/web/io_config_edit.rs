@@ -213,7 +213,10 @@ pub(super) fn edit_io_config_at_revision(
             let redacted = io_secrets::redact(&stored)?;
             let edited = crate::config::set_io_driver_params(&redacted, set.driver, &set.params)?;
             let restored = io_secrets::restore(&edited, &stored)?;
-            (io_form_save::apply_text(&restored, &stored)?, None)
+            (
+                io_form_save::apply_set_text(&restored, &stored, set.driver)?,
+                None,
+            )
         }
         // An add, a remove and a replace take no value of a stored driver from the caller, and a
         // stored driver may move to another place: they are made on the stored text, so that each

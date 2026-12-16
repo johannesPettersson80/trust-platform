@@ -48,6 +48,30 @@ fn replaced_params<'a>(
 /// A text that is not an I/O configuration, refused without its source, which may hold
 /// credentials; and the first refusal of a driver's parameters.
 pub(super) fn apply_text(text: &str, stored: &str) -> Result<String, RuntimeError> {
+    strip_and_check(text, stored, None)
+}
+
+/// `text`, an `io.toml` in which a `set` changed the driver at `place` of the text `stored`,
+/// without that driver's empty optional values, every other driver, text and comment as they were,
+/// once each enabled driver's parameters are checked: a `set` changes one driver, and the others
+/// stay as written, their empty optional values among them (specification 11, I/O configuration
+/// routes).
+///
+/// # Errors
+///
+/// As [`apply_text`].
+pub(super) fn apply_set_text(
+    text: &str,
+    stored: &str,
+    place: usize,
+) -> Result<String, RuntimeError> {
+    strip_and_check(text, stored, Some(place))
+}
+
+/// `text` without the empty optional values of its drivers, or of the driver at `only` alone,
+/// once each enabled driver's parameters are checked.
+fn strip_and_check(text: &str, stored: &str, only: Option<usize>) -> Result<String, RuntimeError> {
+    let stripped = |index: usize| only.is_none_or(|place| place == index);
     let mut document: DocumentMut = text
         .parse()
         .map_err(|_| super::io_secrets::invalid_io_config())?;
@@ -64,6 +88,7 @@ pub(super) fn apply_text(text: &str, stored: &str) -> Result<String, RuntimeErro
         if let Some(params) = io
             .as_table_like_mut()
             .and_then(|table| table.get_mut("params"))
+            .filter(|_| stripped(0))
         {
             strip_text(params, replaced_params(&stored, 0, &single));
         }
@@ -81,6 +106,7 @@ pub(super) fn apply_text(text: &str, stored: &str) -> Result<String, RuntimeErro
                 if let Some(params) = driver
                     .as_table_like_mut()
                     .and_then(|table| table.get_mut("params"))
+                    .filter(|_| stripped(index))
                 {
                     strip_text(params, replaced_params(&stored, index, &name));
                 }

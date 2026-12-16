@@ -9191,7 +9191,8 @@ that names the current revision where that revision is stale. In a `set`, a
 secret-valued parameter that it sets is the new secret, and one that it leaves
 as `<redacted>` keeps the stored secret, by the rules above, so that an edit
 which changes an MQTT driver's broker or user name keeps no stored password; the
-drivers' empty optional values are then left out, as a save leaves them out. An
+driver's empty optional values are then left out, as a save leaves them out,
+and every other driver keeps its own as written. An
 `add`, a `remove` and a `replace` take no value of a stored driver from the
 caller: each driver that stays keeps its parameters as written, its secrets and
 an empty `client_id` among them, at whatever place the edit moves it to, and a
@@ -9213,7 +9214,10 @@ wrote each module's default values, saved a `loopback` driver as `simulated`,
 and dropped the comments of `io.toml`. 9 December 2026, checklist G524b: it
 still saved so when a module was added or removed or a preset applied, added the
 safe value `FALSE` of each output of a digital output module to the safe state,
-and wrote the stored drivers back when the last module was removed.)
+and wrote the stored drivers back when the last module was removed. 16 December
+2026, checklist G560: a `set` left out the empty optional values of every
+driver, so that a field changed on one driver removed lines such as
+`vendor_name = ""` of the others.)
 
 `GET /api/config-ui/io/config` also gives `config`, the runtime's I/O
 configuration as structured drivers, as `GET /api/io/config` gives it for that

@@ -225,6 +225,62 @@ fn an_emptied_optional_value_is_left_out() {
     );
 }
 
+/// Two Modbus/TCP couplers, the first with its vendor's name, the second written by hand with
+/// empty optional values, which the driver reads as none.
+const HAND_WRITTEN: &str = r#"# The filling station's coupler
+[[io.drivers]]
+name = "modbus-tcp"
+[io.drivers.params]
+address = "10.0.0.2:502" # filling
+unit_id = 1
+vendor_name = "Acme"
+
+# The capping station's coupler, written by hand
+[[io.drivers]]
+name = "modbus-tcp"
+[io.drivers.params]
+address = "10.0.0.3:502" # capping
+unit_id = 2
+vendor_name = ""
+product_code = ""
+"#;
+
+/// A `set` leaves out the empty optional values of the driver that it sets, here the first
+/// coupler's emptied vendor name, and every other driver stays as written, the second coupler's
+/// `vendor_name = ""` and `product_code = ""` among them (specification 11, I/O configuration
+/// routes). Catches the set that left out the empty optional values of every driver (checklist
+/// G560), which dropped two lines of a driver that the user did not touch.
+#[test]
+fn a_set_leaves_out_the_empty_optional_values_of_its_own_driver_only() {
+    let project = Project::new(Some(HAND_WRITTEN));
+    project
+        .edit(json!({ "set": {
+            "driver": 0,
+            "name": "modbus-tcp",
+            "params": { "unit_id": 5, "vendor_name": "" },
+        } }))
+        .expect("edit");
+    assert_eq!(
+        project.io_toml(),
+        r#"# The filling station's coupler
+[[io.drivers]]
+name = "modbus-tcp"
+[io.drivers.params]
+address = "10.0.0.2:502" # filling
+unit_id = 5
+
+# The capping station's coupler, written by hand
+[[io.drivers]]
+name = "modbus-tcp"
+[io.drivers.params]
+address = "10.0.0.3:502" # capping
+unit_id = 2
+vendor_name = ""
+product_code = ""
+"#
+    );
+}
+
 /// Catches an edit that writes a value that the driver's rules refuse, which the runtime would not
 /// start with (specification 11, built-in drivers: Modbus/TCP's `timeout_ms` is at least 1).
 #[test]
