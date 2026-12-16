@@ -3,6 +3,7 @@
 //! item 4).
 
 mod recording;
+mod recording_udp;
 mod topology;
 
 use std::net::TcpListener;
@@ -15,6 +16,7 @@ use trust_runtime_services::trace::requests::{RecordRequest, TraceName, TraceSta
 use super::{timing, Times};
 use crate::harness::TestHarness;
 use crate::value::Duration as PlcTime;
+use crate::RestartMode;
 
 const ALARM: &str = include_str!("../../../../../libraries/alarm/src/alarm.st");
 const COMM: &str = include_str!("../../../../../libraries/comm/src/comm.st");
@@ -179,6 +181,46 @@ fn the_turn_a_diagnosis_takes_is_the_one_the_blocks_connection_takes() {
     harness.cycle();
     let turn = store.turn("tcp:P1.c").expect("the client's turn");
     let testing = turn.test();
+    harness.cycle();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        listener.accept().is_err(),
+        "no attempt while the diagnosis runs"
+    );
+    drop(testing);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while listener.accept().is_err() {
+        assert!(std::time::Instant::now() < deadline, "the client connects");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_block_found_again_after_a_restart_waits_for_the_diagnosis_that_still_runs() {
+    // Specification 49 §8 item 4: the block's attempts never overlap its diagnosis, also when the
+    // resource restarts while the diagnosis runs. The test holds the turn the traffic store gave
+    // for the client's link, as a diagnosis that tests the port does, and restarts the resource,
+    // which closes the client and forgets it; the first scan after it finds the client again and
+    // the second starts its attempt to a listener of this computer, which makes no connection
+    // within 300 ms, 30 times the task's interval; once the diagnosis ends, the client connects.
+    // Catches a block found again with a new turn, whose connection would open beside the
+    // diagnosis's test connection.
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let program = connecting_program(port);
+    let mut harness = TestHarness::from_sources(&[ALARM, COMM, program.as_str()]).unwrap();
+    let allowed = format!("127.0.0.1:{port}").parse::<ConnectEntry>().unwrap();
+    harness
+        .runtime_mut()
+        .set_socket_allow_list(SocketAllowList::new(vec![allowed], Vec::new()));
+    let store = crate::runtime::new_traffic();
+    harness.runtime_mut().set_socket_traffic(store.clone());
+    harness.cycle();
+    let turn = store.turn("tcp:P1.c").expect("the client's turn");
+    let testing = turn.test();
+    harness.runtime_mut().restart(RestartMode::Warm).unwrap();
+    harness.cycle();
     harness.cycle();
     std::thread::sleep(Duration::from_millis(300));
     assert!(

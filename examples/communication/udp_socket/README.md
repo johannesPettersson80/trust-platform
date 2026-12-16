@@ -51,7 +51,7 @@ of each datagram.
     `Comm`, whose blocks the programs use, and `Alarm`, which `Comm.Link` uses. Both are copied
     unchanged into `libraries/`, so that the example stands on its own.
 
-2. Open `src/tank_monitor.st`. The program `TankMonitor`, which `src/config.st` runs as `Tank`,
+2. Open `src/main.st`. The program `TankMonitor`, which `src/config.st` runs as `Tank`,
     opens a socket and asks the transmitter for the level:
 
     ```iecst
@@ -277,7 +277,7 @@ socket opened and closed and why.
 
 ## Try it yourself
 
-- Let the network choose the tank's port: in `src/tank_monitor.st`, change `LocalPort := 4001` to
+- Let the network choose the tank's port: in `src/main.st`, change `LocalPort := 4001` to
   `LocalPort := 0`, build the project again and start the runtime. A socket with `LocalPort` 0
   needs no entry in `listen`, and it takes only datagrams from the hosts and ports that `connect`
   allows. The tank asks, but the transmitter's answer is a send to the port that the network

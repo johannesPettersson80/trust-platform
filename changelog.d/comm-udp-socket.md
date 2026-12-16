@@ -17,6 +17,10 @@
   takes the datagrams as UDP packets with right checksums, `ctl diagnose` tests its route and gives
   the cause, and the link's `Detail` and counters, with the datagrams dropped, show in Devices &
   Connections as a `UDP socket` of role `PEER`.
+- A cycle trace keeps what the runtime wrote into a `UdpSocket` as it does for a `TcpClient`: the
+  bytes of each datagram, cut to `RxBuffer`, by the variable the buffer names, and the outputs that
+  changed, `FromHost` and `FromPort` among them. `trust-dev replay` writes them back in the same
+  cycles, so the program gets the same datagrams in the same scans, and its sends go nowhere.
 - The Comm library guide has a chapter on `UdpSocket`, and the example project
   `examples/communication/udp_socket` teaches it with a tank that asks a simulated level
   transmitter for its level.

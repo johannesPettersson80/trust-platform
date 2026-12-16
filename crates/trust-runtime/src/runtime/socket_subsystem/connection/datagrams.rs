@@ -338,5 +338,8 @@ async fn send(
     }
 }
 
+#[cfg(test)]
+mod option_tests;
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

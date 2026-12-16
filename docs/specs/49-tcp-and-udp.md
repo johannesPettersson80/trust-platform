@@ -741,7 +741,8 @@ to trace a block's communication in the runtime, always, for every block, on eve
      - The test connection never overlaps the block's own attempts. A diagnosis that starts while
        the block attempts waits for that attempt to end, which it does within the block's
        `Timeout` (§4 item 1). The block's next attempt then waits until the diagnosis ends. Two
-       diagnoses of one block run one after the other.
+       diagnoses of one block run one after the other. A restart of the resource, or its stop and
+       start, does not end that wait: the block found again waits for a diagnosis that still runs.
      - A connection that opened after the scan the link shows counts as open: step 4 makes no
        test connection, and step 5 gives the address it reached and since when, with the
        counters as that scan left them.
@@ -998,6 +999,10 @@ The runtime's writes into the blocks are changes of the cycle they precede, from
   path of the variable that the block's reference names, as the debugger names it, its type's
   name, the offset 0, and the bytes written. That variable is the array of bytes that starts where
   the reference points and holds its extent, such as `P1.Rx`, `P1.Frame.Data` or `P1.Rows[2]`.
+- A `UdpSocket` is recorded the same way: the bytes of the datagram it writes, cut to the buffer
+  (§6 item 2), are the one change of kind 8, and a datagram without bytes makes none. `Received`,
+  `Truncated`, `FromHost` and `FromPort` are outputs like the others, so a datagram without bytes
+  shows as the change of `FromHost` and `FromPort` alone.
 - The runtime's writes into `Comm.Link` blocks are recorded the same way (specification 42 §4
   item 10).
 
@@ -1143,6 +1148,14 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      - a change of `LocalPort` closes the socket with `closed` and opens it on the new port with
        `connected`, and `Enable` FALSE closes it (§6 item 1, §8 item 2);
      - an online change keeps the socket of a block at the same path (§6 item 4);
+     - the socket the runtime opens has the operating system's broadcast option set, which a send
+       to a broadcast address needs (§6 item 1);
+     - a cycle trace of a program whose `UdpSocket` takes three datagrams, the first of 6 bytes for
+       a buffer of 4, the second of 2 bytes and the third without bytes, holds the bytes of the
+       first, cut to 4, and of the second as changes of kind 8, and the outputs that change as
+       changes of kind 1, in the cycle that takes each datagram and in the next; a replay without a
+       network gives the same bytes and outputs in the same cycles, and a program that answers a
+       datagram sends nothing in it (§6 item 2, §11);
      - the traffic holds each datagram with its peer, and the pcapng file holds UDP datagrams with
        the right checksums and the events as comments (§8 item 3);
      - the diagnosis gives a UDP socket's steps and cause (§8 item 4);

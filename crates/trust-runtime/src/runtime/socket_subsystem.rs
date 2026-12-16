@@ -344,7 +344,8 @@ impl SocketSubsystem {
                     }
                     kept => kept,
                 };
-                self.blocks.push(Block::new(program, path, &at, kind, kept));
+                self.blocks
+                    .push(Block::new(program, path, &at, kind, kept, &self.traffic));
             }
         } else {
             self.listeners.clear();
@@ -368,15 +369,16 @@ impl SocketSubsystem {
 }
 
 impl Block {
-    /// The block at `at`, named `path`, of the kind `kind`, keeping the rules' state and the
-    /// connection of `kept`, the block of the same kind found at that path in the program before
-    /// an online change.
+    /// The block at `at`, named `path`, of the kind `kind`, keeping the rules' state, the
+    /// connection and the turn of `kept`, the block of the same kind found at that path before an
+    /// online change; without it, taking the turn its link has in `traffic` (§8 item 4).
     fn new<P: ProgramRead + ?Sized>(
         program: &P,
         path: SmolStr,
         at: &Located,
         kind: BlockKind,
         kept: Option<Block>,
+        traffic: &SharedTraffic,
     ) -> Self {
         let members = Members::of(program, at);
         let type_of =
@@ -384,9 +386,7 @@ impl Block {
                 Some(Value::Enum(value)) => Some(value.type_name().clone()),
                 _ => None,
             };
-        let turn = kept
-            .as_ref()
-            .map_or_else(Arc::default, |kept| Arc::clone(&kept.turn));
+        let turn = kept.as_ref().map(|kept| Arc::clone(&kept.turn));
         let (client, connection, listens_on, times, history, writes) = match kept {
             Some(block) => {
                 let mut client = block.client;
@@ -413,6 +413,9 @@ impl Block {
                 0,
             ),
         };
+        // A block found again after the resource restarted takes the turn its link has, which a
+        // diagnosis that still runs holds.
+        let turn = turn.unwrap_or_else(|| traffic.turn_or_new(history.link()));
         Self {
             path,
             kind,
