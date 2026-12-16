@@ -3,6 +3,7 @@
 
 pub mod browse;
 pub mod connections;
+pub mod controller;
 pub mod devices;
 pub mod discover;
 pub mod forms;

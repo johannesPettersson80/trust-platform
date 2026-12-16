@@ -69,13 +69,15 @@ const TRANSPORT_WORDS: [&str; 14] = [
     "disconnected",
 ];
 
+/// What a Connect is given: the endpoint and its token, trust-runtime's reason why the
+/// workspace's own runtime has no endpoint, and the name to give the runtime.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ConnectArgs {
+pub(in crate::handlers::commands) struct ConnectArgs {
     #[serde(default)]
-    endpoint: Option<String>,
+    pub(super) endpoint: Option<String>,
     #[serde(default)]
-    auth_token: Option<String>,
+    pub(super) auth_token: Option<String>,
     #[serde(default)]
     problem: Option<String>,
     #[serde(default)]
@@ -122,14 +124,15 @@ pub(super) fn answer(action: &str, argument: Value) -> Result<Value, String> {
 }
 
 /// The runtime a Connect asks: the network, or a test's stand-in.
-pub(super) trait Contact {
+pub(in crate::handlers::commands) trait Contact {
     /// Whether `endpoint` accepts a connection.
     fn reachable(&self, endpoint: &str) -> bool;
     /// The `status` request at `endpoint` with `token`.
     fn status(&self, endpoint: &str, token: Option<&str>) -> Outcome;
 }
 
-struct Network;
+/// The network, which a Connect asks outside the tests.
+pub(in crate::handlers::commands) struct Network;
 
 impl Contact for Network {
     fn reachable(&self, endpoint: &str) -> bool {
@@ -144,79 +147,9 @@ impl Contact for Network {
 }
 
 fn connect(args: &ConnectArgs, contact: &dyn Contact) -> Value {
-    let endpoint = args
-        .endpoint
-        .as_deref()
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
-    if endpoint.is_empty() {
-        // The workspace's runtime that trust-runtime reports as not running is stale, not unset.
-        let failure = match non_blank(args.problem.as_deref()) {
-            Some(problem) => failure_json("stale_runtime", &problem, None, None),
-            None => failure_json("failed_spawn", "Runtime endpoint not set.", None, None),
-        };
-        return json!({ "ok": true, "outcome": "failed", "failure": failure });
-    }
-    let failed = |kind: &str, message: String, detail: Option<&str>, remedy: Option<&str>| {
-        let mut failure = failure_json(kind, &message, detail, Some(&endpoint));
-        if let Some(remedy) = remedy {
-            failure["remedy"] = json!(remedy);
-        }
-        json!({ "ok": true, "outcome": "failed", "failure": failure })
-    };
-    if !contact.reachable(&endpoint) {
-        return failed(
-            "stale_runtime",
-            not_reachable(&endpoint),
-            Some(&endpoint),
-            Some(OPEN_DEVICES),
-        );
-    }
-    let token = non_blank(args.auth_token.as_deref());
-    let status = match contact.status(&endpoint, token.as_deref()) {
-        Outcome::Result(status) => status,
-        Outcome::Refused {
-            auth: Some(auth), ..
-        } => {
-            let message = if auth == AuthFailure::Missing || token.is_none() {
-                "No auth token provided — this runtime requires one."
-            } else {
-                "Auth token rejected — check it and try again."
-            };
-            return failed(
-                "workspace_permission",
-                message.to_owned(),
-                None,
-                Some(SET_AUTH_TOKEN),
-            );
-        }
-        Outcome::Refused { error, code, .. } => {
-            let text = code.map_or(error.clone(), |code| format!("{code}: {error}"));
-            return failed(
-                "stale_runtime",
-                format!("Runtime status check failed: {text}"),
-                None,
-                None,
-            );
-        }
-        // A runtime that does not answer is not reachable; one whose answer does not read did answer.
-        Outcome::Transport(error) => {
-            return failed(
-                "stale_runtime",
-                format!("Runtime status check failed: {error}"),
-                None,
-                Some(OPEN_DEVICES),
-            );
-        }
-        Outcome::Malformed(error) => {
-            return failed(
-                "stale_runtime",
-                format!("Runtime status check failed: {error}"),
-                None,
-                None,
-            );
-        }
+    let (endpoint, status) = match authenticate(args, contact) {
+        Ok(answered) => answered,
+        Err(failed) => return failed,
     };
     let target_label = non_blank(args.target_label.as_deref());
     if debug_disabled(&status) {
@@ -234,6 +167,90 @@ fn connect(args: &ConnectArgs, contact: &dyn Contact) -> Value {
         "outcome": "attach",
         "sessionName": format!("truST Remote ({label})"),
     })
+}
+
+/// Checks that the runtime at the Connect's endpoint accepts a connection and answers `status`
+/// with the endpoint's token: the endpoint and that `status`, or the answer of the failed Connect,
+/// with its kind, message and remedy. It changes nothing on the runtime.
+pub(in crate::handlers::commands) fn authenticate(
+    args: &ConnectArgs,
+    contact: &dyn Contact,
+) -> Result<(String, Value), Value> {
+    let endpoint = args
+        .endpoint
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    if endpoint.is_empty() {
+        // The workspace's runtime that trust-runtime reports as not running is stale, not unset.
+        let failure = match non_blank(args.problem.as_deref()) {
+            Some(problem) => failure_json("stale_runtime", &problem, None, None),
+            None => failure_json("failed_spawn", "Runtime endpoint not set.", None, None),
+        };
+        return Err(json!({ "ok": true, "outcome": "failed", "failure": failure }));
+    }
+    let failed = |kind: &str, message: String, detail: Option<&str>, remedy: Option<&str>| {
+        let mut failure = failure_json(kind, &message, detail, Some(&endpoint));
+        if let Some(remedy) = remedy {
+            failure["remedy"] = json!(remedy);
+        }
+        json!({ "ok": true, "outcome": "failed", "failure": failure })
+    };
+    if !contact.reachable(&endpoint) {
+        return Err(failed(
+            "stale_runtime",
+            not_reachable(&endpoint),
+            Some(&endpoint),
+            Some(OPEN_DEVICES),
+        ));
+    }
+    let token = non_blank(args.auth_token.as_deref());
+    let status = match contact.status(&endpoint, token.as_deref()) {
+        Outcome::Result(status) => status,
+        Outcome::Refused {
+            auth: Some(auth), ..
+        } => {
+            let message = if auth == AuthFailure::Missing || token.is_none() {
+                "No auth token provided — this runtime requires one."
+            } else {
+                "Auth token rejected — check it and try again."
+            };
+            return Err(failed(
+                "workspace_permission",
+                message.to_owned(),
+                None,
+                Some(SET_AUTH_TOKEN),
+            ));
+        }
+        Outcome::Refused { error, code, .. } => {
+            let text = code.map_or(error.clone(), |code| format!("{code}: {error}"));
+            return Err(failed(
+                "stale_runtime",
+                format!("Runtime status check failed: {text}"),
+                None,
+                None,
+            ));
+        }
+        // A runtime that does not answer is not reachable; one whose answer does not read did answer.
+        Outcome::Transport(error) => {
+            return Err(failed(
+                "stale_runtime",
+                format!("Runtime status check failed: {error}"),
+                None,
+                Some(OPEN_DEVICES),
+            ));
+        }
+        Outcome::Malformed(error) => {
+            return Err(failed(
+                "stale_runtime",
+                format!("Runtime status check failed: {error}"),
+                None,
+                None,
+            ));
+        }
+    };
+    Ok((endpoint, status))
 }
 
 /// A failure: its kind and message, and the text it was read from and the endpoint it belongs to

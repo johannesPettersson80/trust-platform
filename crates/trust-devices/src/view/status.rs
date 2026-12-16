@@ -78,6 +78,13 @@ pub(crate) struct RuntimeStatus {
     pub(crate) platform: Option<String>,
     /// What `shutdown` does to the runtime.
     pub(crate) program_control: ProgramControl,
+    /// Why a debugger holds the program (`debug_hold`), such as `breakpoint`; `status` reports a
+    /// held program as `paused`.
+    pub(crate) hold: Option<String>,
+    /// The fault that stopped the program, as `fault` reports it.
+    pub(crate) fault: Option<String>,
+    /// Whether the runtime runs a simulated clock (`simulation_enabled`).
+    pub(crate) simulation_enabled: bool,
 }
 
 impl RuntimeStatus {
@@ -132,6 +139,18 @@ impl RuntimeStatus {
             } else {
                 ProgramControl::Process
             },
+            hold: value
+                .get("debug_hold")
+                .filter(|hold| !hold.is_null())
+                .map(|hold| {
+                    hold.get("reason")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned()
+                }),
+            fault: text("fault"),
+            simulation_enabled: value.get("simulation_enabled").and_then(Value::as_bool)
+                == Some(true),
         }
     }
 }

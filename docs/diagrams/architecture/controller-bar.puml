@@ -1,0 +1,53 @@
+@startuml controller-bar
+!theme plain
+skinparam backgroundColor #FEFEFE
+skinparam componentStyle uml2
+skinparam nodesep 50
+skinparam ranksep 40
+
+title Controller bar: one set of rules for every target (specification 25 §6.1)
+
+package "VS Code extension (presentation and wiring)" as vscode #LightBlue {
+    component "Controller bar\n(draws the bar Rust returns,\nasks the confirmation it names)" as bar
+}
+
+package "trust-lsp crate" as lsp #LightGreen {
+    component "Controller commands\ntrust-lsp.runTargets: controller,\ncontrollerConnect, controllerDisconnect,\ncontrollerAct" as commands <<handlers/commands/runtime_controller.rs>>
+    component "Connect checks\n(reachable; status with the token)" as connect <<handlers/commands/run_targets/connect.rs>>
+    component "Controller session\n(endpoint + runtime_id of the connection;\none control request at a time)" as session <<state/controller.rs>>
+    component "Control request\n(one JSON line, never sent twice)" as request <<handlers/commands/run_targets/request.rs>>
+}
+
+package "trust-devices crate" as devices #Wheat {
+    component "Controller bar rules\n(state words, controls and reasons,\nconfirmations, requests, next step)" as rules <<controller.rs>>
+    component "Runtime status reader" as status <<view/status.rs>>
+    component "The bar's words" as words <<texts/controller.rs>>
+}
+
+node "truST runtime\ncontrol endpoint" as runtime
+
+bar --> commands : the selected target's facts;\nthe chosen control and its confirmation
+commands --> connect : controllerConnect
+connect --> runtime : status only
+commands --> session : keeps or loses the connection
+commands --> rules : facts → bar
+rules --> status
+rules --> words
+commands --> request : the enabled control's request,\nafter the target is read again
+request --> runtime : status, program.active;\nrestart warm | cold, shutdown, resume
+
+note right of commands
+    controllerAct reads the target again, then refuses
+    when the runtime, the program's state, a debugger's
+    hold or the installed program changed since the bar
+    was drawn, when the control is disabled, or when its
+    confirmation is missing. A request whose answer is
+    lost is never sent again.
+end note
+
+note bottom of rules
+    The same rules for the Simulator, a managed runtime
+    and a session runtime: a control is enabled only
+    for the role its request needs (access registry).
+end note
+@enduml

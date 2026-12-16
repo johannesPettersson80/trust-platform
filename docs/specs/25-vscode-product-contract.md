@@ -2261,8 +2261,8 @@ available is shown disabled, with its reason as its tooltip and accessible descr
 language server decides, for the selected target and its state, each control's label, whether it
 is available, its reason, the confirmation it asks, the request it sends, the status words and the
 next-step line (`trust-lsp.runTargets`, `controller`); the extension draws its answer and
-forwards the user's choice. Devices & Connections' runtime inspector (§5.12) uses the same words
-and rules for the actions it offers, from the same Rust functions.
+forwards the user's choice. Devices & Connections' runtime inspector (§5.12) names the actions it
+offers with the same words.
 
 **A runtime that the extension does not launch.** The extension owns only its session. Every
 truST runtime reports `program_control` `keeps_control`: it stays reachable when its program is
@@ -2310,7 +2310,7 @@ stopped (§5.1; specification 34 STATE-08).
 | `Stopped` | Start | disabled | Restart | Download | disabled | disabled |
 | `Running` | disabled | Stop | Restart | disabled | Online Change | Debug |
 | `Paused` | Resume | Stop | Restart | disabled | Online Change | Debug |
-| `Paused at breakpoint` | disabled | Stop | Restart | disabled | disabled | End Debug |
+| `Paused in the debugger` (a hold: breakpoint, step or the debugger's pause) | disabled | Stop | Restart | disabled | disabled | Debug or End Debug |
 | `Faulted` | disabled | Stop | Restart | disabled | Online Change | Debug |
 | `Starting…`, `Stopping…`, `Status unavailable` | disabled | disabled | disabled | disabled | disabled | disabled |
 
@@ -2327,7 +2327,8 @@ reading the state, never by sending the request again.
 and `Stop` ends the process. `Restart` sends its request to the running process's control endpoint
 (§6.8). `Download` is disabled with `Start runs the saved project.`, since every Start runs the
 newest build. The Simulator's `Online Change` is the update of §6.3; a managed runtime's is the
-Online Change above. Neither Stop asks for confirmation on the Simulator.
+Online Change above. Their Stop asks no confirmation: it ends a process that the extension
+started on this computer.
 
 **Next step.** `Not connected`: `Connect to see the program's state and control it.`
 `No program`: `No program is installed. Download installs the saved project.` `Stopped`:
@@ -2585,7 +2586,10 @@ the runtime lifecycle show of a runtime; the extension shows its answers.
   (`unavailable`, §4.4); the run target that the HMI Builder's
   Live mode and Deploy talk to (`hmiTarget`, specification 39 §11 item 6); and
   the managed runtimes with their states, the outcome of a managed Start or Stop
-  and the managed logs (`managed`, `managedOutcome`, `managedLogs`).
+  and the managed logs (`managed`, `managedOutcome`, `managedLogs`); and the
+  controller bar of the selected target (`controller`), the window's connection
+  (`controllerConnect`, `controllerDisconnect`) and the bar's control requests,
+  each sent once after the target is read again (`controllerAct`, §6.1).
 - The status bar names a runtime connected while a debug session is attached
   to it, or while a runtime that answered Connect keeps debugging disabled. A
   runtime that answers without a session, such as one started outside the

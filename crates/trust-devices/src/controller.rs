@@ -1,0 +1,602 @@
+//! The sidebar's controller bar (specification 25 §6.1). From the facts of the selected target it
+//! decides the state in words, every control with its label, whether it is available and why
+//! not, the confirmation it asks and the control request it sends, whether the speed row shows,
+//! and the next-step line. The language server gathers the facts and sends the request the user
+//! chose; the extension draws this answer and maps each control's `id` to its icon.
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use trust_runtime::security::required_role_for_control_request;
+
+use crate::texts::{controller as texts, graph};
+use crate::view::status::{ProgramControl, ProgramState, RuntimeStatus};
+
+#[cfg(test)]
+mod tests;
+
+/// Who owns the target's process, which decides what Start and Stop do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    /// The local Simulator: Start launches it with the saved project and Stop ends it.
+    Simulator,
+    /// A runtime that the extension launches, as it launches the Simulator.
+    Managed,
+    /// Any other runtime: the extension owns only its session.
+    Session,
+}
+
+/// The process of the Simulator or of a managed runtime, as the extension's lifecycle reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Process {
+    /// Not running.
+    Stopped,
+    /// Being launched.
+    Starting,
+    /// Running.
+    Running,
+    /// Being ended.
+    Stopping,
+    /// Not known.
+    Unavailable,
+}
+
+/// What `program.active` answered about the installed program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Installed {
+    /// No answer: the runtime does not report its program store, or the read failed.
+    Unknown,
+    /// The store holds no program.
+    Empty,
+    /// The installed program, by its install sequence and the SHA-256 of its image.
+    Program {
+        /// The install sequence.
+        sequence: u64,
+        /// The SHA-256 of the installed image, in hexadecimal.
+        sha256: String,
+    },
+}
+
+impl Installed {
+    /// Reads the `active` member of a `program.active` result: `null` is an empty store.
+    #[must_use]
+    pub fn read(active: Option<&Value>) -> Self {
+        match active {
+            Some(Value::Null) => Self::Empty,
+            Some(active) => match (
+                active["sequence"].as_u64(),
+                active["program_sha256"].as_str(),
+            ) {
+                (Some(sequence), Some(sha256)) => Self::Program {
+                    sequence,
+                    sha256: sha256.to_owned(),
+                },
+                _ => Self::Unknown,
+            },
+            None => Self::Unknown,
+        }
+    }
+}
+
+/// The facts that the bar is decided from.
+#[derive(Debug, Clone)]
+pub struct Facts<'a> {
+    /// Who owns the target's process.
+    pub owner: Owner,
+    /// The target's name, as the confirmations name it.
+    pub name: &'a str,
+    /// The process of the Simulator or of a managed runtime.
+    pub process: Process,
+    /// Whether the extension holds a connection to a runtime that it does not launch.
+    pub connected: bool,
+    /// The target's answer to `status`, when it was read.
+    pub status: Option<&'a Value>,
+    /// The installed program.
+    pub installed: Installed,
+    /// Whether a debug session of the extension is attached to the target.
+    pub debugging: bool,
+    /// Whether a saved Structured Text change waits for the Simulator's Online Change.
+    pub saved_change: bool,
+}
+
+/// The colour of the state's dot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Tone {
+    /// Running.
+    Running,
+    /// Paused, by a pause or at a breakpoint.
+    Paused,
+    /// Faulted.
+    Faulted,
+    /// Any other state.
+    Neutral,
+}
+
+/// The control request that a control sends to the target's control endpoint.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Request {
+    /// The request's operation.
+    pub kind: &'static str,
+    /// Its parameters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<Value>,
+}
+
+/// One control of the bar.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Control {
+    /// What the control does: `connect`, `disconnect`, `start`, `resume`, `stop`, `restart`,
+    /// `warmRestart`, `coldRestart`, `download`, `onlineChange`, `debug` or `endDebug`.
+    pub id: &'static str,
+    /// Its label.
+    pub label: &'static str,
+    /// Whether it is available.
+    pub enabled: bool,
+    /// Why it is not available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Whether it is the one filled-primary control: the one the next step names.
+    pub primary: bool,
+    /// The question it asks before it acts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<String>,
+    /// The control request it sends. A control without one is performed by the extension, as
+    /// the launch of the Simulator is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<Request>,
+    /// The items of its menu.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Control>,
+}
+
+impl Control {
+    fn new(id: &'static str, label: &'static str) -> Self {
+        Self {
+            id,
+            label,
+            enabled: true,
+            reason: None,
+            primary: false,
+            confirm: None,
+            request: None,
+            items: Vec::new(),
+        }
+    }
+
+    fn disabled(id: &'static str, label: &'static str, reason: impl Into<String>) -> Self {
+        Self::new(id, label).off(reason)
+    }
+
+    fn off(mut self, reason: impl Into<String>) -> Self {
+        self.enabled = false;
+        self.reason = Some(reason.into());
+        self.primary = false;
+        self
+    }
+
+    fn sends(mut self, kind: &'static str, params: Option<Value>) -> Self {
+        self.request = Some(Request { kind, params });
+        self
+    }
+
+    fn asks(mut self, question: String) -> Self {
+        self.confirm = Some(question);
+        self
+    }
+
+    /// Disabled with the role reason when the connection's role may not send its request.
+    fn within(self, status: &RuntimeStatus, what: &str) -> Self {
+        if !self.enabled {
+            return self;
+        }
+        let Some(request) = &self.request else {
+            return self;
+        };
+        let required = required_role_for_control_request(request.kind, request.params.as_ref());
+        match status.role {
+            None => self.off(texts::NO_ROLE),
+            Some(role) if !role.allows(required) => {
+                self.off(graph::role_needed(what, required.as_str(), role.as_str()))
+            }
+            Some(_) => self,
+        }
+    }
+}
+
+/// The bar of one target.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bar {
+    /// The state in words.
+    pub state: String,
+    /// The colour of the state's dot.
+    pub tone: Tone,
+    /// `Connect` or `Disconnect`, for a runtime that the extension does not launch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<Control>,
+    /// `Start`, or `Resume` while the program is paused.
+    pub start: Control,
+    /// `Stop`.
+    pub stop: Control,
+    /// `Restart`, with its menu of a warm and a cold restart.
+    pub restart: Control,
+    /// `Download`.
+    pub download: Control,
+    /// `Online Change`.
+    pub online_change: Control,
+    /// `Debug`, or `End Debug` while a debug session of the extension is attached.
+    pub debug: Control,
+    /// Whether the simulation speed row shows.
+    pub speed: bool,
+    /// The next step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+impl Bar {
+    /// The control `id`, a Restart menu item included.
+    #[must_use]
+    pub fn control(&self, id: &str) -> Option<&Control> {
+        let controls = [
+            self.session.as_ref(),
+            Some(&self.start),
+            Some(&self.stop),
+            Some(&self.restart),
+            Some(&self.download),
+            Some(&self.online_change),
+            Some(&self.debug),
+        ];
+        controls
+            .into_iter()
+            .flatten()
+            .flat_map(|control| std::iter::once(control).chain(control.items.iter()))
+            .find(|control| control.id == id)
+    }
+}
+
+/// Where the target's program stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    NotConnected,
+    Unknown,
+    NoProgram,
+    Stopped,
+    Running,
+    Paused,
+    Held,
+    Faulted,
+    Starting,
+    Stopping,
+}
+
+impl Phase {
+    fn of(facts: &Facts<'_>, status: Option<&RuntimeStatus>) -> Self {
+        let from_status = |status: Option<&RuntimeStatus>| match status.and_then(|s| s.state) {
+            Some(ProgramState::Stopped) if facts.installed == Installed::Empty => Self::NoProgram,
+            Some(ProgramState::Stopped) => Self::Stopped,
+            Some(ProgramState::Running) => Self::Running,
+            Some(ProgramState::Paused) if status.is_some_and(|s| s.hold.is_some()) => Self::Held,
+            Some(ProgramState::Paused) => Self::Paused,
+            Some(ProgramState::Faulted) => Self::Faulted,
+            Some(ProgramState::Boot | ProgramState::Ready) => Self::Starting,
+            None => Self::Unknown,
+        };
+        match facts.owner {
+            Owner::Session if !facts.connected => Self::NotConnected,
+            Owner::Session => from_status(status),
+            Owner::Simulator | Owner::Managed => match facts.process {
+                Process::Stopped => Self::Stopped,
+                Process::Starting => Self::Starting,
+                Process::Stopping => Self::Stopping,
+                Process::Unavailable => Self::Unknown,
+                Process::Running if status.is_none() => Self::Running,
+                Process::Running => match from_status(status) {
+                    Self::NoProgram | Self::Stopped | Self::Unknown => Self::Running,
+                    phase => phase,
+                },
+            },
+        }
+    }
+
+    /// Whether the program runs, is paused or is faulted: it has a scan to act on.
+    fn live(self) -> bool {
+        matches!(
+            self,
+            Self::Running | Self::Paused | Self::Held | Self::Faulted
+        )
+    }
+
+    fn words(self) -> &'static str {
+        match self {
+            Self::NotConnected => texts::NOT_CONNECTED,
+            Self::Unknown => texts::STATUS_UNAVAILABLE,
+            Self::NoProgram => texts::NO_PROGRAM,
+            Self::Stopped => texts::STOPPED,
+            Self::Running => texts::RUNNING,
+            Self::Paused => texts::PAUSED,
+            Self::Held => texts::PAUSED_IN_DEBUGGER,
+            Self::Faulted => texts::FAULTED,
+            Self::Starting => texts::STARTING,
+            Self::Stopping => texts::STOPPING,
+        }
+    }
+
+    fn tone(self) -> Tone {
+        match self {
+            Self::Running => Tone::Running,
+            Self::Paused | Self::Held => Tone::Paused,
+            Self::Faulted => Tone::Faulted,
+            _ => Tone::Neutral,
+        }
+    }
+
+    /// Why a control that needs a program to act on is not available, when the phase decides
+    /// it alone.
+    fn blocked(self) -> Option<&'static str> {
+        match self {
+            Self::NotConnected => Some(texts::CONNECT_FIRST),
+            Self::Unknown => Some(texts::WAIT_FOR_STATE),
+            Self::Starting => Some(texts::IS_STARTING),
+            Self::Stopping => Some(texts::IS_STOPPING),
+            _ => None,
+        }
+    }
+}
+
+/// The bar of the target that `facts` describe.
+#[must_use]
+pub fn bar(facts: &Facts<'_>) -> Bar {
+    let status = facts.status.map(RuntimeStatus::read);
+    let phase = Phase::of(facts, status.as_ref());
+    let mut state = phase.words().to_owned();
+    if facts.debugging && phase.live() {
+        state.push_str(texts::DEBUGGING);
+    }
+    let speed = facts.owner == Owner::Simulator
+        || status
+            .as_ref()
+            .is_some_and(|status| status.simulation_enabled);
+    let mut bar = Bar {
+        state,
+        tone: phase.tone(),
+        session: (facts.owner == Owner::Session).then(|| session(facts)),
+        start: start(facts, phase, status.as_ref()),
+        stop: stop(facts, phase, status.as_ref()),
+        restart: restart(facts, phase, status.as_ref()),
+        download: download(facts, phase, status.as_ref()),
+        online_change: online_change(facts, phase, status.as_ref()),
+        debug: debug(facts, phase, status.as_ref()),
+        speed,
+        next: next(facts, phase, status.as_ref()),
+    };
+    mark_primary(&mut bar, phase);
+    bar
+}
+
+fn session(facts: &Facts<'_>) -> Control {
+    if facts.connected {
+        Control::new("disconnect", graph::DISCONNECT)
+    } else {
+        Control::new("connect", graph::CONNECT)
+    }
+}
+
+/// The reason why a program control of a runtime whose Stop ends its process is not available.
+fn process_runtime(facts: &Facts<'_>, status: Option<&RuntimeStatus>) -> Option<&'static str> {
+    (facts.owner == Owner::Session
+        && status.is_some_and(|status| status.program_control == ProgramControl::Process))
+    .then_some(texts::PROCESS_RUNTIME)
+}
+
+fn start(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Control {
+    let start = Control::new("start", texts::START);
+    if facts.owner != Owner::Session {
+        return match phase {
+            Phase::Stopped => start,
+            Phase::Faulted => start.off(texts::FAULTED_STOP_FIRST),
+            Phase::Paused => start.off(texts::PAUSED_CONTINUE),
+            Phase::Held => start.off(texts::HELD_CONTINUE),
+            _ => match phase.blocked() {
+                Some(reason) => start.off(reason),
+                None => start.off(texts::IS_RUNNING),
+            },
+        };
+    }
+    if let Some(reason) = phase.blocked().or(process_runtime(facts, status)) {
+        return start.off(reason);
+    }
+    let Some(status) = status else {
+        return start.off(texts::WAIT_FOR_STATE);
+    };
+    match phase {
+        Phase::Paused => {
+            let resume = Control::new("resume", texts::RESUME).sends("resume", None);
+            if status.debug_enabled == Some(true) {
+                resume.within(status, texts::RESUMING_THE_PROGRAM)
+            } else {
+                resume.off(texts::DEBUG_DISABLED)
+            }
+        }
+        Phase::Held => Control::disabled("resume", texts::RESUME, texts::HELD_CONTINUE),
+        Phase::NoProgram => start.off(texts::NO_PROGRAM_INSTALLED),
+        Phase::Stopped => start
+            .sends("restart", Some(json!({ "mode": "warm" })))
+            .within(status, graph::STARTING_THE_PROGRAM),
+        Phase::Faulted => start.off(texts::FAULTED_STOP_FIRST),
+        _ => start.off(texts::IS_RUNNING),
+    }
+}
+
+fn stop(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Control {
+    let stop = Control::new("stop", texts::STOP);
+    if let Some(reason) = phase.blocked() {
+        return stop.off(reason);
+    }
+    if !phase.live() {
+        return stop.off(texts::IS_STOPPED);
+    }
+    if facts.owner != Owner::Session {
+        return stop;
+    }
+    if let Some(reason) = process_runtime(facts, status) {
+        return stop.off(reason);
+    }
+    let Some(status) = status else {
+        return stop.off(texts::WAIT_FOR_STATE);
+    };
+    stop.sends("shutdown", None)
+        .asks(texts::confirm_stop(facts.name))
+        .within(status, graph::STOPPING_THE_PROGRAM)
+}
+
+fn restart(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Control {
+    let restart = Control::new("restart", texts::RESTART);
+    if facts.owner != Owner::Session && !(phase.live() && status.is_some()) {
+        return match phase.blocked() {
+            Some(reason) => restart.off(reason),
+            None => restart.off(texts::NOT_RUNNING),
+        };
+    }
+    if let Some(reason) = phase.blocked().or(process_runtime(facts, status)) {
+        return restart.off(reason);
+    }
+    if phase == Phase::NoProgram {
+        return restart.off(texts::NO_PROGRAM_INSTALLED);
+    }
+    let Some(status) = status else {
+        return restart.off(texts::WAIT_FOR_STATE);
+    };
+    let item = |id, label, mode, question: String| {
+        Control::new(id, label)
+            .sends("restart", Some(json!({ "mode": mode })))
+            .asks(question)
+            .within(status, texts::RESTARTING_THE_PROGRAM)
+    };
+    let items = vec![
+        item(
+            "warmRestart",
+            texts::WARM_RESTART,
+            "warm",
+            texts::confirm_warm_restart(facts.name),
+        ),
+        item(
+            "coldRestart",
+            texts::COLD_RESTART,
+            "cold",
+            texts::confirm_cold_restart(facts.name),
+        ),
+    ];
+    // The two restarts need the same role, so the menu is available exactly when its items are.
+    let mut restart = match items.iter().find_map(|item| item.reason.clone()) {
+        Some(reason) => restart.off(reason),
+        None => restart,
+    };
+    restart.items = items;
+    restart
+}
+
+fn download(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Control {
+    let download = Control::new("download", texts::DOWNLOAD);
+    if facts.owner != Owner::Session {
+        return download.off(texts::START_RUNS_SAVED);
+    }
+    if let Some(reason) = phase.blocked().or(process_runtime(facts, status)) {
+        return download.off(reason);
+    }
+    let Some(status) = status else {
+        return download.off(texts::WAIT_FOR_STATE);
+    };
+    match phase {
+        Phase::NoProgram | Phase::Stopped => download
+            .sends("program.install", None)
+            .within(status, texts::INSTALLING_A_PROGRAM),
+        _ => download.off(texts::DOWNLOAD_STOP_FIRST),
+    }
+}
+
+fn online_change(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Control {
+    let change = Control::new("onlineChange", texts::ONLINE_CHANGE);
+    if let Some(reason) = phase.blocked() {
+        return change.off(reason);
+    }
+    if facts.owner == Owner::Simulator {
+        return if !phase.live() {
+            change.off(texts::NOT_RUNNING)
+        } else if facts.saved_change {
+            change
+        } else {
+            change.off(texts::NO_SAVED_CHANGE)
+        };
+    }
+    match phase {
+        Phase::Held => change.off(texts::HELD_ONLINE_CHANGE),
+        Phase::Running | Phase::Paused | Phase::Faulted => match status {
+            Some(status) => change
+                .sends("bytecode.reload", None)
+                .within(status, texts::CHANGING_THE_PROGRAM),
+            None => change.off(texts::WAIT_FOR_STATE),
+        },
+        _ if facts.owner == Owner::Managed => change.off(texts::NOT_RUNNING),
+        _ => change.off(texts::ONLINE_CHANGE_STOPPED),
+    }
+}
+
+fn debug(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Control {
+    if facts.debugging {
+        return Control::new("endDebug", texts::END_DEBUG);
+    }
+    let debug = Control::new("debug", texts::DEBUG);
+    if let Some(reason) = phase.blocked() {
+        return debug.off(reason);
+    }
+    match facts.owner {
+        // Debug launches the Simulator under the debugger, or attaches to it while it runs.
+        Owner::Simulator => debug,
+        Owner::Managed if !phase.live() => debug.off(texts::NOT_RUNNING),
+        Owner::Session if !phase.live() => debug.off(texts::DEBUG_NEEDS_PROGRAM),
+        Owner::Managed | Owner::Session => match status {
+            None if facts.owner == Owner::Managed => debug,
+            None => debug.off(texts::WAIT_FOR_STATE),
+            Some(status) if status.debug_enabled != Some(true) => debug.off(texts::DEBUG_DISABLED),
+            Some(status) if status.role.is_none() => debug.off(texts::NO_ROLE),
+            Some(_) => debug,
+        },
+    }
+}
+
+fn next(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Option<String> {
+    let step = match phase {
+        Phase::NotConnected => Some(texts::NEXT_CONNECT.to_owned()),
+        Phase::NoProgram => Some(texts::NEXT_NO_PROGRAM.to_owned()),
+        Phase::Stopped if facts.owner == Owner::Session => match &facts.installed {
+            Installed::Program { sequence, sha256 } => Some(texts::next_stopped(*sequence, sha256)),
+            Installed::Empty | Installed::Unknown => None,
+        },
+        Phase::Faulted => Some(texts::next_faulted(
+            status.and_then(|status| status.fault.as_deref()),
+        )),
+        _ => None,
+    };
+    let debugging_disabled = facts.owner == Owner::Session
+        && phase.live()
+        && status.is_some_and(|status| status.debug_enabled == Some(false));
+    match (step, debugging_disabled) {
+        (Some(step), true) => Some(format!("{step} {}", texts::DEBUG_DISABLED)),
+        (None, true) => Some(texts::DEBUG_DISABLED.to_owned()),
+        (step, false) => step,
+    }
+}
+
+/// Fills the one control that the next step names: Connect, Download, Start or Resume.
+fn mark_primary(bar: &mut Bar, phase: Phase) {
+    let control = match phase {
+        Phase::NotConnected => bar.session.as_mut(),
+        Phase::NoProgram => Some(&mut bar.download),
+        Phase::Stopped | Phase::Paused => Some(&mut bar.start),
+        _ => None,
+    };
+    if let Some(control) = control {
+        control.primary = control.enabled;
+    }
+}
