@@ -118,6 +118,11 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
         } else {
             value_type
         };
+        // `p := 0` clears a pointer, as CODESYS code writes it (specification 02 §4.2).
+        let value_type = self
+            .checker
+            .take_zero_as_null(target_type, value)
+            .unwrap_or(value_type);
         if through_input
             && !self.checker.writes_through_reference(target_type, value_type)
             && !self

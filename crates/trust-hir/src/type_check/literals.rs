@@ -260,6 +260,35 @@ pub(super) fn is_zero_numeric_literal_expr(node: &SyntaxNode) -> bool {
     }
 }
 
+/// Whether `node`, inside any parentheses, is the integer literal `0`: unsigned, in any base and
+/// without a type prefix. It is the one number that CODESYS code writes for a pointer's `NULL`
+/// (specification 02 §4.2): `-0`, `0.0`, `USINT#0` and `1 - 1` are not it.
+pub(super) fn is_zero_integer_literal(node: &SyntaxNode) -> bool {
+    match node.kind() {
+        SyntaxKind::ParenExpr => node
+            .children()
+            .next()
+            .is_some_and(|inner| is_zero_integer_literal(&inner)),
+        SyntaxKind::Literal => {
+            let mut zero = false;
+            for token in node
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+            {
+                match token.kind() {
+                    SyntaxKind::IntLiteral => {
+                        zero = parse_int_literal(token.text()).is_some_and(|info| info.value == 0);
+                    }
+                    kind if kind.is_trivia() => {}
+                    _ => return false,
+                }
+            }
+            zero
+        }
+        _ => false,
+    }
+}
+
 fn literal_is_zero(node: &SyntaxNode) -> bool {
     if int_literal_info(node).is_some_and(|info| info.value == 0) {
         return true;
