@@ -2,7 +2,6 @@
 //! item 7): how fast it ends, and what it does with a change of the list while it is connected.
 //! Each test names the wrong behaviour it would catch.
 
-
 use trust_runtime_core::sockets::ConnectEntry;
 use trust_s7::address::Address;
 use trust_s7::Cause;
