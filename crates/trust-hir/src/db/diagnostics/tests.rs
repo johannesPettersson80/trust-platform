@@ -204,7 +204,7 @@ fn array_element_and_struct_field_defaults_take_their_declared_types() {
 }
 
 /// Error diagnostics for `source` as (code, message) pairs.
-fn error_codes_and_messages(source: &str) -> Vec<(DiagnosticCode, String)> {
+pub(super) fn error_codes_and_messages(source: &str) -> Vec<(DiagnosticCode, String)> {
     let mut db = Database::new();
     let file = FileId(0);
     db.set_source_text(file, source.to_string());

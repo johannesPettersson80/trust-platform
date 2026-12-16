@@ -13,6 +13,7 @@ use trust_runtime_core::native::image::Target;
 pub(super) fn calls_itself(bytes: &[u8], target: Target, thumb: bool) -> bool {
     match target {
         Target::X86_64 => x86_64(bytes),
+        Target::Wasm => false, // wasm::calls includes direct self calls.
         Target::Aarch64 => (0..bytes.len()).step_by(4).any(|at| {
             word(bytes, at).is_some_and(|word| {
                 word >> 26 == 0b10_0101 && lands(at, sign_extend(word & 0x03FF_FFFF, 26) * 4)

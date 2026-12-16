@@ -253,9 +253,10 @@ impl<'db> ProgramPaths<'db> {
     }
 
     /// What the first name of a path names: a program instance by the name that the
-    /// configuration gives it, a global that no namespace holds, in a project without a
+    /// configuration gives it, a global outside every namespace, in a project without a
     /// configuration a program by its own name, or a namespace. A namespace's global keeps its
-    /// qualified name (specification 10) and is named below its namespace.
+    /// qualified name (specification 10) and is named below its namespace, and so is the global
+    /// that a program's `VAR_GLOBAL` declares in a namespace.
     fn root(&self, name: &str) -> Option<(At, PathPart)> {
         let configured = self.configured.iter().find(|(instance, _)| {
             self.symbols
@@ -272,7 +273,7 @@ impl<'db> ProgramPaths<'db> {
             .find(|symbol| match symbol.kind {
                 SymbolKind::Program => self.runs_under_own_name(symbol.id),
                 SymbolKind::Namespace => symbol.parent.is_none(),
-                _ => self.is_global(symbol.id) && !self.in_namespace(symbol.id),
+                _ => self.is_global(symbol.id) && !self.within_namespace(symbol.id),
             })?;
         let declaration = self.declaration(found.id)?;
         match found.kind {
@@ -359,15 +360,20 @@ impl<'db> ProgramPaths<'db> {
     }
 
     /// The member `name` of `owner`, its own or inherited (IEC 61131-3 Edition 3, 6.6.5.3): a
-    /// variable that an instance of it holds, or a global or a namespace of the namespace `owner`.
-    /// A temporary, a `VAR_EXTERNAL` or a `VAR_IN_OUT` names a variable that the instance does not
-    /// hold, and names nothing here; nor does a program's `VAR_GLOBAL`, a global named by its own
-    /// name.
+    /// variable that an instance of it holds, or a global or a namespace of the namespace `owner`,
+    /// among its globals those that its programs' `VAR_GLOBAL` lists declare. A temporary, a
+    /// `VAR_EXTERNAL` or a `VAR_IN_OUT` names a variable that the instance does not hold, and names
+    /// nothing here; nor does a program's `VAR_GLOBAL` below the program, a global named by its
+    /// namespaces and its own name.
     fn member(&self, owner: SymbolId, name: &str) -> Option<(At, PathPart)> {
         let owner_kind = &self.symbols.get(owner)?.kind;
-        let id = self
-            .symbols
-            .resolve_member_symbol_in_hierarchy(owner, name)?;
+        let id = match self.symbols.resolve_member_symbol_in_hierarchy(owner, name) {
+            Some(id) => id,
+            None if matches!(owner_kind, SymbolKind::Namespace) => {
+                self.program_global_of(owner, name)?
+            }
+            None => return None,
+        };
         let symbol = self.symbols.get(id)?;
         let declaration = self.declaration(id)?;
         let named = match owner_kind {
@@ -545,13 +551,36 @@ impl<'db> ProgramPaths<'db> {
                 })
     }
 
-    /// Whether a namespace declares `id`.
-    fn in_namespace(&self, id: SymbolId) -> bool {
+    /// Whether a namespace encloses the declaration of `id`, directly or around the program that
+    /// declares it: the runtime names a global there by its namespaces and its own name, as
+    /// `Cell.Shared` (specification 10).
+    fn within_namespace(&self, id: SymbolId) -> bool {
+        let mut current = self.symbols.get(id).and_then(|symbol| symbol.parent);
+        while let Some(owner) = current.and_then(|parent| self.symbols.get(parent)) {
+            if matches!(owner.kind, SymbolKind::Namespace) {
+                return true;
+            }
+            current = owner.parent;
+        }
+        false
+    }
+
+    /// The global `name` that the `VAR_GLOBAL` list of a program of the namespace `namespace`
+    /// declares, which the runtime names below the namespace (specification 10).
+    fn program_global_of(&self, namespace: SymbolId, name: &str) -> Option<SymbolId> {
         self.symbols
-            .get(id)
-            .and_then(|symbol| symbol.parent)
-            .and_then(|parent| self.symbols.get(parent))
-            .is_some_and(|owner| matches!(owner.kind, SymbolKind::Namespace))
+            .iter()
+            .filter(|symbol| symbol.name.eq_ignore_ascii_case(name) && self.is_global(symbol.id))
+            .find(|symbol| {
+                symbol
+                    .parent
+                    .and_then(|parent| self.symbols.get(parent))
+                    .is_some_and(|program| {
+                        matches!(program.kind, SymbolKind::Program)
+                            && program.parent == Some(namespace)
+                    })
+            })
+            .map(|symbol| symbol.id)
     }
 
     /// Whether `id` is a program that runs under its own name: each program does in a project

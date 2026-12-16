@@ -71,6 +71,29 @@ pub(super) fn refusals(elf: &[u8], graph: &CallGraph) -> Result<Vec<String>, Nat
     Ok(lines)
 }
 
+/// Check the final CPU module before it can be written to a program image (48 RU-45).
+pub(super) fn check_elf(
+    elf: &[u8],
+    target: super::Target,
+    krate: &super::rust_pous::RustCrate,
+) -> Result<(), NativeError> {
+    let graph = super::call_graph::read(elf, target)?;
+    let calls = super::panics::panic_calls(&graph);
+    if !calls.is_empty() {
+        return Err(NativeError::Module(super::rust_pous::panic_refusal(
+            krate, &calls,
+        )));
+    }
+    let broken = refusals(elf, &graph)?;
+    if !broken.is_empty() {
+        return Err(NativeError::Module(format!(
+            "the module breaks the rules of Rust in the scan (specification 48 §9.4):\n  - {}",
+            broken.join("\n  - ")
+        )));
+    }
+    Ok(())
+}
+
 /// The symbols that lie in a writable data section, each with its section, demangled.
 fn changing_statics(elf: &[u8]) -> Result<Vec<(String, String)>, NativeError> {
     let file = object::File::parse(elf).map_err(|error| NativeError::Module(error.to_string()))?;
