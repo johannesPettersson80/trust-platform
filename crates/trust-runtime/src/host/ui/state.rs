@@ -79,12 +79,16 @@ impl Default for EventSnapshot {
     }
 }
 
+/// How the console shows a setting that `config.get` does not report (specification 11, terminal
+/// console).
+pub(super) const UNREPORTED: &str = "--";
+
 #[derive(Default, Clone)]
 pub(super) struct SettingsSnapshot {
     pub(super) cycle_interval_ms: Option<u64>,
     pub(super) log_level: String,
-    pub(super) watchdog_enabled: bool,
-    pub(super) watchdog_timeout_ms: i64,
+    pub(super) watchdog_enabled: Option<bool>,
+    pub(super) watchdog_timeout_ms: Option<i64>,
     pub(super) watchdog_action: String,
     pub(super) fault_policy: String,
     pub(super) retain_mode: String,

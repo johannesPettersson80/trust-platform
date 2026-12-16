@@ -237,31 +237,22 @@ pub(super) fn render_status_panel(
             value_style(),
         ));
     }
-    let watchdog = if settings.watchdog_enabled {
-        format!(
-            "Watchdog: {} ms ({})",
-            settings.watchdog_timeout_ms, settings.watchdog_action
-        )
-    } else {
-        "Watchdog: disabled".to_string()
+    let watchdog = match settings.watchdog_enabled {
+        Some(true) => match settings.watchdog_timeout_ms {
+            Some(ms) => format!("Watchdog: {ms} ms ({})", settings.watchdog_action),
+            None => format!("Watchdog: {UNREPORTED} ({})", settings.watchdog_action),
+        },
+        Some(false) => "Watchdog: disabled".to_string(),
+        None => format!("Watchdog: {UNREPORTED}"),
     };
     lines.push(label_value_line("Watchdog", &watchdog, 12, value_style()));
-    let fault_policy = if settings.fault_policy.is_empty() {
-        "unknown".to_string()
-    } else {
-        settings.fault_policy.clone()
-    };
     lines.push(label_value_line(
         "Fault policy",
-        &fault_policy,
+        &settings.fault_policy,
         12,
         value_style(),
     ));
-    let retain = if settings.retain_mode.is_empty() {
-        "none".to_string()
-    } else {
-        settings.retain_mode.clone()
-    };
+    let retain = &settings.retain_mode;
     let retain_line = match settings.retain_save_interval_ms {
         Some(ms) => format!("Retain: {retain} ({ms} ms)"),
         None => format!("Retain: {retain}"),

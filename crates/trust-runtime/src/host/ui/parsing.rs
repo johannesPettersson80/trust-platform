@@ -223,8 +223,20 @@ pub(super) fn parse_events(response: &serde_json::Value) -> Vec<EventSnapshot> {
         .unwrap_or_default()
 }
 
+/// The settings of a `config.get` answer, which must hold a result object (specification 11,
+/// terminal console). A key that the answer does not report reads as `--`, or as absent, and never
+/// as a value that the runtime did not report; a computer's own service (the web interface,
+/// discovery, the mesh, simulation) whose keys are absent is off, as a chip runs none of them and
+/// has none of their keys (specification 34 TARGET-07).
 pub(super) fn parse_settings(response: &serde_json::Value) -> Option<SettingsSnapshot> {
     let result = response.get("result")?.as_object()?;
+    let text = |key: &str| {
+        result
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or(UNREPORTED)
+            .to_string()
+    };
     Some(SettingsSnapshot {
         cycle_interval_ms: result
             .get("resource.cycle_interval_ms")
@@ -235,34 +247,12 @@ pub(super) fn parse_settings(response: &serde_json::Value) -> Option<SettingsSna
                     .and_then(|v| v.as_i64())
                     .and_then(|v| u64::try_from(v).ok())
             }),
-        log_level: result
-            .get("log.level")
-            .and_then(|v| v.as_str())
-            .unwrap_or("info")
-            .to_string(),
-        watchdog_enabled: result
-            .get("watchdog.enabled")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        watchdog_timeout_ms: result
-            .get("watchdog.timeout_ms")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0),
-        watchdog_action: result
-            .get("watchdog.action")
-            .and_then(|v| v.as_str())
-            .unwrap_or("none")
-            .to_string(),
-        fault_policy: result
-            .get("fault.policy")
-            .and_then(|v| v.as_str())
-            .unwrap_or("warn")
-            .to_string(),
-        retain_mode: result
-            .get("retain.mode")
-            .and_then(|v| v.as_str())
-            .unwrap_or("off")
-            .to_string(),
+        log_level: text("log.level"),
+        watchdog_enabled: result.get("watchdog.enabled").and_then(|v| v.as_bool()),
+        watchdog_timeout_ms: result.get("watchdog.timeout_ms").and_then(|v| v.as_i64()),
+        watchdog_action: text("watchdog.action"),
+        fault_policy: text("fault.policy"),
+        retain_mode: text("retain.mode"),
         retain_save_interval_ms: result
             .get("retain.save_interval_ms")
             .and_then(|v| v.as_i64()),
@@ -272,20 +262,12 @@ pub(super) fn parse_settings(response: &serde_json::Value) -> Option<SettingsSna
             .get("web.enabled")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
-        web_listen: result
-            .get("web.listen")
-            .and_then(|v| v.as_str())
-            .unwrap_or("127.0.0.1:8080")
-            .to_string(),
+        web_listen: text("web.listen"),
         web_url: result
             .get("web.url")
             .and_then(|v| v.as_str())
             .map(str::to_string),
-        web_auth: result
-            .get("web.auth")
-            .and_then(|v| v.as_str())
-            .unwrap_or("off")
-            .to_string(),
+        web_auth: text("web.auth"),
         discovery_enabled: result
             .get("discovery.enabled")
             .and_then(|v| v.as_bool())
@@ -317,11 +299,7 @@ pub(super) fn parse_settings(response: &serde_json::Value) -> Option<SettingsSna
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default(),
-        control_mode: result
-            .get("control.mode")
-            .and_then(|v| v.as_str())
-            .unwrap_or("ro")
-            .to_string(),
+        control_mode: text("control.mode"),
         simulation_enabled: result
             .get("simulation.enabled")
             .and_then(|v| v.as_bool())

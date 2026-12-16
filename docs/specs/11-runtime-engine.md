@@ -4789,14 +4789,25 @@ Response projection has closed fallback behavior:
   JSON spelling;
 - event levels `fault` and `error` map to Fault, `warn` and `warning` map to
   Warn, and other or absent levels map to Info;
-- settings require a result object and use the documented runtime defaults.
+- settings require a result object. A setting that the answer does not report
+  is shown as `--`, never as a value that the runtime did not report, and a
+  computer's own service whose keys the answer does not report (the web
+  interface, discovery, the mesh, simulation) is off, since a chip runs none
+  of a computer's own services and has none of their keys (specification 34
+  TARGET-07); a runtime that is not simulated runs in production at scale one.
   Negative or unrepresentable cycle intervals and simulation scales are
-  rejected as absent and defaulted rather than narrowed. The mesh
-  subscriptions are read from the table that `config.get` reports, and the
-  console's `/linking subscribe <topic> <variable>` sends that table with the
-  new entry, so that it adds a subscription and keeps the others. (16 December
-  2026, checklist G712: the console read a list of `{topic, alias}` objects,
-  which `config.get` never sends, so it read no subscription, and its
+  rejected as absent rather than narrowed: the cycle interval reads `--` and
+  the scale one. (16 December 2026, checklist G503: the console showed a value
+  for a setting that the answer did not report: the web address
+  `127.0.0.1:8080` and the web login `off` for a chip, which serves no web
+  interface, and for an answer without them the log level `info`, the watchdog
+  `disabled`, the fault policy `warn`, the retain mode `off` and the control
+  mode `ro`, where `off`, `warn` and `ro` are no values of their settings.)
+  The mesh subscriptions are read from the table that `config.get` reports,
+  and the console's `/linking subscribe <topic> <variable>` sends that table
+  with the new entry, so that it adds a subscription and keeps the others. (16
+  December 2026, checklist G712: the console read a list of `{topic, alias}`
+  objects, which `config.get` never sends, so it read no subscription, and its
   `/linking subscribe` sent the new entry alone, which removed every other
   subscription of the running runtime.)
 

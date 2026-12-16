@@ -319,8 +319,99 @@ fn settings_projection_requires_object_result_and_rejects_invalid_ranges() {
     .expect("settings object");
     assert_eq!(settings.cycle_interval_ms, None);
     assert_eq!(settings.simulation_time_scale, 1);
-    assert_eq!(settings.log_level, "info");
-    assert_eq!(settings.control_mode, "ro");
+    assert_eq!(settings.log_level, "--");
+    assert_eq!(settings.control_mode, "--");
+}
+
+/// Specification 11, terminal console: a key that `config.get` does not report reads as `--`, or
+/// as absent, never as a value that the runtime did not report, and a computer's own service whose
+/// keys are absent is off, since a chip runs none of a computer's own services and has none of
+/// their keys (specification 34 TARGET-07). A chip's answer, which reports only the settings that
+/// every runtime has, is read as given, with the web interface, discovery, the mesh and simulation
+/// off and the web interface's address and login `--`; an answer that reports nothing reads `--`
+/// or absent for every setting. Wrong behaviour caught: the web address `127.0.0.1:8080` and the
+/// web login `off` of a chip that serves no web interface, and for an answer without them the log
+/// level `info`, the watchdog `disabled` after 0 ms, the watchdog action `none`, the fault policy
+/// `warn`, the retain mode `off` and the control mode `ro`, of which `none`, `warn`, `off` and `ro`
+/// are no values of their settings (checklist G503).
+#[test]
+fn a_setting_that_the_answer_does_not_report_is_unknown_and_an_absent_service_off() {
+    let chip = parse_settings(&json!({
+        "result": {
+            "resource.cycle_interval_ms": 10,
+            "log.level": "warn",
+            "watchdog.enabled": true,
+            "watchdog.timeout_ms": 500,
+            "watchdog.action": "safe_halt",
+            "fault.policy": "restart",
+            "retain.mode": "file",
+            "retain.save_interval_ms": 1000,
+            "control.mode": "debug"
+        }
+    }))
+    .expect("settings object");
+    assert_eq!(
+        (
+            chip.cycle_interval_ms,
+            chip.log_level.as_str(),
+            chip.watchdog_enabled,
+            chip.watchdog_timeout_ms,
+            chip.watchdog_action.as_str(),
+            chip.fault_policy.as_str(),
+            chip.retain_mode.as_str(),
+            chip.retain_save_interval_ms,
+            chip.control_mode.as_str(),
+        ),
+        (
+            Some(10),
+            "warn",
+            Some(true),
+            Some(500),
+            "safe_halt",
+            "restart",
+            "file",
+            Some(1000),
+            "debug"
+        )
+    );
+    assert_eq!(
+        (
+            chip.web_enabled,
+            chip.web_text(),
+            chip.web_listen.as_str(),
+            chip.web_auth.as_str(),
+            chip.discovery_enabled,
+            chip.mesh_enabled,
+            chip.simulation_enabled,
+        ),
+        (
+            false,
+            "disabled".to_string(),
+            "--",
+            "--",
+            false,
+            false,
+            false
+        )
+    );
+
+    let nothing = parse_settings(&json!({ "result": {} })).expect("settings object");
+    assert_eq!(
+        (
+            nothing.cycle_interval_ms,
+            nothing.log_level.as_str(),
+            nothing.watchdog_enabled,
+            nothing.watchdog_timeout_ms,
+            nothing.watchdog_action.as_str(),
+            nothing.fault_policy.as_str(),
+            nothing.retain_mode.as_str(),
+            nothing.retain_save_interval_ms,
+            nothing.control_mode.as_str(),
+            nothing.web_listen.as_str(),
+            nothing.web_auth.as_str(),
+        ),
+        (None, "--", None, None, "--", "--", "--", None, "--", "--", "--")
+    );
 }
 
 /// Specification 11, terminal console: the Web line shows the `web.url` that `config.get` reports;

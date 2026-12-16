@@ -103,8 +103,8 @@ fn sample_state() -> UiState {
             settings: Some(SettingsSnapshot {
                 cycle_interval_ms: Some(100),
                 log_level: "info".to_string(),
-                watchdog_enabled: true,
-                watchdog_timeout_ms: 500,
+                watchdog_enabled: Some(true),
+                watchdog_timeout_ms: Some(500),
                 watchdog_action: "halt".to_string(),
                 fault_policy: "safe_halt".to_string(),
                 retain_mode: "none".to_string(),
@@ -389,6 +389,24 @@ fn render_dashboard_snapshot_matches_layout() {
 |████                                                                          |\n\
 |min 0.2ms  avg 0.4ms  max 0.9ms  last 0.5ms                                   |"
     );
+}
+
+/// Specification 11, terminal console: the status panel shows a setting that `config.get` does not
+/// report as `--`. For an answer that reports no setting, the watchdog, the fault policy and the
+/// retain mode read `--`. Wrong behaviour caught: `Watchdog: disabled`, the fault policy `warn` and
+/// the retain mode `off`, which the runtime did not report and of which `warn` and `off` are no
+/// values of their settings (checklist G503).
+#[test]
+fn the_status_panel_shows_a_setting_that_the_answer_does_not_report_as_unknown() {
+    let mut state = sample_state();
+    state.data.settings = parse_settings(&json!({ "result": {} }));
+    state.focus = Some(PanelKind::Status);
+
+    let snapshot = render_snapshot(&state, true, 100, 40);
+
+    for shown in ["Watchdog: --", "Fault policy --", "Retain: --"] {
+        assert!(snapshot.contains(shown), "no `{shown}` in:\n{snapshot}");
+    }
 }
 
 /// Specification 11, terminal console: the status panel's Web line and the `/status` answer show
