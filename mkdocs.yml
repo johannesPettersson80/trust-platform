@@ -161,6 +161,7 @@ nav:
           - MQTT: connect/external-systems/mqtt.md
           - OPC UA: connect/external-systems/opc-ua.md
           - Beckhoff ADS: connect/external-systems/ads.md
+          - Siemens S7: connect/external-systems/s7.md
           - Devices And Fieldbus: connect/devices-and-fieldbus/index.md
           - Enterprise Integration: connect/enterprise/index.md
           - Historian And Database: connect/enterprise/historian-and-database.md

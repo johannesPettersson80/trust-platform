@@ -971,6 +971,36 @@ Validation constraints:
 | always | `config_path`, when given, must not be blank | `config_path = "opcua_client.toml"` |
 | always | `poll_interval_ms >= 10` | `poll_interval_ms = 250` |
 
+### `[runtime.s7]`
+
+This optional section enables the Siemens S7 driver, which reads values of S7 CPUs into the
+program's global variables and writes those that the program sets, with S7 communication (PUT/GET)
+on port 102. The CPUs and their points live in [`s7.toml`](../../connect/external-systems/s7.md);
+`runtime.toml` only controls whether that project source file is loaded. The addresses that the
+driver may reach are the ones in `[runtime.sockets]`, `connect`.
+
+Defaults when omitted:
+
+```toml
+[runtime.s7]
+enabled = false
+config_path = "s7.toml"
+```
+
+Accepted keys:
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | Loads `s7.toml` and starts a worker for each of its connections with the program's first scan. |
+| `config_path` | string | `s7.toml` | Path to the S7 file. A relative path is in the project folder. |
+
+Validation constraints:
+
+| Condition | Requirement | Example |
+| --- | --- | --- |
+| `enabled = true` | `config_path` must point at a readable, valid S7 file; the whole file is refused, naming the connection, the point and what to write, before any connection opens | `config_path = "s7.toml"` |
+| always | `config_path`, when given, must not be blank | `config_path = "s7.toml"` |
+
 ### `[runtime.sockets]`
 
 This optional section lists what the program's socket blocks may reach, such as the Comm
