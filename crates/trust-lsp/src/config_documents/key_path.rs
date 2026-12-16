@@ -30,7 +30,7 @@ pub(super) struct NamedKey {
     pub(super) end: usize,
 }
 
-/// The string values of a document and where its list entries are: what a key whose description
+/// The values of a document and where its list entries are: what a key whose description
 /// depends on another setting of its entry needs, such as a driver's setting in `io.toml`, which
 /// the driver that its entry names describes.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -50,6 +50,11 @@ pub(super) struct Entries {
     /// Each string that a key is given or that a list holds, in the order of the document: the
     /// names of the program's variables are among them (specification 25 §12.6).
     pub(super) texts: Vec<Text>,
+    /// Each value other than a string that a key is given, with the key's names from the
+    /// document's root: the whole number where it is one from 0 to 2^63 - 1, the largest that TOML
+    /// holds, otherwise `None` (a negative or larger number, a fraction, a boolean or a date), in
+    /// the order of the document.
+    pub(super) numbers: Vec<(Vec<String>, Option<u64>)>,
 }
 
 /// A string that a key is given, or that a list holds.
@@ -568,20 +573,31 @@ impl EventReceiver for Finder<'_> {
         };
         let raw = Raw::new_unchecked(&self.text[span.start()..span.end()], encoding, span);
         let mut text = Cow::Borrowed("");
-        if raw.decode_scalar(&mut text, &mut ()) == ScalarKind::String {
-            let text = text.into_owned();
+        let kind = raw.decode_scalar(&mut text, &mut ());
+        if kind != ScalarKind::String {
             if !element {
-                self.entries
-                    .strings
-                    .push((key.clone(), span.start(), text.clone()));
+                let number = match kind {
+                    ScalarKind::Integer(radix) => i64::from_str_radix(&text, radix.value())
+                        .ok()
+                        .and_then(|number| u64::try_from(number).ok()),
+                    _ => None,
+                };
+                self.entries.numbers.push((key, number));
             }
-            self.entries.texts.push(Text {
-                key,
-                element,
-                bytes: span.start()..span.end(),
-                text,
-            });
+            return;
         }
+        let text = text.into_owned();
+        if !element {
+            self.entries
+                .strings
+                .push((key.clone(), span.start(), text.clone()));
+        }
+        self.entries.texts.push(Text {
+            key,
+            element,
+            bytes: span.start()..span.end(),
+            text,
+        });
     }
 
     fn value_sep(&mut self, span: Span, _error: &mut dyn ErrorSink) {

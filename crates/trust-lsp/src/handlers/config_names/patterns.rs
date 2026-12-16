@@ -117,8 +117,9 @@ pub(crate) fn config_pattern_hover(
 /// `None` where its matches are not told: a text that the file does not write plain, which the
 /// editor does not place, an empty text, a text that is no glob pattern, which the runtime refuses
 /// (§12.3), a text that holds a `%`, which only a directly represented variable's name does, a
-/// pattern of `writable` where a pattern of `expose` is no glob pattern, and an `include` entry of
-/// a program that holds too many values to list (see [`super::historian::historian_names`]).
+/// pattern of `writable` where a pattern of `expose` is no glob pattern, a pattern of the ADS
+/// server where the runtime refuses its `max_string_bytes`, and an `include` entry of a program
+/// that holds too many values to list (see [`super::historian::historian_names`]).
 fn matches(
     state: &ServerState,
     uri: &Url,
@@ -149,19 +150,24 @@ fn matches(
         starting_value(&types, variable.type_id)
     };
     let opcua = publishable_names(&compiled, value_of);
-    let config = AdsServerRuntimeConfig {
-        symbol_namespace: patterns.symbol_namespace.clone(),
-        ..AdsServerRuntimeConfig::default()
-    };
-    // The ADS server publishes a global by its declared type (specification 11).
-    let ads = publishable_globals(&config, &compiled, |variable| {
-        let variable = variables.get(usize::try_from(variable.symbol).ok()?)?;
-        declared_shape(&types, variable.type_id)
+    // The ADS server publishes a global by its declared type, and no `STRING` declared longer than
+    // its `max_string_bytes` (specification 11); none is told where the runtime refuses that limit.
+    let ads = patterns.ads_max_string_bytes.map(|max_string_bytes| {
+        let config = AdsServerRuntimeConfig {
+            symbol_namespace: patterns.symbol_namespace.clone(),
+            max_string_bytes,
+            ..AdsServerRuntimeConfig::default()
+        };
+        publishable_globals(&config, &compiled, |variable| {
+            let variable = variables.get(usize::try_from(variable.symbol).ok()?)?;
+            declared_shape(&types, variable.type_id)
+        })
     });
-    let exposed: Option<Vec<(String, SmolStr)>> =
-        globals_matching(&patterns.ads_expose(), "runtime.ads_server.expose", &ads)
+    let exposed: Option<Vec<(String, SmolStr)>> = ads.as_ref().and_then(|ads| {
+        globals_matching(&patterns.ads_expose(), "runtime.ads_server.expose", ads)
             .ok()
-            .map(|found| found.into_iter().cloned().collect());
+            .map(|found| found.into_iter().cloned().collect())
+    });
     Some(
         patterns
             .patterns
@@ -174,7 +180,7 @@ fn matches(
                 match pattern.list {
                     PatternList::OpcUaExpose => opcua_matches(&pattern.text, &opcua),
                     PatternList::AdsExpose => {
-                        ads_matches(&pattern.text, "runtime.ads_server.expose", &ads)
+                        ads_matches(&pattern.text, "runtime.ads_server.expose", ads.as_ref()?)
                     }
                     PatternList::AdsWritable => ads_matches(
                         &pattern.text,
