@@ -1380,10 +1380,16 @@ README that passes fails the check until it is taken off the list.
   project's files cannot be read, Expose writes nothing and the pane says why.
   `Add channels` names the bus's `io.toml`
   instance (`{protocol}:{index}`) with the parameters that the canvas showed of
-  it, the ones that the files held, else the runtime's: `comm.apply` writes the
-  channels on that bus, from those parameters, and keeps whether the bus is
-  enabled; it refuses a bus that has changed since, with nothing written (`This
-  connection changed since it was shown; open it again.`). The channels of a
+  it, the ones that the files held, else the runtime's: `comm.apply` adds the
+  chosen channels to that bus's selection (`selected_channels`), each once and
+  sorted, from those parameters, as Expose adds globals, and keeps whether the
+  bus is enabled; the notice counts the channels chosen, and the bus's form
+  edits or clears the whole selection. `comm.apply` refuses a bus that has
+  changed since, with nothing written (`This connection changed since it was
+  shown; open it again.`). (16 December 2026, checklist G565: `Add channels`
+  wrote only the channels chosen, so choosing one more channel dropped every
+  channel chosen before, also those that the pane marked as added; in TwinCAT
+  too, a process data entry that is picked joins the box's mapping.) The channels of a
   SubDevice that a search found go to the bus of the project's files on that
   SubDevice's adapter, as its files hold it. Where the files configure no bus on
   that adapter, nothing is written and the pane says `The project's files

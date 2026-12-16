@@ -82,10 +82,11 @@ pub(crate) fn expose(session: &Session, request: &ActRequest) -> ActReply {
     }
 }
 
-/// `connection.ethercat_channels`: writes the selected channels on the `EtherCAT` bus that the
-/// payload names (`NC/protocolActions.ts:248-295`), as an edit of its `io.toml` instance with its
-/// parameters as the session showed them, which keeps whether the bus is enabled and which the
-/// runtime refuses once the bus no longer has those parameters (specification 25 §5.8).
+/// `connection.ethercat_channels`: adds the chosen channels to the selection of the `EtherCAT` bus
+/// that the payload names ([`ethercat_selection_with`]; `NC/protocolActions.ts:248-295`), as an
+/// edit of its `io.toml` instance with its parameters as the session showed them, which keeps
+/// whether the bus is enabled and which the runtime refuses once the bus no longer has those
+/// parameters (specification 25 §5.8).
 #[must_use]
 pub(crate) fn ethercat_channels(session: &Session, request: &ActRequest) -> ActReply {
     let pane = plan_pane(request);
@@ -99,9 +100,15 @@ pub(crate) fn ethercat_channels(session: &Session, request: &ActRequest) -> ActR
     let Some(instance) = super::config::instance_id(runtime, request) else {
         return super::error(&pane, form_texts::CONNECTION_NOT_IDENTIFIED);
     };
-    let selected = ethercat_selection(&paths_of(request));
+    let chosen = ethercat_selection(&paths_of(request));
     let mut params = shown.clone();
-    params.insert("selected_channels".to_owned(), strings(&selected));
+    params.insert(
+        "selected_channels".to_owned(),
+        strings(&ethercat_selection_with(
+            shown.get("selected_channels"),
+            &chosen,
+        )),
+    );
     let edit = json!({
         "protocol": "ethercat",
         "action": "edit",
@@ -115,7 +122,7 @@ pub(crate) fn ethercat_channels(session: &Session, request: &ActRequest) -> ActR
             Some(super::notice(
                 Tone::Ok,
                 &pane,
-                plan_texts::ethercat_selected(selected.len(), restart_required(&answer)),
+                plan_texts::ethercat_selected(chosen.len(), restart_required(&answer)),
             )),
             Vec::new(),
             false,
@@ -394,6 +401,17 @@ pub(crate) fn ethercat_selection(paths: &[String]) -> Vec<String> {
     }
     selected.sort();
     selected
+}
+
+/// The bus's selection after `Add channels` of `chosen`: the channels that `current`, the bus's
+/// `selected_channels`, holds and the chosen ones, each once and sorted as
+/// [`ethercat_selection`] keeps them (specification 25 §5.8; checklist G565), as Expose adds
+/// globals to a server's lists. The bus's form edits or clears the whole selection.
+#[must_use]
+pub(crate) fn ethercat_selection_with(current: Option<&Value>, chosen: &[String]) -> Vec<String> {
+    let mut channels = string_array(current);
+    channels.extend(chosen.iter().cloned());
+    ethercat_selection(&channels)
 }
 
 /// Builds an OPC UA client connection from the selected nodes

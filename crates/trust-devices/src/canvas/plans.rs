@@ -17,7 +17,9 @@ use serde_json::{json, Map, Value};
 
 use super::act::{CanvasActRequest, CanvasReply};
 use super::comm::{endpoints_of, instance_id, instance_of};
-use crate::actions::plans::{ethercat_selection, expose_params, expose_request, opcua_connection};
+use crate::actions::plans::{
+    ethercat_selection, ethercat_selection_with, expose_params, expose_request, opcua_connection,
+};
 use crate::texts::connections::protocol_name;
 use crate::texts::forms as form_texts;
 use crate::texts::plans as texts;
@@ -168,8 +170,9 @@ pub(super) fn expose(request: &CanvasActRequest, args: &ExposeArgs) -> CanvasRep
     }
 }
 
-/// `ethercat_channels`: writes the chosen channels on the bus whose pane they were chosen in
-/// ([`Bus::of`]), from the parameters that the canvas showed of it, as an edit of its `io.toml`
+/// `ethercat_channels`: adds the chosen channels to the selection of the bus whose pane they were
+/// chosen in ([`Bus::of`]; [`ethercat_selection_with`]), from the parameters that the canvas
+/// showed of it, as an edit of its `io.toml`
 /// instance that keeps whether it is enabled and that `comm.apply` refuses once the bus no longer
 /// has those parameters (specification 25 §5.8).
 pub(super) fn ethercat_channels(request: &CanvasActRequest, args: &EthercatArgs) -> CanvasReply {
@@ -187,9 +190,15 @@ pub(super) fn ethercat_channels(request: &CanvasActRequest, args: &EthercatArgs)
             return CanvasReply::warning(texts::ethercat_failed(Some(&reason)))
         }
     };
-    let selected = ethercat_selection(&paths);
+    let chosen = ethercat_selection(&paths);
     let mut params = bus.params.clone();
-    params.insert("selected_channels".to_owned(), json!(selected));
+    params.insert(
+        "selected_channels".to_owned(),
+        json!(ethercat_selection_with(
+            bus.params.get("selected_channels"),
+            &chosen
+        )),
+    );
     let request = json!({
         "protocol": "ethercat",
         "action": "edit",
@@ -199,7 +208,7 @@ pub(super) fn ethercat_channels(request: &CanvasActRequest, args: &EthercatArgs)
     });
     match apply_request(project, request) {
         Applied::Ok(answer) => CanvasReply::done(texts::ethercat_selected(
-            selected.len(),
+            chosen.len(),
             restart_required(&answer),
         )),
         Applied::Failed(reason) => CanvasReply::warning(texts::ethercat_failed(reason.as_deref())),

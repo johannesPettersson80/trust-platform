@@ -373,6 +373,49 @@ fn ethercat_selection_sorted_and_unique() {
     );
 }
 
+#[test]
+fn added_channels_join_the_buses_selection() {
+    // Specification 25 §5.8 (checklist G565): the panel's `Add channels` adds the chosen channels
+    // to the bus's selection, each once and sorted, as the canvas's does, and its notice counts
+    // the channels chosen. The bus selects `ethercat.slot1.channel0`; `ethercat.slot1.channel3`
+    // chosen in its pane joins it. A wrong implementation sends only the chosen channel, so that
+    // the runtime drops the channel selected before (as until G565).
+    let runtime = FakeRuntime::start(script());
+    let (mut panel, view) = seen(None, vec![project_target(&runtime)]);
+    let session = panel.session("dc-test", Instant::now());
+    let item = named(&view, "line").id.as_str().to_owned();
+    let bus = connection_id(&view, "line", "ethercat");
+    let mut select = request(
+        "connection.ethercat_channels",
+        json!({
+            "pane": "browse:ethercat",
+            "runtime": item,
+            "connection": bus,
+        }),
+    );
+    select
+        .values
+        .insert("paths".to_owned(), json!(["ethercat.slot1.channel3"]));
+    select
+        .host
+        .tokens
+        .insert(runtime.endpoint.clone(), Token::new(TOKEN));
+
+    let reply = act(session, select);
+
+    assert!(reply.ok, "{reply:?}");
+    assert_eq!(
+        reply.notice.as_ref().map(|notice| notice.text.as_str()),
+        Some("1 EtherCAT channel selected. Restart to apply.")
+    );
+    let sent = applied(&runtime);
+    assert_eq!(sent.len(), 1, "one comm.apply reached the runtime");
+    assert_eq!(
+        sent[0]["params"]["params"]["selected_channels"],
+        json!(["ethercat.slot1.channel0", "ethercat.slot1.channel3"])
+    );
+}
+
 /// A `fleet.topology` of the `line` runtime with a loopback driver and two `ethercat` buses, the
 /// packing bus on `eth0` and the palletizer's bus on `eth1`, its drivers at indexes 1 and 2.
 fn two_buses_topology() -> Value {

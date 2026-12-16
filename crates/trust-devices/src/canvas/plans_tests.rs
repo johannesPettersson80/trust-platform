@@ -294,6 +294,38 @@ fn channels_chosen_on_the_second_bus_are_written_on_the_second_bus() {
 }
 
 #[test]
+fn channels_added_to_a_bus_keep_the_channels_that_it_selected_before() {
+    // Specification 25 §5.8 (checklist G565): `Add channels` adds the chosen channels to the bus's
+    // selection, each once and sorted, as Expose adds globals to a server's lists, and its notice
+    // counts the channels chosen. The packing bus on eth0 selects channel 1 of slot 1; channel 0
+    // chosen in its pane joins it, before it: the bus selects channels 0 and 1, and the other
+    // drivers stay as they were. A wrong implementation writes only the chosen channel, so that
+    // choosing one more channel drops every channel chosen before (as until G565), or keeps
+    // channel 1 twice or after channel 0's place.
+    let project = project_of("canvas-plans-add-to-selection", TWO_BUSES);
+    let buses = drawn(&stopped(&project), "line", "ethercat");
+    assert_eq!(buses[0]["projectParams"]["adapter"], json!("eth0"));
+
+    let reply = add_channels(&project, &buses[0], &["ethercat.slot1.channel0"]);
+
+    assert!(reply.applied, "{reply:?}");
+    assert_eq!(
+        notice(&reply),
+        Some(("info", "1 EtherCAT channel selected. Restart to apply."))
+    );
+    assert_eq!(
+        drivers_of(&read(&project, "io.toml")),
+        drivers_of(
+            "[[io.drivers]]\nname = \"loopback\"\n\n\
+             [[io.drivers]]\nname = \"ethercat\"\n\
+             params = { adapter = \"eth0\", timeout_ms = 250, selected_channels = [\"ethercat.slot1.channel0\", \"ethercat.slot1.channel1\"] }\n\n\
+             [[io.drivers]]\nname = \"ethercat\"\nenabled = false\n\
+             params = { adapter = \"eth1\", timeout_ms = 300 }\n"
+        )
+    );
+}
+
+#[test]
 fn channels_start_from_the_settings_that_the_projects_files_hold() {
     // Specification 25 §5.8 and §5.9. The project's files hold the bus on eth0 with timeout 250;
     // the simulator runs it with timeout 400, which the pane browsed. The channels are written on
