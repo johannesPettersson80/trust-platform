@@ -258,7 +258,9 @@ there, with the subscriptions that wait for it: PLC-A would name `PlcB` if PLC-B
 mesh: PLC-B, under its resource name and its runtime ID. The warning says that the search learned no
 control endpoint of PLC-B, which adopting it as a device would need. The search also browses the
 network with mDNS, on every interface but the loopback (`interfaces = []`), and a runtime announces
-itself there only with `advertise = true`; both runtimes here keep `advertise = false`.
+itself there only with `advertise = true`; both runtimes here keep `advertise = false`. A runtime
+that announces itself on the same network, from another computer or another program on this one, is
+found as well: the search prints it on a line of its own, named by its addresses.
 
 **Across a network.** When the runtimes run on different computers, set `listen` to an address on
 the plant network and `connect` to the peer's address, and give both meshes the same `auth_token`

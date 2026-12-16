@@ -34,7 +34,13 @@ fn tutorial_15_shares_the_lamp_over_the_mesh_and_finds_the_peer_as_its_readme_wr
     // search from PLC-A finds PlcB through the mesh and prints it once. The mesh's port is the one
     // place the copies differ from the README: PLC-B's is a free one, and PLC-A connects to it.
     // Catches a subscription that names the publisher otherwise than the mesh does, a value that does
-    // not cross, a copy that keeps its first value, and a peer printed at every poll of the search.
+    // not cross, a copy that keeps its first value, a peer printed at every poll of the search, and a
+    // runtime that announces itself although it keeps `advertise = false`.
+    //
+    // The search also browses mDNS on this computer's network (the README's "The search"), where
+    // another program, such as another test that runs at the same time, may announce a runtime of
+    // its own. That runtime is a device of its own, named by its addresses, and step 7 leaves it
+    // aside: it counted as a second device before (checklist G501).
     let files = plc_files('b');
     assert!(
         files
@@ -77,16 +83,68 @@ fn tutorial_15_shares_the_lamp_over_the_mesh_and_finds_the_peer_as_its_readme_wr
         .expect("run trust-runtime discover");
     assert!(searched.status.success(), "step 7: {}", describe(&searched));
     let printed = String::from_utf8_lossy(&searched.stdout);
+    let plc_b_found = format!(
+        "Found PlcB (dev:runtime:{}): truST runtimes (confirmed)",
+        runtime_id(&plc_b)
+    );
     let found: Vec<&str> = printed
         .lines()
         .filter(|line| line.starts_with("Found "))
         .collect();
-    assert_eq!(found.len(), 1, "step 7 prints PLC-B once:\n{printed}");
-    assert!(
-        found[0].starts_with("Found PlcB (dev:runtime:")
-            && found[0].ends_with("): truST runtimes (confirmed)"),
-        "step 7 names PLC-B by its resource name:\n{printed}"
+    assert_eq!(
+        found.iter().filter(|line| **line == plc_b_found).count(),
+        1,
+        "step 7 prints PLC-B once, by its resource name and runtime ID:\n{printed}"
     );
+    assert!(
+        found
+            .iter()
+            .all(|line| *line == plc_b_found || named_by_addresses(line)),
+        "step 7 prints no device but PLC-B and runtimes announced on the network:\n{printed}"
+    );
+
+    // Both runtimes keep `advertise = false`, so neither announces itself: a browse of this
+    // computer's network finds neither runtime ID.
+    let browsed = trust_runtime_command()
+        .args(["discover", "--only", "trust_runtime", "--json"])
+        .args(["--deadline-ms", "3000"])
+        .output()
+        .expect("run trust-runtime discover");
+    assert!(browsed.status.success(), "{}", describe(&browsed));
+    let announced: Vec<String> = String::from_utf8_lossy(&browsed.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|line| line["event"] == "device")
+        .flat_map(|device| device["finds"].as_array().cloned().unwrap_or_default())
+        .filter_map(|find| find["identity"]["id"].as_str().map(str::to_string))
+        .collect();
+    for runtime in [&plc_a, &plc_b] {
+        let id = runtime_id(runtime);
+        assert!(
+            !announced.contains(&id),
+            "{id} announces itself although it keeps advertise = false: {announced:?}"
+        );
+    }
+}
+
+/// The runtime ID of `runtime`: the one that its mDNS announcement and its mesh identity give.
+fn runtime_id(runtime: &Runtime) -> String {
+    std::fs::read_to_string(runtime.project().join(".trust-runtime/runtime_id"))
+        .expect("the runtime's ID")
+        .trim()
+        .to_string()
+}
+
+/// Whether a `Found` line names its device by its addresses, as `discover` names a device that it
+/// knows an address of: a runtime announced over mDNS, never one found through the mesh alone.
+fn named_by_addresses(line: &str) -> bool {
+    line.strip_prefix("Found ")
+        .and_then(|rest| rest.split_once(": "))
+        .is_some_and(|(label, _)| {
+            label
+                .split(", ")
+                .all(|address| address.parse::<std::net::IpAddr>().is_ok())
+        })
 }
 
 /// The data of each event `event` that `runtime` has logged, in the order of the log.
