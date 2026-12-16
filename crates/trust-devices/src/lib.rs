@@ -12,6 +12,9 @@ pub mod browse;
 /// The rules of today's Devices & Connections canvas, which the `trust-lsp.devicesTopology` and
 /// `trust-lsp.devicesCanvasAct` commands answer (specification 25 §5.15).
 pub mod canvas;
+/// The sidebar's controller bar: the state, controls and next step of the selected target
+/// (specification 25 §6.1), from the same rules as the panel's runtime actions.
+pub mod controller;
 /// The engine the five `trust-lsp.devices*` commands answer through (design §1.5): the sessions
 /// behind a lock, the background threads, and the pending results of slow actions.
 pub mod engine;

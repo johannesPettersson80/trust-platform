@@ -723,6 +723,30 @@
       "rationale": "The control connection over TCP frames its bytes with the shared line link of every byte-stream control link (specification 34 PORT-05), and the network is built from the shared device settings (TARGET-02)."
     },
     {
+      "from": "trust-platform-wasm",
+      "to": "trust-runtime-core",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "native execution (specification 44)",
+      "rationale": "The WebAssembly runtime implements the engine's platform ports over its host's interface (MonotonicClock, RunnerWait, HardwareWatchdog, ControlLink, the program and checkpoint flash) and admits a compiled program's image on its device (specification 44 \u00a78.10)."
+    },
+    {
+      "from": "trust-platform-wasm",
+      "to": "trust-runtime-services",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "native execution (specification 44)",
+      "rationale": "The WebAssembly runtime runs the shared resource loop over the shared chip platform, with the shared device settings, pairings and transfers, as a chip does (specification 44 NX-17)."
+    },
+    {
+      "from": "trust-platform-wasm",
+      "to": "trust-plc-abi",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "native execution (specification 44)",
+      "rationale": "The kernel's clocks take the host's, and a program's entries are the functions the host binds in the instance's table (specification 44 NX-18, NX-19)."
+    },
+    {
       "from": "trust-lsp",
       "to": "trust-visual",
       "kind": "normal",
@@ -4570,6 +4594,13 @@
         "invariant": "The memory functions of a computer's module (specification 44 \u00a74.5): memcpy, memmove, memset, memcmp and bcmp, each exported with #[unsafe(no_mangle)] under the C name and with the C contract the compiler calls it by, which the AST scan sees as unsafe functions and the full map's token scan as unsafe attributes, so the file is owned whole. Each reads and writes through the raw pointers of its contract, valid for n bytes, with volatile accesses at indexes below n; memmove copies in the direction that reads every byte before it is overwritten. Only a computer's module links the crate, and such a module links no C library that defines these names. No other unsafe code lives in the file.",
         "test_evidence": "cargo test -p trust-runtime --test native_stdlib: the text family's module for x86-64 calls memset and memcpy for its 340-byte texts, and every value matches the runtime's.",
         "review_date": "2026-10-22"
+      },
+      {
+        "path_prefix": "crates/trust-platform-wasm/src/abi.rs",
+        "owner": "native execution (specification 44)",
+        "invariant": "The WebAssembly runtime's host interface (specification 44 NX-19), owned whole because its import block is an unsafe extern block and its five exports carry #[unsafe(no_mangle)] under the names the host calls. The imports that take only numbers are declared safe; each import that takes a pointer is called from one wrapper, with the pointer and length of a live Rust slice, and the host reads or writes only those bytes, only during the call. table_entry makes an entry from a slot of the function table that bind filled with an export of type (i32) -> i32, which module.rs checked before the host bound it; the slot stays bound until the Code that owns it drops with its program. No other unsafe code lives in the crate (unsafe_code is denied in its Cargo.toml).",
+        "test_evidence": "cargo test -p trust-platform-wasm checks the module checks and the interface's numbers; CI's portable lane runs Clippy with warnings denied on the crate for wasm32-unknown-unknown.",
+        "review_date": "2026-12-16"
       },
       {
         "path_prefix": "crates/trust-platform-esp32/src/hardware/code_region/region.rs",

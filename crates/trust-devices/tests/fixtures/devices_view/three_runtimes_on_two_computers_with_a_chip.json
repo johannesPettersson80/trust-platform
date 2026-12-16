@@ -1190,16 +1190,43 @@
                 }
               },
               {
+                "id": "program_start",
+                "label": "Start",
+                "enabled": false,
+                "reason": "The program is running.",
+                "emphasis": "quiet",
+                "op": {
+                  "kind": "rust",
+                  "action": "runtime.program_start",
+                  "payload": {
+                    "endpoint": "tcp://192.168.10.31:5680",
+                    "expected": {
+                      "held": false,
+                      "state": "running"
+                    },
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpjb252ZXlvci1ub2RlIixudWxsLCJjb252ZXlvciIsInRjcDovLzE5Mi4xNjguMTAuMzE6NTY4MCJd"
+                  }
+                }
+              },
+              {
                 "id": "program_stop",
                 "label": "Stop",
                 "enabled": true,
                 "emphasis": "secondary",
+                "confirm": {
+                  "text": "Stop the program on Conveyor node? Its outputs take their stop state.",
+                  "confirm": "Stop",
+                  "cancel": "Cancel"
+                },
                 "op": {
                   "kind": "rust",
                   "action": "runtime.program_stop",
                   "payload": {
                     "endpoint": "tcp://192.168.10.31:5680",
-                    "params": null,
+                    "expected": {
+                      "held": false,
+                      "state": "running"
+                    },
                     "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpjb252ZXlvci1ub2RlIixudWxsLCJjb252ZXlvciIsInRjcDovLzE5Mi4xNjguMTAuMzE6NTY4MCJd"
                   }
                 }

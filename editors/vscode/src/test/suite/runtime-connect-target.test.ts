@@ -15,6 +15,8 @@ import { createRoot, type Root } from "react-dom/client";
 import * as vscode from "vscode";
 
 import { getTrustConfiguration } from "../../configuration";
+import { controllerModel } from "../../controllerBar";
+import { projectRequest } from "../../projectRequest";
 import { resolveHmiRunTarget } from "../../hmiBuilder/editor/runTarget";
 import { buildGraph } from "../../networkCanvas/webview/layout";
 import type { NCGraph, NCRuntime } from "../../networkCanvas/webview/types";
@@ -40,17 +42,13 @@ const RUNTIME_SETTINGS = ["runtime.controlEndpoint", "runtime.controlEndpointEna
 // The Target picker's entry for the workspace project's own runtime (specification 25, section 5.1).
 const PROJECT_ID = "project";
 const PROJECT_LABEL = "This project's runtime";
-const STATUS_CONTEXT = {
-  subscriptions: [],
-  extensionMode: vscode.ExtensionMode.Test,
-  extensionPath: EXTENSION_ROOT,
-  extensionUri: vscode.Uri.file(EXTENSION_ROOT),
-} as unknown as vscode.ExtensionContext;
 
 interface FakeRuntime {
   readonly endpoint: string;
   /** How the extension names the runtime: its host and port. */
   readonly hostPort: string;
+  /** The kinds of the requests it was sent with the right token, in order. */
+  readonly requests: string[];
   close(): Promise<void>;
 }
 
@@ -59,16 +57,22 @@ interface FakeRuntime {
  * reply per request (control.rs). It requires TOKEN: a request without it gets `missing_auth_token`, a wrong one
  * `invalid_auth_token` (spec 11, section 6.9.6). `status` returns the runtime's state, the fields of the status annex
  * (control-studio-runtime-protocol.md E1.3), `debug_enabled = false` as the example configures it unless `debugEnabled`
- * is set, and the `access` of the primary token (Admin, control.rs); any other request is unsupported.
+ * is set, and the `access` of the primary token (Admin, control.rs); `shutdown` is accepted and changes nothing; any
+ * other request is unsupported.
  */
 async function startFakeRuntime(options: { debugEnabled?: boolean } = {}): Promise<FakeRuntime> {
   const sockets = new Set<net.Socket>();
+  const requests: string[] = [];
   const answer = (request: { id?: number; type?: string; auth?: string }): Record<string, unknown> => {
     const id = request.id ?? 0;
     if (request.auth !== TOKEN) {
       return request.auth === undefined
         ? { id, ok: false, error: "missing auth token", error_code: "missing_auth_token" }
         : { id, ok: false, error: "invalid auth token", error_code: "invalid_auth_token" };
+    }
+    requests.push(request.type ?? "");
+    if (request.type === "shutdown") {
+      return { id, ok: true, result: {} };
     }
     if (request.type !== "status") {
       return { id, ok: false, error: "unsupported request" };
@@ -79,6 +83,9 @@ async function startFakeRuntime(options: { debugEnabled?: boolean } = {}): Promi
       result: {
         state: "running",
         resource: "Cpu",
+        // Every truST runtime stays reachable when its program stops (specification 34 STATE-08).
+        program_control: "keeps_control",
+        runtime_id: "connect-target-test-runtime",
         debug_enabled: options.debugEnabled ?? false,
         session_epoch: 1,
         simulation_enabled: true,
@@ -116,6 +123,7 @@ async function startFakeRuntime(options: { debugEnabled?: boolean } = {}): Promi
   return {
     endpoint: `tcp://127.0.0.1:${port}`,
     hostPort: `127.0.0.1:${port}`,
+    requests,
     close: async () => {
       sockets.forEach((socket) => socket.destroy());
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -169,8 +177,14 @@ async function targetState(folder: vscode.WorkspaceFolder): Promise<TargetState>
   return {
     settings: Object.fromEntries(RUNTIME_SETTINGS.map((key) => [key, config.get<unknown>(key)])),
     selected: getSelectedRuntimeId(),
-    statusBar: (await statusText(STATUS_CONTEXT, await runtimeLifecycleService.snapshot())).text,
+    statusBar: await statusBarText(),
   };
+}
+
+/** The status bar's text, after the controller bar of the selected target was read again (specification 25 §6.9). */
+async function statusBarText(): Promise<string> {
+  await controllerModel.refresh();
+  return (await statusText(await runtimeLifecycleService.snapshot(), controllerModel.current())).text;
 }
 
 async function waitFor<T>(what: string, read: () => T | undefined | false | Promise<T | undefined | false>): Promise<T> {
@@ -358,6 +372,12 @@ async function renderNodeInspector(node: { id: string; type?: string; data: Reco
   }
 }
 
+interface BarControl {
+  readonly id: string;
+  readonly enabled: boolean;
+  readonly reason?: string;
+}
+
 interface SidebarState {
   readonly selectedId: string;
   readonly selected: {
@@ -365,9 +385,17 @@ interface SidebarState {
     readonly label: string;
     readonly status: string;
     readonly statusLabel: string;
-    readonly primary: { readonly enabled: boolean };
   };
   readonly options: ReadonlyArray<{ readonly id: string; readonly label: string; readonly kind: string }>;
+  /** The controller bar of the selected target (specification 25 §6.1). */
+  readonly bar: {
+    readonly state: string;
+    readonly session?: BarControl;
+    readonly stop: BarControl;
+    readonly debug: BarControl;
+    readonly next?: string;
+  } | null;
+  readonly message: { readonly text: string; readonly failed: boolean } | null;
 }
 
 /** The real truST side panel, resolved into a view that keeps what it posts. */
@@ -375,7 +403,7 @@ function openSidebar(): {
   states(): SidebarState[];
   pickerItems(): Promise<Array<vscode.QuickPickItem & { id?: string }>>;
   select(id: string): Promise<void>;
-  press(): Promise<void>;
+  control(id: string): Promise<void>;
   dispose(): void;
 } {
   const { registerTrustHome } = require("../../trustHomeView");
@@ -435,8 +463,8 @@ function openSidebar(): {
     },
     // The Target picker's choice, as the side panel's webview sends it.
     select: async (id: string) => provider.onMessage({ type: "select", id }),
-    // The selected target's one action, as the side panel's button sends it.
-    press: async () => provider.onMessage({ type: "action" }),
+    // A control of the controller bar, as the side panel's button sends it.
+    control: async (id: string) => provider.onMessage({ type: "control", id }),
     dispose: () => subscriptions.forEach((subscription) => subscription.dispose()),
   };
 }
@@ -515,6 +543,8 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     }
     await setSelectedRuntimeId(baseline.selected);
     await setControlAuthToken(fake.endpoint, "");
+    // The language server keeps the window's connection between tests (specification 25 §6.1).
+    await projectRequest("trust-lsp.runTargets", { action: "controllerDisconnect" });
     if (!runtimeLifecycleService.getStructuredTextSession()) {
       // Clears what the lifecycle reported about the fake runtime.
       await runtimeLifecycleService.stopRuntime();
@@ -624,7 +654,7 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
       items.some((item) => item.id === PROJECT_ID && item.label === PROJECT_LABEL && item.description === "selected"),
       `the Target picker lists the runtime as selected: ${JSON.stringify(items)}`,
     );
-    const statusBar = (await statusText(STATUS_CONTEXT, await runtimeLifecycleService.snapshot())).text;
+    const statusBar = await statusBarText();
     assert.ok(statusBar.includes(PROJECT_LABEL), `the status bar names the same runtime: ${statusBar}`);
   });
 
@@ -666,11 +696,11 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     // and the status bar says the same instead of "connected" (specification 25, section 6.9; G12, 30 October).
     const notConnected = await waitFor("the side panel's Target not connected", () =>
       sidebar.states().reverse().find(
-        (candidate) => candidate.selectedId === PROJECT_ID && candidate.selected.statusLabel === "Not connected",
+        (candidate) => candidate.selectedId === PROJECT_ID && candidate.bar?.state === "Not connected",
       ));
-    assert.ok(notConnected.selected.primary.enabled, "Connect is offered");
+    assert.ok(notConnected.bar?.session?.enabled, "Connect is offered");
     const statusBar = await waitFor("the status bar with the side panel's state", async () => {
-      const text = (await statusText(STATUS_CONTEXT, await runtimeLifecycleService.snapshot())).text;
+      const text = await statusBarText();
       return text.endsWith(`${PROJECT_LABEL} not connected`) && text;
     });
     assert.ok(!statusBar.includes("$(plug)"), `the status bar does not show the runtime connected: ${statusBar}`);
@@ -679,8 +709,9 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
   test("Connect on the project's own runtime connects with the endpoint and token trust-runtime reports", async () => {
     // Catches the side panel's Connect sending the target's id, "project", as the endpoint, so that Connect failed as not
     // reachable while the project's runtime answered (acceptance run of 30 October on the packaged 0.26.0 candidate;
-    // specification 25, section 5.1). The fake runtime keeps debugging disabled, so a Connect that reaches it is
-    // reported as debugging disabled for its endpoint.
+    // specification 25, section 5.1), and a Connect that attaches a debug session, which arms every breakpoint of the
+    // workspace on a runtime that may run a machine (section 6.1: a connection is not a debug session). The fake keeps
+    // debugging disabled, so the bar shows its state with Debug disabled for that reason.
     const config = getTrustConfiguration(folder.uri);
     await config.update("runtime.mode", "online", vscode.ConfigurationTarget.WorkspaceFolder);
     const sidebar = openSidebar();
@@ -688,17 +719,63 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     await waitFor("the project's runtime in the Target picker", async () =>
       (await sidebar.pickerItems()).some((item) => item.id === PROJECT_ID));
     await sidebar.select(PROJECT_ID);
-    await sidebar.press();
-    const failure = await waitFor("the project's runtime answering Connect", () => {
-      const failure = runtimeLifecycleService.lifecycleFailure();
-      return failure?.endpoint === fake.endpoint ? failure : undefined;
-    });
-    assert.strictEqual(failure.kind, "debug_disabled");
+    await sidebar.control("connect");
+    const connected = await waitFor("the bar connected to the project's runtime", () =>
+      sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.session?.id === "disconnect"));
+    assert.strictEqual(connected.bar?.state, "Running");
+    assert.strictEqual(connected.bar?.debug.reason, "Debugging is disabled on this runtime.");
+    assert.strictEqual(connected.bar?.next, "Debugging is disabled on this runtime.");
+    assert.strictEqual(runtimeLifecycleService.getStructuredTextSession(), undefined, "Connect attaches no debug session");
+    assert.ok(fake.requests.includes("status"), "Connect asks the runtime's status with the token trust-runtime reports");
     assert.strictEqual(
       getTrustConfiguration(folder.uri).get<string>("runtime.controlEndpoint"),
       "",
       "the settings still name no endpoint, so the next Connect asks trust-runtime again",
     );
+    assert.strictEqual(await statusBarText(), `$(circle-filled) truST: ${PROJECT_LABEL} running`);
+
+    await sidebar.control("disconnect");
+    const disconnected = await waitFor("the bar not connected again", () =>
+      sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.session?.id === "connect"));
+    assert.strictEqual(disconnected.bar?.state, "Not connected");
+    assert.strictEqual(await statusBarText(), `$(circle-outline) truST: ${PROJECT_LABEL} not connected`);
+  });
+
+  test("Stop asks first and sends its request only when the user confirms", async () => {
+    // Catches a Stop that stops a runtime's program without the confirmation that names the target and that its outputs
+    // take their stop state, and one that the confirmation's Cancel still sends (specification 25, section 6.1).
+    const config = getTrustConfiguration(folder.uri);
+    await config.update("runtime.mode", "online", vscode.ConfigurationTarget.WorkspaceFolder);
+    const sidebar = openSidebar();
+    cleanups.push(() => sidebar.dispose());
+    await waitFor("the project's runtime in the Target picker", async () =>
+      (await sidebar.pickerItems()).some((item) => item.id === PROJECT_ID));
+    await sidebar.select(PROJECT_ID);
+    await sidebar.control("connect");
+    await waitFor("the bar connected to the project's runtime", () =>
+      sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.stop.enabled));
+    const asked: string[] = [];
+    let answer: string | undefined;
+    const showWarningMessage = vscode.window.showWarningMessage;
+    (vscode.window as any).showWarningMessage = async (question: string, options: unknown, ...actions: string[]) => {
+      asked.push(question);
+      assert.deepStrictEqual(options, { modal: true }, "the question is modal");
+      assert.deepStrictEqual(actions, ["Stop"]);
+      return answer;
+    };
+    cleanups.push(() => {
+      (vscode.window as any).showWarningMessage = showWarningMessage;
+    });
+
+    await sidebar.control("stop");
+    assert.strictEqual(asked.length, 1, "Stop asks");
+    assert.ok(asked[0].includes(PROJECT_LABEL), `the question names the target: ${asked[0]}`);
+    assert.ok(/stop state/.test(asked[0]), `the question says what the outputs do: ${asked[0]}`);
+    assert.ok(!fake.requests.includes("shutdown"), "a cancelled Stop sends nothing");
+
+    answer = "Stop";
+    await sidebar.control("stop");
+    assert.strictEqual(fake.requests.filter((kind) => kind === "shutdown").length, 1, "a confirmed Stop is sent once");
   });
 
   test("a project runtime that stops outside VS Code is not running in the side panel", async () => {
@@ -720,8 +797,10 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
 
     await second.close();
     const stopped = await waitFor("the stopped runtime in the side panel", () =>
-      sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.selected.statusLabel === "Not running"));
-    assert.strictEqual(stopped.selected.primary.enabled, false, "Connect waits for the runtime to run again");
+      sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.state === "Not running"));
+    assert.strictEqual(stopped.bar?.session?.enabled, false, "Connect waits for the runtime to run again");
+    assert.strictEqual(stopped.bar?.session?.reason, "This project's runtime is not running.");
+    assert.strictEqual(stopped.bar?.next, "This project's runtime is not running.");
   });
 
   test("the online watch tells the surfaces its first read, so a runtime that stopped before it is not shown answering", () => {
@@ -751,13 +830,13 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     const sidebar = openSidebar();
     cleanups.push(() => sidebar.dispose());
     const probed = await waitFor("the failed probe in the side panel", () =>
-      sidebar.states().reverse().find((state) => state.selectedId === silent && state.selected.statusLabel === "Not reachable"));
-    assert.strictEqual(probed.selected.primary.enabled, false, "Connect waits for a runtime that answers");
+      sidebar.states().reverse().find((state) => state.selectedId === silent && state.bar?.state === "Not reachable"));
+    assert.strictEqual(probed.bar?.session?.enabled, false, "Connect waits for a runtime that answers");
 
     await config.update("runtime.controlEndpointEnabled", false, vscode.ConfigurationTarget.WorkspaceFolder);
     const unprobed = await waitFor("the unprobed runtime in the side panel", () =>
-      sidebar.states().reverse().find((state) => state.selectedId === silent && state.selected.statusLabel === "Not connected"));
-    assert.strictEqual(unprobed.selected.primary.enabled, true, "Connect, which probes first, stays available");
+      sidebar.states().reverse().find((state) => state.selectedId === silent && state.bar?.state === "Not connected"));
+    assert.strictEqual(unprobed.bar?.session?.enabled, true, "Connect, which probes first, stays available");
   });
 
   test("selecting the Simulator after Connect puts every surface back on the Simulator", async () => {
@@ -780,9 +859,9 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
       "after Connect HMI Live operates the runtime under the status bar's name",
     );
     assert.strictEqual(
-      (await statusText(STATUS_CONTEXT, await runtimeLifecycleService.snapshot())).text,
-      `$(plug) truST: ${PROJECT_LABEL} · debugging disabled`,
-      "the status bar gives the runtime the same name",
+      await statusBarText(),
+      `$(circle-filled) truST: ${PROJECT_LABEL} running`,
+      "the status bar gives the runtime the same name, and its state now that the window is connected to it",
     );
 
     await sidebar.select(SIMULATOR_RUNTIME_ID);
@@ -855,8 +934,9 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     // The re-run of 26 October: the status bar said "connected" while Live Values said "Not connected". Both name the
     // state instead (specification 25, section 4.4).
     assert.strictEqual(rendered.state, "Debugging disabled");
-    const statusBar = (await statusText(STATUS_CONTEXT, await runtimeLifecycleService.snapshot())).text;
-    assert.ok(statusBar.endsWith("· debugging disabled") && !/connected/.test(statusBar), `the status bar names the state: ${statusBar}`);
+    // The window is connected to the runtime that runs: the status bar shows its state, as the side panel's bar does.
+    const statusBar = await statusBarText();
+    assert.strictEqual(statusBar, `$(circle-filled) truST: ${PROJECT_LABEL} running`, "the status bar names the state");
     assert.ok(statusBar.includes(rendered.target), `the status bar names the runtime as Live Values does: ${statusBar}`);
 
     // Devices & Connections gives the same reason without sending the user to itself.

@@ -2,6 +2,7 @@ use crate::error::RuntimeError;
 use crate::scheduler::{ReloadClaim, ResourceCommand};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
+use trust_runtime_services::loading::deployment_hold;
 use trust_runtime_services::loading::reload as reload_rules;
 use trust_runtime_services::ports::BrokenBinding;
 
@@ -20,7 +21,8 @@ pub(super) fn handle_shutdown(id: u64, _state: &ControlState) -> ControlResponse
 
 /// Answers `bytecode.reload`. The shared rules (`trust_runtime_services::loading::reload`) decide the
 /// params, the resource and the bindings of the HMI that the web server serves; this handler only
-/// queues the reload and waits for it.
+/// queues the reload, waits for it and, once it committed, installs its program through the program
+/// store (specification 34 §11.3).
 pub(super) fn handle_bytecode_reload(
     id: u64,
     params: Option<serde_json::Value>,
@@ -32,7 +34,29 @@ pub(super) fn handle_bytecode_reload(
         Ok(change) => change,
         Err(refusal) => return refusal,
     };
+    // The change is installed before the reply, so it holds the runtime until it has been answered,
+    // as an install does: no other client is given the hold in the middle of it (specification 34
+    // §11.2, "The deployment hold").
+    let _held = match deployment_hold::admit_change(id, change.hold.as_deref(), state) {
+        Ok(held) => held,
+        Err(refusal) => return refusal,
+    };
     reload_on_resource(id, state, change.program.bytes, &change.broken, RELOAD_WAIT)
+}
+
+/// Keeps the program `image` of an online change that committed (specification 34 §11.3): the
+/// project's program store installs it as `program.install` does, so that a start after a stop, or
+/// the next start of the process, runs it, and `program.active` reports it. A state with no
+/// project folder, the IDE's shell, holds it in memory only. The retained values need no check:
+/// the change migrated them, and a stop saves those of the changed program.
+fn keep_online_change(state: &ControlState, image: &[u8]) -> reload_rules::Kept {
+    let Some(root) = state.project_root.as_deref() else {
+        return reload_rules::Kept::InMemory;
+    };
+    match crate::deployment::program_store::install(root, image) {
+        Ok(identity) => reload_rules::Kept::Installed(identity),
+        Err(error) => reload_rules::Kept::NotInstalled(error.to_string()),
+    }
 }
 
 /// How long a reload request waits for the scan thread to take it, and then for its commit result
@@ -72,6 +96,7 @@ pub(super) fn reload_on_resource(
 ) -> ControlResponse {
     let claim = ReloadClaim::default();
     let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+    let image = bytes.clone();
     let command = ResourceCommand::ReloadBytecode {
         bytes,
         claim: claim.clone(),
@@ -81,7 +106,7 @@ pub(super) fn reload_on_resource(
         return queue_refusal(id, error, state);
     }
     let outcome = await_reload(&claim, &reply_rx, wait);
-    reload_reply(id, outcome, broken, state)
+    reload_reply(id, outcome, broken, state, &image)
 }
 
 /// Waits for the outcome of one queued reload. A reload the scan thread has not taken within
@@ -118,6 +143,7 @@ fn reload_reply(
     outcome: ReloadOutcome,
     broken: &[BrokenBinding],
     state: &ControlState,
+    image: &[u8],
 ) -> ControlResponse {
     let outcome = match outcome {
         ReloadOutcome::Applied(result) => match result {
@@ -128,8 +154,10 @@ fn reload_reply(
         ReloadOutcome::Stopped => reload_rules::ReloadOutcome::Stopped,
         ReloadOutcome::Unknown => reload_rules::ReloadOutcome::Unknown,
     };
-    // An applied reload refreshes the ADS server before the reply. The rules own the reply text.
+    // An applied reload refreshes the ADS server and installs its program before the reply. The
+    // rules own the reply text.
     reload_rules::reply(id, outcome, broken, |()| {
-        super::ads_handlers::refresh_ads_server_runtime_after_online_change(state)
+        super::ads_handlers::refresh_ads_server_runtime_after_online_change(state)?;
+        Ok(keep_online_change(state, image))
     })
 }

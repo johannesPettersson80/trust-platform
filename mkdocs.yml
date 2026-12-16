@@ -243,6 +243,7 @@ nav:
       - Install And Update truST On A Chip: hardware/chip-install-and-update.md
       - device.toml: hardware/device-toml.md
       - Supported Chips: hardware/supported-chips.md
+      - Run truST In A WebAssembly Host: hardware/webassembly-host.md
       - Supported Platforms And Compatibility: reference/hardware-compatibility.md
       - Raspberry Pi / Target Install Notes: operate/install-on-target.md
       - Linux / PREEMPT_RT: operate/preempt-rt.md

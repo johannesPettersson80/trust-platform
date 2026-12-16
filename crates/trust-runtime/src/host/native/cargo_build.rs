@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::rust_messages::{self, RustDiagnostic, RustSeverity, REMAPPED_CRATE};
-use super::toolchain::{cpu, triple, LINKER_SCRIPT};
+use super::toolchain::{cpu, link_module, triple, LINKER_SCRIPT};
 use super::{NativeError, RustFailure, Toolchain};
 use trust_runtime_core::deployment::RustCrate;
 use trust_runtime_core::native::image::Target;
@@ -147,6 +147,27 @@ fn cargo_path(path: &Path) -> String {
     plain.replace('\\', "/")
 }
 
+/// The target of the generated crate's package that cargo builds: the program's module, which a
+/// CPU links as an executable and the WebAssembly target as a library a host instantiates
+/// (specification 44 §4.4), as [`Toolchain::compile`](super::Toolchain::compile) builds it.
+fn module_target(target: Target) -> &'static str {
+    if target == Target::Wasm {
+        "[lib]\nname = \"trust_module\"\npath = \"module.rs\"\ncrate-type = [\"cdylib\"]\ntest = false\n\
+         bench = false\n"
+    } else {
+        "[[bin]]\nname = \"trust_module\"\npath = \"module.rs\"\ntest = false\nbench = false\n"
+    }
+}
+
+/// The argument that selects the module's target in cargo's commands ([`module_target`]).
+fn module_selection(target: Target) -> &'static [&'static str] {
+    if target == Target::Wasm {
+        &["--lib"]
+    } else {
+        &["--bin", "trust_module"]
+    }
+}
+
 /// The manifest of the generated crate's package in `work`, for `target`, depending on `project`
 /// and on the SDK's crates in `sdk`, with the crates of `vendored` (`vendored_crates`) in place of
 /// crates.io's.
@@ -157,10 +178,10 @@ fn manifest(
     project: &ProjectCrate,
 ) -> String {
     let path = |crate_name: &str| cargo_path(&sdk.join(crate_name));
-    let mut text = String::from(
+    let mut text = format!(
         "[package]\nname = \"trust_module\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n\
-         [[bin]]\nname = \"trust_module\"\npath = \"module.rs\"\ntest = false\nbench = false\n\n\
-         [dependencies]\n",
+         {}\n[dependencies]\n",
+        module_target(target)
     );
     // The SDK too: the generated code reads a Rust POU's variables through its types (RU-25).
     for crate_name in ["trust-plc-abi", "trust-plc-lib", "trust-plc"] {
@@ -292,8 +313,8 @@ fn write_package(
 
 /// What [`compile`] gives.
 pub(super) struct Compiled {
-    /// The linked module, an ELF file, as [`Toolchain::compile`] gives it for a project without a
-    /// crate.
+    /// The linked module, an ELF file or for the WebAssembly target a WebAssembly module, as
+    /// [`Toolchain::compile`] gives it for a project without a crate.
     pub(super) elf: Vec<u8>,
     /// The compiler's report of each function's stack frame.
     pub(super) remarks: String,
@@ -330,7 +351,8 @@ pub(super) fn compile(
     let crates = check_graph(cargo, toolchain, sdk, target, work, project)?;
     let mut command = cargo_command(cargo, toolchain, work);
     command
-        .args(["rustc", "--offline", "--release", "--bin", "trust_module"])
+        .args(["rustc", "--offline", "--release"])
+        .args(module_selection(target))
         // The compiler's diagnostics as JSON messages, each with its place (RU-44).
         .args(["--message-format", "json"])
         .args(["--target", triple(target)]);
@@ -348,17 +370,9 @@ pub(super) fn compile(
         .arg("--")
         .args(["--cfg", "trust_module", "-C", "remark=prolog-epilog"])
         .arg("-C")
-        .arg(format!("linker={}", toolchain.linker.display()))
-        .args(["-C", "linker-flavor=ld.lld"])
-        .arg("-C")
-        .arg(format!("link-arg=-T{}", script.display()))
-        .args(["-C", "link-arg=--pie", "-C", "link-arg=--no-dynamic-linker"])
-        .args(["-C", "link-arg=-nostdlib", "-C", "link-arg=--emit-relocs"]);
-    for entry in entries {
-        command
-            .arg("-C")
-            .arg(format!("link-arg=--undefined={entry}"));
-    }
+        .arg(format!("linker={}", toolchain.linker.display()));
+    // The module's link, the same as a project's without a crate (specification 44 §4.4, §4.5).
+    link_module(&mut command, target, entries, &script);
     command.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"));
     let result = command
         .output()
@@ -371,7 +385,11 @@ pub(super) fn compile(
         .join("target")
         .join(triple(target))
         .join("release")
-        .join("trust_module");
+        .join(if target == Target::Wasm {
+            "trust_module.wasm"
+        } else {
+            "trust_module"
+        });
     let module = std::fs::read(&output)
         .map_err(|error| NativeError::Toolchain(format!("{}: {error}", output.display())))?;
     Ok(Compiled {
@@ -490,7 +508,8 @@ pub(super) fn check(
     check_graph(cargo, toolchain, sdk, target, work, project)?;
     let mut command = cargo_command(cargo, toolchain, work);
     command
-        .args(["check", "--offline", "--release", "--bin", "trust_module"])
+        .args(["check", "--offline", "--release"])
+        .args(module_selection(target))
         .args(["--message-format", "json"])
         .args(["--target", triple(target)]);
     if let Some(overrides) = toolchain

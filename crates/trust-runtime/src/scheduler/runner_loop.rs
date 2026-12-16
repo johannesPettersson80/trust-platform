@@ -1,35 +1,9 @@
-fn scaled_time(now: Duration, scale: u32) -> Duration {
-    if scale <= 1 {
-        return now;
-    }
-    let scaled = now.as_nanos().saturating_mul(i64::from(scale));
-    Duration::from_nanos(scaled)
-}
-
+/// The wall time between two due cycles at `scale` (specification 46 §6.1 item 2), by the rule every runtime shares.
 fn scaled_sleep_interval(interval: Duration, scale: u32) -> Duration {
-    if scale <= 1 {
-        return interval;
-    }
-    let nanos = interval.as_nanos();
-    if nanos <= 0 {
-        return Duration::ZERO;
-    }
-    let scaled = (nanos / i64::from(scale)).max(1);
-    Duration::from_nanos(scaled)
-}
-
-/// The shortest wait of a simulation's schedule, 2 ms (specification 46 §6.1 item 2): an operating system's wait wakes
-/// late by up to about a millisecond, so a shorter wait would cost the pace more time than it waits for.
-const SIMULATION_WAIT_FLOOR_NANOS: i64 = 2_000_000;
-
-/// Start of the current cycle on the fixed cycle grid: the scheduled instant while the cycle starts within `tolerance` of
-/// it, so a late wake-up does not delay every later cycle; otherwise `now`, so a stall or a paused debugger moves the grid
-/// instead of replaying the missed cycles in a burst.
-fn grid_cycle_start(scheduled: Option<i64>, now: i64, tolerance: i64) -> i64 {
-    match scheduled {
-        Some(due) if now <= due.saturating_add(tolerance) => due,
-        _ => now,
-    }
+    Duration::from_nanos(trust_runtime_services::simulation::paced_interval(
+        interval.as_nanos(),
+        scale,
+    ))
 }
 
 /// The nominal start of a cycle on the wall clock's fixed grid (specification 10 §4.3): the
@@ -478,13 +452,12 @@ fn sleep_until_next_boundary<C: Clock + Clone>(
         thread::yield_now();
         return None;
     }
-    if runner.timing.simulation_speed().is_some() {
-        let due = runner.timing.finish_cycle(slot);
+    if let Some(due) = runner.timing.finish_cycle(slot) {
         let deadline = runner.clock_time(due);
         let ahead = deadline
             .as_nanos()
             .saturating_sub(runner.clock.now().as_nanos());
-        if ahead >= SIMULATION_WAIT_FLOOR_NANOS {
+        if ahead >= trust_runtime_services::simulation::WAIT_FLOOR_NANOS {
             runner.clock.sleep_until(deadline);
         }
         return None;

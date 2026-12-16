@@ -15,13 +15,22 @@
 //!   the kind of a lifecycle failure (§5.10), what Live Values says when it has no session to read
 //!   (§4.4) and the run target that the HMI Builder's Live mode and Deploy talk to (specification
 //!   39 §11 item 6).
+//! - `trust-lsp.runTargets` `{ action: "controller" | "controllerConnect" | "controllerDisconnect" |
+//!   "controllerAct" | "controllerDeploy", … }`: the controller bar of the selected target, the
+//!   window's connection, the bar's checked control requests, and Download and Online Change (§6.1).
+//! - `trust-lsp.runTargets` `{ action: "liveIo" | "liveIoAct" | "runningValues", … }`: Live Values
+//!   read, written, forced and released, and a source's running values (specification 14 §7.1.3),
+//!   over the window's connection, without a debug session (§4.1).
 //!
 //! Each answer is an object with `ok`; a refused request answers `ok: false` and an `error` text.
 
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
-mod connect;
+use super::{live_io, running_values, runtime_controller};
+use crate::state::ServerState;
+
+pub(super) mod connect;
 mod endpoint;
 mod hmi_target;
 mod live_values;
@@ -47,7 +56,7 @@ pub(super) fn is_command(command: &str) -> bool {
 }
 
 /// The answer of the run-target command `command` to `arguments` (one object).
-pub(super) fn execute(command: &str, arguments: Vec<Value>) -> Value {
+pub(super) fn execute(state: &ServerState, command: &str, arguments: Vec<Value>) -> Value {
     let Ok([argument]) = <[Value; 1]>::try_from(arguments) else {
         return refused(&format!("{command} expects one argument object."));
     };
@@ -56,14 +65,14 @@ pub(super) fn execute(command: &str, arguments: Vec<Value>) -> Value {
     }
     let answer = match command {
         RUNTIME_REQUEST_COMMAND => request::answer(argument),
-        RUN_TARGETS_COMMAND => run_targets(argument),
+        RUN_TARGETS_COMMAND => run_targets(state, argument),
         _ => Err(format!("{command} is not a run-target command.")),
     };
     answer.unwrap_or_else(|message| refused(&message))
 }
 
 /// `trust-lsp.runTargets` by its `action`.
-fn run_targets(argument: Value) -> Result<Value, String> {
+fn run_targets(state: &ServerState, argument: Value) -> Result<Value, String> {
     let action = argument
         .get("action")
         .and_then(Value::as_str)
@@ -71,23 +80,31 @@ fn run_targets(argument: Value) -> Result<Value, String> {
         .to_owned();
     match action.as_str() {
         "target" => target::answer(argument),
-        "selection" => selection::answer(argument),
+        "selection" => selection::answer(argument, &state.devices.runtime_names()),
         "select" => selection::select(argument),
         "stop" => selection::stop(argument),
         "hmiTarget" => hmi_target::answer(argument),
         "managed" | "managedOutcome" | "managedLogs" | "managedStopEndsSession" => {
             managed::answer(&action, argument)
         }
-        "liveValues" | "speed" => live_values::answer(&action, argument),
-        "connect" | "failure" => connect::answer(&action, argument),
-        "unavailable" => unavailable::answer(argument),
+        "liveValues" | "speed" => live_values::answer(state, &action, argument),
+        "liveIo" => live_io::read(state, argument),
+        "liveIoAct" => live_io::act(state, argument),
+        "runningValues" => running_values::read(state, argument),
+        "connect" | "failure" => connect::answer(state, &action, argument),
+        "controller" => runtime_controller::answer(state, argument),
+        "controllerConnect" => runtime_controller::connect(state, argument),
+        "controllerDisconnect" => Ok(runtime_controller::disconnect(state, &argument)),
+        "controllerAct" => runtime_controller::act(state, argument),
+        "controllerDeploy" => runtime_controller::deploy(state, argument),
+        "unavailable" => unavailable::answer(state, argument),
         "" => Err("trust-lsp.runTargets needs an action.".to_owned()),
         other => Err(format!("trust-lsp.runTargets has no action {other}.")),
     }
 }
 
 /// The arguments of a command, decoded into `T`.
-fn decode<T: DeserializeOwned>(argument: Value) -> Result<T, String> {
+pub(super) fn decode<T: DeserializeOwned>(argument: Value) -> Result<T, String> {
     serde_json::from_value(argument).map_err(|error| format!("Invalid arguments: {error}."))
 }
 
@@ -97,7 +114,7 @@ fn refused(message: &str) -> Value {
 }
 
 /// `value` trimmed, `None` when nothing is left.
-fn non_blank(value: Option<&str>) -> Option<String> {
+pub(super) fn non_blank(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
         .filter(|value| !value.is_empty())

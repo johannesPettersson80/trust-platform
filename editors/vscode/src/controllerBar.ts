@@ -1,0 +1,274 @@
+import * as vscode from "vscode";
+
+import type { CompileGate } from "./compileGate";
+import { listManagedRuntimes, onDidChangeManagedRuntimes } from "./localRuntime";
+import { LatestRefreshCoordinator } from "./networkCanvas/refreshCoordinator";
+import { projectRequest } from "./projectRequest";
+import { getControlAuthToken } from "./runtimeAuth";
+import { runtimeLifecycleService, runtimeSessionControlAuthToken } from "./runtimeLifecycle";
+import { getSelectedRuntimeId, onDidChangeSelectedRuntime } from "./selectedRuntime";
+import { resolveRunTargets, toModelSnapshot, type RunTargets, type SelectedController } from "./trustHomeModel";
+
+// The controller bar of the selected target (specification 25 §6.1). The language server decides the bar: every
+// control's label, whether it is available and why not, the question it asks and the request it sends, the status
+// words, the location and the next step (`trust-lsp.runTargets`, `controller`). This module gathers what the extension
+// knows of the target, asks for the bar, and keeps the newest answer for the sidebar and the status bar, which draw it.
+
+const CONTROLLER = "trust-lsp.runTargets";
+/** How often the bar of a target that runs or is connected is read again, as an online view of a PLC follows it. */
+const FOLLOW_MS = 2000;
+
+/** One control of the bar, as the language server answers it. */
+export interface ControllerControl {
+  readonly id: string;
+  readonly label: string;
+  readonly enabled: boolean;
+  readonly reason?: string;
+  readonly primary: boolean;
+  readonly confirm?: string;
+  readonly request?: { readonly kind: string; readonly params?: unknown };
+  readonly items?: readonly ControllerControl[];
+}
+
+/** The bar, as the language server answers it. */
+export interface ControllerBar {
+  readonly location?: string;
+  readonly state: string;
+  readonly tone: "running" | "paused" | "faulted" | "neutral";
+  readonly session?: ControllerControl;
+  readonly start: ControllerControl;
+  readonly stop: ControllerControl;
+  readonly restart: ControllerControl;
+  readonly download: ControllerControl;
+  readonly onlineChange: ControllerControl;
+  readonly debug: ControllerControl;
+  readonly speed: boolean;
+  readonly next?: string;
+}
+
+/** What the language server reads the target from: what the extension knows of it. */
+export interface ControllerTarget {
+  readonly owner: "simulator" | "managed" | "session";
+  readonly name: string;
+  readonly endpoint?: string;
+  readonly authToken?: string;
+  readonly process?: string;
+  readonly debugging: boolean;
+  readonly savedChange: boolean;
+  readonly project: string;
+  readonly unsaved: number;
+  readonly folder?: string;
+  readonly gate: CompileGate["reasons"];
+  readonly absent?: SelectedController["absent"];
+  readonly failure?: string;
+  readonly projectRuntime?: boolean;
+}
+
+/** The selected target, the facts the bar was read from, and the bar or why there is none. */
+export interface ControllerView {
+  readonly targets: RunTargets;
+  readonly target: ControllerTarget;
+  readonly bar?: ControllerBar;
+  /** What the bar was drawn from: a control acts only on the target it was drawn for. */
+  readonly expected?: unknown;
+  readonly error?: string;
+}
+
+const NO_GATE: CompileGate["reasons"] = { start: null, update: null, debug: null };
+
+/** The project's name, as the sidebar's header and the transfer confirmations give it. */
+export function displayProjectName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return "";
+  }
+  if (/^network[_-]+canvas[_-]+demo$/i.test(trimmed)) {
+    return "Conveyor Demo";
+  }
+  if (!/[_-]/.test(trimmed)) {
+    return trimmed;
+  }
+  return trimmed
+    .split(/[_-]+/)
+    .filter((part) => part.length > 0)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+/** The debug session of the extension that is attached to the runtime at `endpoint`, if any. */
+export function debugSessionAt(endpoint: string | undefined): vscode.DebugSession | undefined {
+  const session = runtimeLifecycleService.getStructuredTextSession();
+  const configuration = session?.configuration;
+  return endpoint &&
+    configuration?.request === "attach" &&
+    typeof configuration.endpoint === "string" &&
+    configuration.endpoint.trim() === endpoint.trim()
+    ? session
+    : undefined;
+}
+
+/** How many files of the project folder `folder` editors hold unsaved. */
+function unsavedFiles(folder: string | undefined): number {
+  if (!folder) {
+    return 0;
+  }
+  return vscode.workspace.textDocuments.filter(
+    (document) => document.isDirty && vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath === folder
+  ).length;
+}
+
+/** The newest bar of the selected target, read on every change the extension sees and, while the target runs or is
+ * connected, every two seconds. */
+class ControllerModel {
+  private context?: vscode.ExtensionContext;
+  private latest?: ControllerView;
+  private gate: CompileGate["reasons"] = NO_GATE;
+  private savedChange = false;
+  private follow?: NodeJS.Timeout;
+  private readonly refreshes = new LatestRefreshCoordinator();
+  private readonly changed = new vscode.EventEmitter<ControllerView>();
+  readonly onDidChange = this.changed.event;
+
+  register(context: vscode.ExtensionContext): void {
+    this.context = context;
+    const refresh = () => void this.refresh();
+    context.subscriptions.push(
+      this.changed,
+      runtimeLifecycleService.onDidChange(refresh),
+      onDidChangeSelectedRuntime(refresh),
+      onDidChangeManagedRuntimes(refresh),
+      vscode.debug.onDidStartDebugSession(refresh),
+      vscode.debug.onDidTerminateDebugSession(refresh),
+      { dispose: () => this.stopFollowing() }
+    );
+    refresh();
+  }
+
+  /** The newest view, if one was read. */
+  current(): ControllerView | undefined {
+    return this.latest;
+  }
+
+  /** The compile gate's reasons, which the bar's rules take in (§6.6). */
+  setGate(gate: CompileGate["reasons"]): void {
+    if (JSON.stringify(gate) !== JSON.stringify(this.gate)) {
+      this.gate = gate;
+      void this.refresh();
+    }
+  }
+
+  /** Whether a saved change waits for the Simulator's Online Change (§6.3). */
+  setSavedChange(savedChange: boolean): void {
+    if (savedChange !== this.savedChange) {
+      this.savedChange = savedChange;
+      void this.refresh();
+    }
+  }
+
+  /** Reads the selection, the target's facts and its bar again; reads asked for while one runs come to one more. */
+  refresh(): Promise<void> {
+    return this.refreshes.request(async () => {
+      const context = this.context;
+      if (!context) {
+        return;
+      }
+      const snapshot = await runtimeLifecycleService.snapshot();
+      const targets = await resolveRunTargets({
+        snapshot: toModelSnapshot(snapshot),
+        managed: await listManagedRuntimes(context),
+        selectedId: getSelectedRuntimeId(),
+      });
+      this.show(await this.read(targets, await this.target(targets)));
+    });
+  }
+
+  /** Reads the bar of the target that the newest view shows again: what the extension knows of it changes only by the
+   * events that `refresh` follows, the target's state by itself. */
+  private followUp(): Promise<void> {
+    return this.refreshes.request(async () => {
+      const latest = this.latest;
+      if (latest) {
+        this.show(await this.read(latest.targets, latest.target));
+      }
+    });
+  }
+
+  private show(view: ControllerView): void {
+    // A follow-up read that finds the same target in the same state redraws nothing.
+    const changed = JSON.stringify(view) !== JSON.stringify(this.latest);
+    this.latest = view;
+    this.followWhileLive(view);
+    if (changed) {
+      this.changed.fire(view);
+    }
+  }
+
+  private async read(targets: RunTargets, target: ControllerTarget): Promise<ControllerView> {
+    const answer = await projectRequest<{ bar: ControllerBar; expected: unknown }>(
+      CONTROLLER,
+      { action: "controller", ...target },
+      { wait: false }
+    );
+    return answer.ok
+      ? { targets, target, bar: answer.bar, expected: answer.expected }
+      : { targets, target, error: answer.error };
+  }
+
+  /** What the extension knows of the selected target. */
+  private async target(targets: RunTargets): Promise<ControllerTarget> {
+    const selected = targets.selected;
+    const owner = selected.controller?.owner ?? "simulator";
+    const endpoint = selected.controller?.endpoint ?? undefined;
+    const process = selected.controller?.process ?? undefined;
+    const folder = runtimeLifecycleService.runtimeConfigTarget()?.fsPath;
+    const workspace = folder ? vscode.workspace.getWorkspaceFolder(vscode.Uri.file(folder)) : undefined;
+    const session = owner === "simulator" ? undefined : debugSessionAt(endpoint);
+    // A managed runtime's token was stored when it started, and a debug session's is the one it attached with; a
+    // connection keeps its own, and the language server names the Simulator's by its folder.
+    const authToken = owner === "managed" && endpoint
+      ? await getControlAuthToken(endpoint)
+      : session && endpoint
+        ? runtimeSessionControlAuthToken(session, endpoint)
+        : undefined;
+    return {
+      owner,
+      name: selected.label,
+      ...(endpoint ? { endpoint } : {}),
+      ...(authToken ? { authToken } : {}),
+      ...(process ? { process } : {}),
+      debugging: session !== undefined,
+      savedChange: this.savedChange,
+      project: displayProjectName(workspace?.name ?? ""),
+      unsaved: unsavedFiles(workspace?.uri.fsPath),
+      ...(folder ? { folder } : {}),
+      gate: this.gate,
+      ...(selected.controller?.absent ? { absent: selected.controller.absent } : {}),
+      ...(selected.controller?.failure ? { failure: selected.controller.failure } : {}),
+      ...(selected.controller?.projectRuntime ? { projectRuntime: true } : {}),
+    };
+  }
+
+  /** Follows a target that runs or is connected, as an online view follows a controller; stops for any other. */
+  private followWhileLive(view: ControllerView): void {
+    const live = view.bar !== undefined && (view.bar.tone !== "neutral" || view.bar.session?.id === "disconnect");
+    if (live && this.follow === undefined) {
+      this.follow = setInterval(() => void this.followUp(), FOLLOW_MS);
+    } else if (!live) {
+      this.stopFollowing();
+    }
+  }
+
+  private stopFollowing(): void {
+    if (this.follow !== undefined) {
+      clearInterval(this.follow);
+      this.follow = undefined;
+    }
+  }
+}
+
+export const controllerModel = new ControllerModel();
+
+/** Starts the model; the sidebar and the status bar subscribe to it. */
+export function registerControllerBar(context: vscode.ExtensionContext): void {
+  controllerModel.register(context);
+}

@@ -7,6 +7,8 @@ use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use trust_runtime_client::ByteStream;
 use trust_runtime_services::transfer::{wire, Complete, Received, TransferSession};
 

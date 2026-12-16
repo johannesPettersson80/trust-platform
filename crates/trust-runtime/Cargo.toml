@@ -151,6 +151,8 @@ trust-devices.workspace = true
 # The MQTT client of the device-in-the-loop lab test (`tests/device_in_the_loop.rs`) and its TLS.
 rumqttc.workspace = true
 native-tls.workspace = true
+# The engine of the WebAssembly runtime's host in `tests/wasm_runtime.rs` (specification 44 NX-19).
+wasmi.workspace = true
 
 # A managed runtime that `fleet runtime start` begins holds no handle of the command's caller: the
 # command clears the inherit flag of its standard handles first (Windows hands a started process
@@ -223,6 +225,9 @@ full = [
     "dep:rustc-demangle",
     "dep:object",
     "dep:wasmparser",
+    # The checks a WebAssembly host's runtime runs on a program's module, which the build runs on
+    # the module it links (specification 44 §4.4, NX-18).
+    "trust-runtime-core/wasm-module",
     "dep:trust-runtime-client",
     "dep:trust-wasm-analysis",
     "dep:smol_str",

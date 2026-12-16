@@ -7,6 +7,7 @@ mod identify;
 mod identity;
 mod live_add;
 mod plans;
+mod program;
 mod runtimes;
 mod secrets;
 mod shown;

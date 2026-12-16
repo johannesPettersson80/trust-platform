@@ -21,10 +21,6 @@ export type RuntimeStatus =
   | "unreachable"
   | "unavailable";
 
-// The single primary verb for the selected runtime's current state. `none` = no actionable button
-// (e.g. mid-transition while starting/connecting).
-export type RuntimeAction = "start" | "stop" | "connect" | "disconnect" | "none";
-
 export const SIMULATOR_RUNTIME_ID = "simulator";
 
 export interface RuntimeOption {
@@ -38,29 +34,28 @@ export interface RuntimeOption {
   readonly project?: boolean;
 }
 
-export interface PrimaryAction {
-  readonly action: RuntimeAction;
-  // The button text — a literal verb, or a disabled progress label ("Starting…" | "Connecting…").
-  readonly label: string;
-  readonly enabled: boolean;
-  // Why the action is disabled and what to do next, when there is something to explain.
-  readonly hint?: string;
-  /** Whether the compile gate can block the action: an enabled Start (specification 25 §6.6). */
-  readonly gateable?: boolean;
-}
-
-export interface PrimaryActionGate {
-  readonly reason: string;
-}
-
 export interface SelectedRuntime {
   readonly id: string;
   readonly label: string;
   readonly kind: RuntimeKind;
   readonly status: RuntimeStatus;
   readonly statusLabel: string;
-  readonly primary: PrimaryAction;
   readonly runEndpoint?: string;
+  /** What the controller bar reads the target from (specification 25 §6.1): who owns its process, the endpoint the bar
+   * reads and the process's state. */
+  readonly controller?: SelectedController;
+}
+
+export interface SelectedController {
+  readonly owner: "simulator" | "managed" | "session";
+  readonly endpoint?: string | null;
+  readonly process?: string | null;
+  /** A runtime known not to answer: the state in words and why Connect waits (§5.1). */
+  readonly absent?: { readonly state: string; readonly reason: string };
+  /** Why the Simulator's last start failed, while it stays stopped. */
+  readonly failure?: string;
+  /** Whether the target is the project's own runtime, whose bar names its resource (§6.1). */
+  readonly projectRuntime?: boolean;
 }
 
 export interface RemoteRuntime {
@@ -94,10 +89,6 @@ export interface RunTargets {
   readonly selected: SelectedRuntime;
   /** Whether the stored selection names one of the options; when not, the Simulator is selected. */
   readonly selectionValid: boolean;
-  /** The name the status bar gives the runtime the extension is connected to; none while it is connected to none. */
-  readonly connectedLabel?: string;
-  /** Whether that runtime answered Connect but keeps debugging disabled. */
-  readonly connectedDebuggingDisabled?: boolean;
 }
 
 export interface RunTargetsInput {
@@ -123,7 +114,7 @@ export function toModelSnapshot(snapshot: RuntimeLifecycleSnapshot): RuntimeMode
 }
 
 /** The run targets and the selected one, as the language server answers them. Without its answer the Simulator is shown
- * with no action and the reason. */
+ * with its status unavailable; the controller bar says why. */
 export async function resolveRunTargets(input: RunTargetsInput): Promise<RunTargets> {
   const answer = await projectRequest<RunTargets>("trust-lsp.runTargets", {
     action: "selection",
@@ -136,10 +127,8 @@ export async function resolveRunTargets(input: RunTargetsInput): Promise<RunTarg
     return {
       options: answer.options.map(withoutNulls),
       remotes: answer.remotes,
-      selected: withoutNulls({ ...answer.selected, primary: withoutNulls(answer.selected.primary) }),
+      selected: withoutNulls(answer.selected),
       selectionValid: answer.selectionValid,
-      ...(answer.connectedLabel ? { connectedLabel: answer.connectedLabel } : {}),
-      connectedDebuggingDisabled: answer.connectedDebuggingDisabled === true,
     };
   }
   const simulator: RuntimeOption = { id: SIMULATOR_RUNTIME_ID, label: "Simulator", kind: "simulator" };
@@ -150,22 +139,9 @@ export async function resolveRunTargets(input: RunTargetsInput): Promise<RunTarg
       ...simulator,
       status: "unavailable",
       statusLabel: "Status unavailable",
-      primary: { action: "none", label: "Start", enabled: false, hint: answer.error },
     },
     selectionValid: input.selectedId === SIMULATOR_RUNTIME_ID,
   };
-}
-
-/** The selected target with the compile gate's verdict on its primary action: the language server says which action the
- * gate can block (`gateable`) and the gate gives the reason. */
-export function withPrimaryActionGate(
-  selected: SelectedRuntime,
-  gate: PrimaryActionGate | undefined
-): SelectedRuntime {
-  if (!gate?.reason || !selected.primary.gateable) {
-    return selected;
-  }
-  return { ...selected, primary: { ...selected.primary, enabled: false, hint: gate.reason } };
 }
 
 /** `value` without the members the language server sent as `null`. */

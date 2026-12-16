@@ -26,6 +26,7 @@ use trust_hir::{db::FileId, Database, Project};
 const BACKGROUND_REQUEST_LIMIT: usize = 1;
 
 mod cache;
+pub(crate) mod controller;
 mod documents;
 mod library_surface;
 mod path;
@@ -164,6 +165,8 @@ pub struct ServerState {
     index_first_pass: watch::Sender<bool>,
     /// The simulators that launches start, for runtime-assisted inline values.
     simulator_controls: simulator_controls::SimulatorControls,
+    /// The controller session of the window (specification 25 §6.1).
+    pub(crate) controller: controller::Controller,
     /// The open configuration documents, kept apart from the sources (specification 14 §6.6.12).
     pub(crate) config_documents: ConfigDocuments,
 }
@@ -201,6 +204,7 @@ impl ServerState {
             request_limiter: RequestLimiter::new(BACKGROUND_REQUEST_LIMIT),
             index_first_pass: watch::channel(false).0,
             simulator_controls: simulator_controls::SimulatorControls::default(),
+            controller: controller::Controller::default(),
             config_documents: ConfigDocuments::default(),
         }
     }

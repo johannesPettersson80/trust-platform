@@ -25,6 +25,10 @@ mod start;
 pub mod stop;
 pub mod tool;
 mod values;
+/// The checks of a program's WebAssembly module (specification 44 NX-18), which a WebAssembly
+/// host's runtime runs before it binds a module and the build runs on the module it links (§4.4).
+#[cfg(any(feature = "wasm-module", test))]
+pub mod wasm_module;
 
 /// The type table's reader and the decoder of a value's bytes, which a trace's replay reads its
 /// located variables with (specification 48 RU-60).

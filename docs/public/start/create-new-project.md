@@ -77,11 +77,13 @@ When you save a `.rs` file or `trust.toml`, truST writes the generated files aga
 `src/Main.st` opens in the editor. The **truST** icon opens the truST view with the project:
 
 - its name, from its folder: **My First Plc**;
-- **Target: Simulator**, where the program will run, at **Speed ×1**;
-- **Compile**, **Start**, **Debug** and **Deploy**, which a device target enables;
+- **Target: Simulator**, where the program will run, **on this computer**, at **Speed ×1**, and its
+  state, **Stopped**;
+- the controller bar: **Start**, **Stop** and **Restart**, **Download** and **Online Change**,
+  **Compile** and **Debug** ([Run & Compile](../operate/debugging-and-runtime-panel.md));
 - Devices & Connections, HMI, Control Studio, Live Values and Libraries.
 
-![A new project in the truST view: its name, the Simulator target, and Compile, Start, Debug and Deploy](../assets/images/vscode/vscode-create-project-shell.png)
+![A new project in the truST view: its name, the Simulator target and the controller bar](../assets/images/vscode/vscode-create-project-shell.png)
 
 *A new project: the simulator is its target, and **Start** runs the program on it. Above `PROGRAM Main`,
 the language server counts its use in `config.st`.*

@@ -659,7 +659,9 @@ function targetLabelForStatus(payload) {
     return label;
   }
   const mode = payload && payload.runtimeMode ? payload.runtimeMode : "simulate";
-  const runtimeState = payload && payload.runtimeState ? payload.runtimeState : "";
+  // The window's connection without a session shows as a connected runtime (specification 25 §4.1).
+  const runtimeState =
+    payload && payload.windowConnection === true ? "connected" : payload && payload.runtimeState ? payload.runtimeState : "";
   if (runtimeState === "connected") {
     const endpoint = shortEndpointLabel(payload && payload.endpoint);
     if (endpoint === "local control socket") {
@@ -682,7 +684,9 @@ function applyRuntimeStatus(payload) {
     return;
   }
   const running = !!payload.running;
-  const runtimeState = payload.runtimeState || (running ? "running" : "stopped");
+  // The window's connection without a session shows as a connected runtime (specification 25 §4.1).
+  const runtimeState =
+    payload.windowConnection === true ? "connected" : payload.runtimeState || (running ? "running" : "stopped");
   const connected = runtimeState === "connected";
   const mode = payload.runtimeMode || "simulate";
   const modeChanged = mode !== currentMode;
@@ -763,6 +767,7 @@ function showSessionLost() {
     ...(lastRuntimeStatus || {}),
     running: false,
     runtimeState: "stopped",
+    windowConnection: false,
     access: undefined,
     rows: undefined
   });

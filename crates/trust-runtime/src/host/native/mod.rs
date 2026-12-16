@@ -178,6 +178,27 @@ pub fn target_named(name: &str) -> Option<Target> {
     }
 }
 
+/// The build target of a runtime on `platform` (specification 11, `status`): a device's board name,
+/// or the `<arch>` of a computer's `<os>-<arch>`, when the build knows it (specification 44 §4.4),
+/// where `arm`, Rust's name of 32-bit ARM, names the ARMv7 target; `None` for any other platform.
+/// `host` names the building computer's own CPU, never the runtime's.
+#[must_use]
+pub fn target_of_platform(platform: &str) -> Option<&str> {
+    let known = |name: &str| !name.eq_ignore_ascii_case("host") && target_named(name).is_some();
+    if known(platform) {
+        return Some(platform);
+    }
+    let (_, arch) = platform.split_once('-')?;
+    // The only computer target of 32-bit ARM is ARMv7's, which no name `arm` gives: on its own,
+    // `arm` could as well mean the STM32U5A9's Cortex-M33.
+    let arch = if arch.eq_ignore_ascii_case("arm") {
+        "armv7"
+    } else {
+        arch
+    };
+    known(arch).then_some(arch)
+}
+
 /// Where a construct is in the sources, as a check's issue names it (specification 11 §6.8.1c): the
 /// source's label, and the 1-based line and column of the construct's first token, the column
 /// counted in UTF-16 code units.
@@ -744,20 +765,6 @@ fn generated_as(
     Ok(prepared.generated)
 }
 
-/// Refuses a project with Rust POUs for the WebAssembly target: Rust in the scan is native code
-/// only, and WebAssembly in any form is refused (specification 48 RU-04), so such a project does not
-/// build for the WebAssembly target (specification 44 §4.4).
-fn refuse_rust_pous_for_wasm(target: Target, has_rust_pous: bool) -> Result<(), NativeError> {
-    if target == Target::Wasm && has_rust_pous {
-        return Err(NativeError::Compile(format!(
-            "a project with Rust POUs does not build for {}: Rust in the scan is native code only \
-             (specification 48 RU-04)",
-            triple(Target::Wasm)
-        )));
-    }
-    Ok(())
-}
-
 /// Builds the program image of `sources`, with the Rust crate `crate_build` when there is one.
 fn build_sources(
     sources: &[SourceFile],
@@ -783,7 +790,6 @@ fn build_sources(
         }) => (Some(project), Some(krate), Some((timing, root))),
         None => (None, None, None),
     };
-    refuse_rust_pous_for_wasm(options.target, krate.is_some())?;
     let front = front_of(sources, tests, conversions, krate.as_ref())?;
     let mut prepared = prepare::generate(
         &front,
@@ -872,7 +878,7 @@ fn build_sources(
         }
     };
     let (module, stack) = if options.target == Target::Wasm {
-        wasm::linked(elf, &symbols, &remarks)?
+        wasm::linked(elf, &symbols, &remarks, krate.as_ref())?
     } else {
         if let Some(krate) = &krate {
             module_rules::check_elf(&elf, options.target, krate)?;

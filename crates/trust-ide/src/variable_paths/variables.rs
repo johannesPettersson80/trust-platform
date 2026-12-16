@@ -144,6 +144,21 @@ impl ProgramPaths<'_> {
         SmolStr::new(parts.join("."))
     }
 
+    /// The names of the program instances that run the program `program`, letter case ignored:
+    /// those that the configuration names, or in a project without a configuration the program's
+    /// own name; none for a name that is no program.
+    pub fn instances_of(&self, program: &str) -> Vec<SmolStr> {
+        self.running_programs()
+            .into_iter()
+            .filter(|(_, id)| {
+                self.symbols
+                    .get(*id)
+                    .is_some_and(|symbol| symbol.name.eq_ignore_ascii_case(program))
+            })
+            .map(|(instance, _)| instance)
+            .collect()
+    }
+
     /// Each program instance that runs, by its name, with the program that it runs: those that the
     /// configuration names, or in a project without a configuration each program under its own
     /// name.

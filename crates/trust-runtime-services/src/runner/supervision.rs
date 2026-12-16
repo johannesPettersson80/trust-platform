@@ -90,11 +90,14 @@ where
             return;
         }
         match self.shell.resource.take_commands() {
+            // A pause and a resume restart the simulation's schedule (specification 46 §6.1 item 4).
             Some(RunningCommandEffect::Pause) => {
+                self.restart_simulation();
                 self.shell.resource.set_state(ResourceState::Paused);
                 self.end_trace(TraceEnd::Paused);
             }
             Some(RunningCommandEffect::Resume) => {
+                self.restart_simulation();
                 self.shell.resource.set_state(ResourceState::Running);
             }
             Some(RunningCommandEffect::Apply) | None => {}
@@ -116,7 +119,12 @@ where
         // their deadlines through it; a restart begins it again at its first boundary.
         let on_grid = boundary.map_or(now, |boundary| last_boundary(boundary, interval, now));
         if self.shell.resource.state() == ResourceState::Paused {
-            self.next_boundary = Some(on_grid.saturating_add(interval));
+            // On simulation time a paused program waits one cycle interval divided by the speed,
+            // as trust-runtime's paused resource waits.
+            self.next_boundary = Some(match self.paused_simulation_wait() {
+                Some(wait) => now.saturating_add(wait),
+                None => on_grid.saturating_add(interval),
+            });
             return;
         }
         // The scan's nominal start on the grid (specification 10 §4.3): the boundary it was due at,
@@ -186,6 +194,9 @@ where
         self.follow_generation();
         self.shell.debug.restarted();
         self.record_retain_events(events);
+        // Simulation time continues from its last value, and its schedule starts again
+        // (specification 46 §6.1 item 4).
+        self.restart_simulation();
         let now = self.logical(self.clock.now());
         self.cycle.reset_task_timing(now);
         self.program_time = now;
@@ -248,6 +259,8 @@ where
         let start = self.clock.now();
         self.program_start = start;
         self.shell.records.restart(self.clock.clone(), start);
+        // Simulation time starts at zero, at the configured speed (specification 46 §6.1 item 4).
+        self.begin_simulation();
         self.record_program_memory();
         // A program that starts again is a new resource thread: the debugger may hold it, though a
         // stop ended the holds of the last one (specification 11 §6.9).
@@ -267,7 +280,11 @@ where
     fn scan(&mut self, started: MonotonicInstant, boundary: MonotonicInstant) {
         let watchdog = self.cycle.watchdog().normalized_for_runtime();
         let fault_policy = self.cycle.fault_policy();
-        let now = self.logical(started);
+        // On simulation time the scan's time is the schedule's (specification 46 §6.1 item 1).
+        let now = match self.begin_simulated_scan(started) {
+            Some(time) => time,
+            None => self.logical(started),
+        };
         self.program_time = now;
         // An enabled watchdog bounds the scan from its start; a paused resource runs no scan, so
         // a pause never counts against it (spec 34 STATE-07).
@@ -337,7 +354,11 @@ where
                 self.restarts.reset();
                 // The next boundary of the grid, which has passed after a scan that overran its
                 // interval: the next scan is then due at once, on the grid (see `last_boundary`).
-                self.next_boundary = Some(boundary.saturating_add(self.interval()));
+                // On simulation time, the schedule's (specification 46 §6.1 item 2).
+                self.next_boundary = Some(match self.next_simulated_boundary() {
+                    Some(next) => next,
+                    None => boundary.saturating_add(self.interval()),
+                });
             }
             Some(OverrunAction::Restart) => {
                 self.end_trace(TraceEnd::Faulted);

@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::protocol::{
     AttachArguments, Breakpoint, BreakpointLocation, BreakpointLocationsResponseBody,
-    EvaluateResponseBody, IoStateEntry, IoStateEventBody, Scope, Source, StackFrame, Variable,
+    EvaluateResponseBody, IoStateEventBody, Scope, Source, StackFrame, Variable,
     VariablesArguments,
 };
 use trust_runtime::control::endpoint::socket_client::{self, ConnectFailed};
@@ -340,73 +340,7 @@ impl RemoteSession {
 
     pub fn io_state(&mut self) -> RemoteResult<IoStateEventBody> {
         let payload = self.request("io.read", None)?;
-        let snapshot = payload.get("snapshot").cloned().unwrap_or(Value::Null);
-        let scan = snapshot.get("scan").and_then(|scan| scan.as_u64());
-        let parse_entries = |value: &Value| -> Vec<IoStateEntry> {
-            value
-                .as_array()
-                .map(|entries| {
-                    entries
-                        .iter()
-                        .filter_map(|entry| {
-                            let address = entry.get("address")?.as_str()?.to_string();
-                            let name = entry
-                                .get("name")
-                                .and_then(|name| name.as_str())
-                                .map(|name| name.to_string());
-                            let source = entry
-                                .get("source")
-                                .and_then(|source| source.as_str())
-                                .map(|source| source.to_string());
-                            let value_type = entry
-                                .get("valueType")
-                                .or_else(|| entry.get("value_type"))
-                                .or_else(|| entry.get("type"))
-                                .and_then(|value_type| value_type.as_str())
-                                .map(|value_type| value_type.to_string());
-                            let value = entry.get("value")?;
-                            let value_str = if let Some(text) = value.as_str() {
-                                text.to_string()
-                            } else {
-                                value.to_string()
-                            };
-                            let forced = entry
-                                .get("forced")
-                                .and_then(|flag| flag.as_bool())
-                                .unwrap_or(false);
-                            let writable = entry.get("writable").and_then(|flag| flag.as_bool());
-                            Some(IoStateEntry {
-                                name,
-                                address,
-                                source,
-                                value_type,
-                                value: value_str,
-                                forced,
-                                writable,
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        };
-        let inputs = snapshot
-            .get("inputs")
-            .map(parse_entries)
-            .unwrap_or_default();
-        let outputs = snapshot
-            .get("outputs")
-            .map(parse_entries)
-            .unwrap_or_default();
-        let memory = snapshot
-            .get("memory")
-            .map(parse_entries)
-            .unwrap_or_default();
-        Ok(IoStateEventBody {
-            scan,
-            inputs,
-            outputs,
-            memory,
-        })
+        Ok(IoStateEventBody::from_read(&payload))
     }
 
     /// `io.write` of `value` at `address`, sent again while the runtime is busy

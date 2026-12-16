@@ -28,6 +28,7 @@ members = [
     "crates/trust-platform-esp32",
     "crates/trust-platform-memory",
     "crates/trust-platform-net",
+    "crates/trust-platform-wasm",
     "crates/trust-s7",
     "crates/trust-modbus",
     "crates/trust-enip",
@@ -113,6 +114,9 @@ urlencoding = "2.1.3"
 percent-encoding = "2.3.2"
 roxmltree = "0.21.1"
 wasm-bindgen = "0.2.129"
+# The engine the WebAssembly runtime's conformance tests host the runtime's module on (specification 44
+# NX-19): an interpreter in Rust, without the text format.
+wasmi = { version = "2.0.6", default-features = false, features = ["stable", "std", "validate", "auto-dispatch"] }
 
 # Control-system mathematics (crates/trust-control-math)
 nalgebra = "0.34.2"

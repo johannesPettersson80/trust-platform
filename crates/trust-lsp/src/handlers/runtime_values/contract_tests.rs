@@ -187,6 +187,38 @@ fn locals_globals_and_retain_are_kept_separate() {
     assert!(!values.locals.contains_key("global"));
 }
 
+/// Catches a function block instance shown as `= TON`: the runtime names a structured variable's
+/// type as its value and lists its members under a nonzero `variablesReference` (specification 14
+/// §7.1.2), so it has no value of its own, while a value beside it keeps its own.
+#[test]
+fn a_variable_with_members_shows_no_value() {
+    let (values, _) = fetch(
+        vec![
+            scopes(&[("locals", 10)]),
+            ok(json!({
+                "variables": [
+                    { "name": "Timer1", "value": "TON", "type": "TON", "variablesReference": 7 },
+                    { "name": "Count", "value": "DInt(3)", "type": "DINT", "variablesReference": 0 },
+                    { "name": "Done", "value": "Bool(true)" },
+                ]
+            })),
+        ],
+        None,
+        1,
+        &[],
+    );
+    let values = values.expect("runtime values");
+    assert_eq!(values.locals.get("Timer1"), None);
+    assert_eq!(
+        values.locals.get("Count").map(String::as_str),
+        Some("DInt(3)")
+    );
+    assert_eq!(
+        values.locals.get("Done").map(String::as_str),
+        Some("Bool(true)")
+    );
+}
+
 #[test]
 fn known_scope_names_are_trimmed_and_case_insensitive() {
     let (values, _) = fetch(

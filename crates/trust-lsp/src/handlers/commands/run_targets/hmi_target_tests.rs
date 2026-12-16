@@ -4,6 +4,7 @@
 use serde_json::{json, Value};
 
 use super::super::{execute, RUN_TARGETS_COMMAND};
+use crate::state::ServerState;
 
 fn snapshot(
     mode: &str,
@@ -25,6 +26,7 @@ fn snapshot(
 
 fn target_of(snapshot: Value) -> Value {
     let answer = execute(
+        &ServerState::new(),
         RUN_TARGETS_COMMAND,
         vec![json!({ "action": "hmiTarget", "snapshot": snapshot })],
     );

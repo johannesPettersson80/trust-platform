@@ -17,6 +17,7 @@ import {
   type RuntimeTarget,
 } from "../runtimeTarget";
 import { getControlAuthToken } from "../runtimeAuth";
+import { projectRequest } from "../projectRequest";
 import { RuntimeControlError } from "../runtimeControlClient";
 import { localSimControl } from "../simControl";
 import {
@@ -902,9 +903,12 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
       await refreshNetworkCanvasPanel();
       break;
     case "runtimeDisconnect":
-      // Disconnect drops OUR connection (ends the attach session) — it never kills a remote we
-      // don't own.
+      // Disconnect drops OUR connection (ends the attach session, and the window's connection to this runtime that the
+      // controller bar shows, specification 25 §6.1) — it never kills a remote we don't own.
       await runtimeLifecycleService.stopRuntime();
+      if (typeof message.endpoint === "string" && message.endpoint.trim()) {
+        await projectRequest("trust-lsp.runTargets", { action: "controllerDisconnect", endpoint: message.endpoint });
+      }
       lastFailure = undefined;
       await refreshNetworkCanvasPanel();
       break;

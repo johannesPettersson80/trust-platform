@@ -63,6 +63,8 @@ this skill does not authorize intermediate checks or retries.
     log that ends in signal 9 (SIGKILL) points at the doc folder before the builder's load.
   - `CHIPS=1` also runs CI's portable lane for both chip targets: `trust-runtime-core` without
     default features, plus the board adapter, `trust-board-fixture` and `trust-runtime-services`.
+    It runs the lane of the WebAssembly runtime too (`wasm32-unknown-unknown`: the core, then
+    `trust-platform-wasm` and the services), which `CHIPS=wasm` runs alone.
     Run it for every change to those crates, and `CHIPS=fw-<chip>` for a change to that chip's
     firmware: a pull request's quick tier has neither lane (specification 22, "Pull-request tiers").
   - `UPDATE_LOCK=1` lets cargo add new dependencies to `Cargo.lock` and copies the lock back.

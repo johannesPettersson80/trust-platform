@@ -3,7 +3,7 @@
 //! `tests/native_rust_module_rules.rs`'s.
 
 use super::super::call_graph::{CallGraph, Function};
-use super::{is_inexact_math, rust_cycles, target_math};
+use super::{is_inexact_math, rust_cycles, target_math, wasm_changing_static};
 
 /// A graph of the functions `names`, at consecutive addresses, with the calls `edges`.
 fn graph(names: &[(&str, &str)], edges: &[(usize, usize)]) -> CallGraph {
@@ -95,4 +95,38 @@ fn target_math_is_named_outside_the_program_library() {
         &[(0, 2), (1, 2), (0, 3)],
     ));
     assert_eq!(found, [("rules::wave".to_string(), "sin".to_string())]);
+}
+
+#[test]
+fn a_webassembly_modules_writable_segments_name_their_statics() {
+    // RU-13 on the WebAssembly target (specification 44 §4.4): the link keeps each `static` in a
+    // data segment of its own, named after its section and its symbol, so a segment of `.data`,
+    // `.bss`, `.tdata` or `.tbss`, and `.data.rel.ro`, which a CPU's module places in `.data`, is a
+    // `static` that changes, named without its hash; read-only data is none. Catches a check that
+    // lets a zero-initialized `static` (`.bss`) through, or refuses a constant table (`.rodata`).
+    let calls = "_ZN5rules5CALLS17h0123456789abcdefE";
+    for (segment, section) in [
+        (format!(".bss.{calls}"), ".bss"),
+        (format!(".data.{calls}"), ".data"),
+        (format!(".data.rel.ro.{calls}"), ".data"),
+        (format!(".tdata.{calls}"), ".tdata"),
+        (format!(".tbss.{calls}"), ".tbss"),
+    ] {
+        assert_eq!(
+            wasm_changing_static(&segment),
+            Some(("rules::CALLS".to_string(), section.to_string())),
+            "{segment}"
+        );
+    }
+    assert_eq!(
+        wasm_changing_static(".tdata"),
+        Some((".tdata".to_string(), ".tdata".to_string()))
+    );
+    for segment in [
+        format!(".rodata.{calls}"),
+        ".rodata".to_string(),
+        ".rodata..Lanon.1".to_string(),
+    ] {
+        assert_eq!(wasm_changing_static(&segment), None, "{segment}");
+    }
 }

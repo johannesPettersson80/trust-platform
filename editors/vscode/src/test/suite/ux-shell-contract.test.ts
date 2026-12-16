@@ -1236,7 +1236,7 @@ suite("Phase 4 — Live Values (v5 shell)", () => {
   test("Live Values renders visible data-type labels instead of hidden value inference", () => {
     const web = readSrc("ioPanel.webview.js");
     for (const [name, source] of [["ioPanel.webview.js", web]] as const) {
-      // The debug adapter names the type, by the address's size when the runtime names none (io_values_tests.rs).
+      // The debug adapter names the type, by the address's size when the runtime names none (live_rows_tests.rs).
       assert.ok(
         source.includes("entry.valueType") &&
           !source.includes("typeFromAddress") &&
@@ -1779,13 +1779,15 @@ suite("Phase 4 — Live Values (v5 shell)", () => {
         managedAttach.includes("runtimeLifecycleService.connectRemote("),
       "managed Start must label Live Values with the same name shown in the sidebar Target"
     );
-    // A remote is reached at its run endpoint and the project's own runtime through trust-runtime (F27); both pass the
-    // label.
+    // A remote is reached at its endpoint and the project's own runtime through trust-runtime (F27); the bar's Debug
+    // passes the target's name to both.
+    const actions = readSrc("controllerActions.ts");
     assert.ok(
-      home.includes("runtimeLifecycleService.connectRemote(selected.runEndpoint, selected.label)") &&
-        home.includes("runtimeLifecycleService.connectProjectRuntime(selected.label)"),
-      "sidebar Connect must pass its selected target label into Live Values"
+      actions.includes("runtimeLifecycleService.connectProjectRuntime(target.name)") &&
+        /runtimeLifecycleService\.connectRemote\(\s*target\.endpoint \?\? "",\s*target\.name,/.test(actions),
+      "the bar's Debug must pass its selected target label into Live Values"
     );
+    assert.ok(home.includes("performControl("), "the sidebar's controls are performed by the controller actions");
     assert.ok(
       inspector.includes('type: "runtimeConnect"') &&
         inspector.includes("label: str(node.data.label)") &&
@@ -1918,8 +1920,8 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
       "a shared selected-runtime store exists"
     );
     assert.ok(
-      readSrc("trustHomeView.ts").includes("getSelectedRuntimeId"),
-      "the sidebar reads the shared selected-target store"
+      readSrc("controllerBar.ts").includes("getSelectedRuntimeId"),
+      "the controller model, which the sidebar draws, reads the shared selected-target store"
     );
   });
 
@@ -2339,22 +2341,26 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
 });
 
 suite("Phases 8–10 — honest backend gating (no fakes, no dead buttons)", () => {
-  test("Deploy is visible in the action row but disabled with a reason until supported", () => {
-    // Not a registered palette command …
+  test("Download and Online Change are the bar's Transfer controls, decided and sent by the language server", () => {
+    // Not a registered palette command: the bar's Transfer row is their one place (specification 25 §6.1).
     for (const [command, title] of commandTitles(loadPackageJson())) {
       assert.ok(
         !/send to plc|deploy to/i.test(title),
-        `${command} must not expose a deploy action before the backend exists`
+        `${command} must not expose a deploy action beside the controller bar`
       );
     }
-    const view = readSrc("trustHomeView.ts");
+    const bar = readSrc("controllerBarView.ts");
+    const actions = readSrc("controllerActions.ts");
     assert.ok(
-      view.includes('id="deploy"') &&
-        view.includes("Deploy is not available for this target yet.") &&
-        view.includes("enabled: false"),
-      "Deploy must keep its fixed action-row position but be disabled with a plain reason until backend support is real"
+      bar.includes('${control("download")}${control("onlineChange")}') && bar.includes('aria-label="Transfer"'),
+      "Download and Online Change keep their place in the Transfer row"
     );
-    assert.ok(!/send to plc/i.test(view), "the sidebar must not use the old Send to PLC wording");
+    assert.ok(
+      actions.includes('action: "controllerDeploy"') && actions.includes("ensureToolchain(context)"),
+      "a Download or an Online Change is built and sent by the language server, after the toolchain check"
+    );
+    const view = readSrc("trustHomeView.ts");
+    assert.ok(!/send to plc/i.test(view) && !/send to plc/i.test(bar), "the sidebar must not use the old Send to PLC wording");
   });
 
   test("Compile state uses icon + token role, and clean compile settles to neutral", () => {
@@ -2387,40 +2393,23 @@ suite("Phases 8–10 — honest backend gating (no fakes, no dead buttons)", () 
     );
   });
 
-  test("sidebar four-button state table is explicit and has one primary source of truth", () => {
+  test("the sidebar draws the language server's controller bar and keeps no state table of its own", () => {
+    // Specification 25 §6.1: the language server decides every control's label, availability, reason, question and
+    // request; the sidebar draws the answer. Catches a second copy of those rules in TypeScript.
     const view = readSrc("trustHomeView.ts");
-    for (const fn of [
-      "compileButtonState",
-      "runtimeActionButtonState",
-      "debugButtonState",
-      "deployButtonState",
-    ]) {
-      assert.ok(view.includes(`function ${fn}`), `${fn} must own one sidebar button state table`);
+    for (const fn of ["runtimeActionButtonState", "debugButtonState", "deployButtonState", "runManagedAction"]) {
+      assert.ok(!view.includes(`function ${fn}`) && !view.includes(`${fn}(`), `${fn} must be gone: the bar decides it`);
     }
     assert.ok(
-      view.includes('case "start"') &&
-        view.includes('case "connect"') &&
-        view.includes('variant: enabled ? "filled" : "outline"') &&
-        view.includes('tone: enabled ? "primary" : "disabled"'),
-      "Start/Connect are the only runtime actions that become filled primary buttons"
+      view.includes("${CONTROLLER_BAR_MARKUP}") &&
+        view.includes("${CONTROLLER_BAR_SCRIPT}") &&
+        view.includes("drawBar(msg.bar, msg.message)"),
+      "the sidebar draws the bar of its state message"
     );
+    const bar = readSrc("controllerBarView.ts");
     assert.ok(
-      view.includes('case "stop"') &&
-        view.includes('case "disconnect"') &&
-        view.includes('tone: "neutral"') &&
-        view.includes('variant: "outline"'),
-      "Stop/Disconnect must stay neutral outlined routine actions"
-    );
-    assert.ok(
-      view.includes("setButton(compileEl") &&
-        view.includes("setButton(actionEl") &&
-        view.includes("setButton(debugEl") &&
-        view.includes("setButton(deployEl"),
-      "all four buttons must be projected from typed button-state objects"
-    );
-    assert.ok(
-      !view.includes("🐞") && !view.includes("⚒") && !view.includes("⤓") && !view.includes("▶"),
-      "the four-button row must not use emoji/text glyphs; Codicons carry the shape"
+      !bar.includes("🐞") && !bar.includes("⚒") && !bar.includes("⤓") && !bar.includes("▶"),
+      "the bar must not use emoji/text glyphs; Codicons carry the shape"
     );
   });
 
@@ -2442,21 +2431,23 @@ suite("Phases 8–10 — honest backend gating (no fakes, no dead buttons)", () 
   });
 
   test("managed local runtimes are projected into the sidebar Target from the fleet lifecycle", () => {
-    const src = readSrc("trustHomeView.ts");
+    const model = readSrc("controllerBar.ts");
+    const actions = readSrc("controllerActions.ts");
     // The sidebar lists real managed runtimes + drives Start/Stop
     // through the fleet lifecycle — no fake static "Local runtime" entry, no false advertising.
     assert.ok(
-      src.includes("listManagedRuntimes"),
+      model.includes("listManagedRuntimes"),
       "the sidebar must list managed runtimes from the fleet lifecycle"
     );
     assert.ok(
-      src.includes("startManagedRuntime") && src.includes("stopManagedRuntime"),
+      actions.includes("startManagedRuntime") && actions.includes("stopManagedRuntime"),
       "a selected managed runtime Start/Stop must drive the fleet lifecycle (we own it)"
     );
     assert.ok(
-      src.includes("attachManagedRuntimeAfterStart"),
+      actions.includes("attachManagedRuntimeAfterStart"),
       "managed Start must use the shared attach helper so Live Values can write/force without manual token setup"
     );
+    const src = readSrc("trustHomeView.ts");
     const helper = readSrc("managedRuntimeSession.ts");
     assert.ok(
       helper.includes("runtimeLifecycleService.connectRemote(") &&
@@ -2492,12 +2483,17 @@ suite("Phases 8–10 — honest backend gating (no fakes, no dead buttons)", () 
 suite("Phase 6 — Update running simulation (simulator-only)", () => {
   test("Update running simulation is sim-only, gated on a real source change, wired to the update command", () => {
     const src = readSrc("trustHomeView.ts");
-    // sim-only + running + an actual change
+    const actions = readSrc("controllerActions.ts");
+    // The language server offers the Simulator's Online Change only while it runs with a saved change (specification 25
+    // §6.1 and §6.3); the sidebar tells it whether one waits.
     assert.ok(
-      /selected\.kind === "simulator"/.test(src) &&
-        /selected\.status === "running"/.test(src) &&
-        /this\.sourceChanged/.test(src),
-      "canApply must require simulator + running + a real source change"
+      src.includes("controllerModel.setSavedChange(this.sourceChanged)"),
+      "the bar's rules must learn whether a saved source change waits"
+    );
+    assert.ok(
+      actions.includes("control.request ? deploy(context, view, control, confirmed) : hooks.updateSimulator()") &&
+        src.includes("updateSimulator: () => this.applyChanges()"),
+      "the Simulator's Online Change, which has no request of the language server's, is the update"
     );
     // wired to the existing debug adapter update request, not a fake
     assert.ok(
@@ -2518,8 +2514,8 @@ suite("Phase 6 — Update running simulation (simulator-only)", () => {
       "Update running simulation shows the debug adapter's summary of a failed reload (specification 25 §6.3), with no copy of its rule"
     );
     assert.ok(
-      /if \(isReloadSuccess\(result\)\)[\s\S]*this\.sourceChanged = false/.test(src) &&
-        /else[\s\S]*this\.sourceChanged = true/.test(src),
+      /if \(isReloadSuccess\(result\)\) \{\s*this\.sourceChanged = false;/.test(src) &&
+        /this\.sourceChanged = true;\s*return \{ message: `Update failed:/.test(src),
       "Update running simulation must clear pending state only after a successful update and keep retry visible on failure"
     );
     // change detection is save-based (honest), and reset on Start/Apply
@@ -2625,7 +2621,7 @@ suite("Phase 8 — Compile (authoritative project validation)", () => {
     );
     const view = readSrc("trustHomeView.ts");
     assert.ok(
-      view.includes('id="compile"') &&
+      readSrc("controllerBarView.ts").includes('id="compile"') &&
         view.includes("CHECK_PROGRAM_COMMAND") &&
         CHECK_PROGRAM_COMMAND === "trust-lsp.checkProgram",
       "the sidebar Compile control must invoke the backend check command"
@@ -2704,15 +2700,15 @@ suite("Phase 8 — Compile (authoritative project validation)", () => {
     assert.strictEqual(properties["trust.testRunner.executablePath"]?.title, "Test runner path");
   });
 
-  test("action row has a real narrow-width collapse rule", () => {
-    const view = readSrc("trustHomeView.ts");
+  test("the controller bar has a real narrow-width collapse rule", () => {
+    const bar = readSrc("controllerBarView.ts");
     assert.ok(
-      /@media\s*\(max-width:\s*245px\)\s*\{[\s\S]*\.action-button \.label\s*\{\s*display:\s*none;\s*\}/.test(view),
-      "action labels must collapse below the sidebar width threshold instead of wrapping or clipping"
+      /@media\s*\(max-width:\s*245px\)\s*\{[\s\S]*\.control \.label,[\s\S]*display:\s*none;/.test(bar),
+      "control labels must collapse below the sidebar width threshold instead of wrapping or clipping"
     );
     assert.ok(
-      /@media\s*\(max-width:\s*245px\)\s*\{[\s\S]*\.action-button\s*\{[\s\S]*min-height:\s*32px/.test(view),
-      "action buttons must tighten vertically in the narrow sidebar state"
+      /\.control,\s*\.session-button\s*\{[^}]*min-height:\s*32px/.test(bar),
+      "controls keep a height of at least 32 px"
     );
   });
 });
@@ -2983,7 +2979,7 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
         !/\\.trust-button--primary\\s*{[^}]*background:\\s*var\\(--trust-accent\\)/s.test(theme),
       "filled primary buttons must not use focusBorder/accent as their background"
     );
-    const sidebar = readSrc("trustHomeView.ts");
+    const sidebar = readSrc("trustHomeView.ts") + readSrc("controllerBarView.ts");
     assert.ok(
       sidebar.includes("background: var(--trust-action-primary-bg)") &&
         !/\\.action-button(?:\\.primary|\\[data-variant=\"filled\"\\])\\s*{[^}]*background:\\s*var\\(--trust-accent\\)/s.test(sidebar),

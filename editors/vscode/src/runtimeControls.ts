@@ -1,19 +1,13 @@
 import * as vscode from "vscode";
 
+import { controllerModel, type ControllerBar, type ControllerView } from "./controllerBar";
 import {
   runtimeLifecycleService,
   type RuntimeLifecycleSnapshot,
 } from "./runtimeLifecycle";
-import { listManagedRuntimes, onDidChangeManagedRuntimes } from "./localRuntime";
 import { LatestRefreshCoordinator } from "./networkCanvas/refreshCoordinator";
 import {
-  getSelectedRuntimeId,
-  onDidChangeSelectedRuntime,
-} from "./selectedRuntime";
-import {
-  resolveRunTargets,
   SIMULATOR_RUNTIME_ID,
-  toModelSnapshot,
   type SelectedRuntime,
 } from "./trustHomeModel";
 import { workspaceHasReadableTrustProject } from "./workspaceProject";
@@ -36,7 +30,7 @@ export interface StatusBarView {
 
 // §UX (reset 2026-06-22) — the status bar is PASSIVE. It shows the ACTIVE runtime's honest state and,
 // on click, reveals the truST sidebar. It contributes NO Start/Stop command: there is exactly ONE
-// run surface (the sidebar action row / canvas runtime node). Never fabricate running/connected.
+// run surface (the sidebar's controller bar / canvas runtime node). Never fabricate running/connected.
 
 export function registerRuntimeControls(context: vscode.ExtensionContext): void {
   const item = vscode.window.createStatusBarItem(
@@ -51,7 +45,7 @@ export function registerRuntimeControls(context: vscode.ExtensionContext): void 
   let speedTimer: NodeJS.Timeout | undefined;
 
   const refresh = statusRefresher(
-    async () => statusText(context, await runtimeLifecycleService.snapshot()),
+    async () => statusText(await runtimeLifecycleService.snapshot(), controllerModel.current()),
     (view) => {
       item.text = view.text;
       item.command = "trust.home.focus";
@@ -86,18 +80,9 @@ export function registerRuntimeControls(context: vscode.ExtensionContext): void 
     })
   );
 
+  // The controller model follows the lifecycle, the shared selection and the managed runtimes, and reads the bar.
   context.subscriptions.push(
-    runtimeLifecycleService.onDidChange(() => {
-      void refresh();
-    })
-  );
-  context.subscriptions.push(
-    onDidChangeSelectedRuntime(() => {
-      void refresh();
-    })
-  );
-  context.subscriptions.push(
-    onDidChangeManagedRuntimes(() => {
+    controllerModel.onDidChange(() => {
       void refresh();
     })
   );
@@ -137,38 +122,19 @@ export function statusRefresher(
   return () => refreshes.request(async () => show(await read()));
 }
 
-/** What the status bar shows for a lifecycle snapshot and the shared target selection. */
+/** What the status bar shows for a lifecycle snapshot and the controller bar of the selected target: the target's name
+ * and the bar's state, as the sidebar shows them (specification 25 §6.9). */
 export async function statusText(
-  context: vscode.ExtensionContext,
-  snapshot: RuntimeLifecycleSnapshot
+  snapshot: RuntimeLifecycleSnapshot,
+  view: ControllerView | undefined
 ): Promise<StatusBarView> {
   if (!(await workspaceHasReadableTrustProject())) {
     return { text: "$(circle-outline) truST: No project", simulatorRunning: false, speedBehind: false };
   }
-  const managed = await listManagedRuntimes(context);
-  const targets = await resolveRunTargets({
-    snapshot: toModelSnapshot(snapshot),
-    managed,
-    selectedId: getSelectedRuntimeId(),
-  });
-  // The language server names the runtime the extension is connected to, when it is connected to one, and says whether it
-  // answered Connect but keeps debugging disabled: then the bar says so, as Live Values does (specification 25, §4.4).
-  if (targets.connectedLabel) {
-    const label = targets.connectedLabel;
-    if (targets.connectedDebuggingDisabled) {
-      return {
-        text: `$(plug) truST: ${label} · debugging disabled`,
-        simulatorRunning: false,
-        speedBehind: false,
-      };
-    }
-    return {
-      text: `$(plug) truST: ${label} connected`,
-      simulatorRunning: false,
-      speedBehind: false,
-    };
+  if (!view) {
+    return { text: "$(circle-outline) truST", simulatorRunning: false, speedBehind: false };
   }
-  const selected = targets.selected;
+  const selected = view.targets.selected;
   const speed = isRunningSimulator(selected) ? await readSelectedSimulatorSpeed(snapshot) : undefined;
   // Each read that gets a status announces it. This read is the only source of the speed event: no timer of its own.
   if (speed) announceSimulationSpeedRead({ runtimeId: selected.id, ...speed });
@@ -176,7 +142,27 @@ export async function statusText(
     // A stopped simulator runs at no speed: its labels drop the speed and keep "Simulation" (specification 35, B9.2).
     announceSimulationSpeedRead({ runtimeId: selected.id, simulated: true, configured: 1, speedText: "", speedBehind: false });
   }
-  return selectedStatusView(selected, speed);
+  if (speed || !view.bar) {
+    return selectedStatusView(selected, speed);
+  }
+  return { text: barStatusText(selected, view.bar), simulatorRunning: isRunningSimulator(selected), speedBehind: false };
+}
+
+/** The bar's state after the target's name; the bar's tone picks the icon. */
+export function barStatusText(selected: SelectedRuntime, bar: ControllerBar): string {
+  const icon =
+    selected.status === "starting"
+      ? "$(sync~spin)"
+      : bar.tone === "running"
+        ? "$(circle-filled)"
+        : bar.tone === "paused"
+          ? "$(debug-pause)"
+          : bar.tone === "faulted"
+            ? "$(error)"
+            : bar.session?.id === "disconnect"
+              ? "$(plug)"
+              : "$(circle-outline)";
+  return `${icon} truST: ${statusTargetLabel(selected)} ${bar.state.toLowerCase()}`;
 }
 
 /** The selected target's status, with the simulator's speed while it runs (specification 35, B9.2: "Simulator ×10"). The words,
