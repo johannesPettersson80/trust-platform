@@ -8,9 +8,10 @@ name: Release
 # for main's CI. Otherwise, after main's CI passed for the push, the commit it checked is released
 # when its version has no complete release yet: the tag, the GitHub release and the Marketplace follow
 # the builds and tests, and nobody pushes a tag. A pull request of the full tier that changes what the
-# packages hold, and every night main's newest commit, build the linux-x64 package and run the acceptance
-# journeys on it (specification 22, "Pull-request tiers"). Every job checks out the plan's commit, never
-# the branch's newest one.
+# packages hold builds the linux-x64 package and runs the acceptance journeys on it, and every night main's
+# newest commit builds the linux-x64 and win32-x64 packages and runs the journeys on each, the win32-x64
+# package's on Windows (specification 22, "Pull-request tiers"). Every job checks out the plan's commit,
+# never the branch's newest one.
 run-name: >-
   ${{ github.event_name == 'workflow_run'
   && format('Release after CI of {0}', github.event.workflow_run.head_sha)
@@ -82,9 +83,12 @@ jobs:
       rehearsal_run: ${{ steps.plan.outputs.rehearsal_run }}
       rehearsal_artifact: ${{ steps.plan.outputs.rehearsal_artifact }}
       # The matrices of the toolchain-bundle and build jobs: every platform for a rehearsal or a release, linux-x64 for
-      # a package (specification 24); release_plan.TARGETS holds the platforms.
+      # a pull request's package, linux-x64 and win32-x64 for the nightly packages (specification 24);
+      # release_plan.TARGETS holds the platforms. The acceptance job's: the packages whose journeys run, each on its
+      # build's system: linux-x64, and for the nightly packages win32-x64 too.
       toolchain_targets: ${{ steps.plan.outputs.toolchain_targets }}
       build_targets: ${{ steps.plan.outputs.build_targets }}
+      acceptance_targets: ${{ steps.plan.outputs.acceptance_targets }}
     steps:
       # The plan never runs a fork's code. It runs the workflow's own commit, which after main's CI or
       # for a push is main's and for a pull request from this repository is its merge commit, and reads
@@ -706,14 +710,20 @@ jobs:
             trust-lsp-${{ matrix.platform }}.zip
 
   acceptance:
-    # The shipped user paths on the linux-x64 package this run built, before anything is rehearsed or published
-    # (specification 22, "Acceptance journeys on the packaged extension"): a fresh VS Code, an empty truST data folder, no
-    # Rust toolchain, each journey at 1x. The journal and screenshots of every step are kept, also when a journey fails.
-    name: Acceptance journeys (linux-x64)
+    # The shipped user paths on the packages this run built, before anything is rehearsed or published (specification
+    # 22, "Acceptance journeys on the packaged extension"): a fresh VS Code, an empty truST data folder, no Rust
+    # toolchain, each journey at 1x. The plan names the packages: linux-x64, and every night win32-x64 too, whose
+    # journeys run on Windows. The journal and screenshots of every step are kept, also when a journey fails.
+    name: Acceptance journeys (${{ matrix.platform }})
     needs: [plan, release-preflight, build]
     if: ${{ needs.plan.outputs.rehearsal_run == '' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    strategy:
+      # The journeys of one package never stop the other's.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.acceptance_targets) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -727,22 +737,25 @@ jobs:
           cache: 'npm'
           cache-dependency-path: editors/vscode/package-lock.json
 
-      - name: Take the linux-x64 package
+      - name: Take the package
         uses: actions/download-artifact@v8
         with:
-          name: vsix-linux-x64
+          name: vsix-${{ matrix.platform }}
           path: ${{ runner.temp }}/vsix
 
       - name: Build the journeys
         working-directory: editors/vscode
+        shell: bash
         run: |
           npm ci --no-audit --no-fund
           npx tsc -p ./
 
       - name: Install a virtual display
+        if: runner.os == 'Linux'
         run: bash "$GITHUB_WORKSPACE/scripts/ci_apt_install.sh" xvfb
 
       - name: Run the acceptance journeys
+        if: runner.os == 'Linux'
         working-directory: editors/vscode
         run: |
           set -euo pipefail
@@ -750,15 +763,35 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             npm run acceptance -- --vsix "${vsix}" --out "${RUNNER_TEMP}/acceptance"
 
-      # Evidence of the journeys, whose verdict is the step above: tried twice, and a failed upload never fails the job
-      # (G146; specification 22).
+      # On Windows the journeys run on the runner's own desktop, set to the 1920x1080 of Xvfb's screen, so that VS Code
+      # opens its window at the size it has on Linux. As on a user's computer, no folder on PATH holds sh.exe (Git's
+      # tools), and the temporary folder, which holds the run's profiles, extensions, projects and truST data folder, is
+      # under a path with a space, as under a user name with one. node starts the runner, as `npm run acceptance` does.
+      - name: Run the acceptance journeys (Windows)
+        if: runner.os == 'Windows'
+        working-directory: editors/vscode
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'sh.exe')) }) -join ';'
+          if (Get-Command sh -ErrorAction SilentlyContinue) { throw "sh is still on PATH" }
+          $temp = Join-Path $env:RUNNER_TEMP 'temp with space'
+          New-Item -ItemType Directory -Force $temp | Out-Null
+          $env:TEMP = $temp
+          $env:TMP = $temp
+          $vsix = (Get-ChildItem "$env:RUNNER_TEMP\vsix\*.vsix" | Select-Object -First 1).FullName
+          node out/acceptance/runAcceptance.js --vsix $vsix --out "$env:RUNNER_TEMP\acceptance"
+          exit $LASTEXITCODE
+
+      # Evidence of the journeys, whose verdict is the step that ran them: tried twice, and a failed upload never fails
+      # the job (G146; specification 22). Each package's journals keep their own name, which GitHub requires of one run.
       - name: Keep the journals and screenshots
         id: journals
         if: ${{ always() }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: acceptance-journeys
+          name: acceptance-journeys-${{ matrix.platform }}
           path: ${{ runner.temp }}/acceptance
           retention-days: 30
           if-no-files-found: warn
@@ -768,7 +801,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: acceptance-journeys
+          name: acceptance-journeys-${{ matrix.platform }}
           overwrite: true
           path: ${{ runner.temp }}/acceptance
           retention-days: 30

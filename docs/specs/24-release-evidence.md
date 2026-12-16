@@ -226,13 +226,18 @@ crates, the examples, the libraries, the Cargo manifests and toolchain;
 package, the platform of the hosted runners, and runs the acceptance journeys
 on that package (specification 22, "Acceptance journeys on the packaged
 extension"); it skips the runtime validation, which CI's tests hold. The
-nightly run (03:23 UTC, official repository only) builds the same package from
-`main`'s newest commit and runs the journeys on it. Any other pull request, a
-quick-tier one included, skips the jobs after the workflow's plan. The plan
-names the platforms that the toolchain-bundle and build jobs build: the six of
-the platform support matrix for a rehearsal or a release, linux-x64 for a
-package. Each build starts beside the toolchain-bundle jobs and takes its own
-platform's bundle when it packages the extension, once that platform's bundle
+nightly run (03:23 UTC, official repository only) builds the linux-x64 and
+win32-x64 toolchain bundles and packages from `main`'s newest commit and runs
+the journeys on each package, the win32-x64 package's on Windows (owner, 16
+December 2026). Any other pull request, a quick-tier one included, skips the
+jobs after the workflow's plan. The plan names the platforms that the
+toolchain-bundle and build jobs build: the six of the platform support matrix
+for a rehearsal or a release, linux-x64 for a pull request's package, and
+linux-x64 and win32-x64 for the nightly packages. It also names the packages
+whose journeys the acceptance job runs, each on its build's system: linux-x64,
+and for the nightly packages win32-x64 too. Each build starts beside the
+toolchain-bundle jobs and takes its own platform's bundle when it packages the
+extension, once that platform's bundle
 job has uploaded it (`scripts/wait_for_run_artifact.py`); a bundle job that ends
 without it fails that build at once. The build takes the bundle from the listing
 of the run's artifacts that the wait read, GitHub's REST API: the run's own

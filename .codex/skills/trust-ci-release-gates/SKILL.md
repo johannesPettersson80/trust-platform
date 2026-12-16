@@ -46,7 +46,8 @@ can, so a finding costs a fix in its own pull request, never another release rou
    carries the label `full-ci`. Add the label before the push, since a run sees the labels of the
    push that started it (a re-run sees the same), when the risk lies on another system or in the
    packaged extension (step 8, a user journey).
-   The nightly Release run builds `main`'s package and runs the journeys on it. Wait for all of a
+   The nightly Release run builds `main`'s linux-x64 and win32-x64 packages and runs the journeys
+   on each, the Windows package's on Windows. Wait for all of a
    pull request's runs with one waiter, and after a merge for `main`'s. A red check: read its log, fix the cause in the same pull
    request, push. A failure without a code cause is a flake: record it with its log on the
    checklist and fix it as its own item; re-run a job only when its log shows an infrastructure
@@ -79,12 +80,14 @@ can, so a finding costs a fix in its own pull request, never another release rou
 
 The Release workflow's `acceptance` job runs the journeys (the walkthrough, its Try-it experiments,
 Identify from Auto, F23 on the default and a TCP endpoint) on the linux-x64 package it built: every
-night on `main` (03:23 UTC), for a full-tier pull request that changes what the packages hold
+night on `main` (03:23 UTC, there also on the win32-x64 package, on Windows), for a full-tier pull
+request that changes what the packages hold
 (`.github/paths/package.txt`), and for every rehearsal and release before its files are kept or
 published. A pull request that changes the release
 workflow or a script it runs (`.github/paths/release.txt`) is rehearsed with every target. When a
-journey fails, read the `acceptance-journeys` artifact (each step's journal entry and screenshot),
-then run it on the builder: `xvfb-run -a -s "-screen 0 1920x1080x24" npm run acceptance -- --vsix
+journey fails, read the `acceptance-journeys-<platform>` artifact (each step's journal entry and
+screenshot), then run it on the builder; a journey that fails only on win32-x64 runs on a Windows
+runner of a probe branch instead (step 8). On the builder: `xvfb-run -a -s "-screen 0 1920x1080x24" npm run acceptance -- --vsix
 <file> --out <folder> --journey <session>` in `editors/vscode` after `npm ci` and `npx tsc -p ./`.
 The pre-push hook refuses only a direct push to `main` and a pushed release tag; every other push
 goes through.

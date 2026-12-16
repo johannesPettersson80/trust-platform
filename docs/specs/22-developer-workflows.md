@@ -590,10 +590,11 @@ and fails on the failed Tier job.
 
 After a merge, `main`'s CI and Salsa Hardening's two gates run the full tier,
 one run at a time as before ("Pull-request checks and change detection"). Every
-night the Release workflow builds `main`'s linux-x64 package and runs the
-acceptance journeys on it (03:23 UTC), and Salsa Hardening runs Miri and the
-extended fuzzing as before (02:00 UTC). A failure in any of them is fixed
-before anything else merges, as a red `main` is.
+night the Release workflow builds `main`'s linux-x64 and win32-x64 packages and
+runs the acceptance journeys on each, the win32-x64 package's on Windows (03:23
+UTC; "Acceptance journeys on the packaged extension"), and Salsa Hardening runs
+Miri and the extended fuzzing as before (02:00 UTC). A failure in any of them
+is fixed before anything else merges, as a red `main` is.
 
 ### Acceptance journeys on the packaged extension
 
@@ -616,6 +617,18 @@ and asks `where`, not `sh`, whether a Rust compiler is still found.
 (16 December 2026, checklist G730: on Windows the install failed with
 `spawnSync ... code.cmd EINVAL`, so no journey could run on the Windows
 package.)
+In CI the Release workflow's `acceptance` job runs the journeys on each package
+that its plan names, each on its own system (specification 24): the linux-x64
+package under Xvfb (`xvfb-run`, 1920×1080 at 24 bits), and every night the
+win32-x64 package too, on Windows, where most PLC engineering tools run (owner,
+16 December 2026). The Windows runner's desktop is set to 1920×1080 first, so
+that VS Code opens its window at the size it has on Linux; otherwise the
+desktop is 1024×768 and VS Code's window 1024×720. As on a user's computer, no
+folder on `PATH` holds `sh.exe` (Git's tools), and the temporary folder, which
+holds the run's profiles, extensions, projects and truST data folder, is under
+a path with a space, as under a user name with one. One package's failed
+journeys stop no other's, and the journals and screenshots of each package are
+kept as the artifact `acceptance-journeys-<platform>`.
 When a session's journey ends, passed or failed, it closes the window's
 editors and webviews and then detaches and closes the DevTools sessions it
 opened, before VS Code exits, so that no webview is torn down and no DevTools

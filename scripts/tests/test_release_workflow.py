@@ -310,28 +310,50 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(needs(self.jobs["publish"]), others)
         self.assertEqual(needs(self.jobs["rehearse"]), others)
 
-    def test_the_acceptance_journeys_run_on_the_linux_package_this_run_built(self) -> None:
-        # Specification 22, "Acceptance journeys on the packaged extension": the journeys run on the package that the
-        # build job made for linux-x64, under a virtual display, and their journals and screenshots are kept also when a
-        # journey fails. Catches journeys run on another package or none, and a failure without its evidence.
+    def test_the_acceptance_journeys_run_on_each_package_the_plan_names_on_its_own_system(self) -> None:
+        # Specification 22, "Acceptance journeys on the packaged extension": the journeys run on each package that the
+        # plan names and the build job made, on its own system: linux-x64 under a virtual display of 1920x1080, and
+        # every night win32-x64 on Windows, on the runner's desktop set to the same 1920x1080, with no folder on PATH
+        # that holds sh.exe and with a space in the temporary folder's path. One package's failure stops no other's,
+        # and the journals and screenshots of each are kept under its own name, also when a journey fails. Catches
+        # journeys run on another package or none, the Windows package's journeys run on Linux, the Linux steps run on
+        # Windows, a Linux failure cancelling the Windows journeys, two packages' journals uploaded under one name
+        # (GitHub refuses the second), and a failure without its evidence.
         acceptance = self.jobs["acceptance"]
         self.assertEqual(needs(acceptance), {"plan", "release-preflight", "build"})
+        self.assertIn("include: ${{ fromJSON(needs.plan.outputs.acceptance_targets) }}", acceptance)
+        self.assertEqual(field(acceptance, "runs-on", 4), "${{ matrix.os }}")
+        self.assertEqual(field(acceptance, "fail-fast", 6), "false")
         named = steps(acceptance)
-        self.assertIn("name: vsix-linux-x64", named["Take the linux-x64 package"])
+        self.assertIn("name: vsix-${{ matrix.platform }}", named["Take the package"])
         self.assertIn("npx tsc -p ./", run_block(named["Build the journeys"]))
-        script = run_block(named["Run the acceptance journeys"])
+        self.assertEqual(field(named["Install a virtual display"], "if"), "runner.os == 'Linux'")
+        linux = named["Run the acceptance journeys"]
+        self.assertEqual(field(linux, "if"), "runner.os == 'Linux'")
+        script = run_block(linux)
         self.assertIn('xvfb-run -a -s "-screen 0 1920x1080x24"', script)
         self.assertIn('npm run acceptance -- --vsix "${vsix}" --out "${RUNNER_TEMP}/acceptance"', script)
-        kept = named["Keep the journals and screenshots"]
-        self.assertEqual(field(kept, "if"), "${{ always() }}")
-        self.assertIn("path: ${{ runner.temp }}/acceptance", kept)
+        windows = named["Run the acceptance journeys (Windows)"]
+        self.assertEqual((field(windows, "if"), field(windows, "shell")), ("runner.os == 'Windows'", "pwsh"))
+        script = run_block(windows)
+        self.assertIn("Set-DisplayResolution -Width 1920 -Height 1080 -Force", script)
+        self.assertIn("Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'sh.exe')) }", script)
+        self.assertIn('if (Get-Command sh -ErrorAction SilentlyContinue) { throw "sh is still on PATH" }', script)
+        self.assertIn("$temp = Join-Path $env:RUNNER_TEMP 'temp with space'", script)
+        self.assertIn("$env:TEMP = $temp\n$env:TMP = $temp\n", script)
+        self.assertIn('node out/acceptance/runAcceptance.js --vsix $vsix --out "$env:RUNNER_TEMP\\acceptance"\n'
+                      "exit $LASTEXITCODE\n", script)
+        for name in ("Keep the journals and screenshots", "Keep the journals and screenshots (second attempt)"):
+            self.assertIn("name: acceptance-journeys-${{ matrix.platform }}", named[name])
+            self.assertIn("path: ${{ runner.temp }}/acceptance", named[name])
+        self.assertEqual(field(named["Keep the journals and screenshots"], "if"), "${{ always() }}")
 
     def test_the_plan_chooses_the_platforms_that_are_built(self) -> None:
         # Specification 24: the toolchain-bundle and build jobs build the platforms the plan names, every one for a
         # rehearsal or a release and linux-x64 for a pull request's package. Catches a matrix that ignores the plan, and
         # a package check that also runs the runtime validation, which CI's tests already hold.
         plan = self.jobs["plan"]
-        for name in ("toolchain_targets", "build_targets"):
+        for name in ("toolchain_targets", "build_targets", "acceptance_targets"):
             self.assertIn(f"{name}: ${{{{ steps.plan.outputs.{name} }}}}", plan)
         self.assertIn("include: ${{ fromJSON(needs.plan.outputs.toolchain_targets) }}", self.jobs["toolchain-bundle"])
         self.assertIn("include: ${{ fromJSON(needs.plan.outputs.build_targets) }}", self.jobs["build"])

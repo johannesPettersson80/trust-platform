@@ -259,13 +259,48 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertEqual((release.mode, release.platforms), ("rehearsal", release_plan.ALL_PLATFORMS))
 
     def test_the_nightly_run_packages_mains_newest_commit_in_the_official_repository_only(self) -> None:
-        # Specification 24: every night the linux-x64 package of main's newest commit and its journeys. Catches a
-        # nightly run that builds nothing (the quick tier's skipped journeys would then run only for a release), one
-        # that builds every platform, and a fork's copy of the schedule spending its runners on our package.
+        # Specification 24 and specification 22, "Acceptance journeys on the packaged extension": every night the
+        # linux-x64 and win32-x64 packages of main's newest commit, each bundle and package built on its own platform's
+        # runner as a release builds it, and the journeys of each package on its own system (owner, 16 December 2026).
+        # Catches a nightly run that builds nothing (the quick tier's skipped journeys would then run only for a
+        # release), one that builds the Windows package but runs no journey on it, one that runs the Windows package's
+        # journeys on Linux, one that builds every platform, and a fork's copy of the schedule spending its runners on
+        # our packages.
         nightly = plan(event="schedule", schedule_sha="new")
         self.assertEqual((nightly.mode, nightly.sha, nightly.version, nightly.platforms),
-                         ("package", "new", "0.27.0", ("linux-x64",)))
+                         ("package", "new", "0.27.0", ("linux-x64", "win32-x64")))
+        self.assertEqual(nightly.matrices(), {
+            "toolchain_targets": [
+                {"os": "ubuntu-latest", "platform": "linux-x64"},
+                {"os": "windows-latest", "platform": "win32-x64"},
+            ],
+            "build_targets": [
+                {"os": "ubuntu-latest", "target": "x86_64-unknown-linux-gnu", "platform": "linux-x64", "cross": True},
+                {"os": "windows-latest", "target": "x86_64-pc-windows-msvc", "platform": "win32-x64"},
+            ],
+        })
+        self.assertEqual(nightly.acceptance_targets(), [
+            {"os": "ubuntu-latest", "platform": "linux-x64"},
+            {"os": "windows-latest", "platform": "win32-x64"},
+        ])
         self.assertEqual(plan(event="schedule", schedule_sha="new", repository="someone/fork").mode, "skip")
+
+    def test_every_other_run_runs_the_journeys_on_the_linux_package_only(self) -> None:
+        # Specification 22, "Acceptance journeys on the packaged extension", and specification 24: only the nightly run
+        # runs the win32-x64 package's journeys. A pull request's package, a rehearsal and a release run the linux-x64
+        # package's, on Linux, and a run that builds nothing still names that package, since GitHub refuses a matrix
+        # with nothing in it. Catches the Windows journeys added to every pull request, rehearsal or release, whose
+        # files would then wait for them, and an empty matrix.
+        package = lambda base, head, paths: paths.name == "package.txt"
+        linux = [{"os": "ubuntu-latest", "platform": "linux-x64"}]
+        for result in (
+            plan(event="pull_request", pr_base="base", pr_head="same", pr_head_repository=OFFICIAL, changes=package),
+            plan(event="pull_request", pr_base="base", pr_head="bumped", pr_head_repository=OFFICIAL),
+            plan(event="workflow_dispatch", dispatch_sha="new"),
+            after_ci(),
+            plan(event="merge_group"),
+        ):
+            self.assertEqual(result.acceptance_targets(), linux, result.reason)
 
     def test_the_plan_asks_cis_tier_rules_with_the_labels_the_run_started_with(self) -> None:
         # The Release workflow passes the pull request's labels and the full-tier path list; the plan decides with CI's
@@ -821,6 +856,28 @@ class ReleasePlanTests(unittest.TestCase):
                 written = output.read_text(encoding="utf-8").splitlines()
             for line in expected + ["mode=release", "sha=new", "tag=v0.27.0"]:
                 self.assertIn(line, written)
+
+    def test_the_plan_writes_the_packages_whose_journeys_run(self) -> None:
+        # The Release workflow's acceptance job takes its matrix from `acceptance_targets`. Catches a renamed or missing
+        # output, which fails the acceptance job of every run that builds packages, and a nightly run that writes only
+        # the linux-x64 package's journeys.
+        nightly = release_plan.Plan("package", "new", "0.27.0", "nightly", release_plan.NIGHTLY_PLATFORMS,
+                                    journeys=release_plan.NIGHTLY_PLATFORMS)
+        for result, expected in (
+            (nightly, [{"os": "ubuntu-latest", "platform": "linux-x64"}, {"os": "windows-latest", "platform": "win32-x64"}]),
+            (release_plan.Plan("release", "new", "0.27.0", "built", release_plan.ALL_PLATFORMS),
+             [{"os": "ubuntu-latest", "platform": "linux-x64"}]),
+        ):
+            with tempfile.TemporaryDirectory() as folder:
+                output = Path(folder) / "output"
+                with mock.patch.object(release_plan, "plan", return_value=result), \
+                        mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(release_plan.main(["--event", "schedule"]), 0)
+                written = output.read_text(encoding="utf-8").splitlines()
+            lines = [line for line in written if line.startswith("acceptance_targets=")]
+            self.assertEqual(len(lines), 1, written)
+            self.assertEqual(json.loads(lines[0].split("=", 1)[1]), expected)
 
     def test_a_version_whose_release_the_queue_dropped_stops_the_next_release(self) -> None:
         # Catches a release that skips a version for good: GitHub keeps one waiting run per concurrency

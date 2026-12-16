@@ -10,8 +10,8 @@ Specification 24, "Release rehearsal on pull requests" and "Release after main C
   (`.github/paths/package.txt`: the extension, the crates, the examples, the libraries) builds the
   linux-x64 package, on which the acceptance journeys run (specification 22, "Acceptance journeys on
   the packaged extension"); a quick-tier pull request skips them;
-- the nightly run builds the linux-x64 package of `main`'s newest commit in this repository and runs
-  the journeys on it;
+- the nightly run builds the linux-x64 and win32-x64 packages of `main`'s newest commit in this
+  repository and runs the journeys on each, the win32-x64 package's on Windows;
 - a manual run rehearses the commit it runs on;
 - a merge group releases and rehearses nothing: its pull request was rehearsed, and the release
   follows `main`'s CI on the commit the queue merged; the run only reports its conclusion;
@@ -33,7 +33,8 @@ Specification 24, "Release rehearsal on pull requests" and "Release after main C
   same bytes, and builds every package otherwise.
 
 The plan never publishes; it prints and writes `mode`, `sha`, `version`, `tag`, the matrices of the
-toolchain-bundle and build jobs (`toolchain_targets`, `build_targets`), and for a promoted release the
+toolchain-bundle and build jobs (`toolchain_targets`, `build_targets`) and of the acceptance job
+(`acceptance_targets`), and for a promoted release the
 rehearsal run and the id of its bundle (`rehearsal_run`, `rehearsal_artifact`) to `$GITHUB_OUTPUT`.
 A failed git or API request fails it instead of choosing a mode. `--check-unreleased SHA` instead
 fails when a Release run of SHA already verified its release: the Publish job asks it once it holds
@@ -109,8 +110,11 @@ TARGETS = (
     {"platform": "win32-x64", "toolchain_os": "windows-latest", "os": "windows-latest", "target": "x86_64-pc-windows-msvc"},
 )
 ALL_PLATFORMS = tuple(target["platform"] for target in TARGETS)
-# The platform of the hosted runners, where the acceptance journeys run on the package.
+# The package that a pull request builds, and on which every run that builds packages runs the acceptance journeys.
 PACKAGE_PLATFORMS = ("linux-x64",)
+# The packages of the nightly run, whose journeys run each on its own system: Windows too, where most PLC engineering
+# tools run (owner, 16 December 2026; specification 22, "Acceptance journeys on the packaged extension").
+NIGHTLY_PLATFORMS = ("linux-x64", "win32-x64")
 
 
 @dataclass(frozen=True)
@@ -129,6 +133,8 @@ class Plan:
     version: str
     reason: str
     platforms: tuple[str, ...] = ()
+    # The packages whose acceptance journeys run; empty means PACKAGE_PLATFORMS.
+    journeys: tuple[str, ...] = ()
     # The rehearsal whose files a promoted release publishes; None for every other plan.
     rehearsal: Rehearsal | None = None
     # Why a promotion was not looked up to the end, when its lookup failed; the run prints it as a notice.
@@ -150,6 +156,15 @@ class Plan:
                 for target in chosen
             ],
         }
+
+    def acceptance_targets(self) -> list[dict]:
+        """The include list of the acceptance job: each package whose journeys run, on its build's system, so that the
+        win32-x64 package's journeys run on Windows. Never empty, as the matrices above."""
+        return [
+            {"os": target["os"], "platform": target["platform"]}
+            for target in TARGETS
+            if target["platform"] in (self.journeys or PACKAGE_PLATFORMS)
+        ]
 
 
 def git(*args: str) -> str:
@@ -545,8 +560,8 @@ def plan(
     if event == "schedule":
         if repository != official:
             return Plan("skip", schedule_sha, "", "only the official repository builds the nightly package")
-        return Plan("package", schedule_sha, version_at(schedule_sha), "the nightly package of main and its journeys",
-                    PACKAGE_PLATFORMS)
+        return Plan("package", schedule_sha, version_at(schedule_sha), "the nightly packages of main and their journeys",
+                    NIGHTLY_PLATFORMS, journeys=NIGHTLY_PLATFORMS)
     released = dict(version_at=version_at, tag_commit=tag_commit, release_complete=release_complete,
                     version_commits=version_commits)
     if event == "push":
@@ -698,6 +713,7 @@ def main(argv: Sequence[str] | None = None) -> int:
              f"rehearsal_run={rehearsal.run_id if rehearsal else ''}",
              f"rehearsal_artifact={rehearsal.artifact_id if rehearsal else ''}"]
     lines += [f"{name}={json.dumps(matrix)}" for name, matrix in result.matrices().items()]
+    lines.append(f"acceptance_targets={json.dumps(result.acceptance_targets())}")
     print(f"release plan: {result.mode} ({result.reason})")
     for line in lines:
         print(line)
