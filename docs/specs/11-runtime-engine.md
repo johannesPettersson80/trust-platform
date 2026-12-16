@@ -3846,7 +3846,10 @@ action, so `ctl install --endpoint serial:///dev/ttyACM0 program.trsta` and `ctl
 serial:///dev/ttyACM0 install program.trsta` are the same command.
 
 `ctl install <container> [--restart cold|warm] [--accept-broken-bindings]` installs a program
-on a chip and on a computer alike (specification 34, §11.2 and PORT-05). `<container>` is a
+on a chip and on a computer alike (specification 34, §11.2 and PORT-05). On both, the program
+runs with the project's configuration that the container's record carries: a computer writes it
+into its project's `runtime.toml` and `io.toml` and keeps its own endpoint, token and services
+(specification 34 §11.2, "A computer takes the project's configuration"). `<container>` is a
 file that holds a `TRSTA002` container. The command sends `transfer.begin {bytes, sha256}` with
 the file's length and SHA-256; one `transfer.part {transfer, offset, data, crc32}` for each
 part of the `part_bytes` that begin's reply names (4,096 bytes, and the last part is the rest),
