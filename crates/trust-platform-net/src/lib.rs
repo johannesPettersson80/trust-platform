@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+mod blocks;
 mod client;
 mod control;
 mod discovery;
@@ -22,6 +23,7 @@ mod stack;
 mod time;
 pub mod wpa;
 
+pub use blocks::{BlockLink, BlockSockets, Target, BLOCK_BYTES};
 pub use client::{ClientLink, LinkFull, LinkStatus, Server, LINK_BYTES};
 pub use control::{BUSY_CODE, BUSY_ERROR};
 pub use discovery::Identity;

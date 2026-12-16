@@ -16,6 +16,28 @@ pub struct End {
     leaving: Queue,
 }
 
+impl End {
+    /// Keeps the frames that have arrived at this end and are not yet read, for which `keep` says
+    /// true, and drops the others: a cable that drops what one end sends, or a router that answers
+    /// a frame with a report of its own (see [`End::inject`]).
+    #[allow(
+        dead_code,
+        reason = "only the tests of the blocks use the cable's taps"
+    )]
+    pub fn retain_arrived(&self, mut keep: impl FnMut(&[u8]) -> bool) {
+        self.arriving.borrow_mut().retain(|frame| keep(frame));
+    }
+
+    /// Sends `frame` to the other end of the cable.
+    #[allow(
+        dead_code,
+        reason = "only the tests of the blocks use the cable's taps"
+    )]
+    pub fn inject(&self, frame: Vec<u8>) {
+        self.leaving.borrow_mut().push_back(frame);
+    }
+}
+
 pub fn cable() -> (End, End) {
     let one = Queue::default();
     let other = Queue::default();

@@ -11,6 +11,7 @@ use smoltcp::wire::{DhcpOption, EthernetAddress, HardwareAddress, IpCidr, Ipv4Ad
 use trust_runtime_core::ports::{LinkFrame, MonotonicInstant, WallClock};
 use trust_runtime_services::link::ReplyRefused;
 
+use crate::blocks::{BlockSockets, Blocks, Env, Stage};
 use crate::client::{ClientLink, Clients, Server};
 use crate::control::ControlServer;
 use crate::discovery::Discovery;
@@ -34,6 +35,8 @@ pub struct Network {
     control: Option<ControlServer>,
     /// The connections the I/O drivers keep to their servers.
     clients: Clients,
+    /// The sockets of a program's TCP blocks.
+    blocks: Blocks,
     discovery: Option<Discovery>,
     time: Option<TimeService>,
     /// The time server of the settings, which [`Self::time_result`] reports.
@@ -43,6 +46,8 @@ pub struct Network {
     link_up: bool,
     /// The name servers of the address in use.
     dns: Vec<Ipv4Address>,
+    /// The gateway of the address in use.
+    gateway: Option<Ipv4Address>,
 }
 
 impl Network {
@@ -92,12 +97,14 @@ impl Network {
             dhcp,
             control,
             clients: Clients::new(random_seed),
+            blocks: Blocks::new(random_seed),
             discovery,
             time,
             time_server: settings.time_server,
             clock: None,
             link_up: false,
             dns: Vec::new(),
+            gateway: None,
         }
     }
 
@@ -225,6 +232,7 @@ impl Network {
             &self.dns,
             now_us,
         );
+        self.pump_blocks(now_us, Stage::Ingress);
         let _ = self.iface.poll_egress(now, device, &mut self.sockets);
         if let Some(control) = &mut self.control {
             // What the egress made room for.
@@ -237,6 +245,40 @@ impl Network {
             &self.dns,
             now_us,
         );
+        self.pump_blocks(now_us, Stage::Egress);
+    }
+
+    /// Steps the connections of a program's TCP blocks, which `stage` of the poll has left in the
+    /// state it says.
+    fn pump_blocks(&mut self, now_us: u64, stage: Stage) {
+        let utc_us = self
+            .clock
+            .as_ref()
+            .and_then(|clock| clock.utc_ms())
+            .map_or(now_us, |ms| ms.saturating_mul(1_000));
+        let env = Env {
+            address: self.address(),
+            gateway: self.gateway.is_some(),
+            name_servers: &self.dns,
+            now_us,
+            utc_us,
+        };
+        self.blocks
+            .pump(self.iface.context(), &mut self.sockets, &env, stage);
+    }
+
+    /// The sockets of a program's TCP blocks (specification 49 §10 item 2): `pool` sockets with
+    /// 2 KiB buffers each way, of the `device_sockets` that the device has for them, whose blocks
+    /// keep at most `traffic` bytes and pieces of traffic. The program holds the pool as long as
+    /// it runs; once it drops the pool and its links, the sockets go back to the network.
+    pub fn block_sockets(
+        &mut self,
+        pool: usize,
+        device_sockets: usize,
+        traffic: (usize, usize),
+    ) -> BlockSockets {
+        self.blocks
+            .add(&mut self.sockets, pool, device_sockets, traffic)
     }
 
     /// A connection for an I/O driver to `server` on `port` (specification 11 §6.5) whose queues
@@ -273,7 +315,8 @@ impl Network {
             .filter(|_| self.clock.is_some() && self.address().is_some())
             .map(TimeService::due_us);
         let clients = self.clients.due_us(&self.sockets, now_us);
-        [stack, announcing, time, clients]
+        let blocks = self.blocks.due_us();
+        [stack, announcing, time, clients, blocks]
             .into_iter()
             .flatten()
             .min()
@@ -353,6 +396,7 @@ impl Network {
             }
         }
         self.dns = dns;
+        self.gateway = gateway;
     }
 }
 
