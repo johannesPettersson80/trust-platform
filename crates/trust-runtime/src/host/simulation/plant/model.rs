@@ -27,6 +27,10 @@ pub(super) enum PlantModelConfig {
         gain: f64,
         input_bias: f64,
         output_bias: f64,
+        /// The bounds of the state that each plant step completes (specification 46 §7.4): limits
+        /// of the model, which no event or uncertainty changes.
+        state_minimum: Option<f64>,
+        state_maximum: Option<f64>,
     },
     IntegratorDeadTime {
         gain: f64,
@@ -107,11 +111,13 @@ impl PlantModelConfig {
                     gain,
                     input_bias,
                     output_bias,
+                    ..
                 },
                 Self::Integrator {
                     gain: source_gain,
                     input_bias: source_input_bias,
                     output_bias: source_output_bias,
+                    ..
                 },
             ) => {
                 *gain = *source_gain;
@@ -276,6 +282,17 @@ impl PlantModelConfig {
             }
             _ => unreachable!("validated plant model kind cannot change after activation"),
         }
+    }
+}
+
+/// `state` held within `minimum` and `maximum`, either of which may be absent (specification 46
+/// §7.4). A state that is not a number stays so, so that the plant still faults on the measurement
+/// that it gives.
+pub(super) fn bounded(state: f64, minimum: Option<f64>, maximum: Option<f64>) -> f64 {
+    match (minimum, maximum) {
+        (Some(minimum), _) if state < minimum => minimum,
+        (_, Some(maximum)) if state > maximum => maximum,
+        _ => state,
     }
 }
 

@@ -5,7 +5,7 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::{invalid, ActuatorSection, RuntimeError, UncertaintySection, ValiditySection};
+use super::{finite, invalid, ActuatorSection, RuntimeError, UncertaintySection, ValiditySection};
 use crate::config::choices::one_of;
 use crate::simulation::values;
 
@@ -138,6 +138,15 @@ pub(super) struct PlantParametersSection {
     /// `static_gain`, `first_order`, `first_order_dead_time`, `integrator`,
     /// `integrator_dead_time` and `second_order`. Absent: `0`.
     pub(super) output_bias: Option<f64>,
+    /// The lowest value of the integrator's state: a finite number, not above `state_maximum`, to
+    /// which a lower state is raised at the end of each plant step, such as the level 0 of an
+    /// empty tank. `initial_state` may not lie below it. For `integrator`. Absent: no lower
+    /// limit.
+    pub(super) state_minimum: Option<f64>,
+    /// The highest value of the integrator's state: a finite number, not below `state_minimum`, to
+    /// which a higher state is lowered at the end of each plant step, such as the level of a full
+    /// tank. `initial_state` may not lie above it. For `integrator`. Absent: no upper limit.
+    pub(super) state_maximum: Option<f64>,
     /// The curve's inputs: at least two finite numbers, each larger than the one before.
     /// `piecewise_linear` needs it, with as many `output_points`.
     pub(super) input_points: Option<Vec<f64>>,
@@ -208,7 +217,14 @@ pub(super) struct PlantParametersSection {
 impl PlantParametersSection {
     pub(super) fn validate_for_model(&self, model: &str) -> Result<(), RuntimeError> {
         let allowed: &[&str] = match model {
-            "static_gain" | "integrator" => &["gain", "input_bias", "output_bias"],
+            "static_gain" => &["gain", "input_bias", "output_bias"],
+            "integrator" => &[
+                "gain",
+                "input_bias",
+                "output_bias",
+                "state_minimum",
+                "state_maximum",
+            ],
             "integrator_dead_time" => &[
                 "gain",
                 "input_bias",
@@ -252,6 +268,8 @@ impl PlantParametersSection {
             ("time_constant_s", self.time_constant_s.is_some()),
             ("input_bias", self.input_bias.is_some()),
             ("output_bias", self.output_bias.is_some()),
+            ("state_minimum", self.state_minimum.is_some()),
+            ("state_maximum", self.state_maximum.is_some()),
             ("input_points", self.input_points.is_some()),
             ("output_points", self.output_points.is_some()),
             (
@@ -296,6 +314,48 @@ impl PlantParametersSection {
         }
         Ok(())
     }
+
+    /// The bounds of an `integrator`'s state (specification 46 §7.4): each finite where it is
+    /// given, and the minimum not above the maximum.
+    pub(super) fn integrator_bounds(&self) -> Result<(Option<f64>, Option<f64>), RuntimeError> {
+        let minimum = self
+            .state_minimum
+            .map(|value| finite("plants.parameters.state_minimum", value))
+            .transpose()?;
+        let maximum = self
+            .state_maximum
+            .map(|value| finite("plants.parameters.state_maximum", value))
+            .transpose()?;
+        if let (Some(minimum), Some(maximum)) = (minimum, maximum)
+            && minimum > maximum
+        {
+            return invalid(format!(
+                "plants.parameters.state_minimum {minimum} must not exceed state_maximum {maximum}"
+            ));
+        }
+        Ok((minimum, maximum))
+    }
+}
+
+/// Refuses the first state of a plant `id` whose integrator holds its state within `minimum` and
+/// `maximum` when it lies outside them (specification 46 §7.4).
+pub(super) fn check_initial_state_within(
+    id: &str,
+    state: f64,
+    minimum: Option<f64>,
+    maximum: Option<f64>,
+) -> Result<(), RuntimeError> {
+    if let Some(minimum) = minimum.filter(|minimum| state < *minimum) {
+        return invalid(format!(
+            "plant '{id}': initial_state [{state}] lies below parameters.state_minimum {minimum}"
+        ));
+    }
+    if let Some(maximum) = maximum.filter(|maximum| state > *maximum) {
+        return invalid(format!(
+            "plant '{id}': initial_state [{state}] lies above parameters.state_maximum {maximum}"
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

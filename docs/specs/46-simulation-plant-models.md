@@ -751,8 +751,17 @@ x_next = x + h * gain * (u - input_bias)
 y = output_bias + x_next
 ```
 
-Optional finite `state_minimum` and `state_maximum` clamp the completed state;
-the minimum shall not exceed the maximum. Omitted bounds are unbounded.
+Optional finite `state_minimum` and `state_maximum` in `[plants.parameters]`
+clamp the completed state: the state that each plant step completes, before
+the state uncertainty effects of Section 6.4. A completed state below the
+minimum becomes the minimum and one above the maximum becomes the maximum, so
+that the state leaves a bound in the first step whose input turns it back. The
+minimum shall not exceed the maximum, and the initial state shall lie within
+the bounds; either rejects configuration. Omitted bounds are unbounded. The
+bounds are limits of the model, not parameters that an event or an uncertainty
+effect names (Section 12). (16 December 2026, checklist G612: the runtime
+refused both keys, which Plant Properties offers, and held no state within
+them.)
 
 ### 7.4.1 `integrator_dead_time`
 

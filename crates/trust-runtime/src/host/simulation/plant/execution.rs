@@ -241,9 +241,15 @@ impl PlantInstance {
                         *initial_delayed_input,
                     ),
                     PlantModelConfig::Integrator {
-                        gain, input_bias, ..
+                        gain,
+                        input_bias,
+                        state_minimum,
+                        state_maximum,
+                        ..
                     } => {
-                        self.state[0] += h * gain * (self.latest_applied_input[0] - input_bias);
+                        let completed =
+                            self.state[0] + h * gain * (self.latest_applied_input[0] - input_bias);
+                        self.state[0] = model::bounded(completed, *state_minimum, *state_maximum);
                     }
                     PlantModelConfig::IntegratorDeadTime {
                         gain,

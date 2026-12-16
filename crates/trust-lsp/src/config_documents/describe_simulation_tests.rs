@@ -371,6 +371,12 @@ fn a_plants_settings_are_named_below_the_list_of_plants() {
              the input. Default: `0`.",
             "- **`output_points`** · list of numbers: The curve's output at each of \
              `input_points`: as many finite numbers.",
+            "- **`state_maximum`** · number: The highest value of the integrator's state: a \
+             finite number, not below `state_minimum`, to which a higher state is lowered at the \
+             end of each plant step, such as the level of a full tank. Default: no upper limit.",
+            "- **`state_minimum`** · number: The lowest value of the integrator's state: a finite \
+             number, not above `state_maximum`, to which a lower state is raised at the end of \
+             each plant step, such as the level 0 of an empty tank. Default: no lower limit.",
             "- **`time_constant_s`** · number: The time constant in seconds: how long the output \
              takes to cover about 63 % of a step of the input.",
             "- **`viscous_friction_nm_s_per_rad`** · number: The viscous friction in newton metres \

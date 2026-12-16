@@ -384,6 +384,7 @@ fn validate_effective_model(model: &PlantModelConfig) -> Result<(), RuntimeError
             gain,
             input_bias,
             output_bias,
+            ..
         } => [gain, input_bias, output_bias]
             .into_iter()
             .all(|value| value.is_finite()),

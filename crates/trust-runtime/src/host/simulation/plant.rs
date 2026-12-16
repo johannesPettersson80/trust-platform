@@ -34,6 +34,9 @@ mod execution;
 #[path = "plant/input_history.rs"]
 mod input_history;
 #[cfg(test)]
+#[path = "plant/integrator_tests.rs"]
+mod integrator_tests;
+#[cfg(test)]
 #[path = "plant/memory_command_tests.rs"]
 mod memory_command_tests;
 #[path = "plant/model.rs"]
@@ -451,20 +454,25 @@ impl PlantSection {
                     )?,
                 }
             }
-            "integrator" => PlantModelConfig::Integrator {
-                gain: finite(
-                    "plants.parameters.gain",
-                    self.parameters.gain.unwrap_or(1.0),
-                )?,
-                input_bias: finite(
-                    "plants.parameters.input_bias",
-                    self.parameters.input_bias.unwrap_or(0.0),
-                )?,
-                output_bias: finite(
-                    "plants.parameters.output_bias",
-                    self.parameters.output_bias.unwrap_or(0.0),
-                )?,
-            },
+            "integrator" => {
+                let (state_minimum, state_maximum) = self.parameters.integrator_bounds()?;
+                PlantModelConfig::Integrator {
+                    gain: finite(
+                        "plants.parameters.gain",
+                        self.parameters.gain.unwrap_or(1.0),
+                    )?,
+                    input_bias: finite(
+                        "plants.parameters.input_bias",
+                        self.parameters.input_bias.unwrap_or(0.0),
+                    )?,
+                    output_bias: finite(
+                        "plants.parameters.output_bias",
+                        self.parameters.output_bias.unwrap_or(0.0),
+                    )?,
+                    state_minimum,
+                    state_maximum,
+                }
+            }
             "integrator_dead_time" => {
                 let dead_time_s = finite(
                     "plants.parameters.dead_time_s",
@@ -676,6 +684,19 @@ impl PlantSection {
                 "plant model '{}' requires {expected_states} finite initial states",
                 self.model
             ));
+        }
+        if let PlantModelConfig::Integrator {
+            state_minimum,
+            state_maximum,
+            ..
+        } = &model
+        {
+            section::check_initial_state_within(
+                &self.id,
+                state[0],
+                *state_minimum,
+                *state_maximum,
+            )?;
         }
         let step = self
             .step_ms
