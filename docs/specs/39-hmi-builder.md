@@ -356,8 +356,10 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    - It is modal: the page behind is dimmed and takes no presses. A pinnable popup has a pin
      button; a pinned popup stays open beside the page, and the page can be used again.
    - It closes with its close button or Escape.
-   - On a phone display it is no wider and no higher than the screen less 16 px, and its controls
-     keep their sizes (item 11).
+   - It is no higher than the window less 16 px on every display, and on a phone display no wider
+     (item 11). A popup that the window is too short to hold, as a phone turned sideways is for
+     a panel 444 px high, keeps the sizes of its objects and scrolls under its header, which stays
+     in view with its buttons; a popup that fits is drawn as designed.
 10. **Templates.** The editor's New HMI Screen action creates `hmi/screen.toml` and a first page
     from a template:
     - **Operator panel:** for a 1920 × 1080 panel, a top bar with title, clock, alarms and user,
@@ -386,7 +388,8 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
       Material and Apple's layout guidance both choose a layout by the size of the window, not by
       the device, and Ignition Perspective folds its navigation into a menu icon below a width of
       its own. A 232 px side bar would take 39 % of 600 px and 59 % of 390 px. At 600 px and
-      wider nothing in this item applies.
+      wider nothing in this item applies, except that a popup or panel the window is too short
+      for scrolls (item 9).
     - **Menu.** The side bar and the tabs are not shown. A menu button, 44 × 44 px, stands at the
       start of the top bar, whatever navigation style and side the screen has. It is named
       "Menu" (one of truST's own words, §14.5) and has `aria-expanded`, `"true"` while the drawer
@@ -429,9 +432,24 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
       screen less 16 px; what is taller scrolls inside it. A popup or panel whose design size is
       wider than that is laid out as a page is in a smaller page area (item 5), so that its
       controls keep their sizes. Its header buttons (Settings, Pin and Close) are 44 × 44 px.
+      The height holds on a display that is no phone display too: a popup or panel that, as wide
+      as its window leaves it, is higher than the window less 16 px and its header, as the
+      equipment panel is in a window 390 px high, is laid out the same way, at the window's width,
+      and scrolls under its header. Its header buttons keep their sizes there.
+    - **Expanded trend.** A trend expanded over the page (§5.9 item 1) fills the screen below a
+      strip of 60 px that holds its Close button, 44 × 44 px, at the top right. It is drawn 8 px
+      inside the edges of that room, at its size and not at the screen's design size scaled down to
+      it, so that its text and controls keep their sizes.
     - **Nothing past the edge.** At 360 px and at 390 px wide nothing of the display reaches
       beyond the screen: not the top bar, its rows, the drawer, a popup, a dialog or a notice.
-      The page itself scrolls sideways only as the last resort of item 5.
+      The page itself scrolls sideways only as the last resort of item 5, inside its page area:
+      the document never scrolls sideways and the top bar stays in the screen. That happens where
+      a control cannot be made smaller than 44 px and its block is still wider than the page
+      area, for example a panel 440 px wide holding an input 392 × 56 px (a page 426 px wide), a
+      slider 520 × 56 px (a page 489 px wide), or the Plant library's equipment panel, whose mode
+      selector is 560 × 48 px (a panel 561 px wide). Not decided, for the owner: a control wider
+      than the room could shrink in width alone, keeping its height at 44 px, so that no page
+      needs that last resort.
     - **Previews.** The editor previews phone portrait 390 × 844 and phone landscape 844 × 390
       (item 5). Phone portrait is a phone display, so its page area is the screen less the top
       bar's row, at the full width. Phone landscape, at 844 px, is not, so its page area is the
@@ -3047,12 +3065,17 @@ Every behaviour is test-first: the failing test before the code, the same test g
   with its message for an unknown or refused link, no value or address in the answer, the Viewer
   role before the link is read, and a QR code whose content is the link.
 - **Phone display** (§4 item 11): in a browser at 360 and 390 px wide, on the equipment example
-  and two more examples with pages of a process graphic, a trend and an alarm list, nothing
-  scrolls sideways and no part of the top bar, its rows, the drawer, a popup, a dialog or a notice
-  lies past the screen's edge; the menu button's name, `aria-expanded` and keyboard use; what
-  closes the drawer; the controls at 44 × 44 px and text at 14 px; a popup within the screen less
-  16 px; and at 1280 × 800 and 1024 × 768 the navigation and the page area in the boxes they had
-  before the phone display.
+  and two more examples with pages of a process graphic, a trend and an alarm list, no page
+  scrolls sideways except by the last resort of item 5 and by the width that rule gives (the
+  room-heating Settings page, 426 px, and Simulation page, 489 px; the equipment panel in a popup,
+  561 px), and no part of the
+  top bar, its rows, the drawer, a popup, a dialog or a notice lies past the screen's edge; the
+  menu button's name, `aria-expanded` and keyboard use; what closes the drawer; the controls at
+  44 × 44 px and text at 14 px; a popup within the screen less 16 px; an expanded trend drawn at
+  the size of the room it has; a popup that a window 390 px high is too short for, at 844 × 390,
+  with its header in view and its body scrolling; and at 1280 × 800, 1024 × 768, 844 × 390,
+  768 × 1024 and 600 × 900 the top bar, the navigation and the page area, and at all of these but
+  844 × 390 a popup, in the boxes they had before the phone display.
 - **Routing:** route computation.
 - **Generation:** both directions, including repeated runs.
 - **VS Code:** integration tests registered in `editors/vscode/src/test/suite/index.ts`.
@@ -3282,7 +3305,28 @@ building it, for the owner to change: the breakpoint is 600 px of width alone, s
 sideways (844 px) keeps the full display; the menu button is always at the start of the top bar and
 the drawer opens from the left, whatever side the side bar has; the top bar's clock, language
 button, day or night button and session move into the drawer while the alarm counter, Silence and
-the simulation badge stay in view; and a popup that is wider than the screen is laid out as a page.
+the simulation badge stay in view; a popup that is wider than the screen, or that the window is too
+short for whatever its width, is laid out as a page; and an expanded trend is drawn at the size of
+the room it has.
+
+Not decided, found while building it, for the owner: from 600 px up to about 1000 px wide the
+display is as it was (items 7 and 8), and its top bar, one row of items that do not shrink, is too
+narrow for them while an alarm sounds. At 768 px the clock stands over the time of the newest
+alarm and its mark over Silence, at 600 px the clock stands over Silence, and from 600 px to
+844 px, a phone turned sideways, the session's "Log in" breaks into two lines. The choices are a
+wider breakpoint, so that a phone turned sideways has the menu button too, or a rule for the top
+bar at those widths.
+
+Not decided, found while building it, for the owner: item 5 scales a block that is too wide
+uniformly, in both directions, and a phone is a quarter to a half of the design width. The shell
+of item 11 does not depend on it, but the pages do. A list loses the height it needs: the alarm
+list at 390 px has its pager over the column headings and its Acknowledge button over the message,
+and its tabs run past the card. A text that keeps its size in a box that shrank ends in an ellipsis
+after one line: the two-line note on the room-heating Settings page. The labels of a scaled process
+graphic are cut ("P-…", "FV…"). A control wider than the room cannot shrink in width alone, so the
+page scrolls sideways (item 11, "Nothing past the edge"). The choices are rules for phone widths
+that keep the height of a list, a text and a control and let their width shrink, a narrow layout
+of the alarm list, and a margin of 16 px instead of the design's.
 
 ## 21. Rebuild contract — 7 October 2026
 
