@@ -3317,11 +3317,13 @@ that its easier to read them".)
   | `ads.toml` | `var` of each entry of `points` | a global variable, by its name: `line1_temp` |
   | `simulation.toml` | each text of `command_sources` and of `feedback_targets` of a `[[plants]]` plant that is no address, which begins with `%`, and no `pid:` target; a text that is no path of names, such as `Main.Levels[1]`, is the runtime's to refuse (§12.3) and is not read here | a variable of the program that holds a number, by its path as `publish` names a variable, but without an array element: `Main.Command`, `gCommand`, `GVL_IO.lrPumpCommand`, `Main.Valve.Position` (specification 46 §13.1, §13.2) |
   | `simulation.toml` | the path after `pid:` in a text of `feedback_targets` | an instance of the Control library's `PID`, whose measurement the plant gives: `pid:Main.TIC101` (specification 46 §13.2) |
+  | `trust.toml` | each text of `writes` of a service, `[services.<name>]` | a variable that the service may write, by its path as `publish` names a variable: `Recipe.target`, `Line.Tank.Level`, `Main.Levels[2]` (specification 48 RU-63) |
 
 - A variable is named as the runtime names it (specification 10 §11.1.2): a
   global by its name, `TempA`, or a program instance's variable by the
-  instance's name and the variable's, `Main.Speed`. In `publish` and
-  `subscribe`, where no global has the name, a variable's name alone names the
+  instance's name and the variable's, `Main.Speed`. In `publish`,
+  `subscribe` and a service's `writes`, where no global has the name, a
+  variable's name alone names the
   variable of that name of the one program instance that declares one; an MQTT
   `tag` always names the instance. A program instance has the name that the
   configuration gives it, `Main` in `PROGRAM Main WITH Fast : MainProgram;`;
@@ -3370,9 +3372,11 @@ that its easier to read them".)
   - as an error where the runtime refuses to start with it, or fails its
     first scan: an MQTT `tag` (specification 32 §5), a point's `var` in
     `opcua_client.toml` and `ads.toml`, and a producer of `[runtime.openot]`,
-    which the runtime reads after each scan (specification 27 §12.2); and a
+    which the runtime reads after each scan (specification 27 §12.2); a
     plant's command source or feedback target, with which the plant faults
-    at its first publish (specification 46 §13.2);
+    at its first publish (specification 46 §13.2); and a text of a service's
+    `writes`, with which the build refuses the project, so that it never runs
+    (specification 48 RU-63);
   - as a warning where the runtime runs and leaves the name out: a text of
     `publish`, which it does not publish, and a value of `subscribe`, which
     takes no value. The warning's message ends `The runtime leaves it out.`
@@ -3393,8 +3397,8 @@ that its easier to read them".)
     `line1_tmp`.`` for a point's `var`, or ``The program declares no namespace
     `Utilty`.`` where a name follows it; ``The program has no program instance
     `Mian`.`` for a `tag` and a producer; ``The program declares no variable
-    `Speedd`.`` for `publish`, `subscribe` and a plant's command source or
-    feedback target, also after `pid:`; ``The program declares no global
+    `Speedd`.`` for `publish`, `subscribe`, a service's `writes` and a
+    plant's command source or feedback target, also after `pid:`; ``The program declares no global
     variable, program instance or namespace `Lop`.`` for a write rule's `path`
     and an alert's `variable`. A producer of one name: ``A producer names a
     function block instance of a program instance, as
@@ -3405,8 +3409,8 @@ that its easier to read them".)
     path, such as `Main..Speed`: ``An MQTT tag names a program instance's
     variable, as `Instance.Variable`.``; in another setting, a text that is no
     path has the message of a first name that names nothing;
-  - in `publish` and `subscribe`, a variable's name alone that more than one
-    program instance declares: ``More than one program instance declares
+  - in `publish`, `subscribe` and a service's `writes`, a variable's name
+    alone that more than one program instance declares: ``More than one program instance declares
     `Mode`: `Backup.Mode`, `Main.Mode`.``, the instances in order of name;
   - a later name that names nothing: ``Program instance `Main` has no variable
     `Sped`.``, ``Namespace `Utility` has no `Presure`.``, or below a variable
@@ -3425,7 +3429,8 @@ that its easier to read them".)
     names a value that the historian records. ``; `` `Main.Line.Producer` is a
     member; a producer names a function block instance of a program instance, as
     `Program.Instance`. ``; `` `Utility` is a namespace; a plant takes a
-    variable. ``; and after `pid:`, `` `Utility` is a namespace; `pid:` names an
+    variable. ``; `` `Utility` is a namespace; a service writes a variable of
+    an elementary type, an enumeration or a subrange. ``; and after `pid:`, `` `Utility` is a namespace; `pid:` names an
     instance of the Control library's `PID`. ``. What a name names is said as a
     namespace, a global variable, a program instance, a variable of a program
     instance, a member, a member of an array element, or an array element;
@@ -3451,14 +3456,77 @@ that its easier to read them".)
     measurement, from a library older than the plants' extension:
     `` `Main.TIC101` is a `PID` without the simulation members `HeldMeasurement`
     and `MeasurementHeld`. ``;
-  - not a write rule's `path`, nor a plant's command source or feedback
-    target, that goes on to a property of the instance of a function block or
-    a class (`Main.V1.Setpoint`): the runtime HMI writes, and a plant reads
-    and writes, a property that the program keeps as an alias of a variable
-    (specification 39 §7 item 2; specification 44 §5.8, whose name lookup
-    finds such an alias), and the editor does not tell such an alias from a
-    property that computes its value. A rename of what the steps before the
-    property name renames them there too;
+  - a text of a service's `writes` that the build refuses beyond a name that
+    names nothing (specification 48 RU-63; specification 44 §5.14):
+    - a constant, or a member or an element of one, which no write changes
+      (IEC 61131-3 §6.5.4): `` `Main.Limit` is a constant: the build refuses
+      a service that writes it. ``;
+    - a value that a service's write cannot give as one value, whose type,
+      through any alias, is a structure, a union, an array, a reference, a
+      pointer or an interface: `` `Main.Recipe` is a structure; a service
+      writes a variable of an elementary type, an enumeration or a
+      subrange. ``, with a union, an array, a reference, a pointer or an
+      interface named in its place;
+    - a variable that the service gives again: `` `[services.recipe]` writes
+      this variable already, as `Main.target`. ``; and one that a service
+      before it gives: `` `[services.recipe]` writes this variable already,
+      as `Main.target`: a variable has one service that writes it. `` Two
+      texts give one variable where they name the same variable, member or
+      element, so that `MAIN.TARGET` gives `Main.target`, and where they
+      name two values in the backing of one `STRUCT OVERLAP` that lie at the
+      same place and are of the same type, which share their storage
+      (specification 02 §3.6), whichever members and elements reach them, as
+      the build tells variables apart by their place and their type, one type
+      for each layout and meaning (specification 48 RU-63). A member of the
+      overlap lies at its relative address; below it, a structure's field
+      lies where `SIZEOF` lays it out, and an array's element at its position
+      in row-major order times its element type's `SIZEOF` (specification 29
+      §1): in a `STRUCT OVERLAP` that holds `words AT %B0 : ARRAY[0..1] OF
+      WORD` and `tail AT %B2 : WORD`, `frame.words[1]` and `frame.tail` give
+      one variable. A `BOOL` in the backing, a member of the overlap at a bit
+      address or a byte address or a structure's field there, takes its bit
+      of its byte, a type of its own apart from an array's `BOOL` element,
+      which fills its byte (specification 02 §3.6, specification 44 §5.8):
+      `flag AT %X40.0 : BOOL` and `flags[0]` of
+      `flags AT %B40 : ARRAY[0..1] OF BOOL` give two variables, and
+      `whole AT %B41 : BOOL`, `bit AT %X41.0 : BOOL` and the first `BOOL`
+      field of a structure at `%B41` one. A union's
+      variants are variables of their own (specification 02 §3.7). The
+      running program holds each of them, one after another where a
+      structure of them would hold them (specification 44 §5.8), and so
+      does a backing: a union's variant lies there at that place, and a
+      union there takes the bytes of all its variants, more than its
+      `SIZEOF`, the largest variant's, in a structure and as an array's
+      element too. With `Cell : UNION count : INT; level : INT;
+      END_UNION`, `a AT %B0 : Cell` and `b AT %B0 : Cell`, `frame.a.count`
+      and `frame.b.count` give one variable, and `frame.b.level` lies at
+      byte 2, apart from `frame.a.count`; a `WORD` after a `Cell` in a
+      structure lies 4 bytes after its start, and element 1 of an
+      `ARRAY[0..1] OF Cell` 4 bytes after element 0.
+      (14 December 2026, checklist G696: the editor told such values apart by
+      the shapes of their paths, and compared only members at one relative
+      address and the same member or element below two of them; a union's
+      variant in a backing had no place there, so two members of one union
+      type at one address were told apart by their names.) The
+      services are read in the order in
+      which the file first names each, by a heading or a key, and each
+      `writes` in its order, as the build reads them: after
+      `services.first.heartbeat`, `services.second.writes` and then
+      `services.first.writes`, `first`'s writes come before `second`'s. The
+      later text is underlined; a text that the build refuses for another
+      reason is not compared;
+    - a text that the build does not read as a path, such as one with a
+      space in a name (`Main. target`), has the message of a first name that
+      names nothing;
+  - not a write rule's `path`, a plant's command source or feedback target,
+    nor a text of a service's `writes`, that goes on to a property of the
+    instance of a function block or a class (`Main.V1.Setpoint`): the runtime
+    HMI writes, a plant reads and writes, and a service writes a property that
+    the program keeps as an alias of a variable (specification 39 §7 item 2;
+    specification 44 §5.8, whose name lookup finds such an alias), and the
+    editor does not tell such an alias from a property that computes its
+    value. A rename of what the steps before the property name renames them
+    there too;
   - not a producer that names the hidden `OotProducer` that the compile
     session gives a program with a variable that has an OpenOT attribute
     (specification 27 §10.3), such as `Filler.OotProducer`, though no source

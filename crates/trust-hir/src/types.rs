@@ -8,6 +8,7 @@ mod compat;
 mod defs;
 mod pack;
 mod registry;
+mod relative_address;
 mod strings;
 
 #[cfg(test)]
@@ -21,6 +22,7 @@ pub use defs::{
 };
 pub use pack::{pack_alignment, packed_layout, parse_pack_mode, PackedLayout, NATURAL_PACK_MODE};
 pub use registry::TypeRegistry;
+pub use relative_address::relative_address_bit_interval;
 pub use strings::{
     checked_string_length, StringLengthError, DEFAULT_STRING_LENGTH, MAX_STRING_LENGTH,
 };
