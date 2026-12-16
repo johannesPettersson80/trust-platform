@@ -1,5 +1,5 @@
 //! A compiled program's S7 connections against a CPU stand-in on 127.0.0.1 (specification 51 §5,
-//! §8, §9 and §12 item 3): the cyclic exchange of the points with the program's globals, their
+//! §8, §9 and §13 item 3): the cyclic exchange of the points with the program's globals, their
 //! qualities, the link and the events, the refusals of the CPU, and what a stop closes. Each test
 //! names the wrong behaviour it would catch.
 

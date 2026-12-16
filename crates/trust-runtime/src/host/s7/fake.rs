@@ -1,4 +1,4 @@
-//! A CPU stand-in on 127.0.0.1 for the driver's tests (specification 51 §12 item 3): it answers as
+//! A CPU stand-in on 127.0.0.1 for the driver's tests (specification 51 §13 item 3): it answers as
 //! an S7-300 and an S7-1500 do, including their refusals: an ISO connection refused or closed, a
 //! PUT/GET request refused with error 0x8104, a missing data block, an address out of range and a
 //! request left unanswered. It reads the requests with a parser of its own, byte by byte as §10

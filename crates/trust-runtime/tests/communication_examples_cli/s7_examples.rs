@@ -1,4 +1,4 @@
-//! The S7 example as its README runs it (specification 51 §4, §5, §7, §8 item 2, §9 and §12): the
+//! The S7 example as its README runs it (specification 51 §4, §5, §7, §8 item 2, §9 and §13): the
 //! press cell reads the press's pressure and strokes from its simulated CPU and writes its setpoint
 //! and start, the runtime shows the CPU as the link `s7:press1`, it loses the CPU and finds it
 //! again, and the two ways in which a connection or a point fails are named: a CPU the list does
