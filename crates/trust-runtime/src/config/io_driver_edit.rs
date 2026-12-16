@@ -43,7 +43,7 @@ pub(crate) fn set_io_driver_params(
     if set_fields(entries, params, false, Layout::BY_PLACE).map_err(invalid)? {
         format_inline(table);
     }
-    Ok(document.to_string())
+    Ok(super::with_line_ends_of(text, document.to_string()))
 }
 
 fn invalid(message: String) -> RuntimeError {

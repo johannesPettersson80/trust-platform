@@ -114,9 +114,9 @@ fn strip_and_check(text: &str, stored: &str, only: Option<usize>) -> Result<Stri
             }
         }
     }
-    let text = document.to_string();
-    check_text(&text)?;
-    Ok(text)
+    let applied = crate::config::with_line_ends_of(text, document.to_string());
+    check_text(&applied)?;
+    Ok(applied)
 }
 
 /// Checks `text`, an `io.toml`, as a save checks it: each enabled driver by its own rules.

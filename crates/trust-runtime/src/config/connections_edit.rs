@@ -38,7 +38,7 @@ pub(crate) fn set_connections(text: &str, connections: &[Json]) -> Result<String
     fields.insert("connections".to_owned(), Json::Array(connections.to_vec()));
     set_fields(document.as_table_mut(), &fields, false, CONNECTIONS)
         .map_err(|reason| RuntimeError::InvalidConfig(reason.into()))?;
-    Ok(document.to_string())
+    Ok(super::with_line_ends_of(text, document.to_string()))
 }
 
 #[cfg(test)]

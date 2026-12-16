@@ -58,7 +58,7 @@ pub(crate) fn add_io_driver(
         Form::List => push_entry(list(io)?, driver_inline(name, params)?),
         Form::Empty => put_driver_tables(io, vec![driver_table(name, params)?]),
     }
-    Ok(document.to_string())
+    Ok(super::with_line_ends_of(text, document.to_string()))
 }
 
 /// `text`, an `io.toml`, without its driver at `place` among its drivers, the first at 0, counted as
@@ -99,7 +99,7 @@ pub(crate) fn remove_io_driver(text: &str, place: usize) -> Result<String, Runti
         }
         Form::Single | Form::Empty => return Err(no_driver(place)),
     }
-    Ok(document.to_string())
+    Ok(super::with_line_ends_of(text, document.to_string()))
 }
 
 /// `text`, an `io.toml`, with its drivers replaced by one driver `name` that has the parameters
@@ -129,7 +129,7 @@ pub(crate) fn replace_io_drivers(
         Form::List => replace_entries(list(io)?, driver_inline(name, params)?),
         Form::Empty => put_driver_tables(io, vec![driver_table(name, params)?]),
     }
-    Ok(document.to_string())
+    Ok(super::with_line_ends_of(text, document.to_string()))
 }
 
 fn parse(text: &str) -> Result<DocumentMut, RuntimeError> {

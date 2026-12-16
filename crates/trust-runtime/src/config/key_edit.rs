@@ -82,7 +82,7 @@ pub fn edit_runtime_toml_keys(
             format_inline(item);
         }
     }
-    Ok(document.to_string())
+    Ok(super::with_line_ends_of(text, document.to_string()))
 }
 
 fn invalid(message: String) -> RuntimeError {

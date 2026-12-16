@@ -22,7 +22,7 @@ fn parse(text: &str) -> Result<DocumentMut, RuntimeError> {
 pub(super) fn redact(text: &str) -> Result<String, RuntimeError> {
     let mut document = parse(text)?;
     transform_io(document.as_item_mut(), None, false)?;
-    Ok(document.to_string())
+    Ok(crate::config::with_line_ends_of(text, document.to_string()))
 }
 
 pub(super) fn restore(text: &str, stored: &str) -> Result<String, RuntimeError> {
@@ -33,9 +33,9 @@ pub(super) fn restore(text: &str, stored: &str) -> Result<String, RuntimeError> 
         stored.as_ref().map(DocumentMut::as_item),
         true,
     )?;
-    let text = document.to_string();
-    crate::config::validate_io_toml_text(&text).map_err(|_| invalid_io_config())?;
-    Ok(text)
+    let restored = crate::config::with_line_ends_of(text, document.to_string());
+    crate::config::validate_io_toml_text(&restored).map_err(|_| invalid_io_config())?;
+    Ok(restored)
 }
 
 fn driver_name(item: &Item) -> Option<&str> {

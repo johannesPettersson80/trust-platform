@@ -9447,6 +9447,18 @@ normative for parsing and activation:
   or default substitute is returned after any required file read or validation
   failure.
 
+An edit that the runtime makes in the text of one of these files writes each
+line with the line end of the file's first line: `\r\n` where that line ends
+so, as Windows writes a file, and otherwise `\n`. This holds for the I/O
+configuration routes' edits and text saves of `io.toml` and the text of it that
+the Web IDE shows, its secrets redacted; for the key edits of `runtime.toml`
+that the Web IDE's settings and the console's control settings make; and for
+the setting of the connections of an `ads.toml` or an `opcua_client.toml`. A
+line end within a string value that spans lines belongs to the value and stays
+as the value holds it. (16 December 2026, checklist G564: those edits wrote
+every line with `\n`, so an edit of a file written with `\r\n` changed each of
+its lines.)
+
 The configuration contract enums use trimmed ASCII-case-insensitive input and
 closed vocabularies. Web authentication accepts `local` or `token`. TLS accepts
 `disabled`, `self-managed` (with the compatibility spelling `self_managed`),

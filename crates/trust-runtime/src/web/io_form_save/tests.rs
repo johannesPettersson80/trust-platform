@@ -157,6 +157,19 @@ fn a_text_save_leaves_out_each_drivers_empty_optional_values_and_keeps_the_rest(
     );
 }
 
+/// A text save of an `io.toml` written with Windows' line ends keeps them on every line, the lines
+/// of the driver whose empty optional values it leaves out among them (specification 11, runtime
+/// configuration loading and validation contract). Catches the save that wrote each line with
+/// `\n` (checklist G564).
+#[test]
+fn a_text_save_keeps_the_line_ends_of_the_text() {
+    let text = "# Line 2.\r\n[io]\r\ndriver = \"mqtt\"\r\n\r\n[io.params]\r\nbroker = \"127.0.0.1:1883\"\r\nclient_id = \"\"\r\ntopic_in = \"line2/in\"\r\n";
+    assert_eq!(
+        apply_text(text, "").expect("a driver that the runtime accepts"),
+        "# Line 2.\r\n[io]\r\ndriver = \"mqtt\"\r\n\r\n[io.params]\r\nbroker = \"127.0.0.1:1883\"\r\ntopic_in = \"line2/in\"\r\n"
+    );
+}
+
 /// The text form of Hardware's G527 file, one driver per `[[io.drivers]]` table: the empty values
 /// are left out, so the driver is accepted; and a text whose enabled driver a rule refuses is
 /// refused with that refusal, while the same driver disabled is kept.

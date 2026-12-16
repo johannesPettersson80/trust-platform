@@ -32,7 +32,7 @@ pub fn remove_runtime_toml_key(
     if table.remove(key).is_none() {
         return Ok(text.to_string());
     }
-    Ok(document.to_string())
+    Ok(super::with_line_ends_of(text, document.to_string()))
 }
 
 #[cfg(test)]

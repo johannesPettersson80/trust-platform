@@ -209,6 +209,38 @@ keep_alive_s = 10
     );
 }
 
+/// An edit of an `io.toml` written with Windows' line ends keeps them on every line: a `set` that
+/// keeps the stored password and adds a parameter, through the redaction and the restoring of the
+/// password, then an add, a remove and a replace (specification 11, runtime configuration loading
+/// and validation contract). Catches an edit that writes the file's lines with `\n` (checklist
+/// G564), which a version control system shows as a change of every line.
+#[test]
+fn an_edit_of_a_windows_file_keeps_its_line_ends() {
+    let project = Project::new(Some(&BROKER.replace('\n', "\r\n")));
+    project
+        .edit(json!({ "set": { "driver": 0, "name": "mqtt",
+            "params": { "keep_alive_s": 10, "topic_in": "line-a/in" } } }))
+        .expect("set");
+    assert_eq!(
+        project.io_toml(),
+        "# The plant broker\r\n[io]\r\ndriver = \"mqtt\"\r\n\r\n[io.params]\r\n\
+         broker = \"127.0.0.1:1883\"\r\nusername = \"line-a\"\r\n\
+         password = \"s3cret\" # rotated monthly\r\nkeep_alive_s = 10\r\ntopic_in = \"line-a/in\"\r\n"
+    );
+    for edit in [
+        json!({ "add": { "name": "loopback" } }),
+        json!({ "remove": { "driver": 0, "name": "mqtt" } }),
+        json!({ "replace": { "name": "gpio" } }),
+    ] {
+        project.edit(edit.clone()).expect("edit");
+        let written = project.io_toml();
+        assert!(
+            written.ends_with("\r\n") && !written.replace("\r\n", "").contains('\n'),
+            "{edit}: {written:?}"
+        );
+    }
+}
+
 /// Catches an emptied field written as an empty value, which the MQTT rules refuse for a client
 /// identifier that a form left empty (specification 11, I/O configuration routes).
 #[test]
