@@ -1,6 +1,7 @@
 use super::const_utils::*;
 use super::*;
 use crate::symbols::EnumValueResolution;
+use crate::types::POINTER_REFERENCE_HANDLE_SIZE_BYTES;
 
 impl SymbolCollector<'_> {
     pub(super) fn evaluate_constants(&mut self) {
