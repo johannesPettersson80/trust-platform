@@ -234,7 +234,10 @@ pub(super) fn blocks_of<P: ProgramRead + ?Sized>(
 }
 
 /// The value at the member `at`, when the block has it and it reads.
-pub(in crate::runtime) fn read<P: ProgramRead + ?Sized>(program: &P, at: Option<Located>) -> Option<Value> {
+pub(in crate::runtime) fn read<P: ProgramRead + ?Sized>(
+    program: &P,
+    at: Option<Located>,
+) -> Option<Value> {
     program.read_at(&at?).ok()
 }
 

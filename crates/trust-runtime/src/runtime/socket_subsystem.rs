@@ -25,8 +25,8 @@ mod turn;
 mod written;
 
 pub use self::diagnosis::diagnose_link;
-pub use self::traffic::{new_traffic, LinkTimes, LinkView, SharedTraffic, TrafficStore};
 pub(super) use self::members::{buffer_at, count, read, write};
+pub use self::traffic::{new_traffic, LinkTimes, LinkView, SharedTraffic, TrafficStore};
 pub(super) use self::written::{buffer_variable, Written};
 
 use std::sync::Arc;
@@ -43,7 +43,7 @@ use trust_runtime_core::sockets::SocketAllowList;
 use crate::value::{format_user_value, Duration as PlcTime, Value};
 
 use self::connection::{AllowList, Connection, Last, Listeners, Network, Timing};
-use self::members::{blocks_of, count, declares_block, read, Members};
+use self::members::{blocks_of, declares_block, Members};
 use self::traffic::{utc_us, Happened, Kept};
 use self::turn::Turn;
 use super::program_access::{Located, ProgramRead, ProgramWrite};
