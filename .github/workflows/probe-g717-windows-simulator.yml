@@ -3,7 +3,7 @@
 # memory_marker_counter: Start, the simulator running, Live Values) and the first-program journey, as the acceptance
 # journeys run them on linux-x64. The journals, screenshots and VS Code's logs are kept. A probe branch only: it runs on
 # a push to probe/g717-windows-simulator and on no other event.
-name: Probe G717 Windows simulator
+name: Probe G717 Windows simulator (b, a PLC-like control section)
 
 on:
   push:
@@ -70,7 +70,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: g717-windows-simulator
+          name: g717-windows-simulator-b
           path: ${{ runner.temp }}/acceptance
           retention-days: 14
           if-no-files-found: warn

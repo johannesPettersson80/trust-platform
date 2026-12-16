@@ -6,8 +6,11 @@ name = "MarkerRes"
 cycle_interval_ms = 50
 
 [runtime.control]
+# Probe G717 (b): the control section of a project deployed to a PLC, with its own TCP endpoint and token.
+endpoint = "tcp://127.0.0.1:9000"
+auth_token = "plc-control-token-0123456789abcdef"
 mode = "production"
-debug_enabled = false
+debug_enabled = true
 
 [runtime.web]
 enabled = false
