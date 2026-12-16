@@ -1,5 +1,6 @@
 (* The truST communication library: the state of each link the runtime runs, for the program and
-   the HMI (specification 42), and the TCP connections a program runs itself (specification 49).
+   the HMI (specification 42), the TCP connections a program runs itself (specification 49), and its
+   messages to a Logix controller (specification 50).
    The runtime fills a Link's outputs at the start of every scan from the link its Name names. *)
 NAMESPACE Comm
 
@@ -196,6 +197,114 @@ END_VAR
         Busy := TRUE;
     END_IF;
     SendLast := Send;
+END_FUNCTION_BLOCK
+
+(* What a message of EnipMessage does (specification 50, §6). *)
+TYPE EnipService :
+(
+    ReadTag := 0,
+    WriteTag := 1
+);
+END_TYPE
+
+(* Why the latest message of an EnipMessage failed, or a link of the EtherNet/IP driver (specification
+   50, §7). *)
+TYPE EnipError :
+(
+    None := 0,
+    NotAllowed := 1,
+    CannotResolve := 2,
+    Refused := 3,
+    NoAnswer := 4,
+    Unreachable := 5,
+    ConnectionLost := 6,
+    NoReply := 7,
+    SessionRefused := 8,
+    RouteFailed := 9,
+    TagNotFound := 10,
+    TypeMismatch := 11,
+    OutOfRange := 12,
+    AccessDenied := 13,
+    NoRoom := 14,
+    BadTag := 15,
+    BadInput := 16,
+    CipError := 17,
+    BadReply := 18,
+    NoBuffer := 19,
+    Other := 20
+);
+END_TYPE
+
+(* The quality of a point of the cyclic exchange with a Logix controller, which a global
+   <var>_quality of this type takes (specification 50, §5 item 5): Stale, no value yet or the
+   connection is down or the value is old; Good, the latest read or write succeeded in time; Error,
+   the point itself failed. *)
+TYPE PointQuality :
+(
+    Stale := 0,
+    Good := 1,
+    Error := 2
+);
+END_TYPE
+
+(* One tag of a Logix controller read or written with an explicit message, which the runtime runs
+   between the scans (specification 50, §6). A rising edge of Execute while Busy is FALSE starts the
+   message, whose Host the runtime's [runtime.sockets] connect list must allow. A read puts the
+   tag's bytes into Data; a write sends the first Elements times the element's size bytes of Data,
+   which must keep them while Busy. Before each scan the program called the block in, the runtime
+   writes the outputs: Done is TRUE for one write after the message succeeded, and Error and
+   ErrorID say why it failed. The block keeps its session for 60 s after the last message. *)
+FUNCTION_BLOCK EnipMessage
+VAR_INPUT
+    Execute : BOOL;
+    Host : STRING[80];
+    Port : UINT := 44818;
+    Slot : USINT;
+    Service : EnipService := EnipService#ReadTag;
+    Tag : STRING[120];
+    Elements : UINT := 1;
+    Timeout : TIME := T#5s;
+END_VAR
+VAR_IN_OUT
+    Data : ARRAY[*] OF BYTE;
+END_VAR
+VAR_OUTPUT
+    Busy : BOOL;
+    Done : BOOL;
+    Error : BOOL;
+    ErrorID : EnipError := EnipError#None;
+    LastError : STRING[120];
+    Status : USINT;
+    ExtStatus : UINT;
+    Received : UDINT;
+    DataType : UINT;
+    State : LinkState := LinkState#Unknown;
+END_VAR
+VAR
+    (* What the runtime reads between the scans: how often the program called the block, and the
+       starts its calls noted (specification 50, §6 items 1 and 2). Each count goes back to 0 past
+       its largest value. *)
+    {attribute 'hide'}
+    Calls : UDINT;
+    {attribute 'hide'}
+    ExecuteLast : BOOL;
+    {attribute 'hide'}
+    Starts : UDINT;
+END_VAR
+    IF Calls < UDINT#4294967295 THEN
+        Calls := Calls + 1;
+    ELSE
+        Calls := 0;
+    END_IF;
+    IF Execute AND NOT ExecuteLast AND NOT Busy THEN
+        IF Starts < UDINT#4294967295 THEN
+            Starts := Starts + 1;
+        ELSE
+            Starts := 0;
+        END_IF;
+        Busy := TRUE;
+    END_IF;
+    ExecuteLast := Execute;
 END_FUNCTION_BLOCK
 
 END_NAMESPACE
