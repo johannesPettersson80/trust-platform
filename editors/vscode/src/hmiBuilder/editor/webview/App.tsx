@@ -46,6 +46,7 @@ import { useCanvasShortcuts } from "./useCanvasShortcuts";
 import { useCanvasZoom } from "./useCanvasZoom";
 import { useEquipmentEditing } from "./useEquipmentEditing";
 import { useHostReports } from "./useHostReports";
+import { useLink } from "./useLink";
 import { usePanelArrangement } from "./usePanelArrangement";
 import type { VsCodeApi } from "./vscodeApi";
 
@@ -101,6 +102,7 @@ export function App({ api, fontUrl, assetBase }: AppProps) {
         pidView,
         pickerUpdate,
     } = useHostReports();
+    const link = useLink(api);
     const [errors, setErrors] = useState<FileError[]>();
     const [refused, setRefused] = useState<FileError[]>();
     const [selection, setSelection] = useState<string[]>([]);
@@ -892,6 +894,7 @@ export function App({ api, fontUrl, assetBase }: AppProps) {
                                                 onSelect={setSelection}
                                                 onNotice={setNotice}
                                                 onCollapse={() => collapse("right")}
+                                                link={link}
                                                 writtenIn={
                                                     table && table.tag !== tables[0]?.tag ? tables[0]?.name : undefined
                                                 }

@@ -177,7 +177,11 @@ export type HostToWebview =
   /** The instances a faceplate fits, asked for when one is placed (§8.9 item 1). */
   | { type: "faceplateInstances"; faceplate: string; instances: string[]; problem?: string }
   /** The language server's answer to the webview's rule question `id` (§17.3). */
-  | { type: "rustAnswer"; id: number; answer: unknown };
+  | { type: "rustAnswer"; id: number; answer: unknown }
+  /** The file being edited, as a path in the project, and the runtime address a link to it starts
+   * with: the one typed for the workspace, else the selected run target's web server; none when
+   * neither exists (§11.2 item 6). */
+  | { type: "link"; file: string; address?: string };
 
 /** The language server's HMI Builder rules the webview asks (AGENTS.md: all logic is in Rust;
  * specification 39, §17.3), through the editor with a `rust` message; the editor forwards no
@@ -187,6 +191,8 @@ export const RUST_RULES = {
   equipment: "trust-lsp.hmiEquipmentEdit",
   variablePicker: "trust-lsp.hmiVariablePicker",
   clipboard: "trust-lsp.hmiClipboard",
+  /** A page's or equipment's link and QR code (§11.2 item 6). */
+  pageLink: "trust-lsp.hmiPageLink",
 } as const;
 
 /** Asks one of `RUST_RULES`: resolves with its answer, or rejects with the reason it refuses. */
@@ -270,7 +276,13 @@ export type WebviewToHost =
   /** The instances a faceplate fits, for placing it (§8.9 item 1). */
   | { type: "faceplateInstances"; faceplate: string }
   /** A question to one of the language server's rules, `RUST_RULES` (§17.3). */
-  | { type: "rust"; id: number; command: string; argument: unknown };
+  | { type: "rust"; id: number; command: string; argument: unknown }
+  /** The runtime address typed in the Link section, to remember for the workspace; the Link section
+   * asks for the starting address again while it has none (§11.2 item 6). */
+  | { type: "linkAddress"; address: string }
+  | { type: "linkAsk" }
+  /** The QR code's image, saved to a file the user chooses; `fileName` is the language server's (§11.2 item 6). */
+  | { type: "saveQr"; svg: string; fileName: string };
 
 /** Live mode's connection: values arrive, no target runs, or the connection was lost. */
 export type LiveState = "connected" | "none" | "lost";
