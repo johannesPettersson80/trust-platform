@@ -5,6 +5,7 @@
 use alloc::string::String;
 
 use serde_json::json;
+use trust_runtime_core::throttle::Repeats;
 use trust_runtime_core::value::Duration;
 
 /// An event of an S7 connection's link, with the members that apply to its kind.
@@ -41,8 +42,15 @@ pub struct S7Record {
     pub bytes_in: Option<u64>,
     /// The bytes the ended connection sent.
     pub bytes_out: Option<u64>,
-    /// How many of its kind came while the link counted them, the record being the last.
+    /// How many of its kind came while the link counted them, the record being the last
+    /// (specification 51 §8 item 2).
     pub repeats: Option<u32>,
+}
+
+impl Repeats for S7Record {
+    fn set_repeats(&mut self, count: u32) {
+        self.repeats = Some(count);
+    }
 }
 
 /// The JSON form of an `s7` event: its type, the members that apply to its kind, and its time.
