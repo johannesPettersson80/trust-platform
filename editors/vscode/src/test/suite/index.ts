@@ -161,6 +161,9 @@ export function run(): Promise<void> {
   require("./hmi-builder-reliability.test");
   require("./hmi-builder-variables.test");
   require("./hmi-builder-rust-channel.test");
+  require("./hmi-builder-webview-link.test");
+  require("./hmi-builder-link-host.test");
+  require("./hmi-builder-link-rendered.integration.test");
   require("./hmi-builder-popups.test");
   require("./hmi-builder-faceplates.test");
   require("./hmi-builder-templates.test");

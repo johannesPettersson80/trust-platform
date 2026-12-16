@@ -221,6 +221,14 @@ async function main(): Promise<void> {
             { fixture: path.join(repoRoot, "examples", "room_heating"), env: { TRUST_CONTROL_STUDIO_ROOM_HEATING: "1" } },
         }
       : {}),
+    // The Link section's look in the running editor (specification 39, §11.2 item 6) is for its screenshots, so it is
+    // listed only when the runner itself is asked for it.
+    ...(process.env.TRUST_HMI_LINK_RENDERED_LIST === "1"
+      ? {
+          "HMI Builder link rendered shows the Link section of a page and of its equipment with the link and the QR code":
+            { fixture: path.join(repoRoot, "examples", "hmi_equipment"), env: { TRUST_HMI_LINK_RENDERED: "1" } },
+        }
+      : {}),
   };
   const renderedTestFullTitles = [
     "Rendered example open recovery CPEX-009 retries the same copied destination from the real notification",
@@ -344,7 +352,7 @@ async function main(): Promise<void> {
         extensionTestsPath,
         launchArgs: [
           renderedWorkspacePath,
-          ...((studioCase || renderedTestFullTitle.startsWith("HMI agent")) ? ["--window-size=1600,1000"] : []),
+          ...((studioCase || renderedTestFullTitle.startsWith("HMI agent") || renderedTestFullTitle.startsWith("HMI Builder link")) ? ["--window-size=1600,1000"] : []),
           "--user-data-dir",
           renderedUserDataDir,
           "--extensions-dir",
