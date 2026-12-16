@@ -898,8 +898,17 @@ README that passes fails the check until it is taken off the list.
   `keeps_control` also offers Start/Stop for its program: Start, sent as
   `restart`, while it answers with the state `stopped`, and Stop, sent as
   `shutdown`, while it answers with another state. Start sends the mode
-  `cold`, the mode a new trust-runtime process starts with (specification 11);
-  Rust chooses it, never the extension. Start needs the Operator role and Stop
+  `warm`: the RETAIN variables keep the values they had when the program
+  stopped and every other variable takes its initial value (IEC 61131-3 Ed.3
+  §6.5.6.1), as a power cycle starts a project that keeps retained values
+  (specification 34 STATE-08). Stop and Start therefore act on the variables as
+  a power cycle does, as on an S7-1500, which "always starts up in a warm
+  restart" and initializes its non-retentive tags (Siemens, S7-1500 manual
+  collection, "Startup mode",
+  https://docs.tia.siemens.cloud/r/simatic_s7_1500_et_200mp_manual_collection_itit_20/basic-information/automation-system/commissioning/operating-modes/startup-mode).
+  A cold start, which also gives the RETAIN variables their initial values,
+  stays the explicit `restart cold` of `trust-runtime ctl`. Rust chooses the
+  mode, never the extension. Start needs the Operator role and Stop
   the Admin role, as the runtime's operation registry states (specification
   11); below that role the action stays visible but disabled, and its reason
   names the role needed and the role of the connection. A `process` runtime

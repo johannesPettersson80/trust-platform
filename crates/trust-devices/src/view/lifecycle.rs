@@ -9,7 +9,7 @@
 //! - A runtime whose process the extension does not own also offers its program's Start and Stop
 //!   when its `status` reports `program_control` `keeps_control`: it still answers after
 //!   `shutdown`, so `restart` can start it again, as on a chip. Start, sent as `restart` with the
-//!   mode `cold`, while it answers with the state `stopped`; Stop, sent as `shutdown`, while it
+//!   mode `warm`, while it answers with the state `stopped`; Stop, sent as `shutdown`, while it
 //!   answers with another state. A runtime whose `shutdown` ends its process, or that does not
 //!   report the field, is never stopped from the panel (decision O4). The roles these requests
 //!   need come from the runtime's operation registry.
@@ -23,9 +23,12 @@ use super::types::{Action, Emphasis, HostEffect, ItemId, Op, Pane, UiOp};
 use crate::texts::graph as texts;
 use crate::topology::{ManagedRuntime, ManagedState, SimulatorState};
 
-/// The restart mode that `Start` sends: the mode a new trust-runtime process starts with
-/// (`trust-runtime run` and `play` start `cold` unless told otherwise).
-pub(crate) const START_MODE: &str = "cold";
+/// The restart mode that `Start` sends after a Stop: `warm`, so the RETAIN variables keep the
+/// values they had when the program stopped and every other variable takes its initial value, as
+/// a power cycle starts a project that keeps retained values (specification 34 STATE-08) and as an
+/// S7-1500 CPU always starts (specification 25 §5.1). A cold start would give RETAIN its initial
+/// value at every Stop and Start while a power cycle keeps it.
+pub(crate) const START_MODE: &str = "warm";
 
 /// The run target that selects the simulator.
 const SIMULATOR_RUN_TARGET: &str = "simulator";
