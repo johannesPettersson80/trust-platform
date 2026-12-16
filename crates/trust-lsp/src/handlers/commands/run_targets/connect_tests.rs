@@ -7,6 +7,7 @@ use trust_runtime_client::AuthFailure;
 
 use super::super::request::Outcome;
 use super::{answer, connect, ConnectArgs, Contact, DEBUG_DISABLED};
+use crate::state::ServerState;
 
 /// A runtime that answers a Connect as it is told.
 struct Told {
@@ -35,8 +36,71 @@ fn told(reachable: bool, status: Outcome) -> Told {
 }
 
 fn connect_to(arguments: Value, runtime: &Told) -> Value {
+    connect_in(&ServerState::new(), arguments, runtime)
+}
+
+fn connect_in(state: &ServerState, arguments: Value, runtime: &Told) -> Value {
     let args: ConnectArgs = serde_json::from_value(arguments).expect("the arguments");
-    connect(&args, runtime)
+    connect(state, &args, runtime)
+}
+
+/// The endpoint, `runtime_id` and token of the window's connection.
+fn connection(state: &ServerState) -> Option<(String, String, Option<String>)> {
+    state
+        .controller
+        .connection
+        .read()
+        .clone()
+        .map(|kept| (kept.endpoint, kept.runtime_id, kept.auth_token))
+}
+
+/// Catches a Connect from Devices & Connections or Live Values after which the controller bar
+/// still reads `Not connected`: a runtime that answered is the window's connection, with the
+/// token it answered to, whether a session attaches or it keeps debugging disabled; a failed
+/// Connect leaves the connection as it was (specification 25 §6.1).
+#[test]
+fn a_runtime_that_answered_connect_is_the_windows_connection() {
+    let state = ServerState::new();
+    let line = "tcp://10.0.0.2:9901";
+    let disabled = connect_in(
+        &state,
+        json!({ "endpoint": line, "authToken": "line-token" }),
+        &told(
+            true,
+            Outcome::Result(json!({ "debug_enabled": false, "runtime_id": "runtime-2" })),
+        ),
+    );
+    assert_eq!(disabled["outcome"], "debugDisabled");
+    let kept = Some((
+        line.to_owned(),
+        "runtime-2".to_owned(),
+        Some("line-token".to_owned()),
+    ));
+    assert_eq!(connection(&state), kept);
+    let failed = connect_in(
+        &state,
+        json!({ "endpoint": "tcp://10.0.0.3:9901" }),
+        &told(false, Outcome::Result(json!({}))),
+    );
+    assert_eq!(failed["outcome"], "failed");
+    assert_eq!(connection(&state), kept);
+    let attach = connect_in(
+        &state,
+        json!({ "endpoint": "tcp://10.0.0.4:9901" }),
+        &told(
+            true,
+            Outcome::Result(json!({ "debug_enabled": true, "runtime_id": "runtime-4" })),
+        ),
+    );
+    assert_eq!(attach["outcome"], "attach");
+    assert_eq!(
+        connection(&state),
+        Some((
+            "tcp://10.0.0.4:9901".to_owned(),
+            "runtime-4".to_owned(),
+            None
+        ))
+    );
 }
 
 fn refused(auth: Option<AuthFailure>, code: Option<&str>) -> Outcome {
@@ -260,8 +324,9 @@ fn a_failure_kind_from_its_text() {
         ),
         ("", "failed_spawn", "Runtime failed to start."),
     ] {
-        let failure =
-            answer("failure", json!({ "detail": detail })).expect("an answer")["failure"].clone();
+        let failure = answer(&ServerState::new(), "failure", json!({ "detail": detail }))
+            .expect("an answer")["failure"]
+            .clone();
         assert_eq!(failure["kind"], kind, "{detail}");
         assert_eq!(failure["message"], message, "{detail}");
         assert_eq!(failure["detail"], detail);
@@ -274,7 +339,7 @@ fn io_state_failure(detail: Option<&str>) -> Value {
     if let Some(detail) = detail {
         argument["detail"] = json!(detail);
     }
-    answer("failure", argument).expect("an answer")["failure"].clone()
+    answer(&ServerState::new(), "failure", argument).expect("an answer")["failure"].clone()
 }
 
 /// No session to ask, or a session that is gone, is `no_session` (specification 25 §4.4): VS
@@ -362,7 +427,11 @@ fn an_io_state_request_that_failed_otherwise() {
         );
     }
     assert_eq!(
-        answer("failure", json!({ "request": "stIoWrite", "detail": "x" })),
+        answer(
+            &ServerState::new(),
+            "failure",
+            json!({ "request": "stIoWrite", "detail": "x" })
+        ),
         Err("A failure is read for a start or for the request ioState, not stIoWrite.".to_owned())
     );
 }
@@ -372,7 +441,11 @@ fn an_io_state_request_that_failed_otherwise() {
 #[test]
 fn a_simulator_start_whose_session_ended() {
     assert_eq!(
-        answer("failure", json!({ "sessionEnded": true })),
+        answer(
+            &ServerState::new(),
+            "failure",
+            json!({ "sessionEnded": true })
+        ),
         Ok(json!({
             "ok": true,
             "failure": {
@@ -383,7 +456,11 @@ fn a_simulator_start_whose_session_ended() {
     );
     // Without it, a start's failure is read from its text, as before.
     assert_eq!(
-        answer("failure", json!({ "sessionEnded": false })),
+        answer(
+            &ServerState::new(),
+            "failure",
+            json!({ "sessionEnded": false })
+        ),
         Ok(json!({
             "ok": true,
             "failure": { "kind": "failed_spawn", "message": "Runtime failed to start.", "detail": "" }
@@ -391,6 +468,7 @@ fn a_simulator_start_whose_session_ended() {
     );
     assert_eq!(
         answer(
+            &ServerState::new(),
             "failure",
             json!({ "sessionEnded": true, "request": "ioState" })
         ),

@@ -27,16 +27,18 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use trust_runtime_client::AuthFailure;
 
+use super::super::runtime_controller::keep;
 use super::endpoint::sentence_label;
 use super::request::{reachable, send, Outcome};
 use super::{decode, non_blank};
+use crate::state::ServerState;
 
 /// The wait of Connect's `status` request.
 const STATUS_TIMEOUT: Duration = Duration::from_millis(1000);
 /// The wait of Connect's probe.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(400);
 /// The remedy of a runtime that does not answer: Devices & Connections, to start or diagnose it.
-const OPEN_DEVICES: &str = "openDevices";
+pub(in crate::handlers::commands) const OPEN_DEVICES: &str = "openDevices";
 /// The remedy of a runtime that refuses the token: a token stored for its endpoint.
 const SET_AUTH_TOKEN: &str = "setAuthToken";
 /// What Live Values and the graph say of a runtime that keeps debugging disabled.
@@ -81,7 +83,7 @@ pub(in crate::handlers::commands) struct ConnectArgs {
     #[serde(default)]
     problem: Option<String>,
     #[serde(default)]
-    target_label: Option<String>,
+    pub(in crate::handlers::commands) target_label: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -96,7 +98,7 @@ struct FailureArgs {
 }
 
 /// The answer of the action `action`.
-pub(super) fn answer(action: &str, argument: Value) -> Result<Value, String> {
+pub(super) fn answer(state: &ServerState, action: &str, argument: Value) -> Result<Value, String> {
     if action == "failure" {
         let args: FailureArgs = decode(argument)?;
         if args.session_ended {
@@ -120,7 +122,7 @@ pub(super) fn answer(action: &str, argument: Value) -> Result<Value, String> {
         return Ok(json!({ "ok": true, "failure": failure }));
     }
     let args: ConnectArgs = decode(argument)?;
-    Ok(connect(&args, &Network))
+    Ok(connect(state, &args, &Network))
 }
 
 /// The runtime a Connect asks: the network, or a test's stand-in.
@@ -146,11 +148,14 @@ impl Contact for Network {
     }
 }
 
-fn connect(args: &ConnectArgs, contact: &dyn Contact) -> Value {
+fn connect(state: &ServerState, args: &ConnectArgs, contact: &dyn Contact) -> Value {
     let (endpoint, status) = match authenticate(args, contact) {
         Ok(answered) => answered,
         Err(failed) => return failed,
     };
+    // A runtime that answered is the window's connection, as the controller bar's Connect makes
+    // it, whether or not a debug session attaches (§6.1).
+    keep(state, &endpoint, &status, args.auth_token.as_deref());
     let target_label = non_blank(args.target_label.as_deref());
     if debug_disabled(&status) {
         // The runtime answered, so it is the target; Live Values says why it has no session. The
@@ -270,7 +275,7 @@ fn failure_json(kind: &str, message: &str, detail: Option<&str>, endpoint: Optio
 
 /// Whether the `status` answer says that the runtime keeps debugging disabled: `debug_enabled`
 /// false at its top or in its `control_status`.
-fn debug_disabled(status: &Value) -> bool {
+pub(in crate::handlers::commands) fn debug_disabled(status: &Value) -> bool {
     status.get("debug_enabled").and_then(Value::as_bool) == Some(false)
         || status
             .get("control_status")

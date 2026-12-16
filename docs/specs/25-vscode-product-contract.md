@@ -833,8 +833,10 @@ README that passes fails the check until it is taken off the list.
   answered Connect but keeps debugging disabled (§5.1), that reason and the
   state `Debugging disabled`; a runtime that the controller bar is connected
   to (§6.1), whose connection is not a debug session, gets `Debug the
-  connected runtime to see live values.`; every other target, the Simulator
-  among them, gets `Start the runtime to see live values.`
+  connected runtime to see live values.`, or, when it said at Connect that it
+  keeps debugging disabled, that reason and the state `Debugging disabled`;
+  every other target, the Simulator among them, gets `Start the runtime to see
+  live values.`
 - The language server reads a failed I/O state request of Live Values
   (`trust-lsp.runTargets`, action `failure` with `request: "ioState"`, §6.9)
   as one of three kinds, and the panel acts on the kind:
@@ -997,9 +999,10 @@ README that passes fails the check until it is taken off the list.
   first, saying that the runtime is not reachable, and `Set auth token` for the
   second. The extension never reads the failure's text to choose.
 - A runtime that answers Connect but reports debugging disabled becomes the
-  selected target without an attach session. The sidebar shows it as
-  `Debugging disabled`, with Connect enabled for when debugging is enabled, and
-  the status bar names it `<runtime> · debugging disabled` (§6.9). Live Values
+  selected target without an attach session. The sidebar's controller bar
+  shows its state with Disconnect, and Debug disabled with the reason
+  `Debugging is disabled on this runtime.`, which its next-step line repeats
+  (§6.1); the status bar shows its state (§6.9). Live Values
   then says that
   debugging is disabled on that runtime and names `debug_enabled` under
   `[runtime.control]` in its `runtime.toml`; the graph's issue gives the same
@@ -2284,8 +2287,15 @@ stopped (§5.1; specification 34 STATE-08).
   the runtime's `status` and `program.active`. It starts, stops, changes and attaches nothing: a
   connection is not a debug session, and the program keeps running or stays stopped as it was. The
   connection keeps the credential that Connect authenticated with for its later requests, and
-  never gives it back to the extension. A failed Connect shows its reason and remedy (§5.1). `Disconnect` ends the session, and the debug
-  session attached through it, and changes nothing on the runtime. A connection is lost when the
+  never gives it back to the extension. A failed Connect shows its reason and remedy (§5.1): the
+  bar's message line reads `Could not connect to <target>: <reason>`, followed by `Open Devices &
+  Connections to start or diagnose this runtime.` when the remedy is `openDevices`, and the notice
+  offers the remedy's action. A
+  runtime that a debug session of this window is attached to, from any surface, is connected as
+  after Connect, with the session's credential, and stays connected when the session ends.
+  `Disconnect` ends the connection, and the debug session attached to the runtime, and changes
+  nothing on the runtime; Devices & Connections' Disconnect of a runtime ends this window's
+  connection to it as well. A connection is lost when the
   runtime stops answering or answers with another `runtime_id`; the bar then clears what it showed
   and offers `Connect` again.
 - `Start` starts the installed program with a warm restart (`restart`, mode `warm`, §5.1): the
@@ -2337,6 +2347,16 @@ stopped (§5.1; specification 34 STATE-08).
 | `Paused in the debugger` (a hold: breakpoint, step or the debugger's pause) | disabled | Stop | Restart | disabled | disabled | Debug or End Debug |
 | `Faulted` | disabled | Stop | Restart | disabled | Online Change | Debug |
 | `Starting…`, `Stopping…`, `Status unavailable` | disabled | disabled | disabled | disabled | disabled | disabled |
+
+A runtime that the extension knows does not answer, because its probe in this refresh failed or
+because it is the project's own runtime and trust-runtime reports it not running (§5.1), shows
+`Not reachable` or `Not running` with a red dot instead of `Not connected`; its `Connect` is
+disabled with the reason of §5.1, and the next-step line repeats it. A runtime that is connected is
+read, whatever an earlier probe said.
+
+A Simulator whose last start failed, from any surface, stays `Stopped` with a red dot, and the
+next-step line says `Could not start: <reason>`, with the lifecycle's reason, until the next
+`Start` clears it. A red state's next-step line is drawn in red.
 
 A control that the table makes available is still disabled when the connection's role does not
 allow its request, as the runtime's operation registry states (specification 11 §6.9): its reason
@@ -2623,27 +2643,26 @@ the runtime lifecycle show of a runtime; the extension shows its answers.
   (`controllerConnect`, `controllerDisconnect`) and the bar's control requests,
   each sent once after the target is read again (`controllerAct`), and its
   Download and Online Change (`controllerDeploy`, §6.1).
-- The status bar names a runtime connected while a debug session is attached
-  to it, or while a runtime that answered Connect keeps debugging disabled. A
-  runtime that answers without a session, such as one started outside the
-  extension or the project's own runtime right after it is selected, is not
-  connected: the status bar shows the selected target's status as the sidebar
-  shows it, `Not connected` with Connect, until Connect attaches a session. The
-  language server gives the name
-  (`selection`'s `connectedLabel`): the project's own runtime by that name;
-  else the name the extension gave the runtime, which is the debug session's
-  target name or, for a runtime that answered Connect but keeps debugging
-  disabled, the name Connect was given; else `runtime` for a local control
-  socket, else the endpoint without its scheme. The runtime's entry in the
-  side panel's list has the same name, and HMI Live names its run target the
-  same way (specification 39 §11 item 6). Live Values' header names the
-  runtime it shows the same way (`liveValues`' `targetLabel`, §4.3): online
-  with or connected to the project's own runtime, by that name, whichever
-  action connected it (the side panel's Connect, Live Values' Start or the
-  canvas's) and whatever name that action gave the debug session; else the
-  debug session's target name. `connectedDebuggingDisabled` says
-  that the runtime keeps debugging disabled, so that the bar reads
-  `<runtime> · debugging disabled` (§4.4).
+- The status bar shows the selected target as the sidebar names it, then the
+  state of its controller bar (§6.1) in lower case, with an icon for the bar's
+  tone: for example `truST: Line 3 not connected` or `truST: Line 3 running ·
+  debugging`. A running Simulator shows its speed and whether it runs or is
+  paused instead (specification 35, B9.2). A runtime that answers without a
+  connection, such as one started outside the extension or the project's own
+  runtime right after it is selected, is `not connected` until Connect, from
+  the bar or from any other surface, connects it (§6.1). The language server
+  names the runtime the extension is connected to (`selection`'s
+  `connectedLabel`): the project's own runtime by that name; else the name the
+  extension gave the runtime, which is the debug session's target name or, for
+  a runtime that answered Connect but keeps debugging disabled, the name
+  Connect was given; else `runtime` for a local control socket, else the
+  endpoint without its scheme. The runtime's entry in the side panel's list has
+  the same name, and HMI Live names its run target the same way (specification
+  39 §11 item 6). Live Values' header names the runtime it shows the same way
+  (`liveValues`' `targetLabel`, §4.3): online with or connected to the
+  project's own runtime, by that name, whichever action connected it (the side
+  panel's Connect, Live Values' Start or the canvas's) and whatever name that
+  action gave the debug session; else the debug session's target name.
 
 ### 6.10 The Rust crate's build diagnostics
 

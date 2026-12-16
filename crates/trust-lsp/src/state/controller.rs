@@ -19,6 +19,9 @@ pub(crate) struct Connection {
     /// The token that Connect authenticated with, for the connection's later requests; it is
     /// never sent back to the extension.
     pub(crate) auth_token: Option<String>,
+    /// Whether the runtime said at Connect that it keeps debugging disabled, which its
+    /// `runtime.toml` sets for the run (specification 25 §4.4).
+    pub(crate) debug_disabled: bool,
 }
 
 /// The window's connection, and the lock that lets one control request run at a time.

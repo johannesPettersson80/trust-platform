@@ -678,8 +678,9 @@ fn stop_without_a_session() {
 /// The controller bar reads each target from who owns its process, its endpoint and its process's
 /// state (specification 25 §6.1). Catches a managed runtime or the Simulator sent as a runtime
 /// whose session alone is the extension's (which the bar would Connect instead of Start), a
-/// managed runtime read at no endpoint, and the project's runtime read at the settings' endpoint
-/// instead of the one trust-runtime reports for it.
+/// managed runtime read at no endpoint, the project's runtime read at the settings' endpoint
+/// instead of the one trust-runtime reports for it, a bar that offers Connect for a runtime known
+/// not to answer (§5.1), and a Simulator's failed start that the bar cannot show.
 #[test]
 fn the_selected_target_names_what_the_controller_bar_reads() {
     let managed = json!([{ "name": "cell1", "controlEndpoint": " tcp://127.0.0.1:9910 ", "state": "running" }]);
@@ -697,6 +698,29 @@ fn the_selected_target_names_what_the_controller_bar_reads() {
         controller(snapshot("simulate", "running", ""), "simulator"),
         json!({ "owner": "simulator", "endpoint": null, "process": "running" })
     );
+    // A Simulator whose last start failed carries the lifecycle's reason while it stays stopped;
+    // a runtime's disabled debugging is no failure of the Simulator's (§6.1).
+    let failed = |kind: &str, state: &str| {
+        let mut snapshot = snapshot("simulate", state, "");
+        snapshot["failure"] =
+            json!({ "kind": kind, "message": " The simulator stopped while it started. " });
+        controller(snapshot, "simulator")
+    };
+    assert_eq!(
+        failed("start_session_ended", "stopped"),
+        json!({
+            "owner": "simulator", "endpoint": null, "process": "stopped",
+            "failure": "The simulator stopped while it started.",
+        })
+    );
+    assert_eq!(
+        failed("debug_disabled", "stopped"),
+        json!({ "owner": "simulator", "endpoint": null, "process": "stopped" })
+    );
+    assert_eq!(
+        failed("start_session_ended", "running"),
+        json!({ "owner": "simulator", "endpoint": null, "process": "running" })
+    );
     assert_eq!(
         controller(snapshot("simulate", "stopped", ""), "cell1"),
         json!({ "owner": "managed", "endpoint": "tcp://127.0.0.1:9910", "process": "running" })
@@ -712,7 +736,23 @@ fn the_selected_target_names_what_the_controller_bar_reads() {
     project["projectEndpoint"] = json!("tcp://127.0.0.1:43110");
     project["projectReachable"] = json!(true);
     assert_eq!(
-        controller(project, "project"),
+        controller(project.clone(), "project"),
         json!({ "owner": "session", "endpoint": "tcp://127.0.0.1:43110", "process": null })
+    );
+    // A runtime known not to answer: Connect waits for it, with the words of §5.1.
+    project["projectReachable"] = json!(false);
+    assert_eq!(
+        controller(project, "project")["absent"],
+        json!({ "state": "Not running", "reason": "This project's runtime is not running." })
+    );
+    let mut probed = snapshot("online", "stopped", "tcp://10.0.0.2:9901");
+    probed["endpointProbed"] = json!(true);
+    probed["endpointReachable"] = json!(false);
+    assert_eq!(
+        controller(probed, "tcp://10.0.0.2:9901")["absent"],
+        json!({
+            "state": "Not reachable",
+            "reason": "Not reachable — open Devices & Connections to start or diagnose this runtime.",
+        })
     );
 }

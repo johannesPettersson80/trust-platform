@@ -85,7 +85,15 @@ fn connect_reads_status_and_changes_nothing() {
             "installed": 3,
         })
     );
-    disconnect(&state);
+    // Devices & Connections' Disconnect of another runtime leaves this connection as it was.
+    disconnect(&state, &json!({ "endpoint": "tcp://10.0.0.9:9000" }));
+    let bar = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    assert_eq!(bar["bar"]["state"], "Stopped");
+    disconnect(&state, &json!({ "endpoint": runtime.endpoint }));
+    let bar = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    assert_eq!(bar["bar"]["state"], "Not connected");
+    connected(&state, &runtime);
+    disconnect(&state, &json!({}));
     let bar = answer(&state, target(&runtime.endpoint)).expect("the bar");
     assert_eq!(bar["bar"]["state"], "Not connected");
 }
@@ -140,6 +148,40 @@ fn the_connection_keeps_the_token_it_was_made_with() {
             .as_deref(),
         Some("given")
     );
+}
+
+#[test]
+fn a_runtime_this_window_debugs_is_connected_with_the_sessions_credential() {
+    // Catches a bar that reads "Not connected" and offers Connect while a debug session of this
+    // window, attached from Devices & Connections or Live Values, debugs the runtime; a bar whose
+    // reads leave out the session's credential; and a connection that ends with the session.
+    let state = ServerState::new();
+    let line = runtime("running", Arc::default(), &[]);
+    let debugged = json!({
+        "owner": "session",
+        "name": "Line 3",
+        "endpoint": line.endpoint,
+        "authToken": "session-token",
+        "debugging": true,
+    });
+    let bar = answer(&state, debugged).expect("the bar");
+    assert_eq!(bar["bar"]["state"], "Running · Debugging", "{bar}");
+    assert_eq!(bar["bar"]["session"]["id"], "disconnect");
+    let ended = answer(&state, target(&line.endpoint)).expect("the bar");
+    assert_eq!(ended["bar"]["state"], "Running", "{ended}");
+    let sent = line.requests();
+    assert!(!sent.is_empty());
+    assert!(
+        sent.iter()
+            .all(|request| request["auth"] == "session-token"),
+        "{sent:?}"
+    );
+    // A runtime that no Connect and no debug session of this window reached stays not connected
+    // and is not read.
+    let other = runtime("running", Arc::default(), &[]);
+    let bar = answer(&state, target(&other.endpoint)).expect("the bar");
+    assert_eq!(bar["bar"]["state"], "Not connected", "{bar}");
+    assert!(kinds(&other).is_empty(), "{:?}", kinds(&other));
 }
 
 #[test]
@@ -298,6 +340,52 @@ fn download_is_not_sent_from_the_bar() {
     let refused = act(&state, request).expect_err("not sent");
     assert_eq!(refused, "This control has a command of its own.");
     assert!(!kinds(&runtime).contains(&"program.install".to_owned()));
+}
+
+#[test]
+fn a_failed_connect_names_the_target_and_the_next_step() {
+    // Catches a bar whose message after a failed Connect does not say which target it was for, a
+    // runtime that does not answer shown without the way to start or diagnose it, and that step
+    // offered for a refused token, which only a stored token fixes (§5.1, §6.1).
+    let state = ServerState::new();
+    let held = trust_test_support::held_loopback_port();
+    let address = format!("127.0.0.1:{}", held.port());
+    let reply = connect(
+        &state,
+        json!({ "endpoint": format!("tcp://{address}"), "targetLabel": "Line 3" }),
+    )
+    .expect("an answer");
+    assert_eq!(reply["outcome"], "failed", "{reply}");
+    assert_eq!(
+        reply["failure"]["message"],
+        format!(
+            "Could not connect to Line 3: Runtime is not reachable at {address}. \
+             Open Devices & Connections to start or diagnose this runtime."
+        )
+    );
+    assert_eq!(reply["failure"]["remedy"], "openDevices");
+    drop(held);
+
+    let refusing = FakeRuntime::start(|request| {
+        let refusal = json!({
+            "id": request["id"],
+            "ok": false,
+            "error": "missing auth token",
+            "error_code": "missing_auth_token",
+        });
+        Some(refusal.to_string())
+    });
+    let reply = connect(
+        &state,
+        json!({ "endpoint": refusing.endpoint, "targetLabel": "Line 3" }),
+    )
+    .expect("an answer");
+    assert_eq!(
+        reply["failure"]["message"],
+        "Could not connect to Line 3: No auth token provided — this runtime requires one."
+    );
+    assert_eq!(reply["failure"]["remedy"], "setAuthToken");
+    assert!(state.controller.connection.read().is_none());
 }
 
 #[test]

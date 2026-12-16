@@ -106,6 +106,22 @@ pub struct Facts<'a> {
     pub unsaved: usize,
     /// The compile gate's reasons, for the controls that run the saved project here.
     pub gate: Gate<'a>,
+    /// Why a runtime that the extension does not launch cannot be connected now, when the
+    /// extension knows that it does not answer.
+    pub absent: Option<Absent<'a>>,
+    /// Why the extension's last start of the process that it launches failed, as its lifecycle
+    /// reports it; the bar shows it while the process stays stopped.
+    pub failure: Option<&'a str>,
+}
+
+/// A runtime that the extension does not launch and knows not to answer, as the selection says
+/// it (specification 25 §5.1): its probe failed, or the project's own runtime is not running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Absent<'a> {
+    /// The state in words, such as `Not reachable`.
+    pub state: &'a str,
+    /// Why Connect waits, and what to do.
+    pub reason: &'a str,
 }
 
 /// The compile gate's answer (specification 25 §6.6, `trust-lsp.compileGate`): why Start, the
@@ -376,7 +392,15 @@ impl Phase {
 pub fn bar(facts: &Facts<'_>) -> Bar {
     let status = facts.status.map(RuntimeStatus::read);
     let phase = Phase::of(facts, status.as_ref());
-    let mut state = phase.words().to_owned();
+    // A runtime known not to answer is not connected for that reason: Connect waits for it.
+    let absent = facts.absent.filter(|_| phase == Phase::NotConnected);
+    // A process that the extension launches and could not start stays stopped, with the reason.
+    let failure = facts
+        .failure
+        .filter(|_| facts.owner != Owner::Session && phase == Phase::Stopped);
+    let mut state = absent
+        .map_or(phase.words(), |absent| absent.state)
+        .to_owned();
     if facts.debugging && phase.live() {
         state.push_str(texts::DEBUGGING);
     }
@@ -389,8 +413,12 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
     let mut bar = Bar {
         location: location(facts),
         state,
-        tone: phase.tone(),
-        session: (facts.owner == Owner::Session).then(|| session(facts)),
+        tone: if absent.is_some() || failure.is_some() {
+            Tone::Faulted
+        } else {
+            phase.tone()
+        },
+        session: (facts.owner == Owner::Session).then(|| session(facts, absent)),
         start: gated(
             start(facts, phase, status.as_ref()),
             facts.gate.start.filter(|_| launches),
@@ -404,7 +432,10 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
         ),
         debug: gated(debug(facts, phase, status.as_ref()), facts.gate.debug),
         speed,
-        next: next(facts, phase, status.as_ref()),
+        next: absent
+            .map(|absent| absent.reason.to_owned())
+            .or_else(|| failure.map(texts::start_failed))
+            .or_else(|| next(facts, phase, status.as_ref())),
     };
     mark_primary(&mut bar, phase);
     // A main action that the compile gate holds back says why in the next-step line.
@@ -456,11 +487,14 @@ fn is_loopback(address: &str) -> bool {
             .is_ok_and(|address| address.is_loopback())
 }
 
-fn session(facts: &Facts<'_>) -> Control {
+fn session(facts: &Facts<'_>, absent: Option<Absent<'_>>) -> Control {
     if facts.connected {
-        Control::new("disconnect", graph::DISCONNECT)
-    } else {
-        Control::new("connect", graph::CONNECT)
+        return Control::new("disconnect", graph::DISCONNECT);
+    }
+    let connect = Control::new("connect", graph::CONNECT);
+    match absent {
+        Some(absent) => connect.off(absent.reason),
+        None => connect,
     }
 }
 

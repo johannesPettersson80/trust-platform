@@ -101,6 +101,7 @@ fn a_runtime_the_bar_is_connected_to_is_told_to_debug() {
         endpoint: ENDPOINT.to_owned(),
         runtime_id: "runtime-1".to_owned(),
         auth_token: None,
+        debug_disabled: false,
     });
     let told = |snapshot: Value| unavailable_in(&state, snapshot)["message"].clone();
     assert_eq!(
@@ -120,4 +121,19 @@ fn a_runtime_the_bar_is_connected_to_is_told_to_debug() {
         })),
         "Connect to the selected runtime to see live values."
     );
+    // Catches a runtime that keeps debugging disabled told to Debug, which its bar disables: it
+    // is told why it has no session, with the state `Debugging disabled` (§4.4).
+    if let Some(connection) = state.controller.connection.write().as_mut() {
+        connection.debug_disabled = true;
+    }
+    let disabled = unavailable_in(
+        &state,
+        json!({ "runtimeMode": "online", "runtimeState": "stopped", "endpoint": ENDPOINT }),
+    );
+    assert_eq!(
+        disabled["message"],
+        "Remote debugging is disabled for this runtime. Set debug_enabled = true under \
+         [runtime.control] in its runtime.toml, restart the runtime, then connect again."
+    );
+    assert_eq!(disabled["debugDisabled"], true);
 }

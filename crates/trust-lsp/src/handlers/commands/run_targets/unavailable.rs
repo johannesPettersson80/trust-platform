@@ -2,7 +2,8 @@
 //! runtime that the lifecycle does not name connected is told to Connect, or, when that runtime
 //! answered Connect but keeps debugging disabled, why it has no session, with the state `Debugging
 //! disabled`; one that the controller bar is connected to is told to Debug, since a connection is
-//! not a debug session (§6.1). Every other target, the Simulator among them, is told to Start.
+//! not a debug session (§6.1), unless it said at Connect that it keeps debugging disabled. Every
+//! other target, the Simulator among them, is told to Start.
 //!
 //! - `unavailable` `{ snapshot }`, the lifecycle snapshot of `selection`, or that of a debug session
 //!   that just ended: `{ ok: true, message, debugDisabled }`.
@@ -37,15 +38,18 @@ pub(super) fn answer(state: &ServerState, argument: Value) -> Result<Value, Stri
     // The settings name no endpoint while they follow the project's own runtime.
     let endpoint = non_blank(Some(snapshot.endpoint.as_str()))
         .or_else(|| non_blank(Some(snapshot.project_endpoint.as_str())));
-    let bar_connected = online
-        && endpoint.is_some_and(|endpoint| {
-            state
-                .controller
-                .connection
-                .read()
-                .as_ref()
-                .is_some_and(|connection| connection.endpoint == endpoint)
-        });
+    let connection = state
+        .controller
+        .connection
+        .read()
+        .clone()
+        .filter(|connection| online && endpoint.as_deref() == Some(connection.endpoint.as_str()));
+    // A runtime that said at Connect that it keeps debugging disabled has no session to give.
+    let debug_disabled = debug_disabled
+        || connection
+            .as_ref()
+            .is_some_and(|connection| connection.debug_disabled);
+    let bar_connected = connection.is_some();
     let message = if debug_disabled {
         DEBUG_DISABLED
     } else if bar_connected {

@@ -5,8 +5,11 @@
 //!
 //! - `controllerConnect` `{ endpoint, authToken?, problem?, targetLabel? }`: the checks of a
 //!   Connect (§5.1); a runtime that passes them becomes the window's connection, which nothing
-//!   else changes on it. The answer is `{ ok: true, outcome: "connected" }` or a failed Connect's.
-//! - `controllerDisconnect` `{}`: ends the connection; nothing changes on the runtime.
+//!   else changes on it. The answer is `{ ok: true, outcome: "connected" }` or a failed Connect's,
+//!   whose message names the target (`targetLabel`) and, for a runtime that does not answer, the
+//!   next step.
+//! - `controllerDisconnect` `{ endpoint? }`: ends the connection, or, given an `endpoint`, only
+//!   the connection to it; nothing changes on the runtime.
 //! - `controller` `{ owner, name, endpoint?, authToken?, process?, debugging?, savedChange?,
 //!   project?, unsaved?, folder?, gate? }`:
 //!   the bar of the selected target, `{ ok: true, bar, expected }`; `expected` names what the bar
@@ -27,10 +30,12 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use trust_devices::controller::{bar, Control, Facts, Gate, Installed, Owner, Process};
+use trust_devices::controller::{bar, Absent, Control, Facts, Gate, Installed, Owner, Process};
 use trust_devices::texts::controller as texts;
 
-use super::run_targets::connect::{authenticate, ConnectArgs, Network};
+use super::run_targets::connect::{
+    authenticate, debug_disabled, ConnectArgs, Network, OPEN_DEVICES,
+};
 use super::run_targets::request::{send, Outcome};
 use super::run_targets::{decode, non_blank};
 use crate::state::controller::Connection;
@@ -81,6 +86,20 @@ struct Target {
     /// The compile gate's reasons, as `trust-lsp.compileGate` answered them (§6.6).
     #[serde(default)]
     gate: GateArgs,
+    /// Why the runtime cannot be connected now, as the selection said it (`selected.controller`'s
+    /// `absent`, §5.1).
+    #[serde(default)]
+    absent: Option<AbsentArgs>,
+    /// Why the extension's last start of the Simulator failed (the selection's `failure`, §6.1).
+    #[serde(default)]
+    failure: Option<String>,
+}
+
+/// A runtime known not to answer: `{ state, reason }`.
+#[derive(Debug, Deserialize)]
+struct AbsentArgs {
+    state: String,
+    reason: String,
 }
 
 /// The compile gate's reasons, `{ start, update, debug }`, each a reason or `null`.
@@ -160,21 +179,66 @@ pub(super) fn connect(state: &ServerState, argument: Value) -> Result<Value, Str
     let _one = state.controller.command.try_lock().ok_or(texts::BUSY)?;
     let (endpoint, status) = match authenticate(&args, &Network) {
         Ok(answered) => answered,
-        Err(failed) => return Ok(failed),
+        Err(failed) => return Ok(in_the_bar(failed, args.target_label.as_deref())),
     };
-    let runtime_id = non_blank(status["runtime_id"].as_str()).unwrap_or_default();
-    *state.controller.connection.write() = Some(Connection {
-        id: state.controller.next_id(),
-        endpoint,
-        runtime_id,
-        auth_token: non_blank(args.auth_token.as_deref()),
-    });
+    keep(state, &endpoint, &status, args.auth_token.as_deref());
     Ok(json!({ "ok": true, "outcome": "connected" }))
 }
 
-/// `controllerDisconnect`: ends the window's connection.
-pub(super) fn disconnect(state: &ServerState) -> Value {
-    state.controller.connection.write().take();
+/// A failed Connect as the bar's message line shows it: the target and the reason, and the step
+/// that Devices & Connections offers for a runtime that does not answer (§6.1).
+fn in_the_bar(mut failed: Value, target: Option<&str>) -> Value {
+    let failure = &mut failed["failure"];
+    if let Some(reason) = failure["message"].as_str() {
+        let target = non_blank(target).unwrap_or_else(|| "the target".to_owned());
+        let mut message = texts::connect_failed(&target, reason);
+        if failure["remedy"] == OPEN_DEVICES {
+            message = format!("{message} {}", texts::OPEN_DEVICES_STEP);
+        }
+        failure["message"] = json!(message);
+    }
+    failed
+}
+
+/// Makes the runtime at `endpoint`, which answered `status` with `token`, the window's
+/// connection: Connect from the bar or from any other surface makes it so (§5.1, §6.1).
+pub(super) fn keep(
+    state: &ServerState,
+    endpoint: &str,
+    status: &Value,
+    token: Option<&str>,
+) -> Connection {
+    let connection = Connection {
+        id: state.controller.next_id(),
+        endpoint: endpoint.to_owned(),
+        runtime_id: non_blank(status["runtime_id"].as_str()).unwrap_or_default(),
+        auth_token: non_blank(token),
+        debug_disabled: debug_disabled(status),
+    };
+    *state.controller.connection.write() = Some(connection.clone());
+    connection
+}
+
+/// The window's connection to the runtime at `endpoint` that a debug session of this window is
+/// attached to, made as Connect makes it when the runtime answers `status` (§6.1).
+fn adopt(state: &ServerState, endpoint: Option<&str>, token: Option<&str>) -> Option<Connection> {
+    let endpoint = endpoint?;
+    match send(endpoint, token, "status", None, READ_TIMEOUT) {
+        Outcome::Result(status) => Some(keep(state, endpoint, &status, token)),
+        _ => None,
+    }
+}
+
+/// `controllerDisconnect`: ends the window's connection, or, given an `endpoint`, the connection
+/// to that endpoint only, as Devices & Connections' Disconnect of one runtime ends it.
+pub(super) fn disconnect(state: &ServerState, argument: &Value) -> Value {
+    let endpoint = non_blank(argument.get("endpoint").and_then(Value::as_str));
+    let mut connection = state.controller.connection.write();
+    if endpoint.is_none()
+        || connection.as_ref().map(|kept| kept.endpoint.as_str()) == endpoint.as_deref()
+    {
+        connection.take();
+    }
     json!({ "ok": true })
 }
 
@@ -311,12 +375,22 @@ fn facts<'a>(target: &'a Target, observed: &'a Observed) -> Facts<'a> {
                 .as_deref()
                 .filter(|reason| !reason.trim().is_empty()),
         },
+        absent: target.absent.as_ref().map(|absent| Absent {
+            state: absent.state.trim(),
+            reason: absent.reason.trim(),
+        }),
+        failure: target
+            .failure
+            .as_deref()
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty()),
     }
 }
 
-/// Reads the target's `status` and, for a connected runtime, `program.active`. A connected
-/// runtime that does not answer `status`, or answers with another `runtime_id`, loses the
-/// connection: the bar then offers Connect again.
+/// Reads the target's `status` and, for a connected runtime, `program.active`. A runtime that a
+/// debug session of this window is attached to is connected as after a Connect, with the
+/// session's credential. A connected runtime that does not answer `status`, or answers with
+/// another `runtime_id`, loses the connection: the bar then offers Connect again.
 fn observe(state: &ServerState, target: &Target) -> Result<Observed, String> {
     let owner = owner(target.owner.trim())?;
     let Reach { endpoint, token } = reach(state, target);
@@ -335,10 +409,18 @@ fn observe(state: &ServerState, target: &Target) -> Result<Observed, String> {
     };
     match owner {
         Owner::Session => {
-            let connection = state.controller.connection.read().clone();
-            let Some(connection) = connection
+            // The read guard ends with this statement: adopting a debug session writes the
+            // connection.
+            let kept = state.controller.connection.read().clone();
+            let connection = kept
                 .filter(|connection| endpoint.as_deref() == Some(connection.endpoint.as_str()))
-            else {
+                .or_else(|| {
+                    target
+                        .debugging
+                        .then(|| adopt(state, endpoint.as_deref(), token.as_deref()))
+                        .flatten()
+                });
+            let Some(connection) = connection else {
                 return Ok(observed);
             };
             let status = read("status").filter(|status| {

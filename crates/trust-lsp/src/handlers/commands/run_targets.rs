@@ -85,10 +85,10 @@ fn run_targets(state: &ServerState, argument: Value) -> Result<Value, String> {
             managed::answer(&action, argument)
         }
         "liveValues" | "speed" => live_values::answer(&action, argument),
-        "connect" | "failure" => connect::answer(&action, argument),
+        "connect" | "failure" => connect::answer(state, &action, argument),
         "controller" => runtime_controller::answer(state, argument),
         "controllerConnect" => runtime_controller::connect(state, argument),
-        "controllerDisconnect" => Ok(runtime_controller::disconnect(state)),
+        "controllerDisconnect" => Ok(runtime_controller::disconnect(state, &argument)),
         "controllerAct" => runtime_controller::act(state, argument),
         "controllerDeploy" => runtime_controller::deploy(state, argument),
         "unavailable" => unavailable::answer(state, argument),

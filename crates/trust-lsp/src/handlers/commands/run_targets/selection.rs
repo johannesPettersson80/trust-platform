@@ -92,6 +92,9 @@ pub(super) struct Failure {
     endpoint: Option<String>,
     #[serde(default)]
     label: Option<String>,
+    /// The failure's message, as the lifecycle shows it.
+    #[serde(default)]
+    message: Option<String>,
 }
 
 /// A managed runtime as the extension lists it.
@@ -200,6 +203,15 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
         Kind::Simulator => simulator(&args.snapshot),
     };
     let controller = controller(chosen, &args.managed, &args.snapshot, status);
+    // A runtime known not to answer waits before Connect, with the same words (§5.1, §6.1).
+    let controller = match (status, primary.hint) {
+        ("unreachable", Some(reason)) if chosen.kind == Kind::Remote => {
+            let mut controller = controller;
+            controller["absent"] = json!({ "state": status_label, "reason": reason });
+            controller
+        }
+        _ => controller,
+    };
     Ok(json!({
         "ok": true,
         "options": options.iter().map(option_json).collect::<Vec<_>>(),
@@ -235,12 +247,28 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
 /// What the controller bar reads the selected target from (specification 25 §6.1, `controller`):
 /// who owns its process, its control endpoint, and the state of the process that the extension
 /// owns, by `status` (`simulator`, `managed` or `session`; `null` for a runtime that the extension
-/// does not launch). The Simulator's endpoint is the one that the language server named for its
+/// does not launch). A runtime known not to answer also has `absent`, `{ state, reason }`, and a
+/// stopped Simulator whose last start failed has `failure`, the lifecycle's message. The
+/// Simulator's endpoint is the one that the language server named for its
 /// folder (§6.8), which the bar finds itself; the project's own runtime is at the endpoint that
 /// trust-runtime reports for it.
 fn controller(chosen: &Target, managed: &[Managed], snapshot: &Snapshot, status: &str) -> Value {
     match chosen.kind {
-        Kind::Simulator => json!({ "owner": "simulator", "endpoint": null, "process": status }),
+        // The lifecycle's failure, other than a runtime's disabled debugging, is the Simulator's
+        // failed start, which the bar shows while it stays stopped.
+        Kind::Simulator => {
+            let failure = snapshot
+                .failure
+                .as_ref()
+                .filter(|failure| failure.kind != "debug_disabled" && status == "stopped")
+                .and_then(|failure| non_blank(failure.message.as_deref()));
+            let mut controller =
+                json!({ "owner": "simulator", "endpoint": null, "process": status });
+            if let Some(failure) = failure {
+                controller["failure"] = json!(failure);
+            }
+            controller
+        }
         Kind::Local => {
             let endpoint = managed
                 .iter()

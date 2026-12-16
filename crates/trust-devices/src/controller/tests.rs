@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use super::{bar, Bar, Control, Facts, Gate, Installed, Owner, Process, Request, Tone};
+use super::{bar, Absent, Bar, Control, Facts, Gate, Installed, Owner, Process, Request, Tone};
 
 const NAME: &str = "Line 3";
 const PROJECT: &str = "Bottling";
@@ -38,6 +38,8 @@ fn session(status: &Value, installed: Installed) -> Facts<'_> {
         project: PROJECT,
         unsaved: 0,
         gate: Gate::default(),
+        absent: None,
+        failure: None,
     }
 }
 
@@ -66,6 +68,44 @@ fn program_controls(bar: &Bar) -> [&Control; 6] {
         &bar.online_change,
         &bar.debug,
     ]
+}
+
+#[test]
+fn a_runtime_known_not_to_answer_waits_before_connect() {
+    // Catches a bar that offers Connect, or says only "Not connected", for a runtime whose probe
+    // failed or for the project's own runtime that is not running (specification 25 §5.1 and
+    // §6.1): Connect is disabled with the reason, which the next-step line repeats, and the dot is
+    // red for a target that does not answer. A runtime that is connected is read, whatever the
+    // probe said before.
+    let absent = Absent {
+        state: "Not reachable",
+        reason: "Not reachable — open Devices & Connections to start or diagnose this runtime.",
+    };
+    let facts = Facts {
+        connected: false,
+        status: None,
+        absent: Some(absent),
+        ..session(&Value::Null, Installed::Unknown)
+    };
+    let waiting = bar(&facts);
+    assert_eq!(waiting.state, "Not reachable");
+    assert_eq!(waiting.tone, Tone::Faulted);
+    let connect = waiting.session.as_ref().expect("Connect");
+    assert_eq!(connect.id, "connect");
+    assert_eq!(reason(connect), absent.reason);
+    assert!(!connect.primary);
+    assert_eq!(waiting.next.as_deref(), Some(absent.reason));
+    let read = status("running", "admin");
+    let connected = bar(&Facts {
+        absent: Some(absent),
+        ..session(&read, installed())
+    });
+    assert_eq!(connected.state, "Running");
+    assert_eq!(connected.tone, Tone::Running);
+    assert_eq!(
+        connected.session.as_ref().map(|control| control.id),
+        Some("disconnect")
+    );
 }
 
 #[test]
@@ -339,6 +379,8 @@ fn the_simulator_launches_and_has_no_download() {
         project: PROJECT,
         unsaved: 0,
         gate: Gate::default(),
+        absent: None,
+        failure: None,
     };
     let bar = bar(&facts);
     assert_eq!(bar.state, "Stopped");
@@ -535,6 +577,8 @@ fn the_compile_gate_holds_back_what_builds_or_debugs_the_saved_project_here() {
         project: PROJECT,
         unsaved: 0,
         gate,
+        absent: None,
+        failure: None,
     };
     let stopped = bar(&simulator(Process::Stopped));
     assert_eq!(reason(&stopped.start), "Fix 2 errors to start.");
@@ -566,5 +610,54 @@ fn the_compile_gate_holds_back_what_builds_or_debugs_the_saved_project_here() {
     assert!(
         connected.download.enabled,
         "its own build names its first error"
+    );
+}
+
+/// Specification 25 §6.1: a Simulator whose last Start failed stays Stopped, in red, and its
+/// next-step line gives the lifecycle's reason until it runs. Catches a failed Start that the bar
+/// shows as an ordinary stop, so that the user who pressed Start in Live Values or the sidebar
+/// sees no reason, and a reason that outlives the run that followed.
+#[test]
+fn a_simulator_whose_start_failed_says_why_while_it_stays_stopped() {
+    let reason = "The simulator stopped while it started.";
+    let mut facts = Facts {
+        owner: Owner::Simulator,
+        name: "Simulator",
+        endpoint: None,
+        process: Process::Stopped,
+        connected: false,
+        status: None,
+        installed: Installed::Unknown,
+        debugging: false,
+        saved_change: false,
+        project: PROJECT,
+        unsaved: 0,
+        gate: Gate::default(),
+        absent: None,
+        failure: Some(reason),
+    };
+    let failed = bar(&facts);
+    assert_eq!(failed.state, "Stopped");
+    assert_eq!(failed.tone, Tone::Faulted);
+    assert_eq!(
+        failed.next.as_deref(),
+        Some("Could not start: The simulator stopped while it started.")
+    );
+    assert!(
+        failed.start.enabled && failed.start.primary,
+        "Start tries again"
+    );
+
+    facts.process = Process::Running;
+    let running = bar(&facts);
+    assert_eq!(
+        running.tone,
+        Tone::Running,
+        "a running Simulator is not red"
+    );
+    assert_ne!(
+        running.next.as_deref(),
+        failed.next.as_deref(),
+        "the reason does not outlive the run"
     );
 }

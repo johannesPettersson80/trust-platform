@@ -123,6 +123,12 @@ pub fn confirm_stop(target: &str) -> String {
     format!("Stop the program on {target}? Its outputs take their stop state.")
 }
 
+/// The next step of a process that the extension could not start, with the lifecycle's reason.
+#[must_use]
+pub fn start_failed(reason: &str) -> String {
+    format!("Could not start: {reason}")
+}
+
 /// The confirmation of a warm restart.
 #[must_use]
 pub fn confirm_warm_restart(target: &str) -> String {
@@ -181,6 +187,16 @@ fn unsaved_note(unsaved: usize) -> String {
 
 /// A control request that another one is still waiting for.
 pub const BUSY: &str = "Another controller request is still running.";
+
+/// A failed Connect in the bar's message line: the target and the reason.
+#[must_use]
+pub fn connect_failed(target: &str, reason: &str) -> String {
+    format!("Could not connect to {target}: {reason}")
+}
+
+/// The step after a failed Connect to a runtime that does not answer, which Devices & Connections
+/// starts or diagnoses.
+pub const OPEN_DEVICES_STEP: &str = "Open Devices & Connections to start or diagnose this runtime.";
 /// A control whose target, runtime or program changed since the bar was drawn.
 pub const CHANGED: &str =
     "The target or its program changed since this was shown. Check it and try again.";
