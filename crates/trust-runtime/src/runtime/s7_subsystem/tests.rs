@@ -300,11 +300,12 @@ fn the_points_cross_between_the_cpu_and_the_program() {
 /// is `Error`, 2, the read point's global keeps the value the program gave it, the link is
 /// `Degraded` while the connection is open and counts 2 points failed, and its latest error is the
 /// text of a refused read, `DB10.DBD4 (press1_speed): object does not exist (item error 0x0A)`, which
-/// the cycle's reads repeat. One `point_failed` event is recorded at once, for the first point
-/// refused, naming its global, its address and the cause `NoSuchObject`; the other point's is
-/// counted for the minute (§8 item 2), and there is none per refused read. Catches a refusal that fails
-/// the connection, a global that is overwritten, a quality that stays `Stale`, a write point whose
-/// refusal is lost, and an event at each cycle or for each point.
+/// the cycle's reads repeat. Each point has its own `point_failed` event, recorded at once, naming
+/// its global, its address and the cause `NoSuchObject`, for the points count apart (§8 item 2),
+/// and there is none per refused read. Catches a refusal that fails the connection, a global that
+/// is overwritten, a quality that stays `Stale`, a write point whose refusal is lost, an event at
+/// each cycle, and one count for all the points, which would count the second point's refusal for
+/// the minute and hide its name.
 #[test]
 fn a_point_the_cpu_refuses_is_error_and_leaves_its_global() {
     let mut rig = Rig::start(Behaviour::default(), None);
@@ -326,33 +327,45 @@ fn a_point_the_cpu_refuses_is_error_and_leaves_its_global() {
         "{}",
         status.detail
     );
-    // The first refusal is recorded at once and the second, a point of the same kind of event,
-    // is counted for the minute (§8 item 2): which point the CPU refuses first depends on whether
-    // the first scan handed the setpoint over before the worker's first cycle.
-    let failed = rig.events_of("point_failed");
-    let [event] = failed.as_slice() else {
-        panic!(
-            "one point_failed event at once, not {}: {:?}",
-            failed.len(),
-            rig.events
-        );
-    };
-    assert_eq!(event.error, Some(Cause::NoSuchObject.name()));
-    assert_eq!(event.peer, format!("127.0.0.1:{}", rig.cpu.port()));
-    let point = (event.point.clone(), event.address.clone());
-    assert!(
+    // Each point's first refusal is recorded at once (§8 item 2), with nothing counted. Which point
+    // the CPU refuses first depends on whether the first scan handed the setpoint over before the
+    // worker's first cycle, so the events are taken in the order of their points.
+    let mut failed: Vec<_> = rig
+        .events_of("point_failed")
+        .into_iter()
+        .map(|event| {
+            (
+                event.point.clone(),
+                event.address.clone(),
+                event.error,
+                event.peer.clone(),
+                event.repeats,
+            )
+        })
+        .collect();
+    failed.sort();
+    let peer = format!("127.0.0.1:{}", rig.cpu.port());
+    let refused = Some(Cause::NoSuchObject.name());
+    assert_eq!(
+        failed,
         [
             (
                 Some("press1_setpoint".to_string()),
-                Some("DB10.DBD8".to_string())
+                Some("DB10.DBD8".to_string()),
+                refused,
+                peer.clone(),
+                None
             ),
             (
                 Some("press1_speed".to_string()),
-                Some("DB10.DBD4".to_string())
+                Some("DB10.DBD4".to_string()),
+                refused,
+                peer,
+                None
             ),
-        ]
-        .contains(&point),
-        "a point of the connection with its own address: {point:?}"
+        ],
+        "one point_failed event at once for each point: {:?}",
+        rig.events
     );
 }
 
