@@ -1571,6 +1571,12 @@ README that passes fails the check until it is taken off the list.
   `CLOUD`. Their purpose copy respectively explains peer networking, OpenOT
   evidence, deterministic exchange, and federation without backend-review
   language.
+- The OpenOT form's **Ring size (bytes)** is `[runtime.openot] capacity`, the
+  size of the shared-memory ring in bytes, and takes every size from 1 to
+  4,294,967,295 bytes, the most that the ring's header records; its help says
+  that the newest records take the place of the oldest when the ring is full.
+  (16 December 2026, checklist G591: the form named it a count of records and
+  refused rings above 1,000,000 bytes, which the runtime runs with.)
 - Canvas protocol names spell out `ADS client` and `ADS server`. Equivalent
   benign ADS and OPC UA server endpoints share a non-alarm accent.
 

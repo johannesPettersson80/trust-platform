@@ -11,6 +11,8 @@ use crate::control::comm_handlers::apply::{
 mod authority;
 #[path = "contract_tests/instance_projection.rs"]
 mod instance_projection;
+#[path = "contract_tests/openot_ring.rs"]
+mod openot_ring;
 
 use authority::{
     protocol_field_ids, ACTION_VOCABULARY, DIRECT_RUNTIME_PROTOCOL_IDS, FIELD_TYPE_VOCABULARY,
