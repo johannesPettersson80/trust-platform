@@ -1737,8 +1737,9 @@ is specific to boards.
   (a runtime that the extension does not launch offers `Connect`/`Disconnect`
   for the session and, when it reports `keeps_control`, `Start`/`Stop` for its
   program, as the owner's plan of 16 October 2026 states for a chip),
-  `Live Values`, `Debug`, and `Deploy` (disabled with the §6.1 text until the
-  backend exists). `Live Values` opens the values of the runtime the extension
+  `Live Values`, `Debug`, and `Deploy` (disabled with
+  `Deploy is not available for this target yet.`; the sidebar's `Download` and
+  `Online Change` of §6.1 transfer programs). `Live Values` opens the values of the runtime the extension
   is connected to; for another runtime it is disabled and says to start the
   simulator, start the managed runtime, or connect (§4.4). `Debug` launches the
   simulator under the debugger and attaches to another runtime that answers
@@ -2217,28 +2218,137 @@ test checks each family.
 
 ## 6. Sidebar actions, Compile, update, and authentication
 
-### 6.1 Fixed action row
+### 6.1 The controller bar
 
-- The fixed row contains Compile, runtime action, Debug, and Deploy. Each
-  button is projected from one typed state function.
-- The status bar is passive, follows the shared target selection, reveals the
-  sidebar, and shows a neutral no-project state. It MUST NOT provide a second
-  lifecycle action, and editor-title menus MUST NOT provide Run/Stop lifecycle
-  controls.
-- Only enabled Start or Connect is filled-primary. Stop and Disconnect are
-  neutral-outline. All four use Codicons rather than emoji/text glyphs.
-- Compile state uses icon plus semantic tone: clean is check/neutral/outline,
-  dirty is warning, and failure is error/danger. Clean diagnostics MUST NOT
-  claim `Build OK`, `Build succeeded`, or equivalent.
-- At widths at or below 245 px, labels hide and controls retain a compact
-  minimum height of 32 px instead of wrapping.
-- Deploy remains visible but disabled with
-  `Deploy is not available for this target yet.` until a real backend exists.
-  No palette deploy command exists during that state, and `Send to PLC` is not
-  displayed.
-- Live Values MUST NOT retain a compile-diagnostics card or synthetic
-  `No compile run yet` state. It has no compile card at all: Compile is the
-  sidebar's action, and its result goes to Problems and the sidebar.
+The sidebar's controller bar controls the selected target (§5.1, §6.9). It is the same bar, with
+the same controls in the same places and the same words, for every target: the Simulator, a
+runtime that the extension launches (managed), and a runtime that it does not launch, such as
+trust-runtime on this or another computer, a chip or a WebAssembly host. Only what a control does
+and whether it is available depends on the target. The engineering tools of the PLC vendors work
+this way: one online command set acts on one selected controller, whether simulated or real.
+CODESYS: "Online actions apply only to the active application." and "The list box displays the
+active application with its device path."
+(https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_cmd_set_active_application.html,
+https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_cmd_active_app_selector.html);
+TwinCAT: "Drop-down list for selecting the active PLC project."
+(https://infosys.beckhoff.com/content/1033/tc3_userinterface/3907516043.html); TIA Portal: "Select
+the "Go online" command in the "Online" menu." and "The "Select device for opening the online
+connection" dialog opens with a table of all available devices."
+(https://docs.tia.siemens.cloud/r/en-us/v20/using-online-and-diagnostics-functions/connecting-devices-online/connecting-online-with-several-devices).
+
+The bar, from top to bottom:
+
+1. **Target**: the picker of §5.1 with the selected target's name; below the name, its location
+   in words: `on this computer`, or the host and port of its endpoint. A socket path is never
+   shown.
+2. **Status line**: the target's state in words, with a dot of the state's colour (green running,
+   amber paused, red faulted or not answering, neutral otherwise), and at its end `Connect` or
+   `Disconnect` for a runtime that the extension does not launch. The words are those of the table
+   below; `· Debugging` follows them while a debug session is attached to the target.
+3. **Program**: `Start`, `Stop` and `Restart`.
+4. **Transfer**: `Download` and `Online Change`.
+5. **Project and debugger**: `Compile` (§6.2) and `Debug`.
+6. **Simulation speed** (§6.7), only for a target that simulates: the Simulator, or a runtime
+   whose `status` reports `simulation_enabled` (specification 46 §6.1). A target without a
+   simulated clock shows no speed row.
+7. **Next step**: one line that says what to do next, or why the main action of the state is not
+   available (below).
+
+Every control shows its label and its Codicon at the sidebar's usual widths; at 245 px or less the
+labels hide, the controls keep a height of at least 32 px and do not wrap, and the status line and
+the next-step line keep their words. A control keeps its place in every state: one that is not
+available is shown disabled, with its reason as its tooltip and accessible description. The
+language server decides, for the selected target and its state, each control's label, whether it
+is available, its reason, the confirmation it asks, the request it sends, the status words and the
+next-step line (`trust-lsp.runTargets`, `controller`); the extension draws its answer and
+forwards the user's choice. Devices & Connections' runtime inspector (§5.12) uses the same words
+and rules for the actions it offers, from the same Rust functions.
+
+**A runtime that the extension does not launch.** The extension owns only its session. Every
+truST runtime reports `program_control` `keeps_control`: it stays reachable when its program is
+stopped (§5.1; specification 34 STATE-08).
+
+- `Connect` checks the endpoint, authenticates with the endpoint's credential (§6.4) and reads
+  the runtime's `status` and `program.active`. It starts, stops, changes and attaches nothing: a
+  connection is not a debug session, and the program keeps running or stays stopped as it was. A
+  failed Connect shows its reason and remedy (§5.1). `Disconnect` ends the session, and the debug
+  session attached through it, and changes nothing on the runtime. A connection is lost when the
+  runtime stops answering or answers with another `runtime_id`; the bar then clears what it showed
+  and offers `Connect` again.
+- `Start` starts the installed program with a warm restart (`restart`, mode `warm`, §5.1): the
+  RETAIN variables keep their values and every other variable takes its initial value, as a power
+  cycle starts it. While the program is paused and no debug session of the extension holds it,
+  the same place offers `Resume` (`resume`), which continues it with all its values, as CODESYS's
+  Start continues a halted application. While the extension's debug session holds the program,
+  `Resume` is disabled: VS Code's debug toolbar continues it.
+- `Stop` stops the program (`shutdown`): its outputs take their stop state (specification 34
+  STATE-02), the retained values are saved, and the runtime stays connected. Stop asks for
+  confirmation, naming the target and that its outputs take their stop state.
+- `Restart` opens a menu of `Warm restart` and `Cold restart` (`restart`, mode `warm` or `cold`),
+  each confirmed with what it resets: a warm restart gives every variable but RETAIN its initial
+  value, a cold restart every variable, RETAIN included. They are the restarts of IEC 61131-3 Ed.3
+  §6.5.6.1 and correspond to CODESYS's "Reset Warm: All variables are reset, except RETAIN and
+  PERSISTENT variables. Reset Cold: All variables are reset, except PERSISTENT variables."
+  (https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_reset_application.html),
+  with the program started again. There is no Reset
+  Origin: no runtime request removes the installed program.
+- `Download` installs the saved project's program while the program is stopped, and
+  `Online Change` changes the running program at a cycle boundary without stopping it
+  (specification 34 §11.2 and §11.3). Both build the saved project for the target's platform and
+  confirm the target and the project first; a cancelled build or confirmation sends nothing. A
+  Download is verified with `program.active` and leaves the program stopped. The confirmation of
+  an Online Change of a faulted program says that the change also clears the fault and runs the
+  changed program (specification 34 §11.3). A failed Online Change keeps the program that runs,
+  and the extension never falls back to Stop and Download.
+- `Debug` attaches a debug session to the running, paused or faulted program, through the
+  connection; `End Debug` ends that session and keeps the connection and the program's state.
+
+| State (status words) | Start | Stop | Restart | Download | Online Change | Debug |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Not connected` | disabled | disabled | disabled | disabled | disabled | disabled |
+| `No program` (stopped, nothing installed) | disabled | disabled | disabled | Download | disabled | disabled |
+| `Stopped` | Start | disabled | Restart | Download | disabled | disabled |
+| `Running` | disabled | Stop | Restart | disabled | Online Change | Debug |
+| `Paused` | Resume | Stop | Restart | disabled | Online Change | Debug |
+| `Paused at breakpoint` | disabled | Stop | Restart | disabled | disabled | End Debug |
+| `Faulted` | disabled | Stop | Restart | disabled | Online Change | Debug |
+| `Starting…`, `Stopping…`, `Status unavailable` | disabled | disabled | disabled | disabled | disabled | disabled |
+
+A control that the table makes available is still disabled when the connection's role does not
+allow its request, as the runtime's operation registry states (specification 11 §6.9): its reason
+names the role needed and the connection's role. `Debug` and `Resume` are disabled while the
+runtime keeps debugging disabled. Before it sends a request the language server reads the target's
+state again; when the target, its `runtime_id` or its state changed since the bar was drawn, it
+sends nothing and says so. One request runs at a time, and a reply that is lost is reconciled by
+reading the state, never by sending the request again.
+
+**The Simulator and a managed runtime.** The extension owns their processes, so they have no
+`Connect`: `Start` compiles the saved project and launches the process with its program (§6.5),
+and `Stop` ends the process. `Restart` sends its request to the running process's control endpoint
+(§6.8). `Download` is disabled with `Start runs the saved project.`, since every Start runs the
+newest build. The Simulator's `Online Change` is the update of §6.3; a managed runtime's is the
+Online Change above. Neither Stop asks for confirmation on the Simulator.
+
+**Next step.** `Not connected`: `Connect to see the program's state and control it.`
+`No program`: `No program is installed. Download installs the saved project.` `Stopped`:
+`Start runs installed program #<sequence> (<first 12 hexadecimal digits of its SHA-256>).`
+`Faulted`: `The program faulted: <fault>. Stop it, or restart it.`, with the `fault` that `status`
+reports. A connected runtime that keeps debugging disabled adds `Debugging is disabled on this
+runtime.` Otherwise the line is empty. A request that the runtime refuses, such as one refused
+for a hung scan thread (specification 11 §6.6), shows the runtime's reason in this line until the
+next action or refresh.
+
+- The status bar is passive, follows the shared target selection, reveals the sidebar, and shows a
+  neutral no-project state. It MUST NOT provide a second lifecycle action, and editor-title menus
+  MUST NOT provide Run/Stop lifecycle controls.
+- Compile state uses icon plus semantic tone: clean is check/neutral/outline, dirty is warning, and
+  failure is error/danger. Clean diagnostics MUST NOT claim `Build OK`, `Build succeeded`, or
+  equivalent.
+- Only the enabled control that the next step names is filled-primary; every other control is
+  neutral-outline. All controls use Codicons rather than emoji or text glyphs.
+- Live Values MUST NOT retain a compile-diagnostics card or synthetic `No compile run yet` state.
+  It has no compile card at all: Compile is the sidebar's action, and its result goes to Problems
+  and the sidebar.
 
 ### 6.2 Compile and project identity
 
@@ -2266,11 +2376,12 @@ test checks each family.
   and every title uses product language. Executable-path titles are
   `Runtime executable path`, `Debug adapter path`, and `Test runner path`.
 
-### 6.3 Update running simulation
+### 6.3 The Simulator's Online Change
 
-- Update eligibility requires simulator target, running state, and a real
-  saved Structured Text change.
-- Update invokes `trust-lsp.debug.reload`, publishes compact success/failure,
+- The Simulator's `Online Change` (§6.1) is available while the Simulator runs
+  and a saved Structured Text change exists; otherwise it is disabled with
+  `Start the Simulator first.` or `There is no saved change to apply.`
+- It invokes `trust-lsp.debug.reload`, publishes compact success/failure,
   summarizes Problems-oriented compiler failures rather than raw paths, clears
   pending state only after success, and leaves retry visible after failure.
 - The debug adapter answers a failed `stReload` with that summary, and the
@@ -2371,7 +2482,7 @@ test checks each family.
 
 ### 6.6 Gates
 
-The language server decides whether Start, Update running simulation and Debug
+The language server decides whether Start, the Simulator's Online Change and Debug
 may run (`trust-lsp.compileGate`). The extension sends the error count of every
 file VS Code shows in Problems, the last Compile and the selected target's
 status, and shows the answer.
@@ -2385,8 +2496,8 @@ status, and shows the answer.
   whose code names the configuration (such as `config.resource`), is a settings
   error, and the count is the report's error count. A Compile that passed, is
   stale after a save or has not run blocks nothing.
-- Only Start is gated as the primary action. The sidebar's Update running
-  simulation is gated by Problems and the last Compile; the
+- Only Start is gated as the primary action. The Simulator's Online Change
+  is gated by Problems and the last Compile; the
   `trust-lsp.debug.reload` command by Problems alone.
 - Debug is unavailable while its gate blocks it, with the gate's reason as its
   title, and while the target is unreachable or starting
