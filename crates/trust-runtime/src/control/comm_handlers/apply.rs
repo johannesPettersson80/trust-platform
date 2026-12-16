@@ -106,10 +106,11 @@ pub(super) struct CommFieldError {
     pub(super) message: String,
 }
 
+/// The drivers of the project's `io.toml` that a request edits. The rest of the file, its safe
+/// state among it, stays as stored ([`io_file::render_io_toml`]).
 struct LoadedIoConfig {
     path: PathBuf,
     drivers: Vec<IoDriverConfig>,
-    safe_state: Vec<(String, String)>,
 }
 
 pub(super) fn handle_comm_apply(
@@ -283,7 +284,7 @@ fn apply_request_with_project_root(
         );
     }
 
-    let io_text = match io_file::render_io_toml(&loaded.path, &loaded.drivers, &loaded.safe_state) {
+    let io_text = match io_file::render_io_toml(&loaded.path, &loaded.drivers) {
         Ok(text) => text,
         Err(error) => {
             return blocked_response(
@@ -453,7 +454,6 @@ fn load_io_config(project_root: &Path) -> Result<LoadedIoConfig, RuntimeError> {
     Ok(LoadedIoConfig {
         path,
         drivers: Vec::new(),
-        safe_state: vec![("%QX0.0".to_string(), "FALSE".to_string())],
     })
 }
 
@@ -471,13 +471,11 @@ fn load_editable_io_config(path: &Path) -> Result<LoadedIoConfig, RuntimeError> 
         return Ok(LoadedIoConfig {
             path: path.to_path_buf(),
             drivers: Vec::new(),
-            safe_state: vec![("%QX0.0".to_string(), "FALSE".to_string())],
         });
     };
     Ok(LoadedIoConfig {
         path: path.to_path_buf(),
         drivers: io_drivers_from_toml(io)?,
-        safe_state: safe_state_entries_from_toml(io.get("safe_state"))?,
     })
 }
 
@@ -552,45 +550,6 @@ fn io_drivers_from_toml(
         });
     }
     Ok(drivers)
-}
-
-fn safe_state_entries_from_toml(
-    value: Option<&toml::Value>,
-) -> Result<Vec<(String, String)>, RuntimeError> {
-    let Some(value) = value else {
-        return Ok(vec![("%QX0.0".to_string(), "FALSE".to_string())]);
-    };
-    let entries = value.as_array().ok_or_else(|| {
-        RuntimeError::IoDriver(SmolStr::new(
-            "invalid io.toml: io.safe_state must be an array",
-        ))
-    })?;
-    let mut safe_state = Vec::new();
-    for entry in entries {
-        let table = entry.as_table().ok_or_else(|| {
-            RuntimeError::IoDriver(SmolStr::new(
-                "invalid io.toml: each io.safe_state entry must be a table",
-            ))
-        })?;
-        let address = table
-            .get("address")
-            .and_then(toml::Value::as_str)
-            .ok_or_else(|| {
-                RuntimeError::IoDriver(SmolStr::new(
-                    "invalid io.toml: io.safe_state entry missing address",
-                ))
-            })?;
-        let value = table
-            .get("value")
-            .and_then(toml::Value::as_str)
-            .ok_or_else(|| {
-                RuntimeError::IoDriver(SmolStr::new(
-                    "invalid io.toml: io.safe_state entry missing value",
-                ))
-            })?;
-        safe_state.push((address.to_string(), value.to_string()));
-    }
-    Ok(safe_state)
 }
 
 /// Validates the driver `driver` that an add, edit, upsert or validation of `request` writes, and
@@ -954,5 +913,7 @@ pub(super) fn sanitized_apply_audit_details(params: &serde_json::Value) -> serde
     })
 }
 
+#[cfg(test)]
+mod safe_state_tests;
 #[cfg(test)]
 mod tests;

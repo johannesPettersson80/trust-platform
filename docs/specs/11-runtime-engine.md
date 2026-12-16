@@ -5557,9 +5557,14 @@ are stable and cause no configuration write to be attempted.
 
 Dry-run performs the same validation and lifecycle planning without writing or
 deleting files and without returning a secret-bearing snippet. Add, upsert,
-edit, remove, and disable preserve unrelated instances, project comments
-outside rewritten driver/safe-state items, and safe-state values unless an
-operation explicitly owns that data. Edit requires
+edit, remove, and disable preserve unrelated instances and project comments
+outside rewritten driver items. No action owns the safe state: an `io.toml`
+keeps its `safe_state` entries exactly as they are stored, comments among them,
+and one without any, or one that a request creates, gets none, since a stop or
+a fault without a configured safe state writes nothing (section 6.6). (16
+December 2026, checklist G579: an apply to an `io.toml` without a safe state
+added `%QX0.0 = FALSE`, an output value that nobody configured, which every
+stop and fault then wrote.) Edit requires
 one exact selected instance. Instance IDs are protocol-qualified; missing,
 stale, cross-protocol, and wrong-slot IDs fail closed. Repeating an identical
 edit is byte-identical. Disable retains the selected instance with
