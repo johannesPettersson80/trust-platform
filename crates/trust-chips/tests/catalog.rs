@@ -325,6 +325,68 @@ fn a_chip_file_gives_the_event_store_default_and_maximum() {
     ));
 }
 
+/// The C6's file with the values of its `[sockets]` table replaced, parsed.
+fn c6_with_sockets(count: u32, bytes: u32, pieces: u32) -> Result<ChipFile, Problem> {
+    let text = include_str!("../../../chips/esp32c6.toml")
+        .replace("\r\n", "\n")
+        .replace(
+            "count = 4\ntraffic_bytes = 512\ntraffic_pieces = 8",
+            &format!("count = {count}\ntraffic_bytes = {bytes}\ntraffic_pieces = {pieces}"),
+        );
+    ChipFile::parse("esp32c6", &text).map_err(|error| error.problem)
+}
+
+#[test]
+fn a_chip_file_gives_the_sockets_of_its_network() {
+    // Specification 34, Appendix H.2 and H.5 rule 12: `[sockets]` gives the sockets of the chip's
+    // network for a program's TCP and UDP blocks and the traffic each block keeps. A chip has
+    // sockets exactly when its interfaces name ethernet or wifi, 1 to 64 of them, and a block
+    // keeps 1 to 65,536 bytes of traffic in 1 to 4,096 pieces, at most what a computer keeps.
+    // The C6 has 4 sockets and keeps 512 bytes in 8 pieces; the STM32U5A9 has no network and no
+    // socket. Catches a count that disagrees with the interfaces (a chip with Wi-Fi whose blocks
+    // report `NoNetwork`, or a chip without a network that claims a socket) and a traffic limit
+    // outside what a computer keeps.
+    let c6 = chip("esp32c6").sockets;
+    assert_eq!((c6.count, c6.traffic_bytes, c6.traffic_pieces), (4, 512, 8));
+    assert_eq!(chip("stm32u5a9").sockets.count, 0);
+
+    // The count of a chip with a network is 1 to 64.
+    for count in [1, 64] {
+        assert_eq!(c6_with_sockets(count, 512, 8).err(), None, "{count}");
+    }
+    for count in [0, 65] {
+        assert_eq!(
+            c6_with_sockets(count, 512, 8).unwrap_err(),
+            Problem::SocketCountOnNetwork { count }
+        );
+    }
+    // A chip without a network has none.
+    let one = U5A9.replace("count = 0\ntraffic_bytes", "count = 1\ntraffic_bytes");
+    assert_eq!(
+        ChipFile::parse("stm32u5a9", &one).unwrap_err().problem,
+        Problem::SocketsWithoutNetwork { count: 1 }
+    );
+    // A block keeps 1 to 65,536 bytes in 1 to 4,096 pieces.
+    assert_eq!(c6_with_sockets(4, 65_536, 4_096).err(), None);
+    assert_eq!(c6_with_sockets(4, 1, 1).err(), None);
+    for (bytes, pieces) in [(0, 8), (65_537, 8), (512, 0), (512, 4_097)] {
+        assert_eq!(
+            c6_with_sockets(4, bytes, pieces).unwrap_err(),
+            Problem::SocketTraffic {
+                traffic_bytes: bytes,
+                traffic_pieces: pieces
+            }
+        );
+    }
+    // A missing key, as H.1 refuses it for every key.
+    let text = include_str!("../../../chips/esp32c6.toml").replace("\r\n", "\n");
+    let missing = text.replace("traffic_pieces = 8\n", "");
+    assert!(matches!(
+        ChipFile::parse("esp32c6", &missing).unwrap_err().problem,
+        Problem::Toml(_)
+    ));
+}
+
 #[test]
 fn two_files_of_one_name_are_refused() {
     let error = Catalog::from_files(&[("stm32u5a9", U5A9), ("stm32u5a9", U5A9)]).unwrap_err();

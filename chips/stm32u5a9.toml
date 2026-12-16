@@ -82,6 +82,14 @@ dma = false
 default_capacity = 1000
 max_capacity = 1000
 
+# The chip has no network, so it has no socket for a program's TCP and UDP blocks, which report
+# `NoNetwork` (specification 34, Appendix H.2 and D.2; specification 49 §10 item 2). The traffic
+# keys are the C6's: the rule gives them a value in range, and no block keeps traffic here.
+[sockets]
+count = 0
+traffic_bytes = 512
+traffic_pieces = 8
+
 # Vectors, the installed application, the two checkpoint slots and the firmware, page by page.
 [layout]
 vectors = { start = 0x0800_0000, kib = 8 }

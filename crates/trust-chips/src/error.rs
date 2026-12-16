@@ -241,4 +241,26 @@ pub enum Problem {
         /// `events.max_capacity`.
         max_capacity: u32,
     },
+    /// A chip with a network does not give 1 to 64 sockets (Appendix H.5 rule 12).
+    #[error("sockets.count {count} is not 1 to 64, though interfaces names ethernet or wifi")]
+    SocketCountOnNetwork {
+        /// `sockets.count`.
+        count: u32,
+    },
+    /// A chip without a network gives sockets (Appendix H.5 rule 12).
+    #[error("sockets.count {count} is not 0, though interfaces names neither ethernet nor wifi")]
+    SocketsWithoutNetwork {
+        /// `sockets.count`.
+        count: u32,
+    },
+    /// The traffic a block keeps is outside the range of Appendix H.5 rule 12.
+    #[error(
+        "sockets.traffic_bytes {traffic_bytes} and sockets.traffic_pieces {traffic_pieces} are not 1 to 65536 and 1 to 4096"
+    )]
+    SocketTraffic {
+        /// `sockets.traffic_bytes`.
+        traffic_bytes: u32,
+        /// `sockets.traffic_pieces`.
+        traffic_pieces: u32,
+    },
 }

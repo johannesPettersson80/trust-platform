@@ -27,5 +27,5 @@ pub use error::{ChipFileError, Problem};
 pub use model::{
     ChipFile, Clock, Component, Events, Family, Firmware, Flash, Fpu, Gpio, Identity, Interfaces,
     Layout, Memory, PinReason, PortPins, Processor, RamRegion, Region, ReservedPin, SectorRun,
-    Sources, SpiFlash, UsbId,
+    Sockets, Sources, SpiFlash, UsbId,
 };

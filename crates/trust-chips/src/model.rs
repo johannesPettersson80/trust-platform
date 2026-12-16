@@ -19,6 +19,9 @@ pub struct ChipFile {
     pub memory: Memory,
     /// The event store the chip allows.
     pub events: Events,
+    /// The sockets the chip's network has for a program's TCP and UDP blocks, and the traffic each
+    /// block keeps.
+    pub sockets: Sockets,
     /// What the truST firmware places where in the flash.
     pub layout: Layout,
     /// The chip's peripherals.
@@ -205,6 +208,21 @@ pub struct Events {
     pub default_capacity: u32,
     /// The most a project may set.
     pub max_capacity: u32,
+}
+
+/// `[sockets]`: the sockets of the chip's network for a program's TCP and UDP blocks and the
+/// traffic each block keeps (specification 34, Appendix H.2 and H.4; specification 49 §8 item 3
+/// and §10 item 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sockets {
+    /// The sockets the network has for the blocks, each with 2 KiB buffers each way; 0 for a chip
+    /// without a network.
+    pub count: u32,
+    /// The newest bytes of traffic each block keeps.
+    pub traffic_bytes: u32,
+    /// The most pieces of traffic each block keeps, its events among them.
+    pub traffic_pieces: u32,
 }
 
 /// `[layout]`: what the truST firmware places where in the flash. Addresses are bus addresses

@@ -2,7 +2,7 @@
 
 use crate::model::{
     ChipFile, Clock, Component, Events, Family, Firmware, Flash, Fpu, Gpio, Identity, Interfaces,
-    Layout, Memory, PortPins, Processor, RamRegion, Region, SectorRun,
+    Layout, Memory, PortPins, Processor, RamRegion, Region, SectorRun, Sockets,
 };
 use crate::{sources, ChipFileError, Problem};
 
@@ -12,6 +12,12 @@ const ADDRESS_SPACE: u64 = 1 << 32;
 const KIB: u64 = 1024;
 /// The most a project may set for the event store (specification 34, Appendix H.5 rule 11).
 const EVENT_CAPACITY_LIMIT: u32 = 1_000_000;
+/// The most sockets a chip file may give the blocks (specification 34, Appendix H.5 rule 12).
+const SOCKET_COUNT_LIMIT: u32 = 64;
+/// The most bytes of traffic a block keeps: what a computer keeps (specification 49 §8 item 3).
+const TRAFFIC_BYTES_LIMIT: u32 = 65_536;
+/// The most pieces of traffic a block keeps: what a computer keeps (specification 49 §8 item 3).
+const TRAFFIC_PIECES_LIMIT: u32 = 4_096;
 /// The port letters of the STM32 families, `A` first.
 const PORT_LETTERS: &str = "ABCDEFGHIJK";
 /// The most pins a port of the STM32 families has.
@@ -58,7 +64,8 @@ fn check(name: &str, chip: &ChipFile, table: &toml::Table) -> Result<(), Problem
     gpio(family, &chip.gpio)?;
     firmware(&chip.firmware)?;
     sources::check(&chip.sources, table)?;
-    events(chip.events)
+    events(chip.events)?;
+    sockets(&chip.interfaces, chip.sockets)
 }
 
 /// Rule 11: the event store's capacities form a range within 1 and 1,000,000 (specification 34,
@@ -71,6 +78,32 @@ fn events(events: Events) -> Result<(), Problem> {
         return Err(Problem::EventStoreRange {
             default_capacity: events.default_capacity,
             max_capacity: events.max_capacity,
+        });
+    }
+    Ok(())
+}
+
+/// Rule 12: a chip has sockets exactly when its interfaces name `ethernet` or `wifi`, 1 to 64 of
+/// them, and a block keeps at most what a computer keeps, 1 to 65,536 bytes in 1 to 4,096 pieces
+/// (specification 34, Appendix H.5).
+fn sockets(interfaces: &Interfaces, sockets: Sockets) -> Result<(), Problem> {
+    let networked = !interfaces.ethernet.is_empty() || !interfaces.wifi.is_empty();
+    if networked && !(1..=SOCKET_COUNT_LIMIT).contains(&sockets.count) {
+        return Err(Problem::SocketCountOnNetwork {
+            count: sockets.count,
+        });
+    }
+    if !networked && sockets.count != 0 {
+        return Err(Problem::SocketsWithoutNetwork {
+            count: sockets.count,
+        });
+    }
+    if !(1..=TRAFFIC_BYTES_LIMIT).contains(&sockets.traffic_bytes)
+        || !(1..=TRAFFIC_PIECES_LIMIT).contains(&sockets.traffic_pieces)
+    {
+        return Err(Problem::SocketTraffic {
+            traffic_bytes: sockets.traffic_bytes,
+            traffic_pieces: sockets.traffic_pieces,
         });
     }
     Ok(())

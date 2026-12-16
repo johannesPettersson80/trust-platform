@@ -54,6 +54,16 @@ dma = false
 default_capacity = 200
 max_capacity = 200
 
+# The sockets of the chip's network for a program's TCP and UDP blocks, each with 2 KiB buffers each
+# way, and the traffic each block keeps: its newest bytes, in at most that many pieces, its events
+# among them (specification 34, Appendix H.2 and D.2; specification 49 §8 item 3 and §10 item 2). A
+# truST choice: a block takes 4 KiB of buffers and 4,096 bytes of traffic and waiting pieces, so a
+# program of two blocks takes some 16 KiB of the some 23 KB a program has with Wi-Fi.
+[sockets]
+count = 4
+traffic_bytes = 512
+traffic_pieces = 8
+
 # Flash offsets: the ESP-IDF image format puts the boot loader at 0x0 and the partition table at
 # 0x8000; the rest are the partitions of partitions.csv.
 [layout]
