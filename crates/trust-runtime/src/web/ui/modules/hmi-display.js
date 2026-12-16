@@ -345,8 +345,10 @@
       const label = annunciating.length === 0 ? say("No alarms") : annunciating.length === 1 ? say("1 alarm") : say("{count} alarms", { count: annunciating.length });
       area.count.replaceChildren(
         ...top ? [markOf(document2, painting, top)] : [],
-        spanOf(document2, "hmi-alarm-label", label)
+        spanOf(document2, "hmi-alarm-label", label),
+        ...annunciating.length > 0 ? [numberOf(document2, annunciating.length)] : []
       );
+      flag(area.count, "data-count", annunciating.length > 0 ? String(annunciating.length) : void 0);
       flag(area.count, "data-priority", top);
       flag(area.count, "data-blink", !stale && (summary?.unacknowledged ?? 0) > 0 ? "true" : void 0);
       flag(area.count, "data-stale", stale ? "true" : void 0);
@@ -377,6 +379,11 @@
     mark.className = "hmi-alarm-mark";
     mark.innerHTML = painting.mark(priority);
     return mark;
+  }
+  function numberOf(document2, count) {
+    const number = spanOf(document2, "hmi-alarm-number", String(count));
+    number.setAttribute("aria-hidden", "true");
+    return number;
   }
   function spanOf(document2, className, content) {
     const span = document2.createElement("span");
@@ -459,6 +466,9 @@
     tank: "M5 5a7 2 0 0 1 14 0v14a7 2 0 0 1-14 0z M5 13a7 2 0 0 0 14 0",
     // The language button's globe (§14.5).
     globe: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M3 12h18 M12 3a14 14 0 0 1 0 18 M12 3a14 14 0 0 0 0 18",
+    // The menu button of a phone display (§4 item 11): three lines, and a cross while it is open.
+    menu: "M4 6h16 M4 12h16 M4 18h16",
+    close: "M6 6l12 12 M18 6L6 18",
     motor: "M4 7h12v10H4z M16 10h4v4h-4 M7 4v3 M13 4v3",
     heat: "M12 3c3 4 5 6 5 10a5 5 0 0 1-10 0c0-2 1-4 2-5 0 2 1 3 2 3 0-3 0-5 1-8z",
     flow: "M3 9c3-3 6 3 9 0s6 3 9 0 M3 15c3-3 6 3 9 0s6 3 9 0",
@@ -487,11 +497,123 @@
     return svg;
   }
 
+  // src/hmiBuilder/display/shell.ts
+  var TOP_BAR_HEIGHT = 56;
+  var SIDE_BAR_WIDTH = 232;
+  var TABS_HEIGHT = 48;
+  var PHONE_BELOW = 600;
+  var PHONE_QUERY = `(max-width: ${PHONE_BELOW - 0.02}px)`;
+  function isPhone(view) {
+    return view?.matchMedia?.(PHONE_QUERY).matches ?? false;
+  }
+
+  // src/hmiBuilder/display/menu.ts
+  var MENU_CSS = `
+.hmi-menu-button, .hmi-menubar, .hmi-scrim, .hmi-menu-pages { display: none; }
+.hmi-menu { display: contents; }
+@media ${PHONE_QUERY} {
+  .hmi-menubar { display: flex; align-items: center; flex: none; box-sizing: border-box; height: ${TOP_BAR_HEIGHT}px; padding: 0 8px; background: var(--hmi-surface); border-bottom: 1px solid var(--hmi-border); }
+  .hmi-menu-button { font: 600 14px var(--hmi-font); display: inline-flex; align-items: center; justify-content: center; grid-column: 1; grid-row: 1; justify-self: start; box-sizing: border-box; width: 44px; height: 44px; padding: 0; border-radius: 22px; border: 1px solid var(--hmi-border); background: transparent; color: var(--hmi-text); cursor: pointer; }
+  .hmi-menu-button[aria-expanded="true"] { background: var(--hmi-raised); }
+  .hmi-menu { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: 8px; position: absolute; z-index: 6; top: ${TOP_BAR_HEIGHT}px; bottom: 0; left: 0; box-sizing: border-box; width: min(320px, calc(100% - 48px)); overflow-y: auto; overscroll-behavior: contain; padding: 12px 10px 16px; background: var(--hmi-surface); border-right: 1px solid var(--hmi-border); box-shadow: 12px 0 40px rgba(0, 0, 0, 0.4); }
+  .hmi-frame:not([data-menu="open"]) .hmi-menu { visibility: hidden; }
+  .hmi-menu > * { grid-column: 1 / -1; min-width: 0; }
+  .hmi-menu-pages { display: flex; flex-direction: column; gap: 2px; padding-bottom: 10px; margin-bottom: 2px; border-bottom: 1px solid var(--hmi-border); }
+  .hmi-menu .hmi-clock { padding: 4px 12px; }
+  .hmi-menu > .hmi-language { grid-column: 1; }
+  .hmi-menu .hmi-language-button { box-sizing: border-box; width: 100%; justify-content: flex-start; }
+  .hmi-menu > .hmi-theme-switch { justify-self: start; box-sizing: border-box; width: auto; display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; }
+  .hmi-menu > .hmi-theme-switch::after { content: attr(aria-label); font: 600 14px var(--hmi-font); }
+  .hmi-menu > .hmi-language + .hmi-theme-switch { grid-column: 2; }
+  .hmi-menu .hmi-session { max-width: 100%; box-sizing: border-box; }
+  .hmi-menu .hmi-user { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hmi-scrim { display: none; position: absolute; z-index: 5; inset: ${TOP_BAR_HEIGHT}px 0 0 0; background: rgba(0, 0, 0, 0.5); }
+  .hmi-frame[data-menu="open"] .hmi-scrim { display: block; }
+  .hmi-frame[data-menu="open"] .hmi-main { isolation: isolate; }
+}
+`;
+  var built = 0;
+  function buildMenu(document2, pages) {
+    const drawer = document2.createElement("div");
+    drawer.className = "hmi-menu";
+    drawer.id = `hmi-menu-${built += 1}`;
+    drawer.setAttribute("data-part", "menu");
+    if (pages) drawer.append(pages);
+    const button2 = document2.createElement("button");
+    button2.type = "button";
+    button2.className = "hmi-menu-button";
+    button2.setAttribute("data-action", "menu");
+    button2.setAttribute("aria-label", say("Menu"));
+    button2.setAttribute("aria-expanded", "false");
+    button2.setAttribute("aria-controls", drawer.id);
+    showIcon(button2, false);
+    return { button: button2, drawer };
+  }
+  function showIcon(button2, open) {
+    const drawn = icon(button2.ownerDocument, open ? "close" : "menu");
+    if (drawn) button2.replaceChildren(drawn);
+  }
+  function wireMenu(menu, parts, signal) {
+    const { button: button2, drawer } = menu;
+    const { frame, main } = parts;
+    const document2 = frame.ownerDocument;
+    const scrim = document2.createElement("div");
+    scrim.className = "hmi-scrim";
+    scrim.setAttribute("data-part", "menu-scrim");
+    frame.append(scrim);
+    const isOpen = () => frame.getAttribute("data-menu") === "open";
+    const show = (open2) => {
+      if (open2) frame.setAttribute("data-menu", "open");
+      else frame.removeAttribute("data-menu");
+      button2.setAttribute("aria-expanded", String(open2));
+      main.toggleAttribute("inert", open2);
+      showIcon(button2, open2);
+    };
+    const open = () => {
+      show(true);
+      const first = drawer.querySelector('a[aria-current="page"]') ?? drawer.querySelector("a[href], button");
+      first?.focus({ preventScroll: true });
+    };
+    const close = (refocus) => {
+      if (!isOpen()) return;
+      show(false);
+      if (refocus) button2.focus({ preventScroll: true });
+    };
+    button2.addEventListener("click", () => isOpen() ? close(true) : open());
+    drawer.addEventListener("click", (event) => {
+      if (event.target?.closest?.("a[href]")) close(false);
+    });
+    const outside = (event) => {
+      const path = event.composedPath();
+      if (isOpen() && !path.includes(drawer) && !path.includes(button2)) close(false);
+    };
+    const escape = (event) => {
+      if (event.key === "Escape" && !event.defaultPrevented && isOpen()) close(true);
+    };
+    const phone = document2.defaultView?.matchMedia?.(PHONE_QUERY);
+    const widened = () => {
+      if (!phone?.matches) close(false);
+    };
+    document2.addEventListener("click", outside);
+    document2.addEventListener("keydown", escape);
+    phone?.addEventListener?.("change", widened);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        document2.removeEventListener("click", outside);
+        document2.removeEventListener("keydown", escape);
+        phone?.removeEventListener?.("change", widened);
+      },
+      { once: true }
+    );
+  }
+
   // src/hmiBuilder/display/frame.ts
   var FRAME_CSS = `
 .hmi-frame { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--hmi-page); }
-.hmi-topbar { box-sizing: border-box; height: 56px; flex: none; display: flex; align-items: center; gap: 18px; padding: 0 18px; background: var(--hmi-surface); border-bottom: 1px solid var(--hmi-border); font: 500 14px var(--hmi-font); color: var(--hmi-text); }
-.hmi-topbar .hmi-brand { display: flex; align-items: center; gap: 10px; font: 650 17px var(--hmi-font); letter-spacing: -0.2px; white-space: nowrap; }
+.hmi-topbar { box-sizing: border-box; height: ${TOP_BAR_HEIGHT}px; flex: none; display: flex; align-items: center; gap: 18px; padding: 0 18px; background: var(--hmi-surface); border-bottom: 1px solid var(--hmi-border); font: 500 14px var(--hmi-font); color: var(--hmi-text); }
+.hmi-heading { display: contents; }
+.hmi-topbar .hmi-brand { order: -2; display: flex; align-items: center; gap: 10px; font: 650 17px var(--hmi-font); letter-spacing: -0.2px; white-space: nowrap; }
 .hmi-topbar .hmi-brand img { height: 30px; width: auto; }
 .hmi-topbar .hmi-page-title { flex: 1; text-align: center; color: var(--hmi-muted); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hmi-topbar .hmi-spacer { flex: 1; }
@@ -520,33 +642,67 @@
 .hmi-topbar .hmi-alarm-silence[hidden] { display: none; }
 .hmi-topbar .hmi-theme-switch { flex: none; width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--hmi-border); background: transparent; color: var(--hmi-text); font-size: 17px; line-height: 1; cursor: pointer; }
 .hmi-topbar .hmi-alarm-mark { display: inline-flex; flex: none; }
-.hmi-simulation { flex: none; display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--hmi-accent-3); background: color-mix(in srgb, var(--hmi-accent-3) 18%, transparent); color: var(--hmi-text); font: 750 12px var(--hmi-font); letter-spacing: 0.6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hmi-topbar .hmi-alarm-number { display: none; }
+.hmi-simulation { order: -1; flex: none; display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--hmi-accent-3); background: color-mix(in srgb, var(--hmi-accent-3) 18%, transparent); color: var(--hmi-text); font: 750 12px var(--hmi-font); letter-spacing: 0.6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hmi-simulation[hidden] { display: none; }
 .hmi-simulation::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--hmi-accent-3); }
 @media (max-width: 720px) { .hmi-simulation { gap: 6px; height: 28px; padding: 0 9px; font-size: 11px; } }
 
 .hmi-session.hmi-session.hmi-session-inline { position: static; box-shadow: none; padding: 3px 4px 3px 12px; }
 .hmi-body { flex: 1; display: flex; min-height: 0; }
-.hmi-side { box-sizing: border-box; width: 232px; flex: none; overflow-y: auto; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; background: var(--hmi-surface); border-right: 1px solid var(--hmi-border); }
+.hmi-side { box-sizing: border-box; width: ${SIDE_BAR_WIDTH}px; flex: none; overflow-y: auto; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; background: var(--hmi-surface); border-right: 1px solid var(--hmi-border); }
 .hmi-side[data-position="right"] { order: 2; border-right: none; border-left: 1px solid var(--hmi-border); }
-.hmi-side .hmi-group { margin: 14px 12px 6px; font: 650 11px var(--hmi-font); letter-spacing: 0.8px; text-transform: uppercase; color: var(--hmi-muted); }
+.hmi-side .hmi-group, .hmi-menu-pages .hmi-group { margin: 14px 12px 6px; font: 650 11px var(--hmi-font); letter-spacing: 0.8px; text-transform: uppercase; color: var(--hmi-muted); }
 .hmi-nav-item { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 10px; text-decoration: none; font: 550 15px var(--hmi-font); color: var(--hmi-muted); }
 .hmi-nav-item:hover { background: var(--hmi-raised); color: var(--hmi-text); }
 .hmi-nav-item[aria-current="page"] { background: color-mix(in srgb, var(--hmi-accent) 14%, transparent); color: var(--hmi-accent); font-weight: 700; box-shadow: inset 3px 0 0 var(--hmi-accent); }
-.hmi-tabs { box-sizing: border-box; height: 48px; flex: none; display: flex; align-items: stretch; gap: 4px; padding: 0 12px; background: var(--hmi-surface); border-bottom: 1px solid var(--hmi-border); overflow-x: auto; }
+.hmi-tabs { box-sizing: border-box; height: ${TABS_HEIGHT}px; flex: none; display: flex; align-items: stretch; gap: 4px; padding: 0 12px; background: var(--hmi-surface); border-bottom: 1px solid var(--hmi-border); overflow-x: auto; }
 .hmi-tabs .hmi-nav-item { border-radius: 0; box-shadow: none; min-height: 0; }
 .hmi-tabs .hmi-nav-item[aria-current="page"] { background: transparent; box-shadow: inset 0 -3px 0 var(--hmi-accent); }
 .hmi-tabs .hmi-divider { width: 1px; margin: 12px 6px; background: var(--hmi-border); }
 .hmi-main { flex: 1; min-width: 0; min-height: 0; position: relative; }
-`;
+
+/* The phone display (\xA74 item 11): the side bar and the tabs are not shown; the top bar is a row of the
+   title, the alarm counter and Silence, with the simulation badge, the newest alarm and the note on
+   hidden alarms in rows under it; its clock, language button, day or night button and session are in
+   the menu's drawer. */
+@media ${PHONE_QUERY} {
+  .hmi-side, .hmi-tabs { display: none; }
+  .hmi-topbar { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto auto; grid-template-rows: ${TOP_BAR_HEIGHT}px; grid-auto-rows: auto; align-items: center; gap: 0; height: auto; padding: 0 8px; }
+  .hmi-heading { display: flex; flex-direction: column; justify-content: center; grid-column: 2; grid-row: 1; min-width: 0; }
+  .hmi-topbar .hmi-brand { order: 0; min-width: 0; font-size: 16px; line-height: 20px; }
+  .hmi-topbar .hmi-brand img { height: 24px; }
+  .hmi-topbar .hmi-brand span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .hmi-topbar .hmi-page-title { flex: none; text-align: left; font-size: 13px; line-height: 16px; }
+  .hmi-topbar .hmi-spacer { display: none; }
+  .hmi-simulation { order: 0; grid-column: 2 / -1; grid-row: 2; justify-self: start; margin-bottom: 8px; }
+  .hmi-topbar .hmi-alarms { display: contents; }
+  .hmi-topbar .hmi-alarm-count { grid-column: 3; grid-row: 1; gap: 6px; padding: 4px 10px; }
+  .hmi-topbar .hmi-alarm-count[data-count] .hmi-alarm-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .hmi-topbar .hmi-alarm-count[data-count] .hmi-alarm-number { display: inline; }
+  .hmi-topbar .hmi-alarm-silence { grid-column: 4; grid-row: 1; margin-left: 8px; }
+  .hmi-topbar .hmi-alarm-newest { grid-column: 2 / -1; grid-row: 3; max-width: none; padding-bottom: 8px; }
+  .hmi-topbar .hmi-alarm-hidden { grid-column: 2 / -1; grid-row: 4; padding-bottom: 8px; }
+  .hmi-topbar .hmi-alarm-newest:empty, .hmi-topbar .hmi-alarm-hidden:empty { display: none; }
+  .hmi-language-menu { left: 8px !important; right: 8px !important; min-width: 0; max-height: var(--hmi-language-room, 70vh); overflow-y: auto; }
+  .hmi-corner { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100vw - 32px); }
+}
+${MENU_CSS}`;
   function buildFrame(container, data, pageName, pageTitle, language2, asset = assetUrl, signal) {
     const document2 = container.ownerDocument;
     const frame = document2.createElement("div");
     frame.className = "hmi-frame";
     const topBar = data.screen?.top_bar;
     if (topBar) container.classList.add("hmi-with-top-bar");
-    const bar = topBar ? buildTopBar(document2, topBar, pageTitle, language2, container, asset, signal) : void 0;
+    const menu = buildMenu(document2, buildNavigation(document2, data, pageName, true));
+    const bar = topBar ? buildTopBar(document2, topBar, pageTitle, menu, language2, container, asset, signal) : void 0;
     if (bar) frame.append(bar.element);
+    else if (menu.drawer.firstChild) {
+      const strip = document2.createElement("div");
+      strip.className = "hmi-menubar";
+      strip.append(menu.button, menu.drawer);
+      frame.append(strip);
+    }
     const body = document2.createElement("div");
     body.className = "hmi-body";
     const main = document2.createElement("main");
@@ -565,16 +721,18 @@
       frame.append(corner);
     }
     container.append(frame);
+    if (bar || menu.drawer.firstChild) wireMenu(menu, { frame, main }, signal);
     const clock = bar?.clock;
     const tick = (nowMs) => {
       if (clock) clock.textContent = timeOfDay(nowMs);
     };
     return { main, sessionSlot: bar?.sessionSlot, tick, alarms: bar?.alarms, topBar: bar?.element, simulation };
   }
-  function buildTopBar(document2, model, pageTitle, language2, layer, asset = assetUrl, signal) {
+  function buildTopBar(document2, model, pageTitle, menu, language2, layer, asset = assetUrl, signal) {
     const bar = document2.createElement("header");
     bar.className = "hmi-topbar";
     bar.setAttribute("data-part", "top-bar");
+    bar.append(menu.button);
     const brand = document2.createElement("div");
     brand.className = "hmi-brand";
     if (model.logo) {
@@ -586,20 +744,23 @@
     const title = document2.createElement("span");
     title.textContent = translate(model.title);
     brand.append(title);
-    bar.append(brand);
-    const simulation = buildSimulation(document2);
-    bar.append(simulation);
+    const heading = document2.createElement("div");
+    heading.className = "hmi-heading";
+    heading.append(brand);
     if (model.page_title) {
       const page = document2.createElement("div");
       page.className = "hmi-page-title";
       page.setAttribute("data-part", "page-title");
       page.textContent = pageTitle;
-      bar.append(page);
+      heading.append(page);
     } else {
       const spacer = document2.createElement("div");
       spacer.className = "hmi-spacer";
-      bar.append(spacer);
+      heading.append(spacer);
     }
+    bar.append(heading);
+    const simulation = buildSimulation(document2);
+    bar.append(simulation);
     let alarms;
     if (model.alarms) {
       const area = document2.createElement("div");
@@ -633,12 +794,13 @@
       clock = document2.createElement("div");
       clock.className = "hmi-clock";
       clock.setAttribute("data-part", "clock");
-      bar.append(clock);
+      menu.drawer.append(clock);
     }
-    if (language2 && layer) bar.append(buildLanguage(document2, language2, layer, signal));
+    if (language2 && layer) menu.drawer.append(buildLanguage(document2, language2, layer, signal));
     const sessionSlot = document2.createElement("div");
     sessionSlot.className = "hmi-session-slot";
-    bar.append(sessionSlot);
+    menu.drawer.append(sessionSlot);
+    bar.append(menu.drawer);
     return { element: bar, clock, sessionSlot, alarms, simulation };
   }
   function buildSimulation(document2) {
@@ -712,6 +874,10 @@
         const width = document2.defaultView?.innerWidth ?? at.right;
         menu.style.top = `${Math.round(at.bottom + 6)}px`;
         menu.style.right = `${Math.max(8, Math.round(width - at.right))}px`;
+        menu.style.setProperty(
+          "--hmi-language-room",
+          `${Math.max(88, (document2.defaultView?.innerHeight ?? 0) - at.bottom - 14)}px`
+        );
       }
       menu.hidden = !open;
       button2.setAttribute("aria-expanded", String(open));
@@ -722,7 +888,9 @@
       if (!menu.hidden && target && !menu.contains(target) && !button2.contains(target)) show(false);
     };
     const escape = (event) => {
-      if (event.key === "Escape" && !menu.hidden) show(false);
+      if (event.key !== "Escape" || menu.hidden) return;
+      event.preventDefault();
+      show(false);
     };
     document2.addEventListener("click", outside);
     document2.addEventListener("keydown", escape);
@@ -738,34 +906,37 @@
     layer.append(menu);
     return box;
   }
-  function buildNavigation(document2, data, pageName) {
+  function buildNavigation(document2, data, pageName, drawer = false) {
     const style = data.screen?.navigation?.style ?? "side";
     const entries = data.navigation ?? [];
     if (style === "none" || entries.length < 2) return void 0;
     const ordered = [...entries.filter((entry) => !entry.group), ...entries.filter((entry) => entry.group)];
+    const form = drawer ? "side" : style;
     const navigation = document2.createElement("nav");
-    navigation.className = style === "tabs" ? "hmi-tabs" : "hmi-side";
-    navigation.setAttribute("data-part", "navigation");
-    navigation.setAttribute("data-style", style);
-    navigation.setAttribute("data-position", data.screen?.navigation?.position ?? "left");
+    navigation.className = drawer ? "hmi-menu-pages" : form === "tabs" ? "hmi-tabs" : "hmi-side";
+    navigation.setAttribute("data-part", drawer ? "menu-pages" : "navigation");
+    if (!drawer) {
+      navigation.setAttribute("data-style", style);
+      navigation.setAttribute("data-position", data.screen?.navigation?.position ?? "left");
+    }
     navigation.setAttribute("aria-label", say("Pages"));
     let group;
     for (const entry of ordered) {
       if (entry.group !== group) {
         group = entry.group;
-        navigation.append(groupMark(document2, style, group));
+        navigation.append(groupMark(document2, form, group, drawer));
       }
       navigation.append(link(document2, entry, entry.name === pageName));
     }
     return navigation;
   }
-  function groupMark(document2, style, group) {
+  function groupMark(document2, style, group, drawer) {
     const mark = document2.createElement("div");
     if (style === "tabs") {
       mark.className = "hmi-divider";
     } else {
       mark.className = "hmi-group";
-      mark.setAttribute("data-part", "group");
+      mark.setAttribute("data-part", drawer ? "menu-group" : "group");
       mark.textContent = group !== void 0 ? translate(group) : "";
     }
     return mark;
@@ -1166,6 +1337,10 @@
 .hmi-trend-expanded .hmi-trend-surface { width: 100%; height: 100%; }
 .hmi-trend-expanded .hmi-trend-surface > svg { width: 100%; height: 100%; }
 .hmi-trend-expanded .hmi-trend-close { position: absolute; top: 20px; right: 24px; z-index: 1; width: 40px; height: 40px; border-radius: 20px; border: 1px solid var(--hmi-border); background: var(--hmi-raised); color: var(--hmi-text); font: 600 18px var(--hmi-font); cursor: pointer; }
+@media ${PHONE_QUERY} {
+  .hmi-trend-expanded { padding: 60px 8px 8px; }
+  .hmi-trend-expanded .hmi-trend-close { top: 8px; right: 8px; width: 44px; height: 44px; }
+}
 `;
 
   // src/hmiBuilder/display/motionLayer.ts
@@ -1492,6 +1667,11 @@
 .hmi-dialog .hmi-alarm-actions button, .hmi-dialog .hmi-shelve button { min-height: 44px; padding: 8px 16px; }
 .hmi-dialog [data-action="acknowledge"] { background: var(--hmi-accent); border-color: var(--hmi-accent); color: var(--hmi-page); }
 .hmi-reload button { box-sizing: border-box; min-width: 44px; min-height: 44px; font: 600 14px var(--hmi-font); border-radius: 999px; padding: 6px 14px; cursor: pointer; border: 1px solid var(--hmi-accent); background: var(--hmi-accent); color: var(--hmi-page); }
+@media ${PHONE_QUERY} {
+  .hmi-session { box-sizing: border-box; max-width: calc(100vw - 24px); }
+  .hmi-session .hmi-user { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hmi-dialog { box-sizing: border-box; min-width: 0; width: calc(100vw - 32px); max-width: 440px; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; padding: 20px; }
+}
 `;
   var Overlay = class {
     constructor(container, host2) {
@@ -2615,7 +2795,15 @@
       const page = popup.name.startsWith("faceplate:") ? popup.name : `popup:${popup.name}`;
       const surface = new CommandSurface(
         this.host,
-        { name: page, model: popup.model, roles: popup.roles, formats: popup.formats ?? this.formats },
+        {
+          name: page,
+          // A popup laid out for a phone display changes its model as the window does (§4 item 11).
+          get model() {
+            return popup.model;
+          },
+          roles: popup.roles,
+          formats: popup.formats ?? this.formats
+        },
         this.bundle,
         this.session,
         this.overlay,
@@ -2790,16 +2978,25 @@
   // src/hmiBuilder/display/popups.ts
   var FACEPLATE = "faceplate:";
   var RECONNECT_MS = 2e3;
+  var POPUP_MARGIN = 16;
   var POPUP_CSS = `
 .hmi-popup-backdrop { position: fixed; inset: 0; z-index: 15; display: grid; place-items: center; background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(2px); }
-.hmi-popup { box-sizing: border-box; display: flex; flex-direction: column; max-width: 92vw; border-radius: 16px; overflow: hidden; background: var(--hmi-surface); border: 1px solid var(--hmi-border); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); }
-.hmi-popup-header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 18px; border-bottom: 1px solid var(--hmi-border); }
+.hmi-popup { box-sizing: border-box; display: flex; flex-direction: column; width: min(var(--hmi-popup-width, 100%), 92vw); max-width: 92vw; border-radius: 16px; overflow: hidden; background: var(--hmi-surface); border: 1px solid var(--hmi-border); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); max-height: calc(100vh - ${POPUP_MARGIN}px); max-height: calc(100dvh - ${POPUP_MARGIN}px); }
+.hmi-popup-header { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 18px; border-bottom: 1px solid var(--hmi-border); }
 .hmi-popup-heading { flex: 1; min-width: 0; }
 .hmi-popup-header h2 { margin: 0; font: 650 16px var(--hmi-font); color: var(--hmi-text); }
 .hmi-popup-header p { margin: 2px 0 0; font: 500 14px var(--hmi-font); color: var(--hmi-muted); }
 .hmi-popup-header button { min-width: 36px; height: 36px; border-radius: 10px; cursor: pointer; border: 1px solid var(--hmi-border); background: var(--hmi-raised); color: var(--hmi-text); font: 600 14px var(--hmi-font); }
+.hmi-popup-surface { aspect-ratio: var(--hmi-popup-ratio, auto); }
 .hmi-popup-surface > svg { display: block; width: 100%; height: 100%; }
+.hmi-popup-surface.hmi-scroll { aspect-ratio: auto; flex: 0 1 auto; min-height: 0; overflow: auto; }
+.hmi-popup-surface.hmi-scroll > svg { width: auto; height: auto; }
 .hmi-pinned { position: fixed; right: 24px; bottom: 24px; z-index: 12; display: flex; flex-direction: column-reverse; gap: 12px; }
+@media ${PHONE_QUERY} {
+  .hmi-popup { width: min(var(--hmi-popup-width, 100%), calc(100vw - ${POPUP_MARGIN}px)); max-width: none; }
+  .hmi-popup-header button { min-width: 44px; height: 44px; }
+  .hmi-pinned { right: 8px; bottom: 8px; max-width: calc(100vw - ${POPUP_MARGIN}px); }
+}
 `;
   var Popups = class {
     constructor(root, host2, drawing, operation, follow) {
@@ -2900,7 +3097,7 @@
       this.window.setAttribute("data-part", "popup");
       this.window.setAttribute("role", "dialog");
       this.window.setAttribute("aria-label", model.title);
-      this.window.style.width = `min(${model.size[0]}px, 92vw)`;
+      this.window.style.setProperty("--hmi-popup-width", `${model.size[0]}px`);
       const header = document2.createElement("header");
       header.className = "hmi-popup-header";
       this.header = header;
@@ -2926,20 +3123,22 @@
       header.append(this.button("\u2715", "close", say("Close"), () => this.close()));
       this.surface = document2.createElement("div");
       this.surface.className = "hmi-popup-surface";
-      this.surface.style.aspectRatio = `${model.size[0]} / ${model.size[1]}`;
+      this.surface.style.setProperty("--hmi-popup-ratio", `${model.size[0]} / ${model.size[1]}`);
       this.window.append(header, this.surface);
       this.backdrop.append(this.window);
       root.append(this.backdrop);
+      this.shown = { name, model, roles, formats };
+      this.layoutSize = model.size;
       this.store = new LiveValueStore({ trendSpansMs: trendSpans(model) });
       this.trends = new TrendActions(
-        () => model,
+        () => this.shown.model,
         this.store,
         (url) => host2.fetchJson(url),
         this.surface,
         () => host2.now()
       );
       this.commands = operation.popupSurface(
-        { name, model, roles, formats },
+        this.shown,
         () => this.redraw(),
         (path) => this.store.frame(host2.now()).values[path]
       );
@@ -2979,11 +3178,14 @@
         this.dragging = false;
         this.commands.release(this.at(event));
       };
+      const resized = () => this.redraw();
       pointer.addEventListener("pointermove", move);
       pointer.addEventListener("pointerup", release);
+      pointer.addEventListener("resize", resized);
       this.cleanup.push(
         () => pointer.removeEventListener("pointermove", move),
-        () => pointer.removeEventListener("pointerup", release)
+        () => pointer.removeEventListener("pointerup", release),
+        () => pointer.removeEventListener("resize", resized)
       );
       this.connect();
       this.redraw();
@@ -3034,10 +3236,40 @@
       this.popups.context.operation.closePopupSurface(this.commands);
       this.popups.forget(this);
     }
+    /**
+     * The popup laid out for the screen. A phone display (§4 item 11) lays a popup out as a page is
+     * in a smaller page area (§4 item 5) when the screen allows it less than its design width or
+     * height, so its controls keep their sizes and it scrolls. So does any other display whose
+     * window is too short for the popup (a phone turned sideways, §4 item 9), under a header that
+     * stays in view. Otherwise the popup is drawn as designed and scaled to the window.
+     */
+    layout() {
+      const { drawing } = this.popups.context;
+      const view = this.window.ownerDocument.defaultView;
+      const room = (view?.innerHeight ?? 0) - POPUP_MARGIN - this.header.offsetHeight;
+      const [designWidth, designHeight] = this.model.size;
+      const holds = this.window.clientWidth * designHeight <= room * designWidth;
+      const width = room > 0 && (isPhone(view) || !holds) ? this.surface.clientWidth : 0;
+      if (width <= 0) {
+        this.laidOut = void 0;
+        this.surface.classList.remove("hmi-scroll");
+        this.shown.model = this.model;
+        this.layoutSize = this.model.size;
+        return { page: this.model, size: this.model.size, fit: true };
+      }
+      if (this.laidOut?.area[0] !== width || this.laidOut.area[1] !== room)
+        this.laidOut = { area: [width, room], adapted: drawing.adaptPage(this.model, this.model.size, [width, room]) };
+      const adapted = this.laidOut.adapted;
+      this.shown.model = screenCoordinates(adapted.page);
+      this.layoutSize = adapted.size;
+      this.surface.classList.toggle("hmi-scroll", !adapted.fit);
+      return adapted;
+    }
     render() {
       const { host: host2, drawing, operation } = this.popups.context;
+      const adapted = this.layout();
       const frame = {
-        size: this.model.size,
+        size: adapted.size,
         formats: this.formats,
         ...this.store.frame(host2.now()),
         commands: this.commands.states(),
@@ -3051,7 +3283,7 @@
       };
       this.drawn = patchSurface(
         this.surface,
-        drawing.drawPage(this.model, frame),
+        drawing.drawPage(adapted.page, frame),
         drawing.renderToString,
         this.drawn,
         this.valuePaint
@@ -3099,7 +3331,7 @@
       this.commands.click(id, option);
     }
     at(event) {
-      return designPoint(this.surface, this.model.size, event);
+      return designPoint(this.surface, this.layoutSize, event);
     }
     button(text2, action, label, run2) {
       const created = this.window.ownerDocument.createElement("button");
@@ -3197,7 +3429,7 @@
         host2.remember?.(THEME_KEY, theme);
         offer();
       });
-      frame.topBar.insertBefore(toggle, frame.sessionSlot ?? null);
+      frame.sessionSlot?.before(toggle);
     }
     const surface = document2.createElement("div");
     surface.className = "hmi-surface";
@@ -3217,11 +3449,15 @@
       (id) => expandTrend(id)
     );
     let expanded;
-    const expandedModel = (objectId) => {
+    const onPhone = () => isPhone(document2.defaultView);
+    const expandedArea = (inner) => onPhone() && inner.clientWidth > 0 && inner.clientHeight > 0 ? [inner.clientWidth, inner.clientHeight] : screen.size;
+    const expandedModel = (objectId, inner) => {
       const object = shown.model.object.find((candidate) => candidate.id === objectId);
+      const [width, height] = expandedArea(inner);
+      const margin = onPhone() ? 8 : 24;
       return {
         title: "",
-        object: object ? [{ ...object, at: [24, 24], size: [screen.size[0] - 48, screen.size[1] - 48] }] : [],
+        object: object ? [{ ...object, at: [margin, margin], size: [width - 2 * margin, height - 2 * margin] }] : [],
         pipe: []
       };
     };
@@ -3241,7 +3477,7 @@
       layer.append(close, inner);
       container.append(layer);
       const local = new TrendActions(
-        () => expandedModel(objectId),
+        () => expandedModel(objectId, inner),
         store,
         (url2) => host2.fetchJson(url2),
         inner,
@@ -3249,7 +3485,7 @@
         trends.views,
         save
       );
-      const atIn = (event) => designPoint(inner, screen.size, event);
+      const atIn = (event) => designPoint(inner, expandedArea(inner), event);
       const idOf = (event) => event.target?.closest?.("[data-object]")?.getAttribute("data-object") ?? void 0;
       close.addEventListener("click", () => {
         layer.remove();
@@ -3328,7 +3564,10 @@
       equipmentFocus.apply(surface);
       if (expanded)
         expanded.inner.innerHTML = drawing.renderToString(
-          drawing.drawPage(expandedModel(expanded.objectId), { ...drawFrame, size: screen.size })
+          drawing.drawPage(expandedModel(expanded.objectId, expanded.inner), {
+            ...drawFrame,
+            size: expandedArea(expanded.inner)
+          })
         );
       motion.sync();
       if (frame.alarms) alarms.drawTopBar(frame.alarms, store.isStale(host2.now()), painting);

@@ -21,6 +21,7 @@ import { PlacedFaceplates } from "./placedFaceplates";
 import { SETTINGS_CSS } from "./settings";
 import { POPUP_CSS, Popups } from "./popups";
 import { designPoint, parseMessage, socketUrl, trendSpans } from "./shared";
+import { isPhone } from "./shell";
 import { displaySpeech, say, setSpeech, translate } from "../drawing/speech";
 
 /** The top bar a screen layout turns on (§4.8). */
@@ -278,7 +279,8 @@ export async function startDisplay(
       host.remember?.(THEME_KEY, theme);
       offer();
     });
-    frame.topBar.insertBefore(toggle, frame.sessionSlot ?? null);
+    // Before the session, with the other tools of the top bar (§4 item 11).
+    frame.sessionSlot?.before(toggle);
   }
   const surface = document.createElement("div");
   surface.className = "hmi-surface";
@@ -310,11 +312,21 @@ export async function startDisplay(
         at: (event: MouseEvent) => { x: number; y: number };
       }
     | undefined;
-  const expandedModel = (objectId: string): HmiPageModel => {
+  const onPhone = (): boolean => isPhone(document.defaultView);
+  /** The size an expanded trend is drawn at: the screen's design size and, on a phone display, the room its
+   * layer leaves it, so that its text and controls keep their sizes (§4 item 11). */
+  const expandedArea = (inner: HTMLElement): [number, number] =>
+    onPhone() && inner.clientWidth > 0 && inner.clientHeight > 0
+      ? [inner.clientWidth, inner.clientHeight]
+      : screen.size;
+  const expandedModel = (objectId: string, inner: HTMLElement): HmiPageModel => {
     const object = shown.model.object.find((candidate) => candidate.id === objectId);
+    const [width, height] = expandedArea(inner);
+    // The design size leaves 24 px around the trend; a phone display leaves 8 px, which its corner badge needs.
+    const margin = onPhone() ? 8 : 24;
     return {
       title: "",
-      object: object ? [{ ...object, at: [24, 24], size: [screen.size[0] - 48, screen.size[1] - 48] }] : [],
+      object: object ? [{ ...object, at: [margin, margin], size: [width - 2 * margin, height - 2 * margin] }] : [],
       pipe: [],
     };
   };
@@ -334,7 +346,7 @@ export async function startDisplay(
     layer.append(close, inner);
     container.append(layer);
     const local = new TrendActions(
-      () => expandedModel(objectId),
+      () => expandedModel(objectId, inner),
       store,
       (url) => host.fetchJson(url),
       inner,
@@ -342,7 +354,7 @@ export async function startDisplay(
       trends.views,
       save,
     );
-    const atIn = (event: MouseEvent): { x: number; y: number } => designPoint(inner, screen.size, event);
+    const atIn = (event: MouseEvent): { x: number; y: number } => designPoint(inner, expandedArea(inner), event);
     const idOf = (event: Event): string | undefined =>
       (event.target as Element | null)?.closest?.("[data-object]")?.getAttribute("data-object") ?? undefined;
     close.addEventListener("click", () => {
@@ -428,7 +440,10 @@ export async function startDisplay(
     equipmentFocus.apply(surface);
     if (expanded)
       expanded.inner.innerHTML = drawing.renderToString(
-        drawing.drawPage(expandedModel(expanded.objectId), { ...drawFrame, size: screen.size }),
+        drawing.drawPage(expandedModel(expanded.objectId, expanded.inner), {
+          ...drawFrame,
+          size: expandedArea(expanded.inner),
+        }),
       );
     motion.sync();
     if (frame.alarms) alarms.drawTopBar(frame.alarms, store.isStale(host.now()), painting);

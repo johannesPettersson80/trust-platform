@@ -264,7 +264,11 @@ suite("HMI display: browser shell", () => {
     assert.ok(bar, element.innerHTML);
     const session = element.querySelector('[data-part="session"]');
     assert.ok(session?.classList.contains("hmi-session-inline"), session?.className);
-    assert.strictEqual(session?.parentElement, bar.lastElementChild, "the session's slot ends the top bar");
+    // The top bar's tools stand in the menu's drawer, its last child, which has no box of its own on a
+    // display that is no phone display (§4 item 11): the session's slot still ends the top bar's row.
+    const tools = bar.lastElementChild;
+    assert.strictEqual(tools?.getAttribute("data-part"), "menu", "the tools end the top bar");
+    assert.strictEqual(session?.parentElement, tools?.lastElementChild, "the session's slot ends the top bar's tools");
   });
 
   test("a screen in one language shows no language button", async () => {
