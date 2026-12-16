@@ -18,7 +18,7 @@ import {
 import { controllerModel, displayProjectName, type ControllerControl } from "./controllerBar";
 import { performControl, type ControlHooks, type ControlOutcome } from "./controllerActions";
 import { CONTROLLER_BAR_MARKUP, CONTROLLER_BAR_SCRIPT, CONTROLLER_BAR_STYLE } from "./controllerBarView";
-import { onDidChangeSimulationSpeed, shownSimulatorSpeed } from "./simulationSpeed";
+import { onDidChangeSimulationSpeed } from "./simulationSpeed";
 import { getWorkspaceProjectState } from "./workspaceProject";
 
 // The ONE truST sidebar (WebviewView `trust.home`). It keeps one fixed layout:
@@ -133,11 +133,6 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
     if (this.controlMessage && this.controlMessage.target !== (selected?.id ?? "")) {
       this.controlMessage = undefined;
     }
-    // The speed row of a target with a simulated clock (specification 35, B9.2): the running speed's words from the
-    // runtime, or the saved speed that the next start uses.
-    const speed = view?.bar?.speed && selected
-      ? `Speed ${(await shownSimulatorSpeed(await runtimeLifecycleService.snapshot(), selected)).text || "×1"}`
-      : "";
     void this.view.webview.postMessage({
       type: "state",
       projectOpen,
@@ -155,7 +150,6 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
           ? { text: view.error, failed: true }
           : null,
       compile: compileButtonState(this.compileState, gate),
-      speed,
     });
   }
 
@@ -501,28 +495,6 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
       padding: 6px 8px;
       width: 100%;
     }
-    .speed-line {
-      align-items: center;
-      display: flex;
-      font-size: 12px;
-      gap: 6px;
-      margin-top: 8px;
-      opacity: 0.85;
-    }
-    .speed-line[hidden] {
-      display: none;
-    }
-    .speed-change {
-      background: none;
-      border: none;
-      color: var(--vscode-textLink-foreground);
-      cursor: pointer;
-      font: inherit;
-      padding: 0;
-    }
-    .speed-change:hover {
-      text-decoration: underline;
-    }
     .target-button .value {
       overflow: hidden;
       text-overflow: ellipsis;
@@ -594,15 +566,15 @@ ${CONTROLLER_BAR_STYLE}
         <button id="openProject" class="secondary-start">Open project</button>
       </div>
       <nav class="nav" aria-label="truST destinations disabled until a project is open">
-        <button class="nav-button" disabled><span class="nav-icon">▤</span><span>Devices &amp; Connections</span></button>
+        <button class="nav-button" disabled><span class="nav-icon codicon codicon-server-environment" aria-hidden="true"></span><span>Devices &amp; Connections</span></button>
         <div class="disabled-reason">Open a project to use this.</div>
         <button class="nav-button" disabled><span class="nav-icon codicon codicon-device-desktop" aria-hidden="true"></span><span>HMI</span></button>
         <div class="disabled-reason">Open a project to use this.</div>
         <button class="nav-button" disabled><span class="nav-icon codicon codicon-graph-line" aria-hidden="true"></span><span>Control Studio</span></button>
         <div class="disabled-reason">Open a project to use this.</div>
-        <button class="nav-button" disabled><span class="nav-icon">◉</span><span>Live Values</span></button>
+        <button class="nav-button" disabled><span class="nav-icon codicon codicon-pulse" aria-hidden="true"></span><span>Live Values</span></button>
         <div class="disabled-reason">Start a project to watch values.</div>
-        <button class="nav-button" disabled><span class="nav-icon">▦</span><span>Libraries</span></button>
+        <button class="nav-button" disabled><span class="nav-icon codicon codicon-library" aria-hidden="true"></span><span>Libraries</span></button>
         <div class="disabled-reason">Open a project to use this.</div>
       </nav>
 	  </section>
@@ -617,11 +589,11 @@ ${CONTROLLER_BAR_STYLE}
 ${CONTROLLER_BAR_MARKUP}      </div>
 
       <nav class="nav" aria-label="truST destinations">
-        <button class="nav-button" id="navDevices"><span class="nav-icon">▤</span><span>Devices &amp; Connections</span></button>
+        <button class="nav-button" id="navDevices"><span class="nav-icon codicon codicon-server-environment" aria-hidden="true"></span><span>Devices &amp; Connections</span></button>
         <button class="nav-button" id="navHmiBuilder" title="Open the project's screens in the HMI Builder"><span class="nav-icon codicon codicon-device-desktop" aria-hidden="true"></span><span>HMI</span></button>
         <button class="nav-button" id="navControlStudio"><span class="nav-icon codicon codicon-graph-line" aria-hidden="true"></span><span>Control Studio</span></button>
-        <button class="nav-button" id="navLiveValues"><span class="nav-icon">◉</span><span>Live Values</span></button>
-        <button class="nav-button" id="navLibraries"><span class="nav-icon">▦</span><span>Libraries</span></button>
+        <button class="nav-button" id="navLiveValues"><span class="nav-icon codicon codicon-pulse" aria-hidden="true"></span><span>Live Values</span></button>
+        <button class="nav-button" id="navLibraries"><span class="nav-icon codicon codicon-library" aria-hidden="true"></span><span>Libraries</span></button>
       </nav>
 	  </section>
 	<script nonce="${nonce}">
@@ -634,8 +606,6 @@ ${CONTROLLER_BAR_MARKUP}      </div>
     const projectNameEl = document.getElementById("projectName");
     const targetButton = document.getElementById("targetButton");
     const targetValue = document.getElementById("targetValue");
-    const speedLine = document.getElementById("speedLine");
-    const speedText = document.getElementById("speedText");
     const speedChange = document.getElementById("speedChange");
     const compileEl = document.getElementById("compile");
     const compileIcon = document.getElementById("compileIcon");
@@ -649,55 +619,9 @@ ${CONTROLLER_BAR_SCRIPT}
       compileEl.dataset.state = view.state;
       compileEl.dataset.tone = view.tone;
       compileLabel.textContent = view.label;
+      compileEl.setAttribute("aria-label", view.label);
       compileIcon.className = "codicon " + view.icon;
     }
-    // A control's label that would clip in its column collapses to the Codicon alone, with the label in its tooltip, so
-    // that "Online Change" never shows as "Online Ch…".
-    function measureLabelTextWidth(label) {
-      const text = label.textContent || "";
-      if (!text) { return 0; }
-      const probe = document.createElement("span");
-      const style = getComputedStyle(label);
-      probe.textContent = text;
-      probe.style.position = "absolute";
-      probe.style.visibility = "hidden";
-      probe.style.whiteSpace = "nowrap";
-      probe.style.font = style.font;
-      probe.style.letterSpacing = style.letterSpacing;
-      document.body.appendChild(probe);
-      const width = probe.getBoundingClientRect().width;
-      probe.remove();
-      return width;
-    }
-    // A label that does not fit hides; the control's tooltip, which drawControl writes, still names it.
-    // A label that does not fit hides; a control's menu mark hides first, so that a control with room for its label
-    // keeps it. The control's tooltip, which drawControl writes, still names it.
-    function fitActionLabels() {
-      document.querySelectorAll(".control-row .control").forEach((btn) => {
-        const label = btn.querySelector(".label");
-        if (!label) { return; }
-        btn.classList.remove("label-clipped", "mark-clipped");
-        if (!labelFits(btn, label)) { btn.classList.add("mark-clipped"); }
-        if (!labelFits(btn, label)) { btn.classList.add("label-clipped"); }
-      });
-    }
-    // Whether the label's text fits beside the icons that the control shows now.
-    function labelFits(btn, label) {
-      const style = getComputedStyle(btn);
-      const available = btn.clientWidth -
-        parseFloat(style.paddingLeft || "0") -
-        parseFloat(style.paddingRight || "0");
-      const gap = parseFloat(style.columnGap || "0") || 0;
-      let icons = 0;
-      btn.querySelectorAll(".codicon").forEach((icon) => {
-        const width = icon.getBoundingClientRect().width;
-        if (width > 0) { icons += width + gap; }
-      });
-      // Chromium can still apply text-overflow ellipsis when the text is only fractionally below the content box: a
-      // small reserve stays free.
-      return measureLabelTextWidth(label) <= Math.max(0, available - icons - 2);
-    }
-    window.addEventListener("resize", fitActionLabels);
     targetButton.addEventListener("click", post("chooseTarget"));
     speedChange.addEventListener("click", post("changeSpeed"));
     compileEl.addEventListener("click", post("compile"));
@@ -738,12 +662,10 @@ ${CONTROLLER_BAR_SCRIPT}
       projectNameEl.title = msg.workspaceName || "truST project";
       const targetLabel = msg.selected ? msg.selected.label : "Simulator";
       targetValue.textContent = targetLabel;
-      targetButton.title = "Target: " + targetLabel + (msg.bar ? " — " + msg.bar.state : "");
-      speedLine.hidden = !msg.speed;
-      speedText.textContent = msg.speed || "";
+      targetButton.title = "Target: " + targetLabel + (msg.bar && msg.bar.location ? " — " + msg.bar.location : "");
       setCompile(msg.compile);
       drawBar(msg.bar, msg.message);
-      fitActionLabels();
+      fitTransferLabel();
 	  });
 
   vscode.postMessage({ type: "ready" });
@@ -778,7 +700,7 @@ export function registerTrustHome(context: vscode.ExtensionContext): void {
   // The controller model follows the lifecycle, the shared selection and the managed runtimes, and draws the sidebar
   // when the bar changes (constructor). A speed change (Simulation Speed… or Change…) updates the speed row.
   context.subscriptions.push(
-    onDidChangeSimulationSpeed(() => provider.refresh())
+    onDidChangeSimulationSpeed(() => void controllerModel.refresh())
   );
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {

@@ -13,6 +13,9 @@ import * as cdp from "../cdp";
 import { connectProjectRuntime, until } from "../hmi";
 import { assertNoFailedStep, expect, open, pressHome, Session, step } from "../session";
 
+/** The service example's runtime, by the resource name of its runtime.toml (specification 25, section 5.1). */
+const SERVICE_RUNTIME = "MainRes";
+
 /** The heater's values as Live Values shows them, read by their addresses. */
 type Heater = { setpoint: number; target: number; ok: string; temperature: number; heater: string; names: string[] };
 
@@ -80,7 +83,7 @@ suite("Rust service: a price service beside the runtime, and the program's heart
         expect(token.status === 0, `the service's token is created: ${token.stdout}${token.stderr}`);
         // Connect connects without a debug session (specification 25, section 6.1), and Live Values, which the side
         // panel opens, reads the runtime over the window's connection (section 4.1).
-        const connected = await connectProjectRuntime(s);
+        const connected = await connectProjectRuntime(s, SERVICE_RUNTIME);
         const opened = await pressHome(s, "Live Values");
         live = await cdp.attachWebview(s.wb, "Live Values", "d.body&&/Force policy/.test(d.body.innerText)", 60_000);
         const before = await until(() => read(s, live), (shown) => shown !== null, 30_000);

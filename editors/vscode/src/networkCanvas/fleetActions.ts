@@ -2,12 +2,12 @@ import * as vscode from "vscode";
 
 import { getTrustConfiguration } from "../configuration";
 import { setControlAuthToken } from "../runtimeAuth";
+import { getRuntimeLabels, storeRuntimeLabels } from "../runtimeLabels";
 import { presentCanvasReply, requestCanvasAct } from "./canvasCommands";
 import { offlineFleetRuntimeAdd } from "./offlineComm";
 
 export interface FleetActionDependencies {
   readonly extensionContext: () => vscode.ExtensionContext | undefined;
-  readonly endpointLabels: Map<string, string>;
   readonly focusEndpoint: (nodeId: string) => void;
   readonly refresh: () => Promise<void>;
 }
@@ -17,17 +17,17 @@ export class NetworkCanvasFleetActions {
 
   /**
    * `Add runtime` of `Connect existing runtime`: `trust-lsp.devicesCanvasAct` normalizes the typed
-   * address and answers the fleet's endpoints with it (specification 25 §5.2); this stores the
-   * typed token and label for the endpoint, focuses the runtime the answer names, and writes the
-   * fleet setting.
+   * address and answers the fleet's endpoints with it, and the workspace's saved runtime names with
+   * the typed name (specification 25 §5.1, §5.2); this stores the typed token and those names,
+   * focuses the runtime the answer names, and writes the fleet setting.
    */
   async addHost(message: Record<string, unknown>): Promise<void> {
     const authToken =
       typeof message.authToken === "string" ? message.authToken.trim() : "";
-    const label =
-      typeof message.label === "string" ? message.label.trim() : "";
     const config = trustConfig();
     const reply = await requestCanvasAct("add_host", {
+      label: typeof message.label === "string" ? message.label : "",
+      endpoint_labels: getRuntimeLabels(),
       endpoint: typeof message.endpoint === "string" ? message.endpoint : "",
       fleet_endpoints: config.get<string[]>("runtime.fleetEndpoints", []) ?? [],
       token: authToken.length > 0,
@@ -38,8 +38,8 @@ export class NetworkCanvasFleetActions {
       if (authToken) {
         await setControlAuthToken(endpoint, authToken);
       }
-      if (label) {
-        this.dependencies.endpointLabels.set(endpoint, label);
+      if (isRecord(added?.endpoint_labels)) {
+        await storeRuntimeLabels(added.endpoint_labels as Record<string, string>);
       }
       if (typeof added?.focus === "string") {
         this.dependencies.focusEndpoint(added.focus);

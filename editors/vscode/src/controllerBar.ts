@@ -6,6 +6,7 @@ import { LatestRefreshCoordinator } from "./networkCanvas/refreshCoordinator";
 import { projectRequest } from "./projectRequest";
 import { getControlAuthToken } from "./runtimeAuth";
 import { runtimeLifecycleService, runtimeSessionControlAuthToken } from "./runtimeLifecycle";
+import { onDidChangeRuntimeLabels } from "./runtimeLabels";
 import { getSelectedRuntimeId, onDidChangeSelectedRuntime } from "./selectedRuntime";
 import { resolveRunTargets, toModelSnapshot, type RunTargets, type SelectedController } from "./trustHomeModel";
 
@@ -30,11 +31,21 @@ export interface ControllerControl {
   readonly items?: readonly ControllerControl[];
 }
 
+/** The bar's simulation speed row, as the language server answers it: the speed in words, the speed the chooser marks,
+ * and why the speed cannot change now. */
+export interface ControllerSpeed {
+  readonly text?: string;
+  readonly scale?: number;
+  readonly reason?: string;
+}
+
 /** The bar, as the language server answers it. */
 export interface ControllerBar {
   readonly location?: string;
   readonly state: string;
   readonly tone: "running" | "paused" | "faulted" | "neutral";
+  /** The status line's dot: green while the window is connected to the runtime, else the state's colour (§6.1). */
+  readonly dot: "running" | "paused" | "faulted" | "neutral";
   readonly session?: ControllerControl;
   readonly start: ControllerControl;
   readonly stop: ControllerControl;
@@ -42,8 +53,17 @@ export interface ControllerBar {
   readonly download: ControllerControl;
   readonly onlineChange: ControllerControl;
   readonly debug: ControllerControl;
-  readonly speed: boolean;
+  /** The simulation speed row; none hides it. */
+  readonly speed?: ControllerSpeed;
   readonly next?: string;
+  /** The control that the toolbar's run place shows: `start` (Start or Resume) or `stop`. */
+  readonly run: "start" | "stop";
+  /** The control that the toolbar's transfer place shows: `download` or `onlineChange`. */
+  readonly transfer: "download" | "onlineChange";
+  /** The status line's words, such as `Connected · Running`. */
+  readonly line: string;
+  /** The debugger's mark at the end of the status line. */
+  readonly debugger?: { readonly kind: "attached" | "breakpoint"; readonly label: string };
 }
 
 /** What the language server reads the target from: what the extension knows of it. */
@@ -136,6 +156,7 @@ class ControllerModel {
       this.changed,
       runtimeLifecycleService.onDidChange(refresh),
       onDidChangeSelectedRuntime(refresh),
+      onDidChangeRuntimeLabels(refresh),
       onDidChangeManagedRuntimes(refresh),
       vscode.debug.onDidStartDebugSession(refresh),
       vscode.debug.onDidTerminateDebugSession(refresh),

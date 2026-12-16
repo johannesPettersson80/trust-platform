@@ -17,6 +17,7 @@ import {
   type RuntimeTarget,
 } from "../runtimeTarget";
 import { getControlAuthToken } from "../runtimeAuth";
+import { getRuntimeLabels } from "../runtimeLabels";
 import { projectRequest } from "../projectRequest";
 import { RuntimeControlError } from "../runtimeControlClient";
 import { localSimControl } from "../simControl";
@@ -139,7 +140,6 @@ let pinnedNodeId: string | undefined;
 let pendingFocusNodeId: string | undefined;
 let quickAddOpen = false;
 let runtimeSetupMessage: string | undefined;
-const fleetEndpointLabels = new Map<string, string>();
 let getLanguageClient:
   | (() => { sendRequest(method: string, params: unknown): Promise<unknown> } | undefined)
   | undefined;
@@ -164,7 +164,6 @@ const protocolActions = new NetworkCanvasProtocolActions({
 });
 const fleetActions = new NetworkCanvasFleetActions({
   extensionContext: () => extensionContext,
-  endpointLabels: fleetEndpointLabels,
   focusEndpoint: (nodeId) => {
     pendingFocusNodeId = nodeId;
     pinnedNodeId = nodeId;
@@ -566,6 +565,7 @@ async function currentPlantEditorTables(
 // §12.10 hybrid source: the primary runtime plus any configured fleet peers, each probed.
 // Peers that don't resolve to a reachable online runtime contribute nothing to the merge.
 async function resolveFleetTargets(primary: RuntimeTarget): Promise<RuntimeTarget[]> {
+  const fleetEndpointLabels = new Map(Object.entries(getRuntimeLabels()));
   const extra = trustConfig().get<string[]>("runtime.fleetEndpoints", []);
   const endpoints = [
     ...new Set(

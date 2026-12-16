@@ -18,8 +18,8 @@ import { ensureToolchain } from "./toolchain";
 
 // What a control of the controller bar does (specification 25 §6.1). The language server decides whether it is
 // available, the question it asks and the request it sends; this module asks the question, forwards the request
-// (`controllerConnect`, `controllerDisconnect`, `controllerAct`, `controllerDeploy`) and runs what the extension owns
-// itself: the processes of the Simulator and of a managed runtime, and the debug sessions.
+// (`controllerConnect`, `controllerDisconnect`, `controllerAct`, `controllerDeploy`, `controllerSpeed`) and runs what
+// the extension owns itself: the processes of the Simulator and of a managed runtime, and the debug sessions.
 
 const CONTROLLER = "trust-lsp.runTargets";
 const SET_AUTH_TOKEN = "Set auth token";
@@ -123,6 +123,20 @@ async function act(view: ControllerView, control: ControllerControl, confirmed: 
     expected: view.expected,
     confirmed,
   });
+  return answer.ok ? { message: answer.message, failed: false } : { message: answer.error, failed: true };
+}
+
+/** The speed of a runtime that the window connects to: the language server reads the target again, sends the speed
+ * when the bar's speed row still offers a change for the target it was drawn for, and saves it as the project's speed
+ * (specification 25 §6.1, §6.7). */
+export async function changeControllerSpeed(view: ControllerView, speed: number): Promise<ControlOutcome> {
+  const answer = await projectRequest<{ message: string }>(CONTROLLER, {
+    action: "controllerSpeed",
+    ...view.target,
+    expected: view.expected,
+    speed,
+  });
+  await controllerModel.refresh();
   return answer.ok ? { message: answer.message, failed: false } : { message: answer.error, failed: true };
 }
 

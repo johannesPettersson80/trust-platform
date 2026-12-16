@@ -7,6 +7,7 @@
 import { getTrustConfiguration } from "./configuration";
 import type { ManagedRuntime } from "./localRuntimeModel";
 import { projectRequest } from "./projectRequest";
+import { getRuntimeLabels } from "./runtimeLabels";
 import type { RuntimeLifecycleSnapshot } from "./runtimeLifecycle";
 
 export type RuntimeKind = "simulator" | "local" | "remote";
@@ -76,6 +77,8 @@ export interface RuntimeModelSnapshot {
   readonly projectEndpoint: string;
   /** Whether the project's own runtime answers at that endpoint. */
   readonly projectReachable: boolean;
+  /** The name of the project's own runtime, as Live Values reported it. */
+  readonly projectLabel?: string;
   /** The debug session's target name, as the Simulator's launch or a Connect gave it. */
   readonly targetLabel?: string;
   /** The lifecycle's failure; a runtime that answered Connect but keeps debugging disabled has its endpoint and the
@@ -108,6 +111,7 @@ export function toModelSnapshot(snapshot: RuntimeLifecycleSnapshot): RuntimeMode
     starting: snapshot.starting,
     projectEndpoint: snapshot.status.projectEndpoint ?? "",
     projectReachable: snapshot.status.projectReachable ?? false,
+    projectLabel: snapshot.status.projectLabel,
     targetLabel: snapshot.status.targetLabel,
     failure: snapshot.failure,
   };
@@ -122,6 +126,7 @@ export async function resolveRunTargets(input: RunTargetsInput): Promise<RunTarg
     fleetEndpoints: getTrustConfiguration().get<string[]>("runtime.fleetEndpoints", []) ?? [],
     managed: input.managed.map(({ name, controlEndpoint, state }) => ({ name, controlEndpoint, state })),
     selectedId: input.selectedId,
+    endpointLabels: getRuntimeLabels(),
   });
   if (answer.ok) {
     return {

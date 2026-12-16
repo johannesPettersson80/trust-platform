@@ -600,22 +600,30 @@ suite("truST sidebar — control surface contract", () => {
         source.includes("project settings file cannot be read"),
       "malformed project manifests must render a clear repair state before Compile/Start"
     );
-    // The controller bar (§6.1): the target, then every control in its fixed place.
+    // The controller bar (§6.1, as the owner approved it on 13 and 14 December 2026): the target with the connection button
+    // to its right, then the toolbar's places.
     const bar = loadSource("controllerBarView.ts");
     assert.ok(bar.includes(">Target<"), "the target label must read 'Target'");
     assert.ok(bar.includes('id="compile"'), "the bar must keep Compile in its place");
     assert.ok(
-      ["start", "stop", "restart", "download", "onlineChange", "debug"].every((id) => bar.includes(`control("${id}"`)),
-      "the bar must keep Start, Stop, Restart, Download, Online Change and Debug in their places"
+      ['place("run")', 'place("debug")', 'place("transfer", true)'].every((place) => bar.includes(place)),
+      "the toolbar must keep the run place, Debug and the labelled transfer place"
     );
     assert.ok(
       source.includes("node_modules") &&
         source.includes("@vscode") &&
         source.includes("codicons") &&
-        ["codicon-play", "codicon-primitive-square", "codicon-debug-restart", "codicon-arrow-circle-down", "codicon-zap", "codicon-debug-alt"].every(
-          (icon) => bar.includes(icon)
-        ),
-      "the bar's controls must use real VS Code Codicons, not emoji/text glyphs"
+        [
+          "codicon-debug-disconnect",
+          "codicon-debug-connected",
+          "codicon-debug-start",
+          "codicon-debug-stop",
+          "codicon-cloud-download",
+          "codicon-edit-code",
+          "codicon-debug-alt",
+          "codicon-bug",
+        ].every((icon) => bar.includes(icon)),
+      "the bar's controls must use VS Code's own debug Codicons, not emoji/text glyphs"
     );
     assert.ok(
       ![source, bar].some((text) => text.includes("🐞") || text.includes("⚒") || text.includes("⤓")),
@@ -763,6 +771,7 @@ suite("Status bar — the controller bar's state (spec 25 section 6.9)", () => {
   const bar = (state: string, tone: ControllerBar["tone"], session?: string): ControllerBar => ({
     state,
     tone,
+    dot: tone,
     session: session ? control(session) : undefined,
     start: control("start"),
     stop: control("stop"),
@@ -770,7 +779,9 @@ suite("Status bar — the controller bar's state (spec 25 section 6.9)", () => {
     download: control("download"),
     onlineChange: control("onlineChange"),
     debug: control("debug"),
-    speed: false,
+    run: "start",
+    transfer: "download",
+    line: state,
   });
 
   // Catches a status bar that says "connected" or "not connected" from the lifecycle while the sidebar's bar shows the
@@ -804,7 +815,7 @@ suite("Status bar — refresh order", () => {
       new Promise<StatusBarView>((resolve) => {
         answerFirst = resolve;
       }),
-      Promise.resolve(view("$(plug) truST: This project's runtime connected")),
+      Promise.resolve(view("$(plug) truST: Cpu connected")),
     ];
     let reads = 0;
     const refresh = statusRefresher(() => answers[reads++], (next) => {
@@ -813,13 +824,13 @@ suite("Status bar — refresh order", () => {
 
     const whileConnecting = refresh();
     const afterAttach = refresh();
-    answerFirst(view("$(circle-outline) truST: This project's runtime not connected"));
+    answerFirst(view("$(circle-outline) truST: Cpu not connected"));
     await Promise.all([whileConnecting, afterAttach]);
 
     assert.strictEqual(reads, 2, "the second ask reads again once the first read has answered");
     assert.deepStrictEqual(shown, [
-      "$(circle-outline) truST: This project's runtime not connected",
-      "$(plug) truST: This project's runtime connected",
+      "$(circle-outline) truST: Cpu not connected",
+      "$(plug) truST: Cpu connected",
     ]);
   });
 

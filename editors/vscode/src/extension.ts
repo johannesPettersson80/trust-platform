@@ -30,6 +30,7 @@ import { registerRustDeclarations } from "./rustDeclarations";
 import { registerToolchainCommands } from "./toolchain";
 import { registerLibraries } from "./libraries";
 import { initSelectedRuntimeStore } from "./selectedRuntime";
+import { initRuntimeLabels } from "./runtimeLabels";
 import { registerRuntimeAuth } from "./runtimeAuth";
 import { registerRuntimeConnection } from "./runtimeConnection";
 import { registerLocalRuntime } from "./localRuntime";
@@ -208,6 +209,7 @@ export async function activate(context: vscode.ExtensionContext) {
   registerAttachedRuntimeForwarding(context);
   registerRuntimeLifecycle(context);
   initSelectedRuntimeStore(context);
+  initRuntimeLabels(context);
   registerRuntimeAuth(context);
   registerRuntimeConnection(context);
   registerLocalRuntime(context);

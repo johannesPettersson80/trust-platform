@@ -2084,6 +2084,8 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
 	      "Devices &amp; Connections / Runtime setup",
 	      "Runtime address",
 	      "10.0.0.5:5680",
+	      "Runtime name (optional)",
+	      "This name appears in the Target list for this workspace.",
 	      "Runtime auth token (optional)",
 	      'placeholder="Optional"',
 	      "Paste the token configured for that runtime",
@@ -2341,8 +2343,8 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
 });
 
 suite("Phases 8–10 — honest backend gating (no fakes, no dead buttons)", () => {
-  test("Download and Online Change are the bar's Transfer controls, decided and sent by the language server", () => {
-    // Not a registered palette command: the bar's Transfer row is their one place (specification 25 §6.1).
+  test("Download and Online Change are the bar's transfer place, decided and sent by the language server", () => {
+    // Not a registered palette command: the toolbar's transfer place is their one place (specification 25 §6.1).
     for (const [command, title] of commandTitles(loadPackageJson())) {
       assert.ok(
         !/send to plc|deploy to/i.test(title),
@@ -2352,8 +2354,8 @@ suite("Phases 8–10 — honest backend gating (no fakes, no dead buttons)", () 
     const bar = readSrc("controllerBarView.ts");
     const actions = readSrc("controllerActions.ts");
     assert.ok(
-      bar.includes('${control("download")}${control("onlineChange")}') && bar.includes('aria-label="Transfer"'),
-      "Download and Online Change keep their place in the Transfer row"
+      bar.includes('${place("transfer", true)}') && bar.includes("bar[FIELDS[bar.transfer]]"),
+      "Download and Online Change share the toolbar's labelled transfer place"
     );
     assert.ok(
       actions.includes('action: "controllerDeploy"') && actions.includes("ensureToolchain(context)"),
@@ -2700,15 +2702,20 @@ suite("Phase 8 — Compile (authoritative project validation)", () => {
     assert.strictEqual(properties["trust.testRunner.executablePath"]?.title, "Test runner path");
   });
 
-  test("the controller bar has a real narrow-width collapse rule", () => {
+  // Specification 25 §6.1 items 3 and 4: at 245 px or less the toolbar keeps its four places and their 32 px height,
+  // and where the transfer label would be cut the place shows its Codicon alone. Catches a narrow toolbar that drops
+  // or squeezes a place below its click area, and "Online Ch…" shown cut.
+  test("the controller bar keeps its places at a narrow width, and the transfer label collapses instead of clipping", () => {
     const bar = readSrc("controllerBarView.ts");
     assert.ok(
-      /@media\s*\(max-width:\s*245px\)\s*\{[\s\S]*\.control \.label,[\s\S]*display:\s*none;/.test(bar),
-      "control labels must collapse below the sidebar width threshold instead of wrapping or clipping"
+      /@media\s*\(max-width:\s*245px\)\s*\{[\s\S]*\.toolbar\s*\{\s*grid-template-columns:\s*repeat\(4,\s*minmax\(32px,\s*1fr\)\);/.test(bar),
+      "at 245 px or less the toolbar keeps its four places, none narrower than 32 px"
     );
+    assert.ok(/\.tool\s*\{[^}]*height:\s*32px;/.test(bar), "every place keeps a height of 32 px");
     assert.ok(
-      /\.control,\s*\.session-button\s*\{[^}]*min-height:\s*32px/.test(bar),
-      "controls keep a height of at least 32 px"
+      /\.tool\.labelled\.label-clipped \.label\s*\{\s*display:\s*none;\s*\}/.test(bar) &&
+        /label\.scrollWidth > label\.clientWidth/.test(bar),
+      "the transfer label that would be cut collapses to its Codicon"
     );
   });
 });

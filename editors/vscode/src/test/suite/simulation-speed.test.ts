@@ -99,12 +99,12 @@ suite("Simulation speed", () => {
     // unavailable, which specification 25 section 5.1 forbids.
     const project: SelectedRuntime = {
       id: "project",
-      label: "This project's runtime",
+      label: "Cpu",
       kind: "remote",
       status: "unreachable",
       statusLabel: "Not running",
     };
-    assert.strictEqual(selectedStatusView(project).text, "$(warning) truST: This project's runtime not running");
+    assert.strictEqual(selectedStatusView(project).text, "$(warning) truST: Cpu not running");
     const managed: SelectedRuntime = {
       id: "cell1",
       label: "cell1 (managed)",

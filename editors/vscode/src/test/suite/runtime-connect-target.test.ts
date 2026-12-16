@@ -39,9 +39,10 @@ const TOKEN = "connect-target-test-token";
 // Connect's text for a runtime that needs a token none was stored for (spec 25 section 5.6: distinct missing-token text).
 const MISSING_TOKEN = "No auth token provided — this runtime requires one.";
 const RUNTIME_SETTINGS = ["runtime.controlEndpoint", "runtime.controlEndpointEnabled", "runtime.mode"] as const;
-// The Target picker's entry for the workspace project's own runtime (specification 25, section 5.1).
+// The Target picker's entry for the workspace project's own runtime (specification 25, section 5.1), named by the resource
+// name of the project's runtime.toml, as every runtime has its own name.
 const PROJECT_ID = "project";
-const PROJECT_LABEL = "This project's runtime";
+const PROJECT_LABEL = "Cpu";
 
 interface FakeRuntime {
   readonly endpoint: string;
@@ -827,8 +828,8 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     const stopped = await waitFor("the stopped runtime in the side panel", () =>
       sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.state === "Not running"));
     assert.strictEqual(stopped.bar?.session?.enabled, false, "Connect waits for the runtime to run again");
-    assert.strictEqual(stopped.bar?.session?.reason, "This project's runtime is not running.");
-    assert.strictEqual(stopped.bar?.next, "This project's runtime is not running.");
+    assert.strictEqual(stopped.bar?.session?.reason, "The selected runtime is not running.");
+    assert.strictEqual(stopped.bar?.next, "The selected runtime is not running.");
   });
 
   test("the online watch tells the surfaces its first read, so a runtime that stopped before it is not shown answering", () => {

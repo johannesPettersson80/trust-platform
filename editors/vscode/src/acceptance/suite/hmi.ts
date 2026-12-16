@@ -7,8 +7,6 @@ import * as vscode from "vscode";
 import * as cdp from "./cdp";
 import { expect, pressHome, Session } from "./session";
 
-const PROJECT = "This project's runtime";
-
 /** Reads `read` until `holds` or `ms` pass, and gives the last value. */
 export async function until<T>(read: () => Promise<T>, holds: (value: T) => boolean, ms: number): Promise<T> {
   const deadline = Date.now() + ms;
@@ -20,23 +18,27 @@ export async function until<T>(read: () => Promise<T>, holds: (value: T) => bool
   return value;
 }
 
-/** Chooses the project's runtime in the side panel's Target picker and presses Connect. Connect connects without a debug
- * session, whether the runtime allows debugging or not (specification 25, section 6.1), and the status bar names the
+/** Chooses the project's runtime, `runtime`, in the side panel's Target picker and presses Connect. The picker lists each
+ * runtime by its own name: the project's by the resource name of its runtime.toml (specification 25, section 5.1). Connect
+ * connects without a debug session, whether the runtime allows debugging or not (section 6.1), and the status bar names the
  * runtime and the state of its program, `running` (section 6.9). */
-export async function connectProjectRuntime(s: Session): Promise<{ picked: string; clicked: string; status: string[] }> {
+export async function connectProjectRuntime(
+  s: Session,
+  runtime: string
+): Promise<{ picked: string; clicked: string; status: string[] }> {
   await vscode.commands.executeCommand("workbench.view.extension.trust");
   await cdp.sleep(1_000);
   const opened = await cdp.evalWebview(s.wb, s.home ?? "",
     "var b=d.getElementById('targetButton');if(!b)return 'NONE';b.click();return 'CLICKED';");
   expect(opened === "CLICKED", `the side panel has its Target button: ${opened}`);
   await cdp.sleep(1_500);
-  const picked = await cdp.answerQuickInput(s.wb, { pattern: `^\\s*${PROJECT}` });
-  expect(picked !== "NO_ITEM", `the picker offers ${PROJECT}`);
+  const picked = await cdp.answerQuickInput(s.wb, { pattern: `^\\s*${runtime}` });
+  expect(picked !== "NO_ITEM", `the picker offers ${runtime}`);
   await cdp.sleep(1_500);
   const clicked = await pressHome(s, "^Connect$");
-  const connected = (items: string[]) => items.some((item) => item.includes(`${PROJECT} running`));
+  const connected = (items: string[]) => items.some((item) => item.includes(`${runtime} running`));
   const status = await until(() => cdp.statusBar(s.wb), connected, 20_000);
-  expect(connected(status), `the status bar says Connect reached ${PROJECT}: ${JSON.stringify(status)}`);
+  expect(connected(status), `the status bar says Connect reached ${runtime}: ${JSON.stringify(status)}`);
   return { picked, clicked, status };
 }
 

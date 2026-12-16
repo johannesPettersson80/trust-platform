@@ -85,14 +85,23 @@ export function runtimeSessionControlAuthToken(
 const EMPTY_IO_STATE: IoState = { inputs: [], outputs: [], memory: [], ads: [] };
 
 /** What the online watch last told the surfaces of the runtime: its endpoint, whether it answers, and the project's
- * runtime. The first status after the watch arms is news as well, because the surfaces may have read the runtime before
- * it: a project runtime that stopped in between stayed shown as answering (checklist W18, 1 November 2026). */
+ * runtime and its name. The first status after the watch arms is news as well, because the surfaces may have read the
+ * runtime before it: a project runtime that stopped in between stayed shown as answering (checklist W18, 1 November
+ * 2026). */
 export class OnlineStatusReport {
   private reported: string | undefined;
 
   /** Whether `status` differs from what the surfaces were last told; from now on it is what they were told. */
-  changed(status: Pick<RuntimeStatusPayload, "endpoint" | "endpointReachable" | "projectEndpoint" | "projectReachable">): boolean {
-    const now = JSON.stringify([status.endpoint, status.endpointReachable, status.projectEndpoint, status.projectReachable]);
+  changed(
+    status: Pick<RuntimeStatusPayload, "endpoint" | "endpointReachable" | "projectEndpoint" | "projectReachable" | "projectLabel">
+  ): boolean {
+    const now = JSON.stringify([
+      status.endpoint,
+      status.endpointReachable,
+      status.projectEndpoint,
+      status.projectReachable,
+      status.projectLabel,
+    ]);
     const changed = now !== this.reported;
     this.reported = now;
     return changed;
