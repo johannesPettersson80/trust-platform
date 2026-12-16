@@ -1,6 +1,7 @@
-//! The resolver's offline rules (specification 14, "Dependency graph, trust, and lock
-//! integrity"): offline resolution takes a `git` dependency's checkout only at the commit to use,
-//! and changes neither the checkout nor the lock file. The language server's contract tests
+//! The resolver's offline rules and its lock file (specification 14, "Dependency graph, trust,
+//! and lock integrity"): offline resolution takes a `git` dependency's checkout only at the commit
+//! to use, pinned or locked, and changes neither the checkout nor the lock file; the lock is
+//! published whole; the cache's folder names are stable. The language server's contract tests
 //! (`trust-lsp` `config::dependency_contract_tests`) prove the rest of the resolver.
 
 use std::fs;
@@ -165,6 +166,52 @@ fn offline_resolution_refuses_a_checkout_at_another_commit_and_leaves_it() {
         issues[0].message
     );
     assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), second);
+
+    fs::remove_dir_all(root).ok();
+}
+
+/// Specification 14: "Publication is atomic: create parent directories, write and flush a sibling
+/// temporary file, then replace the destination", so that a failed write "preserves the previous
+/// lock byte-for-byte". A reader that holds the previous lock open still reads its bytes after a
+/// new lock is published, which only a replacement leaves so, and no temporary file stays beside
+/// the lock. Catches a lock written in place (`std::fs::write`, before checklist G709), which
+/// truncates the file first, so that a failed or interrupted write leaves a broken lock; the held
+/// reader then reads the new text.
+#[cfg(unix)]
+#[test]
+fn a_new_lock_replaces_the_previous_one_whole() {
+    use std::io::Read;
+
+    let root = temp_dir("trust-runtime-deps-lock-replace");
+    let lock = root.join("trust-lsp.lock");
+    let entry = |path: &str| DependencyLockEntry::Path {
+        path: path.to_owned(),
+    };
+    write_dependency_lock(&lock, BTreeMap::from([("A".to_owned(), entry("/a"))]))
+        .expect("write the first lock");
+    let previous = fs::read(&lock).expect("read the first lock");
+    let mut held = fs::File::open(&lock).expect("hold the first lock open");
+
+    write_dependency_lock(&lock, BTreeMap::from([("B".to_owned(), entry("/b"))]))
+        .expect("write the second lock");
+    let mut held_bytes = Vec::new();
+    held.read_to_end(&mut held_bytes)
+        .expect("read the held lock");
+    assert_eq!(
+        held_bytes, previous,
+        "the previous lock's bytes stay as they were"
+    );
+    let published = load_dependency_lock(&lock).expect("read the new lock");
+    assert_eq!(
+        published.dependencies.keys().collect::<Vec<_>>(),
+        vec!["B"],
+        "the new lock is the whole second one"
+    );
+    let names: Vec<_> = fs::read_dir(&root)
+        .expect("list the folder")
+        .map(|entry| entry.expect("a folder entry").file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("trust-lsp.lock")]);
 
     fs::remove_dir_all(root).ok();
 }

@@ -86,11 +86,12 @@ pub fn load_dependency_lock(path: &Path) -> Result<DependencyLockFile, String> {
     Ok(lock)
 }
 
-/// Writes the lock file at `path` with `dependencies`.
+/// Writes the lock file at `path` with `dependencies`: a temporary file beside it, synced and
+/// renamed over it, so that the lock is either the previous one or the whole new one.
 ///
 /// # Errors
 ///
-/// The lock cannot be encoded or written.
+/// The lock cannot be encoded or written; the previous lock is then unchanged.
 pub fn write_dependency_lock(
     path: &Path,
     dependencies: BTreeMap<String, DependencyLockEntry>,
@@ -109,7 +110,9 @@ pub fn write_dependency_lock(
             )
         })?;
     }
-    std::fs::write(path, content).map_err(|err| {
+    // A sibling temporary file, synced and renamed over the lock, so that a failed or interrupted
+    // write leaves the previous lock as it was (specification 14).
+    crate::deployment::program_store::write_atomic(path, content.as_bytes()).map_err(|err| {
         format!(
             "failed to write dependency lock file {}: {err}",
             path.display()
