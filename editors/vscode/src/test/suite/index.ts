@@ -106,6 +106,7 @@ export function run(): Promise<void> {
   require("./hmi-display-adaptive.test");
   require("./hmi-display-my-symbols.test");
   require("./hmi-display-faceplates.test");
+  require("./hmi-display-links.test");
   require("./hmi-display-alarms.test");
   require("./hmi-drawing-alarms.test");
   require("./hmi-builder-problems.test");
