@@ -337,6 +337,7 @@ export function run(): Promise<void> {
   require("./network-canvas-session-model.test");
   require("./network-canvas-fleet-identity.test");
   require("./network-canvas-commands.test");
+  require("./opcua-trust.test");
   require("./network-canvas-socket-traffic.test");
   require("./network-canvas-schema-fields.test");
   require("./ads-status-summary.test");

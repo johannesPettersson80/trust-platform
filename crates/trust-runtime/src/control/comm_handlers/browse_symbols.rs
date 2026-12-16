@@ -133,7 +133,7 @@ pub(super) fn browse_symbols_value(
         return browse_ads_symbols(request, state);
     }
     if request.protocol == "opcua_client" && request.kind == "nodes" {
-        return browse_opcua_client_nodes(request);
+        return browse_opcua_client_nodes(request, project_root);
     }
     Err(format!(
         "comm.browse_symbols does not support protocol '{}' with kind '{}'",
@@ -141,7 +141,12 @@ pub(super) fn browse_symbols_value(
     ))
 }
 
-fn browse_opcua_client_nodes(mut request: BrowseSymbolsRequest) -> Result<Value, String> {
+/// The OPC UA server's tree, browsed with the client's certificate store of the project at
+/// `project_root`, or of no project (specification 11).
+fn browse_opcua_client_nodes(
+    mut request: BrowseSymbolsRequest,
+    project_root: Option<&Path>,
+) -> Result<Value, String> {
     let Some(target) = request.target.take() else {
         return Err("OPC UA client browse requires target endpoint settings".to_string());
     };
@@ -150,6 +155,7 @@ fn browse_opcua_client_nodes(mut request: BrowseSymbolsRequest) -> Result<Value,
     let auth = target.opcua_auth()?;
     let trust_server_certificate = target.trust_server_certificate.unwrap_or(false);
     let result = match crate::opcua::browse_opcua_client_nodes(
+        &crate::opcua::opcua_client_pki_dir(project_root),
         endpoint_url.as_str(),
         security,
         auth,

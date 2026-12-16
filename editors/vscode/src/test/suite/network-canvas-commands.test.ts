@@ -86,6 +86,29 @@ function protocolActionsOf(panel: vscode.WebviewPanel): NetworkCanvasProtocolAct
   });
 }
 
+/** Adds `root` to the workspace's folders, or removes it, and waits until VS Code has. */
+async function workspaceFolder(root: vscode.Uri, add: boolean): Promise<void> {
+  const current = vscode.workspace.workspaceFolders ?? [];
+  const index = add ? current.length : current.findIndex((item) => item.uri.toString() === root.toString());
+  if (index < 0) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      change.dispose();
+      reject(new Error("workspace change timed out"));
+    }, 10000);
+    const change = vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      clearTimeout(timer);
+      change.dispose();
+      resolve();
+    });
+    if (!vscode.workspace.updateWorkspaceFolders(index, add ? 0 : 1, ...(add ? [{ uri: root }] : []))) {
+      clearTimeout(timer);
+      change.dispose();
+      reject(new Error("workspace change refused"));
+    }
+  });
+}
+
 suite("Network Canvas — language server commands", function () {
   this.timeout(60000);
   suiteSetup(languageServerReady);
@@ -594,6 +617,77 @@ suite("Network Canvas — language server commands", function () {
       );
     } finally {
       fs.rmSync(ioToml, { force: true });
+    }
+  });
+
+  test("a browse reads the runtime project of the active file, in its bundle folder", async () => {
+    // Specification 11 and 25 §5.15: the canvas browses in the runtime project of the active
+    // file's workspace folder, as the language server finds it (`trust-lsp.projectRoot`): the
+    // folder when it holds runtime.toml, else its `bundle` folder. The bus's io.toml lies there,
+    // and the OPC UA client's certificate store that the runtime trusts. The project here keeps
+    // its files in `bundle/`, with the palletizer's bus of the test above, and the first workspace
+    // folder holds no io.toml. Would catch a browse that reads the first workspace folder, which
+    // names no bus, so that its OPC UA browse trusts certificates in a store that the runtime
+    // does not read (Codex on #1220).
+    const root = vscode.Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), "trust-canvas-bundle-")));
+    const bundle = path.join(root.fsPath, "bundle");
+    fs.mkdirSync(path.join(bundle, "src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(bundle, "runtime.toml"),
+      ["[bundle]", "version = 1", "", "[resource]", 'name = "main"', "cycle_interval_ms = 100", ""].join("\n")
+    );
+    fs.writeFileSync(path.join(bundle, "src", "Main.st"), "PROGRAM Main\nEND_PROGRAM\n");
+    fs.writeFileSync(
+      path.join(bundle, "io.toml"),
+      [
+        "[[io.drivers]]",
+        'name = "loopback"',
+        "",
+        "[[io.drivers]]",
+        'name = "ethercat"',
+        'params = { adapter = "eth0", timeout_ms = 250, modules = [{ model = "EL1008", slot = 1, channels = 8 }] }',
+        "",
+        "[[io.drivers]]",
+        'name = "ethercat"',
+        'params = { adapter = "eth1", timeout_ms = 300, modules = [{ model = "EL2004", slot = 3, channels = 4 }] }',
+        "",
+      ].join("\n")
+    );
+    await workspaceFolder(root, true);
+    try {
+      await vscode.window.showTextDocument(vscode.Uri.file(path.join(bundle, "src", "Main.st")));
+      const { panel, posted } = recordingPanel();
+      const owner = ["endpoint", "host:line-pc", null, "line", "endpoint:line:ethercat:2"];
+      const palletizer = { adapter: "eth1", timeout_ms: 300 };
+      await protocolActionsOf(panel).browseSymbols({
+        type: "browseSymbols",
+        browseSessionId: "browse-bundle",
+        browseRequestId: 1,
+        protocol: "ethercat",
+        kind: "channels",
+        target: palletizer,
+        source: {
+          connection: `trust-fleet-v1:${Buffer.from(JSON.stringify(owner)).toString("base64url")}`,
+          project: true,
+          expectedParams: palletizer,
+          projectParams: palletizer,
+        },
+      });
+
+      assert.strictEqual(posted.length, 1);
+      const answer = posted[0] as {
+        tree: Array<{ name: string; children?: unknown[] }>;
+        errorView?: unknown;
+      };
+      assert.deepStrictEqual(answer.errorView, undefined, JSON.stringify(answer.errorView));
+      assert.deepStrictEqual(
+        answer.tree.map((module) => [module.name, module.children?.length ?? 0]),
+        [["EL2004 (slot 3)", 4]]
+      );
+    } finally {
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      await workspaceFolder(root, false);
+      fs.rmSync(root.fsPath, { recursive: true, force: true });
     }
   });
 

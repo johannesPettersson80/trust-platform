@@ -641,8 +641,11 @@ Subcommands:
   reachability; write probes are not supported.
 - `browse-symbols` reads a configured project, target, or cached ADS snapshot
   and returns the canonical tree/import response.
-- `opcua-trust list|clear` inspects or clears the selected OPC UA client trust
-  store.
+- `opcua-trust list|clear` lists or clears the server certificates that the OPC
+  UA client trusts, in the certificate store of the project that `--project`
+  names (`security/opcua/client-connections/` in the folder of its runtime
+  files), or without `--project` in the store of the operations without a
+  project. The answer names the store's folder (`pki_dir`).
 
 Malformed `--params`, unreadable or invalid snapshot files, unknown protocols,
 and configuration validation failures are returned through the normal
