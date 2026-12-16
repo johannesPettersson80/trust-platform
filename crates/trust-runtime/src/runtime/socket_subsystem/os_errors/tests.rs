@@ -7,7 +7,10 @@ use std::time::Duration;
 
 use trust_runtime_core::sockets::cause::Cause;
 
-use super::{connect_failure, listen_failure, lost, Doing};
+use super::{
+    connect_failure, is_refusal_report, listen_failure, lost, open_failure, receive_failure,
+    send_failure, Doing,
+};
 
 /// The codes the operating system names its errors with.
 struct Codes {
@@ -251,4 +254,77 @@ fn a_port_that_cannot_listen_is_in_use_refused_or_other() {
             && text.ends_with(&format!("(os error {})", CODES.address_not_available)),
         "{text}"
     );
+}
+
+/// Catches a UDP socket's port that another socket holds, or that the system refuses, given each
+/// other's cause, a text other than the table's or without the system's code, and another error of
+/// the system that does not say where the socket opens or what it was doing (§6 item 1, §7).
+#[test]
+fn a_udp_socket_that_cannot_open_or_receive_is_in_use_refused_or_other() {
+    let in_use = open_failure(&error(CODES.address_in_use), "", 5005);
+    assert_eq!(in_use.cause(), Cause::PortInUse);
+    assert_eq!(
+        in_use.text(),
+        format!("port 5005 is in use (os error {})", CODES.address_in_use)
+    );
+    let denied = open_failure(&error(CODES.access), "", 123);
+    assert_eq!(denied.cause(), Cause::PortDenied);
+    assert_eq!(
+        denied.text(),
+        format!(
+            "port 123 is refused by the operating system (os error {})",
+            CODES.access
+        )
+    );
+    let other = open_failure(&error(CODES.address_not_available), "", 5005);
+    assert_eq!(other.cause(), Cause::Other);
+    let text = other.text();
+    assert!(
+        text.starts_with("open a socket on every interface, port 5005: ")
+            && text.ends_with(&format!("(os error {})", CODES.address_not_available)),
+        "{text}"
+    );
+    let receiving = receive_failure(&error(CODES.network_unreachable), "192.168.10.5", 5005);
+    assert_eq!(receiving.cause(), Cause::Other);
+    let text = receiving.text();
+    assert!(
+        text.starts_with("receive on 192.168.10.5, port 5005: ")
+            && text.ends_with(&format!("(os error {})", CODES.network_unreachable)),
+        "{text}"
+    );
+}
+
+/// Catches a send that the network refuses given another cause than `Unreachable` for the two
+/// kinds of unreachable, or an error of the system that does not say where the datagram went; and
+/// a report of an ICMP refusal, which Windows gives the next receive, that closes the socket as an
+/// error of its own (§6 items 1 and 3, §7).
+#[test]
+fn a_udp_send_that_the_network_refuses_is_unreachable_or_other_and_a_refusal_report_is_no_error() {
+    let host = send_failure(&error(CODES.host_unreachable), "10.0.1.7", 5005);
+    assert_eq!(host.cause(), Cause::Unreachable);
+    assert_eq!(
+        host.text(),
+        format!("no route to 10.0.1.7 (os error {})", CODES.host_unreachable)
+    );
+    let network = send_failure(&error(CODES.network_unreachable), "10.0.1.7", 5005);
+    assert_eq!(network.cause(), Cause::Unreachable);
+    assert_eq!(
+        network.text(),
+        format!(
+            "network unreachable for 10.0.1.7 (os error {})",
+            CODES.network_unreachable
+        )
+    );
+    let other = send_failure(&error(CODES.access), "10.0.1.255", 2222);
+    assert_eq!(other.cause(), Cause::Other);
+    let text = other.text();
+    assert!(
+        text.starts_with("send to 10.0.1.255:2222 (EtherNet/IP I/O): ")
+            && text.ends_with(&format!("(os error {})", CODES.access)),
+        "{text}"
+    );
+
+    assert!(is_refusal_report(&error(CODES.reset)));
+    assert!(is_refusal_report(&error(CODES.refused)));
+    assert!(!is_refusal_report(&error(CODES.network_unreachable)));
 }

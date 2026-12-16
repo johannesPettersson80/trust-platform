@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use trust_runtime_core::sockets::cause::Failure;
-use trust_runtime_core::sockets::client::LinkState;
+use trust_runtime_core::sockets::client::{BlockKind, LinkState};
 use trust_runtime_core::sockets::diagnose::{diagnose, Block, Probe, Report, Resolution};
 use trust_runtime_core::sockets::SocketAllowList;
 
@@ -63,7 +63,7 @@ fn diagnose_on(
 /// its connection closes.
 fn opened_since_the_scan(block: &mut Block, (reached, since): (SocketAddrV4, u64)) {
     let not_open = matches!(block.state, Some(LinkState::Connecting | LinkState::Failed));
-    if !block.serves && not_open {
+    if block.kind == BlockKind::TcpClient && not_open {
         block.state = Some(LinkState::Connected);
         block.open = Some((reached, since));
     }

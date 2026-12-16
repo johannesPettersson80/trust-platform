@@ -1,5 +1,5 @@
 //! One `Comm.TcpClient`'s connection, a task of the runtime's network thread (specification 49 §4,
-//! §10 item 1). It checks the block's address against `[runtime.sockets]` and resolves a name
+//! §10 item 1); a `Comm.UdpSocket`'s socket is one too (`datagrams`). It checks the block's address against `[runtime.sockets]` and resolves a name
 //! (§3), connects within `Timeout`, and connects again `RetryTime` after a failed attempt or a lost
 //! connection. It hands each send to the network and keeps the bytes that arrive for the block.
 //! The scan gives it its orders and takes what it did, and never waits for the network. Closing it
@@ -31,10 +31,12 @@ use super::tcp_options;
 use super::traffic::{utc_us, Happened};
 use super::turn::{Attempt, Turn};
 
+mod datagrams;
 mod listener;
 #[cfg(test)]
 mod tests;
 
+use self::datagrams::{Datagram, Outgoing};
 pub(super) use self::listener::Listeners;
 
 /// The most received bytes a connection keeps that its block has not taken. Past it the connection
@@ -153,6 +155,9 @@ struct Waiting {
     from: std::time::Instant,
     /// The block's turn, which its attempts take (§8 item 4).
     turn: Arc<Turn>,
+    /// The task opens a UDP socket on `host`, a `LocalHost`, and `port`, a `LocalPort`, instead of
+    /// connecting to them (§6 item 1).
+    socket: bool,
 }
 
 struct Shared {
@@ -177,6 +182,12 @@ struct State {
     happened: Vec<Happened>,
     /// The bytes that arrived, in order, which the block has not taken.
     incoming: VecDeque<u8>,
+    /// A UDP socket: the send the scan handed over, until the socket takes it.
+    outgoing_datagram: Option<Outgoing>,
+    /// A UDP socket: the datagrams that arrived, in order, which the block has not taken, and the
+    /// bytes they hold (§6 item 2).
+    datagrams: VecDeque<Datagram>,
+    datagram_bytes: usize,
     /// The bytes the open connection, or the last one, carried each way (§8 item 2).
     carried: Carried,
     /// When the next attempt comes, after a failed attempt or an end (§9).
@@ -223,6 +234,7 @@ impl State {
                 cycle,
                 ends,
                 data: data.to_vec(),
+                datagram: false,
             },
             utc_us(),
         ));
@@ -248,6 +260,9 @@ impl Shared {
                 outgoing: None,
                 happened: Vec::new(),
                 incoming: VecDeque::new(),
+                outgoing_datagram: None,
+                datagrams: VecDeque::new(),
+                datagram_bytes: 0,
                 carried: Carried::default(),
                 next_attempt: None,
                 port_wake: None,
@@ -324,6 +339,7 @@ impl Connection {
                 port,
                 from: std::time::Instant::now(),
                 turn: Arc::clone(turn),
+                socket: false,
             }),
         };
         connection.start(network, allow);
@@ -350,6 +366,14 @@ impl Connection {
             return;
         };
         match network.runtime() {
+            Ok(runtime) if waiting.socket => {
+                runtime.spawn(datagrams::run(
+                    Arc::clone(&self.shared),
+                    waiting.host,
+                    waiting.port,
+                    Arc::clone(allow),
+                ));
+            }
             Ok(runtime) => {
                 runtime.spawn(run(
                     Arc::clone(&self.shared),
@@ -429,7 +453,7 @@ impl Connection {
             .into_iter()
             .filter_map(|happened| match happened {
                 Happened::Event(event, _) => Some(event),
-                Happened::Bytes(..) | Happened::TurnedAway(..) => None,
+                Happened::Bytes(..) | Happened::TurnedAway(..) | Happened::Dropped(..) => None,
             })
             .collect()
     }

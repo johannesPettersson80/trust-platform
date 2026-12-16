@@ -5,7 +5,7 @@
 
 use serde_json::{json, Value};
 use trust_runtime_core::sockets::cause::Cause;
-use trust_runtime_core::sockets::client::LinkState;
+use trust_runtime_core::sockets::client::{BlockKind, LinkState};
 use trust_runtime_core::sockets::history::Counts;
 
 use super::*;
@@ -26,6 +26,7 @@ const NEVER_CONNECTED: Counts = Counts {
     bytes_out: 0,
     last_in_us: None,
     last_out_us: None,
+    dropped: 0,
 };
 
 const FAILED_DETAIL: &str = "10.0.0.5:44818, attempt 37, next in 4 s";
@@ -47,13 +48,18 @@ fn view(
     error: Option<(&str, Cause)>,
     detail: &str,
 ) -> LinkView {
-    let kind = if serves { "tcp_server" } else { "tcp" };
+    let kind = if serves {
+        BlockKind::TcpServer
+    } else {
+        BlockKind::TcpClient
+    };
     let (last_error, cause) = error.unwrap_or(("", Cause::None));
     LinkView {
-        link: format!("{kind}:{path}").into(),
+        link: format!("{}:{path}", kind.link_kind()).into(),
         path: path.into(),
-        serves,
+        kind,
         target: target.map(|(host, port)| (host.to_string(), port)),
+        remote: None,
         state,
         last_error: last_error.to_string(),
         cause,
@@ -130,6 +136,7 @@ fn each_block_is_a_link_with_its_kind_address_state_and_last_error() {
                 bytes_out: 40,
                 last_in_us: Some(LAST_IN_US),
                 last_out_us: Some(LAST_OUT_US),
+                dropped: 0,
             },
             view(
                 true,
@@ -148,6 +155,7 @@ fn each_block_is_a_link_with_its_kind_address_state_and_last_error() {
                 bytes_out: 2_100,
                 last_in_us: Some(LAST_IN_US),
                 last_out_us: Some(LAST_OUT_US),
+                dropped: 0,
             },
             view(
                 false,

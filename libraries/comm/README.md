@@ -20,9 +20,16 @@ The program serves TCP clients with `Comm.TcpServer`. The block listens on a loc
 as many clients, each new client going to the first block without one. It gives the client's
 address in `ClientHost` and `ClientPort`, and sends and receives as `Comm.TcpClient` does.
 
+The program exchanges UDP datagrams with `Comm.UdpSocket`. The block opens a socket on a local
+address and port, which `[runtime.sockets] listen` allows unless the port is 0, and sends each
+`TxBuffer` as one datagram to a host and port that `connect` allows. Each datagram that arrives
+is written into `RxBuffer` whole, with the address and port it came from in `FromHost` and
+`FromPort`. A socket with `LocalPort` 0 takes only datagrams from hosts and ports that `connect`
+allows, and counts the others as dropped.
+
 The public namespace contains `Comm.Link`, with its alarm `LinkFailed`, the enum `Comm.LinkState`,
-the blocks `Comm.TcpClient` and `Comm.TcpServer`, and the enum `Comm.SocketError`. The library
-ships the link faceplate and its pair under `hmi/`.
+the blocks `Comm.TcpClient`, `Comm.TcpServer` and `Comm.UdpSocket`, and the enum
+`Comm.SocketError`. The library ships the link faceplate and its pair under `hmi/`.
 
 Add the package, and the Alarm library it uses, to a project's `trust-lsp.toml`:
 

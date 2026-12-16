@@ -11,7 +11,7 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::Arc;
 
 use trust_runtime_core::sockets::cause::Cause;
-use trust_runtime_core::sockets::client::{Ends, LinkState};
+use trust_runtime_core::sockets::client::{BlockKind, Ends, LinkState};
 use trust_runtime_core::sockets::history::{Counts, Kind, Record};
 use trust_runtime_core::sockets::traffic::{Bytes, Content, Direction};
 
@@ -28,6 +28,7 @@ fn bytes(data: Vec<u8>) -> Kept {
                 peer: SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 5), 502),
             },
             data,
+            datagram: false,
         },
         10,
     )
@@ -165,8 +166,9 @@ fn failing(path: &str) -> LinkView {
     LinkView {
         link: SmolStr::new(format!("tcp:{path}")),
         path: SmolStr::new(path),
-        serves: false,
+        kind: BlockKind::TcpClient,
         target: Some(("10.0.0.5".to_string(), 502)),
+        remote: None,
         state: Some(LinkState::Failed),
         last_error: "connection refused by 10.0.0.5:502 (Modbus TCP) (os error 111)".to_string(),
         cause: Cause::Refused,
