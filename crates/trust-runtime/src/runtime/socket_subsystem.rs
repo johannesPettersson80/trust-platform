@@ -602,11 +602,9 @@ impl Block {
             detail,
             counts: self.history.counts(),
             times: self.times.map(LinkTimes::of),
-            // The time it opened on the clock, as the computer's clock read it then.
-            open: self.history.open_connection().map(|(peer, since)| {
-                let ago_us = now.saturating_sub(since).saturating_mul(1_000);
-                (peer, utc_us().saturating_sub(ago_us))
-            }),
+            // When it opened, as the computer's clock read it then: the time of its opening, which
+            // a pause of the scans or a later change of the clock does not move (§8 item 4).
+            open: self.history.open_connection(),
         }
     }
 
