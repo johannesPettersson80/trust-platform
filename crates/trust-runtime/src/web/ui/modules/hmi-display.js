@@ -1323,10 +1323,10 @@
     return void 0;
   }
   var EquipmentFocus = class {
-    constructor(host2, redraw) {
+    constructor(host2, redraw, id) {
       this.host = host2;
+      this.id = id;
       this.scrolled = false;
-      this.id = new URLSearchParams(host2.location.search ?? "").get("focus");
       this.expires = host2.now() + 5e3;
       if (this.id) host2.later(5e3, redraw);
     }
@@ -1476,7 +1476,9 @@
 .hmi-dialog .hmi-hint { margin: 0; color: var(--hmi-muted); font-size: 13px; }
 .hmi-dialog .hmi-error { margin: 0; color: var(--hmi-alarm); font-size: 13px; }
 .hmi-notice { position: fixed; left: 50%; bottom: 24px; z-index: 30; transform: translateX(-50%); max-width: min(560px, 90vw); padding: 10px 16px; border-radius: 12px; background: var(--hmi-raised); border: 1px solid var(--hmi-alarm); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45); font: 500 14px var(--hmi-font); color: var(--hmi-text); }
-.hmi-reload { display: flex; align-items: center; gap: 14px; top: 72px; bottom: auto; border-color: var(--hmi-accent); }
+.hmi-reload, .hmi-link-message { display: flex; align-items: center; gap: 14px; top: 72px; bottom: auto; border-color: var(--hmi-accent); }
+.hmi-link-message ~ .hmi-reload { top: 136px; }
+.hmi-link-message button { box-sizing: border-box; min-width: 44px; min-height: 44px; font: 600 16px var(--hmi-font); border-radius: 999px; padding: 6px 14px; cursor: pointer; border: 1px solid var(--hmi-border); background: var(--hmi-surface); color: var(--hmi-text); }
 .hmi-choices { display: grid; gap: 8px; }
 .hmi-choices button { text-align: left; font: 600 15px var(--hmi-font); padding: 12px 16px; min-height: 44px; border-radius: 12px; cursor: pointer; border: 1px solid var(--hmi-border); background: var(--hmi-page); color: var(--hmi-text); }
 .hmi-choices button[aria-pressed="true"] { border-color: var(--hmi-accent); color: var(--hmi-accent); box-shadow: inset 3px 0 0 var(--hmi-accent); }
@@ -1517,6 +1519,20 @@
     clearNotice() {
       this.noticeTimer += 1;
       this.layer.querySelector('[data-part="notice"]')?.remove();
+    }
+    /** A message at the top that stays until it is closed: the link this display was opened with
+     * could not be followed, so the start page is shown (specification 39, §11.2 item 3). */
+    showLinkMessage(text2) {
+      this.layer.querySelector('[data-part="link-message"]')?.remove();
+      const note = element(this.layer, "div", "", "hmi-notice hmi-link-message");
+      note.setAttribute("data-part", "link-message");
+      note.setAttribute("role", "status");
+      note.append(element(note, "span", text2));
+      const close = button(note, "\u2715", "close");
+      close.setAttribute("aria-label", say("Close"));
+      close.addEventListener("click", () => note.remove());
+      note.append(close);
+      this.layer.append(note);
     }
     /** A newer bundle is active: the page tells its user to reload; its commands would be refused
      * as out of date (§16.2.6). */
@@ -3116,14 +3132,10 @@
   var THEME_KEY = "trust-hmi-theme";
   async function startDisplay(container, host2, drawing, signal) {
     if (signal?.aborted) return;
-    const requested = pageNameOf(host2.location.pathname);
-    const pinned = new URLSearchParams(host2.location.search ?? "").get("lang") ?? void 0;
-    const asked = pinned ?? host2.recall?.(LANGUAGE_KEY);
-    const query = [
-      requested !== void 0 ? `name=${encodeURIComponent(requested)}` : void 0,
-      asked ? `lang=${encodeURIComponent(asked)}` : void 0
-    ].filter((part) => part !== void 0);
-    const url = `/api/hmi/page${query.length > 0 ? `?${query.join("&")}` : ""}`;
+    const address = `${host2.location.pathname}${host2.location.search ?? ""}${host2.location.hash ?? ""}`;
+    const asked = host2.recall?.(LANGUAGE_KEY);
+    const query = [`link=${encodeURIComponent(address)}`, asked ? `lang=${encodeURIComponent(asked)}` : void 0].filter((part) => part !== void 0).join("&");
+    const url = `/api/hmi/page?${query}`;
     let answer;
     try {
       answer = await host2.fetchJson(url);
@@ -3155,7 +3167,8 @@
     style.textContent = drawing.tokensCss(screen.colors ?? {}, FONT_URL) + DISPLAY_CSS + MOTION_LAYER_CSS + OPERATE_CSS + FRAME_CSS + POPUP_CSS + SETTINGS_CSS + TREND_CSS + EQUIPMENT_FOCUS_CSS;
     container.append(style);
     const languages = data.languages ?? [];
-    const language2 = languages.length > 1 && pinned === void 0 ? {
+    const link2 = data.link;
+    const language2 = languages.length > 1 && link2?.pinned !== true ? {
       current: data.language ?? languages[0].tag,
       languages,
       choose: (tag) => {
@@ -3327,7 +3340,7 @@
         host2.schedule(render);
       }
     };
-    const equipmentFocus = new EquipmentFocus(host2, redraw);
+    const equipmentFocus = new EquipmentFocus(host2, redraw, link2?.focus);
     let socket;
     const cleanup = [];
     signal?.addEventListener(
@@ -3436,6 +3449,10 @@
     });
     await operation.start();
     if (signal?.aborted) return;
+    const unfollowed = linkMessage(link2);
+    if (unfollowed) operation.overlay.showLinkMessage(unfollowed);
+    if (link2?.kind === "faceplate" && link2.faceplate)
+      void popups.openFaceplate(link2.faceplate, link2.name ?? link2.faceplate);
     await loadRecords(host2, page.model, alarms);
     if (signal?.aborted) return;
     await loadHistory((url2) => host2.fetchJson(url2), trendSpans(page.model, placedModels), store);
@@ -3484,9 +3501,25 @@
     host2.later(REDRAW_MS, tick);
     redraw();
   }
-  function pageNameOf(pathname) {
-    const name = pathname.replace(/^\/hmi\/?/, "").replace(/\/$/, "");
-    return name === "" ? void 0 : decodeURIComponent(name);
+  function linkMessage(link2) {
+    const name = link2?.name ?? "";
+    switch (link2?.kind) {
+      case "unknown_page":
+        return say('This link names the page "{name}", but this project has no such page. The start page is shown.', {
+          name
+        });
+      case "unknown_instance":
+        return say(
+          'This link names the equipment "{name}", but no page of this project opens a panel for it. The start page is shown.',
+          { name }
+        );
+      case "refused":
+        return say(
+          "This link cannot be opened here: it is not a link to a page or to equipment. The start page is shown."
+        );
+      default:
+        return void 0;
+    }
   }
   function showMessage(container, drawing, heading, lines) {
     const document2 = container.ownerDocument;

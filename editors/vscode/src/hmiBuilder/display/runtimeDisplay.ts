@@ -42,8 +42,25 @@ export interface NavigationEntry {
   group?: string;
 }
 
+/** What the runtime says of the link the display was opened with (§11.2 item 4): followed
+ * (`start`, `page`, `faceplate`) or not (`unknown_page`, `unknown_instance`, `refused`, which show
+ * the start page). The display reads nothing of the link itself. */
+export interface LinkOutcome {
+  kind: "start" | "page" | "faceplate" | "unknown_page" | "unknown_instance" | "refused";
+  /** What an unknown link named, or the instance of a panel the link opens. */
+  name?: string;
+  /** The object a page link asks to outline. */
+  focus?: string;
+  /** The panel a link to equipment opens, `<page>/<object id>` (§8.7 item 4). */
+  faceplate?: string;
+  /** The link's `lang` fixed the language: no language button (§14.5 item 5). */
+  pinned?: boolean;
+}
+
 /** What `/api/hmi/page` answers. */
 export interface PageData {
+  /** The link the page was asked for with (§11.2 item 4). */
+  link?: LinkOutcome;
   /** Shared read-only unit and precision defaults keyed by the folded IEC path (§5.9). */
   formats?: DrawFrame["formats"];
   screen: {
@@ -94,7 +111,7 @@ export interface SocketLike {
 
 /** What the display needs from the browser; tests give their own. */
 export interface DisplayHost {
-  location: { pathname: string; host: string; protocol: string; search?: string };
+  location: { pathname: string; host: string; protocol: string; search?: string; hash?: string };
   /** Resolves a bundled project image in an embedded display. */
   asset?(path: string): string;
   /** Keeps a choice of this browser, such as its language (§14.5); nothing when storage is off. */
@@ -171,16 +188,16 @@ export async function startDisplay(
   signal?: AbortSignal,
 ): Promise<void> {
   if (signal?.aborted) return;
-  const requested = pageNameOf(host.location.pathname);
-  // The language the address fixes, else the one this browser chose; the runtime falls back to the
-  // screen's first language when the project does not have it (§14.5).
-  const pinned = new URLSearchParams(host.location.search ?? "").get("lang") ?? undefined;
-  const asked = pinned ?? host.recall?.(LANGUAGE_KEY);
-  const query = [
-    requested !== undefined ? `name=${encodeURIComponent(requested)}` : undefined,
-    asked ? `lang=${encodeURIComponent(asked)}` : undefined,
-  ].filter((part): part is string => part !== undefined);
-  const url = `/api/hmi/page${query.length > 0 ? `?${query.join("&")}` : ""}`;
+  // The address the display was opened with is a link: the runtime reads it, chooses the page, the
+  // panel and the language, and says what it did (§11.2 item 4). The language this browser chose
+  // applies when the link fixes none; the runtime falls back to the screen's first language when
+  // the project does not have it (§14.5).
+  const address = `${host.location.pathname}${host.location.search ?? ""}${host.location.hash ?? ""}`;
+  const asked = host.recall?.(LANGUAGE_KEY);
+  const query = [`link=${encodeURIComponent(address)}`, asked ? `lang=${encodeURIComponent(asked)}` : undefined]
+    .filter((part): part is string => part !== undefined)
+    .join("&");
+  const url = `/api/hmi/page?${query}`;
   let answer: { status: number; body: unknown };
   try {
     answer = await host.fetchJson(url);
@@ -229,8 +246,9 @@ export async function startDisplay(
   container.append(style);
   // The top bar and the navigation around the page area (§4.7).
   const languages = data.languages ?? [];
+  const link = data.link;
   const language =
-    languages.length > 1 && pinned === undefined
+    languages.length > 1 && link?.pinned !== true
       ? {
           current: data.language ?? languages[0].tag,
           languages,
@@ -423,7 +441,7 @@ export async function startDisplay(
       host.schedule(render);
     }
   };
-  const equipmentFocus = new EquipmentFocus(host, redraw);
+  const equipmentFocus = new EquipmentFocus(host, redraw, link?.focus);
   let socket: SocketLike | undefined;
   const cleanup: Array<() => void> = [];
   signal?.addEventListener(
@@ -543,6 +561,12 @@ export async function startDisplay(
   });
   await operation.start();
   if (signal?.aborted) return;
+  // A link the runtime could not follow shows the start page with a message at the top (§11.2
+  // item 3); one to equipment opens that equipment's panel over its page.
+  const unfollowed = linkMessage(link);
+  if (unfollowed) operation.overlay.showLinkMessage(unfollowed);
+  if (link?.kind === "faceplate" && link.faceplate)
+    void popups.openFaceplate(link.faceplate, link.name ?? link.faceplate);
   await loadRecords(host, page.model, alarms);
   if (signal?.aborted) return;
   await loadHistory((url) => host.fetchJson(url), trendSpans(page.model, placedModels), store);
@@ -598,10 +622,27 @@ export async function startDisplay(
   redraw();
 }
 
-/** The page named in the address: `/hmi/<page>`, or none for `/hmi`. */
-function pageNameOf(pathname: string): string | undefined {
-  const name = pathname.replace(/^\/hmi\/?/, "").replace(/\/$/, "");
-  return name === "" ? undefined : decodeURIComponent(name);
+/** What the display says of a link that was not followed, in its language (§11.2 item 3); nothing
+ * for a link that was. */
+function linkMessage(link: LinkOutcome | undefined): string | undefined {
+  const name = link?.name ?? "";
+  switch (link?.kind) {
+    case "unknown_page":
+      return say('This link names the page "{name}", but this project has no such page. The start page is shown.', {
+        name,
+      });
+    case "unknown_instance":
+      return say(
+        'This link names the equipment "{name}", but no page of this project opens a panel for it. The start page is shown.',
+        { name },
+      );
+    case "refused":
+      return say(
+        "This link cannot be opened here: it is not a link to a page or to equipment. The start page is shown.",
+      );
+    default:
+      return undefined;
+  }
 }
 
 /** A message instead of the page, for example the errors of a page file that does not load. */

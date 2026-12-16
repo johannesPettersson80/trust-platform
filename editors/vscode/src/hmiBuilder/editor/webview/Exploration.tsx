@@ -51,7 +51,11 @@ export function Exploration({
             async fetchJson(path) {
                 const request = new URL(path, "http://preview.invalid");
                 if (request.pathname === "/api/hmi/page") {
-                    const name = request.searchParams.get("name") ?? initial;
+                    // The preview answers from its snapshot, as its own transport: the page the display's
+                    // address names, else the first. The runtime's rules for links are Rust's (§11.2).
+                    const link = new URL(request.searchParams.get("link") ?? "/hmi", "http://preview.invalid");
+                    const named = decodeURIComponent(link.pathname.replace(/^\/hmi\/?/, "").replace(/\/$/, ""));
+                    const name = request.searchParams.get("name") ?? (named || initial);
                     return {
                         status: model.pages[name] ? 200 : 404,
                         body: model.pages[name] ?? { error: "Page is outside this preview snapshot" },
