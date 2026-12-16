@@ -177,7 +177,7 @@ static FILES: [ConfigFile; 8] = [
         summary: "the project's Rust settings",
         settings_below: no_settings_below,
         check: None,
-        program_names: None,
+        program_names: Some(program_names::trust_toml),
         program_patterns: program_patterns::none,
     },
     ConfigFile {
