@@ -19,7 +19,8 @@ END_VAR
 END_FUNCTION
 
 (* A read would not answer ERR_SOCK_WOULDBLOCK: bytes are held, a datagram came, a client is
-   connected, or the connection ended or failed. *)
+   connected or has connected and left before the program accepted it (SysSockAccept takes such a
+   client, with its bytes), or the connection ended or failed. *)
 FUNCTION ReadReady : BOOL
 VAR_INPUT
     n : INT;
@@ -32,10 +33,11 @@ END_VAR
         SlotKind#Stream:
             ReadReady := Info[n].HoldLen > Info[n].HoldPos OR Info[n].Ended OR Info[n].Failed;
         SlotKind#Datagram:
-            ReadReady := Info[n].DgPresent OR Info[n].Failed;
+            ReadReady := Info[n].DgCount > 0 OR Info[n].Failed;
         SlotKind#Listener:
             FOR w := 1 TO SlotCount DO
-                IF Info[w].Kind = SlotKind#Waiting AND Info[w].Owner = n AND Info[w].Connected AND NOT Info[w].Closing THEN
+                IF Info[w].Kind = SlotKind#Waiting AND Info[w].Owner = n
+                    AND (Info[w].Connected OR Info[w].WasConnected) AND NOT Info[w].Closing THEN
                     ReadReady := TRUE;
                 END_IF;
             END_FOR;

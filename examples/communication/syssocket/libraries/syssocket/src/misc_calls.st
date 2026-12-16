@@ -31,8 +31,8 @@ END_VAR
         pdiParameter^ := 0;
         IF Info[n].Kind = SlotKind#Stream THEN
             pdiParameter^ := Info[n].HoldLen - Info[n].HoldPos;
-        ELSIF Info[n].Kind = SlotKind#Datagram AND Info[n].DgPresent THEN
-            pdiParameter^ := Info[n].DgLength;
+        ELSIF Info[n].Kind = SlotKind#Datagram AND Info[n].DgCount > 0 THEN
+            pdiParameter^ := Queued[n][Info[n].DgHead].Length;
         END_IF;
         SysSockIoctl := Errors.ERR_OK;
     ELSE

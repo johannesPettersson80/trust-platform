@@ -1004,9 +1004,13 @@ END_PROGRAM
 `connect` must allow `10.0.1.7:4002`, and a broadcast address needs an address entry. A refused send
 is answered by the next call of `SysSockSendTo` or `SysSockRecvFrom` as
 `ERR_SECURITY_CHECKS_FAILED`. `SysSockRecvFrom` gives one datagram a call, with its sender in
-`Sender` and its length as the answer; a datagram that is longer than the buffer is cut, and one that
-the program has not taken before the next arrives is replaced by it, as UDP loses datagrams that the
-receiver does not take.
+`Sender` and its length as the answer, the oldest datagram first; a datagram that is longer than the
+buffer is cut. A datagram waits until `SysSockRecvFrom` takes it, as it waits in an operating
+system's socket, whatever else the program calls meanwhile, such as `SysSockSelect` or
+`SysSockSendTo`. The layer keeps up to 8 datagrams, within 8,192 bytes, and the runtime keeps the
+ones that come while it is full (specification 49 §6 item 2). Only a datagram that a
+`SysSockSendTo` finds no place for is dropped, the newest, as an operating system drops a datagram
+when its receive buffer is full.
 
 ### What the runtime shows
 

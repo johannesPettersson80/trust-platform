@@ -74,8 +74,9 @@ END_VAR
     SysSockSendTo := diBufferSize;
 END_FUNCTION
 
-(* Takes the datagram that arrived, with its sender, cut to the buffer. A datagram of no bytes
-   answers 0 with ERR_OK and its sender. *)
+(* Takes the oldest datagram that arrived and the program has not taken, with its sender, cut to the
+   buffer: the rest of a longer datagram is dropped. A datagram of no bytes answers 0 with ERR_OK and
+   its sender. *)
 FUNCTION SysSockRecvFrom : __XINT
 USING SysSocket;
 VAR_INPUT
@@ -89,6 +90,7 @@ VAR_INPUT
 END_VAR
 VAR
     n : INT;
+    first : INT;
     size : DINT;
     i : DINT;
     code : UDINT;
@@ -110,7 +112,7 @@ END_VAR
         Info[n].Bound := TRUE;
         Info[n].Enabled := TRUE;
         code := Errors.ERR_SOCK_WOULDBLOCK;
-    ELSIF Info[n].DgPresent THEN
+    ELSIF Info[n].DgCount > 0 THEN
         code := Errors.ERR_OK;
     ELSE
         code := Errors.ERR_SOCK_WOULDBLOCK;
@@ -120,16 +122,17 @@ END_VAR
         Answer(pResult, code);
         RETURN;
     END_IF;
-    IF diBufferSize < DINT_TO___XINT(Info[n].DgLength) THEN
+    first := Info[n].DgHead;
+    IF diBufferSize < DINT_TO___XINT(Queued[n][first].Length) THEN
         size := __XINT_TO_DINT(diBufferSize);
     ELSE
-        size := Info[n].DgLength;
+        size := Queued[n][first].Length;
     END_IF;
     FOR i := 0 TO size - 1 DO
-        pbyBuffer[i] := Rx[n][i];
+        pbyBuffer[i] := Hold[n][Info[n].HoldPos + i];
     END_FOR;
-    FillAddress(Info[n].DgHost, Info[n].DgPort, pSockAddr, 0);
-    Info[n].DgPresent := FALSE;
+    FillAddress(Queued[n][first].Host, Queued[n][first].Port, pSockAddr, 0);
+    Dequeue(n);
     Drive(n, FALSE, 0);
     Answer(pResult, Errors.ERR_OK);
     SysSockRecvFrom := DINT_TO___XINT(size);

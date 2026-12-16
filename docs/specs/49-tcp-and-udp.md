@@ -1322,17 +1322,19 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
    compares the name. A call with any other handle answers `ERR_SOCK_NOTSOCKET`.
    - A slot holds a `Comm.TcpClient`, a `Comm.TcpServer` and a `Comm.UdpSocket`, derived each
      with the two outputs of item 2, of which at most one is enabled, and a send buffer, a
-     receive buffer and, for a stream, a hold of the received bytes that the program has not
-     taken. Its blocks are `SysSocket.Tcp[n]`, `SysSocket.Srv[n]` and `SysSocket.Udp[n]`, so that
+     receive buffer and a hold of what the program has not taken: a stream's received bytes, or a
+     datagram socket's datagrams with their lengths and senders (item 7). Its blocks are
+     `SysSocket.Tcp[n]`, `SysSocket.Srv[n]` and `SysSocket.Udp[n]`, so that
      their links are `tcp:SysSocket.Tcp[3]`, `tcp_server:SysSocket.Srv[3]` and
      `udp:SysSocket.Udp[3]` (§9).
    - **Limits:** 16 slots; a send or a datagram of at most 4,096 bytes a call; 4,096 bytes
-     received a write, and 8,192 held. A listening socket takes up to 4 slots to wait for clients
-     (item 8), and an accepted client one. A larger send is accepted in part (item 7), and a larger
-     datagram is refused (`ERR_SOCK_MSGSIZE`) or, when received, cut (§6 item 2). A chip with less
-     memory for the library's lists than 16 slots take needs a library of smaller lists, which a
-     chip's project makes by changing the constants `SlotCount`, `BatchSize` and `HoldSize` at
-     the top of `syssocket/src/slots.st`.
+     received a write, and 8,192 held; a datagram socket holds up to 8 datagrams that the program
+     has not taken, within those 8,192 bytes (item 7). A listening socket takes up to 4 slots to
+     wait for clients (item 8), and an accepted client one. A larger send is accepted in part
+     (item 7), and a larger datagram is refused (`ERR_SOCK_MSGSIZE`) or, when received, cut (§6
+     item 2). A chip with less memory for the library's lists than 16 slots take needs a library
+     of smaller lists, which a chip's project makes by changing the constants `SlotCount`,
+     `BatchSize`, `HoldSize` and `QueueDepth` at the top of `syssocket/src/slots.st`.
    - **A slot that a function cannot take.** A function of the library that meets a slot of a kind
      it has no rule for, such as a function that works on a block meeting a free slot, has found
      the layer's own state wrong, not the program's: a call of the program works on a slot that is
@@ -1526,15 +1528,26 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
      cause at the next write. The call that follows reports it, as a failure of an earlier send
      is reported (above), with the code of item 6: `ERR_SECURITY_CHECKS_FAILED` for
      `NotAllowed`. The layer checks no address itself.
-   - **`SysSockRecvFrom`.** Each write of a datagram (§6 item 2) is kept by the next call. It copies
-     `min(diBufferSize, length)` bytes, the rest of a longer datagram being dropped as
-     CODESYS's does on a datagram socket, fills `pSockAddr` with the sender (`sin_family`, and
-     `sin_port` and `sin_addr` in network order) and answers the number and `ERR_OK`; the size
-     that CODESYS gives by value, `diSockAddrSize`, is not read. A datagram of 0 bytes answers
-     `0` with `ERR_OK` and the sender. Without a datagram it answers `0` with `ERR_SOCK_WOULDBLOCK`, or `ERR_SOCK_NOTCONNECTED` for a socket not open
-     after a failed open, with the code of the failure. A datagram that the program has not
-     taken before the next write of its block is replaced by it, as UDP loses datagrams that
-     the receiver does not take (§6 item 2, D8).
+   - **`SysSockRecvFrom`.** It takes the oldest datagram that arrived and the program has not
+     taken (below). It copies `min(diBufferSize, length)` bytes, the rest of a longer datagram
+     being dropped as CODESYS's does on a datagram socket, fills `pSockAddr` with the sender
+     (`sin_family`, and `sin_port` and `sin_addr` in network order) and answers the number and
+     `ERR_OK`; the size that CODESYS gives by value, `diSockAddrSize`, is not read. A datagram of 0
+     bytes answers `0` with `ERR_OK` and the sender. Without a datagram it answers `0` with
+     `ERR_SOCK_WOULDBLOCK`, or `ERR_SOCK_NOTCONNECTED` for a socket not open after a failed open,
+     with the code of the failure.
+   - **A datagram waits until `SysSockRecvFrom` takes it** (D8), oldest first, whatever else the
+     program calls. Each write of a datagram (§6 item 2) is kept by the next call of the library
+     that works on the socket, with its bytes, its length and its sender together, so that a
+     `SysSockSelect` or `SysSockIoctl` that polls the socket, a `SysSockSendTo`, or the arrival of
+     the next datagram never loses or alters it. The layer keeps up to 8 datagrams, within 8,192
+     bytes, for a socket. It calls the socket's block for a receive only while it has room for one
+     more datagram of any size (fewer than 8 kept, and at most 4,096 bytes), so that the runtime
+     keeps the datagrams that arrive meanwhile (§6 item 2): a program that polls less often than
+     datagrams come loses none. A `SysSockSendTo`, and every call while its send is not over,
+     calls the block whether the layer has room or not, so that the write may bring a datagram
+     that the layer has no place for: the layer drops that datagram, the newest, and keeps those
+     it holds, as an operating system drops a datagram when a socket's receive buffer is full.
    - **Reading what a write shows.** A call reads a block's outputs once the runtime has written
      them, so an answer is as new as the last write: a call in the scan that sets the block's
      inputs reads what the scan before it left, as §4 item 1 says.
@@ -1569,9 +1582,10 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
 9. **Select.** `SysSockSelect` takes the sets of handles that the program filled with the
    `SysSockFd*` calls and answers at once, leaving only the ready handles in each set:
    - a handle is ready for reading when a read would not answer `ERR_SOCK_WOULDBLOCK`: a stream
-     socket with bytes held, a datagram socket with a datagram, a listener with a client waiting,
-     and a socket whose connection ended and whose bytes have all been taken (a read answers its
-     end);
+     socket with bytes held, a datagram socket with a datagram, a listener with a client waiting
+     (one that connected, sent and left before the program accepted it is waiting, as
+     `SysSockAccept` takes it, item 8), and a socket whose connection ended and whose bytes have
+     all been taken (a read answers its end);
    - for writing when a send would be accepted: a connected stream socket whose send is not busy,
      an open datagram socket whose send is not busy, and a socket whose connect ended, whether it
      connected or failed (a program finds out which with `SysSockGetOption` and
@@ -1638,8 +1652,13 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
     - **D7 A datagram socket that is not open.** `SysSockBind` answers at once, and the socket
       opens between the scans, so a `SysSockSendTo` in the same scan answers `ERR_SOCK_WOULDBLOCK`.
       The program calls again in a later scan. CODESYS opens in the call.
-    - **D8 A datagram not taken.** A datagram that the program has not taken before the block's
-      next write is replaced by the next (§6 item 2).
+    - **D8 A datagram not taken.** A datagram waits for `SysSockRecvFrom`, oldest first, and a
+      call that does not take it never loses it (item 7). CODESYS runs on the operating system's
+      socket, which keeps the datagrams that arrived until the program reads them, whatever it
+      calls between, and drops the newest only when its receive buffer is full; the layer does the
+      same with a queue of its own, of 8 datagrams and 8,192 bytes, since a block shows one
+      datagram a write (§6 item 2) and a program that polls with `SysSockSelect` or sends
+      between its reads would otherwise lose the datagram it meant to read.
     - **D9 Accepted sockets.** They are non-blocking as their listener is (the operating systems
       differ: Linux does not pass the flag on, BSD does), so that a program that makes only the
       listener non-blocking is not refused at each call. At most 4 clients wait, whatever
@@ -1695,6 +1714,16 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
         client is turned away, and the accepted sockets serve and close independently (item 8);
       - a datagram socket binds, receives a datagram with its sender and sends one to the
         test's socket, one datagram each (items 4 and 7);
+      - **datagrams wait for `SysSockRecvFrom`** (item 7, D8): two datagrams from two senders, of
+        5 and 6 bytes, that arrive while the program only polls with `SysSockSelect` and sends
+        with `SysSockSendTo` are taken in their order, each with its own bytes, length and sender,
+        and `SOCKET_FIONREAD` gives the length of the oldest; three datagrams that arrive across
+        several polls are taken in their order; with 8 datagrams kept and 4 more waiting in the
+        runtime, polling loses none, the `SysSockSendTo` that follows drops only the datagram its
+        write brings, and the datagrams after it are taken, in order, after the 8; datagrams of
+        3,000 bytes that fill the hold are kept whole, and the one that does not fit is the one
+        dropped, those taken after it intact; a program that reads nothing while 8 are kept can
+        send twice, since the end of its first send calls the block;
       - **`SysSockSendTo` has the rule of `Comm.UdpSocket`'s send:** for each of an address that
         `connect` lists, one at a port it does not list, the broadcast address of a network
         entry (which only an address entry allows) and a host-name entry (which allows no
@@ -1707,7 +1736,9 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
         `SOCKET_FIONBIO`; `SOCKET_MSG_DONTWAIT` makes one call non-blocking (item 5);
       - `SysSockSelect` reports a socket readable when bytes are held and writable when the
         send is not busy, answers `ERR_SOCK_TIMEDOUT` without any, and refuses a timeout that
-        waits without end (item 9);
+        waits without end (item 9); it reports a listener readable for a client that connected,
+        sent and left before the program accepted it, which `SysSockAccept` then answers with
+        its bytes (items 8 and 9);
       - a socket closed frees its slot the scan after, 16 sockets at once are the most, and
         the 17th answers `ERR_SOCK_NOBUFFER` (item 3);
       - the library's calls with a handle that is none, a length of 0, a family or protocol that is

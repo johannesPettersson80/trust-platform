@@ -10,8 +10,11 @@ VAR_GLOBAL CONSTANT
     SlotCount : INT := 16;
     (* The most bytes a call sends, a write receives, or a datagram holds. *)
     BatchSize : DINT := 4096;
-    (* What a stream holds that the program has not taken: two batches. *)
+    (* What a stream holds that the program has not taken: two batches. A datagram socket holds its
+       datagrams in the same place. *)
     HoldSize : DINT := 8192;
+    (* The most datagrams a datagram socket holds that the program has not taken. *)
+    QueueDepth : INT := 8;
     (* The most slots a listener keeps waiting for clients. *)
     MaxWaiting : INT := 4;
     (* SIZEOF(SOCKADDRESS): CODESYS's size of a socket address. *)
@@ -26,6 +29,17 @@ TYPE SlotKind :
     Listener := 3,
     Waiting := 4
 );
+END_TYPE
+
+(* A datagram that arrived and the program has not taken: how long it is, whether its end was cut
+   (§6 item 2), and where it came from. Its bytes are in the slot's Hold. *)
+TYPE QueuedDatagram :
+STRUCT
+    Length : DINT;
+    Truncated : BOOL;
+    Host : STRING[80];
+    Port : UINT;
+END_STRUCT
 END_TYPE
 
 (* What the layer keeps of a socket between calls. *)
@@ -72,15 +86,15 @@ STRUCT
     Busy : BOOL;
     Failing : BOOL;
     Result : UDINT;
-    (* A stream's bytes that arrived and the program has not taken: Hold from HoldPos to HoldLen. *)
+    (* A stream's bytes, or the bytes of a datagram socket's datagrams, that arrived and the program
+       has not taken: Hold from HoldPos to HoldLen. *)
     HoldPos : DINT;
     HoldLen : DINT;
-    (* A datagram that arrived and the program has not taken: its bytes are in Rx. *)
-    DgPresent : BOOL;
-    DgLength : DINT;
-    DgTruncated : BOOL;
-    DgHost : STRING[80];
-    DgPort : UINT;
+    (* A datagram socket's datagrams that arrived and the program has not taken, the oldest first:
+       DgCount of them, whose records are in Queued from DgHead on, round the ring, and whose bytes
+       follow one another in Hold. *)
+    DgHead : INT;
+    DgCount : INT;
     ClientHost : STRING[80];
     ClientPort : UINT;
     (* Why a call was refused, in words (§14 item 5), and how often. *)
@@ -123,10 +137,13 @@ VAR_GLOBAL
     Tcp : ARRAY[1..SlotCount] OF TcpBlock;
     Srv : ARRAY[1..SlotCount] OF ServerBlock;
     Udp : ARRAY[1..SlotCount] OF UdpBlock;
-    (* What a block receives into and sends from, and the bytes of a stream not yet taken. *)
+    (* What a block receives into and sends from, and the bytes of a stream or of datagrams not yet
+       taken. *)
     Rx : ARRAY[1..SlotCount] OF ARRAY[0..BatchSize - 1] OF BYTE;
     Tx : ARRAY[1..SlotCount] OF ARRAY[0..BatchSize - 1] OF BYTE;
     Hold : ARRAY[1..SlotCount] OF ARRAY[0..HoldSize - 1] OF BYTE;
+    (* The datagrams a datagram socket holds, a ring of records for each slot. *)
+    Queued : ARRAY[1..SlotCount] OF ARRAY[0..QueueDepth - 1] OF QueuedDatagram;
     (* A slot as a new socket has it. *)
     Fresh : SlotInfo;
 END_VAR

@@ -91,12 +91,16 @@ END_VAR
     Note(n, words);
 END_FUNCTION
 
-(* Whether a stream's hold has room for the next batch the block writes. *)
+(* Whether a socket's hold has room for what the block writes next: a stream's for the next batch,
+   a datagram socket's for a datagram of any size and a place for its record in the queue. *)
 FUNCTION Room : BOOL
 VAR_INPUT
     n : INT;
 END_VAR
     Room := Info[n].HoldLen - Info[n].HoldPos <= HoldSize - BatchSize;
+    IF Info[n].Kind = SlotKind#Datagram AND Info[n].DgCount >= QueueDepth THEN
+        Room := FALSE;
+    END_IF;
 END_FUNCTION
 
 (* How many times the runtime has written the slot's block. *)
@@ -155,8 +159,11 @@ END_VAR
 END_FUNCTION
 
 (* Calls the slot's block, so that the runtime writes it before the next scan. A block that was never
-   switched on is left alone, and so is a switched-on stream whose hold has no room for the bytes
-   the next write would bring. A send is called after a call without Send, so that the block sees
+   switched on is left alone, and so is a switched-on socket whose hold has no room for what the
+   next write would bring: the runtime then keeps what comes (§4 item 2, §6 item 2), and the layer
+   loses none of it. A send must call the block, and so must a datagram socket's send in
+   progress, which only the next write shows to be over; a datagram that write brings to a full
+   queue is dropped (Enqueue). A send is called after a call without Send, so that the block sees
    the rising edge. *)
 FUNCTION Drive : BOOL
 VAR_INPUT
@@ -169,7 +176,9 @@ END_VAR
         RETURN;
     END_IF;
     IF Info[n].Enabled AND NOT send AND NOT Room(n) THEN
-        RETURN;
+        IF Info[n].Kind <> SlotKind#Datagram OR NOT Info[n].SendPending THEN
+            RETURN;
+        END_IF;
     END_IF;
     Info[n].Used := TRUE;
     Drive := TRUE;
@@ -265,6 +274,53 @@ END_VAR
     END_IF;
 END_FUNCTION
 
+(* Puts the datagram that the block wrote last, whose bytes are in Rx, at the end of the slot's
+   queue: its bytes at the end of the hold, its record in the next place of the ring. A datagram that
+   the queue has no place for is dropped, as an operating system drops one when a socket's receive
+   buffer is full; the datagrams it holds stay as they are. *)
+FUNCTION Enqueue : BOOL
+VAR_INPUT
+    n : INT;
+END_VAR
+VAR
+    count : DINT;
+    place : INT;
+END_VAR
+    Enqueue := FALSE;
+    count := UDINT_TO_DINT(Udp[n].Received);
+    IF Info[n].DgCount >= QueueDepth OR Info[n].HoldLen - Info[n].HoldPos + count > HoldSize THEN
+        RETURN;
+    END_IF;
+    Append(n, count);
+    place := (Info[n].DgHead + Info[n].DgCount) MOD QueueDepth;
+    Queued[n][place].Length := count;
+    Queued[n][place].Truncated := Udp[n].Truncated;
+    Queued[n][place].Host := Udp[n].FromHost;
+    Queued[n][place].Port := Udp[n].FromPort;
+    Info[n].DgCount := Info[n].DgCount + 1;
+    Enqueue := TRUE;
+END_FUNCTION
+
+(* Takes the oldest datagram, which the program took, out of the slot's queue: its bytes leave the
+   hold and its record the ring. *)
+FUNCTION Dequeue : BOOL
+VAR_INPUT
+    n : INT;
+END_VAR
+    Dequeue := FALSE;
+    IF Info[n].DgCount < 1 THEN
+        RETURN;
+    END_IF;
+    Info[n].HoldPos := Info[n].HoldPos + Queued[n][Info[n].DgHead].Length;
+    Info[n].DgHead := (Info[n].DgHead + 1) MOD QueueDepth;
+    Info[n].DgCount := Info[n].DgCount - 1;
+    IF Info[n].DgCount = 0 THEN
+        Info[n].HoldPos := 0;
+        Info[n].HoldLen := 0;
+    END_IF;
+    Dequeue := TRUE;
+END_FUNCTION
+
 (* Takes what a datagram socket's block showed at a write: the datagram, whether its send is
    over, and whether it could be opened. *)
 FUNCTION TakeDatagram : BOOL
@@ -273,11 +329,7 @@ VAR_INPUT
 END_VAR
     TakeDatagram := TRUE;
     IF Udp[n].FromPort <> 0 THEN
-        Info[n].DgPresent := TRUE;
-        Info[n].DgLength := UDINT_TO_DINT(Udp[n].Received);
-        Info[n].DgTruncated := Udp[n].Truncated;
-        Info[n].DgHost := Udp[n].FromHost;
-        Info[n].DgPort := Udp[n].FromPort;
+        Enqueue(n);
     END_IF;
     Info[n].Connected := Udp[n].Ready;
     Info[n].Busy := Udp[n].Busy;

@@ -8,7 +8,10 @@
   `Comm.TcpClient`, `Comm.TcpServer` and `Comm.UdpSocket`, so `[runtime.sockets]` lists what it may
   reach, a failure has the block's cause and text, and its link keeps the events and the traffic and
   is diagnosed with `ctl diagnose`. `SysSockSendTo` sends through the socket's `UdpSocket`, so the
-  runtime decides its destination with the one rule of a block's send. Sockets are non-blocking
+  runtime decides its destination with the one rule of a block's send. A datagram that arrives
+  waits until `SysSockRecvFrom` takes it, oldest first, as in an operating system's socket: the
+  layer keeps up to 8 datagrams within 8,192 bytes, and the runtime keeps those that come
+  meanwhile. Sockets are non-blocking
   only: a call that would wait on a blocking socket does nothing on the network and answers
   `ERR_NOT_SUPPORTED`, with the reason in `SysSocket.Info[n].LastError`.
 - The layer reports a fault of its own to the program. A function of the library that meets a slot
