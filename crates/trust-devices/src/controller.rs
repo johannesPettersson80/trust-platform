@@ -7,6 +7,7 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use trust_runtime::security::required_role_for_control_request;
+use trust_runtime_client::ControlEndpoint;
 
 use crate::texts::{controller as texts, graph};
 use crate::view::lifecycle::START_MODE;
@@ -85,6 +86,8 @@ pub struct Facts<'a> {
     pub owner: Owner,
     /// The target's name, as the confirmations name it.
     pub name: &'a str,
+    /// The control endpoint of a runtime that the extension does not launch.
+    pub endpoint: Option<&'a str>,
     /// The process of the Simulator or of a managed runtime.
     pub process: Process,
     /// Whether the extension holds a connection to a runtime that it does not launch.
@@ -213,6 +216,9 @@ impl Control {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bar {
+    /// Where the target runs, in words, under its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
     /// The state in words.
     pub state: String,
     /// The colour of the state's dot.
@@ -363,6 +369,7 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
             .as_ref()
             .is_some_and(|status| status.simulation_enabled);
     let mut bar = Bar {
+        location: location(facts),
         state,
         tone: phase.tone(),
         session: (facts.owner == Owner::Session).then(|| session(facts)),
@@ -377,6 +384,36 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
     };
     mark_primary(&mut bar, phase);
     bar
+}
+
+/// Where the target runs, in words (specification 25 §6.1 item 1): `on this computer` for the
+/// Simulator, a managed runtime and a runtime at a loopback or local socket endpoint; the host and
+/// port of any other TCP endpoint; `on serial port <port>` for a chip on a serial port. A socket
+/// path is never shown, and an endpoint that does not parse has no words.
+fn location(facts: &Facts<'_>) -> Option<String> {
+    if facts.owner != Owner::Session {
+        return Some(texts::ON_THIS_COMPUTER.to_owned());
+    }
+    match ControlEndpoint::parse(facts.endpoint?.trim())? {
+        ControlEndpoint::Tcp(address) if is_loopback(&address) => {
+            Some(texts::ON_THIS_COMPUTER.to_owned())
+        }
+        ControlEndpoint::Tcp(address) => Some(address),
+        #[cfg(unix)]
+        ControlEndpoint::Unix(_) => Some(texts::ON_THIS_COMPUTER.to_owned()),
+        ControlEndpoint::Serial(port) => Some(texts::on_serial_port(&port)),
+    }
+}
+
+/// Whether the host of the TCP address `address`, `<host>:<port>`, is this computer: `localhost`
+/// or a loopback address.
+fn is_loopback(address: &str) -> bool {
+    let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 fn session(facts: &Facts<'_>) -> Control {

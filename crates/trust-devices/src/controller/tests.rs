@@ -7,6 +7,8 @@ use super::{bar, Bar, Control, Facts, Installed, Owner, Process, Request, Tone};
 
 const NAME: &str = "Line 3";
 const PROJECT: &str = "Bottling";
+/// The endpoint of the connected runtime, on another computer.
+const ENDPOINT: &str = "tcp://10.0.0.7:9000";
 
 /// A `status` answer of a truST runtime that keeps control after Stop.
 fn status(state: &str, role: &str) -> Value {
@@ -26,6 +28,7 @@ fn session(status: &Value, installed: Installed) -> Facts<'_> {
     Facts {
         owner: Owner::Session,
         name: NAME,
+        endpoint: Some(ENDPOINT),
         process: Process::Unavailable,
         connected: true,
         status: Some(status),
@@ -325,6 +328,7 @@ fn the_simulator_launches_and_has_no_download() {
     let facts = Facts {
         owner: Owner::Simulator,
         name: "Simulator",
+        endpoint: None,
         process: Process::Stopped,
         connected: false,
         status: None,
@@ -448,5 +452,55 @@ fn a_transfer_confirms_the_target_and_the_project() {
             "Download project Bottling to Line 3? It replaces the installed program, and the \
              program stays stopped. 1 file has unsaved changes; the saved files are built."
         )
+    );
+}
+
+#[test]
+fn the_location_names_this_computer_the_host_and_port_or_the_serial_port() {
+    // Catches a socket path shown to the user, a runtime on this computer named by its loopback
+    // address, and a remote runtime shown without its host and port (specification 25 §6.1
+    // item 1).
+    let status = status("running", "admin");
+    let at = |endpoint: &'static str| {
+        let facts = Facts {
+            endpoint: Some(endpoint),
+            ..session(&status, installed())
+        };
+        super::bar(&facts).location
+    };
+    assert_eq!(at("tcp://10.0.0.7:9000").as_deref(), Some("10.0.0.7:9000"));
+    assert_eq!(
+        at("tcp://plc-line3.local:9000").as_deref(),
+        Some("plc-line3.local:9000")
+    );
+    for local in [
+        "tcp://127.0.0.1:9000",
+        "tcp://localhost:9000",
+        "tcp://[::1]:9000",
+    ] {
+        assert_eq!(at(local).as_deref(), Some("on this computer"), "{local}");
+    }
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            at("unix:///run/trust/line3.sock").as_deref(),
+            Some("on this computer")
+        );
+        assert_eq!(
+            at("serial:///dev/ttyACM0").as_deref(),
+            Some("on serial port /dev/ttyACM0")
+        );
+    }
+    #[cfg(not(unix))]
+    assert_eq!(at("serial://COM5").as_deref(), Some("on serial port COM5"));
+    assert_eq!(at("not an endpoint"), None);
+    let simulator = Facts {
+        owner: Owner::Simulator,
+        endpoint: None,
+        ..session(&status, installed())
+    };
+    assert_eq!(
+        super::bar(&simulator).location.as_deref(),
+        Some("on this computer")
     );
 }

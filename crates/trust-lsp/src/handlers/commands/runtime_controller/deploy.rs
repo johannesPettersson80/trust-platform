@@ -130,7 +130,9 @@ fn build(
         .arg(folder)
         .args(["--target", triple, "--json"])
         .output()
-        .map_err(|error| texts::build_not_started(&error.to_string()))?;
+        .map_err(|error| {
+            texts::build_not_started(&runtime.display().to_string(), &error.to_string())
+        })?;
     let report: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
     if !output.status.success() || report["status"] != "ok" {
         return Err(build_failure(&report, &output.stderr));

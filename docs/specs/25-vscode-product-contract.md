@@ -2248,8 +2248,9 @@ connection" dialog opens with a table of all available devices."
 The bar, from top to bottom:
 
 1. **Target**: the picker of §5.1 with the selected target's name; below the name, its location
-   in words: `on this computer`, or the host and port of its endpoint. A socket path is never
-   shown.
+   in words: `on this computer` for the Simulator, a managed runtime and a runtime at a loopback
+   or local socket endpoint; the host and port of any other TCP endpoint; `on serial port <port>`
+   for a chip on a serial port. A socket path is never shown.
 2. **Status line**: the target's state in words, with a dot of the state's colour (green running,
    amber paused, red faulted or not answering, neutral otherwise), and at its end `Connect` or
    `Disconnect` for a runtime that the extension does not launch. The words are those of the table

@@ -212,14 +212,23 @@ pub fn refused(error: &str) -> String {
     format!("The runtime refused: {error}")
 }
 
+/// Where a target on this computer runs, under its name (specification 25 §6.1 item 1).
+pub const ON_THIS_COMPUTER: &str = "on this computer";
+
+/// Where a chip on the serial port `port` runs, under its name.
+#[must_use]
+pub fn on_serial_port(port: &str) -> String {
+    format!("on serial port {port}")
+}
+
 /// A Download or an Online Change of a runtime that did not report its platform.
 pub const NO_PLATFORM: &str =
     "The runtime did not report its platform, so no program can be built for it.";
 /// A Download or an Online Change without a project folder.
 pub const NO_PROJECT: &str = "Open a truST project first.";
 /// A Download or an Online Change without the tools that build the project.
-pub const NO_RUNTIME: &str =
-    "The trust-runtime tools are unavailable. Set the runtime path, or reinstall truST.";
+pub const NO_RUNTIME: &str = "The trust-runtime executable is unavailable. Set \
+     trust.runtime.executablePath, or reinstall the truST extension.";
 /// A build whose report names no program for the target.
 pub const BUILD_UNREPORTED: &str = "The build did not report a program for this target.";
 /// A Download whose runtime reports another installed program than the one it accepted.
@@ -240,10 +249,13 @@ pub fn unknown_platform(platform: &str) -> String {
     format!("truST builds no program for the platform {platform}.")
 }
 
-/// A build that could not be started.
+/// A build whose `trust-runtime` at `runtime` could not be started.
 #[must_use]
-pub fn build_not_started(error: &str) -> String {
-    format!("The build could not start: {error}")
+pub fn build_not_started(runtime: &str, error: &str) -> String {
+    format!(
+        "The build could not start {runtime}: {error}. Check the setting \
+         trust.runtime.executablePath."
+    )
 }
 
 /// A build that failed, with its first error.

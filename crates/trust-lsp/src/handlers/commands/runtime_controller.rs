@@ -223,6 +223,7 @@ fn facts<'a>(target: &'a Target, observed: &'a Observed) -> Facts<'a> {
     Facts {
         owner: observed.owner,
         name: target.name.trim(),
+        endpoint: target.endpoint.as_deref(),
         process: process(target.process.as_deref()),
         connected: observed.connected,
         status: observed.status.as_ref(),

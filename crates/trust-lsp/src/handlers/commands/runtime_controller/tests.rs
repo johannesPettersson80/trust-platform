@@ -69,6 +69,7 @@ fn connect_reads_status_and_changes_nothing() {
     assert_eq!(kinds(&runtime), ["status"]);
     let bar = answer(&state, target(&runtime.endpoint)).expect("the bar");
     assert_eq!(bar["bar"]["state"], "Stopped");
+    assert_eq!(bar["bar"]["location"], "on this computer");
     assert_eq!(bar["bar"]["session"]["id"], "disconnect");
     assert_eq!(
         bar["bar"]["next"],
