@@ -28,7 +28,7 @@ use super::program::{BlockProgram, BlockStructure, Located, Walk};
 use super::{BlockConnection, BlockNetwork, DeviceBlocks, NoNetwork};
 
 /// The members a block has, in the order the fake program numbers them.
-const MEMBERS: [&str; 23] = [
+const MEMBERS: [&str; 27] = [
     "Enable",
     "Host",
     "LocalHost",
@@ -52,6 +52,10 @@ const MEMBERS: [&str; 23] = [
     "Calls",
     "SendRequests",
     "SendLength",
+    "Ready",
+    "Truncated",
+    "FromHost",
+    "FromPort",
 ];
 
 /// A block's instance lies at this offset of the globals, and the member `n` at 64 bytes more for
@@ -111,6 +115,10 @@ impl Program {
         program.set("Connected", Value::Bool(false));
         program.set("ClientHost", Value::String(SmolStr::default()));
         program.set("ClientPort", Value::UInt(0));
+        program.set("Ready", Value::Bool(false));
+        program.set("Truncated", Value::Bool(false));
+        program.set("FromHost", Value::String(SmolStr::default()));
+        program.set("FromPort", Value::UInt(0));
         program.set("Received", Value::UDInt(0));
         program.set("Busy", Value::Bool(false));
         program.set("Done", Value::Bool(false));

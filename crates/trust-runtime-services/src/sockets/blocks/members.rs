@@ -35,8 +35,12 @@ pub(super) struct Members {
     pub(super) rx_buffer: Option<Located>,
     pub(super) tx_buffer: Option<Located>,
     connected: Option<Located>,
+    ready: Option<Located>,
     client_host: Option<Located>,
     client_port: Option<Located>,
+    from_host: Option<Located>,
+    from_port: Option<Located>,
+    truncated: Option<Located>,
     received: Option<Located>,
     busy: Option<Located>,
     done: Option<Located>,
@@ -65,8 +69,12 @@ impl Members {
             rx_buffer: member("RxBuffer"),
             tx_buffer: member("TxBuffer"),
             connected: member("Connected"),
+            ready: member("Ready"),
             client_host: member("ClientHost"),
             client_port: member("ClientPort"),
+            from_host: member("FromHost"),
+            from_port: member("FromPort"),
+            truncated: member("Truncated"),
             received: member("Received"),
             busy: member("Busy"),
             done: member("Done"),
@@ -136,7 +144,9 @@ impl Members {
     }
 
     /// Writes `outputs` into the block's outputs, through the runtime's checks: a member the
-    /// runtime refuses keeps its value, and the block shows the rest.
+    /// runtime refuses keeps its value, and the block shows the rest. A UDP socket's datagram
+    /// outputs show a write that found no datagram, which is every write of a device that runs
+    /// no UDP socket yet (§6 item 2).
     pub(super) fn write<P: BlockProgram + ?Sized>(
         &self,
         program: &mut P,
@@ -146,6 +156,7 @@ impl Members {
         error_type: Option<&SmolStr>,
     ) {
         write(program, self.connected, &Value::Bool(outputs.connected));
+        write(program, self.ready, &Value::Bool(outputs.connected));
         if kind == BlockKind::TcpServer {
             let (host, port) = outputs.client.map_or_else(
                 || (SmolStr::default(), 0),
@@ -153,6 +164,12 @@ impl Members {
             );
             write(program, self.client_host, &Value::String(host));
             write(program, self.client_port, &Value::UInt(port));
+        }
+        if kind == BlockKind::UdpSocket {
+            // A device receives no datagram yet, so each write finds none (§6 item 2).
+            write(program, self.truncated, &Value::Bool(false));
+            write(program, self.from_host, &Value::String(SmolStr::default()));
+            write(program, self.from_port, &Value::UInt(0));
         }
         write(program, self.received, &Value::UDInt(outputs.received));
         write(program, self.busy, &Value::Bool(outputs.busy));

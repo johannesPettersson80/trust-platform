@@ -6,6 +6,7 @@ use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
+use smol_str::SmolStr;
 use trust_runtime_core::sockets::client::BlockKind;
 use trust_runtime_core::sockets::history::Kind;
 use trust_runtime_core::sockets::traffic::Limits;
@@ -15,6 +16,29 @@ use trust_runtime_core::value::Value;
 use super::super::program::{block_count, BlockCount};
 use super::super::{DeviceBlocks, NoNetwork};
 use super::{Bench, Program};
+
+#[test]
+fn a_udp_sockets_datagram_outputs_show_a_write_that_found_no_datagram() {
+    // Specification 49 §6 item 2: a write that finds no datagram sets `Truncated` to FALSE,
+    // `FromHost` empty and `FromPort` 0, and `Ready` says that the socket is open, which a socket
+    // that never opened is not. Catches a device that leaves these outputs at what the program
+    // held before, so that a block shows the origin of a datagram it never received.
+    let mut program = Program::new(BlockKind::UdpSocket);
+    program.set("Enable", Value::Bool(true));
+    program.set("LocalPort", Value::UInt(4001));
+    program.set("Ready", Value::Bool(true));
+    program.set("Truncated", Value::Bool(true));
+    program.set("FromHost", Value::String(SmolStr::new("10.0.1.7")));
+    program.set("FromPort", Value::UInt(4002));
+    program.call();
+    let mut bench = Bench::new(&mut program, Limits::COMPUTER);
+    program.call();
+    bench.scan(&mut program, 20);
+    assert!(!program.flag("Ready"));
+    assert!(!program.flag("Truncated"));
+    assert_eq!(program.text("FromHost"), "");
+    assert_eq!(program.get("FromPort"), Value::UInt(0));
+}
 
 #[test]
 fn a_udp_socket_fails_where_the_device_runs_none_yet() {
