@@ -13,17 +13,17 @@ export const FRAME_BYTES = 8192;
 /** The peer of a local client: tag 0 and no address (NX-19, `receive`). */
 export const LOCAL_CLIENT = new Uint8Array(19);
 
-/** The bytes of a device settings or pairing sector, and the unit of an erase (NX-19). */
+/** The bytes of a device settings or pairing sector (NX-19). */
 const SECTOR_BYTES = 4096;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 /**
- * The eight storage areas of NX-19 held in memory, with a flash's rules: two program slots, two checkpoint slots,
- * and two sectors each of the device settings and of the pairings. An erased byte reads 0xff, a write clears bits
- * in whole 4-byte units, and an erase sets whole sectors back to 0xff. Any object with these three methods and the
- * two sizes is storage too, such as files (`trust-node.mjs`) or a browser's IndexedDB behind a write-through copy.
+ * The eight storage areas of NX-19 held in memory: two program slots, two checkpoint slots, and two sectors each of
+ * the device settings and of the pairings. A new area reads 0xff in every byte, and each keeps what is written as it
+ * is: the instance programs and erases the areas as a flash does. Any object with these two methods and the two
+ * sizes is storage too, such as files (`trust-node.mjs`) or a browser's IndexedDB behind a write-through copy.
  */
 export class MemoryStorage {
   constructor(programBytes, checkpointBytes) {
@@ -44,27 +44,13 @@ export class MemoryStorage {
     return 0;
   }
 
-  /** Programs `bytes` at `offset` of `area`: 0, or 1 outside the area or for units that are not whole. */
-  program(area, offset, bytes) {
-    const whole = offset % 4 === 0 && bytes.length % 4 === 0;
-    const target = whole ? this.span(area, offset, bytes.length) : undefined;
+  /** Keeps `bytes` at `offset` of `area` as they are: 0, or 1 outside the area. */
+  write(area, offset, bytes) {
+    const target = this.span(area, offset, bytes.length);
     if (!target) {
       return 1;
     }
-    for (let at = 0; at < bytes.length; at += 1) {
-      target[at] &= bytes[at];
-    }
-    return 0;
-  }
-
-  /** Erases `length` bytes at `offset` of `area`: 0, or 1 outside the area or for sectors that are not whole. */
-  erase(area, offset, length) {
-    const whole = offset % SECTOR_BYTES === 0 && length % SECTOR_BYTES === 0;
-    const target = whole ? this.span(area, offset, length) : undefined;
-    if (!target) {
-      return 1;
-    }
-    target.fill(0xff);
+    target.set(bytes);
     return 0;
   }
 
@@ -512,8 +498,7 @@ export class TrustInstance {
         return 0;
       },
       read: (area, offset, ptr, len) => this.storage.read(area >>> 0, offset >>> 0, this.view(ptr, len)),
-      program: (area, offset, ptr, len) => this.storage.program(area >>> 0, offset >>> 0, this.view(ptr, len)),
-      erase: (area, offset, len) => this.storage.erase(area >>> 0, offset >>> 0, len >>> 0),
+      write: (area, offset, ptr, len) => this.storage.write(area >>> 0, offset >>> 0, this.view(ptr, len)),
       random: (ptr, len) => {
         const into = this.view(ptr, len);
         // `getRandomValues` fills at most 65,536 bytes at a time.

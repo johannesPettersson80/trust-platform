@@ -22,8 +22,7 @@ unsafe extern "C" {
     fn receive(ptr: *mut u8, capacity: usize, peer: *mut u8) -> usize;
     fn send(ptr: *const u8, len: usize) -> i32;
     fn read(area: u32, offset: u32, ptr: *mut u8, len: usize) -> i32;
-    fn program(area: u32, offset: u32, ptr: *const u8, len: usize) -> i32;
-    safe fn erase(area: u32, offset: u32, len: u32) -> i32;
+    fn write(area: u32, offset: u32, ptr: *const u8, len: usize) -> i32;
     fn random(ptr: *mut u8, len: usize);
     fn bind(
         code: *const u8,
@@ -103,15 +102,10 @@ pub(crate) fn read_area(area: u32, offset: u32, bytes: &mut [u8]) -> bool {
     unsafe { read(area, offset, bytes.as_mut_ptr(), bytes.len()) == 0 }
 }
 
-/// `program`: whether the host wrote `bytes` into `area` at `offset`.
-pub(crate) fn program_area(area: u32, offset: u32, bytes: &[u8]) -> bool {
+/// `write`: whether the host kept `bytes` in `area` at `offset`.
+pub(crate) fn write_area(area: u32, offset: u32, bytes: &[u8]) -> bool {
     // SAFETY: the host reads only the slice's bytes, during the call (NX-19).
-    unsafe { program(area, offset, bytes.as_ptr(), bytes.len()) == 0 }
-}
-
-/// `erase`: whether the host erased `len` bytes of `area` at `offset`.
-pub(crate) fn erase_area(area: u32, offset: u32, len: u32) -> bool {
-    erase(area, offset, len) == 0
+    unsafe { write(area, offset, bytes.as_ptr(), bytes.len()) == 0 }
 }
 
 /// `random`.

@@ -24,7 +24,7 @@ cargo build -p trust-platform-wasm --target wasm32-unknown-unknown --profile was
 ```
 
 The module is `target/wasm32-unknown-unknown/wasm-release/trust_platform_wasm.wasm`. It imports
-18 functions of the module `trust`, and exports five functions, its `memory` and its
+17 functions of the module `trust`, and exports five functions, its `memory` and its
 `__indirect_function_table`:
 
 | Export | What the host does with it |
@@ -44,7 +44,7 @@ The module is `target/wasm32-unknown-unknown/wasm-release/trust_platform_wasm.wa
 | `watchdog`, `feed` | a watchdog that boots the instance again when it stops feeding |
 | `inputs`, `outputs` | the process image: the input bytes before a scan, the output bytes after it |
 | `receive`, `send` | the control link: one JSON request or reply per call, at most 8,192 bytes |
-| `read`, `program`, `erase` | storage that outlives the instance, in eight areas with a flash's rules |
+| `read`, `write` | storage that outlives the instance, in eight areas of plain bytes |
 | `random` | bytes from a cryptographically secure generator |
 | `bind`, `unbind` | the program's own module, instantiated in the instance's memory and table |
 | `reset`, `diagnostic` | a reset that the control link asked for, and text for the host's log |
@@ -84,9 +84,10 @@ exactly. A 10 ms task then scans exactly 100 times in each second of the host's 
 ## Storage
 
 The host keeps eight areas, which outlive every instance: the two program slots, the two checkpoint
-slots, and two sectors each of the device settings and the pairings. An erased byte reads `0xff`,
-`program` writes whole 4-byte units into erased bytes, and `erase` erases whole units of 4,096 bytes.
-The instance alone decides what the areas hold. When the host boots a new instance on the same
+slots, and two sectors each of the device settings and the pairings. A new area reads `0xff` in
+every byte. `read` gives bytes of an area and `write` keeps bytes there as they are, on durable
+storage before it returns. The host needs no rule of a flash: the instance programs and erases the
+areas as a chip's flash does, and it alone decides what the areas hold. When the host boots a new instance on the same
 areas, it starts the installed program warm, with its retained values, as a chip does at power-on.
 
 ## Clients And Access
@@ -197,7 +198,7 @@ device.runFor(100_000_000); // 100 ms of the stepped clock
 | Part | What it is for |
 | --- | --- |
 | `TrustInstance` | one device: `create`, `boot`, `poll`, `runFor` on a stepped clock, `runBlocking` in a worker |
-| `MemoryStorage` | the eight areas in memory; any object with `read`, `program` and `erase` works |
+| `MemoryStorage` | the eight areas in memory; any object with `read` and `write` works |
 | `QueueLink` | requests within one thread, the default: no debugging |
 | `SharedLink` | requests from another thread to the instance's worker, whose waits block: debugging |
 | `engineClock`, `steppedClock` | real time, or a clock the host moves from deadline to deadline |

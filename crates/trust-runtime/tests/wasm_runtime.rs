@@ -377,7 +377,7 @@ fn double(image: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(image[offset..offset + 4].try_into().expect("four bytes"))
 }
 
-/// Specification 44 NX-19: the instance imports exactly the 18 functions of the module `trust`
+/// Specification 44 NX-19: the instance imports exactly the 17 functions of the module `trust`
 /// with the interface's types, and exports exactly its five functions, its memory and its function
 /// table. Catches an import the interface does not name, which a host would have to guess, and a
 /// changed signature that breaks every host built against version 1.
@@ -385,7 +385,7 @@ fn double(image: &[u8], offset: usize) -> u32 {
 fn the_module_has_exactly_the_host_interface() {
     use ValType::{I32, I64};
     let module = compiled();
-    let expected_imports: [(&str, &[ValType], &[ValType]); 18] = [
+    let expected_imports: [(&str, &[ValType], &[ValType]); 17] = [
         ("monotonic_ns", &[], &[I64]),
         ("utc_ms", &[], &[I64]),
         ("wake_count", &[], &[I32]),
@@ -397,8 +397,7 @@ fn the_module_has_exactly_the_host_interface() {
         ("receive", &[I32, I32, I32], &[I32]),
         ("send", &[I32, I32], &[I32]),
         ("read", &[I32, I32, I32, I32], &[I32]),
-        ("program", &[I32, I32, I32, I32], &[I32]),
-        ("erase", &[I32, I32, I32], &[I32]),
+        ("write", &[I32, I32, I32, I32], &[I32]),
         ("random", &[I32, I32], &[]),
         ("bind", &[I32, I32, I32, I32, I32, I32, I32], &[I32]),
         ("unbind", &[I32], &[]),

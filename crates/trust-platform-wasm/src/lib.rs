@@ -7,6 +7,7 @@
 //! only unsafe code. The rest:
 //! - [`interface`]: what the interface's numbers mean;
 //! - [`drivers`]: the drivers of a record that the host's process image takes the place of;
+//! - [`flash`]: a flash's rules, which the instance keeps over the host's plain storage;
 //! - [`placement`]: where a program's module lies in the instance's memory, after the core's checks
 //!   of the module (`trust_runtime_core::native::wasm_module`);
 //! - `ports`: the clock, the wait, the watchdog, the control link and the process image;
@@ -15,10 +16,12 @@
 //! - `loader`: the loader of compiled programs;
 //! - `runtime`: the instance, which the exports drive.
 //!
-//! Only `drivers`, `interface` and `placement` build for any other target, for their tests.
+//! Only `drivers`, `flash`, `interface` and `placement` build for any other target, for their
+//! tests.
 #![warn(missing_docs)]
 
 pub mod drivers;
+pub mod flash;
 pub mod interface;
 pub mod placement;
 

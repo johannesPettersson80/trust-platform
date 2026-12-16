@@ -63,10 +63,10 @@ const AREAS = [
 ];
 
 /**
- * The eight areas of NX-19 as files of a folder, with a flash's rules: a new file reads erased (0xff), a write
- * clears bits in whole 4-byte units, and each write reaches the disk before the call returns, so that the instance's
- * own order of writes survives a power loss. The process opens the files once; each instance's worker uses them
- * through their descriptors, which outlive the worker.
+ * The eight areas of NX-19 as files of a folder: a new file reads 0xff in every byte, each keeps what is written as
+ * it is, and each write reaches the disk before the call returns, so that the instance's own order of writes
+ * survives a power loss. The instance programs and erases the areas as a flash does. The process opens the files
+ * once; each instance's worker uses them through their descriptors, which outlive the worker.
  */
 export class FileStorage {
   /** Opens the areas in `folder`, creating them erased; a folder made with other sizes is refused. */
@@ -110,26 +110,10 @@ export class FileStorage {
     return 0;
   }
 
-  program(area, offset, bytes) {
-    if (offset % 4 !== 0 || bytes.length % 4 !== 0 || !this.fits(area, offset, bytes.length)) {
+  write(area, offset, bytes) {
+    if (!this.fits(area, offset, bytes.length)) {
       return 1;
     }
-    const cells = new Uint8Array(bytes.length);
-    readSync(this.files[area], cells, 0, cells.length, offset);
-    for (let at = 0; at < bytes.length; at += 1) {
-      cells[at] &= bytes[at];
-    }
-    return this.write(area, cells, offset);
-  }
-
-  erase(area, offset, length) {
-    if (offset % SECTOR_BYTES !== 0 || length % SECTOR_BYTES !== 0 || !this.fits(area, offset, length)) {
-      return 1;
-    }
-    return this.write(area, new Uint8Array(length).fill(0xff), offset);
-  }
-
-  write(area, bytes, offset) {
     writeSync(this.files[area], bytes, 0, bytes.length, offset);
     fdatasyncSync(this.files[area]);
     return 0;

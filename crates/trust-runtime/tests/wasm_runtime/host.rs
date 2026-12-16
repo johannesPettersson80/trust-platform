@@ -47,7 +47,7 @@ pub struct HostState {
     pub log: Vec<String>,
     /// The modules bound, by the first slot of their entries: the module's instance and its slots.
     pub bound: Vec<Bound>,
-    /// Stores that set bits a write had cleared, which NX-19's erased bytes forbid.
+    /// Programs over bytes that were not erased, which a store of a chip's flash never makes.
     pub overwrites: u32,
     random: u64,
 }
@@ -420,8 +420,8 @@ fn io_imports(linker: &mut Linker<HostState>) {
         .expect("the I/O imports");
 }
 
-/// The eight storage areas, with a flash's rules: an erased byte reads 0xff, a write programs whole
-/// 4-byte units, and an erase erases whole units of 4,096 bytes.
+/// The eight storage areas, kept as they are written: a new area reads `0xff`, and the instance
+/// programs and erases the areas as a flash does (NX-19).
 fn storage_imports(linker: &mut Linker<HostState>) {
     linker
         .func_wrap(
@@ -449,16 +449,13 @@ fn storage_imports(linker: &mut Linker<HostState>) {
         .and_then(|linker| {
             linker.func_wrap(
                 "trust",
-                "program",
+                "write",
                 |mut caller: Caller<'_, HostState>,
                  area: u32,
                  offset: u32,
                  ptr: u32,
                  len: u32|
                  -> i32 {
-                    if !offset.is_multiple_of(4) || !len.is_multiple_of(4) {
-                        return 1;
-                    }
                     let bytes = read_bytes(&caller, ptr, len);
                     let state = caller.data_mut();
                     let Some(target) = state
@@ -468,40 +465,14 @@ fn storage_imports(linker: &mut Linker<HostState>) {
                     else {
                         return 1;
                     };
-                    // A flash clears bits and never sets one: a store that writes over written bytes
-                    // is counted, and the test expects none.
-                    let mut overwrote = false;
-                    for (old, new) in target.iter_mut().zip(&bytes) {
-                        overwrote |= *old != 0xff;
-                        *old &= new;
-                    }
+                    // A write of anything but an erase's 0xff over bytes that were not erased is a
+                    // program over written bytes: a store that makes one is counted, and the test
+                    // expects none.
+                    let erase = bytes.iter().all(|byte| *byte == 0xff);
+                    let overwrote = !erase && target.iter().any(|old| *old != 0xff);
                     state.overwrites += u32::from(overwrote);
+                    target.copy_from_slice(&bytes);
                     0
-                },
-            )
-        })
-        .and_then(|linker| {
-            linker.func_wrap(
-                "trust",
-                "erase",
-                |mut caller: Caller<'_, HostState>, area: u32, offset: u32, len: u32| -> i32 {
-                    if !(offset as usize).is_multiple_of(SECTOR_BYTES)
-                        || !(len as usize).is_multiple_of(SECTOR_BYTES)
-                    {
-                        return 1;
-                    }
-                    match caller
-                        .data_mut()
-                        .areas
-                        .get_mut(area as usize)
-                        .and_then(|area| area.get_mut(range(offset, len)))
-                    {
-                        Some(target) => {
-                            target.fill(0xff);
-                            0
-                        }
-                        None => 1,
-                    }
                 },
             )
         })

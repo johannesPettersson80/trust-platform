@@ -1,5 +1,6 @@
-//! The host's durable storage (specification 44 NX-19, `read`, `program` and `erase`): the program
-//! slots, the checkpoint slots, and the two sectors each of the device settings and the pairings.
+//! The host's durable storage (specification 44 NX-19, `read` and `write`): the program slots, the
+//! checkpoint slots, and the two sectors each of the device settings and the pairings. The host
+//! keeps bytes as they are written, and [`crate::flash`] programs and erases them as a flash does.
 //! The shared stores decide what is written where, and check and recover what they read.
 
 use trust_runtime_core::ports::ProgramFlash;
@@ -7,7 +8,21 @@ use trust_runtime_core::retain::checkpoint::{CheckpointFlash, FlashError, FlashG
 use trust_runtime_services::flash_record::SectorFlash;
 
 use crate::abi;
+use crate::flash::{self, AreaBytes};
 use crate::interface::SECTOR_BYTES;
+
+/// The host's storage through the interface's `read` and `write`.
+struct Host;
+
+impl AreaBytes for Host {
+    fn read(&mut self, area: u32, offset: u32, bytes: &mut [u8]) -> bool {
+        abi::read_area(area, offset, bytes)
+    }
+
+    fn write(&mut self, area: u32, offset: u32, bytes: &[u8]) -> bool {
+        abi::write_area(area, offset, bytes)
+    }
+}
 
 /// Two slots of the host's storage, areas `first` and `first + 1`: the program slots or the
 /// checkpoint slots.
@@ -34,15 +49,23 @@ impl Slots {
     }
 
     fn program_slot(self, slot: Slot, offset: u32, bytes: &[u8]) -> Result<(), FlashError> {
-        abi::program_area(self.area(slot), offset, bytes)
+        let slot_len = self.geometry.slot_len();
+        flash::program(&mut Host, self.area(slot), slot_len, offset, bytes)
             .then_some(())
             .ok_or(FlashError::Program)
     }
 
     fn erase_slot(self, slot: Slot, offset: u32) -> Result<(), FlashError> {
-        abi::erase_area(self.area(slot), offset, self.geometry.erase_unit())
-            .then_some(())
-            .ok_or(FlashError::Erase)
+        let unit = self.geometry.erase_unit();
+        flash::erase(
+            &mut Host,
+            self.area(slot),
+            self.geometry.slot_len(),
+            offset,
+            unit,
+        )
+        .then_some(())
+        .ok_or(FlashError::Erase)
     }
 }
 
@@ -115,13 +138,15 @@ impl SectorFlash for Sectors {
     }
 
     fn erase(&mut self, sector: usize) -> Result<(), FlashError> {
-        abi::erase_area(self.area(sector, FlashError::Erase)?, 0, SECTOR_BYTES)
+        let area = self.area(sector, FlashError::Erase)?;
+        flash::erase(&mut Host, area, SECTOR_BYTES, 0, SECTOR_BYTES)
             .then_some(())
             .ok_or(FlashError::Erase)
     }
 
     fn program(&mut self, sector: usize, bytes: &[u8]) -> Result<(), FlashError> {
-        abi::program_area(self.area(sector, FlashError::Program)?, 0, bytes)
+        let area = self.area(sector, FlashError::Program)?;
+        flash::program(&mut Host, area, SECTOR_BYTES, 0, bytes)
             .then_some(())
             .ok_or(FlashError::Program)
     }
