@@ -6,7 +6,10 @@ use crate::db::diagnostics::{
     ambiguous_type_message, is_expression_kind, resolve_pending_types_with_table,
 };
 use crate::semantic::{QualifiedName, SemanticOutcome, SemanticRole, LEGACY_UNKNOWN_TYPE_ID};
-use crate::types::{checked_string_length, ArrayDimensionExt, StructField, UnionVariant};
+use crate::types::{
+    checked_string_length, relative_address_bit_interval, ArrayDimensionExt, StructField,
+    UnionVariant,
+};
 
 impl SymbolCollector<'_> {
     pub(super) fn collect_type_symbols(&mut self, node: &SyntaxNode) {
@@ -1146,32 +1149,4 @@ fn subrange_contains_star(node: &SyntaxNode) -> bool {
     node.descendants_with_tokens()
         .filter_map(|element| element.into_token())
         .any(|token| token.kind() == SyntaxKind::Star)
-}
-
-pub(super) fn relative_address_bit_interval(
-    address: &str,
-    bit_width: u128,
-) -> Option<(u128, u128)> {
-    let address = address.strip_prefix('%')?;
-    let (unit, offset) = address.split_at_checked(1)?;
-    if !matches!(
-        unit,
-        "X" | "x" | "B" | "b" | "W" | "w" | "D" | "d" | "L" | "l"
-    ) {
-        return None;
-    }
-    let (byte, bit) = match offset.split_once('.') {
-        Some((byte, bit)) if unit.eq_ignore_ascii_case("X") => {
-            let bit = bit.parse::<u8>().ok()?;
-            if bit > 7 {
-                return None;
-            }
-            (byte.parse::<u128>().ok()?, u128::from(bit))
-        }
-        Some(_) => return None,
-        None => (offset.parse::<u128>().ok()?, 0),
-    };
-    let start = byte.checked_mul(8)?.checked_add(bit)?;
-    let end = start.checked_add(bit_width)?;
-    Some((start, end))
 }

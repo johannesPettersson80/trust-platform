@@ -15,6 +15,7 @@ mod layout;
 pub mod measured;
 mod rules;
 mod schema;
+mod service_values;
 mod services;
 mod structured_text;
 mod tree;
@@ -22,6 +23,7 @@ mod types;
 
 pub use layout::{layout, Layout, BINDINGS_FOLDER, CRATE_FOLDER, DECLARATIONS_FILE, SERVICES_FILE};
 pub use schema::trust_toml_schema;
+pub use service_values::{not_elementary, NotElementary};
 pub use services::{declared_services, service_writes, ServiceWrites};
 pub use structured_text::StructuredTextUse;
 pub use types::{RustEnumeration, RustStructure};

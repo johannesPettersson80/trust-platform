@@ -540,5 +540,7 @@ mod rename;
 mod runtime_names;
 #[path = "server_config_simulation_names_tests.rs"]
 mod simulation_names;
+#[path = "server_config_trust_names_tests.rs"]
+mod trust_names;
 #[path = "server_config_name_underline_tests.rs"]
 mod underline;

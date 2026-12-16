@@ -50,8 +50,13 @@ END_CONFIGURATION
 
 /// A project of [`PROGRAM`] and a `trust.toml` of `services`, with its generated heartbeats.
 fn project(name: &str, services: &str) -> PathBuf {
+    project_of(name, services, PROGRAM)
+}
+
+/// A project of `program` and a `trust.toml` of `services`, with its generated heartbeats.
+fn project_of(name: &str, services: &str, program: &str) -> PathBuf {
     let root = trust_test_support::unique_temp_path(name);
-    for (path, text) in [("trust.toml", services), ("src/main.st", PROGRAM)] {
+    for (path, text) in [("trust.toml", services), ("src/main.st", program)] {
         let file = root.join(path);
         std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
         std::fs::write(file, text).expect("the file");
@@ -239,4 +244,113 @@ fn the_check_refuses_each_path_no_service_may_write_as_the_build_does() {
         "[services.recipe]\nwrites = [\"Main.target\", \"Main.speed\"]\n",
     );
     check(&fine).expect("a project whose services write only what they may passes the check");
+}
+
+/// A program whose members share their storage: a `STRUCT OVERLAP` with members at the same
+/// relative address, of one type and of others, one at another address, two structures of one
+/// type at one address, `BOOL`s at two bits of one byte and again at the first, a `WORD` and a
+/// member of `Code`, a type that names `WORD`, at one address, two arrays of them at one address,
+/// and members of two subranges of `INT` with the same bounds and an `INT` at one address; and a
+/// union with two variants of one type, which do not share their storage (specification 02 §3.7).
+const SHARED: &str = "TYPE
+    Code : WORD;
+    Small : INT(0..10);
+    Tiny : INT(0..10);
+    Pair : STRUCT
+        x : INT;
+        y : INT;
+    END_STRUCT;
+    Frame : STRUCT OVERLAP
+        word_a AT %B0 : WORD;
+        word_b AT %B0 : WORD;
+        low AT %B0 : BYTE;
+        whole AT %B0 : REAL;
+        word_c AT %B2 : WORD;
+        pair_a AT %B4 : Pair;
+        pair_b AT %B4 : Pair;
+        flag_a AT %X8.1 : BOOL;
+        flag_b AT %X8.2 : BOOL;
+        flag_c AT %X8.1 : BOOL;
+        code_a AT %B10 : Code;
+        code_b AT %B10 : WORD;
+        codes_a AT %B12 : ARRAY[0..1] OF Code;
+        codes_b AT %B12 : ARRAY[0..1] OF WORD;
+        small_a AT %B16 : Small;
+        small_b AT %B16 : Tiny;
+        level AT %B16 : INT;
+    END_STRUCT;
+    Cell : UNION
+        count : INT;
+        level : INT;
+    END_UNION;
+END_TYPE
+
+PROGRAM Line
+VAR
+    frame : Frame;
+    cell : Cell;
+    target : REAL;
+END_VAR
+target := target + 1.0;
+END_PROGRAM
+
+CONFIGURATION Probe
+RESOURCE Probe ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM Main WITH Fast : Line;
+END_RESOURCE
+END_CONFIGURATION
+";
+
+#[test]
+fn the_check_reads_the_services_in_their_order_and_shared_storage_as_one_variable() {
+    // Specification 48 RU-63: the services are read in the order in which trust.toml first names
+    // each, so `recipe`, named first by its heartbeat, writes first though the file writes
+    // `dosing`'s writes before its own; and two paths give one variable where they reach the same
+    // place with the same type: two members of a STRUCT OVERLAP at one relative address, of one
+    // type, also where one is of a type that names the other's, in an array too, or where both are
+    // subranges of one base with the same bounds, and the same member below two structures of one
+    // type there. Members of other types, a subrange's and its base's among them, at another
+    // address or another bit, are other variables, and so are a union's variants (specification
+    // 02 §3.7). Catches `recipe`'s writes refused, as the file's text order would refuse them,
+    // storage that two services share, and a union's variants taken for one.
+    let root = project_of(
+        "service-writes-shared",
+        "services.recipe.heartbeat = \"500ms\"\n\
+         services.dosing.writes = [\"Main.target\", \"Main.frame.word_b\", \
+         \"Main.frame.pair_b.x\", \"Main.frame.flag_c\", \"Main.cell.level\", \
+         \"Main.frame.code_b\", \"Main.frame.codes_b[1]\", \"Main.frame.small_b\"]\n\
+         services.recipe.writes = [\"Main.target\", \"Main.frame.word_a\", \"Main.frame.low\", \
+         \"Main.frame.whole\", \"Main.frame.word_c\", \"Main.frame.pair_a.x\", \
+         \"Main.frame.pair_a.y\", \"Main.frame.flag_a\", \"Main.frame.flag_b\", \
+         \"Main.cell.count\", \"Main.frame.code_a\", \"Main.frame.codes_a[1]\", \
+         \"Main.frame.small_a\", \"Main.frame.level\"]\n",
+        SHARED,
+    );
+    let Err(error) = check(&root) else {
+        panic!("the writes that two services give are refused");
+    };
+    let named: Vec<&str> = error
+        .lines()
+        .filter(|line| line.contains("trust.toml: [services."))
+        .collect();
+    let expected = [
+        ("Main.target", "Main.target"),
+        ("Main.frame.word_b", "Main.frame.word_a"),
+        ("Main.frame.pair_b.x", "Main.frame.pair_a.x"),
+        ("Main.frame.flag_c", "Main.frame.flag_a"),
+        ("Main.frame.code_b", "Main.frame.code_a"),
+        ("Main.frame.codes_b[1]", "Main.frame.codes_a[1]"),
+        ("Main.frame.small_b", "Main.frame.small_a"),
+    ];
+    assert_eq!(named.len(), expected.len(), "{error}");
+    for ((path, earlier), line) in expected.iter().zip(&named) {
+        assert!(
+            line.contains(&format!(
+                "[services.dosing] writes \"{path}\", which [services.recipe] writes as \
+                 \"{earlier}\": a variable has one service that writes it"
+            )),
+            "{path} {earlier}: {line}"
+        );
+    }
 }
