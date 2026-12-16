@@ -65,7 +65,26 @@ pub(super) fn merge_snapshots(snapshots: &[Topology]) -> Topology {
         }
         merged.issues.extend(snapshot.issues);
     }
-    identity::normalize(&merged)
+    // The closing normalize resolves the ends of a configured link and the peer of a configured
+    // mesh link onto the live runtime that the configuration folded into, so that a configured
+    // copy may only now have the identity of the live one (checklist G558).
+    let mut merged = identity::normalize(&merged);
+    keep_first(&mut merged.links, |known, link| known.id == link.id);
+    keep_first(&mut merged.external, |known, external| {
+        known.id == external.id
+    });
+    merged
+}
+
+/// Keeps the first of the items of `items` that are `same`, in their order.
+fn keep_first<T>(items: &mut Vec<T>, same: impl Fn(&T, &T) -> bool) {
+    let mut kept: Vec<T> = Vec::with_capacity(items.len());
+    for item in items.drain(..) {
+        if !kept.iter().any(|known| same(known, &item)) {
+            kept.push(item);
+        }
+    }
+    *items = kept;
 }
 
 /// Places each runtime of the project's configuration `configured` that describes the runtime that

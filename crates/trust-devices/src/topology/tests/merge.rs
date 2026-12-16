@@ -535,6 +535,97 @@ fn a_folded_connection_keeps_the_project_files_parameters_beside_the_live_ones()
     );
 }
 
+/// The report of runtime `runtime` that publishes to the MQTT broker at `10.0.0.3:1883` and
+/// connects to the mesh peer `tcp/10.0.0.9:7447`, as `fleet.topology` reports them: its MQTT and
+/// mesh endpoints, a link from each to the broker and to the peer, the broker and the peer.
+fn broker_and_peer(mut report: Value, runtime: &str, health: &str, source: &str) -> Value {
+    let id = runtime.to_ascii_lowercase();
+    let mut mesh = endpoint_of(runtime, "mesh", health, "", Some(source));
+    mesh["kind"] = json!("peer");
+    let mqtt = endpoint_of(runtime, "mqtt", health, "", Some(source));
+    report["hosts"][0]["runtimes"][0]["endpoints"] = json!([mqtt, mesh]);
+    report["links"] = json!([
+        {
+            "id": format!(
+                "link:mqtt:publish-subscribe:endpoint-{id}-mqtt:shared-mqtt-10-0-0-3-1883"
+            ),
+            "from": format!("endpoint:{runtime}:mqtt"), "to": "shared:mqtt:10-0-0-3-1883",
+            "protocol": "mqtt", "role": "publish_subscribe", "direction": "publish_subscribe",
+            "same_host": false, "status": "configured_policy", "secure": false, "source": source,
+        },
+        {
+            "id": format!("link:mesh:peer:endpoint-{id}-mesh:external-mesh-0"),
+            "from": format!("endpoint:{runtime}:mesh"), "to": "external:mesh:0",
+            "protocol": "mesh", "role": "peer", "direction": "outbound", "same_host": false,
+            "status": "configured_policy", "secure": true, "source": source,
+        },
+    ]);
+    report["shared"] = json!([{
+        "id": "shared:mqtt:10-0-0-3-1883", "kind": "broker", "name": "MQTT broker",
+        "address": "10.0.0.3:1883", "used_by": [runtime],
+    }]);
+    report["external"] = json!([{
+        "id": "external:mesh:0", "kind": "peer", "name": "tcp/10.0.0.9:7447",
+        "via_protocol": ["mesh"], "direction": "outbound", "source": "config",
+    }]);
+    report
+}
+
+/// The simulator runs the project's runtime `RESOURCE`, which publishes to an MQTT broker and
+/// connects to a mesh peer, and the project's configuration of the same runtime reports the same
+/// link to the broker, the same mesh link and the same peer. The configured copies have no
+/// instance of the live runtime, so they differ from the live ones until the configuration folds
+/// into the live runtime. A round merges them with links and external systems deduplicated by
+/// identity (specification 25 §5.6), so its `local` topology, which the extension keeps for its
+/// protocol actions, has one MQTT link, one mesh link and one peer, as the drawn topology has.
+/// Wrong behaviour caught: the configured copy of each link and of the peer kept in `local` beside
+/// the live one, as they share an identity only once the configuration folds into the live runtime
+/// (checklist G558).
+#[test]
+fn a_folded_configuration_adds_no_second_link_or_peer() {
+    let live = broker_and_peer(
+        one_runtime(
+            4,
+            json!({
+                "runtime_id": "RESOURCE", "name": "RESOURCE", "mode": "simulate", "cycle_ms": 20,
+                "health": "simulate", "detail": "Online", "source": "self",
+            }),
+        ),
+        "RESOURCE",
+        "connected",
+        "self",
+    );
+    let configured = broker_and_peer(
+        configuration("RESOURCE", json!([])),
+        "RESOURCE",
+        "configured_policy",
+        "config",
+    );
+
+    let merged = topology::merge_reports(&simulator_round(live, configured));
+
+    for (name, merged) in [("local", &merged.local), ("drawn", &merged.topology)] {
+        let mut links: Vec<&str> = merged
+            .links
+            .iter()
+            .map(|link| link.protocol.as_str())
+            .collect();
+        links.sort_unstable();
+        assert_eq!(links, ["mesh", "mqtt"], "{name}: {:?}", merged.links);
+        let peers: Vec<&str> = merged
+            .external
+            .iter()
+            .map(|external| external.name.as_str())
+            .collect();
+        assert_eq!(
+            peers,
+            ["tcp/10.0.0.9:7447"],
+            "{name}: {:?}",
+            merged.external
+        );
+    }
+}
+
 #[test]
 fn invalid_connector_report_keeps_the_peer_and_raises_an_issue() {
     // Every word of the closed vocabularies reads back unchanged.
