@@ -197,3 +197,25 @@ fn compare_request_names_the_search_or_the_latest_one() {
         );
     }
 }
+
+#[test]
+fn request_accepts_the_computer_source() {
+    // Specification 11, "Sources": the eleventh source has the ID `computer`. `only` names it; the
+    // plural and any other unknown ID are still request errors; a request without `only` runs all
+    // eleven sources, Computers last. Catches a source that `only` does not accept, an ID that is
+    // the label (`computers`), and a source table that lost or reordered a row.
+    let named = check(json!({ "only": ["computer"] })).expect("the computer source");
+    assert_eq!(named.sources, vec![SourceId::Computer]);
+    assert_eq!(SourceId::Computer.as_str(), "computer");
+
+    for unknown in ["computers", "computer_ssh", "ssh"] {
+        let error = check(json!({ "only": [unknown] })).expect_err("an unknown source ID");
+        assert!(matches!(error, SearchError::Invalid(_)), "only={unknown}");
+    }
+
+    let every = check(json!({})).expect("every source");
+    assert_eq!(every.sources.len(), 11);
+    assert_eq!(every.sources.last(), Some(&SourceId::Computer));
+    let both = check(json!({ "only": ["computer", "usb"] })).expect("two sources");
+    assert_eq!(both.sources, vec![SourceId::Usb, SourceId::Computer]);
+}

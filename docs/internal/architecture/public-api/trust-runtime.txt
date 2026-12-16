@@ -5563,10 +5563,15 @@ pub trust_runtime::search::project_choices::Memory::protocols: core::option::Opt
 pub fn trust_runtime::search::project_choices::load(project: &std::path::Path) -> core::result::Result<trust_runtime::search::project_choices::Memory, alloc::string::String>
 pub fn trust_runtime::search::project_choices::path(project: &std::path::Path) -> std::path::PathBuf
 pub fn trust_runtime::search::project_choices::save(project: &std::path::Path, memory: &trust_runtime::search::project_choices::Memory) -> core::result::Result<(), alloc::string::String>
+pub enum trust_runtime::search::ComputerVia
+pub trust_runtime::search::ComputerVia::Mdns
+pub trust_runtime::search::ComputerVia::Probe
+pub trust_runtime::search::ComputerVia::UsbNetwork
 pub enum trust_runtime::search::FieldbusBus
 pub trust_runtime::search::FieldbusBus::Ethercat
 pub enum trust_runtime::search::Identity
 pub trust_runtime::search::Identity::Ads(trust_runtime::search::AdsIdentity)
+pub trust_runtime::search::Identity::Computer(trust_runtime::search::ComputerIdentity)
 pub trust_runtime::search::Identity::Ethercat(trust_runtime::search::EthercatIdentity)
 pub trust_runtime::search::Identity::Gpio(trust_runtime::search::GpioIdentity)
 pub trust_runtime::search::Identity::Modbus(trust_runtime::search::ModbusIdentity)
@@ -5604,6 +5609,7 @@ pub trust_runtime::search::SerialBus::Usb
 pub enum trust_runtime::search::SourceId
 pub trust_runtime::search::SourceId::Ads
 pub trust_runtime::search::SourceId::Bluetooth
+pub trust_runtime::search::SourceId::Computer
 pub trust_runtime::search::SourceId::Ethercat
 pub trust_runtime::search::SourceId::Gpio
 pub trust_runtime::search::SourceId::ModbusTcp
@@ -5613,7 +5619,7 @@ pub trust_runtime::search::SourceId::Serial
 pub trust_runtime::search::SourceId::TrustRuntime
 pub trust_runtime::search::SourceId::Usb
 impl trust_runtime::search::SourceId
-pub const trust_runtime::search::SourceId::ALL: [trust_runtime::search::SourceId; 10]
+pub const trust_runtime::search::SourceId::ALL: [trust_runtime::search::SourceId; 11]
 pub const fn trust_runtime::search::SourceId::as_str(self) -> &'static str
 pub enum trust_runtime::search::SourceState
 pub trust_runtime::search::SourceState::Cancelled
@@ -5636,6 +5642,11 @@ pub struct trust_runtime::search::CancelRequest
 pub trust_runtime::search::CancelRequest::search_id: alloc::string::String
 impl trust_runtime::search::CancelRequest
 pub fn trust_runtime::search::CancelRequest::from_params(params: core::option::Option<serde_json::value::Value>) -> core::result::Result<Self, trust_runtime::search::SearchError>
+pub struct trust_runtime::search::ComputerIdentity
+pub trust_runtime::search::ComputerIdentity::address: alloc::string::String
+pub trust_runtime::search::ComputerIdentity::name: alloc::string::String
+pub trust_runtime::search::ComputerIdentity::ssh: core::option::Option<alloc::string::String>
+pub trust_runtime::search::ComputerIdentity::via: trust_runtime::search::ComputerVia
 pub struct trust_runtime::search::EthercatIdentity
 pub trust_runtime::search::EthercatIdentity::adapter: alloc::string::String
 pub trust_runtime::search::EthercatIdentity::alias: u16

@@ -952,7 +952,7 @@ fn older_runtime_skips_every_source_with_an_update_reason() {
         .get("sources")
         .and_then(Value::as_array)
         .expect("the status lists the sources");
-    assert_eq!(sources.len(), 10, "every source of the table is reported");
+    assert_eq!(sources.len(), 11, "every source of the table is reported");
     for source in sources {
         assert_eq!(source["state"], json!("skipped"));
         assert_eq!(source["reason"], json!(reason));
@@ -960,7 +960,7 @@ fn older_runtime_skips_every_source_with_an_update_reason() {
     let discover = reply
         .discover
         .expect("the status carries the Discover view");
-    assert_eq!(discover.sources.len(), 10);
+    assert_eq!(discover.sources.len(), 11);
     assert!(
         discover
             .sources

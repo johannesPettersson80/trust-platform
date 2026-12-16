@@ -337,6 +337,15 @@
       "label": "Bluetooth LE",
       "reason": "Bluetooth search is not available in this truST version yet.",
       "source": "bluetooth"
+    },
+    {
+      "checked": false,
+      "enabled": false,
+      "group": "find",
+      "label": "Computers",
+      "note": "USB network, mDNS, SSH at host",
+      "reason": "Choose This computer to search for computers.",
+      "source": "computer"
     }
   ],
   "origins": [
@@ -444,6 +453,13 @@
     {
       "id": "bluetooth",
       "label": "Bluetooth LE",
+      "reason": "This runtime's truST version cannot search; update it to 0.24.75 or later.",
+      "tone": "muted",
+      "word": "skipped"
+    },
+    {
+      "id": "computer",
+      "label": "Computers",
       "reason": "This runtime's truST version cannot search; update it to 0.24.75 or later.",
       "tone": "muted",
       "word": "skipped"

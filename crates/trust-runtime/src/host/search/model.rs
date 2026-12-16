@@ -34,11 +34,13 @@ pub enum SourceId {
     Usb,
     /// Bluetooth LE devices.
     Bluetooth,
+    /// Linux computers that truST can be installed on over SSH.
+    Computer,
 }
 
 impl SourceId {
     /// Every source, in the order of the source table.
-    pub const ALL: [SourceId; 10] = [
+    pub const ALL: [SourceId; 11] = [
         SourceId::TrustRuntime,
         SourceId::Ads,
         SourceId::ModbusTcp,
@@ -49,6 +51,7 @@ impl SourceId {
         SourceId::Serial,
         SourceId::Usb,
         SourceId::Bluetooth,
+        SourceId::Computer,
     ];
 
     /// The source's ID on the wire.
@@ -65,6 +68,7 @@ impl SourceId {
             Self::Serial => "serial",
             Self::Usb => "usb",
             Self::Bluetooth => "bluetooth",
+            Self::Computer => "computer",
         }
     }
 }
@@ -315,6 +319,8 @@ pub enum Identity {
     Usb(UsbIdentity),
     /// A serial port.
     Serial(SerialIdentity),
+    /// A Linux computer that truST can be installed on over SSH.
+    Computer(ComputerIdentity),
 }
 
 /// A truST runtime's identity.
@@ -551,4 +557,31 @@ pub struct PortUsbDevice {
     /// The serial number.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub serial_number: Option<String>,
+}
+
+/// How a computer was found (specification 11, "Computers").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerVia {
+    /// It is a board on a USB cable that gives this computer a network.
+    UsbNetwork,
+    /// It announced `_ssh._tcp.local.` over mDNS.
+    Mdns,
+    /// A host of the search's targets answered with an SSH identification.
+    Probe,
+}
+
+/// A Linux computer that truST can be installed on over SSH (specification 11, "Computers").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComputerIdentity {
+    /// The mDNS host name without `.local.`, the USB product name of a board, or the host that
+    /// the search probed.
+    pub name: String,
+    /// The address that SSH is reached at.
+    pub address: String,
+    /// The SSH server's identification line, when the search read it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<String>,
+    /// How it was found.
+    pub via: ComputerVia,
 }

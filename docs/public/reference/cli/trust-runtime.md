@@ -21,7 +21,7 @@ them before `new` was added; the table below lists `new`.
 | [`ctl`](#control) | send control requests to a running runtime |
 | [`new`](#new) | create a project folder with the files a new project starts from |
 | [`identify`](#identify) | make a runtime show where it is by blinking its identify output |
-| [`discover`](#discover) | search for devices: truST runtimes, ADS, Modbus TCP, MQTT, OPC UA, EtherCAT and GPIO |
+| [`discover`](#discover) | search for devices: truST runtimes, ADS, Modbus TCP, MQTT, OPC UA, EtherCAT, GPIO and computers |
 | [`check`](#check) | validate sources/config without writing a program image |
 | [`build`](#build) | compile the project into the program image `program.tpi` |
 | [`validate`](#validate) | validate project config + program image |
@@ -386,12 +386,12 @@ Usage: trust-runtime discover [OPTIONS]
 ```
 
 `discover` searches for devices, truST runtimes, ADS, Modbus TCP, MQTT, OPC UA,
-EtherCAT and GPIO, as the Discover pane of Devices & Connections does, and
-prints what it finds by source.
+EtherCAT, GPIO and computers, as the Discover pane of Devices & Connections
+does, and prints what it finds by source.
 
 - `--only`: search only these sources, one or several, comma-separated or
   repeated: `trust_runtime`, `ads`, `modbus_tcp`, `mqtt`, `opcua`, `ethercat`,
-  `gpio`, `serial`, `usb`, `bluetooth`.
+  `gpio`, `serial`, `usb`, `bluetooth`, `computer`.
 - `--host` (repeatable) and `--cidr`: a known address, a host name or an IP
   address with an optional port, and an IPv4 subnet of at most `/24` to search.
 - `--deadline-ms`: how long the search may take, 1 to 60000 ms, 10000 by
