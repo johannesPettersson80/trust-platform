@@ -159,6 +159,35 @@ fn the_switch_off_is_recorded(runtime: &runtime_process::Runtime, peer: &str) {
     );
 }
 
+/// The events of the stop, after the switch-off: the second connection came within the minute of
+/// the first, so the link counted it, and records it now with its `repeats`; and the connection's
+/// end, `closed` with no cause, the time it was open and the bytes each way, last (§5 item 7, §8
+/// item 2).
+fn the_stop_is_recorded(runtime: &runtime_process::Runtime, peer: &str) {
+    let events = events_of(runtime, "s7:press1");
+    let (stopped, earlier) = events.split_last().expect("the link's events");
+    assert_eq!(stopped["event"], "closed", "{events:?}");
+    assert_eq!(stopped["error"], "None", "{events:?}");
+    assert_eq!(stopped["peer"], peer, "{events:?}");
+    assert!(
+        stopped["open_ms"].as_u64().expect("open_ms") > 0,
+        "{events:?}"
+    );
+    assert!(
+        stopped["bytes_in"].as_u64().expect("bytes_in") > 0,
+        "{events:?}"
+    );
+    assert!(stopped.get("repeats").is_none(), "{events:?}");
+    let counted: Vec<_> = earlier
+        .iter()
+        .filter(|event| event["event"] == "connected" && event.get("repeats").is_some())
+        .collect();
+    let [counted] = counted.as_slice() else {
+        panic!("one counted `connected` event before the stop's: {events:?}");
+    };
+    assert_eq!(counted["repeats"], 1, "{events:?}");
+}
+
 #[test]
 fn the_s7_example_exchanges_its_points_loses_its_cpu_and_finds_it_again() {
     // The README's steps, at its pace. The expected values are the specification's: the points the
@@ -167,9 +196,12 @@ fn the_s7_example_exchanges_its_points_loses_its_cpu_and_finds_it_again() {
     // PDU size the CPU took (480); a CPU that goes away leaves the points `Stale` with their last
     // values, the link `Failed` and a `closed` event (§5 item 5, §9, §8 item 2); and a CPU that
     // comes back is connected again by itself, and the runtime writes what the program holds once
-    // it has connected, the CPU having lost it (§5 item 4). Catches a value that does not cross, a
-    // quality that stays `Good` without a connection, a global that is cleared when the CPU goes,
-    // and write points that are not written again after a new connection.
+    // it has connected, the CPU having lost it (§5 item 4); and a stop, which ends the connection,
+    // records what the link counted, the second connection with its `repeats`, and then `closed`
+    // with no cause (§5 item 7, §8 item 2). Catches a value that does not cross, a quality that
+    // stays `Good` without a connection, a global that is cleared when the CPU goes, write points
+    // that are not written again after a new connection, and a stop that drops what the link
+    // counted or the end of the connection.
     on_a_free_port(|port| {
         let mut runtime = example(port, true).start();
         cpu_listens(&runtime, port)?;
@@ -285,6 +317,18 @@ fn the_s7_example_exchanges_its_points_loses_its_cpu_and_finds_it_again() {
         assert_eq!(value(&runtime, "Cell.PressLink.State"), "Connected");
 
         the_switch_off_is_recorded(&runtime, &peer);
+
+        // The stop keeps the process, so that the events can be read.
+        runtime.ctl_ok(&["shutdown"]);
+        runtime.wait_until(WAIT, "the stop of the program", || {
+            runtime.ctl_ok(&["status"]).contains("state=stopped")
+        });
+        runtime.wait_until(WAIT, "the stop to be recorded", || {
+            events_of(&runtime, "s7:press1")
+                .last()
+                .is_some_and(|event| event["event"] == "closed" && event["error"] == "None")
+        });
+        the_stop_is_recorded(&runtime, &peer);
 
         runtime.ctl_ok(&["shutdown", "--exit"]);
         let status = runtime.wait_for_exit(WAIT);

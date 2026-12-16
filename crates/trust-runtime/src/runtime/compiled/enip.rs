@@ -58,7 +58,7 @@ impl CompiledRuntime {
     }
 
     /// Puts `records` into the event store at the current logical time.
-    fn push_enip_records(&self, records: Vec<EnipRecord>) {
+    pub(super) fn push_enip_records(&self, records: Vec<EnipRecord>) {
         if let Some(debug) = &self.debug {
             for record in records {
                 debug.push_runtime_event(RuntimeEvent::Enip {
@@ -67,15 +67,5 @@ impl CompiledRuntime {
                 });
             }
         }
-    }
-}
-
-impl Drop for CompiledRuntime {
-    /// The runtime shuts down: each cyclic connection ends its session, and what its link counted
-    /// and the end of its session reach the event store before the connection goes, so that
-    /// nothing is lost (specification 50 §5 item 7, §8 item 2).
-    fn drop(&mut self) {
-        let records = self.enip.shutdown();
-        self.push_enip_records(records);
     }
 }
