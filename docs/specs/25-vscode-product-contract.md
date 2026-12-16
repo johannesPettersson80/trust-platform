@@ -1407,7 +1407,12 @@ README that passes fails the check until it is taken off the list.
   without settings or adapter, and for an adapter on which the project's files
   configure no bus, or several; with the reason when no project folder is open
   or the project's files cannot be read. The canvas asks for the browse that a
-  pane sends with `browse_request` (§5.15). A failed browse that the runtime
+  pane sends with `browse_request` (§5.15). The project of a browse is the
+  runtime project of the active file's workspace folder, as the language server
+  finds it (`trust-lsp.projectRoot`: the folder when it holds `runtime.toml`,
+  else its `bundle` folder), else the first workspace folder; the browse runs
+  in it, so an OPC UA browse uses the certificate store that the runtime keeps
+  there (specification 11). A failed browse that the runtime
   does not classify (specification 11) is titled with what was browsed:
   `EtherCAT browse failed`, `OPC UA server browse failed` for the OPC UA
   server's globals, `ADS server browse failed`, and `OPC UA browse failed` for
@@ -2377,14 +2382,26 @@ file VS Code shows in Problems, the last Compile and the selected target's
 status, and shows the answer.
 
 - An error in a Structured Text source (`.st`, `.pou`) blocks a verb with
-  `Fix N error(s) to <verb>.`. An error in `runtime.toml` or `trust-lsp.toml`
-  (any letter case) blocks it with `Fix runtime.toml to <verb>.`, also beside
-  source errors. Errors in other files do not gate.
+  `Fix N error(s) to <verb>.`. An error in a configuration file blocks it with
+  `Fix <file> to <verb>.`, also beside source errors. The configuration files
+  are those whose text the runtime checks, `runtime.toml`, `io.toml`,
+  `simulation.toml`, `ads.toml` and `opcua_client.toml` (§12.3), and the
+  project's settings file by each of its names, `trust-lsp.toml`,
+  `.trust-lsp.toml` and `trustlsp.toml`, in any letter case. A file in a folder
+  of the HMI is none of them, whatever its name (`hmi/pages/io.toml`,
+  specification 14 §6.6.12). The reason names each configuration file in
+  error once, in that order, as a sentence lists them: `Fix runtime.toml and
+  io.toml to start.`, `Fix runtime.toml, io.toml and ads.toml to start.`.
+  Errors in other files do not gate.
 - Without errors in Problems, a failed Compile blocks the same way, by the kind
-  of its error issues: an issue about `runtime.toml` or `trust-lsp.toml`, or
-  whose code names the configuration (such as `config.resource`), is a settings
-  error, and the count is the report's error count. A Compile that passed, is
-  stale after a save or has not run blocks nothing.
+  of its error issues: an issue about a configuration file, or whose code names
+  the configuration (such as `config.resource`), is a settings error of its
+  file, else of `runtime.toml`, and the count is the report's error count. A
+  Compile that passed, is stale after a save or has not run blocks nothing.
+- (Until 14 December 2026, checklist G629, every settings error was named
+  `runtime.toml`, also one in `trust-lsp.toml`, and an error in `io.toml`,
+  `simulation.toml`, `ads.toml`, `opcua_client.toml`, `.trust-lsp.toml` or
+  `trustlsp.toml` in Problems did not gate.)
 - Only Start is gated as the primary action. The sidebar's Update running
   simulation is gated by Problems and the last Compile; the
   `trust-lsp.debug.reload` command by Problems alone.
@@ -3515,7 +3532,9 @@ that its easier to read them".)
   A program's `VAR_GLOBAL` is a global, named by its own name, as the runtime
   lifts it into the global table (specification 10); a namespace's global is
   named below its namespace, `Utility.Pressure`, as it keeps its qualified
-  name. The underline follows the program: it comes and goes as the sources
+  name, and so is the `VAR_GLOBAL` of a program that a namespace declares:
+  `Cell.Shared`, not `Shared`, for `PROGRAM Filler` in `NAMESPACE Cell`. The
+  underline follows the program: it comes and goes as the sources
   change, an open source as it is typed. An empty text is not underlined, nor
   is a name of a file in a folder whose program the editor does not analyse.
   It is not the runtime's refusal of the file's text (§12.3), and both show

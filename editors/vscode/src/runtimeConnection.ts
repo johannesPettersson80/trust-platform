@@ -48,6 +48,11 @@ export async function workspaceProjectDir(folder?: vscode.WorkspaceFolder): Prom
   return answer.ok ? answer.runtimeProject ?? undefined : undefined;
 }
 
+/** The runtime project of `resource`'s workspace folder, else of the first workspace folder. */
+export async function resourceProjectDir(resource?: vscode.Uri): Promise<string | undefined> {
+  return workspaceProjectDir(workspaceFolderOf(resource));
+}
+
 /** The endpoint and token for the workspace's runtime now. */
 export async function resolveRuntimeConnection(
   resource?: vscode.Uri

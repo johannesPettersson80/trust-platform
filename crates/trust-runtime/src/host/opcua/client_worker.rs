@@ -459,6 +459,8 @@ const OPCUA_SESSION_POLL_MS: u64 = 10;
 
 #[cfg(feature = "opcua-wire")]
 pub struct OpcUaWireClientTransport {
+    /// The client's certificate store ([`opcua_client_pki_dir`]).
+    pki_dir: std::path::PathBuf,
     session: Option<std::sync::Arc<::opcua::sync::RwLock<::opcua::client::prelude::Session>>>,
     /// The thread that runs the session's loop, and the sender that stops the loop.
     runner: Option<(
@@ -471,9 +473,12 @@ pub struct OpcUaWireClientTransport {
 
 #[cfg(feature = "opcua-wire")]
 impl OpcUaWireClientTransport {
+    /// A transport whose sessions use the client's certificate store `pki_dir`: the store of the
+    /// runtime's project, [`opcua_client_pki_dir`] (specification 11).
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(pki_dir: std::path::PathBuf) -> Self {
         Self {
+            pki_dir,
             session: None,
             runner: None,
             publishing_interval_ms: 250,
@@ -515,13 +520,6 @@ fn monitored_value(
 }
 
 #[cfg(feature = "opcua-wire")]
-impl Default for OpcUaWireClientTransport {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[cfg(feature = "opcua-wire")]
 impl OpcUaClientTransport for OpcUaWireClientTransport {
     fn connect(
         &mut self,
@@ -531,12 +529,11 @@ impl OpcUaClientTransport for OpcUaWireClientTransport {
         let _ = self.disconnect();
         self.publishing_interval_ms = connection.poll_interval_ms;
         let session = connect_opcua_client_session(
+            &self.pki_dir,
             connection.endpoint_url.as_str(),
             connection.security,
             &connection.auth,
             connection.trust_server_certificate,
-            "truST OPC UA runtime client",
-            "urn:trust:runtime:opcua:persistent-client",
         )
         .map_err(|err| OpcUaClientBridgeError::transport(err.to_string()))?;
         {

@@ -82,8 +82,13 @@ fn start_opcua_client_runtime(
     runtime: &mut trust_runtime::CompiledRuntime,
     bundle: &RuntimeBundle,
 ) -> anyhow::Result<()> {
+    // Every connection keeps the client's one identity in the project's certificate store, which a
+    // restart and a deployment keep (specification 11).
+    let pki_dir = trust_runtime::opcua::opcua_client_pki_dir(Some(bundle.root.as_path()));
     start_opcua_client_runtime_with_factory(runtime, bundle, |_connection| {
-        Ok(trust_runtime::opcua::OpcUaWireClientTransport::new())
+        Ok(trust_runtime::opcua::OpcUaWireClientTransport::new(
+            pki_dir.clone(),
+        ))
     })
 }
 
