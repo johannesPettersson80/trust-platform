@@ -23,6 +23,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 use smol_str::SmolStr;
 use trust_runtime::bundle_template::{build_io_config_auto, render_io_toml, render_runtime_toml};
+use trust_runtime::native::rust_pous::{write_declarations, Written};
 use trust_runtime_client::ControlClient;
 use wasmi::{Engine, ExternType, Module, ValType};
 
@@ -63,6 +64,61 @@ doubled := level * 2;
 scans := scans + 1;
 total := total + 1;
 total_out := total;
+END_PROGRAM
+
+CONFIGURATION Plant
+RESOURCE Controller ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM Main WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+";
+
+/// A crate of Rust POUs (specification 48 §6): a function block that counts its calls in its
+/// instance, and a function that triples its input.
+const RUST_POUS: &str = r#"#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+use trust_plc::prelude::*;
+
+/// Counts its calls.
+#[trust_fb(name = "CALL_COUNTER")]
+#[budget("1us")]
+pub struct CallCounter {
+    #[output] pub count: i32,
+}
+
+impl Body for CallCounter {
+    fn body(&mut self, cx: &mut Cx) -> Result<(), Fault> {
+        self.count = checked::add(cx, self.count, 1)?;
+        Ok(())
+    }
+}
+
+/// Three times its input, wrapping as a DINT's arithmetic does.
+#[trust_function(name = "TRIPLED")]
+#[budget("1us")]
+pub fn tripled(_cx: &mut Cx, a: i32) -> Result<i32, Fault> {
+    Ok(a.wrapping_mul(3))
+}
+"#;
+
+/// A program that calls the Rust POUs of [`RUST_POUS`] at each scan and writes what they give to
+/// the output image: `scans` bytes 0 to 3, the counter's count bytes 4 to 7 and `TRIPLED` of the
+/// count, `times_three`, bytes 8 to 11. A variable never takes a POU's name: Structured Text's
+/// names ignore case, and `tripled` would hide the function `TRIPLED`.
+const RUST_PROGRAM: &str = "\
+PROGRAM Main
+VAR
+    counter : CALL_COUNTER;
+    scans AT %QD0 : DINT;
+    calls AT %QD4 : DINT;
+    times_three AT %QD8 : DINT;
+END_VAR
+scans := scans + 1;
+counter();
+calls := counter.count;
+times_three := TRIPLED(a := calls);
 END_PROGRAM
 
 CONFIGURATION Plant
@@ -151,6 +207,27 @@ impl Project {
         );
         assert_ne!(debug, text, "the settings name the control mode");
         std::fs::write(&path, debug).expect("runtime.toml");
+        self
+    }
+
+    /// Adds the crate `lib` of Rust POUs in the project's `rust` folder, with the declarations that
+    /// `trust-dev rust declarations` writes (specification 48 §4, RU-24).
+    fn with_crate(self, lib: &str) -> Self {
+        let manifest = format!(
+            "[package]\nname = \"wasm-pous\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\ntrust-plc = \"={}\"\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        for (path, text) in [
+            ("rust/Cargo.toml", manifest.as_str()),
+            ("rust/src/lib.rs", lib),
+        ] {
+            let file = self.folder.join(path);
+            std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
+            std::fs::write(file, text).expect("the file");
+        }
+        let written = write_declarations(&self.folder);
+        assert!(matches!(written, Ok(Written::Wrote(_))), "{written:?}");
         self
     }
 
@@ -626,4 +703,37 @@ fn simulation_scans_on_scaled_time() {
     let scans = double(&device.outputs(), 4);
     device.host().run_for(SECOND_NS);
     assert_eq!(double(&device.outputs(), 4) - scans, 200);
+}
+
+/// Specification 48 RU-82 and specification 44 §4.4: a project with Rust POUs builds for the
+/// WebAssembly target, and its module runs in the instance as a Structured Text program's does. The
+/// Rust function block keeps its count in its instance from scan to scan, and the Rust function
+/// returns its result: after n scans the count is n and `TRIPLED` gives 3n. Catches a build that
+/// refuses the crate or leaves it out, a module the instance cannot bind, and a block whose count
+/// does not live in the program's instance (a count that starts again at each scan).
+#[test]
+fn a_program_with_rust_pous_runs_in_the_instance() {
+    let module = compiled();
+    let (_, container) = Project::new("rust-pous", RUST_PROGRAM, "simulated")
+        .with_crate(RUST_POUS)
+        .build();
+    let mut device = Device::boot(&module, new_storage(), 0, 1);
+    device.install_and_start(&container);
+    device.host().run_for(SECOND_NS / 10);
+    let image = device.outputs();
+    let scans = double(&image, 0);
+    assert!(
+        scans >= 10,
+        "a tenth of a second holds ten scans of 10 ms: {scans}"
+    );
+    assert_eq!(
+        double(&image, 4),
+        scans,
+        "the counter counts each scan's call"
+    );
+    assert_eq!(
+        double(&image, 8),
+        3 * scans,
+        "TRIPLED returns three times the count"
+    );
 }

@@ -10,7 +10,7 @@ other tools work with it once the host carries the link to them.
 | Task | Command or file |
 | --- | --- |
 | Build the runtime's module | `cargo build -p trust-platform-wasm --target wasm32-unknown-unknown --profile wasm-release` |
-| Build a program for it | `trust-runtime build --target wasm32v1-none` |
+| Build a program for it | `trust-runtime build --target wasm32v1-none`, with its Rust POUs as for every target |
 | Install the program | `transfer.begin`, `transfer.part` and `program.install` over the host's link, as on a chip |
 | Run a device on this computer | `node crates/trust-platform-wasm/js/trust-node.mjs <module> --storage <folder> --listen unix://<socket>` |
 | Host it in JavaScript | `crates/trust-platform-wasm/js/trust-host.mjs`, for browsers, Node.js, Deno and Bun |
@@ -51,6 +51,13 @@ The module is `target/wasm32-unknown-unknown/wasm-release/trust_platform_wasm.wa
 
 Specification 44 NX-19 gives each function's arguments, results and rules. The host checks every
 pointer and length it is given, and never calls the instance from inside one of its imports.
+
+## The Program
+
+`trust-runtime build --target wasm32v1-none` builds the project's program into a WebAssembly module
+that the runtime's module binds, as a chip's runtime loads a program built for its CPU. A project
+with [Rust POUs](../develop/rust-pous.md) builds the same way: its crate compiles into the program's
+module, and the build refuses the same Rust as on every target, naming the POU or the `static`.
 
 ## The Process Image
 

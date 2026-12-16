@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.76 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.77 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -307,9 +307,11 @@ module's functions and calls, and refuses a module that can panic. It then check
 its linker names removed, by the rules a WebAssembly host's runtime checks it by before the host
 binds it (NX-18), with the same code (`trust_runtime_core::native::wasm_module`), and refuses one
 that breaks a rule with `a WebAssembly host would refuse the program: <reason>`: an image the build
-accepts is never refused for its module at install. A project with Rust POUs does
-not build for this target, since Rust in the scan is native code only (specification 48 RU-04).
-No computer or chip of the table above loads such an image.
+accepts is never refused for its module at install. A project with Rust POUs builds for this
+target as for every other (specification 48 RU-82): the project's crate compiles into the module as
+a library a host instantiates, with the same flags, and the build checks the linked module by
+specification 48 §9.4, reading a `static` that changes from the module's named data segments. No
+computer or chip of the table above loads such an image.
 
 ### 4.5 Compiler flags
 
@@ -2669,6 +2671,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.74 | 16 December 2026 | §12.3: a device holds an online change in memory because it writes no flash while a program runs; a computer installs the change as its installed program (specification 34 §11.3, which no longer keeps every online change in memory). |
 | 0.75 | 16 December 2026 | §8.10, NX-20: what changes the host interface's version and the host's refusal of an instance of another version; no maximum on the instance's memory and table, and the refusals of a program that does not fit; where a host that debugs runs an instance, a browser in a dedicated worker of a cross-origin isolated page. |
 | 0.76 | 16 December 2026 | §8.10, NX-21: the host for JavaScript engines that truST ships, with its links within a thread and between threads, and a device on the computer under Node.js with its clients, storage and reboots; NX-17 says that truST holds no host product's code. |
+| 0.77 | 16 December 2026 | §4.4: a project with Rust POUs builds for the WebAssembly target as for every other, checked by specification 48 §9.4 (specification 48 0.19, RU-04, RU-82). |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

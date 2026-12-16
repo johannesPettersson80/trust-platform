@@ -11,7 +11,9 @@ use wasmparser::{ExternalKind, KnownCustom, Name, Operator, Parser, Payload, Typ
 use super::{
     call_graph::{demangled, CallGraph, Function},
     module::Module,
-    panics, stack, stack_frames, NativeError,
+    module_rules, panics,
+    rust_pous::RustCrate,
+    stack, stack_frames, NativeError,
 };
 
 /// An entry name is independent of the program's spelling and the linker's function order.
@@ -24,18 +26,44 @@ pub(super) fn export_entries(source: &mut String, entries: &[String]) {
     }
 }
 
-/// The linked module of a Structured Text program as the image's code, and its stack bound. A
-/// project with Rust POUs never reaches it: the build refuses it first (specification 48 RU-04).
+/// The linked module of a program as the image's code, and its stack bound. A module that holds
+/// the project's crate `krate` keeps the rules of Rust in the scan, checked as on a CPU
+/// (specification 48 §9.4).
 pub(super) fn linked(
     mut bytes: Vec<u8>,
     symbols: &[String],
     remarks: &str,
+    krate: Option<&RustCrate>,
 ) -> Result<(Module, stack::StackFigure), NativeError> {
-    let (graph, exports, names) = calls(&bytes)?;
-    if !panics::panic_calls(&graph).is_empty() {
-        return Err(NativeError::Module(
-            "the WebAssembly program can panic".into(),
-        ));
+    let Linked {
+        graph,
+        exports,
+        names,
+        segments,
+        data,
+    } = calls(&bytes)?;
+    match krate {
+        Some(krate) => {
+            // Each data segment is named, so that a `static` that changes is found by its name
+            // (specification 48 RU-13).
+            if segments.len() != usize::try_from(data).unwrap_or(usize::MAX) {
+                return Err(NativeError::Module(format!(
+                    "the WebAssembly module names {} of its {data} data segments",
+                    segments.len()
+                )));
+            }
+            let statics = segments
+                .iter()
+                .filter_map(|segment| module_rules::wasm_changing_static(segment))
+                .collect();
+            module_rules::check(statics, &graph, krate)?;
+        }
+        None if !panics::panic_calls(&graph).is_empty() => {
+            return Err(NativeError::Module(
+                "the WebAssembly program can panic".into(),
+            ));
+        }
+        None => {}
     }
 
     let entries: Vec<_> = (0..symbols.len())
@@ -84,14 +112,28 @@ fn malformed(error: wasmparser::BinaryReaderError) -> NativeError {
     NativeError::Module(error.to_string())
 }
 
-type LinkInfo = (CallGraph, HashMap<String, u32>, std::ops::Range<usize>);
+/// What the build reads of a linked module.
+struct Linked {
+    /// Its direct calls between its functions, named by its name section.
+    graph: CallGraph,
+    /// Its exported functions by name.
+    exports: HashMap<String, u32>,
+    /// The bytes of its name section, which the image leaves out.
+    names: std::ops::Range<usize>,
+    /// The names of its data segments, in their order.
+    segments: Vec<String>,
+    /// How many data segments it has.
+    data: u32,
+}
 
-fn calls(bytes: &[u8]) -> Result<LinkInfo, NativeError> {
+fn calls(bytes: &[u8]) -> Result<Linked, NativeError> {
     let mut graph = CallGraph::default();
     let mut exports = HashMap::new();
     let mut previous_end = 8;
     let mut symbols = None;
     let mut count = 0;
+    let mut data = 0;
+    let mut segments = Vec::new();
     for payload in Parser::new(0).parse_all(bytes) {
         let payload = payload.map_err(malformed)?;
         let start = previous_end;
@@ -118,6 +160,7 @@ fn calls(bytes: &[u8]) -> Result<LinkInfo, NativeError> {
                     }
                 }
             }
+            Payload::DataSection(section) => data = section.count(),
             Payload::CodeSectionEntry(body) => {
                 for op in body.get_operators_reader().map_err(malformed)? {
                     if let Operator::Call { function_index } = op.map_err(malformed)? {
@@ -132,18 +175,26 @@ fn calls(bytes: &[u8]) -> Result<LinkInfo, NativeError> {
                     return Err(NativeError::Module("invalid WebAssembly names".into()));
                 };
                 for names in names {
-                    if let Name::Function(map) = names.map_err(malformed)? {
-                        for symbol in map {
-                            let symbol = symbol.map_err(malformed)?;
-                            let address = u64::from(symbol.index);
-                            graph.functions.push(Function {
-                                start: address,
-                                end: address + 1,
-                                raw: symbol.name.into(),
-                                name: demangled(symbol.name),
-                                thumb: false,
-                            });
+                    match names.map_err(malformed)? {
+                        Name::Function(map) => {
+                            for symbol in map {
+                                let symbol = symbol.map_err(malformed)?;
+                                let address = u64::from(symbol.index);
+                                graph.functions.push(Function {
+                                    start: address,
+                                    end: address + 1,
+                                    raw: symbol.name.into(),
+                                    name: demangled(symbol.name),
+                                    thumb: false,
+                                });
+                            }
                         }
+                        Name::Data(map) => {
+                            for segment in map {
+                                segments.push(segment.map_err(malformed)?.name.to_string());
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -164,7 +215,13 @@ fn calls(bytes: &[u8]) -> Result<LinkInfo, NativeError> {
             "incomplete WebAssembly function table".into(),
         ));
     }
-    Ok((graph, exports, symbols))
+    Ok(Linked {
+        graph,
+        exports,
+        names: symbols,
+        segments,
+        data,
+    })
 }
 
 #[cfg(test)]

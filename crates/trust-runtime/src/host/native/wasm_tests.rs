@@ -56,7 +56,7 @@ fn program(own_memory: bool, names: bool) -> Vec<u8> {
 fn a_module_the_hosts_runtime_takes_builds_without_its_linker_names() {
     // Catches a build that refuses a module the runtime would bind, or that keeps the linker's
     // names in the image's code.
-    let (module, _) = linked(program(false, true), &["MAIN".to_owned()], "")
+    let (module, _) = linked(program(false, true), &["MAIN".to_owned()], "", None)
         .expect("the module keeps every rule of NX-18");
     assert_eq!(module.code.code, program(false, false));
     assert_eq!(module.entries.len(), 1);
@@ -67,7 +67,7 @@ fn a_module_the_hosts_runtime_takes_builds_without_its_linker_names() {
 fn a_module_the_hosts_runtime_would_refuse_does_not_build() {
     // Catches a build that accepts a module of its own memory, which every WebAssembly host's
     // runtime refuses at install (NX-18 rule 2): the build and the runtime would have drifted.
-    let refused = linked(program(true, true), &["MAIN".to_owned()], "")
+    let refused = linked(program(true, true), &["MAIN".to_owned()], "", None)
         .err()
         .expect("the build refuses the module")
         .to_string();

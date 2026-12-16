@@ -782,15 +782,6 @@ fn build_sources(
         }) => (Some(project), Some(krate), Some((timing, root))),
         None => (None, None, None),
     };
-    // Rust in the scan is native code only, and WebAssembly in any form is refused (specification
-    // 48 RU-04), so a project with Rust POUs does not build for the WebAssembly target (44 §4.4).
-    if options.target == Target::Wasm && krate.is_some() {
-        return Err(NativeError::Compile(format!(
-            "a project with Rust POUs does not build for {}: Rust in the scan is native code only \
-             (specification 48 RU-04)",
-            triple(Target::Wasm)
-        )));
-    }
     let front = front_of(sources, tests, conversions, krate.as_ref())?;
     let mut prepared = prepare::generate(
         &front,
@@ -879,7 +870,7 @@ fn build_sources(
         }
     };
     let (module, stack) = if options.target == Target::Wasm {
-        wasm::linked(elf, &symbols, &remarks)?
+        wasm::linked(elf, &symbols, &remarks, krate.as_ref())?
     } else {
         if let Some(krate) = &krate {
             module_rules::check_elf(&elf, options.target, krate)?;
