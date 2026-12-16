@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 
+import { resourceProjectDir } from "../runtimeConnection";
 import type { RuntimeTarget } from "../runtimeTarget";
 import {
   presentCanvasReply,
@@ -56,7 +57,12 @@ export class NetworkCanvasProtocolActions {
     if (!browseSessionId || browseRequestId === undefined) {
       return;
     }
-    const projectDir = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    // The runtime project of the active file's workspace folder, as the language server finds it,
+    // in its `bundle` folder too: its files name the bus, and its certificate store is the one that
+    // the runtime trusts (specification 11). A folder without one stays the canvas's project.
+    const projectDir =
+      (await resourceProjectDir(vscode.window.activeTextEditor?.document.uri)) ??
+      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     // The browse that the pane runs is the server's (specification 25 §5.8 and §5.15): its
     // protocol, kind, target, connection name and EtherCAT bus, or why the pane lists nothing.
     const decided = await requestCanvasAct(

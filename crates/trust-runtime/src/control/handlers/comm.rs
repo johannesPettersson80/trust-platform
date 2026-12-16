@@ -45,9 +45,11 @@ pub(super) fn dispatch(request: &ControlRequest, state: &ControlState) -> Option
             request.params.clone(),
             state,
         ),
-        "comm.test" => {
-            super::super::comm_handlers::handle_comm_test(request.id, request.params.clone())
-        }
+        "comm.test" => super::super::comm_handlers::handle_comm_test(
+            request.id,
+            request.params.clone(),
+            state.project_root.as_deref(),
+        ),
         _ => return None,
     };
     Some(response)

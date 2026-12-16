@@ -766,8 +766,8 @@ END_PROGRAM
 
     /// Specification 14 §6.1.3: a position at a comment's first character is before it, and one right after a closed
     /// comment, or on the line after a line comment, is after it, where the statement list is offered. Catches a
-    /// comment that takes in the position just before or after it. A statement comes first in each body: in a body with
-    /// none, the position right after `END_VAR` gets the list of a VAR block, comment or not (G516).
+    /// comment that takes in the position just before or after it. A body without a statement is
+    /// `the_body_begins_after_the_last_end_var`'s.
     #[test]
     fn completion_beside_a_comment_offers_what_the_place_takes() {
         for source in [
@@ -785,6 +785,52 @@ END_PROGRAM
         }
     }
 
+    /// Specification 14 §6.1.2: a POU's body begins after the `END_VAR` of its last VAR block, so a position there is a
+    /// statement start, also in a body without a statement yet and beside a comment: completion offers the statement
+    /// list, with the POU's variable `counter`, and not the VAR block's `RETAIN`. Between two VAR blocks it offers the
+    /// list of a VAR block, with `RETAIN` and without `counter`; in a VAR block whose `END_VAR` is not typed yet, before
+    /// the POU's end or at the end of the text, it offers no statement list, so no `counter`. Catches the first line of
+    /// a new body offered the list of a VAR block, because the whitespace after `END_VAR` belongs to the VAR block's
+    /// node (G516), and a VAR block that is still being typed taken for the body.
+    #[test]
+    fn the_body_begins_after_the_last_end_var() {
+        let in_body = [
+            in_program("    |"),
+            in_program("    // the body\n    |"),
+            in_program("    |\n    // the body"),
+            in_program("    (* the body *)\n    |"),
+            "FUNCTION_BLOCK Pump\nVAR_INPUT\n    counter : INT;\nEND_VAR\nVAR\n    level : INT;\nEND_VAR\n    |\nEND_FUNCTION_BLOCK\n"
+                .to_string(),
+        ];
+        for source in in_body {
+            let labels = labels_at(&source);
+            assert!(
+                labels.iter().any(|label| label == "counter"),
+                "counter missing in the body of:\n{source}\n{labels:?}"
+            );
+            assert!(
+                !labels.iter().any(|label| label == "RETAIN"),
+                "the list of a VAR block in the body of:\n{source}\n{labels:?}"
+            );
+        }
+        let between = "PROGRAM Main\nVAR\n    counter : INT;\nEND_VAR\n    |\nVAR_TEMP\n    scratch : INT;\nEND_VAR\n    counter := 1;\nEND_PROGRAM\n";
+        let labels = labels_at(between);
+        assert!(
+            labels.iter().any(|label| label == "RETAIN"),
+            "RETAIN missing between the VAR blocks of:\n{between}\n{labels:?}"
+        );
+        for source in [
+            between,
+            "PROGRAM Main\nVAR\n    counter : INT;\n    |\nEND_PROGRAM\n",
+            "PROGRAM Main\nVAR\n    counter : INT;\n    |",
+        ] {
+            let labels = labels_at(source);
+            assert!(
+                !labels.iter().any(|label| label == "counter"),
+                "the statement list in the declarations of:\n{source}\n{labels:?}"
+            );
+        }
+    }
     /// Specification 14 §6.1.3: completion offers nothing in a string literal: narrow, wide, typed, empty, with a
     /// malformed escape, or whose closing quote is not typed yet, which runs to the end of its line. Catches the list of
     /// the expression around the literal offered in it (G504), and a typed literal's template offered over the text

@@ -131,6 +131,10 @@ pub enum CommAction {
         /// Trust-store action.
         #[arg(value_enum)]
         action: CommOpcUaTrustAction,
+        /// Project whose OPC UA client certificate store to use; without it, the store of an
+        /// operation without a project.
+        #[arg(long = "project", alias = "bundle")]
+        project: Option<PathBuf>,
         /// Print machine-readable JSON.
         #[arg(long, action = ArgAction::SetTrue)]
         json: bool,

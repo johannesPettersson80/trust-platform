@@ -13,7 +13,7 @@ use tower_lsp::lsp_types::*;
 use tower_lsp::LanguageServer;
 
 use super::super::StLanguageServer;
-use super::{open_example, open_project, range, MAIN, SOURCES};
+use super::{declared, definition, open_example, open_project, position, range, MAIN, SOURCES};
 use crate::handlers;
 use crate::test_support::{initialize_test_client, test_client, test_client_with_socket};
 
@@ -530,6 +530,61 @@ async fn the_underline_follows_a_background_pass_of_the_index() {
     while !next_underlines(&mut published, &runtime).await.is_empty() {}
 }
 
+/// To a client that does not pull diagnostics, the underline follows a source renamed on disk
+/// (specification 14 §6.6.12): the mesh's `Extra.Flow` is not underlined while `src/Extra.st`
+/// declares the namespace `Extra` with its global `Flow`, and is underlined once that file is
+/// renamed `src/Extra.txt`, which is no source, by a rename that comes without a change of the
+/// watched files. Catches a rename that publishes again only the sources' diagnostics, as until 14
+/// December 2026 (checklist G661).
+#[tokio::test(flavor = "current_thread")]
+async fn the_underline_follows_a_source_renamed_on_disk() {
+    let (client, mut service, socket) = test_client_with_socket();
+    initialize_test_client(&mut service).await;
+    let mut published = gathered(socket);
+    let server = StLanguageServer::new(client);
+    let folder = trust_test_support::unique_temp_path("config-names-renamed");
+    let runtime_toml = "[runtime.mesh]\npublish = [\"Extra.Flow\"]\n";
+    write_project(&folder, runtime_toml);
+    let source = folder.join("src").join("Extra.st");
+    std::fs::write(
+        &source,
+        "NAMESPACE Extra\nVAR_GLOBAL\n    Flow : REAL;\nEND_VAR\nEND_NAMESPACE\n",
+    )
+    .expect("the source of Extra");
+    index_folder(&server, &folder).await;
+    let runtime = Url::from_file_path(folder.join("runtime.toml")).expect("a file URI");
+    open(&server, &runtime, "toml", runtime_toml).await;
+    assert_eq!(
+        next_underlines(&mut published, &runtime).await,
+        vec![],
+        "src/Extra.st declares Extra.Flow"
+    );
+
+    let renamed = folder.join("src").join("Extra.txt");
+    std::fs::rename(&source, &renamed).expect("the rename on disk");
+    server
+        .did_rename_files(RenameFilesParams {
+            files: vec![FileRename {
+                old_uri: Url::from_file_path(&source)
+                    .expect("a file URI")
+                    .to_string(),
+                new_uri: Url::from_file_path(&renamed)
+                    .expect("a file URI")
+                    .to_string(),
+            }],
+        })
+        .await;
+    assert_eq!(
+        next_underlines(&mut published, &runtime).await,
+        vec![warning(
+            runtime_toml,
+            "Extra.Flow",
+            "The program declares no variable `Extra`."
+        )],
+        "the renamed file is no source"
+    );
+}
+
 /// To a client that does not pull diagnostics, the underline follows the pass of the workspace's
 /// indexing that forms a project the server has not formed yet, which the opening of one of its
 /// sources starts in the background (specification 14 §6.6.12, §7.6): the project folder `plant`
@@ -581,6 +636,58 @@ async fn a_name_without_a_program_is_not_underlined() {
     assert_eq!(
         next_underlines(&mut published, &uri_of("io.toml")).await,
         vec![]
+    );
+}
+
+/// A program's `VAR_GLOBAL` in a namespace is named by its namespace's name and its own, as the
+/// runtime names it (specification 10): `Cell.Shared` in the mesh's `publish` and in an ADS
+/// point's `var` is not underlined, and goes to the declaration. `Shared` alone names no variable
+/// of the runtime, and `Cell.Shard` nothing in `Cell`, each with the message of specification 25
+/// §12.6. Catches `Cell.Shared` underlined as a name of nothing (checklist G665) and going
+/// nowhere, and `Shared` taken for it.
+#[tokio::test]
+async fn a_namespaced_programs_global_is_named_below_its_namespace() {
+    let server = StLanguageServer::new(test_client());
+    server.state.mark_index_first_pass_done();
+    server.state.set_diagnostic_pull_supported(true);
+    server.state.set_diagnostic_refresh_supported(true);
+    let source = "NAMESPACE Cell\nPROGRAM Filler\nVAR_GLOBAL\n    Shared : INT := 3;\nEND_VAR\nEND_PROGRAM\nEND_NAMESPACE\n";
+    let runtime_toml = "[runtime.mesh]\npublish = [\"Cell.Shared\", \"Shared\", \"Cell.Shard\"]\n";
+    let ads_toml =
+        "[[connections]]\nname = \"line1\"\n\n[[connections.points]]\nvar = \"Cell.Shared\"\n";
+    let uri_of = open_project(
+        &server,
+        &[("src/Cell.st", source)],
+        &[("runtime.toml", runtime_toml), ("ads.toml", ads_toml)],
+    )
+    .await;
+    assert_eq!(
+        underlines(&pulled(&server, uri_of("runtime.toml")).await),
+        vec![
+            warning(
+                runtime_toml,
+                "Shared",
+                "The program declares no variable `Shared`."
+            ),
+            warning(
+                runtime_toml,
+                "Cell.Shard",
+                "Namespace `Cell` has no `Shard`."
+            ),
+        ]
+    );
+    assert_eq!(
+        underlines(&pulled(&server, uri_of("ads.toml")).await),
+        vec![]
+    );
+    assert_eq!(
+        definition(
+            &server,
+            uri_of("runtime.toml"),
+            position(runtime_toml, "\"Cell.Shared\"", "Shared")
+        )
+        .await,
+        declared(&uri_of, "src/Cell.st", source, "Shared : INT", "Shared")
     );
 }
 
