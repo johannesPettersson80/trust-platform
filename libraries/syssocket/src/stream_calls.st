@@ -71,7 +71,8 @@ END_VAR
 END_FUNCTION
 
 (* Gives a socket its local address: a datagram socket opens on it, and a stream socket keeps it for
-   SysSockListen. *)
+   SysSockListen. A socket that has its address already, from a bind, a connect or an accept,
+   answers ERR_PARAMETER, as an operating system's bind() refuses it, and stays as it was. *)
 FUNCTION SysSockBind : RTS_IEC_RESULT
 USING SysSocket;
 VAR_INPUT
@@ -95,7 +96,8 @@ END_VAR
         SysSockBind := Errors.ERR_SOCK_AFUNSUPPORTED;
         RETURN;
     END_IF;
-    IF (Info[n].Kind <> SlotKind#Stream AND Info[n].Kind <> SlotKind#Datagram) OR Info[n].Server OR Info[n].Bound THEN
+    IF (Info[n].Kind <> SlotKind#Stream AND Info[n].Kind <> SlotKind#Datagram) OR Info[n].Server OR Info[n].Bound
+       OR Info[n].Connecting THEN
         SysSockBind := Errors.ERR_PARAMETER;
         RETURN;
     END_IF;

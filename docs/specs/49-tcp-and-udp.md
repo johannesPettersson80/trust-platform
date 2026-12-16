@@ -1308,6 +1308,13 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
      (§6 item 1); for a stream socket it remembers them for `SysSockListen`. It answers `ERR_OK`;
      a refusal of the open (`NotAllowed`, `PortInUse`, `PortDenied`, §7) shows at the next call
      that reads or sends (D4). A second bind answers `ERR_PARAMETER`.
+     - A stream socket that connects or is connected cannot be bound, for the whole time that
+       `SysSockListen` below refuses it (after its connect failed or its connection ended too,
+       until the program closes it); an operating system's `bind()` refuses a socket that connects
+       or is connected with `EINVAL`. The call answers `ERR_PARAMETER`, as a second bind does, and
+       changes nothing: its connect or its connection goes on, and a later `SysSockConnect`
+       answers as it would have without the bind. A bind that the call took would make each later
+       `SysSockConnect` answer `ERR_NOT_SUPPORTED` while the connection works.
    - `SysSockConnect` enables the `Comm.TcpClient` on `Host` (the address, as dotted text) and
      `Port`. It answers by item 7.
    - `SysSockListen(h, backlog)` turns a bound stream socket into a listener and takes up to
