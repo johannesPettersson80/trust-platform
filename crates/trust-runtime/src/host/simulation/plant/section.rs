@@ -188,6 +188,13 @@ pub(super) struct PlantParametersSection {
     /// not rounded to whole steps, and at most 99997 plant steps, so 9999.7 s at a step of 100 ms.
     /// `integrator_dead_time` needs it; for `first_order_dead_time` absent means `0`.
     pub(super) dead_time_s: Option<f64>,
+    /// The longest dead time in seconds that the model holds commands for, so that a
+    /// `set_parameter` event or a `parameter` uncertainty may raise `dead_time_s` up to it while
+    /// the plant runs: a finite number, not below `dead_time_s`. A longer effective dead time
+    /// faults the plant. It counts toward the at most 99997 plant steps in place of `dead_time_s`.
+    /// For `first_order_dead_time` and `integrator_dead_time`. Absent: the longest dead time that
+    /// the file sets, in `dead_time_s` or in a `set_parameter` event.
+    pub(super) dead_time_max_s: Option<f64>,
     /// The input that the model sees until the first command has passed the dead time: a finite
     /// number. `integrator_dead_time` needs it; for `first_order_dead_time` absent means
     /// `input_bias`.
@@ -232,6 +239,7 @@ impl PlantParametersSection {
                 "input_bias",
                 "output_bias",
                 "dead_time_s",
+                "dead_time_max_s",
                 "initial_delayed_input",
             ],
             "first_order" => &["gain", "time_constant_s", "input_bias", "output_bias"],
@@ -241,6 +249,7 @@ impl PlantParametersSection {
                 "input_bias",
                 "output_bias",
                 "dead_time_s",
+                "dead_time_max_s",
                 "initial_delayed_input",
             ],
             "piecewise_linear" => &["input_points", "output_points"],
@@ -285,6 +294,7 @@ impl PlantParametersSection {
             ("d", self.d.is_some()),
             ("input_delays_s", self.input_delays_s.is_some()),
             ("dead_time_s", self.dead_time_s.is_some()),
+            ("dead_time_max_s", self.dead_time_max_s.is_some()),
             (
                 "initial_delayed_input",
                 self.initial_delayed_input.is_some(),
@@ -336,6 +346,22 @@ impl PlantParametersSection {
             ));
         }
         Ok((minimum, maximum))
+    }
+
+    /// The longest dead time of a delayed model whose dead time is `dead_time_s` (specification 46
+    /// §7.3): `dead_time_max_s` where the file gives it, finite and not below `dead_time_s`, else
+    /// `dead_time_s`, which the plant's `set_parameter` events raise once they are read.
+    pub(super) fn dead_time_maximum(&self, dead_time_s: f64) -> Result<f64, RuntimeError> {
+        let Some(maximum) = self.dead_time_max_s else {
+            return Ok(dead_time_s);
+        };
+        let maximum = finite("plants.parameters.dead_time_max_s", maximum)?;
+        if maximum < dead_time_s {
+            return invalid(format!(
+                "plants.parameters.dead_time_max_s {maximum} must not be below dead_time_s {dead_time_s}"
+            ));
+        }
+        Ok(maximum)
     }
 }
 

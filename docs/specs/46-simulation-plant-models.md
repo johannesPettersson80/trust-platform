@@ -342,8 +342,9 @@ The supported kinds are:
 `set_state` and `add_state` require an in-range state `channel` and `value`.
 `set_parameter` requires `parameter` and `value`, and the value shall lie in the
 range that Section 7 gives the parameter, such as a `time_constant_s` above
-zero: a value outside it rejects configuration, naming the plant, the event,
-the parameter, the value and the range. An uncertainty effect that later takes
+zero or a `dead_time_s` not above a `dead_time_max_s` that the file gives
+(Section 7.3): a value outside it rejects configuration, naming the plant, the
+event, the parameter, the value and the range. An uncertainty effect that later takes
 the parameter out of its range is a simulation fault (Section 12). (16 December
 2026, checklist G616: such a value loaded and faulted the plant only when its
 event acted.) `set_sensor_bias` requires an
@@ -497,12 +498,14 @@ Each plant may reserve at most `100000` live transport-history sample slots
 across all its input channels. A stored channel requires
 `ceil(delay_nanoseconds / plant_step_nanoseconds) + 3` slots, including its
 held-value anchor and step margin. A scalar delayed model has one stored
-channel. Continuous state space with any positive delay stores all its input
-channels, including the three-slot margin for a zero-delay channel; all-zero
-state-space delays require no history storage.
+channel, whose delay is its longest dead time, `dead_time_max_s` (Section 7.3).
+Continuous state space with any positive delay stores all its input channels,
+including the three-slot margin for a zero-delay channel; all-zero state-space
+delays require no history storage.
 
 The runtime shall check this aggregate using checked arithmetic after resolving
-the plant's own step override and before allocating history buffers. A finite
+the plant's own step override and the `set_parameter` events that set its
+longest dead time, and before allocating history buffers. A finite
 delay is not sufficient when its delay/step combination exceeds this budget.
 Excess capacity shall reject configuration with a clear `InvalidConfig` error
 naming transport history and the `100000` entry limit. Validation and allocation
@@ -738,6 +741,25 @@ uncertainty. It is represented by timestamped held samples and shall not be roun
 integer number of plant steps. Samples no longer needed to interpolate the
 zero-order-held delayed value may be discarded.
 
+Optional finite `dead_time_max_s`, not below `dead_time_s`, is the longest dead
+time that the model's command history holds. The effective dead time, which a
+`set_parameter` event or a `parameter` uncertainty effect may change while the
+plant runs (Sections 3.6 and 12), uses the command samples of its own value up
+to this maximum. When the file leaves `dead_time_max_s` out, it is the longest
+dead time that the file sets: `dead_time_s` and the value of each
+`set_parameter` event that names `dead_time_s` for the plant. A
+`set_parameter` value above a `dead_time_max_s` that the file gives rejects
+configuration (Section 3.6), and an effective dead time above `dead_time_max_s`
+is a simulation fault that names both values (Section 12): the runtime neither
+clips the dead time nor takes `initial_delayed_input` for a command sample that
+it no longer holds. `dead_time_max_s` sets the transport-history allocation
+(Section 5.1.1). It is a limit of the model, not a parameter that an event or
+an uncertainty effect names. (16 December 2026, checklist G714: the history
+held only `dead_time_s`, so that a dead time that an event or an uncertainty
+effect raised found no command sample once the run was longer than
+`dead_time_s`, and the model took `initial_delayed_input` in its place without
+a fault.)
+
 The delayed command replaces `u` in the `first_order` equation. When a delayed
 command transition falls strictly inside one fixed plant substep, that substep
 is divided at the transition timestamp and the exact first-order update is
@@ -774,7 +796,9 @@ them.)
 A scalar integrator with command transport delay. It has one input, one output
 and one state. `gain`, `input_bias` and `output_bias` use the integrator defaults.
 `dead_time_s` is required, finite and nonnegative; `initial_delayed_input` is
-required and finite. A file that leaves either out is rejected. (16 December
+required and finite. A file that leaves either out is rejected. Optional
+`dead_time_max_s` is the longest dead time that the command history holds, as
+in Section 7.3. (16 December
 2026, checklist G613: the runtime ran a delayed integrator without
 `dead_time_s` with a dead time of zero.)
 
@@ -1275,8 +1299,9 @@ drift.
 Parameter effects apply to a temporary parameter value for the current substep;
 they do not rewrite configuration. Multiple effects use declaration order.
 After applying effects, the parameter shall still satisfy its model-specific
-domain. A time constant made zero or negative, a negative damping ratio, or any
-nonfinite effective parameter is a simulation fault.
+domain. A time constant made zero or negative, a negative damping ratio, a dead
+time above the model's `dead_time_max_s` (Section 7.3), or any nonfinite
+effective parameter is a simulation fault.
 
 Scalar parameter names use their configuration spelling. State-space matrix
 elements use `a[row,column]`, `b[row,column]`, `c[row,column]`, or

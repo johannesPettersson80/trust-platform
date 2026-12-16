@@ -228,6 +228,7 @@ impl PlantInstance {
                         output_bias,
                         dead_time_s,
                         initial_delayed_input,
+                        ..
                     } => advance_fopdt(
                         &mut self.state[0],
                         self.model_time_nanos,

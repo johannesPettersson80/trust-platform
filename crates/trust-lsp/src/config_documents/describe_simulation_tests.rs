@@ -339,6 +339,11 @@ fn a_plants_settings_are_named_below_the_list_of_plants() {
              `[[0.0]]`.",
             "- **`damping_ratio`** · number: The damping ratio: 0 oscillates without end, below 1 \
              overshoots, 1 rises fastest without overshoot, and above 1 rises slower still.",
+            "- **`dead_time_max_s`** · number: The longest dead time in seconds that the model \
+             holds commands for, so that a `set_parameter` event or a `parameter` uncertainty may \
+             raise `dead_time_s` up to it while the plant runs: a finite number, not below \
+             `dead_time_s`. Default: the longest dead time that the file sets, in `dead_time_s` or \
+             in a `set_parameter` event.",
             "- **`dead_time_s`** · number: The dead time in seconds before a command reaches the \
              model: a finite number of at least 0, not rounded to whole steps, and at most 99997 \
              plant steps, so 9999.7 s at a step of 100 ms.",
@@ -382,6 +387,19 @@ fn a_plants_settings_are_named_below_the_list_of_plants() {
             "- **`viscous_friction_nm_s_per_rad`** · number: The viscous friction in newton metres \
              per radian per second: a torque against the motion of this times the speed. Default: \
              `0`.",
+        ])
+    );
+    assert_eq!(
+        hover(&["plants", "parameters", "dead_time_max_s"]),
+        shows(&[
+            "**`plants[].parameters.dead_time_max_s`** · number · optional",
+            "The longest dead time in seconds that the model holds commands for, so that a \
+             `set_parameter` event or a `parameter` uncertainty may raise `dead_time_s` up to it \
+             while the plant runs: a finite number, not below `dead_time_s`. A longer effective \
+             dead time faults the plant. It counts toward the at most 99997 plant steps in place \
+             of `dead_time_s`. For `first_order_dead_time` and `integrator_dead_time`.",
+            "**Default:** the longest dead time that the file sets, in `dead_time_s` or in a \
+             `set_parameter` event.",
         ])
     );
     assert_eq!(

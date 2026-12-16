@@ -21,6 +21,10 @@ pub(super) enum PlantModelConfig {
         input_bias: f64,
         output_bias: f64,
         dead_time_s: f64,
+        /// The longest dead time that the model's command history holds (specification 46 §7.3):
+        /// `dead_time_max_s`, or the longest dead time that the file sets. A limit of the model,
+        /// which no event or uncertainty changes.
+        dead_time_max_s: f64,
         initial_delayed_input: f64,
     },
     Integrator {
@@ -37,6 +41,10 @@ pub(super) enum PlantModelConfig {
         input_bias: f64,
         output_bias: f64,
         dead_time_s: f64,
+        /// The longest dead time that the model's command history holds (specification 46 §7.3):
+        /// `dead_time_max_s`, or the longest dead time that the file sets. A limit of the model,
+        /// which no event or uncertainty changes.
+        dead_time_max_s: f64,
         initial_delayed_input: f64,
     },
     GravityTank {
@@ -90,6 +98,39 @@ impl PlantModelConfig {
         }
     }
 
+    /// The dead time and the longest dead time of a delayed model (specification 46 §7.3,
+    /// §7.4.1); `None` for a model without a dead time.
+    pub(super) fn dead_time_and_maximum(&self) -> Option<(f64, f64)> {
+        match self {
+            Self::FirstOrderDeadTime {
+                dead_time_s,
+                dead_time_max_s,
+                ..
+            }
+            | Self::IntegratorDeadTime {
+                dead_time_s,
+                dead_time_max_s,
+                ..
+            } => Some((*dead_time_s, *dead_time_max_s)),
+            _ => None,
+        }
+    }
+
+    /// Raises the longest dead time of a delayed model to `dead_time_s` when that is longer: the
+    /// value of a `set_parameter` event of a plant whose file gives no `dead_time_max_s`
+    /// (specification 46 §7.3).
+    pub(super) fn hold_dead_time(&mut self, dead_time_s: f64) {
+        if let Self::FirstOrderDeadTime {
+            dead_time_max_s, ..
+        }
+        | Self::IntegratorDeadTime {
+            dead_time_max_s, ..
+        } = self
+        {
+            *dead_time_max_s = dead_time_max_s.max(dead_time_s);
+        }
+    }
+
     /// Restores values changed by events or uncertainty while retaining all
     /// matrix and lookup-table allocations created during activation.
     pub(super) fn reset_values_from(&mut self, nominal: &Self) {
@@ -131,6 +172,7 @@ impl PlantModelConfig {
                     output_bias,
                     dead_time_s,
                     initial_delayed_input,
+                    ..
                 },
                 Self::IntegratorDeadTime {
                     gain: source_gain,
@@ -138,6 +180,7 @@ impl PlantModelConfig {
                     output_bias: source_output_bias,
                     dead_time_s: source_dead_time,
                     initial_delayed_input: source_initial_delayed_input,
+                    ..
                 },
             ) => {
                 *gain = *source_gain;
@@ -218,6 +261,7 @@ impl PlantModelConfig {
                     output_bias,
                     dead_time_s,
                     initial_delayed_input,
+                    ..
                 },
                 Self::FirstOrderDeadTime {
                     gain: source_gain,
@@ -226,6 +270,7 @@ impl PlantModelConfig {
                     output_bias: source_output_bias,
                     dead_time_s: source_dead_time,
                     initial_delayed_input: source_initial_delayed_input,
+                    ..
                 },
             ) => {
                 *gain = *source_gain;

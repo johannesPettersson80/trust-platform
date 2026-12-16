@@ -20,6 +20,9 @@ fn lreal_bound_runtime(bindings: &[(&str, &str)]) -> CompiledRuntime {
     crate::runtime::bound_runtime(&typed)
 }
 #[cfg(test)]
+#[path = "plant/dead_time_tests.rs"]
+mod dead_time_tests;
+#[cfg(test)]
 #[path = "plant/discrete_tests.rs"]
 mod discrete_tests;
 #[path = "plant/effects.rs"]
@@ -211,6 +214,13 @@ pub(super) fn build_config(
     if max_substeps_per_cycle == 0 {
         return invalid("simulation.max_plant_substeps_per_cycle must be > 0");
     }
+    // A plant whose file gives no `dead_time_max_s` holds the longest dead time that the file
+    // sets, its `set_parameter` events' values among them (specification 46 §7.3).
+    let given_dead_time_maximum: Vec<String> = sections
+        .iter()
+        .filter(|section| section.parameters.dead_time_max_s.is_some())
+        .map(|section| section.id.clone())
+        .collect();
     let mut plants = sections
         .into_iter()
         .map(|section| section.into_config(default_step, master_seed))
@@ -244,11 +254,22 @@ pub(super) fn build_config(
             action: PlantEventAction::SetParameter { parameter, value },
         }) = plant.events.last()
         {
+            if parameter == "dead_time_s" && !given_dead_time_maximum.contains(&plant.id) {
+                plant.model.hold_dead_time(*value);
+            }
             check_parameter_event(&plant.id, &plant.model, *at_nanos, parameter, *value)?;
         }
     }
     for plant in &mut plants {
         plant.events.sort_by_key(|event| event.at_nanos);
+        // An event may have raised the longest dead time that the history holds (§5.1.1).
+        InputHistory::validate_configuration(
+            &plant.id,
+            &plant.model,
+            plant.discrete_state_space,
+            &plant.input_delays_nanos,
+            plant.step.as_nanos(),
+        )?;
     }
     plants.retain(|plant| plant.enabled);
     plants.sort_by(|left, right| left.id.as_bytes().cmp(right.id.as_bytes()));
@@ -454,6 +475,7 @@ impl PlantSection {
                         self.parameters.output_bias.unwrap_or(0.0),
                     )?,
                     dead_time_s,
+                    dead_time_max_s: self.parameters.dead_time_maximum(dead_time_s)?,
                     initial_delayed_input: finite(
                         "plants.parameters.initial_delayed_input",
                         self.parameters
@@ -507,6 +529,7 @@ impl PlantSection {
                         self.parameters.output_bias.unwrap_or(0.0),
                     )?,
                     dead_time_s,
+                    dead_time_max_s: self.parameters.dead_time_maximum(dead_time_s)?,
                     initial_delayed_input: finite(
                         "plants.parameters.initial_delayed_input",
                         self.parameters.initial_delayed_input.ok_or_else(|| {

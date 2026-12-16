@@ -169,9 +169,9 @@ the default; every number is finite.
 | --- | --- | --- | --- |
 | `static_gain` | 1 → 1 | 0 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`) |
 | `first_order` | 1 → 1 | 1 | `time_constant_s` (required, > 0), `gain`, `input_bias`, `output_bias` |
-| `first_order_dead_time` | 1 → 1 | 1 | those of `first_order`, `dead_time_s` (`0`, ≥ 0, at most 99997 plant steps), `initial_delayed_input` (`input_bias`) |
+| `first_order_dead_time` | 1 → 1 | 1 | those of `first_order`, `dead_time_s` (`0`, ≥ 0), `dead_time_max_s` (the longest dead time that the file sets; not below `dead_time_s`, at most 99997 plant steps), `initial_delayed_input` (`input_bias`) |
 | `integrator` | 1 → 1 | 1 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`), `state_minimum` and `state_maximum` (no limit; the minimum not above the maximum, and `initial_state` within them), which hold the state at the end of each plant step |
-| `integrator_dead_time` | 1 → 1 | 1 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`), `dead_time_s` (required, ≥ 0, at most 99997 plant steps), `initial_delayed_input` (required) |
+| `integrator_dead_time` | 1 → 1 | 1 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`), `dead_time_s` (required, ≥ 0), `dead_time_max_s` (as for `first_order_dead_time`), `initial_delayed_input` (required) |
 | `second_order` | 1 → 1 | 2 | `natural_frequency_rad_s` (required, > 0), `damping_ratio` (required, ≥ 0), `gain`, `input_bias`, `output_bias` |
 | `piecewise_linear` | 1 → 1 | 0 | `input_points` (required, at least two, increasing), `output_points` (required, as many) |
 | `gravity_tank` | 1 → 1 | 1 | `area_m2` (required, > 0), `outflow_coefficient_m2_sqrt_m_per_s` (required, ≥ 0) |
@@ -179,6 +179,16 @@ the default; every number is finite.
 | `robot_joint` | 1 → 2 | 2 | `inertia_kg_m2` (required, > 0), `friction_smoothing_rad_s` (required, > 0), `gravity_torque_nm`, `viscous_friction_nm_s_per_rad`, `coulomb_friction_nm` (each `0`, ≥ 0) |
 | `state_space` | m → p | n | `a` (n × n), `b` (n × m), `c` (p × n), `d` (p × m), all required; `input_delays_s` (one per command, `0`; in plant steps rounded up, at most 100000 less 3 per command in all) |
 | `discrete_state_space` | m → p | n | `a`, `b`, `c`, `d` as for `state_space`, with one update x = A·x + B·u per plant step |
+
+A delayed model keeps its commands for its longest dead time,
+`dead_time_max_s`, so that a `set_parameter` event or a `parameter`
+uncertainty may change `dead_time_s` while the plant runs. Where the file leaves
+`dead_time_max_s` out, it is the longest dead time that the file sets, in
+`dead_time_s` or in a `set_parameter` event. An event above a `dead_time_max_s`
+that the file gives refuses the file; an uncertainty that takes the dead time
+above `dead_time_max_s` faults the plant, naming both values. For a dead time
+that varies, such as a conveyor's at changing speeds, give `dead_time_max_s`
+the longest that the uncertainty may reach.
 
 The model equations, the actuator, uncertainty and validity tables, the random
 algorithm, the validation rules, and the numeric conformance oracles are

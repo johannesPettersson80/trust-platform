@@ -75,8 +75,9 @@ pub(super) fn model_supports_parameter(model: &PlantModelConfig, parameter: &str
 
 /// Refuses the `set_parameter` event of plant `id` at `at_nanos` unless `parameter` names a
 /// parameter of `model` and `value` lies in the range that specification 46 §7 gives it (§3.6): the
-/// refusal names the plant, the event, the parameter, the value and the range. An uncertainty that
-/// takes the parameter out of its range later still faults the plant when it acts (§12).
+/// refusal names the plant, the event, the parameter, the value and the range, which for a dead
+/// time ends at the model's `dead_time_max_s` (§7.3). An uncertainty that takes the parameter out
+/// of its range later still faults the plant when it acts (§12).
 pub(super) fn check_parameter_event(
     id: &str,
     model: &PlantModelConfig,
@@ -91,7 +92,22 @@ pub(super) fn check_parameter_event(
     if validate_effective_model(&changed).is_ok() {
         return Ok(());
     }
-    let range = match parameter {
+    let range = match (parameter, model.dead_time_and_maximum()) {
+        ("dead_time_s", Some((_, maximum))) if value >= 0.0 => {
+            format!("at most dead_time_max_s {maximum}")
+        }
+        _ => fixed_range(parameter).to_owned(),
+    };
+    invalid(format!(
+        "plant '{id}': the set_parameter event at {} ms sets {parameter} to {value}, which must be \
+         {range}",
+        at_nanos / 1_000_000
+    ))
+}
+
+/// The range that specification 46 §7 gives `parameter`, in words.
+fn fixed_range(parameter: &str) -> &'static str {
+    match parameter {
         "time_constant_s"
         | "natural_frequency_rad_s"
         | "area_m2"
@@ -104,12 +120,7 @@ pub(super) fn check_parameter_event(
         | "viscous_friction_nm_s_per_rad"
         | "coulomb_friction_nm" => "at least 0",
         _ => "in the range of its model",
-    };
-    invalid(format!(
-        "plant '{id}': the set_parameter event at {} ms sets {parameter} to {value}, which must be \
-         {range}",
-        at_nanos / 1_000_000
-    ))
+    }
 }
 
 pub(super) fn apply_parameter_overrides(
@@ -413,6 +424,17 @@ fn parse_matrix_parameter(name: &str) -> Option<(char, usize, usize)> {
 }
 
 fn validate_effective_model(model: &PlantModelConfig) -> Result<(), RuntimeError> {
+    if let Some((dead_time_s, dead_time_max_s)) = model.dead_time_and_maximum()
+        && dead_time_s > dead_time_max_s
+    {
+        return Err(RuntimeError::SimulationFault(
+            format!(
+                "effective dead_time_s {dead_time_s} exceeds dead_time_max_s {dead_time_max_s}, \
+                 the longest dead time that the plant's command history holds"
+            )
+            .into(),
+        ));
+    }
     let valid = match model {
         PlantModelConfig::StaticGain {
             gain,
@@ -433,6 +455,7 @@ fn validate_effective_model(model: &PlantModelConfig) -> Result<(), RuntimeError
             output_bias,
             dead_time_s,
             initial_delayed_input,
+            ..
         } => {
             [
                 gain,
@@ -463,6 +486,7 @@ fn validate_effective_model(model: &PlantModelConfig) -> Result<(), RuntimeError
             output_bias,
             dead_time_s,
             initial_delayed_input,
+            ..
         } => {
             [
                 gain,
