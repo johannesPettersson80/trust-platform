@@ -55,6 +55,7 @@ impl RuntimeBundle {
         };
         let ads = load_bundle_ads_config(&root, &runtime)?;
         let opcua_client = load_bundle_opcua_client_config(&root, &runtime)?;
+        let s7 = load_bundle_s7_config(&root, &runtime)?;
         let image = std::fs::read(&image_path).map_err(|err| {
             RuntimeError::InvalidBundle(
                 format!(
@@ -75,6 +76,8 @@ impl RuntimeBundle {
             ads_config_hash: ads.map(|loaded| loaded.config_hash),
             opcua_client: opcua_client.as_ref().map(|loaded| loaded.config.clone()),
             opcua_client_config_hash: opcua_client.map(|loaded| loaded.config_hash),
+            s7: s7.as_ref().map(|loaded| loaded.config.clone()),
+            s7_config_hash: s7.map(|loaded| loaded.config_hash),
             simulation,
             image,
         })
@@ -127,6 +130,11 @@ struct LoadedAdsConfig {
 
 struct LoadedOpcUaClientConfig {
     config: crate::opcua::OpcUaClientConfig,
+    config_hash: String,
+}
+
+struct LoadedS7Config {
+    config: crate::s7::S7Config,
     config_hash: String,
 }
 
@@ -189,6 +197,41 @@ fn load_bundle_opcua_client_config(
     let config_hash = crate::ads::diagnostics::sha256_evidence_hash(text.as_bytes());
     let config = crate::opcua::parse_opcua_client_toml(&text)?;
     Ok(Some(LoadedOpcUaClientConfig {
+        config,
+        config_hash,
+    }))
+}
+
+/// The connections of the bundle's `s7.toml`, when `[runtime.s7]` switches them on (specification
+/// 51 §4 item 5): the file is read and refused as a whole before any connection opens.
+fn load_bundle_s7_config(
+    root: &Path,
+    runtime: &RuntimeConfig,
+) -> Result<Option<LoadedS7Config>, RuntimeError> {
+    if !runtime.s7.enabled {
+        return Ok(None);
+    }
+    let config_path = if runtime.s7.config_path.is_relative() {
+        root.join(&runtime.s7.config_path)
+    } else {
+        runtime.s7.config_path.clone()
+    };
+    if !config_path.is_file() {
+        return Err(RuntimeError::InvalidBundle(
+            format!(
+                "runtime.s7.enabled=true but S7 config is missing at {}",
+                config_path.display()
+            )
+            .into(),
+        ));
+    }
+    let text = std::fs::read_to_string(&config_path).map_err(|err| {
+        RuntimeError::InvalidConfig(format!("{}: {err}", config_path.display()).into())
+    })?;
+    let config_hash = crate::ads::diagnostics::sha256_evidence_hash(text.as_bytes());
+    let config = crate::s7::parse_s7_toml(&text)
+        .map_err(|error| RuntimeError::InvalidConfig(error.0.into()))?;
+    Ok(Some(LoadedS7Config {
         config,
         config_hash,
     }))

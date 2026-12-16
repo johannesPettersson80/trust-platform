@@ -155,8 +155,9 @@ impl CompiledRuntime {
 
     /// Takes `allow`, `[runtime.sockets]`, as what the program's socket blocks may reach from
     /// their next attempt on, those of the blocks already connecting included (specification 49
-    /// §3).
+    /// §3). The program's S7 connections reach the same list (specification 51 §3).
     pub fn set_socket_allow_list(&mut self, allow: trust_runtime_core::sockets::SocketAllowList) {
+        self.s7.set_allow_list(allow.clone());
         self.sockets.set_allow_list(allow);
     }
 
@@ -169,10 +170,56 @@ impl CompiledRuntime {
     /// Closes the connection of every socket block of the program and stops every port listening:
     /// the resource stops, and each block connects or listens anew once the program runs and calls
     /// it again (specification 49 §4 item 7 and §5 item 6).
-    /// The bytes already handed to the network still go.
+    /// The bytes already handed to the network still go. The S7 connections close too, and open
+    /// again with the next scan (specification 51 §5 item 7).
     pub fn close_sockets(&mut self) {
         self.sockets.reset();
         self.record_socket_events();
+        self.close_s7();
+    }
+
+    /// Registers the connections of `config`, an `s7.toml`, whose points bind this program's
+    /// globals. Each connection's worker starts with the program's next scan (specification 51 §5
+    /// item 7). Nothing is registered when a point does not bind.
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::InvalidConfig`] for a point whose global the program does not declare, or
+    /// declares with another type (§4 item 6).
+    pub fn start_s7_connections(
+        &mut self,
+        config: &crate::s7::S7Config,
+    ) -> Result<(), RuntimeError> {
+        let mut bound = Vec::with_capacity(config.connections.len());
+        for connection in &config.connections {
+            let bindings = crate::s7::resolve_bindings(self, connection)?;
+            bound.push((connection, bindings));
+        }
+        for (connection, bindings) in bound {
+            self.s7.add_connection(connection.clone(), bindings);
+        }
+        Ok(())
+    }
+
+    /// Each S7 connection's link: its state, latest error, counters and the qualities of its
+    /// points (specification 51 §8 item 7 and §9).
+    #[must_use]
+    pub fn s7_status(&self) -> Vec<crate::s7::S7LinkStatus> {
+        self.s7.status()
+    }
+
+    /// Closes the S7 connections and hands what their links recorded as they closed to the event
+    /// store at the current logical time (specification 51 §8 item 2).
+    pub(super) fn close_s7(&mut self) {
+        let records = self.s7.reset();
+        if let Some(debug) = &self.debug {
+            for record in records {
+                debug.push_runtime_event(RuntimeEvent::S7 {
+                    record: Box::new(record),
+                    time: self.current_time,
+                });
+            }
+        }
     }
 
     /// Hands what the socket blocks' links recorded outside a scan, as their connections closed, to

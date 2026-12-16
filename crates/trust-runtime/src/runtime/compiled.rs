@@ -40,6 +40,7 @@ use super::ads_subsystem::AdsSubsystem;
 use super::metrics_subsystem::MetricsSubsystem;
 use super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::openot_telemetry::OpenOtTelemetrySubsystem;
+use super::s7_subsystem::S7Subsystem;
 use super::watchdog_subsystem::WatchdogSubsystem;
 use crate::debug::{DebugControl, RuntimeEvent};
 use crate::error::RuntimeError;
@@ -115,6 +116,9 @@ pub struct CompiledRuntime {
     /// The program's `Comm.TcpClient` and `Comm.TcpServer` blocks and their connections
     /// (specification 49).
     sockets: super::socket_subsystem::SocketSubsystem,
+    /// The connections of `s7.toml` and their points, which exchange with the program's globals
+    /// (specification 51).
+    s7: S7Subsystem,
     /// The `io.toml` drivers of the process I/O, which the access point after the inputs reaches
     /// while the scan holds the cycle.
     io_drivers: process_io::SharedDrivers,
@@ -276,6 +280,7 @@ impl CompiledRuntime {
             hmi: super::hmi_subsystem::HmiSubsystem::default(),
             links: super::link_subsystem::LinkSubsystem::new(),
             sockets: super::socket_subsystem::SocketSubsystem::default(),
+            s7: S7Subsystem::new(),
             io_drivers,
             last_task_runs: Vec::new(),
             identify: crate::io::IdentifyHandle::default(),
@@ -387,6 +392,7 @@ impl CompiledRuntime {
             physical_target: !simulated_target,
             links: replay.is_none().then_some(&mut self.links),
             sockets: replay.is_none().then_some(&mut self.sockets),
+            s7: replay.is_none().then_some(&mut self.s7),
             drivers: &self.io_drivers,
             input_len,
             trace: self.trace.as_mut(),
@@ -580,6 +586,9 @@ impl CompiledRuntime {
         // item 7 and §5 item 6). Their links record it (§8 item 2).
         self.sockets.reset();
         self.record_socket_events();
+        // The S7 connections end with the program's run, and open again with its next scan
+        // (specification 51 §5 item 7).
+        self.close_s7();
         // The HMI finds the restarted program's blocks again and withdraws the method commands
         // queued for it before the restart (specification 39 §21.2).
         self.hmi.program_changed();

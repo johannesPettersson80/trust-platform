@@ -21,6 +21,7 @@ use super::super::io_subsystem::IoDriverEntry;
 use super::super::link_subsystem::{LinkSources, LinkSubsystem};
 use super::super::metrics_subsystem::MetricsSubsystem;
 use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
+use super::super::s7_subsystem::S7Subsystem;
 use super::super::socket_subsystem::{SocketSubsystem, Written};
 use super::process_io::lock_drivers;
 use super::tags::{apply_input_tags, capture_output_tags, ExtraImages, TagLink};
@@ -77,6 +78,9 @@ pub(super) struct HostedCompiledScan<'a> {
     /// The program's socket blocks (specification 49); none in a replay, which has no
     /// network (specification 49 §11).
     pub(super) sockets: Option<&'a mut SocketSubsystem>,
+    /// The program's S7 connections (specification 51), whose values reach the program after its
+    /// inputs and leave it after its scan; none in a replay, which has no network.
+    pub(super) s7: Option<&'a mut S7Subsystem>,
     pub(super) drivers: &'a Mutex<Vec<IoDriverEntry>>,
     /// The bytes of the input image, the MQTT tags' included, which a link's test reads into.
     pub(super) input_len: usize,
@@ -367,6 +371,21 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 apply_input_tags(self.tags, self.extra, variables)?;
                 self.ads.apply_inputs_compiled(variables, now_ms)?;
                 self.opcua.apply_inputs_compiled(variables, now_ms)?;
+                // The S7 points' values and qualities reach the program, and what the connections
+                // recorded goes into the event store (specification 51 §5 item 3, §8 item 2).
+                if let Some(s7) = self.s7.as_deref_mut() {
+                    s7.apply_inputs(variables)?;
+                    s7.apply_blocks(&mut Access(variables));
+                    let records = s7.take_records();
+                    if let Some(debug) = &self.debug {
+                        for record in records {
+                            debug.push_runtime_event(RuntimeEvent::S7 {
+                                record: Box::new(record),
+                                time: now,
+                            });
+                        }
+                    }
+                }
                 // The program's socket blocks take what their connections did and the
                 // bytes that arrived before the program runs (specification 49, §4 item 2), and
                 // what their links recorded goes into the event store (§8 item 2). A recording
@@ -397,6 +416,7 @@ impl CycleHooks for HostedCompiledScan<'_> {
                             ads: &*self.ads,
                             opcua: &*self.opcua,
                             sockets: self.sockets.as_deref(),
+                            s7: self.s7.as_deref(),
                             input_len: self.input_len,
                         },
                         i64::try_from(now_ms).unwrap_or(i64::MAX),
@@ -412,6 +432,9 @@ impl CycleHooks for HostedCompiledScan<'_> {
             }
             CompiledAccessPoint::BeforeOutputs => {
                 capture_output_tags(self.tags, self.extra, variables)?;
+                if let Some(s7) = self.s7.as_deref_mut() {
+                    s7.capture_outputs(&*variables);
+                }
                 self.ads.capture_outputs_compiled(variables, now_ms)?;
                 self.opcua.capture_outputs_compiled(variables, now_ms)
             }

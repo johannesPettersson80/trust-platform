@@ -96,6 +96,7 @@ fn test_bundle() -> trust_runtime::config::RuntimeBundle {
             ads: trust_runtime::config::AdsRuntimeConfig::default(),
             ads_server: trust_runtime::ads::server::AdsServerRuntimeConfig::default(),
             opcua_client: trust_runtime::config::OpcUaClientRuntimeConfig::default(),
+            s7: trust_runtime::config::S7RuntimeConfig::default(),
             opcua: trust_runtime::opcua::OpcUaRuntimeConfig::default(),
             sockets: trust_runtime_core::sockets::SocketAllowList::default(),
             tasks: None,
@@ -108,6 +109,8 @@ fn test_bundle() -> trust_runtime::config::RuntimeBundle {
         ads_config_hash: None,
         opcua_client: None,
         opcua_client_config_hash: None,
+        s7: None,
+        s7_config_hash: None,
         simulation: None,
         image: Vec::new(),
     }

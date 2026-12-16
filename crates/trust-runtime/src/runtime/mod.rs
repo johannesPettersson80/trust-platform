@@ -23,6 +23,8 @@ mod opcua_client_subsystem;
 mod openot_alarm_records;
 mod openot_telemetry;
 pub mod program_access;
+mod s7_blocks;
+mod s7_subsystem;
 #[cfg(test)]
 mod safe_state_publish_tests;
 mod socket_subsystem;

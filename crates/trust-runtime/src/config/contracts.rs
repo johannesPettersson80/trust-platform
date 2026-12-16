@@ -54,6 +54,8 @@ pub struct RuntimeConfig {
     pub ads: AdsRuntimeConfig,
     pub ads_server: AdsServerRuntimeConfig,
     pub opcua_client: OpcUaClientRuntimeConfig,
+    /// `[runtime.s7]`: whether the S7 connections of `s7.toml` run (specification 51 §4).
+    pub s7: S7RuntimeConfig,
     pub opcua: OpcUaRuntimeConfig,
     /// `[runtime.sockets]`: what the program's socket blocks may reach (specification 49 §3).
     /// Empty, which allows nothing, when the project lists nothing.
@@ -563,6 +565,24 @@ impl Default for OpcUaClientRuntimeConfig {
     }
 }
 
+/// `[runtime.s7]`: the S7 connections (specification 51 §4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S7RuntimeConfig {
+    /// Whether the connections of `config_path` run. Absent: `false`.
+    pub enabled: bool,
+    /// The file with the connections and points; a relative path is in the project folder.
+    pub config_path: PathBuf,
+}
+
+impl Default for S7RuntimeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            config_path: PathBuf::from("s7.toml"),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct IoConfig {
     pub drivers: Vec<IoDriverConfig>,
@@ -585,6 +605,9 @@ pub struct RuntimeBundle {
     pub ads_config_hash: Option<String>,
     pub opcua_client: Option<crate::opcua::OpcUaClientConfig>,
     pub opcua_client_config_hash: Option<String>,
+    /// The connections of `s7.toml`, when `[runtime.s7]` switches them on (specification 51 §4).
+    pub s7: Option<crate::s7::S7Config>,
+    pub s7_config_hash: Option<String>,
     pub simulation: Option<SimulationConfig>,
     /// The project's program image, `program.tpi`, which the computer runs (specification 44 §8.8,
     /// NX-15).

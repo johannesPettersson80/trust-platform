@@ -15,12 +15,14 @@ use trust_runtime_core::sockets::client::LinkState as BlockState;
 use crate::ads::diagnostics::{AdsConnectionStatus, AdsConnectionStatusState};
 use crate::io::IoDriverHealth;
 use crate::opcua::{OpcUaClientConnectionState, OpcUaClientConnectionStatus};
+use crate::s7::{LinkKind as S7LinkKind, S7LinkStatus};
 use crate::value::{Duration, EnumValue, Value};
 
 use super::ads_subsystem::AdsSubsystem;
 use super::io_subsystem::{set_link_enabled, test_link, IoDriverEntry, LinkIo};
 use super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
+use super::s7_subsystem::S7Subsystem;
 use super::socket_subsystem::{SocketLink, SocketSubsystem, Written};
 
 /// The block the runtime fills (§4).
@@ -141,6 +143,23 @@ fn socket_reading(link: SocketLink) -> LinkReading {
         error: Some(link.last_error),
         response_ms: 0,
         detail: Some(link.detail),
+    }
+}
+
+/// An S7 connection's link (specification 51 §9): its state, its latest error and its `Detail`.
+fn s7_reading(link: &S7LinkStatus) -> LinkReading {
+    let state = match link.state {
+        S7LinkKind::Connecting => LinkState::Connecting,
+        S7LinkKind::Connected => LinkState::Connected,
+        S7LinkKind::Degraded => LinkState::Degraded,
+        S7LinkKind::Failed => LinkState::Failed,
+    };
+    LinkReading {
+        name: link.link.clone(),
+        state,
+        error: link.last_error.clone(),
+        response_ms: 0,
+        detail: Some(link.detail.clone()).filter(|detail| !detail.is_empty()),
     }
 }
 
@@ -360,6 +379,8 @@ pub(super) struct LinkSources<'a> {
     /// The program's TCP and UDP blocks, whose links the blocks show but neither switch nor test
     /// (§4 items 6 and 7).
     pub(super) sockets: Option<&'a SocketSubsystem>,
+    /// The program's S7 connections, whose links the blocks show (specification 51 §9).
+    pub(super) s7: Option<&'a S7Subsystem>,
     /// The size of the input image the drivers read, for a link test's spare image.
     pub(super) input_len: usize,
 }
@@ -394,6 +415,7 @@ impl LinkSubsystem {
             ads,
             opcua,
             sockets,
+            s7,
             input_len,
         } = links;
         if !self.find_blocks(&*program, now_ms) {
@@ -419,7 +441,8 @@ impl LinkSubsystem {
                 Some(Ok(time)) => format!("answered in {} ms", time.as_millis()),
                 Some(Err(error)) => error,
                 None if request.name.starts_with("ads:")
-                    || request.name.starts_with("opcua_client:") =>
+                    || request.name.starts_with("opcua_client:")
+                    || request.name.starts_with("s7:") =>
                 {
                     "a client connection is not tested this way".to_string()
                 }
@@ -447,6 +470,9 @@ impl LinkSubsystem {
         }
         if let Some(sockets) = sockets {
             readings.extend(sockets.links().into_iter().map(socket_reading));
+        }
+        if let Some(s7) = s7.filter(|s7| s7.connection_count() > 0) {
+            readings.extend(s7.status().iter().map(s7_reading));
         }
         self.apply(program, readings, tests, &resets, now_ms, record);
     }

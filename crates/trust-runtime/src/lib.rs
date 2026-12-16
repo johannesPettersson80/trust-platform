@@ -174,6 +174,11 @@ pub mod runtime_cloud;
 #[cfg(feature = "full")]
 #[path = "host/runtime_sources.rs"]
 pub mod runtime_sources;
+/// Siemens S7 communication: the connections of `s7.toml` and their cyclic exchange
+/// (specification 51).
+#[cfg(feature = "full")]
+#[path = "host/s7/mod.rs"]
+pub mod s7;
 /// Resource scheduling helpers and clocks.
 #[cfg(feature = "full")]
 pub mod scheduler;

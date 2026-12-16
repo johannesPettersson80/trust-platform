@@ -38,6 +38,7 @@ impl RuntimeToml {
             ads,
             ads_server,
             opcua_client,
+            s7,
             opcua,
             sockets: sockets_section,
         } = self.runtime;
@@ -96,6 +97,7 @@ impl RuntimeToml {
         let ads = parse_ads_section(ads)?;
         let ads_server = parse_ads_server_section(ads_server)?;
         let opcua_client = parse_opcua_client_section(opcua_client)?;
+        let s7 = parse_s7_section(s7)?;
         let opcua = parse_opcua_section(opcua)?;
         let sockets = sockets::allow_list(sockets_section)?;
 
@@ -155,6 +157,7 @@ impl RuntimeToml {
             ads,
             ads_server,
             opcua_client,
+            s7,
             opcua,
             sockets,
             tasks,

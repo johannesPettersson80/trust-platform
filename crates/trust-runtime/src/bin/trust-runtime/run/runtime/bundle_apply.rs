@@ -1,8 +1,8 @@
 /// Applies the runtime-level services of `bundle` to its program (specification 44 §8.8): the
 /// watchdog and fault policies, the safe outputs, the `io.toml` drivers with their MQTT tag
-/// mappings, the retain file, the ADS and OPC UA clients and the OpenOT telemetry, each reaching the
-/// program's variables by name through its symbol table (§13.3), and what the program's socket
-/// blocks may reach (specification 49 §3).
+/// mappings, the retain file, the ADS, OPC UA and S7 clients and the OpenOT telemetry, each reaching
+/// the program's variables by name through its symbol table (§13.3), and what the program's socket
+/// blocks and S7 connections may reach (specification 49 §3, specification 51 §3).
 fn apply_bundle_services(
     program: &mut trust_runtime::CompiledRuntime,
     bundle: &RuntimeBundle,
@@ -42,6 +42,7 @@ fn apply_bundle_services(
 
     start_ads_runtime(program, bundle)?;
     start_opcua_client_runtime(program, bundle)?;
+    start_s7_runtime(program, bundle)?;
     Ok(())
 }
 
@@ -50,6 +51,23 @@ fn start_openot_persistence_service(
 ) -> anyhow::Result<Option<OpenOtPersistenceService>> {
     OpenOtPersistenceService::start(&bundle.runtime.openot, &bundle.root)
         .map_err(|error| anyhow::anyhow!("start OpenOT persistence: {error:?}"))
+}
+
+/// Registers the S7 connections of `s7.toml` (specification 51 §4): their workers start with the
+/// program's first scan.
+fn start_s7_runtime(
+    runtime: &mut trust_runtime::CompiledRuntime,
+    bundle: &RuntimeBundle,
+) -> anyhow::Result<()> {
+    if !bundle.runtime.s7.enabled {
+        return Ok(());
+    }
+    let Some(config) = bundle.s7.as_ref() else {
+        anyhow::bail!("runtime.s7.enabled=true but no S7 config was loaded");
+    };
+    runtime
+        .start_s7_connections(config)
+        .map_err(anyhow::Error::from)
 }
 
 #[cfg(feature = "ads-wire")]
