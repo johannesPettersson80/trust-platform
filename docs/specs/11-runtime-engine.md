@@ -1114,8 +1114,19 @@ handled at most about a millisecond later. This holds for:
 
 A connection that is closed when its wait runs out, such as one that is being
 opened or whose TLS handshake runs, may wait with a time limit. The ADS
-server's client connections still read with a time limit; checklist G723 tracks
-them. (16 December 2026, checklist G507: a test broker that read its
+server's client connections are such connections. A client connection waits
+for the first byte of a request at most for what is left of `[runtime.ads_server]
+idle_timeout_ms`, counted from the end of its previous request or from its
+opening, and for the rest of a request, once its first byte came, at most
+`read_timeout_ms` in all; a response or notification that waits longer than
+`read_timeout_ms` for the connection to take it, or whose write fails, ends the
+connection as well. A connection whose wait ran out is shut down at once, its
+notifications with it, and is never read again. (16 December 2026, checklist
+G723: the server read each client connection with a time limit of
+`read_timeout_ms`, 5,000 ms by default, and read it again after each limit ran
+out until the idle limit, so that on Windows an idle client could lose its
+connection, and a request whose rest never came held the connection until the
+idle limit.) (16 December 2026, checklist G507: a test broker that read its
 connections with a time limit of 1 ms saw Windows end such a read with
 `Overlapped I/O operation is in progress`, os error 997, and the session drop;
 the Modbus worker, the device bridge and the simulator connection read the same

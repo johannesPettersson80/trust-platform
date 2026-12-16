@@ -627,8 +627,8 @@ Accepted keys:
 | `max_sumup_items` | integer | `512` | Maximum sum-up request items. |
 | `max_write_bytes` | integer | `8192` | Maximum single write payload. |
 | `max_string_bytes` | integer | `4096` | Longest `STRING`, in characters, that the server publishes; a global declared longer is not published. |
-| `read_timeout_ms` | integer | `5000` | Socket read timeout. |
-| `idle_timeout_ms` | integer | `60000` | Idle client timeout. |
+| `read_timeout_ms` | integer | `5000` | How long the rest of a request may take, in all, once its first byte came, and how long a response or notification may wait for the client to take it; when it runs out the server closes the connection. |
+| `idle_timeout_ms` | integer | `60000` | How long a client may go without sending a request, counted from its previous request, before the server closes its connection. |
 | `min_notification_cycle_ms` | integer | `50` | Lower bound for accepted notification cycle requests. |
 
 Structured clients:

@@ -1,8 +1,8 @@
 //! Runtime-neutral AMS/TCP listener.
 
 use std::collections::BTreeMap;
-use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io;
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -10,12 +10,16 @@ use std::time::{Duration, Instant};
 
 use trust_ads_core::AmsNetId;
 
+use client_wait::{write_or_close, ClientLimits, RequestWait};
+
 use crate::{
     ams_net_id_bytes_to_text, AdsErrorCode, AmsHeader, AmsNetIdBytes, AmsParseError, AmsState,
     AmsTcpFrame, AuditSink, ClientId, ClientPolicy, Clock, CommandContext, CommandDispatcher,
     CommandId, DeviceInfo, NotificationReceiver, NotificationSampler, RuntimeWritePort,
     SymbolSource, ValueIo, AMS_TCP_HEADER_LEN,
 };
+
+mod client_wait;
 
 /// AMS system service port probed by `TwinCAT` tooling before it browses PLC runtime port 851.
 const AMS_SYSTEM_SERVICE_PORT: u16 = 10_000;
@@ -232,8 +236,12 @@ fn handle_client(
     services: AdsTcpServerServices,
     total_subscriptions: Arc<AtomicUsize>,
 ) {
-    let _ = stream.set_read_timeout(Some(config.read_timeout));
+    // Each read sets its own time limit (client_wait.rs); each write waits at most the read limit.
     let _ = stream.set_write_timeout(Some(config.read_timeout));
+    let limits = ClientLimits {
+        read: config.read_timeout,
+        idle: config.idle_timeout,
+    };
     let Ok(write_stream) = stream.try_clone() else {
         return;
     };
@@ -257,8 +265,7 @@ fn handle_client(
     while let Ok(Some(frame)) = read_frame(
         &mut stream,
         config.max_frame_bytes,
-        last_activity,
-        config.idle_timeout,
+        RequestWait::new(last_activity, limits),
     ) {
         last_activity = Instant::now();
         let before_notifications = dispatcher.notification_count();
@@ -292,10 +299,12 @@ fn handle_client(
         let Ok(mut writer) = writer.lock() else {
             break;
         };
-        if writer.write_all(&bytes).is_err() {
+        if !write_or_close(&mut writer, &bytes) {
             break;
         }
     }
+    // The connection ends with the request loop: shut down, its notifications stop at once too.
+    let _ = stream.shutdown(Shutdown::Both);
     notification_stop.store(true, Ordering::SeqCst);
     if let Some(join) = notification_join {
         let _ = join.join();
@@ -429,7 +438,7 @@ fn run_notification_loop(
             let Ok(mut writer) = writer.lock() else {
                 return;
             };
-            if writer.write_all(&bytes).is_err() {
+            if !write_or_close(&mut writer, &bytes) {
                 return;
             }
         }
@@ -452,11 +461,10 @@ fn group_notifications_by_receiver(
 fn read_frame(
     stream: &mut TcpStream,
     max_frame_bytes: usize,
-    last_activity: Instant,
-    idle_timeout: Duration,
+    mut wait: RequestWait,
 ) -> io::Result<Option<AmsTcpFrame>> {
     let mut prefix = [0_u8; AMS_TCP_HEADER_LEN];
-    if !read_exact_or_timeout(stream, &mut prefix, last_activity, idle_timeout)? {
+    if !wait.read_exact(stream, &mut prefix)? {
         return Ok(None);
     }
     let ams_len = u32::from_le_bytes([prefix[2], prefix[3], prefix[4], prefix[5]]) as usize;
@@ -472,44 +480,12 @@ fn read_frame(
     let mut bytes = Vec::with_capacity(AMS_TCP_HEADER_LEN + ams_len);
     bytes.extend_from_slice(&prefix);
     bytes.resize(AMS_TCP_HEADER_LEN + ams_len, 0);
-    if !read_exact_or_timeout(
-        stream,
-        &mut bytes[AMS_TCP_HEADER_LEN..],
-        last_activity,
-        idle_timeout,
-    )? {
+    if !wait.read_exact(stream, &mut bytes[AMS_TCP_HEADER_LEN..])? {
         return Ok(None);
     }
     AmsTcpFrame::parse(&bytes, max_frame_bytes)
         .map(Some)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
-}
-
-fn read_exact_or_timeout(
-    stream: &mut TcpStream,
-    bytes: &mut [u8],
-    last_activity: Instant,
-    idle_timeout: Duration,
-) -> io::Result<bool> {
-    let mut read = 0_usize;
-    while read < bytes.len() {
-        match stream.read(&mut bytes[read..]) {
-            Ok(0) => return Ok(false),
-            Ok(count) => read += count,
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                if last_activity.elapsed() >= idle_timeout {
-                    return Ok(false);
-                }
-            }
-            Err(err) => return Err(err),
-        }
-    }
-    Ok(true)
 }
 
 fn response_for_frame(
@@ -838,6 +814,8 @@ mod tests {
     };
 
     use super::{AdsTcpServer, AdsTcpServerConfig, AdsTcpServerServices};
+
+    mod wait_tests;
 
     struct Harness {
         snapshot: SymbolSnapshot,

@@ -791,11 +791,12 @@ struct AdsServerSection {
     max_write_bytes: Option<usize>,
     /// The longest string the server publishes or accepts, in bytes. At least 1. Absent: `4096`.
     max_string_bytes: Option<usize>,
-    /// How long the server waits for data on a client's socket, in milliseconds. At least 1.
-    /// Absent: `5000`.
+    /// How long the rest of a client's request may take, in all, once its first byte came, and how
+    /// long a response or notification may wait for the client to take it, in milliseconds; when
+    /// it runs out the server closes the connection. At least 1. Absent: `5000`.
     read_timeout_ms: Option<u64>,
-    /// How long a client may stay idle before the server drops it, in milliseconds. At least 1.
-    /// Absent: `60000`.
+    /// How long a client may go without sending a request, counted from its previous request,
+    /// before the server closes its connection, in milliseconds. At least 1. Absent: `60000`.
     idle_timeout_ms: Option<u64>,
     /// The shortest notification cycle the server accepts, in milliseconds. At least 1.
     /// Absent: `50`.
