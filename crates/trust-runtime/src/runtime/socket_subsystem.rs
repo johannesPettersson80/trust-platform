@@ -645,13 +645,15 @@ impl Block {
         ports_changed
     }
 
-    /// A server's port while it is enabled on it, with its connection and its `RetryTime` (§5 item
-    /// 1).
-    fn port(&self) -> Option<(&str, u16, &Connection, Duration)> {
+    /// A server's port while it is enabled on it, with its connection, its `RetryTime` (§5 item 1)
+    /// and whether it serves one client only, as a block of the SysSocket layer does: its slot is
+    /// that client's socket (§14 item 8).
+    fn port(&self) -> Option<(&str, u16, &Connection, Duration, bool)> {
         let (host, port) = self.listens_on.as_ref()?;
         let connection = self.connection.as_ref()?;
         let retry = timing(self.times?).retry;
-        Some((host.as_str(), *port, connection, retry))
+        let once = self.members.sock_result.is_some();
+        Some((host.as_str(), *port, connection, retry, once))
     }
 }
 

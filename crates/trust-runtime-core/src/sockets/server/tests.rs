@@ -9,7 +9,7 @@ const FIVE_SECONDS: Duration = Duration::from_secs(5);
 /// The port with `blocks` enabled on it, in the order of the walk, each waiting 5 s to retry.
 fn port(blocks: &[&'static str]) -> Port<&'static str> {
     let mut port = Port::default();
-    port.set(blocks.iter().map(|block| (*block, FIVE_SECONDS)));
+    port.set(blocks.iter().map(|block| (*block, FIVE_SECONDS, false)));
     port
 }
 
@@ -41,18 +41,18 @@ fn a_block_that_stays_keeps_its_client_and_one_that_left_has_none() {
     let mut port = port(&["A", "B"]);
     assert_eq!(port.hand_over(), Some(&"A"));
     port.set([
-        ("B", FIVE_SECONDS),
-        ("A", FIVE_SECONDS),
-        ("C", FIVE_SECONDS),
+        ("B", FIVE_SECONDS, false),
+        ("A", FIVE_SECONDS, false),
+        ("C", FIVE_SECONDS, false),
     ]);
     assert_eq!(port.hand_over(), Some(&"B"));
     assert_eq!(port.hand_over(), Some(&"C"));
     assert_eq!(port.hand_over(), None, "A still serves its client");
-    port.set([("B", FIVE_SECONDS), ("C", FIVE_SECONDS)]);
+    port.set([("B", FIVE_SECONDS, false), ("C", FIVE_SECONDS, false)]);
     port.set([
-        ("A", FIVE_SECONDS),
-        ("B", FIVE_SECONDS),
-        ("C", FIVE_SECONDS),
+        ("A", FIVE_SECONDS, false),
+        ("B", FIVE_SECONDS, false),
+        ("C", FIVE_SECONDS, false),
     ]);
     assert_eq!(port.hand_over(), Some(&"A"), "A came back without a client");
 }
@@ -70,7 +70,7 @@ fn the_first_block_in_the_walk_records_the_clients_turned_away() {
         Some(&"A"),
         "A records though it serves a client"
     );
-    port.set([("B", FIVE_SECONDS)]);
+    port.set([("B", FIVE_SECONDS, false)]);
     assert_eq!(port.recorder(), Some(&"B"));
     port.set([]);
     assert_eq!(port.recorder(), None);
@@ -86,12 +86,12 @@ fn the_first_block_in_the_walk_records_the_clients_turned_away() {
 fn a_port_waits_the_shortest_retry_time_of_its_blocks() {
     let mut port = Port::default();
     port.set([
-        ("A", FIVE_SECONDS),
-        ("B", Duration::from_secs(2)),
-        ("C", Duration::from_secs(10)),
+        ("A", FIVE_SECONDS, false),
+        ("B", Duration::from_secs(2), false),
+        ("C", Duration::from_secs(10), false),
     ]);
     assert_eq!(port.retry(), Some(Duration::from_secs(2)));
-    port.set([("A", FIVE_SECONDS), ("C", Duration::from_secs(10))]);
+    port.set([("A", FIVE_SECONDS, false), ("C", Duration::from_secs(10), false)]);
     assert_eq!(port.retry(), Some(FIVE_SECONDS));
     port.set([]);
     assert_eq!(port.retry(), None);
@@ -105,7 +105,79 @@ fn a_port_knows_its_blocks_in_the_order_of_the_walk() {
     let mut port = port(&["A", "B"]);
     assert!(port.contains(&"A") && port.contains(&"B"));
     assert!(!port.contains(&"C"), "C never joined");
-    port.set([("B", FIVE_SECONDS), ("C", FIVE_SECONDS)]);
+    port.set([("B", FIVE_SECONDS, false), ("C", FIVE_SECONDS, false)]);
     assert!(!port.contains(&"A"), "A left");
     assert_eq!(port.blocks().copied().collect::<Vec<_>>(), ["B", "C"]);
+}
+
+/// Specification 49 §14 item 8: a block that serves one client only, as a block of the SysSocket
+/// layer does, is not free when its client is gone, so the next client goes to another block. Each
+/// expected owner is worked out by hand from the walk's order: A first, then B. Catches a block
+/// that takes the next client while the program still holds the first one's socket, so that the
+/// handle of the first names the second and the second ends with the first.
+#[test]
+fn a_block_that_serves_one_client_only_does_not_take_a_second() {
+    let mut port = Port::default();
+    port.set([
+        ("A", FIVE_SECONDS, true),
+        ("B", FIVE_SECONDS, true),
+        ("C", FIVE_SECONDS, true),
+    ]);
+    assert_eq!(port.hand_over(), Some(&"A"));
+    port.free(&"A");
+    assert_eq!(
+        port.hand_over(),
+        Some(&"B"),
+        "A keeps its client's place though the client is gone"
+    );
+    port.free(&"B");
+    assert_eq!(port.hand_over(), Some(&"C"));
+    port.free(&"C");
+    assert_eq!(
+        port.hand_over(),
+        None,
+        "no block is free: the client is turned away"
+    );
+}
+
+/// Specification 49 §14 item 8: a block that serves one client only is free for another when it
+/// has left the port, as a layer's slot is when the program closed its socket and the slot took
+/// a new one. Catches a block that stays occupied for good, so that the port ends up with no block
+/// for a client, and one that comes back already serving the client it had.
+#[test]
+fn a_block_that_serves_one_client_only_has_none_once_it_left_the_port_and_came_back() {
+    let mut port = Port::default();
+    port.set([("A", FIVE_SECONDS, true), ("B", FIVE_SECONDS, true)]);
+    assert_eq!(port.hand_over(), Some(&"A"));
+    port.free(&"A");
+    port.set([("B", FIVE_SECONDS, true)]);
+    port.set([("A", FIVE_SECONDS, true), ("B", FIVE_SECONDS, true)]);
+    assert_eq!(
+        port.hand_over(),
+        Some(&"A"),
+        "A came back without a client"
+    );
+}
+
+/// Specification 49 §5 item 2 and §14 item 8: next to a block that serves one client only, a block
+/// of the program keeps serving one client after another. Catches a rule for one kind that
+/// changes the other: the program's block that is not free again, or the layer's block that is.
+#[test]
+fn a_block_that_serves_one_client_after_another_stays_free_next_to_one_that_serves_one_only() {
+    let mut port = Port::default();
+    port.set([("A", FIVE_SECONDS, false), ("B", FIVE_SECONDS, true)]);
+    assert_eq!(port.hand_over(), Some(&"A"));
+    assert_eq!(port.hand_over(), Some(&"B"));
+    port.free(&"A");
+    port.free(&"B");
+    assert_eq!(
+        port.hand_over(),
+        Some(&"A"),
+        "A, which serves one client after another, is free again"
+    );
+    assert_eq!(
+        port.hand_over(),
+        None,
+        "B keeps its client's place, so no block is free"
+    );
 }

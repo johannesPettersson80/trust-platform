@@ -99,20 +99,22 @@ impl GroupState {
 }
 
 impl Listeners {
-    /// Sets the blocks enabled on each port, in the order of the walk, each by its connection and
-    /// with its `RetryTime` (§5 item 1). A port that no block gives stops listening, and a new one
-    /// listens once [`Self::start`] starts it. A block new to a port shows what the port did: its
-    /// listening, or why it could not listen (§8 item 2).
+    /// Sets the blocks enabled on each port, in the order of the walk, each by its connection,
+    /// with its `RetryTime` (§5 item 1) and whether it serves one client only (§14 item 8). A port
+    /// that no block gives stops listening, and a new one listens once [`Self::start`] starts it. A
+    /// block new to a port shows what the port did: its listening, or why it could not listen (§8
+    /// item 2).
     pub(in crate::runtime::socket_subsystem) fn set<'a>(
         &mut self,
-        blocks: impl IntoIterator<Item = (&'a str, u16, &'a Connection, Duration)>,
+        blocks: impl IntoIterator<Item = (&'a str, u16, &'a Connection, Duration, bool)>,
     ) {
-        let mut ports: FxHashMap<(String, u16), Vec<(Served, Duration)>> = FxHashMap::default();
-        for (host, port, connection, retry) in blocks {
+        let mut ports: FxHashMap<(String, u16), Vec<(Served, Duration, bool)>> =
+            FxHashMap::default();
+        for (host, port, connection, retry, once) in blocks {
             ports
                 .entry((host.to_string(), port))
                 .or_default()
-                .push((Served(Arc::clone(&connection.shared)), retry));
+                .push((Served(Arc::clone(&connection.shared)), retry, once));
         }
         self.0.retain(|key, _| ports.contains_key(key));
         for (key, blocks) in ports {
@@ -214,18 +216,18 @@ impl Group {
         }
     }
 
-    /// Sets the port's blocks, in the order of the walk, with their `RetryTime`. A block new to the
-    /// port shows what the port did (§8 item 2), and wakes the port's task once the scan takes
-    /// what it did (§8 item 3). After a failure, the blocks now on the port give when it tries
-    /// again (§5 item 1): each block shows that time, and the port's task waits for it. Gives that
-    /// time, none while the port has not failed.
-    fn set(&self, blocks: Vec<(Served, Duration)>) -> Option<std::time::Instant> {
+    /// Sets the port's blocks, in the order of the walk, with their `RetryTime` and whether each
+    /// serves one client only. A block new to the port shows what the port did (§8 item 2), and
+    /// wakes the port's task once the scan takes what it did (§8 item 3). After a failure, the
+    /// blocks now on the port give when it tries again (§5 item 1): each block shows that time,
+    /// and the port's task waits for it. Gives that time, none while the port has not failed.
+    fn set(&self, blocks: Vec<(Served, Duration, bool)>) -> Option<std::time::Instant> {
         let mut state = self.lock();
         let before = state.next_attempt();
         let joined: Vec<Served> = blocks
             .iter()
-            .filter(|(served, _)| !state.port.contains(served))
-            .map(|(served, _)| served.clone())
+            .filter(|(served, _, _)| !state.port.contains(served))
+            .map(|(served, _, _)| served.clone())
             .collect();
         state.port.set(blocks);
         for served in joined {

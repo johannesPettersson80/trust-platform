@@ -31,7 +31,11 @@ fn each_cause_has_the_code_the_table_gives() {
         (Cause::NoNetwork, 0x201),
         (Cause::Other, 0x1),
     ];
-    assert_eq!(table.len(), 20, "the table has a row for each of the 20 values of §7");
+    assert_eq!(
+        table.len(),
+        20,
+        "the table has a row for each of the 20 values of §7"
+    );
     for (cause, expected) in table {
         assert_eq!(of_cause(cause), expected, "{cause:?}");
     }
@@ -118,7 +122,11 @@ fn the_result_of_a_write_is_read_from_its_error_and_state() {
         state: LinkState::Connected,
         client: None,
     };
-    assert_eq!(result(&outputs), 0x39, "a refused send of a connected block");
+    assert_eq!(
+        result(&outputs),
+        0x39,
+        "a refused send of a connected block"
+    );
     let calm = Outputs {
         error: false,
         error_id: Cause::None,

@@ -134,8 +134,8 @@ fn a_client_skips_a_block_switched_off_since_the_port_was_set() {
         let first = Connection::serving(&network, timing());
         let second = Connection::serving(&network, timing());
         listeners.set([
-            ("127.0.0.1", port, &first, RETRY),
-            ("127.0.0.1", port, &second, RETRY),
+            ("127.0.0.1", port, &first, RETRY, false),
+            ("127.0.0.1", port, &second, RETRY, false),
         ]);
         listeners.start(&mut network, &allow);
         listening(&second, port)?;
@@ -148,6 +148,53 @@ fn a_client_skips_a_block_switched_off_since_the_port_was_set() {
                 peer: address_of(&client),
             })),
             "the second block serves the client: {events:?}"
+        );
+        Ok(())
+    });
+}
+
+/// Specification 49 §14 item 8: a block that serves one client only does not take another when its
+/// client is gone, as a block of the program does (§5 item 2). Catches a port that frees such a
+/// block when its client's connection ends, so that the next client goes to the block whose socket
+/// the program may still hold, and is dropped with it.
+#[test]
+fn a_block_that_serves_one_client_only_leaves_the_next_client_to_another_block() {
+    on_free_ports(|| {
+        let port = free_port();
+        let allow = shared(allowing(&[port]));
+        let mut network = Network::default();
+        let mut listeners = Listeners::default();
+        let first = Connection::serving(&network, timing());
+        let second = Connection::serving(&network, timing());
+        listeners.set([
+            ("127.0.0.1", port, &first, RETRY, true),
+            ("127.0.0.1", port, &second, RETRY, true),
+        ]);
+        listeners.start(&mut network, &allow);
+        listening(&first, port)?;
+        let gone = Client::connect(("127.0.0.1", port)).expect("the first client connects");
+        events_until(&first, |event| matches!(event, Event::Connected(_)));
+        drop(gone);
+        events_until(&first, |event| matches!(event, Event::Ended(..)));
+        // The port's task frees a block as it ends its client's connection, moments after the end
+        // that the block noted.
+        thread::sleep(RETRY);
+
+        let next = Client::connect(("127.0.0.1", port)).expect("the second client connects");
+        let events = events_until(&second, |event| matches!(event, Event::Connected(_)));
+        assert!(
+            events.contains(&Event::Connected(Ends {
+                local: Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)),
+                peer: address_of(&next),
+            })),
+            "the second block serves the second client: {events:?}"
+        );
+        assert!(
+            !first
+                .take_events()
+                .iter()
+                .any(|event| matches!(event, Event::Connected(_))),
+            "the first block serves no second client"
         );
         Ok(())
     });
@@ -169,8 +216,8 @@ fn a_block_new_to_a_port_shows_its_listening_or_its_failure_at_once() {
         let first = Connection::serving(&network, timing());
         let third = Connection::serving(&network, timing());
         listeners.set([
-            ("127.0.0.1", port, &first, RETRY),
-            ("127.0.0.1", busy, &third, NO_RETRY),
+            ("127.0.0.1", port, &first, RETRY, false),
+            ("127.0.0.1", busy, &third, NO_RETRY, false),
         ]);
         listeners.start(&mut network, &allow);
         listening(&first, port)?;
@@ -183,10 +230,10 @@ fn a_block_new_to_a_port_shows_its_listening_or_its_failure_at_once() {
         let second = Connection::serving(&network, timing());
         let fourth = Connection::serving(&network, timing());
         listeners.set([
-            ("127.0.0.1", port, &first, RETRY),
-            ("127.0.0.1", port, &second, RETRY),
-            ("127.0.0.1", busy, &third, NO_RETRY),
-            ("127.0.0.1", busy, &fourth, NO_RETRY),
+            ("127.0.0.1", port, &first, RETRY, false),
+            ("127.0.0.1", port, &second, RETRY, false),
+            ("127.0.0.1", busy, &third, NO_RETRY, false),
+            ("127.0.0.1", busy, &fourth, NO_RETRY, false),
         ]);
         assert_eq!(second.take_events(), [Event::Listening]);
         let failed = fourth.take_events();
@@ -216,8 +263,8 @@ fn a_changed_list_stops_the_listening_and_keeps_the_clients() {
         let first = Connection::serving(&network, timing());
         let second = Connection::serving(&network, timing());
         listeners.set([
-            ("127.0.0.1", port, &first, RETRY),
-            ("127.0.0.1", port, &second, RETRY),
+            ("127.0.0.1", port, &first, RETRY, false),
+            ("127.0.0.1", port, &second, RETRY, false),
         ]);
         listeners.start(&mut network, &allow);
         listening(&first, port)?;
@@ -273,7 +320,7 @@ fn a_block_whose_client_leaves_while_its_port_cannot_listen_shows_why() {
         let mut network = Network::default();
         let mut listeners = Listeners::default();
         let first = Connection::serving(&network, timing());
-        listeners.set([("127.0.0.1", port, &first, NO_RETRY)]);
+        listeners.set([("127.0.0.1", port, &first, NO_RETRY, false)]);
         listeners.start(&mut network, &allow);
         listening(&first, port)?;
         let client = Client::connect(("127.0.0.1", port)).expect("the client connects");
@@ -319,15 +366,15 @@ fn a_block_enabled_on_a_failed_port_brings_the_next_attempt_forward_to_its_retry
         let mut network = Network::default();
         let mut listeners = Listeners::default();
         let first = Connection::serving(&network, timing());
-        listeners.set([("127.0.0.1", port, &first, NO_RETRY)]);
+        listeners.set([("127.0.0.1", port, &first, NO_RETRY, false)]);
         listeners.start(&mut network, &allow);
         events_until(&first, failed_with(Cause::PortInUse));
         drop(held);
 
         let second = Connection::serving(&network, timing());
         listeners.set([
-            ("127.0.0.1", port, &first, NO_RETRY),
-            ("127.0.0.1", port, &second, RETRY),
+            ("127.0.0.1", port, &first, NO_RETRY, false),
+            ("127.0.0.1", port, &second, RETRY, false),
         ]);
         let shown = [first.next_attempt(), second.next_attempt()];
         let bound = Instant::now() + RETRY;
@@ -360,12 +407,12 @@ fn a_retry_time_made_shorter_brings_a_failed_ports_next_attempt_forward() {
         let mut network = Network::default();
         let mut listeners = Listeners::default();
         let block = Connection::serving(&network, timing());
-        listeners.set([("127.0.0.1", port, &block, NO_RETRY)]);
+        listeners.set([("127.0.0.1", port, &block, NO_RETRY, false)]);
         listeners.start(&mut network, &allow);
         events_until(&block, failed_with(Cause::PortInUse));
         drop(held);
 
-        listeners.set([("127.0.0.1", port, &block, RETRY)]);
+        listeners.set([("127.0.0.1", port, &block, RETRY, false)]);
         listening(&block, port)
     });
 }
@@ -384,14 +431,14 @@ fn a_failed_port_waits_the_others_retry_time_once_the_block_with_the_shortest_le
         let staying = Connection::serving(&network, timing());
         let leaving = Connection::serving(&network, timing());
         listeners.set([
-            ("127.0.0.1", port, &staying, NO_RETRY),
-            ("127.0.0.1", port, &leaving, RETRY),
+            ("127.0.0.1", port, &staying, NO_RETRY, false),
+            ("127.0.0.1", port, &leaving, RETRY, false),
         ]);
         listeners.start(&mut network, &allow);
         // Right after a failure, so that no attempt is under way while the block leaves and the
         // port is let go.
         events_until(&staying, failed_with(Cause::PortInUse));
-        listeners.set([("127.0.0.1", port, &staying, NO_RETRY)]);
+        listeners.set([("127.0.0.1", port, &staying, NO_RETRY, false)]);
         drop(held);
 
         let next = staying
@@ -453,7 +500,7 @@ fn a_client_turned_away_sits_in_its_place_among_the_bytes_of_the_served_client()
         let mut network = Network::default();
         let mut listeners = Listeners::default();
         let first = Connection::serving(&network, timing());
-        listeners.set([("127.0.0.1", port, &first, RETRY)]);
+        listeners.set([("127.0.0.1", port, &first, RETRY, false)]);
         listeners.start(&mut network, &allow);
         listening(&first, port)?;
         let mut served = Client::connect(("127.0.0.1", port)).expect("the first client connects");
@@ -517,7 +564,7 @@ fn a_port_whose_block_holds_what_its_traffic_keeps_takes_no_client_until_the_sca
         let mut network = Network::default();
         let mut listeners = Listeners::default();
         let first = Connection::serving(&network, timing());
-        listeners.set([("127.0.0.1", port, &first, RETRY)]);
+        listeners.set([("127.0.0.1", port, &first, RETRY, false)]);
         listeners.start(&mut network, &allow);
         listening(&first, port)?;
         let _served = Client::connect(("127.0.0.1", port)).expect("the served client connects");
@@ -575,8 +622,8 @@ fn a_port_that_waits_for_a_block_goes_on_once_the_scan_closes_it() {
         let first = Connection::serving(&network, timing());
         let second = Connection::serving(&network, timing());
         listeners.set([
-            ("127.0.0.1", port, &first, RETRY),
-            ("127.0.0.1", port, &second, RETRY),
+            ("127.0.0.1", port, &first, RETRY, false),
+            ("127.0.0.1", port, &second, RETRY, false),
         ]);
         listeners.start(&mut network, &allow);
         listening(&first, port)?;
