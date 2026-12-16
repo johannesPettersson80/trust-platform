@@ -34,6 +34,7 @@ pub(super) fn cpu(target: Target) -> (&'static str, &'static str) {
         Target::X86_64 => ("x86-64", "+sse2"),
         Target::Aarch64 => ("generic", "+reserve-x18,-outline-atomics"),
         Target::Armv7 => ("generic", ""),
+        Target::Wasm => ("mvp", ""),
     }
 }
 
@@ -115,6 +116,38 @@ pub enum ToolchainSource {
     Environment,
     /// This release's bundle in truST's data folder.
     Installed,
+}
+
+/// The final link flags of a module (specification 44 §4.4, §4.5): a CPU module is freestanding and
+/// position-independent at the script's addresses; a WebAssembly module is position-independent
+/// and imports its memory and function table.
+pub(super) fn link_module(
+    command: &mut Command,
+    target: Target,
+    entries: &[String],
+    script: &Path,
+) {
+    if target == Target::Wasm {
+        command.args([
+            "-Clink-arg=--experimental-pic",
+            "-Clink-arg=--shared",
+            "-Clink-arg=--import-table",
+            "-Clink-arg=--import-memory",
+            "-Clink-arg=--no-merge-data-segments",
+        ]);
+        return;
+    }
+    command
+        .args(["-C", "linker-flavor=ld.lld"])
+        .arg("-C")
+        .arg(format!("link-arg=-T{}", script.display()))
+        .args(["-C", "link-arg=--pie", "-C", "link-arg=--no-dynamic-linker"])
+        .args(["-C", "link-arg=-nostdlib", "-C", "link-arg=--emit-relocs"]);
+    for entry in entries {
+        command
+            .arg("-C")
+            .arg(format!("link-arg=--undefined={entry}"));
+    }
 }
 
 impl Toolchain {
@@ -273,7 +306,11 @@ impl Toolchain {
             .map_err(|error| NativeError::Toolchain(format!("{}: {error}", work.display())))?;
         let crate_file = work.join("module.rs");
         let script = work.join("module.x");
-        let output = work.join("module.elf");
+        let output = work.join(if target == Target::Wasm {
+            "module.wasm"
+        } else {
+            "module.elf"
+        });
         std::fs::write(&crate_file, source)
             .and_then(|()| std::fs::write(&script, LINKER_SCRIPT))
             .map_err(|error| NativeError::Toolchain(format!("{}: {error}", work.display())))?;
@@ -291,7 +328,7 @@ impl Toolchain {
                 "--edition",
                 "2024",
                 "--crate-type",
-                "bin",
+                if target == Target::Wasm { "cdylib" } else { "bin" },
                 "--crate-name",
                 "trust_module",
             ])
@@ -321,11 +358,6 @@ impl Toolchain {
             .args(["--cfg", "trust_module"])
             .arg("-C")
             .arg(format!("linker={}", self.linker.display()))
-            .args(["-C", "linker-flavor=ld.lld"])
-            .arg("-C")
-            .arg(format!("link-arg=-T{}", script.display()))
-            .args(["-C", "link-arg=--pie", "-C", "link-arg=--no-dynamic-linker"])
-            .args(["-C", "link-arg=-nostdlib", "-C", "link-arg=--emit-relocs"])
             .arg("-L")
             .arg(format!(
                 "dependency={}",
@@ -340,11 +372,7 @@ impl Toolchain {
                 .arg("--extern")
                 .arg(format!("trust_plc_mem={}", mem.display()));
         }
-        for entry in entries {
-            command
-                .arg("-C")
-                .arg(format!("link-arg=--undefined={entry}"));
-        }
+        link_module(&mut command, target, entries, &script);
         command.arg(&crate_file).arg("-o").arg(&output);
         let result = command.output().map_err(|error| {
             NativeError::Toolchain(format!("{}: {error}", self.rustc.display()))

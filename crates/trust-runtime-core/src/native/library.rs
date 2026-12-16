@@ -18,6 +18,7 @@ pub fn triple(target: Target) -> &'static str {
         Target::X86_64 => "x86_64-unknown-linux-gnu",
         Target::Aarch64 => "aarch64-unknown-linux-gnu",
         Target::Armv7 => "armv7-unknown-linux-gnueabihf",
+        Target::Wasm => "wasm32v1-none",
     }
 }
 
