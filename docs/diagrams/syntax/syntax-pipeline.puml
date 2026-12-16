@@ -34,12 +34,12 @@ note right
 
     **TokenKind enum (lexer/tokens.rs:53-56)**
     <<TOKEN_STATS>>
-    TokenKind variants: 214
-    • Keywords: 170
+    TokenKind variants: 217
+    • Keywords: 173
     • Trivia: 4
     • Punctuation, operators, literals and identifiers: 40
     
-    Keywords (170) in docs/diagrams/generated/syntax-stats.md
+    Keywords (173) in docs/diagrams/generated/syntax-stats.md
     <<TOKEN_STATS_END>>
 end note
 

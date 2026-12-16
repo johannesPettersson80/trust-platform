@@ -97,6 +97,22 @@ impl SymbolTable {
         self.register_builtin(TypeId::WORD, "WORD", Type::Word);
         self.register_builtin(TypeId::DWORD, "DWORD", Type::DWord);
         self.register_builtin(TypeId::LWORD, "LWORD", Type::LWord);
+        // CODESYS's integers as wide as an address, checked as the 64-bit types of a computer
+        // (specification 02 section 1, "Address-Width Integers"): aliases that keep their names.
+        for (id, name, target) in [
+            (TypeId::XINT, "__XINT", TypeId::LINT),
+            (TypeId::UXINT, "__UXINT", TypeId::ULINT),
+            (TypeId::XWORD, "__XWORD", TypeId::LWORD),
+        ] {
+            self.register_builtin(
+                id,
+                name,
+                Type::Alias {
+                    name: name.into(),
+                    target,
+                },
+            );
+        }
         self.register_builtin(TypeId::TIME, "TIME", Type::Time);
         self.register_builtin(TypeId::LTIME, "LTIME", Type::LTime);
         self.register_builtin(TypeId::DATE, "DATE", Type::Date);
@@ -345,3 +361,24 @@ impl SymbolTable {
 #[cfg(test)]
 #[path = "builtins_tests.rs"]
 mod tests;
+
+impl SymbolTable {
+    /// Whether `id` is `__XINT`, `__UXINT` or `__XWORD`, CODESYS's integers as wide as an address,
+    /// or an alias of one of them (specification 02 section 1, "Address-Width Integers"). `SIZEOF`
+    /// of one is the address width of the target, which no 64-bit type it is checked as has.
+    #[must_use]
+    pub fn is_address_width_integer(&self, id: TypeId) -> bool {
+        let mut current = id;
+        // An alias chain is as long as the project's declarations; a cycle stops at the bound.
+        for _ in 0..64 {
+            if matches!(current, TypeId::XINT | TypeId::UXINT | TypeId::XWORD) {
+                return true;
+            }
+            match self.type_by_id(current) {
+                Some(Type::Alias { target, .. }) => current = *target,
+                _ => return false,
+            }
+        }
+        false
+    }
+}
