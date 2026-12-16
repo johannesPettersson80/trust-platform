@@ -2,7 +2,6 @@
 //! item 7): how fast it ends, and what it does with a change of the list while it is connected.
 //! Each test names the wrong behaviour it would catch.
 
-use std::net::TcpListener;
 
 use trust_runtime_core::sockets::ConnectEntry;
 use trust_s7::address::Address;
@@ -58,13 +57,10 @@ fn wait_until(shared: &Shared, done: impl Fn(&State) -> bool) {
 /// would hold the stop or the restart of the program for a minute.
 #[test]
 fn closing_ends_a_worker_that_waits_to_retry() {
-    // Nothing listens on this port, so the first attempt is refused at once and the worker waits
-    // for a minute.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .expect("a free port")
-        .local_addr()
-        .expect("its address")
-        .port();
+    // Nothing listens on this port, which the test holds to its end, so the first attempt is
+    // refused at once and the worker waits for a minute.
+    let refused = trust_test_support::refused_loopback_port();
+    let port = refused.port();
     let connection = connection(port, 60_000);
     let shared = Arc::new(Shared::new(&connection));
     let allow = Arc::new(AllowList::default());

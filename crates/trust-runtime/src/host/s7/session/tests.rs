@@ -338,10 +338,9 @@ fn an_address_the_list_does_not_allow_is_not_connected_to() {
 /// A port where nothing listens is `Refused` (§7).
 #[test]
 fn a_port_nothing_listens_on_is_refused() {
-    let port = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    // Nothing listens on this port, which the test holds to its end.
+    let refused = trust_test_support::refused_loopback_port();
+    let port = refused.port();
     let failure = failure(open(&connection(port, "")));
     assert_eq!(failure.cause(), Cause::Refused);
     assert!(

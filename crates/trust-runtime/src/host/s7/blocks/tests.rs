@@ -3,7 +3,6 @@
 //! CPU, a connection that is not open and a request that goes unanswered. Each test names the wrong
 //! behaviour it would catch.
 
-use std::net::TcpListener;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -313,14 +312,10 @@ fn a_cpu_that_does_not_permit_put_get_refuses_the_request_with_the_setting_to_ch
 /// connection that does not come, and one that fails without saying why.
 #[test]
 fn a_request_while_the_connection_is_down_fails_with_not_connected() {
-    // Nothing listens on this port, so the first attempt is refused at once and the worker waits
-    // for a minute.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .expect("a free port")
-        .local_addr()
-        .expect("its address")
-        .port();
-    let rig = Rig::start(port, 60_000);
+    // Nothing listens on this port, which the test holds to its end, so the first attempt is
+    // refused at once and the worker waits for a minute.
+    let refused = trust_test_support::refused_loopback_port();
+    let rig = Rig::start(refused.port(), 60_000);
     rig.wait_until("the first attempt to fail", |state| {
         state.last_error.is_some()
     });
