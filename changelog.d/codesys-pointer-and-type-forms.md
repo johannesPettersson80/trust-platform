@@ -25,7 +25,11 @@
 
 - Compiled programs use kernel interface 9, whose reference gives a pointer the place of its
   object's first byte, so that a pointer reaches the whole object it points into (specification 44
-  §7.3 and §8.2). A runtime or board firmware of an earlier release refuses a program that this
-  release builds, and this release refuses one that an earlier release built, each with its
-  reason: rebuild the project, and install this release's firmware on a board with
+  §7.3 and §8.2). Update the runtime and the board firmware together with the extension, then build
+  the project again and install it. A runtime or firmware of an earlier release refuses a program
+  that this release builds, with `kernel interface 9 required, this runtime has 8: rebuild the
+  project`; rebuilding does not help there, only the update does. This release's runtime refuses a
+  program that an earlier release built in the same way, and there rebuilding is the answer. Update
+  a computer by installing this release on it, a chip that runs truST with
+  `trust-runtime ctl --endpoint <endpoint> firmware <image>`, and a chip without truST with
   `trust-runtime firmware install`.
