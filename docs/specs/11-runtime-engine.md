@@ -9524,6 +9524,16 @@ Rules:
   web port and TLS flag, optional mesh port, optional control endpoint, and a
   trimmed nonempty host group; a missing or malformed optional value is absent
   rather than fabricated.
+- The service's instance name is `<service_name>-<runtime name>`, the runtime
+  name being the resource name that the runtime runs, or that setup mode and
+  `trust-runtime ide serve` show. A DNS label holds 63 bytes (RFC 6763 §4.1.1),
+  and mDNS gives a service whose name another service already holds a new name
+  by appending ` (2)`, ` (3)` and so on (RFC 6762 §9), so a longer instance name
+  is shortened at a character boundary to 58 bytes, which leaves room for
+  ` (99)`. The TXT record's `name` keeps the whole runtime name, which is the
+  name that truST's lists show. (16 December 2026, checklist G716: an instance
+  name over 63 bytes, such as setup's in a project folder with a long name, was
+  never sent, and nothing said why.)
 - The TXT record also carries `version` (the truST version), `platform` (the
   operating system and architecture, for example `linux-aarch64`, or the chip,
   for example `stm32u5a9`), and `auth` (`token` when the control endpoint needs
@@ -9616,9 +9626,17 @@ Rules:
   HTTPS took its own runtime, whose address it fills in without a scheme, for
   another one, and asked it over HTTP.)
 - A resolved service replaces the entry with the same runtime ID and receives a
-  fresh observation timestamp. A removal event matches the exact entry ID or
-  runtime name, or an mDNS instance name whose final `-<runtime-name>` suffix
-  identifies that runtime. It removes only the matching entry.
+  fresh observation timestamp. A service name belongs to one service at a time,
+  so when it resolves to another runtime ID, the runtime that it resolved to
+  before goes. A removal event removes the entry that the removed service
+  resolved to, whatever its instance name, shortened or renamed by mDNS, unless
+  another service still resolves to that runtime. The removal of a service that
+  the browse never resolved matches the exact entry ID or runtime name, or an
+  mDNS instance name whose final `-<runtime-name>` suffix identifies that
+  runtime. It removes only the matching entry. (16 December 2026, checklist
+  G716: a removal matched only by the name, so a shortened name or one that
+  mDNS renamed to `truST-Main (2)` removed nothing, and the removal of
+  `truST-Main` removed every runtime named `Main`.)
 - **Remote access** supports manual add and invite/QR pairing only.
 - **Data sharing** is explicit (publish/subscribe mapping only). A text of `publish` names the
   variable, member or array element whose value the runtime publishes, and a value of `subscribe`

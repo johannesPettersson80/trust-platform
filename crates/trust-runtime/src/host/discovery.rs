@@ -23,6 +23,10 @@ use crate::runtime_id::platform;
 const SERVICE_TYPE: &str = "_trust._plc._tcp.local.";
 /// How often a browse looks whether it should stop.
 const BROWSE_STEP: Duration = Duration::from_millis(100);
+/// The most bytes of an announced instance name: a DNS label holds 63 (RFC 6763 §4.1.1), and mDNS
+/// renames a service whose name another service already holds by appending ` (2)`, ` (3)` and so on
+/// (RFC 6762 §9), which takes up to 5 bytes until ` (99)` (specification 11, runtime discovery).
+const INSTANCE_NAME_BYTES: usize = 58;
 
 #[derive(Debug, Clone)]
 pub struct DiscoveryEntry {
@@ -200,7 +204,7 @@ pub fn start_discovery_with_state(
         .map_err(|err| RuntimeError::ControlError(format!("mdns start: {err}").into()))?;
     apply_interface_selection(&daemon, &interface_selection(config.interfaces.as_slice()))?;
 
-    let instance_name = format!("{}-{}", config.service_name, runtime_name);
+    let instance_name = instance_name(&config.service_name, runtime_name);
     let host = format!("{}.local.", host_name());
     let port = parse_port(web_listen).unwrap_or(8080);
     let props = announcement_properties(&Announcement {
@@ -228,19 +232,18 @@ pub fn start_discovery_with_state(
         .map_err(|err| RuntimeError::ControlError(format!("mdns browse: {err}").into()))?;
     let state_clone = state.clone();
     thread::spawn(move || {
+        let mut sightings = Sightings::default();
         for event in receiver {
             match event {
                 ServiceEvent::ServiceResolved(info) => {
                     let entry = resolved_to_entry(info.as_ref());
-                    if let Ok(mut guard) = state_clone.entries.lock() {
-                        guard.insert(entry.id.clone(), entry);
+                    if let Ok(mut entries) = state_clone.entries.lock() {
+                        sightings.resolved(info.get_fullname(), entry, &mut entries);
                     }
                 }
                 ServiceEvent::ServiceRemoved(_, fullname) => {
-                    if let Ok(mut guard) = state_clone.entries.lock() {
-                        guard.retain(|_, entry| {
-                            !service_removed_matches_entry(fullname.as_str(), entry)
-                        });
+                    if let Ok(mut entries) = state_clone.entries.lock() {
+                        sightings.removed(fullname.as_str(), &mut entries);
                     }
                 }
                 _ => {}
@@ -334,6 +337,52 @@ fn resolved_to_entry(info: &ResolvedService) -> DiscoveryEntry {
         host_group: host_group.map(SmolStr::new),
         site,
         last_seen_ns: now_ns(),
+    }
+}
+
+/// The runtime that each service of a browse resolved to, by the service's mDNS full name, so that
+/// a removal takes away the entry that its own service resolved to, whatever the service's instance
+/// name: shortened ([`instance_name`]) or renamed by mDNS (specification 11, runtime discovery).
+#[derive(Debug, Default)]
+struct Sightings {
+    runtimes: HashMap<String, SmolStr>,
+}
+
+impl Sightings {
+    /// The service `fullname` resolved to `entry`, which replaces the entry with the same runtime ID.
+    /// A name belongs to one service at a time, so a runtime that the name resolved to before is
+    /// gone, unless another service resolves to it.
+    fn resolved(
+        &mut self,
+        fullname: &str,
+        entry: DiscoveryEntry,
+        entries: &mut IndexMap<SmolStr, DiscoveryEntry>,
+    ) {
+        let id = entry.id.clone();
+        entries.insert(id.clone(), entry);
+        if let Some(before) = self.runtimes.insert(fullname.to_string(), id) {
+            self.forget_unless_announced(&before, entries);
+        }
+    }
+
+    /// The service `fullname` went away: the entry that it resolved to goes too, unless another
+    /// service resolves to that runtime. A service that this browse never resolved takes away the
+    /// entries that its name identifies ([`service_removed_matches_entry`]).
+    fn removed(&mut self, fullname: &str, entries: &mut IndexMap<SmolStr, DiscoveryEntry>) {
+        match self.runtimes.remove(fullname) {
+            Some(id) => self.forget_unless_announced(&id, entries),
+            None => entries.retain(|_, entry| !service_removed_matches_entry(fullname, entry)),
+        }
+    }
+
+    fn forget_unless_announced(
+        &self,
+        id: &SmolStr,
+        entries: &mut IndexMap<SmolStr, DiscoveryEntry>,
+    ) {
+        if !self.runtimes.values().any(|announced| announced == id) {
+            entries.shift_remove(id);
+        }
     }
 }
 
@@ -565,6 +614,19 @@ fn auth_property(endpoint: &ControlEndpoint) -> &'static str {
     }
 }
 
+/// The mDNS instance name that announces a runtime: `<service_name>-<runtime name>`, shortened at a
+/// character boundary to [`INSTANCE_NAME_BYTES`]. The TXT record's `name` keeps the whole runtime
+/// name, which is the name that truST's lists show (specification 11, runtime discovery).
+fn instance_name(service_name: &str, runtime_name: &str) -> String {
+    let mut name = format!("{service_name}-{runtime_name}");
+    let mut end = name.len().min(INSTANCE_NAME_BYTES);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name.truncate(end);
+    name
+}
+
 fn build_service_info(
     instance_name: &str,
     host: &str,
@@ -719,3 +781,7 @@ mod tests {
 #[cfg(test)]
 #[path = "discovery/announcement_tests.rs"]
 mod announcement_tests;
+
+#[cfg(test)]
+#[path = "discovery/instance_tests.rs"]
+mod instance_tests;

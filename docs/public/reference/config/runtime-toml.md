@@ -465,7 +465,9 @@ interfaces = []
 Accepted keys:
 
 - `enabled`
-- `service_name`
+- `service_name`: the first part of the announced name, `<service_name>-<resource name>`. A DNS
+  label holds 63 bytes, so a longer name is shortened to 58 bytes; truST's lists still show the whole
+  resource name.
 - `advertise`
 - `interfaces = ["eth0", ...]`
 - `host_group`

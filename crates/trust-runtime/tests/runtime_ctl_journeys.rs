@@ -18,7 +18,7 @@ mod web_ui_complete_project;
 #[path = "runtime_ctl_journeys/ctl_retry.rs"]
 mod ctl_retry;
 
-/// Discovery announces the web port that the runtime serves.
+/// Discovery announces the web port that the runtime serves, and a runtime with a long name.
 #[cfg(target_os = "linux")]
 #[path = "runtime_ctl_journeys/discovery_web_port.rs"]
 mod discovery_web_port;

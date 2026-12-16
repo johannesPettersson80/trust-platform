@@ -382,7 +382,8 @@ struct DiscoverySection {
     /// Whether the runtime announces itself and looks for other runtimes with mDNS. Absent: `true`.
     enabled: Option<bool>,
     /// The first part of the name this runtime announces, which reads
-    /// `<service_name>-<resource name>`. Not empty. Absent: `truST`.
+    /// `<service_name>-<resource name>`, shortened to 58 bytes when it is longer. Not empty.
+    /// Absent: `truST`.
     service_name: Option<String>,
     /// Whether the runtime announces itself. With `false` it still looks for other runtimes.
     /// Absent: `true`.

@@ -86,8 +86,9 @@ impl Drop for Serving {
 }
 
 /// A new project folder holding the runtime ID `id`, so that the test knows what the process
-/// announces as its `id`. Its own name is short: setup names its mDNS service after the folder
-/// (`truST-<folder>`), and mDNS sends no name longer than 63 bytes (checklist G716).
+/// announces as its `id`. Its own name is short, so that the port alone decides these tests: setup
+/// names its mDNS service after the folder (`truST-<folder>`), which a long name shortens (checklist
+/// G716, `discovery_web_port`).
 fn project_with_runtime_id(name: &str, id: &str) -> PathBuf {
     let project = trust_test_support::unique_temp_path(name);
     std::fs::create_dir_all(project.join(".trust-runtime")).expect("create the project");
