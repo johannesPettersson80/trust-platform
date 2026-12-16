@@ -51,6 +51,8 @@ fn a_section_says_what_it_is_for_and_whether_the_file_must_have_it() {
              requiring a signature.",
             "- **`discovery`** · section: How this runtime announces itself on the local network \
              with mDNS and finds other runtimes. Default: discovery runs with its defaults.",
+            "- **`enip`** · section: The EtherNet/IP client: reads and writes the tags of Logix \
+             controllers, as described in `enip.toml`. Default: off.",
             "- **`events`** · section: The event store, where the runtime keeps its newest events. \
              Default: the default capacity.",
             "- **`execution_backend`** · text: No longer selects anything: every runtime runs the \

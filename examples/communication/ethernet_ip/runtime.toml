@@ -15,12 +15,12 @@ debug_enabled = false
 
 # What the program's message block may reach: the controller at this address and port. Anything else
 # is refused. The cyclic points need no entry, since enip.toml is their list.
-## What the program's TCP, UDP and EtherNet/IP message blocks may reach.
+## What the program's TCP and UDP blocks may reach.
 [runtime.sockets]
 connect = ["127.0.0.1:44818"]
 listen = []
 
-## The EtherNet/IP driver: the points of enip.toml, exchanged with the controller's tags.
+## The EtherNet/IP client.
 [runtime.enip]
 enabled = true
 config_path = "enip.toml"
