@@ -744,6 +744,20 @@ fn generated_as(
     Ok(prepared.generated)
 }
 
+/// Refuses a project with Rust POUs for the WebAssembly target: Rust in the scan is native code
+/// only, and WebAssembly in any form is refused (specification 48 RU-04), so such a project does not
+/// build for the WebAssembly target (specification 44 §4.4).
+fn refuse_rust_pous_for_wasm(target: Target, has_rust_pous: bool) -> Result<(), NativeError> {
+    if target == Target::Wasm && has_rust_pous {
+        return Err(NativeError::Compile(format!(
+            "a project with Rust POUs does not build for {}: Rust in the scan is native code only \
+             (specification 48 RU-04)",
+            triple(Target::Wasm)
+        )));
+    }
+    Ok(())
+}
+
 /// Builds the program image of `sources`, with the Rust crate `crate_build` when there is one.
 fn build_sources(
     sources: &[SourceFile],
@@ -769,15 +783,7 @@ fn build_sources(
         }) => (Some(project), Some(krate), Some((timing, root))),
         None => (None, None, None),
     };
-    // Rust in the scan is native code only, and WebAssembly in any form is refused (specification
-    // 48 RU-04), so a project with Rust POUs does not build for the WebAssembly target (44 §4.4).
-    if options.target == Target::Wasm && krate.is_some() {
-        return Err(NativeError::Compile(format!(
-            "a project with Rust POUs does not build for {}: Rust in the scan is native code only \
-             (specification 48 RU-04)",
-            triple(Target::Wasm)
-        )));
-    }
+    refuse_rust_pous_for_wasm(options.target, krate.is_some())?;
     let front = front_of(sources, tests, conversions, krate.as_ref())?;
     let mut prepared = prepare::generate(
         &front,
