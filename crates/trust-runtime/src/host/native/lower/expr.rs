@@ -398,6 +398,13 @@ impl Lowerer<'_, '_> {
             .is_ok_and(|ty| matches!(self.info(ty).kind, Kind::Ref { .. } | Kind::Interface))
     }
 
+    /// Whether `node` is a value of a `POINTER TO` type: DEV-031 reads a reference as the value it
+    /// names, a pointer only through `^`.
+    fn is_pointer(&mut self, node: &SyntaxNode) -> bool {
+        self.type_of(node)
+            .is_ok_and(|ty| matches!(self.info(ty).kind, Kind::Ref { pointer: true, .. }))
+    }
+
     /// Whether `node` is a value of an interface type.
     fn is_interface(&mut self, node: &SyntaxNode) -> bool {
         self.type_of(node)
@@ -505,6 +512,14 @@ impl Lowerer<'_, '_> {
             format!("f64::from({value})")
         } else if (source.is_bits() && target.is_bits()) && source.size() <= target.size() {
             format!("{}::from({value})", target.rust())
+        } else if ((source.is_bits() && target.is_integer())
+            || (source.is_integer() && target.is_bits()))
+            && source.size() == target.size()
+        {
+            // An integer and a bit string of one width keep their bits when one is stored as the
+            // other, as the explicit conversion does and as CODESYS stores them: `UINT := WORD`,
+            // `WORD := INT` (specification 05; docs/IEC_DEVIATIONS.md DEV-037).
+            format!("(({value}) as {})", target.rust())
         } else if source.is_duration() && target.is_duration() {
             value.to_string()
         } else {
@@ -619,10 +634,13 @@ impl Lowerer<'_, '_> {
                 if (self.is_reference(&left) || self.is_reference(&right))
                     && !self.is_null(&left)
                     && !self.is_null(&right)
+                    && !self.is_pointer(&left)
+                    && !self.is_pointer(&right)
                     && crate::harness::dialect_of(self.model.conversions).is_codesys() =>
             {
                 // Under the CODESYS profile a reference compared with a value or another reference
-                // takes part as the value it names (docs/IEC_DEVIATIONS.md DEV-031), a text too.
+                // takes part as the value it names (docs/IEC_DEVIATIONS.md DEV-031), a text too. A
+                // pointer does not: it is compared as the address it holds, by the arm below.
                 if self.is_text(&left) || self.is_text(&right) {
                     return self.compare_texts(node, &left, &right, op);
                 }

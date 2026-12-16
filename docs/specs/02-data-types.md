@@ -804,6 +804,11 @@ END_IF;
   argument, assigns `NULL`, as CODESYS code tests and clears a pointer. The `0` is an integer
   literal of value zero without a type prefix. Any other number, and `0` for a `REF_TO` or a
   `REFERENCE TO`, whose null is IEC's `NULL` (§6.4.4.10.2), stays a type error.
+- **Two pointers.** `p = q` and `p <> q` compare the addresses the pointers hold: equal when both
+  point at the same object from the same first byte, and not equal when they point at two objects
+  that hold the same value. A `NULL` pointer equals `NULL` alone. CODESYS code tests a handle so, `hSocket =
+  RTS_INVALID_HANDLE`. DEV-031 reads a `REF_TO` or a `REFERENCE TO` as the value it names, never a
+  `POINTER TO`, which only `^` dereferences, so the rule holds under every profile.
 - Pointer arithmetic (`p + 1`) is not supported: `p[i]` reaches the elements after `p`.
 - These rules hold under every profile: `POINTER TO` is no IEC type, and IEC 61131-3 Ed.3
   §6.4.4.10.3, NOTE 2, leaves reference arithmetic outside the standard, so no valid IEC program

@@ -816,6 +816,11 @@ re-check them against this rule when touched.
 - Mitigation: the demotion is type-class-scoped, not blanket — mixed
   (non-integer) mismatches keep their errors, and each narrowed binding
   still produces one warning so recurrence is loud.
+- Compiled programs: the native generator compiles the store of an
+  integer as a bit string of its width and of a bit string as an integer
+  of its width (`UINT := WORD`, `WORD := INT`), keeping the bits as the
+  explicit conversion does; the stores between other widths still stop
+  the build (specification 44, NX-09).
 
 ## 2026-10-28 - Mixed-family comparisons and bit-string arithmetic
 
