@@ -215,6 +215,29 @@ fn a_member_in_sizeof_is_no_part_read_at_compile_time() {
     );
 }
 
+/// Specification 03 §3 refuses a part of a constant with members, and a partial access of a
+/// literal, `(WORD#1).0` (specification 02, Table 17), reads no constant: neither a constant's nor
+/// a variable's initial value that holds one is refused, beside a part of `Limits` that is. Catches
+/// the analysis panicking on the path without names that the parser gives for the bit of a literal
+/// (Codex on #1219).
+#[test]
+fn a_bit_of_a_literal_reads_no_constant() {
+    let errors = refused_where(
+        "    Bit : BOOL := (WORD#1).0;\n    Wide : LREAL := 1.5 + Limits.High;",
+        "    y : BOOL := (WORD#2).1;",
+        "",
+    );
+    let refusals: Vec<_> = errors
+        .iter()
+        .filter(|(_, message)| message.contains("is part of the constant"))
+        .collect();
+    assert_eq!(
+        refusals,
+        vec![&constant_part("Limits.High", "Limits")],
+        "{errors:?}"
+    );
+}
+
 /// Specification 26 §7 and §3: the walk that asks whether a constant's type holds members ends at
 /// a type that it has seen. A constant of an array type whose element type is itself, directly
 /// (`Loop`) or through another array type (`Ring` and `Link`), read where a value is needed at

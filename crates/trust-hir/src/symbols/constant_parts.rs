@@ -16,9 +16,11 @@ use crate::types::{Type, TypeId};
 
 /// Why `path`, read where a value is needed at compile time, is refused when it reads a member of
 /// a constant whose type holds members: `Limits.Count`, `Steps[1].Count`, or `Cell.Limits.Count`
-/// for a structure constant `Limits` of the namespace `Cell`. `constant_with_members` tells how
-/// many of the names along the path name such a constant, where they do. `None` for every other
-/// expression, which the caller judges as before.
+/// for a structure constant `Limits` of the namespace `Cell`. `constant_with_members` gets the
+/// names along the path, at least one, and tells how many of them name such a constant, where they
+/// do. `None` for every other expression, which the caller judges as before, and for a path
+/// without names, such as the bit `(WORD#1).0` of a literal (specification 02, Table 17), which
+/// names no constant.
 pub(crate) fn constant_part_refusal_by(
     path: &SyntaxNode,
     constant_with_members: impl FnOnce(&[SmolStr]) -> Option<usize>,
@@ -32,6 +34,9 @@ pub(crate) fn constant_part_refusal_by(
         .filter(|token| token.kind() == SyntaxKind::Ident)
         .map(|token| SmolStr::new(token.text()))
         .collect();
+    if names.is_empty() {
+        return None;
+    }
     let taken = constant_with_members(&names)?;
     Some(format!(
         "'{}' is part of the constant '{}', which has no value at compile time: use an elementary constant here",
