@@ -610,6 +610,12 @@ Xvfb is installed its own X server (`Xvfb -displayfd`, 1920×1080 at 24 bits, no
 TCP listener), started before the session and stopped after it, one truST data
 folder that is empty at the start, and no Rust toolchain: the runner removes
 Cargo and rustup from `PATH` and fails when a Rust compiler is still found.
+The runner works on Linux, macOS and Windows. On Windows it starts VS Code's
+command line, `code.cmd`, through the command shell with each argument quoted,
+and asks `where`, not `sh`, whether a Rust compiler is still found.
+(16 December 2026, checklist G730: on Windows the install failed with
+`spawnSync ... code.cmd EINVAL`, so no journey could run on the Windows
+package.)
 When a session's journey ends, passed or failed, it closes the window's
 editors and webviews and then detaches and closes the DevTools sessions it
 opened, before VS Code exits, so that no webview is torn down and no DevTools
