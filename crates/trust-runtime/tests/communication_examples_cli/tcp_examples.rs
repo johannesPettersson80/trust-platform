@@ -75,7 +75,7 @@ fn start(port: u16, connect: bool) -> runtime_process::Runtime {
 }
 
 /// The values that `ctl read` prints for `paths`, each as the JSON the line ends with.
-fn read(runtime: &runtime_process::Runtime, paths: &[&str]) -> Vec<Value> {
+pub(super) fn read(runtime: &runtime_process::Runtime, paths: &[&str]) -> Vec<Value> {
     let args: Vec<&str> = std::iter::once("read")
         .chain(paths.iter().copied())
         .collect();
@@ -93,7 +93,7 @@ fn read(runtime: &runtime_process::Runtime, paths: &[&str]) -> Vec<Value> {
         .collect()
 }
 
-fn value(runtime: &runtime_process::Runtime, path: &str) -> Value {
+pub(super) fn value(runtime: &runtime_process::Runtime, path: &str) -> Value {
     read(runtime, &[path]).remove(0)
 }
 
@@ -140,7 +140,7 @@ fn scale_listens(runtime: &runtime_process::Runtime, port: u16) -> Result<(), Ta
 /// events` gives at most), the oldest first. The runtime's other events come between the link's,
 /// such as a task's overruns on a slow computer, so a short list may no longer hold the link's
 /// earlier events.
-fn events_of(runtime: &runtime_process::Runtime, link: &str) -> Vec<Value> {
+pub(super) fn events_of(runtime: &runtime_process::Runtime, link: &str) -> Vec<Value> {
     let result = runtime.ctl_result(&["events", "--limit", "1000"]);
     let mut events: Vec<Value> = result["events"]
         .as_array()
