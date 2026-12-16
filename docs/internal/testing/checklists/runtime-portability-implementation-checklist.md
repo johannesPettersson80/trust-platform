@@ -7,6 +7,60 @@ it does not create additional product requirements. Existing closed extraction b
 
 ## Current checkpoint
 
+**16 December 2026 (lane g633c2): `Comm.UdpSocket` and the diagnosis of a socket block run on the chips
+(specification 49 §6, §8 item 4 and §10 items 2 and 3; specification 34 v0.85).** Branch
+`work/g633c2-chip-udp-diagnose` is the TCP lane's `work/g633c-chip-sockets` with the UDP head merged; it is
+pushed and not merged. Nothing ran on a device: the lead runs cases 15 to 28 of
+`~/projects/.artifacts/integrate/f16/lanes/g633c/dil-case.md`, and the firmware of this head does not fit the
+C6's firmware slot (below). The C6's network gives a program a typed pool of sockets, each with 2 KiB buffers
+each way, planned at the load: one for each block (a `UdpSocket` takes a UDP socket) and one more for a program
+with a `TcpServer`, at most the chip file's four; a block with none left reports `NoFreeSocket`. A `UdpSocket`
+opens on `LocalHost` and `LocalPort` (0 takes a dynamic port and only the sources of the allow list), sends each
+datagram to the `RemoteHost` and `RemotePort` that the block holds when it takes the request, keeps up to 8
+received datagrams (2 KiB) until the program takes them, and ignores a router's report about a datagram, as on a
+computer. A datagram of a chip is at most 1,472 bytes (specification 49 §10 item 3): a larger send fails as
+`Other`, "Message too long", and leaves the socket open. `comm.diagnose` of a socket block is a deferred reply
+on a chip: the runner steps the core's polled diagnosis once in each pass of its loop and of a debugger's hold,
+at most 5 ms apart, over a probe that asks the network one question per poll (route, name, test connection), so
+that no scan waits for the network; the reply is the one reply in flight, so a second request waits for it; a
+diagnosis takes a `TcpClient`'s turn, so that its test connection never overlaps the client's own attempt, and
+opens none beside an open connection. The STM32U5A9 has no network: its blocks report `NoNetwork`, and a
+diagnosis of one says so.
+
+Evidence (builder, lane copy `check-g633`, `lane-run.sh` for lane g633c2, source head `26218601d`; all exit 0 or
+passed): Clippy `-D warnings` over all targets and features of trust-runtime-core, trust-runtime-services,
+trust-platform-net, trust-platform-esp32 and trust-runtime; rustdoc `-D warnings` of the same;
+`check_test_ports.py`; Clippy `-D warnings` as CI's Portable core job runs it (trust-platform-esp32 and
+trust-runtime-services on `riscv32imac-unknown-none-elf`, trust-runtime-core `--no-default-features` on that
+target and on `thumbv8m.main-none-eabihf`, trust-platform-stm32u5 on the latter); tests: trust-platform-net 82,
+trust-runtime-services 1,297, trust-platform-esp32 140, trust-runtime-core `sockets::` 172, the runtime vertical
+(api_smoke 3, complete_program 1, debug_control 11, runtime_reliability 4), `tcp_client` 49, `udp_socket` 21,
+`communication_examples_cli` 22, and trust-runtime's `socket_subsystem::` and `control::` 1,511. Both firmware
+builds link (`xtask portability build-firmware`). C6: the stack region is 86,608 B for the 79,872 B window,
+margin 6,736 B (the build requires 4,096 B); static HP SRAM grew by 116 B (`.data` +96, `.rwtext` +20; `.bss`
+unchanged); the heap arena is 98,368 B as before. The C6 image is 2,040,544 B (the flash image `espflash
+save-image` writes: 2,040,640 B) against its slot `ota_0` of 2,031,616 B (0x1F0000,
+`firmware/trust-esp32c6/partitions.csv`): 8,928 B over, and `xtask portability inspect` refuses it for that;
+CI's firmware job runs only `build-firmware`, which does not check the slot. Before this lane (`f619e5154`) the
+image was 2,000,000 B, 31,616 B under the slot, so this lane's code is +40,544 B (`.text` +36,548 B, `.rodata`
++3,880 B): trust-runtime-services +12.7 KB, trust-platform-net +8.5 KB, trust-runtime-core +8.4 KB (the
+diagnosis's steps and texts), the rest in core and alloc generics. A measurement build with `sha2`,
+`curve25519-dalek` and `ed25519-dalek` at `opt-level = "z"` instead of 3 (specification 44 §5.11 builds them at
+3, as measured in checklist G450b) is 2,024,330 B (flash image 2,024,448 B), 7,168 B under the slot, with a
+stack margin of 6,800 B; it is not committed, and its ELF is in
+`~/projects/.artifacts/integrate/f16/lanes/g633c2/fw-exp/` for a bench run. The other way is 64 KiB more for
+each slot (`ota_0` and `ota_1` of 0x200000 at 0x10000 and 0x210000, `stbc` from 0x410000). STM32U5A9: image
+921,616 B of 2,088,960 B, static RAM 20,612 B, stack reserved 79,872 B.
+
+Not run: the device cases, Windows and armv7 Clippy, and the render of
+`docs/diagrams/architecture/runtime-chip-socket-blocks.puml` (the lead renders). For the owner: the 1,472 B
+datagram limit of a chip (a computer sends up to 65,507 B), since the chip's network does not fragment and a
+buffer for 65,507 B does not fit its heap; how the C6 image fits its slot, since nothing was cut; and whether
+the heap of a C6 with Wi-Fi holds a program of client, server and `UdpSocket` (28,672 B for its sockets and
+traffic against 20,480 B for client and server; the load refuses a program that does not fit, with the numbers).
+Remaining, lane g633c3: an online change that keeps the connections, `fleet.topology` on the chips, the chips'
+example and tutorial, and the computer's `socket_subsystem` on core's timing.
+
 **10 December 2026 (lead): the CAN safe state on a computer and on a chip (Rust-logic checklist
 G603).** Specification 11 §6.5 now has the safe state of a stop or a fault send a frame of every `can`
 transmit at once, and keep the safe frames at their periods while the resource stays stopped or faulted, on
