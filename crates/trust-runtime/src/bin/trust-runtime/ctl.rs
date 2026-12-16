@@ -8,7 +8,7 @@ use serde_json::{json, Value as JsonValue};
 use trust_runtime::config::RuntimeConfig;
 use trust_runtime::control::endpoint::socket_client::{self, ConnectFailed};
 use trust_runtime::control::endpoint::{control_token_from_env, ControlTarget};
-use trust_runtime::control::ControlEndpoint;
+use trust_runtime::control::{known_runtimes, ControlEndpoint};
 use trust_runtime_client::{
     parse_certificate_sha256, ControlClient, ControlEndpoint as ClientEndpoint, VersionAdvice,
 };
@@ -225,7 +225,8 @@ fn pinned_certificate(flag: Option<String>) -> anyhow::Result<Option<String>> {
 /// computer. Every other target is resolved by the runtime's resolver: the explicit endpoint, else
 /// the endpoint file, the configured endpoint and the platform default. A project's runtime at a
 /// `tls://` endpoint is reached with the certificate sum that its endpoint file names, unless
-/// `cert_sha256` or `TRUST_CTL_CERT_SHA256` names another (specification 11, 6.8.0b).
+/// `cert_sha256` or `TRUST_CTL_CERT_SHA256` names another; a `tls://` endpoint given without a sum
+/// with the sum that truST's known runtimes record for it (specification 11, 6.8.0b).
 pub(crate) fn resolve_pinned_control_target(
     bundle: Option<PathBuf>,
     endpoint: Option<String>,
@@ -241,10 +242,11 @@ pub(crate) fn resolve_pinned_control_target(
                 Some(token) => Some(token),
                 None => configured_token(bundle.as_deref())?,
             };
+            let given = endpoint.as_deref().unwrap_or_default();
             let endpoint = match chip {
-                CtlEndpoint::Tls { endpoint, .. } => CtlEndpoint::Tls {
-                    endpoint,
-                    cert_sha256: pin,
+                CtlEndpoint::Tls { endpoint: tls, .. } => CtlEndpoint::Tls {
+                    endpoint: tls,
+                    cert_sha256: pin.or_else(|| known_runtimes::recorded_sum(given)),
                 },
                 other => other,
             };

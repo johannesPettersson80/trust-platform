@@ -989,3 +989,6 @@ fn a_runtime_serves_tls_with_a_generated_certificate() {
     assert_eq!(response["ok"], json!(true), "{response}");
     let _ = std::fs::remove_dir_all(project);
 }
+
+#[path = "control_tls/known_runtimes.rs"]
+mod known_runtimes;

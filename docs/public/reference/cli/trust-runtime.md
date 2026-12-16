@@ -969,8 +969,12 @@ of `--project`. With `--cert-sha256 <64 hexadecimal digits>`, or the environment
 `TRUST_CTL_CERT_SHA256`, the client trusts exactly the certificate whose DER bytes have that SHA-256
 sum, in either case, and checks nothing else of it, and any other certificate is refused with `the
 runtime's certificate is <sum>, not the expected <sum>; check the computer before you trust it`. A
-sum of another shape is refused before the client connects. Without a sum the client verifies the
-certificate against the computer's trusted root certificates and the host name, as HTTPS does.
+sum of another shape is refused before the client connects. Without a sum the client pins the sum
+that truST's known runtimes record for the endpoint: `tls/known_runtimes` in truST's data folder
+(`~/.local/share/trust` on Linux, `~/Library/Application Support/trust` on macOS,
+`%LOCALAPPDATA%\trust` on Windows), one line per runtime, `tls://<host>:<port> <sum>`, which an
+install over SSH writes. Without that line either, the client verifies the certificate against the
+computer's trusted root certificates and the host name, as HTTPS does.
 
 ```text
 trust-runtime ctl --endpoint tls://192.168.7.2:4850 --token <token> --cert-sha256 <sum> status

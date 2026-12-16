@@ -3752,8 +3752,9 @@ tools reach it as they reach a chip on the network (specification 34 ARCH-12 and
   trusts exactly the certificate whose DER bytes have that SHA-256 sum, compared without case, and
   checks nothing else of it, as a self-signed certificate needs; any other certificate is refused
   with `the runtime's certificate is <sum>, not the expected <sum>; check the computer before you
-  trust it`. Without a sum, the client verifies the certificate against the computer's trusted root
-  certificates and the host name, as HTTPS does. The token is sent as on `tcp://`.
+  trust it`. Without a sum, the client pins the sum that truST's known runtimes record for the
+  endpoint (below), and without that too it verifies the certificate against the computer's trusted
+  root certificates and the host name, as HTTPS does. The token is sent as on `tcp://`.
 - **On the runtime's own computer.** The endpoint file (6.8.0a) of a runtime at a `tls://`
   endpoint also names its certificate's SHA-256 sum as `cert_sha256`, 64 lowercase hexadecimal
   digits; the file keeps `schema_version` 1, whose readers pass over a field they do not know.
@@ -3762,6 +3763,14 @@ tools reach it as they reach a chip on the network (specification 34 ARCH-12 and
   address it connects to the loopback address of the same family: `127.0.0.1` for `0.0.0.0`,
   `[::1]` for `[::]`. Its requests come from a loopback address, so they are on the same host
   (6.9.5).
+- **Known runtimes.** truST keeps the certificates of the runtimes that the user trusts in
+  `tls/known_runtimes` of truST's data folder (specification 44 §4.6), as SSH keeps host keys in
+  `known_hosts` and CODESYS the certificates of its devices in its certificate store: one runtime
+  per line, its endpoint, `tls://<host>:<port>`, a space and its certificate's SHA-256 sum in 64
+  hexadecimal digits. An empty line, a line that begins with `#` and a line of another shape are
+  passed over. A client pins the sum of the last line whose endpoint is the one it was given, both
+  compared in lower case. The install of a runtime over SSH (specification 34 TARGET-11) records
+  its line, and the removal of truST from a computer deletes the lines of that computer's runtimes.
 - **Its certificate.** `trust-runtime tls generate --project <dir>` makes a self-signed certificate
   for the runtime: a new ECDSA P-256 key, valid for ten years from the day before it is made, naming
   as subject alternative names the computer's host name, `localhost` and the addresses that
