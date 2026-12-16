@@ -205,10 +205,12 @@ impl<'s> Areas<'s> {
     }
 
     /// The variable `reference` names, viewed as `T` (specification 44 §7.3): the reference is not
-    /// `NULL`, it was taken in this program's generation, it spans exactly a `T`, and its area holds
-    /// it, aligned for `T`. A reference of kind [`RefValue::TEXT_BYTES`] names a string's bytes from
-    /// its byte `char_index`, as a byte or an array of bytes the string holds, and one of kind
-    /// [`RefValue::TEXT_UNITS`] a `WSTRING`'s code units from its unit `char_index`, as a `WORD`.
+    /// `NULL`, it was taken in this program's generation, it spans exactly a `T` (a pointer, of kind
+    /// [`RefValue::POINTER`], reaches from its target to the end of its object and spans a `T` at
+    /// least), and its area holds it, aligned for `T`. A reference of kind
+    /// [`RefValue::TEXT_BYTES`] names a string's bytes from its byte `char_index`, as a byte or an
+    /// array of bytes the string holds, and one of kind [`RefValue::TEXT_UNITS`] a `WSTRING`'s code
+    /// units from its unit `char_index`, as a `WORD`.
     ///
     /// # Errors
     ///
@@ -222,7 +224,15 @@ impl<'s> Areas<'s> {
             return self.at(cx, &elements);
         }
         let size = core::mem::size_of::<T>();
-        if usize::try_from(reference.extent).ok() != Some(size) {
+        let extent = usize::try_from(reference.extent).ok();
+        // A pointer reaches from its target to the end of its object, so it holds a `T` when it
+        // spans one at least; a reference of any other kind spans exactly its target.
+        let holds = if reference.kind == RefValue::POINTER {
+            extent.is_some_and(|extent| extent >= size)
+        } else {
+            extent == Some(size)
+        };
+        if !holds {
             return Err(fault(
                 cx,
                 FaultCode::TypeMismatch,
