@@ -162,6 +162,15 @@ impl<'a, 'b> ResolveCheckerRef<'a, 'b> {
         if name.contains('.') {
             let parts: Vec<SmolStr> = name.split('.').map(SmolStr::new).collect();
             let Some(symbol_id) = self.checker.symbols.resolve_qualified(&parts) else {
+                // `Standard.TON` names the standard block through CODESYS's library namespace when
+                // nothing of the project's has the name (specification 08 §1).
+                if let Some(type_id) = crate::symbols::standard_library_block(&parts)
+                    .and_then(|block| self.checker.symbols.lookup(block))
+                    .and_then(|symbol| self.checker.symbols.get(symbol))
+                    .map(|symbol| symbol.type_id)
+                {
+                    return SemanticOutcome::Resolved(type_id);
+                }
                 return SemanticOutcome::Unknown {
                     name: QualifiedName::new(parts),
                     range,

@@ -11,7 +11,7 @@
 use trust_hir::{ReferenceSpelling, Type};
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
-use super::{expr, Lowerer, Place};
+use super::{Lowerer, Place};
 use crate::native::types::{Kind, Ty};
 use crate::native::NativeError;
 
@@ -29,7 +29,7 @@ impl Lowerer<'_, '_> {
             target: referenced, ..
         } = self.info(place.ty).kind
             && !matches!(self.info(referenced).kind, Kind::Open { .. })
-            && !expr::is_null(value)
+            && !self.is_null(value)
             && self.is_codesys_reference_to_target(target)
         {
             let reference = self.load(place);

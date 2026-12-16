@@ -304,6 +304,12 @@ impl SymbolCollector<'_> {
     }
 
     pub(super) fn sizeof_type_bytes(&self, type_id: TypeId) -> Option<u64> {
+        // `SIZEOF` of one of CODESYS's integers as wide as an address is the address width, as a
+        // pointer's is, though a structure or an array that holds one keeps its 8 bytes of storage
+        // on every target (specification 29 section 1, specification 02 section 1).
+        if self.table.is_address_width_integer(type_id) {
+            return Some(POINTER_REFERENCE_HANDLE_SIZE_BYTES);
+        }
         let mut stack = Vec::new();
         self.sizeof_type_bytes_inner(type_id, &mut stack)
     }

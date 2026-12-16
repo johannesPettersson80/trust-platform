@@ -64,7 +64,9 @@ pub use dates::{
 pub use edges::{f_trig, r_trig, FTrig, RTrig};
 pub use math::{atan2_32, atan2_64, expt32, expt64, real32, real64, Math};
 pub use number_text::{parse_int, parse_int_codesys, parse_real, write_real, REAL_TEXT};
-pub use select::{at, element_reference, fabs, limit, max, min, mux_index, subrange};
+pub use select::{
+    at, element_reference, fabs, limit, max, min, mux_index, pointer_index, reach, subrange,
+};
 pub use text::{
     assign, assign_bytes, compare, concat, len, write_bool, write_duration, write_int, write_uint,
     Piece, LTIME_TEXT, MAX_TEXT, TIME_TEXT,
@@ -81,6 +83,8 @@ pub use wide::{
     set_char_wide, string_to_wstring, wstring_to_string, WPiece,
 };
 
+#[cfg(test)]
+mod pointer_index_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -12,7 +12,8 @@ mod system_types;
 mod table;
 
 pub use builtins::{
-    STANDARD_FUNCTION_BLOCKS, STANDARD_FUNCTION_BLOCK_ALIASES, STANDARD_FUNCTION_BLOCK_EXTENSIONS,
+    standard_library_block, STANDARD_FUNCTION_BLOCKS, STANDARD_FUNCTION_BLOCK_ALIASES,
+    STANDARD_FUNCTION_BLOCK_EXTENSIONS,
 };
 pub use defs::*;
 pub use system_types::{system_type_name, EXCEPTION_CODES, EXCEPTION_CODE_TYPE};

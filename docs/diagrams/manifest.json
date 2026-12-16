@@ -37,5 +37,5 @@
   "docs/diagrams/hir/hir-semantics.puml": "8c53c12ebe302c3c4b4cc119023e46305006e4b4170e12e80782541413c000aa",
   "docs/diagrams/lsp/compiled-binding-sources.puml": "d239446b9578abb6b71b07ac1ad450e4c89374464a284ae232787f28eb1909c5",
   "docs/diagrams/lsp/lsp-request-flow.puml": "f46b49003843ba7f9927f9e709a4700a1b45c6f1f821f1549c48a90ac92e8f94",
-  "docs/diagrams/syntax/syntax-pipeline.puml": "39672e333417f35ec69e272440da72aa4de3b9aefcd9075bc34b7dfc0eebfb01"
+  "docs/diagrams/syntax/syntax-pipeline.puml": "082465d51489d70275cde5bd70bb454c4ea683b64f8363568f074a39f5201c8a"
 }

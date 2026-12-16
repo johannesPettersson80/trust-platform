@@ -475,3 +475,69 @@ fn lexical_contract_codesys_exception_words_are_reserved_tokens() {
     }
     assert_rejected_candidate("__TRYING", &[TokenKind::Ident, TokenKind::KwTryDunder]);
 }
+
+/// Specification 01 section 3: `__XINT`, `__UXINT` and `__XWORD` are one reserved token each, in any
+/// case, as `__SYSTEM` is, and a longer name that starts with one of them stays a malformed
+/// identifier. Catches the three lexed as the `Error` that every name with two leading underscores
+/// was, which made `x : __XINT;` a parse error, and `__XINTS` split into a keyword and an `Ident`.
+#[test]
+fn lexical_contract_address_width_integers_are_reserved_tokens() {
+    for (word, kind) in [
+        ("__XINT", TokenKind::KwXIntDunder),
+        ("__UXINT", TokenKind::KwUXIntDunder),
+        ("__XWORD", TokenKind::KwXWordDunder),
+    ] {
+        for source in [word.to_string(), word.to_ascii_lowercase()] {
+            assert_single(&source, kind);
+        }
+    }
+    assert_rejected_candidate("__XINTS", &[TokenKind::Ident, TokenKind::KwXIntDunder]);
+    assert_rejected_candidate("__UXINT_", &[TokenKind::Ident, TokenKind::KwUXIntDunder]);
+}
+
+/// Specification 01 section 2: a conversion's name that holds an address-width integer's name is one
+/// `Ident` with all its text, as CODESYS spells it. Catches such a name cut into an `Error` by the
+/// double underscore, or into a keyword and a rest, which made `DINT_TO___XINT(x)` a parse error.
+#[test]
+fn lexical_contract_address_width_conversion_names_are_one_identifier() {
+    for source in [
+        "__XINT_TO_DINT",
+        "__UXINT_TO_UDINT",
+        "__XWORD_TO_DWORD",
+        "DINT_TO___XINT",
+        "UDINT_TO___UXINT",
+        "DWORD_TO___XWORD",
+        "TO___XINT",
+        "TO___UXINT",
+        "TO___XWORD",
+        "__UXINT_TO___XINT",
+        "__xint_to_dint",
+        "Dint_To___Xint",
+    ] {
+        assert_eq!(
+            pairs(source),
+            vec![(TokenKind::Ident, source.to_string())],
+            "{source:?}"
+        );
+    }
+}
+
+/// Specification 01 section 2: only a conversion of one of the three has the exception. Catches a
+/// rule that lets any name with `_TO_` or any name with two underscores through.
+#[test]
+fn lexical_contract_other_double_underscore_conversion_names_stay_malformed() {
+    for source in [
+        "__FOO_TO_DINT",
+        "DINT_TO___FOO",
+        "TO___FOO",
+        "__XINT_TO",
+        "__XINT_TO_",
+        "__XINTX_TO_DINT",
+        "DINT_TO___XINTX",
+        "A__B_TO_DINT",
+        "__XINT_TO_DI__NT",
+        "DINT__TO___XINT",
+    ] {
+        assert_rejected_candidate(source, &[TokenKind::Ident]);
+    }
+}

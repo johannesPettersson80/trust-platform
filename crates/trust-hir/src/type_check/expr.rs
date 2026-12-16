@@ -342,6 +342,20 @@ impl<'a, 'b> ExprChecker<'a, 'b> {
                 message,
             );
         }
+        // `p = 0` and `0 <> p` compare a pointer with `NULL`, as CODESYS code tests one
+        // (specification 02 §4.2); the ordering of a pointer stays refused.
+        let (lhs_type, rhs_type) = if matches!(op, BinaryOp::Eq | BinaryOp::Neq) {
+            (
+                self.checker
+                    .take_zero_as_null(rhs_type, lhs_node)
+                    .unwrap_or(lhs_type),
+                self.checker
+                    .take_zero_as_null(lhs_type, rhs_node)
+                    .unwrap_or(rhs_type),
+            )
+        } else {
+            (lhs_type, rhs_type)
+        };
         let (lhs_type, rhs_type) = if op.is_comparison() || op.is_arithmetic() || op.is_logical() {
             self.contextual_numeric_operand_types(lhs_type, lhs_node, rhs_type, rhs_node)
         } else {

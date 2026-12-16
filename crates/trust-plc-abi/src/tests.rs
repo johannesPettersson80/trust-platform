@@ -498,6 +498,55 @@ fn a_dereference_refuses_what_names_no_variable_of_its_type() {
     assert_eq!(result, FaultCode::ReferenceLifetime as u32);
 }
 
+/// A pointer (kind 4) reaches from its target to the end of its object (specification 44 §7.3), so
+/// its dereference needs an extent that holds a `T`, not one that is a `T`: a pointer of 8 bytes at
+/// offset 4 names the `i32` there, as one of exactly 4 bytes does, and one of 2 bytes holds none
+/// (`TypeMismatch`); a reference of any other kind spans exactly its target, so the 8 bytes of a
+/// `REF` are refused. Catches an element pointer that cannot be dereferenced, a reach read as a type
+/// the pointer does not hold, and a `REF` given the pointer's reach.
+#[test]
+fn a_pointer_holds_a_target_when_its_extent_reaches_one() {
+    let mut words = area_words::<4>();
+    let mut outcome = |reference: RefValue| {
+        let mut cx = context();
+        cx.set_area(AREA_GLOBALS, words.as_mut_ptr().cast(), 32);
+        run(&raw mut cx, |cx, areas| {
+            let _: &Cell<i32> = areas.deref(cx, &reference)?;
+            Ok(())
+        })
+    };
+    let pointer = RefValue {
+        area: AREA_GLOBALS,
+        kind: RefValue::POINTER,
+        char_index: 0,
+        offset: 4,
+        extent: 8,
+        generation: 1,
+    };
+    assert_eq!(outcome(pointer), 0);
+    assert_eq!(
+        outcome(RefValue {
+            extent: 4,
+            ..pointer
+        }),
+        0
+    );
+    assert_eq!(
+        outcome(RefValue {
+            extent: 2,
+            ..pointer
+        }),
+        FaultCode::TypeMismatch as u32
+    );
+    assert_eq!(
+        outcome(RefValue {
+            kind: RefValue::VARIABLE,
+            ..pointer
+        }),
+        FaultCode::TypeMismatch as u32
+    );
+}
+
 plain_struct! {
     struct Shape {
         pub class: Cell<u32>,

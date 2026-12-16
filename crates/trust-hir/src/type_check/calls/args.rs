@@ -334,6 +334,11 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                     } else {
                         arg_type
                     };
+                    // `0` for a `POINTER TO` parameter is `NULL` (specification 02 §4.2).
+                    let arg_type = self
+                        .checker
+                        .take_zero_as_null(param.type_id, &arg.expr)
+                        .unwrap_or(arg_type);
                     let errors_before = self.checker.diagnostics.error_count();
                     let context_literal = self
                         .checker
@@ -513,6 +518,11 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                     } else {
                         arg_type
                     };
+                    // `0` for a `POINTER TO` parameter is `NULL` (specification 02 §4.2).
+                    let arg_type = self
+                        .checker
+                        .take_zero_as_null(param.type_id, &arg.expr)
+                        .unwrap_or(arg_type);
                     let errors_before = self.checker.diagnostics.error_count();
                     let context_literal = self
                         .checker

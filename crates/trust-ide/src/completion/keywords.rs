@@ -94,6 +94,10 @@ fn type_keywords() -> Vec<CompletionItem> {
         CompletionItem::new("WORD", CompletionKind::Type).with_priority(35),
         CompletionItem::new("DWORD", CompletionKind::Type).with_priority(35),
         CompletionItem::new("LWORD", CompletionKind::Type).with_priority(40),
+        // CODESYS's integers as wide as an address (specification 02 section 1)
+        CompletionItem::new("__XINT", CompletionKind::Type).with_priority(45),
+        CompletionItem::new("__UXINT", CompletionKind::Type).with_priority(45),
+        CompletionItem::new("__XWORD", CompletionKind::Type).with_priority(45),
         // Strings
         CompletionItem::new("STRING", CompletionKind::Type).with_priority(30),
         CompletionItem::new("WSTRING", CompletionKind::Type).with_priority(35),

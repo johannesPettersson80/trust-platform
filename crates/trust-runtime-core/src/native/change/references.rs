@@ -12,6 +12,9 @@
 //! an interface value one that holds a class id, a reference one of the type it names or of a type
 //! derived from it. The type table says which interface a variable has but not which classes
 //! implement it, so an interface value goes to the instance at the same place, whatever its class.
+//! A pointer reaches from its target to the end of its object (specification 44 §7.3): one that
+//! reaches from an element to the end of its array names the element at the same indices and reaches
+//! to the end of the new program's array; one that reaches past its target otherwise is `NULL`.
 
 use alloc::vec::Vec;
 
@@ -150,34 +153,45 @@ impl Walk<'_, '_, '_> {
         let old_named = named_type(&running.types, old_ty)?;
         let new_named = named_type(&changed.types, new_ty)?;
         let (mut from, mut to) = (Node::of(&symbol), Node::of(&counterpart));
+        // The end of the new program's array when the value reached is an element that a pointer
+        // reaches from to the array's end.
+        let mut reach = None;
         for _ in 0..=MAX_TYPE_NESTING {
             let old_at = resolve(&running.types, from.ty)?;
             let new_at = resolve(&changed.types, to.ty)?;
             if from.offset == held.offset
-                && names(&running.types, held, &old_at, old_named.as_ref())?
+                && names(
+                    &running.types,
+                    held,
+                    &old_at,
+                    old_named.as_ref(),
+                    reach.is_some(),
+                )?
             {
-                return named_anew(&changed.types, held, to, &new_at, new_named.as_ref());
+                return named_anew(&changed.types, held, to, &new_at, new_named.as_ref(), reach);
             }
-            let Some((next_from, next_to)) =
+            let Some((next_from, next_to, next_reach)) =
                 self.inner(held, end, (from, &old_at), (to, &new_at))?
             else {
                 return Ok(None);
             };
-            (from, to) = (next_from, next_to);
+            (from, to, reach) = (next_from, next_to, next_reach);
         }
         Err(damaged("type table"))
     }
 
     /// The member or element of the running program's value `from` that holds the reference's
     /// target, which ends at `end`, and the new program's member of the same name or element at the
-    /// same indices in `to`; `None` when either has none.
+    /// same indices in `to`; `None` when either has none. A pointer that reaches from an element to
+    /// the array's end (specification 44 §7.3) names that element: the third value is then the end
+    /// of the new program's array, to which the new pointer reaches from the same element.
     fn inner(
         &self,
         held: &RefValue,
         end: u32,
         (from, old_ty): (Node, &Ty),
         (to, new_ty): (Node, &Ty),
-    ) -> Result<Option<(Node, Node)>, RuntimeError> {
+    ) -> Result<Option<(Node, Node, Option<u32>)>, RuntimeError> {
         let (running, changed) = (self.running, self.changed);
         let compound = |of: u32| is_structure(of) || is_instance(of);
         if compound(old_ty.kind()) && compound(new_ty.kind()) {
@@ -191,9 +205,8 @@ impl Walk<'_, '_, '_> {
             let counterpart = find_member(&changed.types, new_ty, to.offset, &mut |member| {
                 Ok(member.name.eq_ignore_ascii_case(holder.name))
             })?;
-            return Ok(
-                counterpart.map(|counterpart| (from.member(&holder), to.member(&counterpart)))
-            );
+            return Ok(counterpart
+                .map(|counterpart| (from.member(&holder), to.member(&counterpart), None)));
         }
         if old_ty.kind() != kind::ARRAY || new_ty.kind() != kind::ARRAY {
             return Ok(None);
@@ -205,14 +218,26 @@ impl Walk<'_, '_, '_> {
         let Some(position) = relative.checked_div(stride) else {
             return Ok(None);
         };
-        // The element holds the whole target.
+        // A pointer that starts at an element and reaches to the array's end names that element
+        // and its reach; any other target must lie in one element.
+        let reaches_end = held.kind == RefValue::POINTER
+            && relative.checked_rem(stride) == Some(0)
+            && u64::from(end) == u64::from(from.offset) + u64::from(old_ty.size());
         let element_end = position
             .checked_add(1)
             .and_then(|elements| elements.checked_mul(stride))
             .and_then(|bytes| bytes.checked_add(u64::from(from.offset)));
-        if element_end.is_none_or(|element_end| u64::from(end) > element_end) {
+        if !reaches_end && element_end.is_none_or(|element_end| u64::from(end) > element_end) {
             return Ok(None);
         }
+        let reach = if reaches_end {
+            let Some(array_end) = to.offset.checked_add(new_ty.size()) else {
+                return Ok(None);
+            };
+            Some(array_end)
+        } else {
+            None
+        };
         let mut indices = Vec::new();
         reserve(&mut indices, old_array.dims.len())?;
         if old_array.indices(position, &mut indices).is_none() {
@@ -224,6 +249,7 @@ impl Walk<'_, '_, '_> {
         Ok(Some((
             from.element(&old_array.element, position)?,
             to.element(&new_array.element, target)?,
+            reach,
         )))
     }
 }
@@ -238,16 +264,23 @@ fn named_type(types: &Types<'_>, ty: &Ty) -> Result<Option<Ty>, RuntimeError> {
 }
 
 /// Whether `held`, a reference that names a type `named` (none for an interface value), names the
-/// running program's value of type `ty` at its offset.
+/// running program's value of type `ty` at its offset; with `reaches`, a pointer that reaches from
+/// an element to the end of its array, the value of type `ty` that the extent holds at least.
 fn names(
     types: &Types<'_>,
     held: &RefValue,
     ty: &Ty,
     named: Option<&Ty>,
+    reaches: bool,
 ) -> Result<bool, RuntimeError> {
     Ok(match (held.kind, named) {
         (RefValue::VARIABLE | RefValue::POINTER, Some(named)) => {
-            ty.size() == held.extent && alike(types, ty.index, named.index)?
+            let spans = if reaches {
+                ty.size() <= held.extent
+            } else {
+                ty.size() == held.extent
+            };
+            spans && alike(types, ty.index, named.index)?
         }
         (RefValue::CHARACTER, Some(named)) => {
             ty.size() == held.extent
@@ -262,19 +295,28 @@ fn names(
 
 /// The reference that names the new program's value of type `ty` at `at` as `held` named the
 /// running program's, when `ty` is what the new reference type names (`named`, none for an
-/// interface value): the reference's kind and character index kept, its extent the type it names.
+/// interface value): the reference's kind and character index kept, its extent the type it names,
+/// or, for a pointer that reaches to the end of an array, the bytes from `at` to `reach`, the end
+/// of the new program's array.
 fn named_anew(
     types: &Types<'_>,
     held: &RefValue,
     at: Node,
     ty: &Ty,
     named: Option<&Ty>,
+    reach: Option<u32>,
 ) -> Result<Option<RefValue>, RuntimeError> {
     let extent = match (held.kind, named) {
         (RefValue::VARIABLE | RefValue::POINTER, Some(named))
             if alike(types, ty.index, named.index)? =>
         {
-            ty.size()
+            match reach {
+                Some(array_end) => match array_end.checked_sub(at.offset) {
+                    Some(extent) => extent,
+                    None => return Ok(None),
+                },
+                None => ty.size(),
+            }
         }
         (RefValue::CHARACTER, Some(named))
             if character_of(ty, named) && u32::from(held.char_index) <= ty.record.count =>

@@ -104,6 +104,13 @@ impl TypeId {
     pub const CHAR: Self = Self(34);
     /// WCHAR type.
     pub const WCHAR: Self = Self(35);
+    /// `__XINT`, CODESYS's signed integer as wide as an address: the 64-bit `LINT` for a check
+    /// (specification 02 section 1, "Address-Width Integers").
+    pub const XINT: Self = Self(45);
+    /// `__UXINT`, CODESYS's unsigned integer as wide as an address: the 64-bit `ULINT` for a check.
+    pub const UXINT: Self = Self(46);
+    /// `__XWORD`, CODESYS's bit string as wide as an address: the 64-bit `LWORD` for a check.
+    pub const XWORD: Self = Self(47);
 
     /// First user-defined type ID.
     pub const USER_TYPES_START: u32 = 100;
@@ -154,6 +161,9 @@ impl TypeId {
             "WSTRING" => Some(Self::WSTRING),
             "CHAR" => Some(Self::CHAR),
             "WCHAR" => Some(Self::WCHAR),
+            "__XINT" => Some(Self::XINT),
+            "__UXINT" => Some(Self::UXINT),
+            "__XWORD" => Some(Self::XWORD),
             _ => None,
         }
     }
@@ -205,6 +215,9 @@ impl TypeId {
             Self::CHAR => Some("CHAR"),
             Self::WCHAR => Some("WCHAR"),
             Self::NULL => Some("NULL"),
+            Self::XINT => Some("__XINT"),
+            Self::UXINT => Some("__UXINT"),
+            Self::XWORD => Some("__XWORD"),
             _ => None,
         }
     }

@@ -99,11 +99,14 @@ impl<'a> TypeChecker<'a> {
         }
 
         if node.kind() == SyntaxKind::IndexExpr {
-            return node
-                .children()
-                .next()
-                .map(|base| self.is_constant_target_with_resolved(&base, None))
-                .unwrap_or(false);
+            let Some(base) = node.children().next() else {
+                return false;
+            };
+            // `p[i]` of a pointer is the value it points at, as `p^` is, never the pointer.
+            if self.indexes_pointer(&base) {
+                return false;
+            }
+            return self.is_constant_target_with_resolved(&base, None);
         }
 
         if node.kind() == SyntaxKind::DerefExpr {
@@ -305,13 +308,28 @@ impl<'a> TypeChecker<'a> {
                     children[1].text_range(),
                 )
             }
-            SyntaxKind::IndexExpr => node
-                .children()
-                .next()
-                .and_then(|base| self.assignment_target_symbol(&base)),
+            SyntaxKind::IndexExpr => {
+                let base = node.children().next()?;
+                // `p[i]` of a pointer writes what the pointer points at, as `p^` does: the
+                // pointer's own slot is no target, which a `VAR_INPUT` pointer may be.
+                if self.indexes_pointer(&base) {
+                    return None;
+                }
+                self.assignment_target_symbol(&base)
+            }
             SyntaxKind::DerefExpr => None,
             _ => None,
         }
+    }
+
+    /// Whether `base`, the value an index is taken of, is a `POINTER TO`: the index is then the
+    /// `T` that lies that many places on from the one it points at (specification 02 §4.2).
+    fn indexes_pointer(&mut self, base: &SyntaxNode) -> bool {
+        let base_type = self.expr().check_expression(base);
+        matches!(
+            self.symbols.type_by_id(self.resolve_alias_type(base_type)),
+            Some(Type::Pointer { .. })
+        )
     }
 
     /// True when the field-expression chain of an assignment target passes

@@ -100,7 +100,15 @@ fn lower_literal_with_context(
             Some(prefix) => prefix == "BOOL",
             None => expected_type.is_some_and(|type_id| resolves_to_bool(type_id, ctx.registry)),
         };
-        if boolean_context && (magnitude == 0 || (magnitude == 1 && !negative)) {
+        // The unsigned, unprefixed `0` is a pointer's `NULL`, as CODESYS code writes it
+        // (specification 02 §4.2); a `REF_TO` takes `NULL` only, and no other number is a pointer.
+        let pointer_context = typed_prefix.is_none()
+            && !saw_sign
+            && magnitude == 0
+            && expected_type.is_some_and(|type_id| resolves_to_pointer(type_id, ctx.registry));
+        if pointer_context {
+            Value::Null
+        } else if boolean_context && (magnitude == 0 || (magnitude == 1 && !negative)) {
             // IEC 61131-3 Ed.3 6.3.2 and Table 5 features 7 and 9: the integer literals 0
             // and 1 (also as `BOOL#0`/`BOOL#1`) represent Boolean data.
             Value::Bool(magnitude == 1)
@@ -160,6 +168,19 @@ fn resolves_to_bool(type_id: TypeId, registry: &TypeRegistry) -> bool {
         }
         match registry.get(current) {
             Some(Type::Alias { target, .. }) => current = *target,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether `type_id` is a `POINTER TO` or an alias of one.
+fn resolves_to_pointer(type_id: TypeId, registry: &TypeRegistry) -> bool {
+    let mut current = type_id;
+    for _ in 0..32 {
+        match registry.get(current) {
+            Some(Type::Alias { target, .. }) => current = *target,
+            Some(Type::Pointer { .. }) => return true,
             _ => return false,
         }
     }

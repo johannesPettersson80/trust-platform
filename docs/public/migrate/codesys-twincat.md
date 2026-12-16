@@ -47,6 +47,59 @@ pattern shown in `examples/vendor_library_stubs`:
 - [Vendor profile reference](../reference/config/vendor-profiles.md)
 - `examples/vendor_library_stubs`
 
+## CODESYS forms that compile unchanged
+
+Existing CODESYS socket and messaging code scans buffers through pointers. truST reads these forms as
+CODESYS does (specification 02 §1, §4.2 and §4.4; specification 08 §1):
+
+| Form | What it does | Where it holds |
+| --- | --- | --- |
+| `p[i]` on a `POINTER TO T` | The `i`-th `T` from where `p` points, bounded to the object `p` points into. An index outside it ends the cycle with `IndexOutOfBounds`; nothing beside the object is read or written. `ADR(a[k])` reaches from element `k` to the array's end. | every profile |
+| `__XINT`, `__UXINT`, `__XWORD` | Integers as wide as an address, with CODESYS's conversions `DINT_TO___XINT`, `__XINT_TO_DINT`, `TO___UXINT` and the others. They compute as `LINT`, `ULINT` and `LWORD`; `SIZEOF` gives the address width. On a 32-bit target they still hold 64 bits, so a program that relies on their wrap-around at 32 bits differs (not built yet). | every profile |
+| `p = 0`, `p <> 0`, `p := 0` | `0` is `NULL` for a `POINTER TO`: compared, assigned, given as an argument or as an initial value. | every profile |
+| `Standard.TON` | The standard function block, as CODESYS names it through its library namespace. Any case; every IEC block. A `Standard` namespace of your own comes first. | every profile |
+| `ADR(array)` as a `POINTER TO BYTE` | The array's first byte; the pointer reaches the array's bytes, `p[0]` to `p[n-1]`. | `vendor_profile = "codesys"` only |
+
+This program uses all five. With the CODESYS profile it sums the eight bytes of `buffer` to 360 and
+stops, in the cycle where `pick` is 8, with `IndexOutOfBounds` for the index 8 and the bounds 0 and
+7; `last` keeps 80, since no byte beside the buffer is read:
+
+```st
+PROGRAM Main
+VAR
+    delay : Standard.TON;
+    start : BOOL;
+    ready : BOOL;
+    buffer : ARRAY[0..7] OF BYTE := [10, 20, 30, 40, 50, 60, 70, 80];
+    p : POINTER TO BYTE;
+    unset : POINTER TO BYTE;
+    i : __XINT;
+    total : __UXINT;
+    bits : __XWORD;
+    pick : DINT := 7;
+    named : BOOL;
+    unnamed : BOOL;
+    last : BYTE;
+END_VAR
+delay(IN := start, PT := T#10ms);
+ready := delay.Q;
+p := ADR(buffer);
+unset := 0;
+named := p <> 0;
+unnamed := unset = 0;
+total := 0;
+FOR i := 0 TO 7 DO
+    total := total + TO___UXINT(BYTE_TO_USINT(p[i]));
+END_FOR;
+bits := TO___XWORD(total);
+last := p[pick];
+END_PROGRAM
+```
+
+The program is the end-to-end test
+`a_program_that_uses_all_five_forms_runs_and_stops_at_the_end_of_its_buffer` in
+`crates/trust-runtime/tests/codesys_forms.rs`.
+
 ## Limits
 
 truST is strongest on authoring and interchange, not on reproducing every

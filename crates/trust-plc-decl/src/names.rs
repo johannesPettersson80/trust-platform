@@ -4,7 +4,7 @@
 
 /// The reserved words of Structured Text as truST's lexer reads them (specification 01 §3), in any
 /// case; trust-runtime's tests keep the list equal to the lexer's and to what its parser takes.
-pub const RESERVED: [&str; 173] = [
+pub const RESERVED: [&str; 176] = [
     "ABSTRACT",
     "ACTION",
     "ADR",
@@ -178,6 +178,9 @@ pub const RESERVED: [&str; 173] = [
     "__QUERYINTERFACE",
     "__SYSTEM",
     "__TRY",
+    "__UXINT",
+    "__XINT",
+    "__XWORD",
 ];
 
 /// The reserved words that only the CODESYS profile takes as a name of a variable, a parameter or

@@ -91,6 +91,20 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                     let max_len = *max_len;
                     return self.string_element(node, &index_exprs, max_len, true);
                 }
+                // `p[i]` is the `T` that lies `i` places on from the one a `POINTER TO T` points at
+                // (specification 02 §4.2), as CODESYS indexes a pointer: one index of any integer
+                // type, and the run-time bound of the object the pointer reaches.
+                Type::Pointer { target } => {
+                    let target = *target;
+                    if index_count != 1 {
+                        return self.checker.diagnostic_type_outcome(
+                            DiagnosticCode::InvalidArrayIndex,
+                            node.text_range(),
+                            format!("expected 1 index value, found {index_count}"),
+                        );
+                    }
+                    return SemanticOutcome::Resolved(target);
+                }
                 _ => {}
             }
         }
@@ -98,7 +112,7 @@ impl<'a, 'b> CallChecker<'a, 'b> {
         self.checker.diagnostic_type_outcome(
             DiagnosticCode::TypeMismatch,
             node.text_range(),
-            "indexing requires an array, STRING, or WSTRING type",
+            "indexing requires an array, a pointer, STRING, or WSTRING type",
         )
     }
 

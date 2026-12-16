@@ -119,6 +119,92 @@ pub fn element_reference(
     element.ok_or_else(|| fault(cx, FaultCode::IndexOutOfBounds, index, lower, last))
 }
 
+/// A reference to the element `index` of the `size`-byte values that `pointer` reaches, `p[i]`
+/// of a `POINTER TO` (specification 02 §4.2): the value `index` places on from the one it points
+/// at, and the extent that is left from there. A pointer reaches from where it points to the end
+/// of its object (specification 44 §7.3), so the elements are those from 0 to the last whole
+/// `size` bytes of its extent; a pointer to a string's bytes (`TEXT_BYTES`, `TEXT_UNITS`) reaches
+/// to the string's capacity and moves its character index. `NULL` stays `NULL`, which its
+/// dereference refuses with `NullReference`.
+///
+/// # Errors
+///
+/// `IndexOutOfBounds` with the index, 0 and the last index the pointer reaches, before any read
+/// or write, for an index below 0 or past the object's end.
+#[inline]
+pub fn pointer_index(
+    cx: &mut Cx,
+    pointer: RefValue,
+    index: i64,
+    size: u32,
+) -> Result<RefValue, Fault> {
+    if pointer.kind == RefValue::NULL {
+        return Ok(pointer);
+    }
+    let size = size.max(1);
+    // A string's bytes follow its length's 2 bytes, and the pointer names them from its character
+    // index, in bytes or, for a `WSTRING`, in code units of 2 bytes.
+    let unit = if pointer.kind == RefValue::TEXT_UNITS {
+        2
+    } else {
+        1
+    };
+    let text = pointer.kind == RefValue::TEXT_BYTES || pointer.kind == RefValue::TEXT_UNITS;
+    let left = if text {
+        pointer
+            .extent
+            .saturating_sub(2)
+            .saturating_sub(u32::from(pointer.char_index) * unit)
+    } else {
+        pointer.extent
+    };
+    let last = i64::from(left / size) - 1;
+    let moved = u32::try_from(index)
+        .ok()
+        .filter(|index| i64::from(*index) <= last)
+        .and_then(|index| index.checked_mul(size))
+        .and_then(|bytes| {
+            if text {
+                u32::from(pointer.char_index)
+                    .checked_add(bytes / unit)
+                    .and_then(|char_index| u16::try_from(char_index).ok())
+                    .map(|char_index| RefValue {
+                        char_index,
+                        ..pointer
+                    })
+            } else {
+                pointer.offset.checked_add(bytes).map(|offset| RefValue {
+                    offset,
+                    extent: pointer.extent - bytes,
+                    ..pointer
+                })
+            }
+        });
+    moved.ok_or_else(|| fault(cx, FaultCode::IndexOutOfBounds, index, 0, last))
+}
+
+/// The pointer `element`, which `ADR` took to an element of the array that `array` names, as one
+/// that reaches from the element to the end of the array (specification 44 §7.3): its extent is the
+/// bytes from the element to the array's end, so that `p[i]` reaches the elements after it.
+/// `element` itself when it is `NULL` or does not lie in `array`.
+#[inline]
+#[must_use]
+pub fn reach(element: RefValue, array: RefValue) -> RefValue {
+    let first = u64::from(element.offset);
+    let end = u64::from(array.offset) + u64::from(array.extent);
+    let inside = element.kind != RefValue::NULL
+        && element.area == array.area
+        && u64::from(array.offset) <= first
+        && first + u64::from(element.extent) <= end;
+    if !inside {
+        return element;
+    }
+    RefValue {
+        extent: u32::try_from(end - first).unwrap_or(element.extent),
+        ..element
+    }
+}
+
 /// `value` when it lies in the subrange `lower..upper` (IEC §6.4.4.4).
 ///
 /// # Errors
