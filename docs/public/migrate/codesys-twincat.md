@@ -55,7 +55,7 @@ CODESYS does (specification 02 §1, §4.2 and §4.4; specification 08 §1):
 | Form | What it does | Where it holds |
 | --- | --- | --- |
 | `p[i]` on a `POINTER TO T` | The `i`-th `T` from where `p` points, bounded to the object `p` points into. An index outside it ends the cycle with `IndexOutOfBounds`; nothing beside the object is read or written. `ADR(a[k])` reaches from element `k` to the array's end. | every profile |
-| `__XINT`, `__UXINT`, `__XWORD` | Integers as wide as an address, with CODESYS's conversions `DINT_TO___XINT`, `__XINT_TO_DINT`, `TO___UXINT` and the others. They compute as `LINT`, `ULINT` and `LWORD`; `SIZEOF` gives the address width. | every profile |
+| `__XINT`, `__UXINT`, `__XWORD` | Integers as wide as an address, with CODESYS's conversions `DINT_TO___XINT`, `__XINT_TO_DINT`, `TO___UXINT` and the others. They compute as `LINT`, `ULINT` and `LWORD`; `SIZEOF` gives the address width. On a 32-bit target they still hold 64 bits, so a program that relies on their wrap-around at 32 bits differs (not built yet). | every profile |
 | `p = 0`, `p <> 0`, `p := 0` | `0` is `NULL` for a `POINTER TO`: compared, assigned, given as an argument or as an initial value. | every profile |
 | `Standard.TON` | The standard function block, as CODESYS names it through its library namespace. Any case; every IEC block. A `Standard` namespace of your own comes first. | every profile |
 | `ADR(array)` as a `POINTER TO BYTE` | The array's first byte; the pointer reaches the array's bytes, `p[0]` to `p[n-1]`. | `vendor_profile = "codesys"` only |

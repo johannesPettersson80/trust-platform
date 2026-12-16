@@ -9,7 +9,8 @@
     keeps that reach.
   - `__XINT`, `__UXINT` and `__XWORD` are CODESYS's integers as wide as an address, with its
     conversions `DINT_TO___XINT`, `__XINT_TO_DINT`, `TO___UXINT` and the others. They compute as
-    `LINT`, `ULINT` and `LWORD`, and `SIZEOF` gives the address width.
+    `LINT`, `ULINT` and `LWORD`, and `SIZEOF` gives the address width. On a 32-bit target they
+    still hold 64 bits; their wrap-around at 32 bits is not built yet.
   - A `POINTER TO T` compared with `0` (`p = 0`, `p <> 0`), assigned `0` or given `0` as an
     argument or initial value is `NULL`.
   - `Standard.TON`, `Standard.CTU` and the other standard function blocks resolve through CODESYS's
