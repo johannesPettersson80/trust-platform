@@ -20,7 +20,7 @@ pub(super) struct ConfigFile {
     /// `MyLib = { path = "../my_lib", version = "1.0.0" }` or
     /// `MyLib = { git = "https://example.com/my_lib.git", tag = "v1.0.0" }`.
     /// The editor indexes each package, and the packages that it uses, as a library, and
-    /// `trust-runtime build` compiles the sources of a package given by `path` with the project's.
+    /// `trust-runtime build` compiles their sources with the project's.
     #[serde(default)]
     pub(super) dependencies: BTreeMap<String, ManifestDependencyEntry>,
     /// Which git servers a `git` dependency may come from, and over which protocols. The language
@@ -254,9 +254,10 @@ pub(super) struct BuildSection {
     /// own build and the editor do not use them.
     #[serde(default)]
     pub(super) defines: Vec<String>,
-    /// Whether the language server stays off the network for `git` dependencies: it clones and
-    /// fetches nothing, and uses a dependency only when its copy in `.trust-lsp/deps/git` exists
-    /// (else `L007`). Absent: `false`.
+    /// Whether the language server stays off the network for `git` dependencies: it clones,
+    /// fetches and checks out nothing, uses a dependency only when its copy in
+    /// `.trust-lsp/deps/git` is at the commit to use (else `L007`), and leaves the lock file as it
+    /// is. `trust-runtime build` always resolves this way. Absent: `false`.
     pub(super) dependencies_offline: Option<bool>,
     /// Whether every dependency must match the lock file (`dependency_lockfile`): a `path`
     /// dependency the folder that it records, and a `git` dependency without `rev`, `tag` or
@@ -342,7 +343,9 @@ pub(super) struct ManifestDependencySection {
     pub(super) path: Option<String>,
     /// The package's git repository: a URL, such as `https://example.com/my_lib.git`, or a local
     /// repository. The language server clones it into `.trust-lsp/deps/git` and fetches it again
-    /// each time it loads the settings, unless `[build] dependencies_offline`.
+    /// each time it loads the settings, unless `[build] dependencies_offline`. `trust-runtime
+    /// build` uses that copy at the commit that the language server resolved, and never fetches
+    /// it.
     /// `[dependency_policy]` decides which repositories are allowed.
     pub(super) git: Option<String>,
     /// The version that the package must have, its `[package] version`: the editor reports

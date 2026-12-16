@@ -3196,6 +3196,11 @@ The reviewed local dependency graph resolves direct and transitive
 `trust-lsp.toml` path dependencies, includes the root and dependency source
 files in compilation and inspection, reports the reviewed `LibA`, `LibB`
 dependency identities, and produces `program.tpi` after successful build.
+The builder resolves `[dependencies]` with the language server's resolver,
+offline, as specification 14 ("Intended usage split") states: a `git`
+dependency comes from the project's `.trust-lsp/deps/git` checkout at its
+pinned or locked commit, and a graph with an issue (`L001` to `L007`) refuses
+the build with each issue and the dependency it names.
 For one unchanged reviewed local dependency graph, two consecutive builds
 resolve the same dependency and source order and emit the same image bytes,
 apart from the build time in the header and the signature (specification 44

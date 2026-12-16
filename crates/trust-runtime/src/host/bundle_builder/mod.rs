@@ -2,11 +2,13 @@
 
 use anyhow::Context;
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::harness::SourceFile;
+
+pub mod dependencies;
 
 include!("contracts.rs");
 include!("build.rs");

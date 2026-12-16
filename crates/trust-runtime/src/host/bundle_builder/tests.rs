@@ -388,7 +388,10 @@ Missing = "deps/missing"
 
     let err = build(&root).expect_err("build should fail");
     let message = err.to_string();
-    assert!(message.contains("dependency 'Missing' path does not exist"));
+    assert!(
+        message.contains("L001: Dependency 'Missing' path does not exist"),
+        "{message}"
+    );
 
     fs::remove_dir_all(root).ok();
 }
@@ -425,7 +428,10 @@ LibA = { path = "../lib-a" }
 
     let err = build(&root).expect_err("build should fail");
     let message = err.to_string();
-    assert!(message.contains("cyclic dependency detected"));
+    assert!(
+        message.contains("L004: Dependency cycle detected: LibA -> LibB -> LibA"),
+        "{message}"
+    );
 
     fs::remove_dir_all(root).ok();
 }
@@ -453,7 +459,12 @@ version = "2.0.0"
 
     let err = build(&root).expect_err("build should fail");
     let message = err.to_string();
-    assert!(message.contains("requested version 1.0.0"));
+    assert!(
+        message.contains(
+            "L002: Dependency 'LibA' requested version 1.0.0, but resolved package version is 2.0.0"
+        ),
+        "{message}"
+    );
 
     fs::remove_dir_all(root).ok();
 }
@@ -766,4 +777,98 @@ fn build_json_lists_each_crate_with_its_source_and_checksum() {
         ])
     );
     assert_eq!(crates_json(&[]), serde_json::json!([]));
+}
+
+/// Specification 14, "Intended usage split": the build resolves `[dependencies]` with the
+/// language server's resolver, offline, and takes a `git` dependency from the checkout that the
+/// language server fetched. The project calls `DepDouble`, which only the package's repository
+/// defines, at its tag `v1`; the language server's online resolution fetches it, and the build
+/// then compiles the program with the package's sources from that checkout, lists the package as
+/// `Lib`, and leaves the lock file as it was. Catches the build that refused a `git` entry
+/// because it read only `path` (G627), and a build that fetches or rewrites the lock.
+#[test]
+fn a_project_builds_with_a_git_dependency_that_the_language_server_fetched() {
+    use super::dependencies::tests::{git_source, package_repository};
+    let root = temp_dir("trust-runtime-build-git");
+    write_root_source(&root);
+    let _ = package_repository(&root.join("repos/lib"));
+    write_file(
+        &root.join("trust-lsp.toml"),
+        &format!(
+            "[dependencies]\nLib = {{ git = '{}', tag = \"v1\" }}\n",
+            git_source(&root.join("repos/lib"))
+        ),
+    );
+    let manifest = load_project_dependency_file(&root).expect("read the settings");
+    let (declared, _) = dependencies::parse_project_dependencies(&root, &manifest.dependencies);
+    let (_, issues) = dependencies::resolve_manifest_dependencies(
+        &root,
+        &declared,
+        &dependencies::DependencySettings::new(None, false, false),
+        &dependencies::DependencyPolicy::default(),
+    );
+    assert!(issues.is_empty(), "the language server fetches it: {issues:?}");
+    let lock = fs::read(root.join("trust-lsp.lock")).expect("the language server's lock");
+
+    let report = build(&root).expect("the project builds");
+
+    assert_eq!(report.resolved_dependencies, vec!["Lib".to_owned()]);
+    assert_eq!(report.dependency_roots.len(), 1);
+    let checkout = &report.dependency_roots[0];
+    assert!(
+        checkout
+            .parent()
+            .is_some_and(|parent| parent.ends_with(Path::new(".trust-lsp").join("deps").join("git"))),
+        "the checkout in the language server's cache: {}",
+        checkout.display()
+    );
+    // The build lists each source by its canonical path.
+    let checkout = checkout.canonicalize().expect("the checkout");
+    assert!(
+        report
+            .sources
+            .iter()
+            .any(|source| source.starts_with(&checkout) && source.ends_with("lib.st")),
+        "the package's source is compiled: {:?}",
+        report.sources
+    );
+    assert_eq!(fs::read(root.join("trust-lsp.lock")).expect("the lock"), lock);
+
+    fs::remove_dir_all(root).ok();
+}
+
+/// Specification 14: the build never clones or fetches, and a dependency that does not resolve
+/// refuses it with its code and name; for `L007` the refusal says how to fetch it. The
+/// project's `git` dependency was never fetched: the build is refused with `L007`, the
+/// dependency's name and `trust-lsp check --project`, and creates no cache. Catches a build
+/// that clones the repository itself, or that refuses without naming the dependency or the way
+/// to fetch it.
+#[test]
+fn a_git_dependency_that_was_never_fetched_refuses_the_build_by_name() {
+    use super::dependencies::tests::{git_source, package_repository};
+    let root = temp_dir("trust-runtime-build-git-unfetched");
+    write_root_source(&root);
+    let _ = package_repository(&root.join("repos/lib"));
+    write_file(
+        &root.join("trust-lsp.toml"),
+        &format!(
+            "[dependencies]\nLib = {{ git = '{}', tag = \"v1\" }}\n",
+            git_source(&root.join("repos/lib"))
+        ),
+    );
+
+    let message = build(&root).expect_err("the build is refused").to_string();
+
+    assert!(
+        message.contains("L007: Dependency 'Lib' is not available in offline mode"),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("trust-lsp check --project {}", root.display())),
+        "{message}"
+    );
+    assert!(!root.join(".trust-lsp").exists(), "the build clones nothing");
+    assert!(!root.join("trust-lsp.lock").exists(), "the build writes no lock");
+
+    fs::remove_dir_all(root).ok();
 }

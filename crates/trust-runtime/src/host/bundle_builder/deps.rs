@@ -1,133 +1,76 @@
+/// The dependencies of the project in `bundle_root`, resolved as the language server resolves
+/// them, but offline (specification 14, "Intended usage split"): a `git` dependency comes from
+/// the checkout that the language server keeps in `.trust-lsp/deps/git`, at its pinned or locked
+/// commit, and nothing is cloned, fetched, checked out or written. Each must hold a `src/`
+/// folder, whose sources the build compiles with the project's.
 fn resolve_local_dependencies(bundle_root: &Path) -> anyhow::Result<Vec<ResolvedDependency>> {
-    let manifest = load_dependency_manifest(bundle_root).with_context(|| {
+    let manifest = load_project_dependency_file(bundle_root).with_context(|| {
         format!(
             "failed to load dependency manifest at {}",
             bundle_root.display()
         )
     })?;
-    let declared = parse_dependency_specs(bundle_root, &manifest.dependencies);
-
-    let mut resolved = BTreeMap::new();
-    let mut states = HashMap::new();
-    let mut stack = Vec::new();
-    for dependency in &declared {
-        resolve_dependency_recursive(dependency, &mut states, &mut stack, &mut resolved)?;
-    }
-    Ok(resolved.into_values().collect())
-}
-
-fn resolve_dependency_recursive(
-    dependency: &DependencySpec,
-    states: &mut HashMap<String, DependencyVisitState>,
-    stack: &mut Vec<String>,
-    resolved: &mut BTreeMap<String, ResolvedDependency>,
-) -> anyhow::Result<()> {
-    let path = canonicalize_or_self(&dependency.path);
-    if !path.is_dir() {
-        anyhow::bail!(
-            "dependency '{}' path does not exist: {}",
-            dependency.name,
-            path.display()
-        );
-    }
-    let dependency_src = path.join("src");
-    if !dependency_src.is_dir() {
-        anyhow::bail!(
-            "dependency '{}' missing src/ directory: {}",
-            dependency.name,
-            dependency_src.display()
-        );
-    }
-
-    if let Some(existing) = resolved.get(&dependency.name) {
-        ensure_dependency_version(
-            dependency.name.as_str(),
-            dependency.version.as_deref(),
-            existing.version.as_deref(),
-        )?;
-        return Ok(());
-    }
-
-    match states.get(dependency.name.as_str()).copied() {
-        Some(DependencyVisitState::Visiting) => {
-            let mut cycle = stack.clone();
-            cycle.push(dependency.name.clone());
-            anyhow::bail!("cyclic dependency detected: {}", cycle.join(" -> "));
-        }
-        Some(DependencyVisitState::Done) => return Ok(()),
-        None => {}
-    }
-
-    states.insert(dependency.name.clone(), DependencyVisitState::Visiting);
-    stack.push(dependency.name.clone());
-
-    let manifest = load_dependency_manifest(&path).with_context(|| {
-        format!(
-            "failed to load dependency manifest for '{}' ({})",
-            dependency.name,
-            path.display()
-        )
-    })?;
-    ensure_dependency_version(
-        dependency.name.as_str(),
-        dependency.version.as_deref(),
-        manifest.package.version.as_deref(),
-    )?;
-
-    let nested = parse_dependency_specs(&path, &manifest.dependencies);
-    for nested_dependency in &nested {
-        resolve_dependency_recursive(nested_dependency, states, stack, resolved)?;
-    }
-
-    resolved.insert(
-        dependency.name.clone(),
-        ResolvedDependency {
-            name: dependency.name.clone(),
-            path,
-            version: manifest.package.version,
-        },
+    let (declared, mut issues) =
+        dependencies::parse_project_dependencies(bundle_root, &manifest.dependencies);
+    let settings = dependencies::DependencySettings::new(
+        manifest.build.dependency_lockfile.as_deref(),
+        manifest.build.dependencies_locked.unwrap_or(false),
+        true,
     );
-    let _ = stack.pop();
-    states.insert(dependency.name.clone(), DependencyVisitState::Done);
-    Ok(())
-}
-
-fn ensure_dependency_version(
-    name: &str,
-    required: Option<&str>,
-    actual: Option<&str>,
-) -> anyhow::Result<()> {
-    if let Some(required) = required
-        && actual != Some(required)
-    {
-        let resolved = actual.unwrap_or("unspecified");
-        anyhow::bail!(
-            "dependency '{}' requested version {}, but resolved package version is {}",
-            name,
-            required,
-            resolved
-        );
+    let policy = dependencies::DependencyPolicy::new(
+        manifest.dependency_policy.allowed_git_hosts,
+        manifest.dependency_policy.allow_http.unwrap_or(false),
+        manifest.dependency_policy.allow_ssh.unwrap_or(false),
+    );
+    let (packages, mut resolver_issues) =
+        dependencies::resolve_manifest_dependencies(bundle_root, &declared, &settings, &policy);
+    issues.append(&mut resolver_issues);
+    if !issues.is_empty() {
+        anyhow::bail!(unresolved_dependencies(bundle_root, &issues));
     }
-    Ok(())
-}
-
-fn parse_dependency_specs(
-    root: &Path,
-    entries: &BTreeMap<String, ManifestDependencyEntry>,
-) -> Vec<DependencySpec> {
-    entries
-        .iter()
-        .map(|(name, entry)| DependencySpec {
-            name: name.clone(),
-            path: resolve_path(root, entry.path()),
-            version: entry.version(),
+    packages
+        .into_iter()
+        .map(|package| {
+            let dependency_src = package.path.join("src");
+            if !dependency_src.is_dir() {
+                anyhow::bail!(
+                    "dependency '{}' missing src/ directory: {}",
+                    package.name,
+                    dependency_src.display()
+                );
+            }
+            Ok(ResolvedDependency {
+                name: package.name,
+                path: package.path,
+            })
         })
         .collect()
 }
 
-fn load_dependency_manifest(root: &Path) -> anyhow::Result<DependencyManifestFile> {
+/// Why the project's dependencies do not resolve: each issue with its code, and for a `git`
+/// dependency that is not in the cache (`L007`) how to fetch it.
+fn unresolved_dependencies(
+    bundle_root: &Path,
+    issues: &[dependencies::DependencyResolutionIssue],
+) -> String {
+    let mut message = String::from("the project's dependencies do not resolve:");
+    for issue in issues {
+        message.push_str(&format!("\n  {}: {}", issue.code, issue.message));
+    }
+    if issues.iter().any(|issue| issue.code == "L007") {
+        message.push_str(&format!(
+            "\nThe build takes a git dependency from the checkout that the language server keeps in \
+             .trust-lsp/deps/git, and never fetches it: open the project in the editor, or run \
+             `trust-lsp check --project {}`, then build again.",
+            bundle_root.display()
+        ));
+    }
+    message
+}
+
+fn load_project_dependency_file(root: &Path) -> anyhow::Result<ProjectDependencyFile> {
     let Some(path) = find_dependency_manifest(root) else {
-        return Ok(DependencyManifestFile::default());
+        return Ok(ProjectDependencyFile::default());
     };
     let contents = fs::read_to_string(&path)
         .with_context(|| format!("failed to read dependency manifest {}", path.display()))?;
@@ -141,13 +84,4 @@ fn find_dependency_manifest(root: &Path) -> Option<PathBuf> {
         .iter()
         .map(|name| root.join(name))
         .find(|path| path.is_file())
-}
-
-fn resolve_path(root: &Path, value: &str) -> PathBuf {
-    let path = PathBuf::from(value);
-    if path.is_absolute() {
-        path
-    } else {
-        root.join(path)
-    }
 }

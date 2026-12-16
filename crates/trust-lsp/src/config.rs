@@ -1,6 +1,5 @@
 //! Workspace/project configuration for trust-lsp.
 
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use tower_lsp::lsp_types::DiagnosticSeverity;
@@ -8,10 +7,8 @@ use tower_lsp::lsp_types::DiagnosticSeverity;
 mod deps;
 mod diagnostics;
 mod file;
-mod git;
 mod load;
 pub(crate) use load::LoadOptions;
-mod lockfile;
 
 use deps::{parse_project_dependencies, resolve_manifest_dependencies};
 pub(crate) use diagnostics::configuration_issues;
@@ -21,10 +18,12 @@ use file::{
     IndexingSection, LibraryDependencyEntry, ManifestDependencyEntry, RuntimeSection,
     StdlibSelection, TargetSection, TelemetrySection, WorkspaceSection,
 };
-use git::{resolve_git_revision, run_git_command, validate_git_source_policy};
-use lockfile::{
-    dependency_lock_path, dependency_lock_version, load_dependency_lock, sanitize_for_path,
-    stable_hash_hex, write_dependency_lock,
+// The dependency resolver that the build shares (specification 14, "Intended usage split"); its
+// contract tests below reach its lock file and trust policy through these names.
+#[cfg(test)]
+use trust_runtime::bundle_builder::dependencies::{
+    dependency_lock_version, load_dependency_lock, sanitize_for_path, stable_hash_hex,
+    validate_git_source_policy, write_dependency_lock, DependencyLockEntry,
 };
 
 pub(crate) const CONFIG_FILES: &[&str] = &["trust-lsp.toml", ".trust-lsp.toml", "trustlsp.toml"];
@@ -264,44 +263,6 @@ fn resolve_optional_path(root: &Path, entry: &str) -> Option<PathBuf> {
         root.join(path)
     }))
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "source", rename_all = "snake_case")]
-enum DependencyLockEntry {
-    Path { path: String },
-    Git { url: String, rev: String },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct DependencyLockFile {
-    #[serde(default = "dependency_lock_version")]
-    version: u32,
-    #[serde(default)]
-    dependencies: BTreeMap<String, DependencyLockEntry>,
-}
-
-impl Default for DependencyLockFile {
-    fn default() -> Self {
-        Self {
-            version: dependency_lock_version(),
-            dependencies: BTreeMap::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct ResolvedGitDependency {
-    path: PathBuf,
-    rev: String,
-}
-
-#[derive(Debug, Clone)]
-enum RevisionSelector {
-    Rev(String),
-    Tag(String),
-    Branch(String),
-    DefaultHead,
-}
-
 impl From<StdlibSelection> for StdlibSettings {
     fn from(selection: StdlibSelection) -> Self {
         match selection {
@@ -361,14 +322,11 @@ impl From<BuildSection> for BuildConfig {
 
 impl From<DependencyPolicySection> for DependencyPolicy {
     fn from(section: DependencyPolicySection) -> Self {
-        DependencyPolicy {
-            allowed_git_hosts: normalize_strings(section.allowed_git_hosts, true)
-                .into_iter()
-                .map(|host| host.to_ascii_lowercase())
-                .collect(),
-            allow_http: section.allow_http.unwrap_or(false),
-            allow_ssh: section.allow_ssh.unwrap_or(false),
-        }
+        DependencyPolicy::new(
+            section.allowed_git_hosts,
+            section.allow_http.unwrap_or(false),
+            section.allow_ssh.unwrap_or(false),
+        )
     }
 }
 

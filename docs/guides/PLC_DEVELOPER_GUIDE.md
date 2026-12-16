@@ -60,7 +60,24 @@ MyMotionLib = { path = "../libraries/my_motion_lib", version = "0.1.0" }
 ```
 
 `trust-runtime build --project ...` and `trust-dev test --project ...`
-compile the project's own `src/` plus any local `[dependencies]` packages.
+compile the project's own `src/` plus its `[dependencies]` packages, by the
+same rules as the editor.
+
+A package can also come from a git repository:
+
+```toml
+[dependencies]
+MyMotionLib = { git = "https://example.com/my_motion_lib.git", tag = "v0.1.0" }
+```
+
+The language server clones it into the project's `.trust-lsp/deps/git` folder
+and records the commit in `trust-lsp.lock`. The build never fetches: it uses
+that copy at that commit. On a computer that has not fetched the package yet,
+such as a CI runner, run `trust-lsp check --project <dir>` once before
+`trust-runtime build` (`trust-lsp` is in the `trust-lsp-<platform>` release
+archive); the build otherwise refuses with `L007` and says so. A `tag` or `rev`
+pins the commit; without one, the commit in `trust-lsp.lock` is used, so commit
+`trust-lsp.lock` with the project.
 
 Use `[[libraries]]` for external/index-only library trees, vendor stub packs,
 or attached documentation packs. Do not place reusable libraries under

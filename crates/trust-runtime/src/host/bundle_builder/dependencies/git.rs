@@ -1,7 +1,15 @@
+//! The trust policy of a `git` dependency's source, and the git commands that resolve it.
+
 use std::path::Path;
 use std::process::Command;
 
-pub(super) fn validate_git_source_policy(
+/// Whether `policy` allows the git source `url`: a local repository always; HTTPS from an
+/// allowed host; plain HTTP and SSH only when the policy allows them.
+///
+/// # Errors
+///
+/// The reason why the policy refuses the source.
+pub fn validate_git_source_policy(
     url: &str,
     policy: &super::DependencyPolicy,
 ) -> Result<(), String> {
@@ -75,7 +83,9 @@ pub(super) fn validate_git_host(
     }
 }
 
-pub(super) fn extract_git_host(authority_and_path: &str) -> Option<String> {
+/// The host of a URL's `authority/path`, without user information or port.
+#[must_use]
+pub fn extract_git_host(authority_and_path: &str) -> Option<String> {
     let authority = authority_and_path.split('/').next()?;
     let authority = authority
         .split_once('@')

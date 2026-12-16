@@ -74,63 +74,36 @@ pub struct ProjectInspectionReport {
 }
 
 #[derive(Debug, Clone)]
-struct DependencySpec {
-    name: String,
-    path: PathBuf,
-    version: Option<String>,
-}
-
-#[derive(Debug, Clone)]
 struct ResolvedDependency {
     name: String,
     path: PathBuf,
-    version: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DependencyVisitState {
-    Visiting,
-    Done,
-}
-
+/// What the build reads of a project's settings file: its dependencies and how they resolve
+/// (specification 14, "Intended usage split").
 #[derive(Debug, Default, Deserialize)]
-struct DependencyManifestFile {
+struct ProjectDependencyFile {
     #[serde(default)]
-    package: PackageSection,
+    dependencies: BTreeMap<String, dependencies::ManifestDependencyEntry>,
     #[serde(default)]
-    dependencies: BTreeMap<String, ManifestDependencyEntry>,
+    build: BuildDependencySection,
+    #[serde(default)]
+    dependency_policy: DependencyPolicySection,
 }
 
+/// The dependency settings of a project's `[build]`. The build is always offline, so it reads no
+/// `dependencies_offline`.
 #[derive(Debug, Default, Deserialize)]
-struct PackageSection {
-    version: Option<String>,
+struct BuildDependencySection {
+    dependencies_locked: Option<bool>,
+    dependency_lockfile: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum ManifestDependencyEntry {
-    Path(String),
-    Detailed(ManifestDependencySection),
-}
-
-impl ManifestDependencyEntry {
-    fn path(&self) -> &str {
-        match self {
-            ManifestDependencyEntry::Path(path) => path,
-            ManifestDependencyEntry::Detailed(section) => section.path.as_str(),
-        }
-    }
-
-    fn version(&self) -> Option<String> {
-        match self {
-            ManifestDependencyEntry::Path(_) => None,
-            ManifestDependencyEntry::Detailed(section) => section.version.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct ManifestDependencySection {
-    path: String,
-    version: Option<String>,
+/// A project's `[dependency_policy]`.
+#[derive(Debug, Default, Deserialize)]
+struct DependencyPolicySection {
+    #[serde(default)]
+    allowed_git_hosts: Vec<String>,
+    allow_http: Option<bool>,
+    allow_ssh: Option<bool>,
 }

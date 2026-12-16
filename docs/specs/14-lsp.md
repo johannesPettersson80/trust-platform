@@ -1247,6 +1247,7 @@ program execution or an IEC 61131-3 deviation.
   - git: `Name = { git = "<url-or-local-repo>", rev? = "...", tag? = "...", branch? = "...", version? = "..." }`
 - Intended usage split:
   - `[dependencies]` is for reusable truST ST packages that participate in source resolution, `trust-runtime build`, and `trust-dev test --project`.
+  - The build (`trust-runtime build` and `check`, the sources that the runtime loads, `trust-dev test --project`) resolves `[dependencies]` with the language server's resolver, by the rules and codes below, but always offline: it takes a `git` dependency from the project's `.trust-lsp/deps/git` checkout at its pinned or locked commit, and never clones, fetches, checks out or writes the lock file, whatever `build.dependencies_offline` says. It reads `build.dependencies_locked`, `build.dependency_lockfile` and `[dependency_policy]` as the language server does. A dependency graph with an issue refuses the build with every issue, its code and the dependency it names; with an `L007`, the refusal says to open the project in the editor or run `trust-lsp check --project <dir>`, which fetch the dependency. Each resolved package must hold a `src/` folder, whose sources the build compiles with the project's. (16 December 2026, checklist G627: the build read only `path` entries, so a project with a `git` dependency built in the editor and `trust-runtime build` refused its whole settings file.)
   - `[[libraries]]` is for external/indexed library trees, stub packs, and attached vendor docs used for compatibility/indexing.
 - Dependency pinning/lock behavior:
   - `rev`/`tag`/`branch` pin git dependencies explicitly.
@@ -1303,7 +1304,9 @@ write, flush, or rename preserves the previous lock byte-for-byte and emits
 Offline mode performs no clone, fetch, checkout that changes the cached
 worktree, or other network access. It requires the named cache plus a matching
 full commit from the lock or explicit revision and reports `L007` when the
-source or revision is unavailable. Normal online mode may populate or refresh
+source or revision is unavailable, or when the cache's checkout is at another
+commit. (16 December 2026, checklist G627: offline resolution checked out the
+commit and, unlocked, rewrote the lock.) Normal online mode may populate or refresh
 the deterministic `.trust-lsp/deps/git/<sanitized-name>-<url-hash>` cache.
 Cache directory names are stable across processes and do not contain path
 separators or credentials.

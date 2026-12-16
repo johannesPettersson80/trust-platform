@@ -41,7 +41,7 @@ fn a_packages_settings_are_named_below_the_name_that_the_user_gives_it() {
              \"../my_lib\", version = \"1.0.0\" }` or `MyLib = { git = \
              \"https://example.com/my_lib.git\", tag = \"v1.0.0\" }`. The editor indexes each \
              package, and the packages that it uses, as a library, and `trust-runtime build` \
-             compiles the sources of a package given by `path` with the project's.",
+             compiles their sources with the project's.",
             "**Settings of each entry**",
             "- **`branch`** · text: The git branch to use, at its newest commit each time the \
              language server fetches it.",
@@ -264,9 +264,9 @@ fn the_runtimes_keys_say_what_the_build_does_with_them() {
              records (else `L006`). Default: `false`, and the language server writes the lock file \
              each time every dependency resolves.",
             "- **`dependencies_offline`** · `true` or `false`: Whether the language server stays \
-             off the network for `git` dependencies: it clones and fetches nothing, and uses a \
-             dependency only when its copy in `.trust-lsp/deps/git` exists (else `L007`). Default: \
-             `false`.",
+             off the network for `git` dependencies: it clones, fetches and checks out nothing, uses \
+             a dependency only when its copy in `.trust-lsp/deps/git` is at the commit to use (else \
+             `L007`), and leaves the lock file as it is. Default: `false`.",
             "- **`dependency_lockfile`** · text: The lock file, which records the folder or git \
              commit that each dependency resolved to, relative to the project folder. Default: \
              `trust-lsp.lock`.",

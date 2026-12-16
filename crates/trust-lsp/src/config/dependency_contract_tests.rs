@@ -1,7 +1,7 @@
 use super::file::ManifestDependencySection;
-use super::git::extract_git_host;
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use trust_runtime::bundle_builder::dependencies::extract_git_host;
 
 static NEXT_DEPENDENCY_PROJECT_ID: AtomicUsize = AtomicUsize::new(0);
 

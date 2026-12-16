@@ -325,34 +325,8 @@ pub struct LibraryDependency {
     pub version: Option<String>,
 }
 
-#[derive(Debug, Clone)]
-pub struct GitDependency {
-    pub url: String,
-    pub rev: Option<String>,
-    pub tag: Option<String>,
-    pub branch: Option<String>,
-}
-
-/// A local package dependency declared in `[dependencies]`.
-#[derive(Debug, Clone)]
-pub struct ProjectDependency {
-    pub name: String,
-    pub path: Option<PathBuf>,
-    pub git: Option<GitDependency>,
-    pub version: Option<String>,
-}
-
-/// Dependency resolver issue surfaced as a config diagnostic.
-#[derive(Debug, Clone)]
-pub struct DependencyResolutionIssue {
-    pub code: &'static str,
-    pub dependency: String,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct DependencyPolicy {
-    pub allowed_git_hosts: Vec<String>,
-    pub allow_http: bool,
-    pub allow_ssh: bool,
-}
+// A `[dependencies]` entry, a reason why it does not resolve, and the `[dependency_policy]`, as
+// the resolver that the build shares has them (specification 14).
+pub use trust_runtime::bundle_builder::dependencies::{
+    DependencyPolicy, DependencyResolutionIssue, ProjectDependency,
+};
