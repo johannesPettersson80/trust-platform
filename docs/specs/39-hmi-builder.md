@@ -236,8 +236,8 @@ editor, Live mode and the runtime feed it the same way.
    button shows its command's outcome by a sign at its right end as well as its outline:
    … pending, ✓ applied or confirmed, ! refused or not confirmed, ? unknown.
 4. **Scaling:** runtime pages scale uniformly to fit a screen at least their design size; on a
-   smaller screen they adapt (§4.5). Below 600 px wide the display is a phone display (§4
-   item 11).
+   smaller screen they adapt (§4.5). Below 600 px wide or 480 px high the display is a phone
+   display (§4 item 11).
 5. **Themes:**
    - the editor shell uses truST's existing webview design tokens and follows the VS Code theme;
    - the canvas previews the runtime theme selected in `screen.toml`;
@@ -300,12 +300,79 @@ editor, Live mode and the runtime feed it the same way.
      object does not fit; a column one under the other; a grid in cells the size of its largest
      object, as many columns as fit. An object wider than the container's inner width shrinks
      to it, in proportion, as a scaled block does. The container grows downward to hold them.
+   - **Phone display** (decided on 16 December 2026 with the owner: "do what's most professional
+     and best for the end user", when the pages of a phone display still scrolled sideways and
+     cut lists, trends and panels off; the numbers below were worked out while building it, for
+     the owner to change). On a phone display (item 11) a page area narrower than the design
+     width lays the page out again by the rules above except where this bullet says otherwise,
+     so that nothing scrolls sideways, neither the page nor a block, and the page scrolls
+     vertically only. The rules apply to the page, to a popup and to a placed panel alike.
+     - **Margins and placing.** The margin is 16 px at every side, whatever the design's, and the
+       inner width is the area's width less 32 px. Blocks are placed in reading order as above,
+       with the left margin of 16 px, but each starts at the top margin, not at its design
+       height, and moves down until it overlaps none, 16 px below the blocks above it, so that a
+       block that has shrunk leaves no gap behind it. The page ends 16 px below its last block.
+     - **Blocks that take the width.** A table, a trend, an event log, an alarm list, a text, a
+       panel, a group and a placed panel (§8.9) is the inner width wide at the left margin,
+       whatever its design width. It keeps its text size. A table, a trend, an event log and an
+       alarm list keep their design height. A text keeps its design height and grows when its
+       words need more lines (below). A placed panel is its 44 px header and its objects laid out
+       by these rules at that width, at scale 1.
+     - **Containers.** A panel or group without `arrange` is laid out as `arrange: "row"` is:
+       its objects keep their sizes and flow in reading order inside the padding (16 px, below
+       a panel's title), starting a new row when the next object does not fit. An object wider
+       than the inner width less the padding shrinks to it: a control gets narrower (below), a
+       text, a table, a trend, an event log or an alarm list takes that width and keeps its
+       height, and any other object scales uniformly. A panel or group inside one is laid out by
+       the same rules at that width. The container grows downward to hold them.
+     - **The process graphic.** The equipment, lines, images and pipes scale uniformly to the
+       inner width when they are wider (their texts keep their size, as before), whatever
+       controls lie in them: the limit of 44 px for the controls of a block does not apply.
+       A panel or group that holds an object a pipe ends at, or an instrument (`attach`,
+       `measures`, `acts_on`) or the object it is joined to, is part of the process graphic: its
+       objects are not moved against each other, since that would cut their pipes. It and every
+       block joined to it by a pipe or an instrument are one block, scaled together.
+     - **Touch areas.** An object the display counts as a touch target (a control, a page
+       button, or an object with a click or a panel to open) has a touch area at least 44 × 44 px,
+       the object's laid-out box made larger about its centre where it is smaller, so that a
+       valve scaled to 20 px is still touched at 44 px. Where two touch areas overlap, a press
+       goes to the object whose drawing is nearer to it (the distance from the point to the
+       drawing's box, 0 inside it; the object drawn later on a tie). The runtime display, the
+       editor's previews and the HMI agent's review (specification 43) use the same areas.
+     - **Controls.** A control (button, pulse button, switch, selector, mode selector, slider,
+       setpoint, numeric input, page button) on the page or in a container is never scaled. It
+       stays at least 44 px high and gets narrower only: its width is its design width, or the
+       room's when that is less, but at least 44 px. Its label does not get cut: a button's
+       text, 16 px, weight 650, wraps at spaces within the control's width less 52 px, and the
+       button is `max(design height, 44, 24 + 20 × lines)` high; another control's label, 14 px,
+       weight 500, stays where the control draws it when it fits there on one line (the room is
+       the width less 32 px for a setpoint or numeric input of 80 px or more in height, less
+       144 px for a lower one, less 82 px for a switch, half the width less 20 px for a selector,
+       less 8 px for a slider; a mode selector has none), and otherwise wraps within the width
+       less 32 px over lines drawn above the control, each 18 px, with 8 px above them, and the
+       control grows by their height.
+     - **Texts.** A text wraps at spaces into as many lines as the width needs; a word wider
+       than the width breaks after the last letter that fits. Its line is 34 px high for the
+       heading variant, 24 px for the body and 20 px for the caption, and its height is the
+       greater of its design height and its lines' height. A bound text keeps one line: the
+       layout does not depend on values. Texts are measured with the font's widths
+       (§14.2), the words as written; the display measures them in its language.
+     - **The alarm list.** It has a narrow layout. The tabs and the filters flow into as many
+       rows as the width needs. Each alarm is a row 84 px high of two lines: on the first its
+       state mark, priority and time, on the second its message, wrapping over two lines at
+       most and then cut with an ellipsis. Acknowledge is a 44 × 44 px touch target at the end of
+       the row, on rows that can be acknowledged. The tag, the value and the state are not
+       shown, and there are no column headings.
+     - **Small blocks.** A display or indicator that is no wider than the inner width (a gauge,
+       a bar, a value, a status) keeps its size and its place by the placing rule above; a wider
+       one scales uniformly to the inner width.
    - **Previews.** In Design mode the top bar offers the screen sizes: the design size,
      1920 × 1080, 1280 × 800, 1024 × 768, tablet landscape 1180 × 820, tablet portrait
      820 × 1180, phone portrait 390 × 844 and phone landscape 844 × 390 (added on 16 December
      2026, item 11). The canvas then shows the page as the runtime lays it out in that screen's
-     page area (the screen less its top bar and navigation, item 7; a screen below 600 px wide
-     less its top bar alone, item 11), read-only, until the design size is chosen again.
+     page area (the screen less its top bar and navigation, item 7; for a phone display, which
+     both phone sizes are, the screen less its top bar's row alone, at the full width, since its
+     navigation is in the drawer, item 11), read-only, until the design size is chosen again.
 
 Decided on 2 October 2026 while the user was away, approved by the user on 3 October 2026:
 
@@ -322,8 +389,8 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    on the left or the right) or tabs (48 px high, under the top bar). The page scales uniformly
    to fit the space that remains (§3.5). The navigation appears when at least two pages are not
    hidden. Each template chooses a size that fits its panel together with its top bar and
-   navigation. Below 600 px wide the navigation is in the menu and the page has the full width
-   (item 11).
+   navigation. On a phone display (below 600 px wide or 480 px high) the navigation is in the
+   menu and the page has the full width (item 11).
 8. **Top bar.** It shows what `[top_bar]` turns on: the title and the logo (an image under
    `hmi/assets/`), the clock (local time with seconds), the alarm counter and the newest alarm
    (§13.6), and the page title. The session, the logged-in user and role with Log out or Log in
@@ -357,8 +424,8 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
      button; a pinned popup stays open beside the page, and the page can be used again.
    - It closes with its close button or Escape.
    - It is no higher than the window less 16 px on every display, and on a phone display no wider
-     (item 11). A popup that the window is too short to hold, as a phone turned sideways is for
-     a panel 444 px high, keeps the sizes of its objects and scrolls under its header, which stays
+     (item 11). A popup that the window is too short to hold, as a window 520 px high is for a
+     panel 600 px high, keeps the sizes of its objects and scrolls under its header, which stays
      in view with its buttons; a popup that fits is drawn as designed.
 10. **Templates.** The editor's New HMI Screen action creates `hmi/screen.toml` and a first page
     from a template:
@@ -379,17 +446,24 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
     cut off at the edge and a top bar that ran past it: below a width the menu folds into a
     button and the page uses the full width. The breakpoint, the drawer and the top bar's rules
     below were worked out while building it, for the owner to change. The runtime's answers do
-    not change; the display lays itself out.
-    - **When.** The display is a phone display when its width, the browser window's width in CSS
-      pixels, is below 600 px. Only the width decides, never the device's name or its
-      orientation: a narrow desktop window is a phone display, and a phone turned sideways,
-      844 px wide, is not (it shows the display of items 7 and 8, as a tablet does). 600 px is
-      where Material Design's compact window size class ends, the widths of phones held upright;
-      Material and Apple's layout guidance both choose a layout by the size of the window, not by
-      the device, and Ignition Perspective folds its navigation into a menu icon below a width of
-      its own. A 232 px side bar would take 39 % of 600 px and 59 % of 390 px. At 600 px and
-      wider nothing in this item applies, except that a popup or panel the window is too short
-      for scrolls (item 9).
+    not change; the display lays itself out. The same day the owner decided, for the pages
+    themselves and for a phone turned sideways ("do what's most professional and best for the end
+    user"), that a window below 480 px high is a phone display too and that a page on a phone
+    display scrolls vertically only (item 5, "Phone display").
+    - **When.** The display is a phone display when the browser window's width in CSS pixels is
+      below 600 px or its height is below 480 px. Only the window's size decides, never the
+      device's name or its orientation: a narrow desktop window is a phone display, and so is a
+      phone turned sideways, 844 × 390 px, which gets the drawer and the full-width page area as a
+      phone held upright does. 600 px is where Material Design's compact window width class ends,
+      the widths of phones held upright, and 480 px is where its compact height class ends, the
+      heights of phones held sideways; Material and Apple's layout guidance both choose a layout
+      by the size of the window, not by the device, and Ignition Perspective folds its navigation
+      into a menu icon below a width of its own. A 232 px side bar would take 39 % of 600 px and
+      59 % of 390 px, and a side bar with a top bar would take 56 px of a 390 px high window
+      for the bar and leave the page 334. Every rule of this item applies to a phone display of
+      either kind, the top bar's included. A window 600 px wide and 480 px high or more is no
+      phone display: nothing in this item applies to it, except that a popup or panel the window
+      is too short for scrolls (item 9).
     - **Menu.** The side bar and the tabs are not shown. A menu button, 44 × 44 px, stands at the
       start of the top bar, whatever navigation style and side the screen has. It is named
       "Menu" (one of truST's own words, §14.5) and has `aria-expanded`, `"true"` while the drawer
@@ -409,8 +483,8 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
       the button itself closes the drawer. While it is open the page behind takes no presses and
       no focus. Enter or Space on the button opens and closes it. Opening moves the focus to the
       open page's entry, or to the first control when there are no pages; closing with Escape or
-      the button returns it to the button. A drawer that is open when the window grows to 600 px
-      closes.
+      the button returns it to the button. A drawer that is open when the window stops being a
+      phone display closes.
     - **Top bar.** The top bar is a row of 56 px with the menu button, the title, the alarm
       counter and, while an alarm sounds, Silence. When the top bar shows the page title, it
       stands under the title in smaller text. A title that does not fit ends in an ellipsis. The
@@ -434,26 +508,25 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
       controls keep their sizes. Its header buttons (Settings, Pin and Close) are 44 × 44 px.
       The height holds on a display that is no phone display too: a popup or panel that, as wide
       as its window leaves it, is higher than the window less 16 px and its header, as the
-      equipment panel is in a window 390 px high, is laid out the same way, at the window's width,
+      equipment panel is in a window 520 px high, is laid out the same way, at the window's width,
       and scrolls under its header. Its header buttons keep their sizes there.
     - **Expanded trend.** A trend expanded over the page (§5.9 item 1) fills the screen below a
       strip of 60 px that holds its Close button, 44 × 44 px, at the top right. It is drawn 8 px
       inside the edges of that room, at its size and not at the screen's design size scaled down to
       it, so that its text and controls keep their sizes.
-    - **Nothing past the edge.** At 360 px and at 390 px wide nothing of the display reaches
-      beyond the screen: not the top bar, its rows, the drawer, a popup, a dialog or a notice.
-      The page itself scrolls sideways only as the last resort of item 5, inside its page area:
-      the document never scrolls sideways and the top bar stays in the screen. That happens where
-      a control cannot be made smaller than 44 px and its block is still wider than the page
-      area, for example a panel 440 px wide holding an input 392 × 56 px (a page 426 px wide), a
-      slider 520 × 56 px (a page 489 px wide), or the Plant library's equipment panel, whose mode
-      selector is 560 × 48 px (a panel 561 px wide). Not decided, for the owner: a control wider
-      than the room could shrink in width alone, keeping its height at 44 px, so that no page
-      needs that last resort.
+    - **Nothing past the edge.** At 360 px and at 390 px wide, and at 844 × 390 px, nothing of
+      the display reaches beyond the screen: not the top bar, its rows, the drawer, a popup, a
+      dialog, a notice or the page. The document and every block of the page scroll vertically
+      only, and the page scrolls inside its page area under a top bar that stays in the screen
+      (item 5, "Phone display": a control that would be wider than the room gets narrower in
+      width alone and keeps its height of at least 44 px, so the last resort of scrolling
+      sideways, which an earlier version of item 5 kept for a control that cannot be scaled
+      below 44 px, is gone). The Plant library's equipment panel, whose mode selector is
+      560 × 48 px, is laid out so too.
     - **Previews.** The editor previews phone portrait 390 × 844 and phone landscape 844 × 390
-      (item 5). Phone portrait is a phone display, so its page area is the screen less the top
-      bar's row, at the full width. Phone landscape, at 844 px, is not, so its page area is the
-      screen less the top bar and the side bar or tabs (item 7).
+      (item 5). Both are phone displays, so the page area of each is the screen less the top
+      bar's row, at the full width, and the page in it is laid out by item 5's rules for a phone
+      display.
 
 ## 5. Objects and components
 
@@ -3064,18 +3137,24 @@ Every behaviour is test-first: the failing test before the code, the same test g
 - **Links** (§11.2): every form, every refusal, the page or panel a link opens, the start page
   with its message for an unknown or refused link, no value or address in the answer, the Viewer
   role before the link is read, and a QR code whose content is the link.
-- **Phone display** (§4 item 11): in a browser at 360 and 390 px wide, on the equipment example
-  and two more examples with pages of a process graphic, a trend and an alarm list, no page
-  scrolls sideways except by the last resort of item 5 and by the width that rule gives (the
-  room-heating Settings page, 426 px, and Simulation page, 489 px; the equipment panel in a popup,
-  561 px), and no part of the
-  top bar, its rows, the drawer, a popup, a dialog or a notice lies past the screen's edge; the
-  menu button's name, `aria-expanded` and keyboard use; what closes the drawer; the controls at
-  44 × 44 px and text at 14 px; a popup within the screen less 16 px; an expanded trend drawn at
-  the size of the room it has; a popup that a window 390 px high is too short for, at 844 × 390,
-  with its header in view and its body scrolling; and at 1280 × 800, 1024 × 768, 844 × 390,
-  768 × 1024 and 600 × 900 the top bar, the navigation and the page area, and at all of these but
-  844 × 390 a popup, in the boxes they had before the phone display.
+- **Phone display** (§4 items 5 and 11), each rule with a test whose boxes are worked out by
+  hand: the layout's unit tests, in TypeScript (`adaptive.ts`) and in Rust (the HMI agent's port,
+  which a test compares with the TypeScript on the same pages) for the margins and placing, the
+  blocks that take the width, the containers, the process graphic and the blocks joined to it, the
+  touch areas and the nearer press, the controls and their labels, the texts, the alarm list's
+  row and the small blocks. In a browser, at 360 × 800, 390 × 844 and 844 × 390 (phone displays),
+  on the equipment example and two more examples with pages of a process graphic, a trend and an
+  alarm list: the document and no block scrolls sideways; every touch target has an area of at
+  least 44 × 44 px; each text is drawn at its design size and at least 14 px; the blocks that take
+  the width are the area's width less 32 px wide; the alarm list's rows have two lines with
+  Acknowledge 44 × 44 px; no part of the top bar, its rows, the drawer, a popup, a dialog or a
+  notice lies past the screen's edge; the menu button's name, `aria-expanded` and keyboard use;
+  what closes the drawer; the drawer at 844 × 390; a popup within the screen less 16 px, and one
+  that a window 390 px high is too short for, at 844 × 390, with its header in view and its body
+  scrolling; an expanded trend drawn at the size of the room it has; and at 1280 × 800,
+  1024 × 768, 820 × 1180, 768 × 1024 and 600 × 900, which are no phone displays, the top bar, the
+  navigation, the page area and the page's boxes in the boxes they had before the phone rules, and
+  at all of these but 844 × 390 a popup.
 - **Routing:** route computation.
 - **Generation:** both directions, including repeated runs.
 - **VS Code:** integration tests registered in `editors/vscode/src/test/suite/index.ts`.
@@ -3301,32 +3380,42 @@ panel placed on a page (§8.9) is reached by the link to its page.
 Decided with the owner: "Build the hmi so that it fits", answering the proposal that below about
 600 px wide the menu folds into a button and the page uses the full width, so that the link or QR
 code on a machine (§11.2) opens a display that fits a phone. §4 item 11 follows it. Decided while
-building it, for the owner to change: the breakpoint is 600 px of width alone, so a phone turned
-sideways (844 px) keeps the full display; the menu button is always at the start of the top bar and
+building it, for the owner to change: the menu button is always at the start of the top bar and
 the drawer opens from the left, whatever side the side bar has; the top bar's clock, language
 button, day or night button and session move into the drawer while the alarm counter, Silence and
 the simulation badge stay in view; a popup that is wider than the screen, or that the window is too
 short for whatever its width, is laid out as a page; and an expanded trend is drawn at the size of
 the room it has.
 
-Not decided, found while building it, for the owner: from 600 px up to about 1000 px wide the
-display is as it was (items 7 and 8), and its top bar, one row of items that do not shrink, is too
-narrow for them while an alarm sounds. At 768 px the clock stands over the time of the newest
-alarm and its mark over Silence, at 600 px the clock stands over Silence, and from 600 px to
-844 px, a phone turned sideways, the session's "Log in" breaks into two lines. The choices are a
-wider breakpoint, so that a phone turned sideways has the menu button too, or a rule for the top
-bar at those widths.
+Decided with the owner the same day, answering what building it had found, that a phone turned
+sideways kept the full display and that a block wider than a phone was scaled to a quarter or a
+half of its size and cut off ("do what's most professional and best for the end user"):
+- A window below 480 px high is a phone display too (Material Design's compact height class), so a
+  phone turned sideways, 844 × 390, has the drawer, the full-width page and the top bar of item 11.
+  (This replaces the breakpoint of width alone.)
+- A page on a phone display scrolls vertically only: no block takes the width of the design, the
+  lists, trends, texts, panels and groups take the width of the page area less 16 px margins and
+  keep their text size and, for lists and trends, their height; a control gets narrower and keeps
+  its height; the process graphic scales uniformly and keeps touch areas of 44 × 44 px; the alarm
+  list has a narrow layout of two-line rows (§4 item 5, "Phone display"). The last resort of
+  scrolling sideways is gone.
+- Desktop and tablet displays do not change.
 
-Not decided, found while building it, for the owner: item 5 scales a block that is too wide
-uniformly, in both directions, and a phone is a quarter to a half of the design width. The shell
-of item 11 does not depend on it, but the pages do. A list loses the height it needs: the alarm
-list at 390 px has its pager over the column headings and its Acknowledge button over the message,
-and its tabs run past the card. A text that keeps its size in a box that shrank ends in an ellipsis
-after one line: the two-line note on the room-heating Settings page. The labels of a scaled process
-graphic are cut ("P-…", "FV…"). A control wider than the room cannot shrink in width alone, so the
-page scrolls sideways (item 11, "Nothing past the edge"). The choices are rules for phone widths
-that keep the height of a list, a text and a control and let their width shrink, a narrow layout
-of the alarm list, and a margin of 16 px instead of the design's.
+Decided while building it, for the owner to change: the process graphic is not only the loose
+equipment: a panel or group whose objects are joined by pipes or instruments scales with it,
+instead of flowing as a row, because moving its objects against each other would cut their pipes;
+blocks start at the top and move down below the blocks above them, so that a block that shrank
+leaves no gap; the alarm list on a phone shows no column headings, tag, value or state, so it
+cannot be sorted by a heading there, and its tabs and filters stand in rows of 32 px and 28 px
+pills; a label that does not fit goes above its control in lines of 18 px, a button's text wraps
+in lines of 20 px, and a text's lines are 34, 24 and 20 px high; a text wider than the room
+wraps, and a bound text keeps one line since the layout does not depend on values.
+
+Not decided, found while building it, for the owner: from 600 px up to about 1000 px wide, in a
+window at least 480 px high (a tablet), the display is as it was (items 7 and 8), and its top bar,
+one row of items that do not shrink, is too narrow for them while an alarm sounds. At 768 px the
+clock stands over the time of the newest alarm and its mark over Silence, and at 600 px the clock
+stands over Silence. The choices are a wider breakpoint or a rule for the top bar at those widths.
 
 ## 21. Rebuild contract — 7 October 2026
 
