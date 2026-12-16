@@ -7790,6 +7790,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "trust-enip"
+version = "0.45.0"
+
+[[package]]
 name = "trust-hir"
 version = "0.45.0"
 dependencies = [
