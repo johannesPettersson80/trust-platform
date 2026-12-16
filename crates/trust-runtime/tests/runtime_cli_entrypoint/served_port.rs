@@ -1,9 +1,9 @@
-//! `trust-runtime ide serve` on port 0 prints and announces the port that it serves
-//! (specification 11, runtime discovery: it announces and browses "in the same way as a running
-//! runtime", whose own test is `runtime_ctl_journeys::discovery_web_port`).
+//! `trust-runtime ide serve` and setup mode on port 0: each prints and announces the port that it
+//! serves (specification 11, runtime discovery: they "announce and browse in the same way as a
+//! running runtime", whose own test is `runtime_ctl_journeys::discovery_web_port`).
 //!
-//! Linux only: the process hears its own announcement through the multicast that the machine's
-//! network interface sends back, as on CI's Linux runners.
+//! Linux only: each process, or the test's own browser, hears the announcement through the
+//! multicast that the machine's network interface sends back, as on CI's Linux runners.
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -174,4 +174,71 @@ fn ide_serve_on_port_0_prints_and_announces_the_port_that_it_serves() {
     };
     assert_eq!(entry["web_port"], port, "{entry}");
     assert_eq!(entry["name"], "IdeServed", "{entry}");
+}
+
+/// Specification 11, runtime discovery: setup mode announces the setup web port that it serves,
+/// as a running runtime does, and prints that port's URL. `setup --mode browser --access local
+/// --port 0` prints `Setup URL: http://localhost:<port>/setup` with the port that the system chose,
+/// that URL serves the setup page, and a browse finds the project's runtime ID announced with that
+/// port, as the service's port and as `web_port`. Wrong behaviour caught: port 0, printed and
+/// announced, as when setup announced before it bound its port (checklist G501).
+#[test]
+fn setup_on_port_0_prints_and_announces_the_port_that_it_serves() {
+    let id = format!("setup-port-0-{}", std::process::id());
+    let project = project_with_runtime_id("setup-port-0", &id);
+    // The browse starts first, so that it hears setup's first announcement too.
+    let browser = mdns_sd::ServiceDaemon::new().expect("start an mDNS browser");
+    let found = browser
+        .browse("_trust._plc._tcp.local.")
+        .expect("browse for truST runtimes");
+    let folder = project.to_str().expect("a UTF-8 project path").to_string();
+    let serving = Serving::start(
+        &[
+            "setup",
+            "--mode",
+            "browser",
+            "--access",
+            "local",
+            "--project",
+            &folder,
+            "--port",
+            "0",
+        ],
+        project,
+    );
+
+    let url = serving.printed("Setup URL: ");
+    let base = url
+        .strip_suffix("/setup")
+        .unwrap_or_else(|| panic!("the line names the setup page: {url}"));
+    let port = port_of(base);
+    assert_ne!(
+        port, 0,
+        "the printed URL names the port that the system chose: {url}"
+    );
+    assert_eq!(base, format!("http://localhost:{port}"), "{url}");
+    // Setup binds the IPv4 loopback for local access.
+    ureq::get(&format!("http://127.0.0.1:{port}/setup"))
+        .call()
+        .unwrap_or_else(|error| panic!("the printed URL serves the setup page: {error}"));
+
+    let deadline = Instant::now() + WAIT;
+    let announced = loop {
+        match found.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(mdns_sd::ServiceEvent::ServiceResolved(service))
+                if service.get_property_val_str("id") == Some(id.as_str()) =>
+            {
+                break service;
+            }
+            Ok(_) => {}
+            Err(error) => panic!("no announcement of {id} within {WAIT:?}: {error}"),
+        }
+    };
+    assert_eq!(announced.port, port, "{announced:?}");
+    assert_eq!(
+        announced.get_property_val_str("web_port"),
+        Some(port.to_string().as_str()),
+        "{announced:?}"
+    );
+    let _ = browser.shutdown();
 }

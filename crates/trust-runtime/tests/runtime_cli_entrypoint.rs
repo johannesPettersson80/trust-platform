@@ -1,7 +1,7 @@
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
 
-/// `ide serve` on port 0 prints and announces the port that it serves.
+/// `ide serve` and setup mode on port 0 print and announce the port that each serves.
 #[cfg(target_os = "linux")]
 #[path = "runtime_cli_entrypoint/served_port.rs"]
 mod served_port;

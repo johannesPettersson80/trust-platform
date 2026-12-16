@@ -176,14 +176,20 @@ button { padding: 10px 14px; border-radius: 8px; border: 1px solid #0f766e; back
 
 pub fn run_setup_web(options: SetupWebOptions) -> anyhow::Result<()> {
     let listen = format!("{}:{}", options.bind, options.port);
-    // Setup mode announces its setup web port over mDNS, like a running runtime (specification
+    let server = Server::http(&listen).map_err(|err| anyhow::anyhow!("setup web bind: {err}"))?;
+    // Setup mode announces its setup web port over mDNS, like a running runtime, and prints its
+    // URL: the port that it serves, with `--port 0` the one that the system chose (specification
     // 11, runtime discovery).
+    let port = server
+        .server_addr()
+        .to_ip()
+        .map_or(options.port, |address| address.port());
     let announcement = setup_announcement(
         options.bundle_root.as_path(),
         mdns_host_name().as_str(),
-        options.port,
+        port,
     )?;
-    let announce_listen = listen.clone();
+    let announce_listen = format!("{}:{port}", options.bind);
     let announce_name = options.defaults.resource_name.clone();
     let announce_id = announcement.runtime_id.clone();
     let discovery = DiscoveryConfig {
@@ -222,7 +228,6 @@ pub fn run_setup_web(options: SetupWebOptions) -> anyhow::Result<()> {
         done: false,
     }));
     print_setup_urls(&state, &announcement);
-    let server = Server::http(&listen).map_err(|err| anyhow::anyhow!("setup web bind: {err}"))?;
     for mut request in server.incoming_requests() {
         // Before routing, the runtime's request rules (specification 22, "Browser setup
         // admission"): a page of another site can neither read the defaults nor apply setup.

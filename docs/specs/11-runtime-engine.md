@@ -9564,10 +9564,10 @@ Rules:
   an empty list uses every non-loopback interface.
 - `trust-runtime ide serve` and setup mode announce and browse in the same way
   as a running runtime. `trust-runtime ide serve` without a project browses
-  only, because it has no runtime to announce. `trust-runtime ide serve`
-  announces the port that its server serves and prints its URL with that port,
-  so `ide serve --listen` on port 0 names the port that the system chose.
-  (16 December 2026, checklist G501: it announced and printed port 0.)
+  only, because it has no runtime to announce. Each announces the port that its
+  server serves and prints its URL with that port, so `ide serve --listen` and
+  setup's `--port` on port 0 name the port that the system chose. (16 December
+  2026, checklist G501: both announced and printed port 0.)
 - `/api/discovery` and `/api/probe` require the same web authentication as the
   other routes. Each `/api/discovery` item carries `web_url`, the URL of the
   runtime's web server: `https` when the runtime announces TLS and `http`
