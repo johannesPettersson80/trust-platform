@@ -16,6 +16,8 @@ mod composed_overlap;
 #[cfg(feature = "opcua-wire")]
 #[path = "communication_examples_cli/opcua_example.rs"]
 mod opcua_example;
+#[path = "communication_examples_cli/syssocket_example.rs"]
+mod syssocket_example;
 #[path = "communication_examples_cli/tcp_examples.rs"]
 mod tcp_examples;
 #[path = "communication_examples_cli/udp_example.rs"]

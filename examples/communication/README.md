@@ -1,6 +1,6 @@
 # Communication Examples
 
-Twelve projects: eleven connect a PLC program to one protocol each, and one to two at once. Each
+Thirteen projects: twelve connect a PLC program to one protocol each, and one to two at once. Each
 README sets its protocol up step by step, and the released `trust-runtime` includes every transport
 they use.
 
@@ -17,4 +17,5 @@ they use.
 | [ADS Server](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/ads_server_basic) | ADS server | How `[runtime.ads_server]` serves declared globals as ADS symbols to clients pinned by their source address, with writes off unless a symbol is made writable. |
 | [TCP Client: A Weighing Station Asks Its Scale](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/tcp_client) | TCP, from Structured Text | How a program reaches a device of its own protocol with `Comm.TcpClient`, finds where each reply ends in a stream of bytes, and learns from the runtime why the device went away and when it came back. |
 | [UDP Socket: A Tank Asks Its Level Transmitter](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/udp_socket) | UDP, from Structured Text | How a program sends and receives datagrams with `Comm.UdpSocket`, why a datagram is a whole message that can also be lost without a word, and what the runtime shows of each datagram: its peer in the traffic, the socket in the events and the diagnosis. |
+| [SysSocket: A CODESYS Weighing Station Asks Its Scale](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/syssocket) | TCP, from CODESYS `SysSock` calls | How a CODESYS program's socket calls run unchanged on truST's sockets, why each call is made once a scan and answers `ERR_SOCK_WOULDBLOCK` until the network has answered, and what the runtime shows of such a socket: its link in the events, the traffic and the diagnosis. |
 | [Two I/O Drivers: Modbus/TCP and MQTT](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/multi_driver) | Modbus/TCP and MQTT | How `io.drivers` puts two I/O drivers in one runtime, why each must fill only its own inputs, and what both get when the runtime stops. |
