@@ -1453,6 +1453,17 @@ README that passes fails the check until it is taken off the list.
 - The add form's Save and `Apply to running runtime` apply `add` to a protocol
   that holds several instances and can be added to, and `upsert` to any other
   protocol; an edit applies the action it names.
+- `Apply to running runtime` of a configured connection applies the form's
+  values and leaves the connection on or off as it is, as an edit of a device
+  in CODESYS or TwinCAT keeps whether it is enabled. For an I/O connection of
+  `io.toml` it applies `edit` to the connection's instance, which keeps its
+  `enabled` (specification 11, communication apply mutation), in the canvas's
+  inspector and in the Devices & Connections panel's form alike; a protocol
+  that one section of the project's files configures takes its `enabled` from
+  the form's values, as its Save does. Only Enable turns a disabled connection
+  on. (16 December 2026, checklist G535: the Apply sent `upsert`, which writes
+  the instance enabled, so applying a disabled connection's values to the
+  running runtime turned it on, and the runtime started it at its next start.)
 - The canvas's forms send one request at a time. From a form's Save, Enable,
   Disable, `Confirm remove`, Test or `Apply to running runtime` until its
   answer is shown, those actions of every form are disabled and a second click
@@ -1494,8 +1505,10 @@ README that passes fails the check until it is taken off the list.
   Devices & Connections panel's form, which keeps this section (§5.14), does the
   same with the parameters of the store that it writes, and after its own `Apply
   to running runtime`, Enable or Disable it shows the connection again as the
-  answer's `params` say that the runtime stored it, so that its next action
-  names what it wrote. (9 December 2026, checklist G549: such a form's Remove
+  runtime stored it: with the answer's `params`, so that its next action names
+  what it wrote, and on or off as that action left it, so that after an Apply
+  the form of a disabled connection still offers Enable and no Disable.
+  (9 December 2026, checklist G549: such a form's Remove
   removed the next connection of the protocol, and its Save wrote over it.)
 - The inspector's form of a connection that the project's files configure shows
   and edits the parameters that the files hold, as CODESYS and TwinCAT edit the

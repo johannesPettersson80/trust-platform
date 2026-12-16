@@ -2472,6 +2472,17 @@ Overrun policy (default): if a periodic task misses its deadline, the missed act
   configured safe values. A partial safe-state map overrides only its named
   addresses; every unconfigured output therefore retains its last committed
   value and cannot leak the failed scan's pending value.
+- Each `[[io.safe_state]]` entry names one output: its `address` is in the
+  output area, `%Q`, and is no wildcard (IEC 61131-3 Ed.3 §6.5.5.1, Table 16,
+  location prefix `Q`). Loading `io.toml` refuses any other entry, naming its
+  index and its address (`io.safe_state[1].address '%IX0.0' is not an output:
+  a safe-state entry names an output (%Q)`; a wildcard such as `%Q*` `is a
+  wildcard: a safe-state entry names one output (%Q)`), so that
+  `trust-runtime validate`, the start, a deployment and every save of
+  `io.toml` refuse it. An input or memory address is no output that a driver
+  drives, so its safe value would leave the intended output at its last
+  value. (16 December 2026, checklist G592: `%IX0.0`, a typo for `%QX0.0`,
+  loaded and deployed, and a safe halt wrote the input image instead.)
 
 **Debug and resource pause interaction:**
 - The watchdog measures active cycle execution, not operator dwell time at a
@@ -5614,9 +5625,14 @@ are stable and cause no configuration write to be attempted.
 
 Dry-run performs the same validation and lifecycle planning without writing or
 deleting files and without returning a secret-bearing snippet. Add, upsert,
-edit, remove, and disable preserve unrelated instances, project comments
-outside rewritten driver/safe-state items, and safe-state values unless an
-operation explicitly owns that data. Edit requires
+edit, remove, and disable preserve unrelated instances and project comments
+outside rewritten driver items. No action owns the safe state: an `io.toml`
+keeps its `safe_state` entries exactly as they are stored, comments among them,
+and one without any, or one that a request creates, gets none, since a stop or
+a fault without a configured safe state writes nothing (section 6.6). (16
+December 2026, checklist G579: an apply to an `io.toml` without a safe state
+added `%QX0.0 = FALSE`, an output value that nobody configured, which every
+stop and fault then wrote.) Edit requires
 one exact selected instance. Instance IDs are protocol-qualified; missing,
 stale, cross-protocol, and wrong-slot IDs fail closed. Repeating an identical
 edit is byte-identical. Disable retains the selected instance with
@@ -6035,7 +6051,17 @@ mesh's form, whose fields are objects, refused on Save with `Enter a JSON
 object.`)
 
 ADS and OPC UA client endpoint projections retain the configured connection
-denominator and order. ADS parameters expose route name, target identity,
+denominator and order. Beside the connections, each client's parameters give
+its section of `runtime.toml` as the file stores it, live and offline:
+`enabled`, `config_path` and `worker_tick_interval_ms` of `[runtime.ads]`, and
+`enabled`, `config_path` and `poll_interval_ms` of `[runtime.opcua_client]`, so
+that a form that shows the client saves them as it shows them. A running
+runtime gives the section that it started with, as it does for its other
+services (specification 34, STATE-08). (14 December 2026, checklist G586: the
+parameters gave the connections alone, so the client's form showed the
+section's defaults, and a Save of a client whose connections another file holds
+wrote them to the default file, pointed `runtime.toml` there and reset the
+interval.) ADS parameters expose route name, target identity,
 host, AMS port, whether a local identity is set, transport class, automatic
 route policy, and point mapping, but never a route credential. Symbol points
 and index-group points remain distinct. OPC UA parameters expose endpoint,
