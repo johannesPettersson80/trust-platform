@@ -35,6 +35,7 @@ The chip file also lists the chip's UARTs, CAN (TWAI), SPI, I2C, ADC and PWM, an
 | Program region | 112 KiB of RAM for the installed program's code, which is copied there when the program starts. A program whose code does not fit runs from flash, slower, and is not refused. |
 | Memory for programs | measured at every boot, once the firmware's own blocks are taken: the heap's free bytes, less 8,192 bytes of working memory (which also holds the program's Live Values) and 16,300 bytes for the checkpoint buffer |
 | Wi-Fi | a chip whose `device.toml` names a Wi-Fi network takes 56 KiB for the radio driver and 38,588 bytes for the network's sockets, link and tasks, 95,932 bytes in all, at boot and before it measures the memory for programs. A chip without Wi-Fi settings starts no radio and keeps the whole heap. |
+| Socket blocks | a program's `Comm.TcpClient` and `Comm.TcpServer` blocks take their sockets from the Wi-Fi network at the load: one for each block and one more for a program with a server, at most 4, each with 2 KiB buffers each way. Each block's traffic and waiting pieces may take 4,096 bytes more, which the load counts. A chip without Wi-Fi settings has no network: its blocks report `NoNetwork`. |
 | Event store | 200 events, the default and the most a project may set in `[runtime.events] capacity` |
 | Retained values | `[runtime.retain] mode = "file"` saves them into two checkpoint slots of 16 KiB in flash, at most 16,300 bytes of payload; `path` is not used on a chip |
 | Program slots | two of 2,060 KiB; a program and its record must fit one |
@@ -152,7 +153,7 @@ value of its chip file has been read on a U5A9. Its first board is the Riverdi R
 | Flash | 4 MiB in two banks of 8 KiB pages |
 | RAM | 2,512 KiB: SRAM1 768 KiB, SRAM2 64 KiB, SRAM3 832 KiB, SRAM5 832 KiB and SRAM4 16 KiB; and 2 KiB of backup SRAM |
 | USB | OTG_HS with the on-chip PHY; the ROM boot loader's DFU device is `0483:DF11` |
-| Network | none: no Ethernet, no Wi-Fi, no Bluetooth |
+| Network | none: no Ethernet, no Wi-Fi, no Bluetooth; a program's socket blocks report `NoNetwork` |
 | Event store | 1,000 events |
 | Components | `engine` |
 

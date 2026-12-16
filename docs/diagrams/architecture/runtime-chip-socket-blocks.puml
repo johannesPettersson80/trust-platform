@@ -1,0 +1,61 @@
+@startuml runtime-chip-socket-blocks
+!theme plain
+allowmixing
+skinparam backgroundColor #FEFEFE
+skinparam componentStyle uml2
+skinparam linetype ortho
+skinparam nodesep 55
+skinparam ranksep 40
+
+title truST Chip: TCP socket blocks on the ESP32-C6 (specification 49 §10 item 2, specification 34 Appendix H.4)
+
+package "Authoring Artifacts" as authoring #LightYellow {
+    artifact "runtime.toml\n[runtime.sockets] connect / listen" as runtimeToml
+    artifact "chips/esp32c6.toml\n[sockets] count, traffic_bytes,\ntraffic_pieces" as chipFile
+}
+
+package "Deployment record, version 5 (spec 34 §5.1.1)" as record #LightYellow {
+    component "section 11\nthe connect and listen lists" as section11
+}
+
+package "trust-runtime-core::sockets\n(portable, no_std; the rules of a computer)" as core #PaleTurquoise {
+    component "client.rs, history.rs, traffic.rs,\ncause.rs, buffer.rs, SocketAllowList\n(§3 to §9)" as rules
+    component "link.rs\nTiming (Timeout, RetryTime, KeepAlive),\nHappened: what a connection did,\nLast: what a close gives" as linkTypes
+}
+
+package "trust-runtime-services::sockets::blocks" as services #LightCyan {
+    component "DeviceBlocks\nfinds the blocks in the image's tables and\nruns each one after the inputs; keeps each\nblock's traffic and the latest capture" as deviceBlocks
+    component "BlockNetwork, BlockConnection\nthe traits the chip's network gives" as traits
+    component "NoNetwork\nevery block reports NoNetwork\n(STM32U5A9, a C6 without Wi-Fi settings)" as noNetwork
+}
+
+package "trust-runtime-services::runner" as runner #LightCyan {
+    component "DeviceLiveValues, LiveValuesHooks\nhold the blocks and run them at the access\npoint after the inputs; clear() closes them\nat a stop, a fault and a restart" as live
+    component "RunnerHost: ResourcePort\ncomm.traffic reads the traffic" as host
+}
+
+package "trust-platform-net (smoltcp, no_std)" as net #PaleGreen {
+    component "blocks.rs, blocks/link.rs\nBlockSockets: a pool of sockets with 2 KiB\nbuffers each way. BlockLink: one block's\nconnection: the name through the chip's DNS,\nconnect within Timeout, keep-alive, a graceful\nclose, a server's client, and a spare socket\nthat turns away the next client" as blocks
+    component "blocks/icmp.rs\na raw ICMP socket: Unreachable" as icmp
+}
+
+package "trust-platform-esp32" as esp #LightGreen {
+    component "compiled_loader.rs\nat the load: the pool (a socket for each block,\none more for a server, at most 4), the memory\ncheck and the allow lists" as loader
+    component "hardware: C6Net\nthe Wi-Fi network, polled between the scans" as c6net
+}
+
+runtimeToml --> section11
+chipFile ..> loader : same values (tests)
+section11 --> loader
+loader --> deviceBlocks
+loader --> c6net
+deviceBlocks --> rules
+deviceBlocks --> linkTypes
+deviceBlocks --> traits
+deviceBlocks ..> noNetwork
+blocks ..> traits : implements
+live --> deviceBlocks
+host --> live
+blocks --> icmp
+c6net --> blocks
+@enduml

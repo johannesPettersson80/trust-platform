@@ -220,9 +220,15 @@ How the block works:
 | `NoBuffer` | 16 | buffers that keep their values between the scans |
 | `Other` | 19 | the operating system's reason, which `LastError` gives |
 
-The TCP client gives none of the other values: `PortInUse` and `PortDenied` are a server's ([TCP
-Server](#tcp-server)), and `DatagramTooLarge`, `NoFreeSocket` and `NoNetwork` are those of UDP
-and of chips; specification 49 §7 lists them all.
+A TCP client on a computer gives none of the other values: `PortInUse` and `PortDenied` are a
+server's ([TCP Server](#tcp-server)), `DatagramTooLarge` is UDP's, and `NoFreeSocket` and
+`NoNetwork` are a chip's, whose client gives them too; specification 49 §7 lists them all.
+
+An ESP32-C6 runs the blocks over its Wi-Fi network with the same lists, texts, events, counters and
+keep-alive. It has four sockets for them, moves at most 2 KiB each way between two scans and keeps
+each block's newest 512 bytes of traffic in at most 8 pieces (specification 49 §10 item 2; section 8
+of the ESP32-C6 getting-started page). An STM32U5A9 has no network, so its blocks report
+`NoNetwork`.
 
 An engineer who knows the brands' blocks finds their job in `TcpClient`: Siemens `TCON` (active)
 with `TSEND` and `TRCV`, CODESYS `TCP_Client` with `TCP_Write` and `TCP_Read`, and TwinCAT

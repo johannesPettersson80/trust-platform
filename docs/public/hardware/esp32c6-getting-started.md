@@ -248,6 +248,29 @@ state=running fault=none rt_profile=disabled rt_active=false
 - The chip reads its USB link and its network connection in turn, and answers each request on the
   link it came from.
 
+## 8. Connect The Program To A Device Over TCP
+
+A program on the chip talks TCP with `Comm.TcpClient` and `Comm.TcpServer`, written and used as on
+a computer ([Comm library](../develop/libraries/comm.md); the example
+`examples/communication/tcp_client` shows a client). Three things differ on the chip:
+
+- The chip must have joined a Wi-Fi network (step 5). A chip without Wi-Fi settings has no network,
+  and an enabled block reports `NoNetwork`.
+- The deployment record carries the lists of what the blocks may reach, as `[runtime.sockets]` in
+  `runtime.toml` does on a computer: `connect = ["10.0.1.7:102"]` lets a client reach that device,
+  and `listen = [2000]` lets a server listen on its port. A block that tries anything else fails
+  with `NotAllowed` and names the entry to add. A host name resolves through the name servers of
+  the chip's address: the DHCP lease's, or the `dns` of a fixed address in `device.toml`.
+- The chip has four sockets for the blocks. The load takes one for each block and one more for a
+  program with a `TcpServer`, and refuses a program whose blocks leave too little memory, with the
+  numbers. A block that finds no free socket reports `NoFreeSocket` and tries again after
+  `RetryTime`. The chip moves at most 2 KiB each way between two scans, so a large buffer fills
+  over more scans, and each block keeps its newest 512 bytes of traffic in at most 8 pieces:
+  `trust-runtime ctl traffic <link>` reads them.
+
+An online change closes the program's connections, and its blocks connect again once the change is
+in. `trust-runtime ctl diagnose` does not test a chip's links yet.
+
 ## If Something Does Not Work
 
 | Symptom | Check |
