@@ -68,10 +68,10 @@ pub(super) struct FormArgs {
 }
 
 /// `comm_apply`: sends the form's `comm.apply` to the runtime that serves the live data, for the
-/// configured connection that the form names or as the add form's ([`target`]), and answers the
-/// runtime's result with, as `node_id`, the node of the connection it wrote ([`name_node`]). A form
-/// without a protocol does nothing; a form that [`target`] refuses sends nothing (specification 25
-/// §5.9).
+/// configured connection that the form names, which it leaves on or off as it is ([`live_action`]),
+/// or as the add form's ([`target`]), and answers the runtime's result with, as `node_id`, the node
+/// of the connection it wrote ([`name_node`]). A form without a protocol does nothing; a form that
+/// [`target`] refuses sends nothing (specification 25 §5.9).
 pub(super) fn apply(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply {
     let Some(protocol) = protocol_id(&args.protocol) else {
         return CanvasReply::nothing();
@@ -87,7 +87,10 @@ pub(super) fn apply(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply 
         Ok(params) => params,
         Err(refused) => return answered(refused),
     };
-    let action = form_action(&args.action, &target, &protocol, args.schema.as_ref());
+    let action = live_action(
+        form_action(&args.action, &target, &protocol, args.schema.as_ref()),
+        &target,
+    );
     let payload = apply_payload(
         &protocol,
         &action,
@@ -577,6 +580,17 @@ fn form_action(action: &str, target: &Target, protocol: &str, schema: Option<&Va
                 named
             }
         }
+    }
+}
+
+/// The action of `Apply to running runtime` (specification 25 §5.9): `edit` of a configured I/O
+/// connection whose form names `upsert`, which keeps its `enabled`, so that applying a disabled
+/// connection's values does not turn it on; otherwise `action`, as [`form_action`] chose it.
+fn live_action(action: String, target: &Target) -> String {
+    if matches!(target, Target::Instance { .. }) && action == "upsert" {
+        "edit".to_owned()
+    } else {
+        action
     }
 }
 
