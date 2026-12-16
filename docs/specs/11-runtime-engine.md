@@ -5552,6 +5552,17 @@ Server-observed transport identity determines whether a credential channel is
 trusted; a caller cannot self-assert trusted status. Secret-bearing input on an
 untrusted channel is rejected before mutation. Responses, diagnostics, and
 audit records may report secret-field presence but never secret values.
+The marker `<redacted>` bears no secret ("Fleet endpoint parameters" below): a
+request for an `io.toml` instance whose secret-keyed values are the marker
+passes an untrusted channel, since the runtime keeps the value stored in the
+marker's place by the rules below, so that nothing secret travels, and a
+secret typed over the marker is refused there as any other. A `comm.test`,
+whose probe reads the value it is given, and a protocol that `runtime.toml`
+configures, which keeps no stored value by the marker, count the marker as a
+secret on an untrusted channel. (14 December 2026, checklist G580: an MQTT
+connection's form that kept its stored password could not be applied at a
+runtime on another computer, since the editor and the runtime both counted the
+marker as a secret.)
 Authorization and complete request validation precede mutation. Field errors
 are stable and cause no configuration write to be attempted.
 
@@ -6256,19 +6267,47 @@ and writable globs match either the canonical ADS name or the bare runtime
 global name, and an invalid glob fails publication rather than broadening it.
 Publication considers the complete eligible runtime-global set, orders it by
 canonical ADS name, and only then applies `max_symbols`; storage insertion
-order must not choose the bounded subset. The v1 supported descriptors are the
-scalars `BOOL`, signed and unsigned 8/16/32/64-bit integers, `REAL`, `LREAL`,
-`BYTE`/`WORD`/`DWORD`/`LWORD` and `STRING`, and an array whose elements all
-have the same one of these descriptors, with its declared bounds. A `WSTRING`,
-`CHAR`, `WCHAR`, enum (also a type of named values, IEC 61131-3 §6.4.4.3),
-time or date value, structure, reference or instance has none.
-A symbol is always readable and becomes writable only when both the global
-write gate and a writable glob authorize it. Runtime values for which
-descriptor conversion returns no supported descriptor are omitted without
-suppressing supported sibling symbols. (Until 12 December 2026, checklist
-G657, this paragraph left the `STRING` and array descriptors open, which the
-server already published as above; the size of a `STRING` symbol is checklist
-G658.)
+order must not choose the bounded subset.
+
+A global's descriptor comes from its declared type, as the compiled program's
+type table gives it (specification 44 §5.8), and names and sizes the type as
+TwinCAT does. It never depends on the value that the global holds, so the
+symbol table does not change while the program runs. The v1 supported
+descriptors are:
+
+- the scalars `BOOL`, the signed and unsigned 8/16/32/64-bit integers, `REAL`,
+  `LREAL` and `BYTE`/`WORD`/`DWORD`/`LWORD`, each under its name; a subrange
+  of one of them is described as its base type;
+- `STRING[n]` as the type `STRING(n)` of n + 1 bytes: up to n bytes of text
+  and the zero byte that ends it. A `STRING` declared without a length is a
+  `STRING[80]` (`docs/IEC_DECISIONS.md`, 17 October 2026). A read gives the
+  text followed by zero bytes, whatever its length. A `STRING` declared with
+  more than `max_string_bytes` characters has no descriptor;
+- an array of one of these as the type `ARRAY [l..u] OF T` with each
+  dimension's declared bounds, `ARRAY [0..1,1..2] OF DINT` for two
+  dimensions, and the bytes of all its elements.
+
+A `WSTRING`, `CHAR`, `WCHAR`, enum (also a type of named values, IEC 61131-3
+§6.4.4.3), time or date value, array of arrays, structure, reference or
+instance has none. A symbol is always readable and becomes writable only when
+both the global write gate and a writable glob authorize it. A global whose
+type has no supported descriptor is omitted without suppressing supported
+sibling symbols.
+
+History:
+
+- Until 12 December 2026 (checklist G657), this paragraph left the `STRING`
+  and array descriptors open, which the server already published.
+- Until 13 December 2026 (checklist G658), a `STRING` symbol was sized by the
+  text that it held when the table was built: at least 80 bytes of text, at
+  most `max_string_bytes`, under the type name `STRING`. A longer text that
+  the program wrote later could not be read until the table was rebuilt, which
+  then changed it, and an array whose texts differed in size past 80
+  characters had no descriptor. A `STRING` declared longer than
+  `max_string_bytes` was published with its length cut to it. An array's type
+  was named `ARRAY OF T`, without its bounds, so that the data type table,
+  which lists a type once by its name, gave two arrays of different bounds
+  the first one's bounds and size.
 Namespace mapping is exact and reversible between `<namespace>.global.<name>`
 (or `global.<name>` without a namespace) and its runtime global; a foreign
 namespace is not stripped.
@@ -6303,9 +6342,9 @@ publication and version transition for a refreshed symbol table remains
 unresolved under `SPEC_GAP_P18_ADS_SERVER_SYMBOL_VERSION_ATOMICITY_001` and is
 not test authority in this contract.
 
-The capacity and descriptor policy for runtime `STRING` values remains
-unresolved under `SPEC_GAP_P18_ADS_SERVER_STRING_DESCRIPTOR_POLICY_001`; the
-public string-byte configuration bound alone does not select that behavior.
+The `STRING` descriptors above settle the gap
+`SPEC_GAP_P18_ADS_SERVER_STRING_DESCRIPTOR_POLICY_001` (13 December 2026,
+checklist G658).
 
 ###### ADS server client policy, write-back, and audit
 
@@ -9613,8 +9652,11 @@ Rules:
   identifies that runtime. It removes only the matching entry.
 - **Remote access** supports manual add and invite/QR pairing only.
 - **Data sharing** is explicit (publish/subscribe mapping only). A text of `publish` names the
-  variable, member or array element whose value the runtime publishes, and a value of `subscribe`
-  the variable, member or array element that each sample writes between two scans, as a write
+  variable, member or array element whose value the runtime publishes. The runtime publishes these
+  values once a second, whatever the program's cycle: each round reads them together in one
+  snapshot and sends each, and the next round starts a second after that, so a change reaches a
+  subscriber within about a second. A value of `subscribe` names the variable, member or array
+  element that each sample writes between two scans, as a write
   resolves a path (specification 44 §13.3): a global, a program instance's variable or a path below
   it, or a variable's name alone where exactly one program instance declares it and no global has
   the name, compared without case. A sample is written as a variable mutation is: a constant, a

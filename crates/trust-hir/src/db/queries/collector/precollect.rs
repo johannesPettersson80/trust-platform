@@ -155,7 +155,10 @@ impl SymbolCollector<'_> {
     }
 }
 
-fn const_block_is_precollectable(node: &SyntaxNode) -> bool {
+/// Whether the constant evaluation works out the initial values of `node`'s constants: a constant
+/// `VAR`, `VAR_GLOBAL` or `VAR_EXTERNAL` block, not a constant input, output, in-out, temporary or
+/// static block, nor a `VAR_ACCESS` or `VAR_CONFIG` one.
+pub(super) fn const_block_is_precollectable(node: &SyntaxNode) -> bool {
     if !var_block_is_constant(node) {
         return false;
     }

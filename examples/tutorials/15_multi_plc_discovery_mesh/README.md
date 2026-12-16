@@ -237,9 +237,10 @@ starts from tutorial 13's project.
 
 ## What happened
 
-**Publish and subscribe.** At each cycle PLC-B sends the variables its `publish` lists to the
-runtimes of its mesh. A subscription names the publisher by its resource name and the variable by
-its path, `"PlcB:P1.LampOut"`, and writes each value it receives into a variable of its own program,
+**Publish and subscribe.** Once a second, whatever its cycle time, PLC-B sends the values of the
+variables its `publish` lists to the runtimes of its mesh, so a change reaches PLC-A within about a
+second. A subscription names the publisher by its resource name and the variable by its path,
+`"PlcB:P1.LampOut"`, and writes each value it receives into a variable of its own program,
 `P1.RemoteLamp`. The value crossed in less than half a second here, and it stays as it was received
 until a new one comes.
 

@@ -1,6 +1,6 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use std::time::Duration as StdDuration;
+use std::time::{Duration as StdDuration, Instant};
 
 use indexmap::IndexMap;
 use smol_str::SmolStr;
@@ -255,6 +255,49 @@ fn mesh_tls_requires_certificate_materials_instead_of_starting_plaintext() {
         result.is_err(),
         "TLS requested without certificate material must not start a plaintext session"
     );
+}
+
+/// Specification 11, "Data sharing": the runtime publishes the values that `publish` names once a
+/// second, whatever the program's cycle. Each round reads them in one snapshot and sends them, and
+/// the next round starts a second after that, so two snapshots are at least a second apart, and a
+/// third comes well within 15 seconds. Catches a publisher that sends at each cycle or more often
+/// (tutorial 15 said "at each cycle"), and one that stops after its first round.
+#[test]
+fn the_mesh_publishes_its_values_once_a_second() {
+    let (resource, cmd_rx) = ResourceControl::stub(StdClock::new());
+    let config = MeshConfig {
+        publish: vec![SmolStr::new("Speed")],
+        ..mesh_config()
+    };
+    let service = super::start_mesh(
+        &config,
+        SmolStr::new("line-a"),
+        SmolStr::new(STABLE_ID),
+        resource,
+    )
+    .expect("start mesh")
+    .expect("mesh service");
+    let mut rounds = Vec::new();
+    let deadline = Instant::now() + StdDuration::from_secs(15);
+    while rounds.len() < 3 && Instant::now() < deadline {
+        if let Ok(ResourceCommand::MeshSnapshot { names, respond_to }) =
+            cmd_rx.recv_timeout(StdDuration::from_millis(100))
+        {
+            rounds.push(Instant::now());
+            let _ = respond_to.send(
+                names
+                    .into_iter()
+                    .map(|name| (name, Value::DInt(7)))
+                    .collect(),
+            );
+        }
+    }
+    drop(service);
+    assert_eq!(rounds.len(), 3, "three rounds within 15 seconds");
+    for pair in rounds.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!(gap >= StdDuration::from_secs(1), "two rounds {gap:?} apart");
+    }
 }
 
 /// The stable runtime ID of the started mesh in these tests: sixteen random bytes in lowercase hex,
