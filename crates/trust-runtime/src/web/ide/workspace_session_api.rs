@@ -88,7 +88,7 @@ impl WebIdeState {
             .inner
             .lock()
             .map_err(|_| IdeError::new(IdeErrorKind::Internal, "session state lock poisoned"))?;
-        state_guard.documents.clear();
+        state_guard.forget_all_documents();
         state_guard.analysis_cache.clear();
         for session in state_guard.sessions.values_mut() {
             session.open_paths.clear();

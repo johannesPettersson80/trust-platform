@@ -46,7 +46,7 @@ impl WebIdeState {
                                 docs_changed = true;
                             }
                             cache.fingerprints.remove(&normalized);
-                            guard.documents.remove(&normalized);
+                            guard.forget_document(&normalized);
                             continue;
                         }
                     };
@@ -66,7 +66,7 @@ impl WebIdeState {
                                         docs_changed = true;
                                     }
                                     cache.fingerprints.remove(&normalized);
-                                    guard.documents.remove(&normalized);
+                                    guard.forget_document(&normalized);
                                     continue;
                                 }
                             };
@@ -93,7 +93,7 @@ impl WebIdeState {
                 for stale in stale_paths {
                     cache.docs.remove(&stale);
                     cache.fingerprints.remove(&stale);
-                    guard.documents.remove(&stale);
+                    guard.forget_document(&stale);
                 }
 
                 cache.initialized = true;
@@ -153,18 +153,20 @@ impl WebIdeState {
         result
     }
 
-    /// Tracks `path` for the session; a file that no session tracks yet starts at version 1 with
-    /// `saved`, its text as read from disk. The analysis never changes the text or the version of a
-    /// tracked file: an open and a write compare it with the disk themselves, and a write moves
-    /// the version (specification 11: "a successful write increments it"; checklist G505: a
-    /// request's unsaved text moved it, so that the tab's next save was refused as a conflict).
+    /// Tracks `path` for the session; a file that no session tracks yet starts at its first version
+    /// (`document_versions`) with `saved`, its text as read from disk. The analysis never changes
+    /// the text or the version of a tracked file: an open and a write compare it with the disk
+    /// themselves, and a write moves the version (specification 11: "a successful write increments
+    /// it"; checklist G505: a request's unsaved text moved it, so that the tab's next save was
+    /// refused as a conflict).
     fn track_document(guard: &mut IdeStateInner, session_token: &str, path: &str, saved: String) {
+        let first_version = guard.first_version(path);
         guard
             .documents
             .entry(path.to_string())
             .or_insert_with(|| IdeDocumentEntry {
                 content: saved,
-                version: 1,
+                version: first_version,
                 opened_by: BTreeSet::new(),
                 last_save: None,
             })

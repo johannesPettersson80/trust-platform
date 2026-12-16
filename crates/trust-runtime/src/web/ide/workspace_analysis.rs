@@ -168,12 +168,13 @@ impl WebIdeState {
         let mut changed = Vec::new();
         for write in planned {
             let version = {
+                let first_version = guard.first_version(&write.path);
                 let entry = guard
                     .documents
                     .entry(write.path.clone())
                     .or_insert_with(|| IdeDocumentEntry {
                         content: write.updated.clone(),
-                        version: 1,
+                        version: first_version,
                         opened_by: BTreeSet::new(),
                         last_save: None,
                     });

@@ -130,18 +130,24 @@ impl WebIdeState {
         }
         write_new_file(&resolved, &payload)?;
 
+        // A created file is a new file: a record that the IDE still holds for the path, of a file
+        // deleted outside the IDE, takes a new version and forgets its last save (G518).
         let version = {
+            let first_version = guard.first_version(&normalized);
             let entry = guard
                 .documents
                 .entry(normalized.clone())
+                .and_modify(|entry| {
+                    entry.version = entry.version.saturating_add(1);
+                    entry.last_save = None;
+                })
                 .or_insert_with(|| IdeDocumentEntry {
                     content: payload.clone(),
-                    version: 1,
+                    version: first_version,
                     opened_by: BTreeSet::new(),
                     last_save: None,
                 });
             entry.content = payload;
-            entry.version = entry.version.max(1);
             entry.opened_by.insert(session_token.to_string());
             entry.version
         };
@@ -232,10 +238,7 @@ impl WebIdeState {
                 }
             }
             for (old_key, mapped) in remapped_docs {
-                if let Some(mut entry) = guard.documents.remove(&old_key) {
-                    entry.version = entry.version.saturating_add(1);
-                    guard.documents.insert(mapped, entry);
-                }
+                guard.move_document(&old_key, &mapped);
             }
             for session in guard.sessions.values_mut() {
                 let mut remapped = BTreeSet::new();
@@ -249,9 +252,8 @@ impl WebIdeState {
                 }
                 session.open_paths = remapped;
             }
-        } else if let Some(mut entry) = guard.documents.remove(&old_norm) {
-            entry.version = entry.version.saturating_add(1);
-            guard.documents.insert(new_norm.clone(), entry);
+        } else {
+            guard.move_document(&old_norm, &new_norm);
             for session in guard.sessions.values_mut() {
                 if session.open_paths.remove(&old_norm) {
                     session.open_paths.insert(new_norm.clone());
@@ -325,7 +327,7 @@ impl WebIdeState {
         if is_dir {
             for key in guard.documents.keys().cloned().collect::<Vec<_>>() {
                 if key == normalized || key.starts_with(&format!("{normalized}/")) {
-                    guard.documents.remove(&key);
+                    guard.forget_document(&key);
                 }
             }
             for session in guard.sessions.values_mut() {
@@ -334,7 +336,7 @@ impl WebIdeState {
                 });
             }
         } else {
-            guard.documents.remove(&normalized);
+            guard.forget_document(&normalized);
             for session in guard.sessions.values_mut() {
                 session.open_paths.remove(&normalized);
             }

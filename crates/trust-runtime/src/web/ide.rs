@@ -18,6 +18,7 @@ use trust_wasm_analysis::{
 };
 
 mod analysis_cache;
+mod document_versions;
 mod program_sync;
 mod task_sources;
 mod utils;
@@ -315,6 +316,9 @@ struct IdeStateInner {
     frontend_telemetry_by_session: HashMap<String, WebIdeFrontendTelemetry>,
     analysis_cache: HashMap<String, IdeAnalysisCacheEntry>,
     fs_audit_log: Vec<IdeFsAuditEvent>,
+    /// The highest version that each path's record had when the IDE forgot it, so that the path's
+    /// next record starts above it (`document_versions`).
+    version_floors: HashMap<String, u64>,
 }
 
 #[derive(Debug, Clone)]

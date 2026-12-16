@@ -7148,7 +7148,18 @@ got no answer reads the file. Whether through a write or `POST
 appears while the create runs. (8 December 2026, checklist G490: the version was
 a required number, so a caller that found no file created it through
 `/api/ide/fs/create`, and a create wrote over a file that appeared after it had
-looked.) Create, rename, and delete preserve project
+looked.) A path's versions never repeat while the runtime runs, so that a tab
+that still holds a version of a file that is gone is refused as stale, never
+taken for a save of the file that is there now. When the IDE forgets a file,
+because it was deleted, renamed or moved away, vanished from the disk or became
+unreadable, or another project was opened, the path's next file starts above
+the highest version that the path had. A created file is a new file: it takes a
+new version, also where the IDE still holds the path's version of a file
+deleted outside the IDE, and no save is its last write. A renamed or moved file
+takes a version above both its own and every version of its new path. (16
+December 2026, checklist G518: a forgotten path started again at version 1, so
+that a tab that had opened a file deleted and created again saved over the new
+file.) Create, rename, and delete preserve project
 containment, report collisions, and append the successful mutation to the
 filesystem audit log. Tree, file-list, and workspace-search results use stable
 relative paths and honor validated include/exclude globs.

@@ -39,7 +39,7 @@ impl WebIdeState {
             session.role
         };
 
-        let entry = synced_document(&mut guard.documents, &normalized, disk_content.clone());
+        let entry = synced_document(&mut guard, &normalized, disk_content.clone());
         entry.opened_by.insert(session_token.to_string());
 
         let content = if super::super::io_secrets::is_io_config(&source_path) {
@@ -97,7 +97,7 @@ impl WebIdeState {
         }
 
         let next_version = {
-            let entry = synced_document(&mut guard.documents, &normalized, disk_content);
+            let entry = synced_document(&mut guard, &normalized, disk_content);
             let restored = if super::super::io_secrets::is_io_config(&source_path) {
                 super::super::io_secrets::restore(&content, &entry.content).map_err(|_| {
                     IdeError::new(
@@ -201,7 +201,7 @@ impl WebIdeState {
             .lock()
             .map_err(|_| IdeError::new(IdeErrorKind::Internal, "session state lock poisoned"))?;
         self.ensure_session(&mut guard, session_token, now)?;
-        let entry = synced_document(&mut guard.documents, &normalized, disk_content);
+        let entry = synced_document(&mut guard, &normalized, disk_content);
         Err(IdeError::conflict(entry.version))
     }
 
@@ -346,15 +346,17 @@ impl WebIdeState {
 /// found it: a text that changed since the IDE last read or wrote the file gives the file a new
 /// version (specification 11, 6.8.1e).
 fn synced_document<'a>(
-    documents: &'a mut HashMap<String, IdeDocumentEntry>,
+    state: &'a mut IdeStateInner,
     normalized: &str,
     disk_content: String,
 ) -> &'a mut IdeDocumentEntry {
-    let entry = documents
+    let first_version = state.first_version(normalized);
+    let entry = state
+        .documents
         .entry(normalized.to_string())
         .or_insert_with(|| IdeDocumentEntry {
             content: disk_content.clone(),
-            version: 1,
+            version: first_version,
             opened_by: BTreeSet::new(),
             last_save: None,
         });
