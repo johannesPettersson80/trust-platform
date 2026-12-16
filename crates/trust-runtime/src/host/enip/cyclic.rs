@@ -231,8 +231,16 @@ impl Shared {
 }
 
 /// Runs the exchange of `shared` until it is stopped: connects, exchanges the points, and after a
-/// failure waits `retry_ms` and connects again (§5 items 4 and 6).
+/// failure waits `retry_ms` and connects again (§5 items 4 and 6). When it is stopped, the link
+/// records what it counted and the end of the session that was open (§5 item 7, §8 item 2).
 pub fn run(shared: &Shared) {
+    let open_ms = connect_until_stopped(shared);
+    shared.lock().record_stop(open_ms);
+}
+
+/// The connecting and the exchange of [`run`], until the connection is stopped: how long the
+/// session that the stop ended had been open, when one was.
+fn connect_until_stopped(shared: &Shared) -> Option<u64> {
     let config = &shared.config;
     let target = Target {
         host: config.host.clone(),
@@ -246,7 +254,7 @@ pub fn run(shared: &Shared) {
         {
             let mut state = shared.lock();
             if state.stop {
-                return;
+                return None;
             }
             state.phase = Phase::Connecting;
             state.next_attempt = None;
@@ -270,10 +278,12 @@ pub fn run(shared: &Shared) {
                 let outcome = exchange(shared, session);
                 let mut state = shared.lock();
                 state.opened = None;
-                state.record_closed(outcome.as_ref().err(), millis(opened.elapsed()));
+                let open_ms = millis(opened.elapsed());
                 match outcome {
-                    Ok(()) => return,
+                    // The stop: its link records the end of this session with what it counted.
+                    Ok(()) => return Some(open_ms),
                     Err(failure) => {
+                        state.record_closed(Some(&failure), open_ms);
                         down_since = Some(Instant::now());
                         failure
                     }
@@ -297,7 +307,7 @@ pub fn run(shared: &Shared) {
             state.next_attempt = Some(until);
         }
         if shared.sleep_until(until) {
-            return;
+            return None;
         }
     }
 }
@@ -314,6 +324,13 @@ impl State {
 
     fn record_closed(&mut self, failure: Option<&Failure>, open_ms: u64) {
         self.recorder.closed(failure, open_ms, Instant::now());
+    }
+
+    /// The connection goes: its link records at once the last event of each kind and point that
+    /// it counted, and `closed`, with no cause, for the session that was open for `open_ms`
+    /// (§8 item 2). Nothing follows, so the stop's `closed` is not counted with an earlier one.
+    fn record_stop(&mut self, open_ms: Option<u64>) {
+        self.recorder.finish(open_ms, Instant::now());
     }
 
     /// What the link recorded since the scans last took it, oldest first (§8 item 2): the events

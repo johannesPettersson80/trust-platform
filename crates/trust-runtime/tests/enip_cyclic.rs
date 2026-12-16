@@ -13,9 +13,11 @@ use std::time::{Duration, Instant};
 
 use fake::Controller;
 use trust_enip::logix::{code, DataType};
+use trust_runtime::debug::{DebugControl, RuntimeEvent};
 use trust_runtime::enip::parse_enip_toml;
 use trust_runtime::harness::TestHarness;
 use trust_runtime::value::Value;
+use trust_runtime_services::events::EnipRecord;
 
 const ALARM: &str = include_str!("../../../libraries/alarm/src/alarm.st");
 const COMM: &str = include_str!("../../../libraries/comm/src/comm.st");
@@ -54,10 +56,10 @@ impl Plc {
     }
 
     /// Starts connection `line1` to the controller at `port` with `points`, each `(var, tag,
-    /// access)`; the cycle is the shortest the file allows.
+    /// access)`; the cycle and the time before a new attempt are the shortest the file allows.
     fn start(&mut self, port: u16, points: &[(&str, &str, &str)]) -> Result<(), String> {
         let mut text = format!(
-            "[[connections]]\nname = \"line1\"\nhost = \"127.0.0.1\"\nport = {port}\ncycle_ms = 10\n"
+            "[[connections]]\nname = \"line1\"\nhost = \"127.0.0.1\"\nport = {port}\ncycle_ms = 10\nretry_ms = 100\n"
         );
         for (var, tag, access) in points {
             text.push_str(&format!(
@@ -245,4 +247,55 @@ fn a_point_naming_no_global_refuses_the_start_and_names_the_point() {
         .start(controller.port(), &[("nothing", "Line1_Speed", "read")])
         .expect_err("the start is refused");
     assert!(refusal.contains("nothing"), "the point is named: {refusal}");
+}
+
+/// The EtherNet/IP events that the event store holds, taken out of it.
+fn enip_events(debug: &DebugControl) -> Vec<EnipRecord> {
+    debug
+        .drain_runtime_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            RuntimeEvent::Enip { record, .. } => Some(*record),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Catches a runtime that shuts down without telling the event store what its connection counted
+/// or that its session ended (§5 item 7, §8 item 2), and a stop's `closed` that is counted with
+/// the earlier one and so lost. The controller hangs up, so the link records `closed` with the
+/// cause `ConnectionLost` at once; the session that opens 100 ms later is a second `connected`
+/// within the minute of the first, which the link counts and does not record. The runtime then
+/// shuts down with that session open, and the store holds, in this order, `connected` with
+/// `repeats` 1, the counted event, and `closed` with no cause and the time the session was open,
+/// recorded at once though the minute of the earlier `closed` has not ended.
+#[test]
+fn a_runtime_that_shuts_down_records_what_its_connection_counted_and_the_end_of_its_session() {
+    let controller = Controller::start(0);
+    controller.add("Line1_Speed", dint(), 4, dints(&[10]), true);
+    let mut plc = Plc::new();
+    let debug = DebugControl::new();
+    plc.harness.runtime_mut().set_debug_control(debug.clone());
+    plc.start(controller.port(), &[("speed", "Line1_Speed", "read")])
+        .expect("the connection starts");
+    plc.scan_until("the first value", |plc| plc.dint("speed") == 10);
+    controller.hang_up_next();
+    plc.scan_until("the second session", |plc| {
+        controller.count("register") == 2 && plc.word("speed_quality").1 == 1
+    });
+    let before = enip_events(&debug);
+    let kinds: Vec<&str> = before.iter().map(|record| record.event.name()).collect();
+    assert_eq!(kinds, ["connected", "closed"], "{before:?}");
+    assert_eq!(before[1].error.as_deref(), Some("ConnectionLost"));
+
+    drop(plc);
+    let after = enip_events(&debug);
+    let kinds: Vec<&str> = after.iter().map(|record| record.event.name()).collect();
+    assert_eq!(kinds, ["connected", "closed"], "{after:?}");
+    assert_eq!(after[0].repeats, Some(1));
+    assert!(after[0].session.is_some());
+    assert_eq!(after[1].error, None);
+    assert_eq!(after[1].text, None);
+    assert!(after[1].open_ms.is_some());
+    assert_eq!(after[1].repeats, None);
 }

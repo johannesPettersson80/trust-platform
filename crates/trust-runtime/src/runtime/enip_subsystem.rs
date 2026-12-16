@@ -81,18 +81,26 @@ impl EnipSubsystem {
             .collect()
     }
 
-    /// Ends every session and closes every connection (§5 item 7).
-    pub(super) fn shutdown(&mut self) {
+    /// Ends every session and closes every connection (§5 item 7), and gives what each link
+    /// recorded to the end, for the event store: what it counted with its `repeats`, and then
+    /// `closed` for the session that was open (§8 item 2). A connection's records are taken
+    /// after its worker has ended, which is when its link has recorded the last of them.
+    pub(super) fn shutdown(&mut self) -> Vec<EnipRecord> {
+        let mut records = Vec::new();
         for connection in &mut self.connections {
             connection.worker.shutdown();
+            records.extend(connection.bridge.take_records());
         }
         self.connections.clear();
+        records
     }
 }
 
 impl Drop for EnipSubsystem {
+    /// The connections that are still there end without a store to tell: the runtime that owns
+    /// them took their records in its own `Drop`.
     fn drop(&mut self) {
-        self.shutdown();
+        let _ = self.shutdown();
     }
 }
 

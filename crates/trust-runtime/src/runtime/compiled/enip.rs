@@ -2,6 +2,8 @@
 //! connections bind the program's globals by name and cross at the boundaries of its scan, and its
 //! `Comm.EnipMessage` blocks run beside it. What their links recorded goes into the event store.
 
+use trust_runtime_services::events::EnipRecord;
+
 use super::CompiledRuntime;
 use crate::debug::RuntimeEvent;
 use crate::error::RuntimeError;
@@ -52,6 +54,11 @@ impl CompiledRuntime {
     pub(super) fn record_enip_events(&mut self) {
         let mut records = self.enip.take_records();
         records.extend(self.enip_messages.take_records());
+        self.push_enip_records(records);
+    }
+
+    /// Puts `records` into the event store at the current logical time.
+    fn push_enip_records(&self, records: Vec<EnipRecord>) {
         if let Some(debug) = &self.debug {
             for record in records {
                 debug.push_runtime_event(RuntimeEvent::Enip {
@@ -60,5 +67,15 @@ impl CompiledRuntime {
                 });
             }
         }
+    }
+}
+
+impl Drop for CompiledRuntime {
+    /// The runtime shuts down: each cyclic connection ends its session, and what its link counted
+    /// and the end of its session reach the event store before the connection goes, so that
+    /// nothing is lost (specification 50 §5 item 7, §8 item 2).
+    fn drop(&mut self) {
+        let records = self.enip.shutdown();
+        self.push_enip_records(records);
     }
 }
