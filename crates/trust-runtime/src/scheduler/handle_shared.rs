@@ -64,6 +64,8 @@ pub struct ResourceHandle<C: Clock + Clone> {
     simulation: LiveSimulation,
     /// The debugger of the resource's runtime, which a stop releases from its hold.
     debug: Option<DebugControl>,
+    /// Why the resource started without a program ([`ResourceRunner::without_program`]).
+    missing_program: Option<SmolStr>,
 }
 
 impl<C: Clock + Clone> ResourceHandle<C> {
@@ -81,6 +83,7 @@ impl<C: Clock + Clone> ResourceHandle<C> {
             simulation_speed: self.simulation_speed.clone(),
             simulation: Some(self.simulation.clone()),
             debug: self.debug.clone(),
+            missing_program: self.missing_program.clone(),
         }
     }
     /// Signal the resource thread to stop. A debugger hold on the scan ends with the request, so
@@ -147,9 +150,19 @@ pub struct ResourceControl<C: Clock + Clone> {
     /// The debugger of the resource's runtime, which a stop releases from its hold. A stub has no
     /// scan thread and so no debugger.
     debug: Option<DebugControl>,
+    /// Why the resource started without a program ([`ResourceRunner::without_program`]).
+    missing_program: Option<SmolStr>,
 }
 
 impl<C: Clock + Clone> ResourceControl<C> {
+    /// Why the resource started without a program: the reason that its `restart` is refused with
+    /// until a program is installed, which the host that owns the program store decides
+    /// (specification 11 §6.8, the first bullet). None for a resource that started with one.
+    #[must_use]
+    pub fn missing_program(&self) -> Option<&str> {
+        self.missing_program.as_deref()
+    }
+
     /// The exchange between the screens and the program's `Hmi.Display` calls.
     #[must_use]
     pub fn hmi_exchange(&self) -> Arc<crate::hmi::exchange::HmiExchange> {
@@ -270,6 +283,7 @@ impl<C: Clock + Clone> ResourceControl<C> {
                 simulation_speed: None,
                 simulation: None,
                 debug: None,
+                missing_program: None,
             },
             cmd_rx,
         )
@@ -303,6 +317,7 @@ impl<C: Clock + Clone> ResourceControl<C> {
                 simulation_speed: None,
                 simulation: None,
                 debug: None,
+                missing_program: None,
             },
             cmd_rx,
         )

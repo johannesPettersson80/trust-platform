@@ -11,6 +11,8 @@
 mod deploy_check;
 #[path = "computer_stopped_keeps_runtime_up/deployment_hold.rs"]
 mod deployment_hold;
+#[path = "computer_stopped_keeps_runtime_up/no_program.rs"]
+mod no_program;
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
 #[path = "computer_stopped_keeps_runtime_up/simulation_time.rs"]
