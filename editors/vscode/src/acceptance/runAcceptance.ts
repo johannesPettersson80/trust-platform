@@ -162,15 +162,24 @@ function withoutRust(): void {
   for (const name of ["TRUST_TOOLCHAIN", "CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_DIR", "RUSTC_WRAPPER"]) delete process.env[name];
   // VS Code would otherwise read the login shell's PATH, which may name Cargo again.
   process.env.VSCODE_SKIP_RESOLVING_SHELL_ENV = "1";
-  const found = child.spawnSync("sh", ["-c", "command -v rustc cargo"], { encoding: "utf8" }).stdout.trim();
+  // The system's own lookup, which finds a program as the user's shell does: `where` on Windows, which has no `sh`.
+  const lookup = process.platform === "win32"
+    ? child.spawnSync("where", ["rustc", "cargo"], { encoding: "utf8" })
+    : child.spawnSync("sh", ["-c", "command -v rustc cargo"], { encoding: "utf8" });
+  if (lookup.error) throw new Error(`looking for a Rust compiler on PATH failed: ${lookup.error.message}`);
+  const found = lookup.stdout.trim();
   if (found) throw new Error(`a Rust toolchain is still on PATH: ${found}`);
 }
 
-/** Installs the VSIX into the empty extensions folder `extensions`; gives the folder of the installed extension. */
+/** Installs the VSIX into the empty extensions folder `extensions`; gives the folder of the installed extension. On
+ * Windows VS Code's CLI is `code.cmd`, which Node starts only through the command shell, as @vscode/test-electron's
+ * own example does; the shell takes the arguments as they are written, so each is quoted there. */
 function install(vscodeExecutable: string, vsix: string, extensions: string, profile: string): string {
+  const windows = process.platform === "win32";
+  const quoted = (value: string) => (windows ? `"${value}"` : value);
   const cli = resolveCliPathFromVSCodeExecutablePath(vscodeExecutable);
-  const result = child.spawnSync(cli, ["--extensions-dir", extensions, "--user-data-dir", profile, "--install-extension", vsix, "--force"],
-    { encoding: "utf8" });
+  const args = ["--extensions-dir", extensions, "--user-data-dir", profile, "--install-extension", vsix, "--force"];
+  const result = child.spawnSync(quoted(cli), args.map(quoted), { encoding: "utf8", shell: windows });
   process.stdout.write(result.stdout ?? "");
   if (result.status !== 0) throw new Error(`installing ${vsix} failed (${result.status}): ${result.stderr || result.error?.message}`);
   const installed = fs.readdirSync(extensions).filter((name) => name.startsWith("trust-platform.trust-lsp-"));
