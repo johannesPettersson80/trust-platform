@@ -31,7 +31,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use trust_devices::controller::{
-    bar, Absent, Control, Facts, Gate, Installed, Owner, Process, Sending,
+    bar, Absent, Control, Facts, Gate, Installed, Owner, Process, Sending, TargetKind,
 };
 use trust_devices::texts::controller as texts;
 
@@ -95,6 +95,9 @@ struct Target {
     /// Why the extension's last start of the Simulator failed (the selection's `failure`, §6.1).
     #[serde(default)]
     failure: Option<String>,
+    /// Whether the target is the project's own runtime (the selection's `projectRuntime`, §6.1).
+    #[serde(default)]
+    project_runtime: bool,
 }
 
 /// A runtime known not to answer: `{ state, reason }`.
@@ -399,6 +402,11 @@ fn facts<'a>(target: &'a Target, observed: &'a Observed) -> Facts<'a> {
             .as_deref()
             .map(str::trim)
             .filter(|reason| !reason.is_empty()),
+        kind: if target.project_runtime {
+            TargetKind::ProjectRuntime
+        } else {
+            TargetKind::Runtime
+        },
     }
 }
 

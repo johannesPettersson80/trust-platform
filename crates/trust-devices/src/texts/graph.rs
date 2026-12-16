@@ -268,6 +268,24 @@ pub const KIND_CHIP: &str = "Chip";
 pub const KIND_CONTAINER: &str = "Container";
 /// An inspector's kind: a runtime.
 pub const KIND_RUNTIME: &str = "Runtime";
+/// Where a runtime runs, after a name that another runtime of the panel has too, for a runtime
+/// that this computer starts or that a local socket reaches (specification 25 §5.1).
+pub const PLACE_THIS_COMPUTER: &str = "this computer";
+
+/// A runtime's name followed by where it runs, for a name that another runtime of the panel has too
+/// (specification 25 §5.1): `Line 3 (192.168.0.10:18080)`, `Line 3 (this computer)`.
+#[must_use]
+pub fn placed_name(name: &str, place: &str) -> String {
+    format!("{name} ({place})")
+}
+
+/// Why a runtime cannot be added under `name`: a runtime of the panel already has it, and names
+/// are unique in Devices & Connections (specification 25 §5.1).
+#[must_use]
+pub fn runtime_name_taken(name: &str) -> String {
+    format!("A runtime named \"{name}\" is already in Devices & Connections. Choose another name.")
+}
+
 /// A list row's kind: a connection.
 pub const KIND_CONNECTION: &str = "Connection";
 /// A list row's kind: a device.

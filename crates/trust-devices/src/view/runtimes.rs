@@ -2,7 +2,8 @@
 //! runtime is drawn and handled the same way, whether it is the simulator, a runtime this
 //! computer manages, a runtime on another computer or the truST firmware of a chip.
 //!
-//! - The name: the simulator is always `Simulator`, whatever its resource is called.
+//! - The name: the simulator is always `Simulator`, whatever its resource is called. A name that
+//!   another runtime of the panel has too is followed by where the runtime runs ([`SharedNames`]).
 //! - The state: the word of the runtime's lifecycle with the tone of its rolled-up health. A
 //!   runtime is never shown as running or stopped without the evidence: one that does not answer
 //!   is `Unknown`; one that did not answer in time, a managed one whose status cannot be read, and
@@ -23,13 +24,14 @@ use super::status::{ProgramState, RuntimeStatus};
 use super::types::{
     EmptyHint, HoverCard, Inspector, ItemId, Look, Pill, Row, Runtime, RuntimeIcon, Section, Tone,
 };
+use crate::controller::names;
 use crate::gather::Reach;
 use crate::inputs::Facts;
 use crate::request::RunMode;
 use crate::texts::graph as texts;
-use crate::topology::{self, ManagedState, RuntimeOrigin, SimulatorState};
+use crate::topology::{self, ManagedState, RuntimeOrigin, SimulatorState, Topology};
 
-/// Where a runtime is drawn.
+/// Where a runtime is drawn, beside the panel's other runtimes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Place<'a> {
     /// The heading of its computer.
@@ -38,6 +40,47 @@ pub(crate) struct Place<'a> {
     pub(crate) container: Option<&'a str>,
     /// Whether that container is drawn as a frame; otherwise it is a chip on the card.
     pub(crate) container_framed: bool,
+    /// The names that another runtime of the panel has too.
+    pub(crate) shared: &'a SharedNames,
+}
+
+/// The names that more than one runtime of the panel has. Each runtime of such a name is followed
+/// by where it runs, so that the two can be told apart: names are unique in Devices & Connections,
+/// as TIA Portal and CODESYS keep device names unique, and two runtimes that report one name show
+/// their places (specification 25 §5.1). Names are compared without regard to case.
+#[derive(Debug, Default)]
+pub(crate) struct SharedNames(Vec<String>);
+
+impl SharedNames {
+    /// The names that two or more runtimes of `topology` have, as their cards name them.
+    pub(crate) fn of(topology: &Topology, facts: &Facts) -> Self {
+        let mut seen: Vec<String> = Vec::new();
+        let mut shared: Vec<String> = Vec::new();
+        for runtime in topology.hosts.iter().flat_map(topology::Host::all_runtimes) {
+            let name = display_name(runtime, owner(runtime, facts)).to_lowercase();
+            if !seen.contains(&name) {
+                seen.push(name);
+            } else if !shared.contains(&name) {
+                shared.push(name);
+            }
+        }
+        Self(shared)
+    }
+
+    /// `name` as the card of a runtime of `owner` at `endpoint` shows it: followed by where it runs
+    /// when another runtime has that name too: the host and port of a TCP endpoint, else `this
+    /// computer` for a runtime this computer starts or a local socket reaches. A socket path is never
+    /// shown, and a runtime without an endpoint keeps its name.
+    fn shown(&self, name: &str, owner: Owner<'_>, endpoint: Option<&str>) -> String {
+        if !self.0.contains(&name.to_lowercase()) {
+            return name.to_owned();
+        }
+        let place = match owner {
+            Owner::Simulator | Owner::Managed(_) => Some(names::place(None)),
+            Owner::Session => endpoint.map(|endpoint| names::place(Some(endpoint))),
+        };
+        place.map_or_else(|| name.to_owned(), |place| texts::placed_name(name, &place))
+    }
 }
 
 /// The card of `runtime`, drawn at `place`.
@@ -55,8 +98,9 @@ pub(crate) fn card_for(
     owner: Owner<'_>,
 ) -> Runtime {
     let id = ItemId(runtime.id.clone());
-    let name = display_name(runtime, owner);
+    let base_name = display_name(runtime, owner);
     let (contact, endpoint) = contact(runtime, owner, facts);
+    let name = place.shared.shown(&base_name, owner, endpoint.as_deref());
     let answered = matches!(contact, Contact::Answered(_));
     let project = is_project(runtime, facts, endpoint.as_deref());
     let subject = subject_of(
@@ -78,14 +122,8 @@ pub(crate) fn card_for(
     let address = endpoint.as_deref().and_then(address::host_and_port);
     let detail = detail_of(runtime, owner, contact);
     // The simulator's speed words name its mode while it runs (specification 35 B9.2).
-    let mode = mode_value(
-        &runtime.mode,
-        if owner == Owner::Simulator && state.running {
-            facts.simulator_speed_text.trim()
-        } else {
-            ""
-        },
-    );
+    let speed = (owner == Owner::Simulator && state.running).then_some(&facts.simulator_speed_text);
+    let mode = mode_value(&runtime.mode, speed.map_or("", |speed| speed.trim()));
     Runtime {
         list: list::runtime_cells(&list::RuntimeCells {
             name: &name,
@@ -144,6 +182,7 @@ pub(crate) fn card_for(
         },
         id,
         name,
+        base_name,
         icon,
         address,
         control_endpoint: endpoint,

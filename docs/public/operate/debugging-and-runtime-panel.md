@@ -27,12 +27,14 @@ clickable and jump to the source.
 simulator on this computer, no hardware required. **Speed ×1** below the controls is the simulation
 speed, which **Change…** sets. The list shows the simulator and the runtimes you've added in
 [Devices & Connections](../connect/communication-panel.md); you add or connect targets there, not from
-this list.
+this list. A runtime has the name it has in Devices & Connections, where each name is used once. When
+two runtimes report the same name, each is followed by where it runs, for example
+**Line 3 (192.168.0.10:18080)**. The project's own runtime is **This project's runtime**.
 
 ## The controller bar
 
-Under the target, the truST view says where it runs, **on this computer** or its address, and its
-state beside a dot: grey while it does not run, green while it runs, orange while it is paused, and
+Under the target, the truST view says where it runs, **on this computer** or its address, after the
+name of its resource for the project's own runtime, and its state beside a dot: grey while it does not run, green while it runs, orange while it is paused, and
 red when it faulted or cannot be reached. The controls below act on that target, whichever it is:
 
 - **Connect** and **Disconnect** — for a runtime that VS Code does not start, such as one on a PLC.

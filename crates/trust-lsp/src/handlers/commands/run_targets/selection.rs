@@ -32,6 +32,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use trust_devices::actions::managed_label;
+use trust_devices::controller::names;
 use trust_devices::topology::ManagedState;
 
 use super::{decode, endpoint::remote_label, non_blank};
@@ -164,16 +165,29 @@ struct Target {
     project: bool,
 }
 
+impl Target {
+    /// Its label, and the endpoint whose place tells it apart from a target of the same label.
+    fn labelled(&self) -> (&str, Option<&str>) {
+        let remote = self.kind == Kind::Remote;
+        (&self.label, self.run_endpoint.as_deref().filter(|_| remote))
+    }
+}
+
 /// A target's status, its status label and, for a runtime known not to answer, why Connect waits
 /// (specification 25 §5.1).
 type Status = (&'static str, &'static str, Option<&'static str>);
 
-/// `{ ok: true, options, remotes, selected, selectionValid }` for `argument`.
-pub(super) fn answer(argument: Value) -> Result<Value, String> {
+/// `{ ok: true, options, remotes, selected, selectionValid }` for `argument`, a runtime named as
+/// Devices & Connections names it in `names` and two of one name told apart (§5.1).
+pub(super) fn answer(argument: Value, names: &[(String, String)]) -> Result<Value, String> {
     let args: Args = decode(argument)?;
     let remotes = remotes(&args.fleet_endpoints);
     let requested = args.selected_id.as_deref().unwrap_or_default();
-    let options = options(&remotes, &args.managed, &args.snapshot, requested);
+    let mut options = options(&remotes, &args.managed, &args.snapshot, requested, names);
+    let labels = names::placed(options.iter().map(Target::labelled));
+    for (option, label) in options.iter_mut().zip(labels) {
+        option.label = label;
+    }
     // A Connect stores the endpoint it connected to; the project's endpoint is its runtime's entry.
     let chosen = options
         .iter()
@@ -219,11 +233,11 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
 /// What the controller bar reads the selected target from (specification 25 §6.1, `controller`):
 /// who owns its process, its control endpoint, and the state of the process that the extension
 /// owns, by `status` (`simulator`, `managed` or `session`; `null` for a runtime that the extension
-/// does not launch). A runtime known not to answer also has `absent`, `{ state, reason }`, and a
-/// stopped Simulator whose last start failed has `failure`, the lifecycle's message. The
-/// Simulator's endpoint is the one that the language server named for its
-/// folder (§6.8), which the bar finds itself; the project's own runtime is at the endpoint that
-/// trust-runtime reports for it.
+/// does not launch); the project's own runtime has `projectRuntime`. A runtime known not to
+/// answer also has `absent`, `{ state, reason }`, and a stopped Simulator whose last start failed
+/// has `failure`, the lifecycle's message. The Simulator's endpoint is the one that the language
+/// server named for its folder (§6.8), which the bar finds itself; the project's own runtime is at
+/// the endpoint that trust-runtime reports for it.
 fn controller(chosen: &Target, managed: &[Managed], snapshot: &Snapshot, status: &str) -> Value {
     match chosen.kind {
         // The lifecycle's failure, other than a runtime's disabled debugging, is the Simulator's
@@ -254,7 +268,12 @@ fn controller(chosen: &Target, managed: &[Managed], snapshot: &Snapshot, status:
             } else {
                 Some(chosen.id.clone())
             };
-            json!({ "owner": "session", "endpoint": endpoint, "process": null })
+            let mut controller = json!({ "owner": "session", "endpoint": endpoint });
+            controller["process"] = Value::Null;
+            if chosen.project {
+                controller["projectRuntime"] = json!(true);
+            }
+            controller
         }
     }
 }
@@ -383,12 +402,13 @@ fn remotes(endpoints: &[Option<String>]) -> Vec<(String, String)> {
 /// The target list: the Simulator, the managed runtimes, the project's own runtime while it
 /// answers or while `selected` names it, the configured runtimes, and the runtime the extension is
 /// online with when no entry names it, no managed runtime has its endpoint and it is not the
-/// project's runtime.
+/// project's runtime. `shown` are the names of Devices & Connections, by control endpoint.
 fn options(
     remotes: &[(String, String)],
     managed: &[Managed],
     snapshot: &Snapshot,
     selected: &str,
+    shown: &[(String, String)],
 ) -> Vec<Target> {
     let mut options = vec![Target {
         id: SIMULATOR.to_owned(),
@@ -421,13 +441,12 @@ fn options(
             project: true,
         });
     }
-    // The runtime the extension is connected to has the name the extension gave it (§6.9).
+    // A runtime has its name in Devices & Connections, else the runtime the extension is connected
+    // to the name the extension gave it (§5.1, §6.9).
     let named = |id: &str, label: String| {
-        if id == snapshot.endpoint.trim() {
-            given_name(snapshot).unwrap_or(label)
-        } else {
-            label
-        }
+        let given = || (id == snapshot.endpoint.trim()).then(|| given_name(snapshot));
+        let name = names::devices_name(shown, id).map(str::to_owned);
+        name.or_else(|| given().flatten()).unwrap_or(label)
     };
     for (id, label) in remotes {
         options.push(Target {

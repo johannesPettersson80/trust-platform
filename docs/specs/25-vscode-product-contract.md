@@ -939,6 +939,18 @@ README that passes fails the check until it is taken off the list.
   managed runtime that have not answered before the panel's gather deadline
   are `Status unavailable` for that round, never unreachable or stopped; another
   configured runtime is drawn again from its next answer.
+- Names are unique in Devices & Connections, as device names are in TIA Portal
+  and CODESYS. `Add a runtime` refuses a name that a runtime of the panel has,
+  whatever the case of its letters, at the field: `A runtime named "<name>" is
+  already in Devices & Connections. Choose another name.` A runtime that the
+  extension does not launch has the name that Devices & Connections gives it, in
+  the Target picker and on the bar, else the name that the extension gave it at
+  Connect, else its host and port. Two runtimes that report one name, on
+  different computers, are each followed by where they run, in the panel and in
+  the picker: `Line 3 (192.168.0.10:18080)`, the host and port of a TCP
+  endpoint, else `this computer`; a socket path is never shown. The project's
+  own runtime keeps the name `This project's runtime`, and the bar names its
+  resource (§6.1).
 - An invalid saved selection falls back to Simulator. Remote labels retain the
   endpoint port so same-host targets remain distinguishable. Lifecycle success
   requires the requested terminal state (`running` after Start, `stopped` after
@@ -2266,7 +2278,8 @@ The bar, from top to bottom:
 1. **Target**: the picker of §5.1 with the selected target's name; below the name, its location
    in words: `on this computer` for the Simulator, a managed runtime and a runtime at a loopback
    or local socket endpoint; the host and port of any other TCP endpoint; `on serial port <port>`
-   for a chip on a serial port. A socket path is never shown.
+   for a chip on a serial port. A socket path is never shown. For the project's own runtime the
+   resource that its `status` names comes first: `RESOURCE · on this computer`.
 2. **Status line**: the target's state in words, with a dot of the state's colour (green running,
    amber paused, red faulted or not answering, neutral otherwise), and at its end `Connect` or
    `Disconnect` for a runtime that the extension does not launch. The words are those of the table

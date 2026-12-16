@@ -61,6 +61,7 @@ export interface ControllerTarget {
   readonly gate: CompileGate["reasons"];
   readonly absent?: SelectedController["absent"];
   readonly failure?: string;
+  readonly projectRuntime?: boolean;
 }
 
 /** The selected target, the facts the bar was read from, and the bar or why there is none. */
@@ -243,6 +244,7 @@ class ControllerModel {
       gate: this.gate,
       ...(selected.controller?.absent ? { absent: selected.controller.absent } : {}),
       ...(selected.controller?.failure ? { failure: selected.controller.failure } : {}),
+      ...(selected.controller?.projectRuntime ? { projectRuntime: true } : {}),
     };
   }
 

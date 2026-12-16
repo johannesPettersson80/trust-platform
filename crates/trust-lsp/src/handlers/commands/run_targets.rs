@@ -77,7 +77,7 @@ fn run_targets(state: &ServerState, argument: Value) -> Result<Value, String> {
         .to_owned();
     match action.as_str() {
         "target" => target::answer(argument),
-        "selection" => selection::answer(argument),
+        "selection" => selection::answer(argument, &state.devices.runtime_names()),
         "select" => selection::select(argument),
         "stop" => selection::stop(argument),
         "hmiTarget" => hmi_target::answer(argument),

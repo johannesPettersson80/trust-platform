@@ -3,7 +3,9 @@
 
 use serde_json::{json, Value};
 
-use super::{bar, Absent, Bar, Control, Facts, Gate, Installed, Owner, Process, Request, Tone};
+use super::{
+    bar, Absent, Bar, Control, Facts, Gate, Installed, Owner, Process, Request, TargetKind, Tone,
+};
 
 const NAME: &str = "Line 3";
 const PROJECT: &str = "Bottling";
@@ -40,6 +42,7 @@ fn session(status: &Value, installed: Installed) -> Facts<'_> {
         gate: Gate::default(),
         absent: None,
         failure: None,
+        kind: TargetKind::Runtime,
     }
 }
 
@@ -381,6 +384,7 @@ fn the_simulator_launches_and_has_no_download() {
         gate: Gate::default(),
         absent: None,
         failure: None,
+        kind: TargetKind::Runtime,
     };
     let bar = bar(&facts);
     assert_eq!(bar.state, "Stopped");
@@ -555,6 +559,36 @@ fn the_location_names_this_computer_the_host_and_port_or_the_serial_port() {
 }
 
 #[test]
+fn the_project_runtime_names_its_resource_before_where_it_runs() {
+    // Catches the project's runtime shown without the resource it runs, another runtime given a
+    // resource line, and a blank resource shown as ` · on this computer` (specification 25 §6.1
+    // item 1).
+    let mut status = status("running", "admin");
+    status["resource"] = json!("RESOURCE");
+    let local = |kind: TargetKind, status: &Value| {
+        let facts = Facts {
+            endpoint: Some("tcp://127.0.0.1:9000"),
+            kind,
+            ..session(status, installed())
+        };
+        super::bar(&facts).location
+    };
+    assert_eq!(
+        local(TargetKind::ProjectRuntime, &status).as_deref(),
+        Some("RESOURCE · on this computer")
+    );
+    assert_eq!(
+        local(TargetKind::Runtime, &status).as_deref(),
+        Some("on this computer")
+    );
+    status["resource"] = json!("  ");
+    assert_eq!(
+        local(TargetKind::ProjectRuntime, &status).as_deref(),
+        Some("on this computer")
+    );
+}
+
+#[test]
 fn the_compile_gate_holds_back_what_builds_or_debugs_the_saved_project_here() {
     // Catches a Simulator started, updated or debugged with errors in Problems, a gated Start
     // still filled-primary or without its reason in the next-step line, and a connected runtime's
@@ -579,6 +613,7 @@ fn the_compile_gate_holds_back_what_builds_or_debugs_the_saved_project_here() {
         gate,
         absent: None,
         failure: None,
+        kind: TargetKind::Runtime,
     };
     let stopped = bar(&simulator(Process::Stopped));
     assert_eq!(reason(&stopped.start), "Fix 2 errors to start.");
@@ -635,6 +670,7 @@ fn a_simulator_whose_start_failed_says_why_while_it_stays_stopped() {
         gate: Gate::default(),
         absent: None,
         failure: Some(reason),
+        kind: TargetKind::Runtime,
     };
     let failed = bar(&facts);
     assert_eq!(failed.state, "Stopped");

@@ -104,7 +104,7 @@ pub fn act_with(session: &mut Session, request: &ActRequest, fleet: &dyn Fleet) 
         "runtime.managed_start" => runtimes::managed_start(session, request, fleet),
         "runtime.managed_stop" => runtimes::managed_stop(session, request, fleet),
         "runtime.add_host" => runtimes::add_host(request),
-        "runtime.add_local" => runtimes::add_local(request, fleet),
+        "runtime.add_local" => runtimes::add_local(session, request, fleet),
         "runtime.adopt" => runtimes::adopt(request),
         "form.open" => config::open(session, request),
         "form.validate" => config::validate(session, request),

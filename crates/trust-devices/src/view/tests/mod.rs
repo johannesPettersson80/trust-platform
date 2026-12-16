@@ -21,6 +21,7 @@ mod graph_scenarios;
 mod health;
 mod inputs;
 mod issues;
+mod names;
 mod peers;
 mod program;
 mod runtimes;

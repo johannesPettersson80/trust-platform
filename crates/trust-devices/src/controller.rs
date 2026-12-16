@@ -12,6 +12,7 @@ use trust_runtime_client::ControlEndpoint;
 use crate::texts::{controller as texts, graph};
 use crate::view::status::{ProgramControl, ProgramState, RuntimeStatus};
 
+pub mod names;
 mod sending;
 #[cfg(test)]
 mod tests;
@@ -121,6 +122,19 @@ pub struct Facts<'a> {
     /// Why the extension's last start of the process that it launches failed, as its lifecycle
     /// reports it; the bar shows it while the process stays stopped.
     pub failure: Option<&'a str>,
+    /// What the target is, where the bar shows it differently.
+    pub kind: TargetKind,
+}
+
+/// What the target is, where the bar shows it differently (specification 25 §6.1 item 1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TargetKind {
+    /// A runtime.
+    #[default]
+    Runtime,
+    /// The open project's own runtime, `This project's runtime`, whose second line names its
+    /// resource beside where it runs.
+    ProjectRuntime,
 }
 
 /// A runtime that the extension does not launch and knows not to answer, as the selection says
@@ -481,6 +495,7 @@ pub(crate) fn program_controls(name: &str, status: &RuntimeStatus) -> [Control; 
         gate: Gate::default(),
         absent: None,
         failure: None,
+        kind: TargetKind::Runtime,
     };
     let phase = Phase::of(&facts, Some(status));
     [
@@ -510,8 +525,25 @@ fn gated(control: Control, reason: Option<&str>) -> Control {
 /// Where the target runs, in words (specification 25 §6.1 item 1): `on this computer` for the
 /// Simulator, a managed runtime and a runtime at a loopback or local socket endpoint; the host and
 /// port of any other TCP endpoint; `on serial port <port>` for a chip on a serial port. A socket
-/// path is never shown, and an endpoint that does not parse has no words.
+/// path is never shown, and an endpoint that does not parse has no words. The project's own
+/// runtime names the resource its `status` reports before them: `Line3 · on this computer`.
 fn location(facts: &Facts<'_>) -> Option<String> {
+    let place = place(facts)?;
+    let resource = facts
+        .status
+        .filter(|_| facts.kind == TargetKind::ProjectRuntime)
+        .and_then(|status| status.get("resource"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|resource| !resource.is_empty());
+    Some(match resource {
+        Some(resource) => texts::resource_at(resource, &place),
+        None => place,
+    })
+}
+
+/// Where the target runs, in the words of [`location`].
+fn place(facts: &Facts<'_>) -> Option<String> {
     if facts.owner != Owner::Session {
         return Some(texts::ON_THIS_COMPUTER.to_owned());
     }

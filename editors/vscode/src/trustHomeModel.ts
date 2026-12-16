@@ -54,6 +54,8 @@ export interface SelectedController {
   readonly absent?: { readonly state: string; readonly reason: string };
   /** Why the Simulator's last start failed, while it stays stopped. */
   readonly failure?: string;
+  /** Whether the target is the project's own runtime, whose bar names its resource (§6.1). */
+  readonly projectRuntime?: boolean;
 }
 
 export interface RemoteRuntime {

@@ -320,8 +320,12 @@ pub struct Container {
 pub struct Runtime {
     /// Its identity.
     pub id: ItemId,
-    /// Its name.
+    /// Its name, followed by where it runs when another runtime of the panel has that name too
+    /// (specification 25 §5.1).
     pub name: String,
+    /// Its name without that place: the name it reports or was given. Not part of the view's JSON.
+    #[serde(skip)]
+    pub base_name: String,
     /// Its kind icon.
     pub icon: RuntimeIcon,
     /// Its state.

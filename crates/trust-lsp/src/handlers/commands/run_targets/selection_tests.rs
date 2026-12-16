@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use super::answer;
 
 fn select(argument: Value) -> Value {
-    answer(argument).expect("an answer")
+    answer(argument, &[]).expect("an answer")
 }
 
 fn snapshot(mode: &str, state: &str, endpoint: &str) -> Value {
@@ -33,6 +33,40 @@ fn ids(answer: &Value) -> Vec<String> {
         .iter()
         .map(|option| option["id"].as_str().expect("an id").to_owned())
         .collect()
+}
+
+/// Specification 25 §5.1: a configured runtime has its name in Devices & Connections, and two of one
+/// name are each followed by where they run. Catches a picker that names a runtime by its host when
+/// the panel names it, and two entries that cannot be told apart.
+#[test]
+fn a_runtime_has_its_panel_name_and_two_of_one_name_show_where_they_run() {
+    let names = [
+        ("tcp://10.0.0.2:9901".to_owned(), "Line 3".to_owned()),
+        ("tcp://10.0.0.3:9901".to_owned(), "LINE 3".to_owned()),
+    ];
+    let answer = answer(
+        json!({
+            "snapshot": snapshot("simulate", "stopped", ""),
+            "fleetEndpoints": ["tcp://10.0.0.2:9901", "tcp://10.0.0.3:9901", "tcp://10.0.0.4:9901"],
+        }),
+        &names,
+    )
+    .expect("an answer");
+    let labels: Vec<&str> = answer["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .filter_map(|option| option["label"].as_str())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Simulator",
+            "Line 3 (10.0.0.2:9901)",
+            "LINE 3 (10.0.0.3:9901)",
+            "10.0.0.4:9901"
+        ]
+    );
 }
 
 /// The list is the Simulator, the managed runtimes, the configured runtimes (each once, blank ones
@@ -605,9 +639,13 @@ fn the_selected_target_names_what_the_controller_bar_reads() {
     let mut project = snapshot("online", "stopped", "tcp://10.0.0.2:9901");
     project["projectEndpoint"] = json!("tcp://127.0.0.1:43110");
     project["projectReachable"] = json!(true);
+    // The project's own runtime says so, for the resource line of its bar (§6.1 item 1).
     assert_eq!(
         controller(project.clone(), "project"),
-        json!({ "owner": "session", "endpoint": "tcp://127.0.0.1:43110", "process": null })
+        json!({
+            "owner": "session", "endpoint": "tcp://127.0.0.1:43110", "process": null,
+            "projectRuntime": true,
+        })
     );
     // A runtime known not to answer: Connect waits for it, with the words of §5.1.
     project["projectReachable"] = json!(false);

@@ -237,6 +237,13 @@ pub const SIMULATOR_DEBUGS: &str = "The Simulator runs under the debugger.";
 /// Where a target on this computer runs, under its name (specification 25 §6.1 item 1).
 pub const ON_THIS_COMPUTER: &str = "on this computer";
 
+/// The second line of the project's own runtime: the resource its `status` reports, then where it
+/// runs (specification 25 §6.1 item 1), such as `Line3 · on this computer`.
+#[must_use]
+pub fn resource_at(resource: &str, place: &str) -> String {
+    format!("{resource} · {place}")
+}
+
 /// Where a chip on the serial port `port` runs, under its name.
 #[must_use]
 pub fn on_serial_port(port: &str) -> String {
