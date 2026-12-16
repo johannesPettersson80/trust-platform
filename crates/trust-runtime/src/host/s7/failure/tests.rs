@@ -5,6 +5,14 @@ use std::time::Duration;
 
 use super::*;
 
+/// The code this operating system names a refused connection with, as its `io::Error` carries it.
+#[cfg(target_os = "linux")]
+const REFUSED: i32 = 111;
+#[cfg(target_os = "macos")]
+const REFUSED: i32 = 61;
+#[cfg(windows)]
+const REFUSED: i32 = 10061;
+
 /// §7: causes 1 to 8 are `Comm.SocketError`'s, with its values and its texts, which name the
 /// protocol of port 102. A cause of another value would make a program's `ErrorID` read another
 /// cause than the runtime meant.
@@ -76,12 +84,12 @@ fn the_network_causes_are_the_socket_blocks_with_the_protocol_named() {
 /// and stays within 120 characters with the code whole.
 #[test]
 fn an_operating_system_text_ends_with_its_code() {
-    let error = io::Error::from_raw_os_error(111);
+    let error = io::Error::from_raw_os_error(REFUSED);
     let failure = Failure::connect(&error, "10.0.1.7", 102, Duration::from_secs(5));
     assert_eq!(failure.cause(), Cause::Refused);
     assert_eq!(
         failure.text(),
-        "connection refused by 10.0.1.7:102 (S7 communication) (os error 111)"
+        format!("connection refused by 10.0.1.7:102 (S7 communication) (os error {REFUSED})")
     );
     let long = "n".repeat(200);
     let failure = Failure::other(
