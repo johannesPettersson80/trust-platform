@@ -2136,6 +2136,8 @@ pub trust_runtime::config::RuntimeBundle::opcua_client: core::option::Option<tru
 pub trust_runtime::config::RuntimeBundle::opcua_client_config_hash: core::option::Option<alloc::string::String>
 pub trust_runtime::config::RuntimeBundle::root: std::path::PathBuf
 pub trust_runtime::config::RuntimeBundle::runtime: trust_runtime::config::RuntimeConfig
+pub trust_runtime::config::RuntimeBundle::s7: core::option::Option<trust_runtime::s7::S7Config>
+pub trust_runtime::config::RuntimeBundle::s7_config_hash: core::option::Option<alloc::string::String>
 pub trust_runtime::config::RuntimeBundle::simulation: core::option::Option<trust_runtime::simulation::SimulationConfig>
 impl trust_runtime::config::RuntimeBundle
 pub fn trust_runtime::config::RuntimeBundle::load(root: impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, trust_runtime_core::error::RuntimeError>
@@ -2178,6 +2180,7 @@ pub trust_runtime::config::RuntimeConfig::retain_save_interval: trust_runtime_co
 pub trust_runtime::config::RuntimeConfig::runtime_cloud_link_preferences: alloc::vec::Vec<trust_runtime::config::RuntimeCloudLinkPreferenceRule>
 pub trust_runtime::config::RuntimeConfig::runtime_cloud_profile: trust_runtime::config::RuntimeCloudProfile
 pub trust_runtime::config::RuntimeConfig::runtime_cloud_wan_allow_write: alloc::vec::Vec<trust_runtime::config::RuntimeCloudWanAllowRule>
+pub trust_runtime::config::RuntimeConfig::s7: trust_runtime::config::S7RuntimeConfig
 pub trust_runtime::config::RuntimeConfig::tasks: core::option::Option<alloc::vec::Vec<trust_runtime::config::TaskOverride>>
 pub trust_runtime::config::RuntimeConfig::tls: trust_runtime::config::TlsConfig
 pub trust_runtime::config::RuntimeConfig::watchdog: trust_runtime_core::watchdog::WatchdogPolicy
@@ -2187,6 +2190,11 @@ impl trust_runtime::config::RuntimeConfig
 pub fn trust_runtime::config::RuntimeConfig::event_store_capacity(&self) -> usize
 impl trust_runtime::config::RuntimeConfig
 pub fn trust_runtime::config::RuntimeConfig::load(path: impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, trust_runtime_core::error::RuntimeError>
+pub struct trust_runtime::config::S7RuntimeConfig
+pub trust_runtime::config::S7RuntimeConfig::config_path: std::path::PathBuf
+pub trust_runtime::config::S7RuntimeConfig::enabled: bool
+impl core::default::Default for trust_runtime::config::S7RuntimeConfig
+pub fn trust_runtime::config::S7RuntimeConfig::default() -> Self
 pub struct trust_runtime::config::TaskOverride
 pub trust_runtime::config::TaskOverride::interval: trust_runtime_core::value::datetime::Duration
 pub trust_runtime::config::TaskOverride::name: smol_str::SmolStr
@@ -5551,6 +5559,74 @@ pub fn trust_runtime::runtime_cloud::routing::map_action_to_control_request(requ
 pub fn trust_runtime::runtime_cloud::routing::preflight_action(request: &trust_runtime::runtime_cloud::routing::RuntimeCloudActionRequest, context: trust_runtime::runtime_cloud::routing::RuntimeCloudPreflightContext<'_>, targets: &alloc::collections::btree::map::BTreeMap<alloc::string::String, trust_runtime::runtime_cloud::routing::RuntimeCloudTargetStatus>) -> trust_runtime::runtime_cloud::routing::RuntimeCloudActionPreflight
 pub mod trust_runtime::runtime_id
 pub fn trust_runtime::runtime_id::stable_runtime_id(project_root: &std::path::Path) -> core::result::Result<smol_str::SmolStr, trust_runtime_core::error::RuntimeError>
+pub mod trust_runtime::s7
+pub enum trust_runtime::s7::Access
+pub trust_runtime::s7::Access::Read
+pub trust_runtime::s7::Access::Write
+pub enum trust_runtime::s7::LinkKind
+pub trust_runtime::s7::LinkKind::Connected
+pub trust_runtime::s7::LinkKind::Connecting
+pub trust_runtime::s7::LinkKind::Degraded
+pub trust_runtime::s7::LinkKind::Failed
+pub enum trust_runtime::s7::Quality
+pub trust_runtime::s7::Quality::Error
+pub trust_runtime::s7::Quality::Good
+pub trust_runtime::s7::Quality::Stale
+pub enum trust_runtime::s7::Route
+pub trust_runtime::s7::Route::RackSlot
+pub trust_runtime::s7::Route::RackSlot::rack: u8
+pub trust_runtime::s7::Route::RackSlot::slot: u8
+pub trust_runtime::s7::Route::Tsaps
+pub struct trust_runtime::s7::Counts
+pub trust_runtime::s7::Counts::bytes_in: u64
+pub trust_runtime::s7::Counts::bytes_out: u64
+pub trust_runtime::s7::Counts::connections: u64
+pub trust_runtime::s7::Counts::failures: u64
+pub trust_runtime::s7::Counts::last_in_us: core::option::Option<u64>
+pub trust_runtime::s7::Counts::last_out_us: core::option::Option<u64>
+pub trust_runtime::s7::Counts::requests: u64
+pub struct trust_runtime::s7::S7Config
+pub trust_runtime::s7::S7Config::connections: alloc::vec::Vec<trust_runtime::s7::S7Connection>
+pub struct trust_runtime::s7::S7ConfigError(pub alloc::string::String)
+impl core::error::Error for trust_runtime::s7::S7ConfigError
+impl core::fmt::Display for trust_runtime::s7::S7ConfigError
+pub fn trust_runtime::s7::S7ConfigError::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct trust_runtime::s7::S7Connection
+pub trust_runtime::s7::S7Connection::cycle_ms: u64
+pub trust_runtime::s7::S7Connection::host: alloc::string::String
+pub trust_runtime::s7::S7Connection::name: smol_str::SmolStr
+pub trust_runtime::s7::S7Connection::pdu_size: u16
+pub trust_runtime::s7::S7Connection::points: alloc::vec::Vec<trust_runtime::s7::S7Point>
+pub trust_runtime::s7::S7Connection::port: u16
+pub trust_runtime::s7::S7Connection::retry_ms: u64
+pub trust_runtime::s7::S7Connection::route: trust_runtime::s7::Route
+pub trust_runtime::s7::S7Connection::timeout_ms: u64
+pub trust_runtime::s7::S7Connection::tsaps: trust_s7::cotp::Tsaps
+impl trust_runtime::s7::S7Connection
+pub fn trust_runtime::s7::S7Connection::cycle(&self) -> core::time::Duration
+pub fn trust_runtime::s7::S7Connection::retry(&self) -> core::time::Duration
+pub fn trust_runtime::s7::S7Connection::route_text(&self) -> alloc::string::String
+pub fn trust_runtime::s7::S7Connection::timeout(&self) -> core::time::Duration
+pub struct trust_runtime::s7::S7LinkStatus
+pub trust_runtime::s7::S7LinkStatus::counts: trust_runtime::s7::Counts
+pub trust_runtime::s7::S7LinkStatus::detail: alloc::string::String
+pub trust_runtime::s7::S7LinkStatus::last_error: core::option::Option<alloc::string::String>
+pub trust_runtime::s7::S7LinkStatus::link: smol_str::SmolStr
+pub trust_runtime::s7::S7LinkStatus::points: alloc::vec::Vec<trust_runtime::s7::S7PointStatus>
+pub trust_runtime::s7::S7LinkStatus::state: trust_runtime::s7::LinkKind
+pub struct trust_runtime::s7::S7Point
+pub trust_runtime::s7::S7Point::access: trust_runtime::s7::Access
+pub trust_runtime::s7::S7Point::address: trust_s7::address::Address
+pub trust_runtime::s7::S7Point::address_text: smol_str::SmolStr
+pub trust_runtime::s7::S7Point::ty: trust_s7::point::PointType
+pub trust_runtime::s7::S7Point::var: smol_str::SmolStr
+pub struct trust_runtime::s7::S7PointStatus
+pub trust_runtime::s7::S7PointStatus::address: smol_str::SmolStr
+pub trust_runtime::s7::S7PointStatus::error: core::option::Option<alloc::string::String>
+pub trust_runtime::s7::S7PointStatus::quality: trust_runtime::s7::Quality
+pub trust_runtime::s7::S7PointStatus::var: smol_str::SmolStr
+pub const trust_runtime::s7::SHORTEST_RETRY_MS: u64
+pub fn trust_runtime::s7::parse_s7_toml(text: &str) -> core::result::Result<trust_runtime::s7::S7Config, trust_runtime::s7::S7ConfigError>
 pub mod trust_runtime::scheduler
 pub use trust_runtime::scheduler::CommandSendError
 pub use trust_runtime::scheduler::RESOURCE_COMMAND_CAPACITY
@@ -6436,10 +6512,12 @@ pub fn trust_runtime::CompiledRuntime::global(&self, name: &str) -> core::option
 pub fn trust_runtime::CompiledRuntime::program_variable(&self, name: &str) -> core::option::Option<trust_runtime::NamedVariable>
 pub fn trust_runtime::CompiledRuntime::read_global(&self, name: &str) -> core::result::Result<trust_runtime_core::value::types::Value, trust_runtime_core::error::RuntimeError>
 pub fn trust_runtime::CompiledRuntime::reset_opcua_client_connections(&mut self) -> core::result::Result<(), trust_runtime_core::error::RuntimeError>
+pub fn trust_runtime::CompiledRuntime::s7_status(&self) -> alloc::vec::Vec<trust_runtime::s7::S7LinkStatus>
 pub fn trust_runtime::CompiledRuntime::set_ads_deployed_config_hash(&mut self, hash: core::option::Option<alloc::string::String>)
 pub fn trust_runtime::CompiledRuntime::set_opcua_client_deployed_config_hash(&mut self, hash: core::option::Option<alloc::string::String>)
 pub fn trust_runtime::CompiledRuntime::start_ads_connection<T>(&mut self, connection: &trust_runtime::ads::contracts::AdsConnectionConfig, transport: T, worker_tick_interval: core::time::Duration) -> core::result::Result<(), trust_runtime_core::error::RuntimeError> where T: trust_runtime::ads::transport::AdsTransport + core::marker::Send + 'static
 pub fn trust_runtime::CompiledRuntime::start_opcua_client_connection<T>(&mut self, connection: &trust_runtime::opcua::OpcUaClientConnectionConfig, transport: T, worker_tick_interval: core::time::Duration) -> core::result::Result<(), trust_runtime_core::error::RuntimeError> where T: trust_runtime::opcua::OpcUaClientTransport + core::marker::Send + 'static
+pub fn trust_runtime::CompiledRuntime::start_s7_connections(&mut self, config: &trust_runtime::s7::S7Config) -> core::result::Result<(), trust_runtime_core::error::RuntimeError>
 pub fn trust_runtime::CompiledRuntime::start_enip_connection(&mut self, connection: &trust_runtime::enip::EnipConnection) -> core::result::Result<(), trust_runtime_core::error::RuntimeError>
 impl core::fmt::Debug for trust_runtime::CompiledRuntime
 pub fn trust_runtime::CompiledRuntime::fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
