@@ -559,8 +559,10 @@ duration do not enter plant equations.
    start, so a slow start counts no missed interval. A
    cycle that starts late therefore does not lengthen the interval that the
    next cycle sees, and no cycle is skipped. A free-running resource (cycle
-   interval 0) has no step to take: its process time is the wall clock times
-   the speed.
+   interval 0) has no step to take: from zero at its first cycle, its process
+   time advances with the wall clock times the speed in force, so that a pause,
+   a restart and a change of speed treat it as every other resource (items 4
+   and 5).
 2. **Speed.** The scheduler paces cycles against the wall clock at the
    configured speed `time_scale`, a whole number from 1 to 100. At speed `s`
    a cycle is due every cycle interval ÷ `s` of wall time. The scheduler waits

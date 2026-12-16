@@ -1,84 +1,48 @@
 //! Cycle timing of a resource loop (specification 46, §6.1): the wall-clock cycle grid and, in simulation,
-//! exact simulation-time steps.
+//! the schedule every runtime shares (`trust_runtime_services::simulation::SimulationSchedule`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use trust_runtime_services::simulation::{ScheduledCycle, SimulationSchedule};
+
 use crate::metrics::RuntimeMetrics;
 use crate::value::Duration;
 
-use super::simulation_clock::{AchievedSpeedWindow, SimulationSpeed};
+use super::simulation_clock::SimulationSpeed;
 
 /// Identifies each simulated resource in the achieved-speed report of its metrics.
 static NEXT_SOURCE_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Where one cycle sits in time: the process time it sees and the wall-clock slot it is paced to.
+/// Where one cycle sits in time: the process time it sees and, in simulation, its place on the schedule.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CycleSlot {
     pub(crate) process_time: Duration,
-    pace_nanos: i64,
-    start_nanos: i64,
+    scheduled: Option<ScheduledCycle>,
 }
 
-/// Simulation time of one resource: one step per executed cycle, the shared speed, and the achieved speed
-/// reported to control.status (specification 46, §6.1).
+/// Simulation time of one resource: its schedule at the shared speed, and the achieved speed reported to
+/// control.status (specification 46, §6.1).
 #[derive(Debug)]
 struct SimulationClock {
     source: u64,
     speed: SimulationSpeed,
-    /// Speed the schedule runs at. A change restarts the schedule.
-    scheduled_speed: u32,
-    /// Simulation time the next executed cycle sees; `None` until the first cycle starts.
-    next_time: Option<Duration>,
-    window: AchievedSpeedWindow,
+    schedule: SimulationSchedule,
     metrics: Option<Arc<Mutex<RuntimeMetrics>>>,
 }
 
 impl SimulationClock {
     fn new(speed: SimulationSpeed, metrics: Option<Arc<Mutex<RuntimeMetrics>>>) -> Self {
-        let scheduled_speed = speed.get();
         Self {
             source: NEXT_SOURCE_ID.fetch_add(1, Ordering::Relaxed),
             speed,
-            scheduled_speed,
-            next_time: None,
-            window: AchievedSpeedWindow::default(),
+            schedule: SimulationSchedule::default(),
             metrics,
         }
     }
 
     fn scale(&self) -> u32 {
         self.speed.get()
-    }
-
-    /// Notes the speed in force. Returns `true` when it differs from the speed the schedule runs at.
-    fn follow(&mut self, speed: u32) -> bool {
-        let changed = speed != self.scheduled_speed;
-        self.scheduled_speed = speed;
-        changed
-    }
-
-    /// The simulation time the next cycle sees; the cycle after it sees one interval later. The first cycle
-    /// runs at simulation time zero, however long the runtime took to start: simulation time is never read
-    /// from the wall clock (specification 46, §6.1 item 1).
-    fn step(&mut self, interval: Duration) -> Duration {
-        let time = self.next_time.unwrap_or(Duration::ZERO);
-        self.next_time = Some(Duration::from_nanos(
-            time.as_nanos().saturating_add(interval.as_nanos()),
-        ));
-        time
-    }
-
-    /// Records a started cycle in the achieved-speed window and publishes the result.
-    fn measure(&mut self, wall: Duration, time: Duration) {
-        let achieved = self.window.record(wall.as_nanos(), time.as_nanos());
-        self.publish(achieved);
-    }
-
-    /// Starts a new measurement, as after a pause, a restart or a speed change.
-    fn restart_measurement(&mut self) {
-        self.window.clear();
-        self.publish(None);
     }
 
     fn publish(&self, achieved: Option<f64>) {
@@ -97,12 +61,11 @@ impl Drop for SimulationClock {
     }
 }
 
-/// Timing of a resource loop. On the wall clock, cycles follow the grid of the cycle interval. In simulation,
-/// each executed cycle also advances simulation time by one interval (specification 46, §6.1).
+/// Timing of a resource loop. On the wall clock, process time is the program's time. In simulation, each
+/// executed cycle advances simulation time by one interval, and the cycles follow the shared schedule
+/// (specification 46, §6.1).
 #[derive(Debug, Default)]
 pub(crate) struct CycleTiming {
-    /// Wall-clock start of the last cycle's slot. The next cycle is due one paced interval later.
-    scheduled_start: Option<i64>,
     simulation: Option<SimulationClock>,
 }
 
@@ -119,7 +82,6 @@ impl CycleTiming {
         metrics: Option<Arc<Mutex<RuntimeMetrics>>>,
     ) -> Self {
         Self {
-            scheduled_start: None,
             simulation: Some(SimulationClock::new(speed, metrics)),
         }
     }
@@ -139,64 +101,44 @@ impl CycleTiming {
     /// The process time a restarted runtime continues from (specification 46, §6.1 item 4).
     pub(crate) fn restart_time(&self, wall: Duration) -> Duration {
         match self.simulation.as_ref() {
-            Some(simulation) => simulation.next_time.unwrap_or(Duration::ZERO),
+            Some(simulation) => Duration::from_nanos(simulation.schedule.time()),
             None => wall,
         }
     }
 
-    /// Restarts the schedule at the next cycle and measures the achieved speed afresh (specification 46, §6.1
-    /// items 3 and 4). Has no effect on the wall clock.
+    /// Restarts the schedule at the next cycle and measures the achieved speed afresh, as after a pause or a
+    /// restart (specification 46, §6.1 items 3 and 4). Has no effect on the wall clock.
     pub(crate) fn restart_schedule(&mut self) {
         if let Some(simulation) = self.simulation.as_mut() {
-            self.scheduled_start = None;
-            simulation.restart_measurement();
+            simulation.schedule.restart();
+            simulation.publish(None);
         }
     }
 
-    /// Starts a cycle at wall time `wall`, with the cycle interval `interval`.
+    /// Starts a cycle at `wall`, the program's time on the scheduler clock, with the cycle interval `interval`.
     pub(crate) fn begin_cycle(&mut self, wall: Duration, interval: Duration) -> CycleSlot {
-        let speed = self.scale();
-        let changed = self
-            .simulation
-            .as_mut()
-            .is_some_and(|simulation| simulation.follow(speed));
-        if changed {
-            self.restart_schedule();
-        }
-        let pace_nanos = super::scaled_sleep_interval(interval, speed).as_nanos();
-        // A cycle keeps the schedule within the larger of one paced interval and the wait floor of its due time, so that
-        // a wait that wakes late costs no speed (specification 46, §6.1 item 2).
-        let start_nanos = super::grid_cycle_start(
-            self.scheduled_start,
-            wall.as_nanos(),
-            pace_nanos.max(super::SIMULATION_WAIT_FLOOR_NANOS),
-        );
-        let process_time = self.process_time(wall, interval, speed);
+        let Some(simulation) = self.simulation.as_mut() else {
+            return CycleSlot {
+                process_time: wall,
+                scheduled: None,
+            };
+        };
+        let speed = simulation.scale();
+        let cycle = simulation
+            .schedule
+            .begin(wall.as_nanos(), interval.as_nanos(), speed);
+        simulation.publish(cycle.achieved);
         CycleSlot {
-            process_time,
-            pace_nanos,
-            start_nanos,
+            process_time: Duration::from_nanos(cycle.time),
+            scheduled: Some(cycle),
         }
     }
 
-    /// Records the slot of the cycle that ran and returns the instant the next cycle is due.
-    pub(crate) fn finish_cycle(&mut self, slot: CycleSlot) -> Duration {
-        let deadline = slot.start_nanos.saturating_add(slot.pace_nanos);
-        self.scheduled_start = Some(deadline);
-        Duration::from_nanos(deadline)
-    }
-
-    /// Simulation time steps once per executed cycle that has a cycle interval. Otherwise process time is the
-    /// scaled wall clock.
-    fn process_time(&mut self, wall: Duration, interval: Duration, speed: u32) -> Duration {
-        let stepping = interval.as_nanos() > 0;
-        match self.simulation.as_mut() {
-            Some(simulation) if stepping => {
-                let time = simulation.step(interval);
-                simulation.measure(wall, time);
-                time
-            }
-            _ => super::scaled_time(wall, speed),
-        }
+    /// Records the slot of the cycle that ran and returns the program time at which the next cycle is due, in
+    /// simulation; none on the wall clock.
+    pub(crate) fn finish_cycle(&mut self, slot: CycleSlot) -> Option<Duration> {
+        let simulation = self.simulation.as_mut()?;
+        let due = simulation.schedule.finish(slot.scheduled?);
+        Some(Duration::from_nanos(due))
     }
 }
