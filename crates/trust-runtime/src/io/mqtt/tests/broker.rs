@@ -36,6 +36,43 @@ pub(super) const PATIENCE: Duration = Duration::from_secs(5);
 /// at the test's requests again.
 const SLICE: Duration = Duration::from_millis(1);
 
+/// A connection of the broker, read and written without blocking: no read or write on it waits
+/// with a time limit, since on Windows a connection whose blocking receive or send ran out of time
+/// is in an indeterminate state and should be closed (Microsoft, `SO_RCVTIMEO` and `SO_SNDTIMEO`;
+/// checklist G507: the broker read its connections with a time limit of a slice, and Windows ended
+/// one such read with `Overlapped I/O operation is in progress`, os error 997, which ended the
+/// session). A read that finds nothing pauses for a slice and says so; a write waits, looking again
+/// every slice, until the connection takes its bytes.
+struct Looked(TcpStream);
+
+impl Read for Looked {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.0.read(buffer);
+        if read
+            .as_ref()
+            .is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
+        {
+            thread::sleep(SLICE);
+        }
+        read
+    }
+}
+
+impl Write for Looked {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        loop {
+            match self.0.write(bytes) {
+                Err(error) if error.kind() == ErrorKind::WouldBlock => thread::sleep(SLICE),
+                written => return written,
+            }
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
 /// A CONNECT as the broker read it (§3.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Connect {
@@ -391,40 +428,37 @@ fn serve_connection(
     inner.changed.notify_all();
 }
 
-/// Serves the connection `stream` until it ends; why it ended.
+/// Serves the connection `stream` until it ends; why it ended. A TLS handshake that does not end
+/// within [`PATIENCE`] failed.
 fn serve_stream(
-    mut stream: TcpStream,
+    stream: TcpStream,
     inner: &Inner,
     tls: Option<&Arc<ServerConfig>>,
     number: u64,
 ) -> String {
-    // A connection from a listener that does not block may not block either on some systems.
-    if let Err(error) = stream.set_nonblocking(false) {
-        return format!("it could not be made blocking: {error}");
+    if let Err(error) = stream.set_nonblocking(true) {
+        return format!("it could not be made non-blocking: {error}");
     }
+    let mut stream = Looked(stream);
     let Some(tls) = tls else {
-        return match stream.set_read_timeout(Some(SLICE)) {
-            Ok(()) => serve(stream, inner, number),
-            Err(error) => format!("it took no read timeout: {error}"),
-        };
+        return serve(stream, inner, number);
     };
-    if let Err(error) = stream.set_read_timeout(Some(PATIENCE)) {
-        return format!("it took no read timeout: {error}");
-    }
     let mut session = match ServerConnection::new(Arc::clone(tls)) {
         Ok(session) => session,
         Err(error) => return format!("its TLS session could not start: {error}"),
     };
+    let deadline = Instant::now() + PATIENCE;
     while session.is_handshaking() {
-        if let Err(error) = session.complete_io(&mut stream) {
-            inner.lock().record.handshake_failures += 1;
-            return format!("its TLS handshake failed: {error}");
+        match session.complete_io(&mut stream) {
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {}
+            Err(error) => {
+                inner.lock().record.handshake_failures += 1;
+                return format!("its TLS handshake failed: {error}");
+            }
         }
     }
-    match stream.set_read_timeout(Some(SLICE)) {
-        Ok(()) => serve(StreamOwned::new(session, stream), inner, number),
-        Err(error) => format!("it took no read timeout: {error}"),
-    }
+    serve(StreamOwned::new(session, stream), inner, number)
 }
 
 /// Answers the client of `stream`, connection `number`, until it disconnects, the connection
@@ -470,10 +504,7 @@ fn serve(mut stream: impl Read + Write, inner: &Inner, number: u64) -> String {
                 }
             }
             Err(error)
-                if matches!(
-                    error.kind(),
-                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                ) => {}
+                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
             Err(error) => return format!("a read failed: {error}"),
         }
     }
