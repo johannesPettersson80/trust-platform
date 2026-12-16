@@ -2001,10 +2001,12 @@ to that we can scan for hosts and devices?"). It finds them in three ways:
   the product and maker that the operating system holds for that USB device (the
   rules of the USB source), and takes as its address the other host address of
   the interface's network when that network holds at most two host addresses
-  (a `/30` or `/31`), or else the address of the DHCP server that gave the
-  interface its address, where the operating system reports it. A board whose
-  address cannot be told is reported with the warning `<product>: its address on
-  the USB network is unknown; enter it`.
+  (a `/30` or `/31`), the board's own link. A USB network interface in a larger
+  network, such as a USB Ethernet adapter on an office or plant network, and one
+  without an IPv4 address are no board's link: the source reports nothing for
+  them and probes nothing behind them, since such a network is probed only when
+  the user names its hosts or subnet (below). A board whose link gives it no
+  such address is found by mDNS, or its address is typed.
 - mDNS: every `_ssh._tcp.local.` service announced on the local network, with
   the host name and the addresses of its announcement. It listens until the
   search ends, as the other mDNS finds do.
