@@ -264,7 +264,7 @@ fn comm_apply_answer(request: &Value, untrusted: bool) -> Value {
     let params = &request["params"];
     let protocol = params["protocol"].as_str().unwrap_or_default();
     let action = params["action"].as_str().unwrap_or("upsert");
-    if untrusted && secret_values_present(&params["params"]) {
+    if untrusted && secret_values_present(&params["params"], true) {
         return blocked_apply_answer(protocol, action);
     }
     let instance_id = params["instance_id"]
@@ -319,7 +319,7 @@ fn comm_test_answer(request: &Value, untrusted: bool) -> Value {
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
-    if untrusted && secret_values_present(&params["params"]) {
+    if untrusted && secret_values_present(&params["params"], false) {
         let mut answer = comm_test_result(&protocol, true, false, "Connection test was blocked.");
         answer["field_errors"] = json!([{ "field": "password", "message": SECRET_REFUSAL }]);
         return answer;
@@ -362,14 +362,23 @@ const SECRET_REFUSAL: &str =
     "Secret fields cannot be sent over an untrusted runtime control channel.";
 
 /// Whether `params` holds a non-empty secret field, as the runtime's `secret_values_present` reads
-/// it: the keys of `apply.rs`'s `is_secret_key`, at any depth.
-fn secret_values_present(params: &Value) -> bool {
+/// it: the keys of `apply.rs`'s `is_secret_key`, at any depth. The marker `<redacted>` is none
+/// where `marker_kept`, as in the runtime's `comm.apply` of an `io.toml` instance
+/// (`apply/stored_secrets.rs`, `sends_secret`).
+fn secret_values_present(params: &Value, marker_kept: bool) -> bool {
     match params {
         Value::Object(values) => values.iter().any(|(key, value)| {
-            is_secret_key(key) && value.as_str().is_some_and(|value| !value.trim().is_empty())
-                || secret_values_present(value)
+            is_secret_key(key)
+                && value.as_str().is_some_and(|value| {
+                    let blank = value.trim().is_empty();
+                    let kept = marker_kept && value == trust_runtime::security::SECRET_MARKER;
+                    !(blank || kept)
+                })
+                || secret_values_present(value, marker_kept)
         }),
-        Value::Array(values) => values.iter().any(secret_values_present),
+        Value::Array(values) => values
+            .iter()
+            .any(|value| secret_values_present(value, marker_kept)),
         _ => false,
     }
 }

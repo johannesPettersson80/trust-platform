@@ -2918,9 +2918,13 @@ before a runtime is returned.
 
 Root, namespace, program, configuration, and resource `VAR_GLOBAL`
 declarations become global metadata and initialized storage. Namespace-owned
-globals retain their qualified names. A global declaration's retain policy and
-resolved type remain attached to its restart metadata; its initializer is
-evaluated only after the owning declaration has been accepted.
+globals retain their qualified names: a global declared within a namespace,
+directly or by the `VAR_GLOBAL` of a program that the namespace declares, is
+named by the names of its enclosing namespaces, the outermost first, before
+its own. `Shared` of `PROGRAM Filler`'s `VAR_GLOBAL` in `NAMESPACE Cell` is
+`Cell.Shared`, and the global table holds no `Shared`. A global declaration's
+retain policy and resolved type remain attached to its restart metadata; its
+initializer is evaluated only after the owning declaration has been accepted.
 
 Wildcard direct addresses remain governed by IEC 61131-3 Ed.3 section
 6.5.5.4: they are rejected for `VAR_INPUT` and `VAR_IN_OUT`, and an accepted

@@ -251,6 +251,23 @@ fn empty_or_non_string_secret_values_do_not_create_credentials() {
     }
 }
 
+/// A Test's probe reads the value it is given, so the marker `<redacted>` of a stored secret counts
+/// as a secret in a `comm.test` (specification 11, communication apply mutation and security).
+/// Wrong behaviour caught: a Test over an untrusted channel that carries the marker to a probe,
+/// which would sign in with it.
+#[test]
+fn the_marker_of_a_stored_secret_is_a_secret_in_a_test() {
+    assert!(secret_values_present(&json!({ "password": "<redacted>" })));
+    let response = request_with_channel(
+        "mqtt",
+        json!({ "broker": "127.0.0.1:1883", "password": "<redacted>" }),
+        Some("untrusted_remote_plain_tcp"),
+    );
+    assert!(!response.ok);
+    assert!(field_error_for(&response, "password"));
+    assert_eq!(response.detail, "Connection test was blocked.");
+}
+
 #[test]
 fn nonempty_secret_requires_exact_trusted_same_host_channel() {
     for channel in [

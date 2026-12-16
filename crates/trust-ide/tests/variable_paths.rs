@@ -382,6 +382,64 @@ fn a_namespaces_global_is_named_below_its_namespace() {
     assert_eq!(project.resolved(&[Name("Pressure")]), None);
 }
 
+/// Two programs in namespaces, `Cell` and `Line` in `Plant`, each with a `VAR_GLOBAL`, after an
+/// empty source.
+const NAMESPACED: &[&str] = &[
+    "",
+    "\
+NAMESPACE Cell
+PROGRAM Filler
+VAR_GLOBAL
+    Shared : INT := 3;
+END_VAR
+END_PROGRAM
+END_NAMESPACE
+
+NAMESPACE Plant
+NAMESPACE Line
+PROGRAM Packer
+VAR_GLOBAL
+    Speed : REAL;
+END_VAR
+END_PROGRAM
+END_NAMESPACE
+END_NAMESPACE
+",
+];
+
+/// The global that a program's `VAR_GLOBAL` declares in a namespace keeps its namespaces' names
+/// before its own, as the runtime names it (specification 10, "Namespace-owned globals retain
+/// their qualified names"): `Cell.Shared`, and in nested namespaces `Plant.Line.Speed`. Its own
+/// name alone, below only the inner namespace, below only the outer one or below another
+/// namespace names nothing: the runtime has no such variable. Catches the namespace's step that
+/// finds only the namespace's own globals, which left `Cell.Shared` underlined (checklist G665),
+/// such a global named by its own name alone, and a global of a program of another or an inner
+/// namespace named below this one.
+#[test]
+fn a_programs_global_in_a_namespace_is_named_below_its_namespaces() {
+    let project = Project::new(NAMESPACED);
+    assert_eq!(
+        project.resolved(&[Name("Cell"), Name("Shared")]),
+        Some(vec![
+            project.at(Named::Namespace, 1, "NAMESPACE Cell", "Cell"),
+            project.at(Named::Global, 1, "Shared : INT", "Shared"),
+        ])
+    );
+    assert_eq!(
+        project.resolved(&[Name("Plant"), Name("Line"), Name("Speed")]),
+        Some(vec![
+            project.at(Named::Namespace, 1, "NAMESPACE Plant", "Plant"),
+            project.at(Named::Namespace, 1, "NAMESPACE Line", "Line"),
+            project.at(Named::Global, 1, "Speed : REAL", "Speed"),
+        ])
+    );
+    assert_eq!(project.resolved(&[Name("Shared")]), None);
+    assert_eq!(project.resolved(&[Name("Speed")]), None);
+    assert_eq!(project.resolved(&[Name("Line"), Name("Speed")]), None);
+    assert_eq!(project.resolved(&[Name("Plant"), Name("Speed")]), None);
+    assert_eq!(project.resolved(&[Name("Cell"), Name("Speed")]), None);
+}
+
 /// A path that stops naming something resolves as far as it names something: every step before
 /// the first that names nothing, and none where its first name names nothing. Catches the parts
 /// before the failing step lost, a part made up for it, and a step after it resolved.

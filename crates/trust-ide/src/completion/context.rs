@@ -180,7 +180,8 @@ fn has_colon_before_position(node: &SyntaxNode, position: TextSize) -> bool {
         .any(|t| t.kind() == SyntaxKind::Colon && t.text_range().end() <= position)
 }
 
-/// Checks if the position is past all VAR blocks in a POU.
+/// Checks if the position is past all VAR blocks in a POU: after the end of the last one
+/// ([`var_block_end`]), where the POU's body begins (specification 14 §6.1.2).
 fn is_past_var_blocks(pou: &SyntaxNode, position: TextSize) -> bool {
     // Find the last VAR block
     let last_var_block = pou
@@ -189,7 +190,7 @@ fn is_past_var_blocks(pou: &SyntaxNode, position: TextSize) -> bool {
         .last();
 
     if let Some(var_block) = last_var_block {
-        position > var_block.text_range().end()
+        position > var_block_end(&var_block)
     } else {
         // No VAR blocks, we're in statement context after the POU header
         // Check if we're past the POU name
@@ -200,6 +201,22 @@ fn is_past_var_blocks(pou: &SyntaxNode, position: TextSize) -> bool {
             .unwrap_or(pou.text_range().start());
         position > pou_name_end
     }
+}
+
+/// Where `var_block` ends for completion: at the end of its `END_VAR`, or, while its `END_VAR` is
+/// not typed yet, at the end of its node, which then runs on to what follows. The whitespace and
+/// comments after `END_VAR` belong to the block's node in the syntax tree, but they are the POU's
+/// body (specification 14 §6.1.2).
+fn var_block_end(var_block: &SyntaxNode) -> TextSize {
+    var_block
+        .children_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|token| token.kind() == SyntaxKind::KwEndVar)
+        .last()
+        .map_or_else(
+            || var_block.text_range().end(),
+            |end_var| end_var.text_range().end(),
+        )
 }
 
 /// Checks if the position is inside a POU.

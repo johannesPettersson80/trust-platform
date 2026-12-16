@@ -164,6 +164,12 @@ report query categories, but they do not change semantic output.
 - Top-level duplicate insertion follows the documented first-writer lookup
   policy while retaining distinct symbol identities for diagnostics.
 - Alias cycles remain explicitly classified as cycles.
+- A walk through an array type's elements ends at a type that it has already
+  seen. An array whose element type is itself, directly or through other
+  array types (`TYPE Loop : ARRAY[1..1] OF Loop; END_TYPE`), holds no
+  structure or union, so a member read of a constant of it is not refused as
+  a part of a constant with members (specification 03 §3); its declaration
+  reports the cycle (§3), and the analysis of the rest of the file goes on.
 - Missing array-element or pointer-target type identities are not assignment
   compatible.
 - Built-in names are case-insensitive; a user type retains its canonical

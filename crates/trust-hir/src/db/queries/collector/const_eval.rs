@@ -1,6 +1,7 @@
 use super::const_utils::*;
+use super::diagnostics::is_pou_kind;
 use super::*;
-use crate::symbols::EnumValueResolution;
+use crate::symbols::{constant_part_refusal_by, EnumValueResolution};
 
 impl SymbolCollector<'_> {
     pub(super) fn evaluate_constants(&mut self) {
@@ -13,9 +14,41 @@ impl SymbolCollector<'_> {
                 && let Some(expr) = self.const_exprs.get(&key).cloned()
                 && self.declares_constant(&key, expr.text_range())
             {
+                let err = match err {
+                    // The integer evaluation stops at the first operand that it cannot work out,
+                    // such as the real literal of `1.5 + Limits.High`, before it reaches a part of
+                    // a constant with members, which the check of initializers leaves to this
+                    // report.
+                    ConstEvalError::NotConstant => self
+                        .constant_part_in(&expr)
+                        .map_or(ConstEvalError::NotConstant, ConstEvalError::ConstantPart),
+                    err => err,
+                };
                 self.report_const_eval_error(err, expr.text_range());
             }
         }
+    }
+
+    /// The refusal of the first part of a constant with members that `expr` reads as a value, in
+    /// the order of its text (specification 03 §3). `SIZEOF` reads only its operand's type.
+    fn constant_part_in(&self, expr: &SyntaxNode) -> Option<String> {
+        let scopes = scope_chain_for_node(expr);
+        let mut walk = expr.preorder();
+        while let Some(event) = walk.next() {
+            let rowan::WalkEvent::Enter(node) = event else {
+                continue;
+            };
+            match node.kind() {
+                SyntaxKind::SizeOfExpr => walk.skip_subtree(),
+                SyntaxKind::FieldExpr => {
+                    if let Some(refusal) = self.constant_part(&node, &scopes) {
+                        return Some(refusal);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     /// Whether this file declares the constant `key` with its initializer at `range`, so that its
@@ -132,6 +165,11 @@ impl SymbolCollector<'_> {
                             self.resolve_unique_leaf_size_value(name.as_str(), guard)
                     {
                         return Ok(value);
+                    }
+                    if matches!(resolved, Err(ConstEvalError::UndefinedName(_)))
+                        && let Some(refusal) = self.constant_part(node, scopes)
+                    {
+                        return Err(ConstEvalError::ConstantPart(refusal));
                     }
                     return resolved;
                 }
@@ -494,7 +532,216 @@ impl SymbolCollector<'_> {
                 range,
                 format!("ambiguous enum value '{name}'"),
             ),
+            ConstEvalError::ConstantPart(refusal) => {
+                self.diagnostics
+                    .error(DiagnosticCode::InvalidOperation, range, refusal);
+            }
             ConstEvalError::NotConstant => {}
         }
+    }
+
+    /// Why `node`, a path read from `scopes` where a value is needed at compile time, is refused
+    /// when it reads a member of a constant whose type holds members (specification 03 §3): a
+    /// constant that its first name names as the project's merge resolves it, or else one that a
+    /// qualified path names, in this file's table or another file's, below `scopes` or a namespace
+    /// that the read uses.
+    fn constant_part(&self, node: &SyntaxNode, scopes: &[Option<SmolStr>]) -> Option<String> {
+        let scope = self.scope_of(node);
+        // A `USING` makes its namespace's names visible before the global names.
+        let global = scopes
+            .iter()
+            .position(Option::is_none)
+            .unwrap_or(scopes.len());
+        let mut visible = scopes[..global].to_vec();
+        visible.extend(using_scopes_for_node(node));
+        visible.extend_from_slice(&scopes[global..]);
+        constant_part_refusal_by(node, |names| {
+            match self.first_name_in_project(&names[0], scope) {
+                Some(members) => members.then_some(1),
+                None => match self.table.path_root(names, scope) {
+                    Some((taken, symbol)) => {
+                        self.table.is_constant_with_members(symbol).then_some(taken)
+                    }
+                    None => self.project_constant_with_members(names, &visible),
+                },
+            }
+        })
+    }
+
+    /// Whether `name`, the first name of a path read from `scope`, names a constant whose type
+    /// holds members, as the project's merge resolves it (`SymbolTable::resolve`). At each scope
+    /// from `scope` outward, it names a symbol of the scope, in this file or, for a namespace or
+    /// the global scope, in another file of the project, else a member of a namespace that the
+    /// scope uses, wherever the project declares it. Before the merge, this file's table knows
+    /// neither another file's members of a namespace nor the namespaces that it declares, so
+    /// another file's `Library.Limits`, which `USING Library;` makes visible, comes before this
+    /// file's global `Limits`. `Some(false)` for any other symbol but a namespace, and for a name
+    /// that two used namespaces declare, which names nothing; `None` for a namespace or nothing.
+    fn first_name_in_project(&self, name: &SmolStr, scope: ScopeId) -> Option<bool> {
+        let decide = |table: &SymbolTable, id: SymbolId| {
+            let symbol = table.get(id)?;
+            (!matches!(symbol.kind, SymbolKind::Namespace))
+                .then(|| table.is_constant_with_members(symbol))
+        };
+        let mut current = Some(scope);
+        while let Some(id) = current {
+            let scope = self.table.get_scope(id)?;
+            if let Some(symbol) = scope.lookup_local(name) {
+                return decide(&self.table, symbol);
+            }
+            if let Some(path) = self.namespace_path(id) {
+                let namespace = (!path.is_empty()).then(|| qualified_name_string(&path));
+                if let Some(members) = self.project_constant_at(&namespace, name) {
+                    return Some(members);
+                }
+            }
+            let mut used: Vec<(SmolStr, Option<bool>)> = Vec::new();
+            for using in &scope.using_directives {
+                let namespace = qualified_name_string(&using.path);
+                let mut parts = using.path.clone();
+                parts.push(name.clone());
+                let found = match self.table.resolve_qualified(&parts) {
+                    Some(symbol) => Some(decide(&self.table, symbol)),
+                    None => self
+                        .project_constant_at(&Some(namespace.clone()), name)
+                        .map(Some),
+                };
+                if let Some(found) = found
+                    && !used
+                        .iter()
+                        .any(|(seen, _)| seen.eq_ignore_ascii_case(&namespace))
+                {
+                    used.push((namespace, found));
+                }
+            }
+            match used.as_slice() {
+                [] => current = scope.parent,
+                [(_, found)] => return *found,
+                _ => return Some(false),
+            }
+        }
+        None
+    }
+
+    /// The names of the namespace whose scope `scope` is, the outermost first: none for the
+    /// global scope, and `None` for a scope that no other file adds to, such as a program
+    /// organization unit's.
+    fn namespace_path(&self, scope: ScopeId) -> Option<Vec<SmolStr>> {
+        let scope = self.table.get_scope(scope)?;
+        match scope.kind {
+            ScopeKind::Global => Some(Vec::new()),
+            ScopeKind::Namespace => {
+                let mut path = Vec::new();
+                let mut owner = scope.owner;
+                while let Some(symbol) = owner.and_then(|id| self.table.get(id)) {
+                    if !matches!(symbol.kind, SymbolKind::Namespace) {
+                        return None;
+                    }
+                    path.push(symbol.name.clone());
+                    owner = symbol.parent;
+                }
+                path.reverse();
+                (!path.is_empty()).then_some(path)
+            }
+            _ => None,
+        }
+    }
+
+    /// How many of `names`, the names along a path read from `scopes`, name a constant of another
+    /// file of the project whose type holds members, as `project_constant_at` tells it: the first
+    /// name below one of `scopes`, the innermost first, or a qualified path.
+    fn project_constant_with_members(
+        &self,
+        names: &[SmolStr],
+        scopes: &[Option<SmolStr>],
+    ) -> Option<usize> {
+        (1..names.len()).find_map(|taken| {
+            // Where the first `taken` names put the constant: the first name below each of
+            // `scopes`, the innermost first, or the last of them below the names before it.
+            let places: Vec<(Option<SmolStr>, &SmolStr)> = if taken == 1 {
+                scopes
+                    .iter()
+                    .map(|scope| (scope.clone(), &names[0]))
+                    .collect()
+            } else {
+                vec![(
+                    Some(qualified_name_string(&names[..taken - 1])),
+                    &names[taken - 1],
+                )]
+            };
+            places.into_iter().find_map(|(scope, name)| {
+                self.project_constant_at(&scope, name)
+                    .map(|members| members.then_some(taken))
+            })
+        })?
+    }
+
+    /// Whether the constant `name` of the namespace `scope`, or of the global scope (`None`), as
+    /// the project declares it in another file, holds members: by its initial value, which lists
+    /// members, `(Count := 4)`, or the members of its elements, `[(Count := 2), (Count := 3)]`, or
+    /// else by its declaration in that file's table, whose type tells for a constant without an
+    /// initial value and for one that copies another constant (`Fallback : Range := Default;`).
+    /// `None` where the project declares no such constant.
+    fn project_constant_at(&self, scope: &Option<SmolStr>, name: &SmolStr) -> Option<bool> {
+        let initial_value = self.const_exprs.get(&const_key(scope, name.as_str()));
+        if initial_value.is_some_and(|initial_value| {
+            initial_value.kind() == SyntaxKind::InitializerList
+                || (initial_value.kind() == SyntaxKind::ArrayInitializer
+                    && initial_value
+                        .descendants()
+                        .any(|node| node.kind() == SyntaxKind::InitializerList))
+        }) {
+            return Some(true);
+        }
+        let mut path: Vec<SmolStr> = scope
+            .iter()
+            .flat_map(|scope| scope.split('.').map(SmolStr::new))
+            .collect();
+        path.push(name.clone());
+        self.other_tables
+            .iter()
+            .find_map(|table| {
+                let symbol = table.get(table.resolve_qualified(&path)?)?;
+                (!matches!(symbol.kind, SymbolKind::Namespace))
+                    .then(|| table.is_constant_with_members(symbol))
+            })
+            // A constant that no other table knows, whose initial value lists no members, holds
+            // none that this file can tell.
+            .or_else(|| initial_value.map(|_| false))
+    }
+
+    /// The scope from which `node` names its operands: that of its program organization unit,
+    /// else that of its namespace, else the scope being collected.
+    fn scope_of(&self, node: &SyntaxNode) -> ScopeId {
+        node.ancestors()
+            .find(|ancestor| is_pou_kind(ancestor.kind()))
+            .and_then(|pou| {
+                pou.children()
+                    .find(|child| child.kind() == SyntaxKind::Name)
+            })
+            .and_then(|name| name_from_node(&name))
+            .and_then(|(name, range)| self.table.lookup_by_name_range(name.as_str(), range))
+            .and_then(|pou| self.table.scope_for_owner(pou))
+            .or_else(|| self.namespace_scope_of(node))
+            .unwrap_or_else(|| self.table.current_scope())
+    }
+
+    /// The scope of the namespace that holds `node`, the innermost one. The constants are worked
+    /// out after the collection has left every namespace, so the scope being collected no longer
+    /// tells: a namespace's `VAR_GLOBAL CONSTANT Span : LREAL := 1.5 + Limits.High;` reads the
+    /// `Limits` of its namespace.
+    fn namespace_scope_of(&self, node: &SyntaxNode) -> Option<ScopeId> {
+        let mut namespaces: Vec<_> = node
+            .ancestors()
+            .filter(|ancestor| ancestor.kind() == SyntaxKind::Namespace)
+            .collect();
+        namespaces.reverse();
+        let mut path = Vec::new();
+        for namespace in namespaces {
+            let (parts, _) = qualified_name_parts(&namespace)?;
+            path.extend(parts.into_iter().map(|(name, _)| name));
+        }
+        let namespace = self.table.resolve_qualified(&path)?;
+        self.table.scope_for_owner(namespace)
     }
 }

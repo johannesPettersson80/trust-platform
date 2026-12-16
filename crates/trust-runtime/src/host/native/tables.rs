@@ -236,7 +236,12 @@ impl Symbols<'_, '_> {
                 .any(|name| name.eq_ignore_ascii_case(&member.name))
         };
         let marked = |member: &Member| named(&noinit, member);
-        let concealed = |member: &Member| named(&hidden, member);
+        // A member that truST adds to the instance, a method's `VAR_STAT` (`__STAT::…`) or an
+        // edge-qualified input's trigger (`__TRIG_…`), is no variable the program declares, and no
+        // declared name begins with `__` (IEC 61131-3 §6.1.2): it keeps its symbol, through which
+        // an online change carries its value by name, and is hidden as a variable marked `hide` is
+        // (specification 44 §5.7; specification 10 §4.8).
+        let concealed = |member: &Member| named(&hidden, member) || member.name.starts_with("__");
         self.pending.push(Pending {
             canonical: canonical.clone(),
             display: name.to_string(),

@@ -34,6 +34,10 @@ pub const SECRET_PARAM_KEYS: [&str; 8] = [
     "private_key",
 ];
 
+/// The marker that stands for a stored secret where a client reads it, and that keeps the stored
+/// value where a client saves it (specification 11, "Fleet endpoint parameters").
+pub use crate::io::kept_secrets::SECRET_MARKER;
+
 /// Whether a configuration key names a secret value ([`SECRET_PARAM_KEYS`]). Matched
 /// ASCII-case-insensitively.
 pub fn is_secret_param_key(key: &str) -> bool {
