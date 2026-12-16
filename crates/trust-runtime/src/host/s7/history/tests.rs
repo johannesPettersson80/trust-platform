@@ -196,6 +196,130 @@ fn an_ended_connection_records_its_cause_time_and_bytes() {
     assert_eq!(records[0].repeats, Some(1));
 }
 
+/// §8 item 2: the points of a connection count apart. `press1_speed` refused at 0 s is recorded at
+/// once, and so is `press1_setpoint` refused at 10 s, within the minute of the first, with its own
+/// name; `press1_speed` refused again at 20 s with another cause is counted, and recorded with
+/// `repeats` 1 when its minute ends, at 60 s, while nothing of `press1_setpoint` is due; that
+/// point's own minute ended at 70 s with nothing counted, so its next refusal, at 80 s, is
+/// recorded at once again. Catches one throttle for all the points, which would count the second
+/// point's first refusal and hide its name for a minute, and a count that is lost with the point.
+#[test]
+fn the_points_of_a_connection_count_apart() {
+    let mut history = history();
+    let refused = |var: &str, code: u8| Event::PointFailed {
+        point: var.to_string(),
+        address: "DB10.DBD4".to_string(),
+        failure: Failure::item(code, "DB10.DBD4", Some(var)),
+    };
+    history.note(&refused("press1_speed", 0x05), 0);
+    history.note(&refused("press1_setpoint", 0x05), 10_000);
+    let first = history.take(10_000);
+    let points: Vec<_> = first.iter().map(|record| record.point.as_deref()).collect();
+    assert_eq!(points, [Some("press1_speed"), Some("press1_setpoint")]);
+    assert!(first.iter().all(|record| record.repeats.is_none()));
+
+    history.note(&refused("press1_speed", 0x03), 20_000);
+    assert!(history.take(59_999).is_empty());
+    let counted = history.take(60_000);
+    assert_eq!(counted.len(), 1);
+    assert_eq!(counted[0].point.as_deref(), Some("press1_speed"));
+    assert_eq!(counted[0].error, Some("AccessDenied"));
+    assert_eq!(counted[0].repeats, Some(1));
+    assert!(history.take(70_000).is_empty());
+
+    history.note(&refused("press1_setpoint", 0x03), 80_000);
+    let again = history.take(80_000);
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].point.as_deref(), Some("press1_setpoint"));
+    assert_eq!(again[0].repeats, None);
+}
+
+/// §8 item 2: the blocks of a connection count apart. A request of `Main.Get` that fails at 0 s is
+/// recorded at once, the same block's at 10 s is counted, and `Main.Put`'s at 20 s, within the
+/// minute of the first block, is recorded at once with its own path; at 60 s the first block's
+/// counted request comes with `repeats` 1. Catches one throttle for all the blocks, which would
+/// hide the second block's failure for a minute.
+#[test]
+fn the_blocks_of_a_connection_count_apart() {
+    let mut history = history();
+    let failed = |block: &str, now: u64, history: &mut History| {
+        history.note(
+            &Event::RequestFailed {
+                block: block.to_string(),
+                address: "DB1.DBB0".to_string(),
+                failure: failure(Cause::NotPermitted),
+            },
+            now,
+        );
+    };
+    failed("Main.Get", 0, &mut history);
+    failed("Main.Get", 10_000, &mut history);
+    failed("Main.Put", 20_000, &mut history);
+    let first = history.take(20_000);
+    let blocks: Vec<_> = first.iter().map(|record| record.block.as_deref()).collect();
+    assert_eq!(blocks, [Some("Main.Get"), Some("Main.Put")]);
+    assert!(history.take(59_999).is_empty());
+    let counted = history.take(60_000);
+    assert_eq!(counted.len(), 1);
+    assert_eq!(counted[0].block.as_deref(), Some("Main.Get"));
+    assert_eq!(counted[0].repeats, Some(1));
+}
+
+/// Closing the connection records the last event that each point and each block counted, each with
+/// its `repeats`, and then `closed` (§8 item 2): two points refused twice and a block failed twice
+/// within their minutes leave, after the events recorded at once, three records with `repeats` 1,
+/// in the order of kind and name, and `closed` with the cause `None`. Catches a close that keeps
+/// only the last counted event of a kind and loses the other points' and blocks'.
+#[test]
+fn finishing_records_what_each_point_and_block_counted() {
+    let mut history = history();
+    history.note(&Event::Connected(ends(), 480), 0);
+    let refused = |var: &str, code: u8| Event::PointFailed {
+        point: var.to_string(),
+        address: "DB10.DBD4".to_string(),
+        failure: Failure::item(code, "DB10.DBD4", Some(var)),
+    };
+    history.note(&refused("press1_speed", 0x05), 0);
+    history.note(&refused("press1_speed", 0x03), 1_000);
+    history.note(&refused("press1_setpoint", 0x05), 2_000);
+    history.note(&refused("press1_setpoint", 0x03), 3_000);
+    let failed = Event::RequestFailed {
+        block: "Main.Get".to_string(),
+        address: "DB1.DBB0".to_string(),
+        failure: failure(Cause::NotPermitted),
+    };
+    history.note(&failed, 4_000);
+    history.note(&failed, 5_000);
+    assert_eq!(
+        events(&history.take(5_000)),
+        ["connected", "point_failed", "point_failed", "request_failed"]
+    );
+    let records = history.finish(
+        10_000,
+        Carried {
+            bytes_in: 1,
+            bytes_out: 2,
+        },
+    );
+    assert_eq!(
+        events(&records),
+        [
+            "point_failed",
+            "point_failed",
+            "request_failed",
+            "closed"
+        ]
+    );
+    assert_eq!(records[0].point.as_deref(), Some("press1_setpoint"));
+    assert_eq!(records[1].point.as_deref(), Some("press1_speed"));
+    assert_eq!(records[2].block.as_deref(), Some("Main.Get"));
+    for counted in &records[..3] {
+        assert_eq!(counted.repeats, Some(1), "{counted:?}");
+    }
+    assert_eq!(records[3].error, Some("None"));
+    assert_eq!(records[3].repeats, None);
+}
+
 /// The program stopping closes an open connection with the cause `None` (§8 item 2) and gives the
 /// last event of each kind that was counted; the link records nothing after it.
 #[test]

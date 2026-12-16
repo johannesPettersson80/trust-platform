@@ -1,25 +1,21 @@
 //! What a connection's link records in the runtime's event store (specification 51 §8 item 2): the
 //! openings and ends of its connection, its failed attempts, the points the CPU refuses and the
 //! requests of the blocks that fail, each kind at once and then less and less often while it
-//! repeats, exactly as specification 49 §8 item 2 says for a socket block's link. The worker gives
-//! the times, in milliseconds from a clock of its own that only goes forward, and these rules do
-//! not depend on the operating system (§11 item 3).
+//! repeats, by the rule every link keeps (specification 49 §8 item 2), whose code is
+//! [`trust_runtime_core::throttle`]. The kinds count apart, and so do the points and the blocks of
+//! a connection. The worker gives the times, in milliseconds from a clock of its own that only
+//! goes forward, and these rules do not depend on the operating system (§11 item 3).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use trust_runtime_core::sockets::client::{Carried, Ends};
 use trust_runtime_core::sockets::history::{bytes, time};
 use trust_runtime_core::sockets::traffic::Direction;
+use trust_runtime_core::throttle::Throttle;
 use trust_runtime_services::events::S7Record;
 use trust_s7::Cause;
 
 use super::failure::Failure;
-
-/// How long a link counts the events of a kind after it recorded one, at first: a minute, in
-/// milliseconds.
-const MINUTE: u64 = 60_000;
-/// The longest it counts them: an hour.
-const HOUR: u64 = 60 * MINUTE;
 
 /// The kinds of event, by the `event` member that names them.
 const CONNECTED: &str = "connected";
@@ -89,7 +85,10 @@ pub(crate) struct History {
     failed: Option<Cause>,
     /// The cause that each point in `Error` was last recorded with.
     points: HashMap<String, Cause>,
-    throttles: [Throttle; 5],
+    /// One throttle for each kind and, for the events of a point or a block, each point and each
+    /// block that came with one. The points are those of the connection's file and the blocks
+    /// those of the program, so the history stays bounded (§8 item 2).
+    throttles: BTreeMap<Counted, Throttle<S7Record>>,
     /// What the link recorded since the runtime last took it.
     due: Vec<S7Record>,
     counts: Counts,
@@ -151,7 +150,7 @@ impl History {
                     down_ms: after_failures.then(|| now.saturating_sub(self.down_since)),
                     ..self.record(CONNECTED, ends.peer.to_string())
                 };
-                self.offer(Kind::Connected, record, now);
+                self.offer(Kind::Connected, None, record, now);
                 self.open = Some((*ends, now));
                 self.attempts = 0;
                 self.failed = None;
@@ -165,7 +164,7 @@ impl History {
                         attempts: Some(self.attempts),
                         ..self.with_cause(FAILED, self.place.clone(), failure)
                     };
-                    self.offer(Kind::Failed, record, now);
+                    self.offer(Kind::Failed, None, record, now);
                 }
             }
             Event::Ended(failure, carried) => {
@@ -178,7 +177,7 @@ impl History {
                         bytes_out: Some(carried.bytes_out),
                         ..self.with_cause(CLOSED, ends.peer.to_string(), failure)
                     };
-                    self.offer(Kind::Closed, record, now);
+                    self.offer(Kind::Closed, None, record, now);
                 }
                 self.down(now);
             }
@@ -194,7 +193,7 @@ impl History {
                         address: Some(address.clone()),
                         ..self.with_cause(POINT_FAILED, self.peer(), failure)
                     };
-                    self.offer(Kind::PointFailed, record, now);
+                    self.offer(Kind::PointFailed, Some(point), record, now);
                 }
             }
             Event::PointGood(point) => {
@@ -210,26 +209,28 @@ impl History {
                     address: Some(address.clone()),
                     ..self.with_cause(REQUEST_FAILED, self.peer(), failure)
                 };
-                self.offer(Kind::RequestFailed, record, now);
+                self.offer(Kind::RequestFailed, Some(block), record, now);
             }
         }
     }
 
     /// What the link recorded by `now`, oldest first: the events it recorded at once, and the last
-    /// of those it counted whose wait has ended, with how many came.
+    /// of those it counted, of each kind, point and block, whose wait has ended, with how many
+    /// came.
     pub(crate) fn take(&mut self, now: u64) -> Vec<S7Record> {
-        for throttle in &mut self.throttles {
+        for throttle in self.throttles.values_mut() {
             throttle.flush(now, &mut self.due);
         }
         std::mem::take(&mut self.due)
     }
 
     /// The link's last records, when the runtime closes the connection at `now` because the
-    /// program stops or restarts, `carried` being what it carried: what the link recorded and has
-    /// not been taken, the last event of each kind that it counted so far with how many came, and
-    /// `closed` with the cause `None` for the open connection.
+    /// program stops or restarts or the runtime ends, `carried` being what it carried: what the
+    /// link recorded and has not been taken, the last event of each kind, point and block that it
+    /// counted so far with how many came, and `closed` with the cause `None` for the open
+    /// connection. That `closed` is not counted with the earlier ones of its kind.
     pub(crate) fn finish(&mut self, now: u64, carried: Carried) -> Vec<S7Record> {
-        for throttle in &mut self.throttles {
+        for throttle in self.throttles.values_mut() {
             throttle.flush(now, &mut self.due);
             throttle.finish(&mut self.due);
         }
@@ -308,8 +309,13 @@ impl History {
         self.failed = None;
     }
 
-    fn offer(&mut self, kind: Kind, record: S7Record, now: u64) {
-        self.throttles[kind as usize].offer(record, now, &mut self.due);
+    /// Records `record`, which came at `now`, by the throttle of its kind, and of `key`, the point
+    /// or the block it names, when it names one.
+    fn offer(&mut self, kind: Kind, key: Option<&String>, record: S7Record, now: u64) {
+        self.throttles
+            .entry((kind, key.cloned()))
+            .or_default()
+            .offer(record, now, &mut self.due);
     }
 
     /// A record of `event` with `peer` and no other member.
@@ -344,8 +350,9 @@ impl History {
     }
 }
 
-/// The kinds of event a link records, which are throttled each apart.
-#[derive(Debug, Clone, Copy)]
+/// The kinds of event a link records, which are throttled each apart, in the order the link hands
+/// out what it recorded at one time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     Connected,
     Closed,
@@ -354,85 +361,10 @@ enum Kind {
     RequestFailed,
 }
 
-/// How often a link records the events of one kind: one at once, then, for a wait of a minute,
-/// it counts those that follow, and when the wait ends records the last of them with how many
-/// came, and waits twice as long, up to an hour. A minute without one ends the doubling: when
-/// the last of them came a minute or more before the wait ended, or none came, the next is
-/// recorded at once again (specification 49 §8 item 2).
-#[derive(Debug, Clone)]
-struct Throttle {
-    /// How long the current or the next wait is.
-    wait: u64,
-    /// When the current wait ends; none while the next event is recorded at once.
-    until: Option<u64>,
-    /// The last event counted in the current wait, and how many came.
-    counted: Option<(S7Record, u32)>,
-    /// When the last event came.
-    last: u64,
-}
-
-impl Default for Throttle {
-    fn default() -> Self {
-        Self {
-            wait: MINUTE,
-            until: None,
-            counted: None,
-            last: 0,
-        }
-    }
-}
-
-impl Throttle {
-    /// Takes `record`, which came at `now`: recorded into `due` at once, or counted.
-    fn offer(&mut self, record: S7Record, now: u64, due: &mut Vec<S7Record>) {
-        self.flush(now, due);
-        self.last = now;
-        if self.until.is_some() {
-            let count = self.counted.as_ref().map_or(0, |(_, count)| *count);
-            self.counted = Some((record, count.saturating_add(1)));
-        } else {
-            due.push(record);
-            self.until = Some(now.saturating_add(self.wait));
-        }
-    }
-
-    /// Ends each wait that has ended by `now`, recording the last event it counted into `due`.
-    fn flush(&mut self, now: u64, due: &mut Vec<S7Record>) {
-        while let Some(until) = self.until
-            && now >= until
-        {
-            match self.counted.take() {
-                Some((mut record, count)) => {
-                    record.repeats = Some(count);
-                    due.push(record);
-                    if until.saturating_sub(self.last) >= MINUTE {
-                        self.end();
-                    } else {
-                        self.wait = self.wait.saturating_mul(2).min(HOUR);
-                        self.until = Some(until.saturating_add(self.wait));
-                    }
-                }
-                None => self.end(),
-            }
-        }
-    }
-
-    /// Records the last event counted in the current wait into `due` before the wait ends, with
-    /// how many came: the link records nothing after it.
-    fn finish(&mut self, due: &mut Vec<S7Record>) {
-        if let Some((mut record, count)) = self.counted.take() {
-            record.repeats = Some(count);
-            due.push(record);
-        }
-        self.end();
-    }
-
-    /// Ends the doubling: the next event is recorded at once.
-    fn end(&mut self) {
-        self.wait = MINUTE;
-        self.until = None;
-    }
-}
+/// What an event counts with (§8 item 2): its kind, and for the event of a point or a block, that
+/// point's global or that block's instance path. `connected`, `closed` and `failed` have none, so
+/// each counts for the whole link.
+type Counted = (Kind, Option<String>);
 
 #[cfg(test)]
 mod tests;
