@@ -169,8 +169,9 @@ function withoutRust(): void {
 /** Installs the VSIX into the empty extensions folder `extensions`; gives the folder of the installed extension. */
 function install(vscodeExecutable: string, vsix: string, extensions: string, profile: string): string {
   const cli = resolveCliPathFromVSCodeExecutablePath(vscodeExecutable);
+  // Windows' CLI is code.cmd, which Node starts only through a shell (the probe's paths hold no space).
   const result = child.spawnSync(cli, ["--extensions-dir", extensions, "--user-data-dir", profile, "--install-extension", vsix, "--force"],
-    { encoding: "utf8" });
+    { encoding: "utf8", shell: process.platform === "win32" });
   process.stdout.write(result.stdout ?? "");
   if (result.status !== 0) throw new Error(`installing ${vsix} failed (${result.status}): ${result.stderr || result.error?.message}`);
   const installed = fs.readdirSync(extensions).filter((name) => name.startsWith("trust-platform.trust-lsp-"));

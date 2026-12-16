@@ -46,6 +46,8 @@ jobs:
         working-directory: editors/vscode
         shell: pwsh
         run: |
+          # The harness asks `sh` whether a Rust toolchain is still on PATH.
+          $env:PATH = "C:\Program Files\Git\usr\bin;$env:PATH"
           $vsix = (Get-ChildItem "$env:RUNNER_TEMP\vsix\*.vsix" | Select-Object -First 1).FullName
           node out/acceptance/runAcceptance.js --vsix $vsix --out "$env:RUNNER_TEMP\acceptance" --journey memory-marker-counter --journey first-program
           exit $LASTEXITCODE
