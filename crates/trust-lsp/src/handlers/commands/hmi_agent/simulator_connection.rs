@@ -7,12 +7,19 @@
 //! 127.0.0.1, then as [::1]. Connecting, the TLS handshake and every socket read and write are
 //! bounded by one deadline per exchange: TLS reads and writes through [`Bounded`], so that one TLS
 //! read made of several socket reads ends at that deadline too, or at the journey's cancel.
+//!
+//! The socket is non-blocking, and no read or write on it waits with a time limit: on Windows a
+//! connection whose blocking receive or send ran out of time is in an indeterminate state and
+//! should be closed (Microsoft, `SO_RCVTIMEO` and `SO_SNDTIMEO`), while a journey keeps its
+//! connection from one exchange to the next (specification 11 §6.5, "Connections that wait for
+//! bytes"; checklist G507).
 
 use std::fmt::Display;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use rustls::pki_types::ServerName;
@@ -22,8 +29,9 @@ use tower_lsp::lsp_types::Url;
 /// The longest one socket read waits before the deadline is checked again.
 const SLICE: Duration = Duration::from_millis(100);
 
-/// The least time a socket read or write waits: none waits forever.
-const LEAST: Duration = Duration::from_millis(1);
+/// The pause before the socket is looked at again when the bytes that a read or a write waits for
+/// did not move: a message is read at most this long after it arrived.
+const LOOK: Duration = Duration::from_millis(1);
 
 /// A connection to the simulator: TCP for `http`, TLS over TCP for `https`, its socket reads and
 /// writes bounded by a deadline.
@@ -48,7 +56,8 @@ impl Connection for StreamOwned<ClientConnection, Bounded> {
 /// and none after the deadline or once the journey is cancelled; a read or write that runs out of
 /// time is `WouldBlock`, which a TLS stream takes for "try again" and keeps its state, and its
 /// caller then checks the deadline and the cancel. So a TLS read that waits on several socket reads,
-/// one record arriving a few bytes at a time, ends at the deadline or the cancel too.
+/// one record arriving a few bytes at a time, ends at the deadline or the cancel too. The socket is
+/// non-blocking: a read or a write waits by looking at it again every [`LOOK`].
 pub(super) struct Bounded {
     tcp: TcpStream,
     deadline: Instant,
@@ -56,50 +65,68 @@ pub(super) struct Bounded {
 }
 
 impl Bounded {
-    /// `tcp`, its reads and writes ending by `deadline` or when `cancelled` is set.
-    pub(super) fn new(tcp: TcpStream, deadline: Instant, cancelled: Arc<AtomicBool>) -> Self {
-        Self {
+    /// `tcp`, made non-blocking, with its reads and writes ending by `deadline` or at `cancelled`.
+    ///
+    /// # Errors
+    ///
+    /// The socket refuses to be made non-blocking.
+    pub(super) fn new(
+        tcp: TcpStream,
+        deadline: Instant,
+        cancelled: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
+        tcp.set_nonblocking(true)?;
+        Ok(Self {
             tcp,
             deadline,
             cancelled,
-        }
-    }
-
-    /// The time left before the deadline.
-    fn left(&self) -> Duration {
-        self.deadline.saturating_duration_since(Instant::now())
+        })
     }
 }
 
 impl Read for Bounded {
+    /// Reads what came, looking at the socket again every [`LOOK`] for at most a slice, not past
+    /// the deadline nor once the journey is cancelled; then `WouldBlock`, without a read once the
+    /// deadline passed or the journey was cancelled.
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let left = self.left();
-        if left.is_zero() || self.cancelled.load(Ordering::SeqCst) {
-            return Err(io::ErrorKind::WouldBlock.into());
+        let until = self.deadline.min(Instant::now() + SLICE);
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() || self.cancelled.load(Ordering::SeqCst) {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            match self.tcp.read(buffer) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(left.min(LOOK));
+                }
+                read => return read,
+            }
         }
-        self.tcp
-            .set_read_timeout(Some(left.min(SLICE).max(LEAST)))?;
-        out_of_time(self.tcp.read(buffer))
     }
 }
 
 impl Write for Bounded {
+    /// Writes what the socket takes, looking at it again every [`LOOK`] while it takes nothing,
+    /// until the deadline; then `WouldBlock`. A write after the deadline is still tried once, so
+    /// that a stream's close can go out.
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.tcp.set_write_timeout(Some(self.left().max(LEAST)))?;
-        out_of_time(self.tcp.write(bytes))
+        loop {
+            match self.tcp.write(bytes) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    let left = self.deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(error);
+                    }
+                    thread::sleep(left.min(LOOK));
+                }
+                written => return written,
+            }
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
         self.tcp.flush()
     }
-}
-
-/// A socket wait that ran out as `WouldBlock`: Unix reports it so, Windows as `TimedOut`.
-fn out_of_time<T>(result: io::Result<T>) -> io::Result<T> {
-    result.map_err(|error| match error.kind() {
-        io::ErrorKind::TimedOut => io::ErrorKind::WouldBlock.into(),
-        _ => error,
-    })
 }
 
 /// The time left before `deadline`; none left is a timeout.
@@ -153,7 +180,7 @@ pub(super) fn connect(
                 continue;
             }
         };
-        let bounded = Bounded::new(tcp, deadline, Arc::clone(cancelled));
+        let bounded = Bounded::new(tcp, deadline, Arc::clone(cancelled))?;
         return match url.scheme() {
             "http" => Ok(Box::new(bounded)),
             "https" => secure(url, bounded, deadline),

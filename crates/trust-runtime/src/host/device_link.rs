@@ -5,8 +5,10 @@
 //! start the idle program whose record turns the debug surface on.
 
 use std::fmt;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
+use std::net::TcpStream;
 use std::path::Path;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -36,8 +38,12 @@ const PART_BYTES: usize = 4096;
 /// The longest line a device may send; its frames are far shorter.
 const LINE_LIMIT: usize = 1 << 20;
 
-/// How long one read of the link waits for bytes.
+/// How long one read of a serial port waits for bytes.
 const READ_WAIT: Duration = Duration::from_millis(20);
+
+/// The pause before a bridge is looked at again when the bytes that a read or a write waits for did
+/// not move: a reply is read at most this long after it arrived.
+const LOOK: Duration = Duration::from_millis(1);
 
 /// The configuration a program for stepped scans is installed with: the debug surface on, which
 /// `cycle.step` needs, a watchdog of one second, which bounds every stepped scan, an event store of
@@ -156,6 +162,52 @@ trait Stream: Read + Write {}
 
 impl<T: Read + Write> Stream for T {}
 
+/// A TCP bridge to a device's serial port, read and written without blocking: no read or write on
+/// it waits with a time limit, since on Windows a connection whose blocking receive or send ran out
+/// of time is in an indeterminate state and should be closed (Microsoft, `SO_RCVTIMEO` and
+/// `SO_SNDTIMEO`), while the link keeps the bridge for every request (specification 11 §6.5,
+/// "Connections that wait for bytes"; checklist G507). A read that finds nothing pauses for
+/// [`LOOK`] and says so, as a serial port's read that waited; a write looks again every [`LOOK`]
+/// while the bridge takes no byte, as a blocking write waits.
+struct Bridge(TcpStream);
+
+impl Bridge {
+    fn open(address: &str) -> std::io::Result<Self> {
+        let stream = TcpStream::connect(address)?;
+        stream.set_nodelay(true)?;
+        stream.set_nonblocking(true)?;
+        Ok(Self(stream))
+    }
+}
+
+impl Read for Bridge {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.0.read(buffer);
+        if read
+            .as_ref()
+            .is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
+        {
+            thread::sleep(LOOK);
+        }
+        read
+    }
+}
+
+impl Write for Bridge {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        loop {
+            match self.0.write(bytes) {
+                Err(error) if error.kind() == ErrorKind::WouldBlock => thread::sleep(LOOK),
+                written => return written,
+            }
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
 /// A device's control link: newline-delimited JSON, one request at a time, with the device's own
 /// log lines between the replies passed over (specification 34, PORT-05).
 pub struct DeviceLink {
@@ -183,13 +235,7 @@ impl DeviceLink {
     pub fn open(port: &str, token: Option<&str>) -> Result<Self, DeviceLinkError> {
         let open = |reason: String| DeviceLinkError::Open(format!("open '{port}': {reason}"));
         let stream: Box<dyn Stream> = if let Some(address) = port.strip_prefix("tcp://") {
-            let stream =
-                std::net::TcpStream::connect(address).map_err(|error| open(error.to_string()))?;
-            stream
-                .set_read_timeout(Some(READ_WAIT))
-                .and_then(|()| stream.set_nodelay(true))
-                .map_err(|error| open(error.to_string()))?;
-            Box::new(stream)
+            Box::new(Bridge::open(address).map_err(|error| open(error.to_string()))?)
         } else {
             let mut serial = serialport::new(port, 115_200)
                 .timeout(READ_WAIT)
@@ -563,6 +609,79 @@ mod tests {
             .call("status", None, REPLY_WAIT)
             .expect_err("a request without the token is refused");
         assert_eq!(refusal.to_string(), "status refused: missing auth token");
+    }
+
+    /// Specification 11 §6.5, "Connections that wait for bytes" (checklist G507): a bridge has no
+    /// receive or send time limit, and a read of it while nothing came returns at once that nothing
+    /// came; the device keeps its end open for 2 s, so a blocking read would end only then. Wrong
+    /// behaviour caught: the bridge read with a time limit of 20 ms and read again after the limit
+    /// ran out, which leaves a Windows connection in an indeterminate state, and a blocking read.
+    #[test]
+    fn a_bridge_is_read_without_a_time_limit_and_without_waiting() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the bridge");
+        let address = listener.local_addr().expect("the bridge's address");
+        std::thread::spawn(move || {
+            let (end, _) = listener.accept().expect("the link connects");
+            std::thread::sleep(Duration::from_secs(2));
+            drop(end);
+        });
+        let mut bridge = Bridge::open(&address.to_string()).expect("the bridge opens");
+        assert_eq!(bridge.0.read_timeout().expect("read time limit"), None);
+        assert_eq!(bridge.0.write_timeout().expect("write time limit"), None);
+
+        let started = Instant::now();
+        let mut incoming = [0_u8; 16];
+        let read = bridge.read(&mut incoming);
+        assert_eq!(
+            read.as_ref().map_err(std::io::Error::kind).err(),
+            Some(ErrorKind::WouldBlock),
+            "{read:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// A device behind a bridge that answers `status` 150 ms after the request, 150 looks of the
+    /// link, is answered on the same link: the link keeps looking until the reply comes, within
+    /// the request's wait. Wrong behaviour caught: a call that gave up, or failed, the first time
+    /// that the bridge had nothing.
+    #[test]
+    fn a_reply_that_comes_after_many_looks_answers_its_request() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the bridge");
+        let port = format!(
+            "tcp://{}",
+            listener.local_addr().expect("the bridge's address")
+        );
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("the link connects");
+            let mut replies = stream.try_clone().expect("the bridge's stream");
+            for line in BufReader::new(stream).lines() {
+                let Ok(line) = line else { break };
+                let request: Value = serde_json::from_str(&line).expect("a JSON request");
+                let id = &request["id"];
+                if request["type"] == "status" && id.as_u64() > Some(2) {
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+                let reply = format!(r#"{{"id":{id},"ok":true,"result":{{"state":"running"}}}}"#);
+                if writeln!(replies, "{reply}").is_err() {
+                    break;
+                }
+            }
+        });
+        let mut link = DeviceLink::open(&port, None).expect("the link opens");
+        let started = Instant::now();
+        let status = link
+            .call("status", None, REPLY_WAIT)
+            .expect("the late reply answers the request");
+        assert_eq!(status, json!({"state": "running"}));
+        assert!(
+            started.elapsed() >= Duration::from_millis(150),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     /// Specification 11 §6.8.1: the wait for the reply to an install of L bytes is

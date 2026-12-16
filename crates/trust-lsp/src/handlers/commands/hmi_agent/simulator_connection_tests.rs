@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use tower_lsp::lsp_types::Url;
 
-use super::{addresses, out_of_time, Bounded, SLICE};
+use super::{addresses, Bounded, SLICE};
 
 fn url(text: &str) -> Url {
     Url::parse(text).expect("a web address")
@@ -90,7 +90,8 @@ fn a_read_made_of_many_socket_reads_ends_at_the_deadline() {
     let tcp = TcpStream::connect(("127.0.0.1", port)).expect("a connection");
     let started = Instant::now();
     let not_cancelled = Arc::new(AtomicBool::new(false));
-    let bounded = Bounded::new(tcp, started + Duration::from_millis(300), not_cancelled);
+    let bounded = Bounded::new(tcp, started + Duration::from_millis(300), not_cancelled)
+        .expect("a non-blocking connection");
     let mut records = Records {
         inner: bounded,
         size: 400,
@@ -111,20 +112,39 @@ fn a_read_made_of_many_socket_reads_ends_at_the_deadline() {
     );
 }
 
-/// Catches: a socket wait that ran out on Windows, which reports it as `TimedOut`, taken by a TLS
-/// stream for a failure of the connection instead of "try again".
+/// Specification 11 §6.5, "Connections that wait for bytes" (checklist G507): the connection's
+/// socket has no receive or send time limit, and a read while nothing came waits a slice by looking
+/// at the socket again, then gives `WouldBlock`, which a TLS stream takes for "try again"; the
+/// simulator keeps its end open for 2 s, so a blocking read would end only then, with the end of
+/// the connection. Catches: a socket read with a time limit and read again after the limit ran
+/// out, which leaves a Windows connection in an indeterminate state (and Windows reports the wait
+/// that ran out as `TimedOut`, which a TLS stream takes for a failure), and a blocking read.
 #[test]
-fn a_wait_that_ran_out_is_would_block_on_every_system() {
-    let timed_out: io::Result<()> = Err(io::ErrorKind::TimedOut.into());
-    assert_eq!(
-        out_of_time(timed_out).expect_err("out of time").kind(),
-        io::ErrorKind::WouldBlock
-    );
-    let reset: io::Result<()> = Err(io::ErrorKind::ConnectionReset.into());
-    assert_eq!(
-        out_of_time(reset).expect_err("a failure").kind(),
-        io::ErrorKind::ConnectionReset
-    );
+fn a_read_waits_a_slice_without_a_time_limit_on_the_socket() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let port = listener.local_addr().expect("its address").port();
+    thread::spawn(move || {
+        let Ok((peer, _)) = listener.accept() else {
+            return;
+        };
+        thread::sleep(Duration::from_secs(2));
+        drop(peer);
+    });
+    let tcp = TcpStream::connect(("127.0.0.1", port)).expect("a connection");
+    let not_cancelled = Arc::new(AtomicBool::new(false));
+    let mut bounded = Bounded::new(tcp, Instant::now() + Duration::from_secs(10), not_cancelled)
+        .expect("a non-blocking connection");
+    assert_eq!(bounded.tcp.read_timeout().expect("read time limit"), None);
+    assert_eq!(bounded.tcp.write_timeout().expect("write time limit"), None);
+
+    let started = Instant::now();
+    let error = bounded
+        .read(&mut [0_u8; 16])
+        .expect_err("nothing comes within a slice");
+    let took = started.elapsed();
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "{error}");
+    assert!(took >= SLICE, "ended after {took:?}");
+    assert!(took < Duration::from_secs(1), "ended after {took:?}");
 }
 
 /// The key exchange groups that the connection's TLS offers, as a test listener reads them

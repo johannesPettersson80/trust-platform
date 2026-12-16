@@ -1088,6 +1088,39 @@ in-process IEC arithmetic, `IS_VALID`, subnormal, or signed-zero semantics.
   response. This return-time contract does not claim that the detached worker
   thread has already joined; joined worker shutdown remains open proof debt.
 
+###### Connections that wait for bytes
+
+A connection that its holder keeps from one request or message to the next is
+read and written without blocking, and no receive or send on it waits with a
+time limit: on Windows a connection whose blocking receive or send call ran out
+of time is in an indeterminate state and should be closed (Microsoft, "SOL_SOCKET
+socket options", `SO_RCVTIMEO` and `SO_SNDTIMEO`), and Rust's standard library
+reports such a call's end as an error without closing the connection. While it
+waits for bytes to come, or for the connection to take bytes, the holder looks
+at the connection again every millisecond, so that bytes that arrived are
+handled at most about a millisecond later. This holds for:
+
+- the Modbus TCP worker, which waits so for the response to the request on the
+  wire, and fails a request that the connection takes no more of within
+  `timeout_ms` with `the server took no more of the request within <timeout_ms>
+  ms`;
+- a device link's `tcp://` bridge to a device's serial port (specification 34,
+  PORT-05);
+- the HMI agent's connection to a simulator (specification 43, AT-08), whose
+  reads still end at the exchange's deadline or the journey's cancel, and whose
+  writes at the deadline;
+- the MQTT worker (specification 32), whose connection, after its TLS
+  handshake, is read and written without blocking.
+
+A connection that is closed when its wait runs out, such as one that is being
+opened or whose TLS handshake runs, may wait with a time limit. The ADS
+server's client connections still read with a time limit; checklist G723 tracks
+them. (16 December 2026, checklist G507: a test broker that read its
+connections with a time limit of 1 ms saw Windows end such a read with
+`Overlapped I/O operation is in progress`, os error 997, and the session drop;
+the Modbus worker, the device bridge and the simulator connection read the same
+way, with time limits of 10, 20 and 100 ms.)
+
 ###### Modbus declared-width floating-point finiteness
 
 For an `f32`/`REAL` point, finiteness is checked again after scaling or inverse
