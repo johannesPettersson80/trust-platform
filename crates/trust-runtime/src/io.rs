@@ -49,7 +49,8 @@ pub use input_overlap::{input_overlaps, InputOverlap, INPUT_OVERLAP_EVENT};
 pub use link_names::{io_link_name, link_protocol};
 pub use loopback::LoopbackIoDriver;
 pub(crate) use registry::params_text;
-pub use registry::{is_nonphysical_driver, IoDriverRegistry};
+pub use registry::IoDriverRegistry;
+pub use trust_runtime_services::simulation::is_nonphysical_driver;
 
 use crate::error::RuntimeError;
 use crate::memory::IoArea;
