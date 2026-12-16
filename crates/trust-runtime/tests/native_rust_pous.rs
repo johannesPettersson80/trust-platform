@@ -239,6 +239,35 @@ fn a_project_whose_declarations_are_out_of_date_does_not_build() {
     );
 }
 
+#[test]
+fn a_project_with_rust_pous_does_not_build_for_webassembly() {
+    // Specification 48 RU-04: Rust in the scan is native code only, and WebAssembly in any form is
+    // refused, so the WebAssembly target (specification 44 §4.4) refuses a project with Rust POUs
+    // before it compiles the crate. Catches a build that compiles the crate into the module.
+    let root = project("rust-pous-wasm", LINE);
+    let toolchain =
+        Toolchain::find().expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
+    let error = build_project(
+        &root,
+        &sources(&root),
+        &[],
+        &Options {
+            target: Target::Wasm,
+            hooks: true,
+        },
+        ConversionProfile::Iec,
+        &toolchain,
+        &root.join("build/native"),
+    )
+    .err()
+    .expect("the build is refused")
+    .to_string();
+    assert!(
+        error.contains("does not build for wasm32v1-none") && error.contains("RU-04"),
+        "{error}"
+    );
+}
+
 /// A program that calls `PASS_ON`.
 const PASS_ON_PROGRAM: &str =
     "PROGRAM Line\nVAR\n    result : DINT;\nEND_VAR\nresult := PASS_ON(a := 1);\nEND_PROGRAM\n";
