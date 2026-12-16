@@ -17,7 +17,7 @@ use super::act::{CanvasActRequest, CanvasReply};
 use super::local;
 use crate::actions::config::test_message;
 use crate::actions::write;
-use crate::panes::forms::{coerce_submission, Catalog};
+use crate::panes::forms::{coerce_submission, Catalog, CatalogProtocol};
 use crate::texts::forms as texts;
 use crate::topology::{self, SIMULATOR_FALLBACK_ID};
 use crate::view::types::FieldError;
@@ -546,24 +546,19 @@ fn protocol_id(protocol: &str) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
-/// The action that applies a form: the one it names, trimmed and in lower case; without one, `add`
-/// for a protocol of several instances that can be added to (the add form), else `upsert`.
+/// The action that applies a form: the one it names, trimmed and in lower case; without one, the
+/// add form's action for the protocol, as the panel chooses it
+/// ([`CatalogProtocol::add_form_action`]), and `upsert` for a protocol that the catalog does not
+/// describe.
 pub(super) fn apply_action(action: &str, protocol: &str, schema: Option<&Value>) -> String {
     let action = action.trim().to_lowercase();
     if !action.is_empty() {
         return action;
     }
-    let described = described(protocol, schema);
-    let several = described
-        .and_then(|entry| entry.get("supports_multi_instance"))
-        .and_then(Value::as_bool)
-        == Some(true);
-    let adds = described
-        .and_then(|entry| entry.get("actions"))
-        .and_then(Value::as_array)
-        .is_some_and(|actions| actions.iter().any(|action| action == "add"));
-    let action = if several && adds { "add" } else { "upsert" };
-    action.to_owned()
+    described(protocol, schema)
+        .and_then(CatalogProtocol::parse)
+        .map_or("upsert", |protocol| protocol.add_form_action())
+        .to_owned()
 }
 
 /// The action that a form applies to `target` (specification 25 §5.9): for a new connection the

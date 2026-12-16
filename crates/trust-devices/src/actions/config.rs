@@ -214,7 +214,7 @@ pub(crate) fn save(session: &Session, request: &ActRequest) -> ActReply {
     let action = if edited.is_some() {
         "edit"
     } else {
-        add_form_action(&schema)
+        schema.add_form_action()
     };
     let instance_id = instance_id(target.runtime, request);
     if action == "edit" && instance_id.is_none() {
@@ -322,7 +322,7 @@ pub(crate) fn apply_live(session: &Session, request: &ActRequest) -> ActReply {
     let action = if edited.is_some() {
         "edit"
     } else {
-        add_form_action(&schema)
+        schema.add_form_action()
     };
     let instance_id = instance_id(runtime, request);
     if action == "edit" && instance_id.is_none() {
@@ -364,18 +364,6 @@ pub(crate) fn apply_live(session: &Session, request: &ActRequest) -> ActReply {
         }
         Sent::Fields(errors) => field_errors(&pane, errors),
         Sent::Refused(message) => failure(&pane, message),
-    }
-}
-
-/// The action of the add form's Save and `Apply to running runtime` (specification 25 §5.9): `add`
-/// to a protocol that can be added to, which the catalog allows only for a protocol of several
-/// instances, else `upsert`. An `upsert` without an instance writes over the protocol's first
-/// connection, so the add form of a second device must not send one.
-fn add_form_action(schema: &CatalogProtocol) -> &'static str {
-    if schema.allows("add") {
-        "add"
-    } else {
-        "upsert"
     }
 }
 
