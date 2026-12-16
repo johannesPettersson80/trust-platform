@@ -2653,14 +2653,13 @@ the runtime lifecycle show of a runtime; the extension shows its answers.
   connection, such as one started outside the extension or the project's own
   runtime right after it is selected, is `not connected` until Connect, from
   the bar or from any other surface, connects it (§6.1). The language server
-  names the runtime the extension is connected to (`selection`'s
-  `connectedLabel`): the project's own runtime by that name; else the name the
+  names the runtime the extension is connected to (`selection`'s entry of that
+  runtime): the project's own runtime by that name; else the name the
   extension gave the runtime, which is the debug session's target name or, for
   a runtime that answered Connect but keeps debugging disabled, the name
   Connect was given; else `runtime` for a local control socket, else the
-  endpoint without its scheme. The runtime's entry in the side panel's list has
-  the same name, and HMI Live names its run target the same way (specification
-  39 §11 item 6). Live Values' header names the runtime it shows the same way
+  endpoint without its scheme. The side panel's list, the status bar and HMI
+  Live name it the same way (specification 39 §11 item 6). Live Values' header names the runtime it shows the same way
   (`liveValues`' `targetLabel`, §4.3): online with or connected to the
   project's own runtime, by that name, whichever action connected it (the side
   panel's Connect, Live Values' Start or the canvas's) and whatever name that

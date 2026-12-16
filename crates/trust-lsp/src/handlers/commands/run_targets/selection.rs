@@ -1,26 +1,20 @@
-//! The sidebar's run targets and the one action of the selected target (specification 25 §5.1 and
-//! §6.1): the Simulator, then the runtimes this computer manages, then the workspace project's own
-//! runtime while it runs outside VS Code, then the runtimes added in
-//! `trust.runtime.fleetEndpoints`, then the runtime the extension is online with when no entry
-//! names it. A target is named by its id: `simulator`, a managed runtime's name, `project`, or a
-//! control endpoint. The extension owns the processes of the Simulator and of a managed runtime, so
-//! they Start and Stop; it owns only the session of any other runtime, so that one Connects and
-//! Disconnects and is never stopped.
+//! The sidebar's run targets (specification 25 §5.1 and §6.1): the Simulator, then the runtimes
+//! this computer manages, then the workspace project's own runtime while it runs outside VS Code,
+//! then the runtimes added in `trust.runtime.fleetEndpoints`, then the runtime the extension is
+//! online with when no entry names it. A target is named by its id: `simulator`, a managed
+//! runtime's name, `project`, or a control endpoint. The extension launches and ends the processes
+//! of the Simulator and of a managed runtime; any other runtime runs on its own, and the extension
+//! connects to it.
 //!
 //! `selection` `{ snapshot, fleetEndpoints?, managed?, selectedId? }` answers `{ ok: true, options,
 //! remotes, selected, selectionValid }`: each option's id, label (the runtime the extension is
 //! connected to by the name the extension gave it), kind, the control endpoint that selecting it
 //! points the runtime settings at and whether it is the project's own runtime; the
 //! configured runtimes; the selected target (the Simulator when `selectedId` names none) with its
-//! status, its status label, its primary action and what the controller bar reads it from
-//! (`controller`: owner, endpoint, process); whether `selectedId` names an option; and,
-//! while the extension is connected to a runtime (its session is attached, or the runtime answered
-//! Connect but keeps debugging disabled), the name the status bar gives that runtime
-//! (`connectedLabel`, `null` when it is connected to none, see [`runtime_name`]) and whether it
-//! keeps debugging disabled (`connectedDebuggingDisabled`). A runtime that answers without a
-//! session is not connected: the status bar shows the selected target's status, as the side panel
-//! does (specification 25 §6.9). The project's control endpoint as `selectedId` names the project's
-//! entry.
+//! status, its status label and what the controller bar reads it from (`controller`: owner,
+//! endpoint, process, and why a runtime known not to answer waits or why the Simulator's start
+//! failed); and whether `selectedId` names an option. The project's control endpoint as
+//! `selectedId` names the project's entry.
 //!
 //! `select` `{ snapshot, id, endpoint? }` answers what selecting target `id`, whose control
 //! endpoint is `endpoint`, does (§5.1): `{ ok: true, changesTarget, settings, endpoint }`.
@@ -170,14 +164,9 @@ struct Target {
     project: bool,
 }
 
-/// The primary action of the selected target.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Primary {
-    action: &'static str,
-    label: &'static str,
-    enabled: bool,
-    hint: Option<&'static str>,
-}
+/// A target's status, its status label and, for a runtime known not to answer, why Connect waits
+/// (specification 25 §5.1).
+type Status = (&'static str, &'static str, Option<&'static str>);
 
 /// `{ ok: true, options, remotes, selected, selectionValid }` for `argument`.
 pub(super) fn answer(argument: Value) -> Result<Value, String> {
@@ -196,22 +185,17 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
         });
     let valid = chosen.is_some();
     let chosen = chosen.unwrap_or(&options[0]);
-    let (status, status_label, primary) = match chosen.kind {
+    let (status, status_label, waits) = match chosen.kind {
         Kind::Remote if chosen.project => project(&args.snapshot),
         Kind::Remote => remote(&chosen.id, &args.snapshot),
         Kind::Local => managed(chosen, &args.managed),
         Kind::Simulator => simulator(&args.snapshot),
     };
-    let controller = controller(chosen, &args.managed, &args.snapshot, status);
+    let mut controller = controller(chosen, &args.managed, &args.snapshot, status);
     // A runtime known not to answer waits before Connect, with the same words (§5.1, §6.1).
-    let controller = match (status, primary.hint) {
-        ("unreachable", Some(reason)) if chosen.kind == Kind::Remote => {
-            let mut controller = controller;
-            controller["absent"] = json!({ "state": status_label, "reason": reason });
-            controller
-        }
-        _ => controller,
-    };
+    if let Some(reason) = waits {
+        controller["absent"] = json!({ "state": status_label, "reason": reason });
+    }
     Ok(json!({
         "ok": true,
         "options": options.iter().map(option_json).collect::<Vec<_>>(),
@@ -226,21 +210,9 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
             "runEndpoint": chosen.run_endpoint,
             "status": status,
             "statusLabel": status_label,
-            "primary": {
-                "action": primary.action,
-                "label": primary.label,
-                "enabled": primary.enabled,
-                "hint": primary.hint,
-                // The compile gate blocks only an enabled Start (specification 25 §6.6).
-                "gateable": primary.action == "start" && primary.enabled,
-            },
             "controller": controller,
         },
         "selectionValid": valid,
-        "connectedLabel": connected(&args.snapshot).then(|| {
-            runtime_name(&args.snapshot, options.iter().any(|option| option.project))
-        }),
-        "connectedDebuggingDisabled": connected(&args.snapshot) && debugging_disabled(&args.snapshot),
     }))
 }
 
@@ -329,21 +301,11 @@ pub(super) fn stop(argument: Value) -> Result<Value, String> {
     Ok(json!({ "ok": true, "settings": settings, "message": message }))
 }
 
-/// Whether the extension is connected to a runtime: its session is attached, or the runtime answered
-/// Connect but keeps debugging disabled and still answers. A runtime that answers without a session
-/// is `Not connected` with Connect in the side panel, and the status bar says the same (§6.9).
-fn connected(snapshot: &Snapshot) -> bool {
-    snapshot.runtime_state == "connected"
-        || (snapshot.runtime_mode == "online"
-            && snapshot.endpoint_reachable
-            && debugging_disabled(snapshot))
-}
-
-/// The name of the runtime the extension is connected to, as the side panel's list, the status
-/// bar and the HMI Builder give it (specification 25 §6.9): the project's own runtime by that name
-/// when `project_listed` and the endpoint is its, else the name the extension gave it
-/// ([`given_name`]), else `runtime` for another local control socket or no endpoint, else the
-/// endpoint without its scheme.
+/// The name of the runtime the extension is connected to, as HMI Live gives it, and as the side
+/// panel's list and the status bar name its entry (specification 25 §6.9): the project's own
+/// runtime by that name when `project_listed` and the endpoint is its, else the name the
+/// extension gave it ([`given_name`]), else `runtime` for another local control socket or no
+/// endpoint, else the endpoint without its scheme.
 pub(super) fn runtime_name(snapshot: &Snapshot, project_listed: bool) -> String {
     let endpoint = snapshot.endpoint.trim();
     if project_listed && is_project_runtime(endpoint, &snapshot.project_endpoint) {
@@ -503,39 +465,32 @@ fn state_of(local: &Managed) -> ManagedState {
     ManagedState::from_status(local.state.as_deref())
 }
 
-/// A managed runtime: its process is the extension's, so Start and Stop by its reported state.
-fn managed(option: &Target, managed: &[Managed]) -> (&'static str, &'static str, Primary) {
+/// A managed runtime: its state as its fleet status reports it; an unknown one is `Status
+/// unavailable`, never stopped.
+fn managed(option: &Target, managed: &[Managed]) -> Status {
     let state = managed
         .iter()
         .find(|local| local.name == option.id)
         .map_or(ManagedState::Unavailable, state_of);
-    match state {
-        ManagedState::Running => ("running", "Running", enabled("stop", "Stop")),
-        ManagedState::Stopped => ("stopped", "Stopped", enabled("start", "Start")),
-        ManagedState::Starting => ("starting", "Starting…", transition("Starting…")),
-        ManagedState::Stopping => ("stopping", "Stopping…", transition("Stopping…")),
-        ManagedState::Unavailable => (
-            "unavailable",
-            "Status unavailable",
-            Primary {
-                action: "start",
-                label: "Start",
-                enabled: false,
-                hint: Some("Status unavailable — refresh managed runtimes before starting."),
-            },
-        ),
-    }
+    let (status, label) = match state {
+        ManagedState::Running => ("running", "Running"),
+        ManagedState::Stopped => ("stopped", "Stopped"),
+        ManagedState::Starting => ("starting", "Starting…"),
+        ManagedState::Stopping => ("stopping", "Stopping…"),
+        ManagedState::Unavailable => ("unavailable", "Status unavailable"),
+    };
+    (status, label, None)
 }
 
-/// The Simulator: its debug process is the extension's, so Start and Stop by the session.
-fn simulator(snapshot: &Snapshot) -> (&'static str, &'static str, Primary) {
+/// The Simulator, by the extension's session.
+fn simulator(snapshot: &Snapshot) -> Status {
     if snapshot.starting {
-        return ("starting", "Starting…", transition("Starting…"));
+        return ("starting", "Starting…", None);
     }
     if snapshot.runtime_mode == "simulate" && snapshot.runtime_state == "running" {
-        return ("running", "Running", enabled("stop", "Stop"));
+        return ("running", "Running", None);
     }
-    ("stopped", "Stopped", enabled("start", "Start"))
+    ("stopped", "Stopped", None)
 }
 
 /// Whether `id` is the control endpoint of the project's own runtime.
@@ -544,21 +499,16 @@ fn names_project(snapshot: &Snapshot, id: &str) -> bool {
     !endpoint.is_empty() && id.trim() == endpoint
 }
 
-/// The status and the action of the project's own runtime: not running while it does not answer,
-/// else those of a runtime at its endpoint that answers.
-fn project(snapshot: &Snapshot) -> (&'static str, &'static str, Primary) {
+/// The status of the project's own runtime: not running while it does not answer, else that of a
+/// runtime at its endpoint that answers.
+fn project(snapshot: &Snapshot) -> Status {
     let endpoint = snapshot.project_endpoint.trim();
     let connected = snapshot.runtime_state == "connected" && snapshot.endpoint.trim() == endpoint;
     if endpoint.is_empty() || !(snapshot.project_reachable || connected) {
         return (
             "unreachable",
             "Not running",
-            Primary {
-                action: "connect",
-                label: "Connect",
-                enabled: false,
-                hint: Some("This project's runtime is not running."),
-            },
+            Some("This project's runtime is not running."),
         );
     }
     // The project's own probe tells whether it answers: the configured endpoint is not probed while
@@ -572,68 +522,28 @@ fn project(snapshot: &Snapshot) -> (&'static str, &'static str, Primary) {
     )
 }
 
-/// Any other runtime at `endpoint`: only its session is the extension's, so Connect and Disconnect,
-/// and Connect disabled with its reason while the runtime is known not to answer: its probe in this
-/// refresh failed (specification 25 §5.1).
-fn remote(endpoint: &str, snapshot: &Snapshot) -> (&'static str, &'static str, Primary) {
+/// Any other runtime at `endpoint`: known not to answer while its probe in this refresh failed,
+/// when Connect waits with that reason (specification 25 §5.1).
+fn remote(endpoint: &str, snapshot: &Snapshot) -> Status {
     let active = snapshot.endpoint.trim() == endpoint;
     if active && snapshot.runtime_mode == "online" && snapshot.runtime_state == "connected" {
-        return (
-            "connected",
-            "Connected",
-            enabled("disconnect", "Disconnect"),
-        );
+        return ("connected", "Connected", None);
     }
     if active && snapshot.starting {
-        return ("starting", "Connecting…", transition("Connecting…"));
+        return ("starting", "Connecting…", None);
     }
     if active && snapshot.endpoint_probed && !snapshot.endpoint_reachable {
         return (
             "unreachable",
             "Not reachable",
-            Primary {
-                action: "connect",
-                label: "Connect",
-                enabled: false,
-                hint: Some(
-                    "Not reachable — open Devices & Connections to start or diagnose this runtime.",
-                ),
-            },
+            Some("Not reachable — open Devices & Connections to start or diagnose this runtime."),
         );
     }
     if active && debugging_disabled(snapshot) {
-        // It answered Connect but keeps debugging disabled: the status bar and Live Values say so
-        // (§4.4), and Connect stays for when debugging is enabled.
-        return (
-            "disconnected",
-            "Debugging disabled",
-            enabled("connect", "Connect"),
-        );
+        // It answered Connect but keeps debugging disabled: Live Values says so (§4.4).
+        return ("disconnected", "Debugging disabled", None);
     }
-    (
-        "disconnected",
-        "Not connected",
-        enabled("connect", "Connect"),
-    )
-}
-
-fn enabled(action: &'static str, label: &'static str) -> Primary {
-    Primary {
-        action,
-        label,
-        enabled: true,
-        hint: None,
-    }
-}
-
-/// A target in transition: no action, its progress as the label.
-fn transition(label: &'static str) -> Primary {
-    Primary {
-        action: "none",
-        label,
-        enabled: false,
-        hint: None,
-    }
+    ("disconnected", "Not connected", None)
 }
 
 #[cfg(test)]

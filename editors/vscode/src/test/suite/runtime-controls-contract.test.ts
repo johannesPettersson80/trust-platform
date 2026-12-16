@@ -758,7 +758,6 @@ suite("Status bar — the controller bar's state (spec 25 section 6.9)", () => {
     kind: "remote",
     status: "disconnected",
     statusLabel: "Not connected",
-    primary: { action: "connect", label: "Connect", enabled: true },
   };
   const control = (id: string): ControllerControl => ({ id, label: id, enabled: true, primary: false });
   const bar = (state: string, tone: ControllerBar["tone"], session?: string): ControllerBar => ({

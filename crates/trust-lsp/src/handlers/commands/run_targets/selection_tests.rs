@@ -1,5 +1,5 @@
-//! The sidebar's run targets and the selected target's one action (specification 25 §5.1, §6.1
-//! and §6.5).
+//! The sidebar's run targets and the selected target's status (specification 25 §5.1, §6.1 and
+//! §6.5).
 
 use serde_json::{json, Value};
 
@@ -18,6 +18,12 @@ fn snapshot(mode: &str, state: &str, endpoint: &str) -> Value {
         "endpointReachable": true,
         "starting": false,
     })
+}
+
+/// The name [`super::runtime_name`] gives the runtime of `snapshot`.
+fn name(snapshot: Value, project_listed: bool) -> String {
+    let snapshot: super::Snapshot = serde_json::from_value(snapshot).expect("a snapshot");
+    super::runtime_name(&snapshot, project_listed)
 }
 
 fn ids(answer: &Value) -> Vec<String> {
@@ -75,93 +81,49 @@ fn an_unknown_selection_falls_back_to_the_simulator() {
     assert_eq!(answer["selectionValid"], false);
     assert_eq!(answer["selected"]["id"], "simulator");
     assert_eq!(answer["selected"]["status"], "stopped");
-    assert_eq!(answer["selected"]["primary"]["action"], "start");
-    assert_eq!(answer["selected"]["primary"]["gateable"], true);
+    assert_eq!(answer["selected"]["controller"]["owner"], "simulator");
 }
 
-/// The Simulator Starts and Stops by its session: `Starting…` while it starts, Stop while it runs.
+/// The Simulator's status is its session's: `Starting…` while it starts, `Running` while it runs.
 /// Catches a running online session shown as the Simulator running.
 #[test]
-fn the_simulator_action() {
+fn the_simulator_status() {
     let mut starting = snapshot("simulate", "stopped", "");
     starting["starting"] = json!(true);
     let cases = [
-        (starting, "starting", "Starting…", "none", false),
-        (
-            snapshot("simulate", "running", ""),
-            "running",
-            "Running",
-            "stop",
-            true,
-        ),
-        (
-            snapshot("online", "running", ""),
-            "stopped",
-            "Stopped",
-            "start",
-            true,
-        ),
+        (starting, "starting", "Starting…"),
+        (snapshot("simulate", "running", ""), "running", "Running"),
+        (snapshot("online", "running", ""), "stopped", "Stopped"),
     ];
-    for (snapshot, status, status_label, action, enabled) in cases {
+    for (snapshot, status, status_label) in cases {
         let selected =
             select(json!({ "action": "selection", "snapshot": snapshot }))["selected"].clone();
         assert_eq!(selected["status"], status);
         assert_eq!(selected["statusLabel"], status_label);
-        assert_eq!(selected["primary"]["action"], action);
-        assert_eq!(selected["primary"]["enabled"], enabled);
+        assert_eq!(selected["controller"]["process"], status);
     }
 }
 
-/// A managed runtime Starts and Stops by its reported state; a missing or unknown state is
-/// `Status unavailable` with Start disabled and its reason, never Stopped (specification 25 §6.5).
+/// A managed runtime has its reported state, which the controller bar reads as its process's; a
+/// missing or unknown state is `Status unavailable`, never Stopped (specification 25 §6.5).
 /// Selecting it points the settings at its endpoint only while it runs. Catches an unknown state
-/// shown as stopped with an enabled Start.
+/// shown as stopped, which the bar would offer to Start.
 #[test]
-fn a_managed_runtime_action() {
+fn a_managed_runtime_status() {
     let cases = [
         (
             Some("running"),
             "running",
             "Running",
-            "stop",
-            true,
             Some("tcp://127.0.0.1:9910"),
         ),
-        (Some("stopped"), "stopped", "Stopped", "start", true, None),
-        (
-            Some("starting"),
-            "starting",
-            "Starting…",
-            "none",
-            false,
-            None,
-        ),
-        (
-            Some("stopping"),
-            "stopping",
-            "Stopping…",
-            "none",
-            false,
-            None,
-        ),
-        (
-            Some("crashed"),
-            "unavailable",
-            "Status unavailable",
-            "start",
-            false,
-            None,
-        ),
-        (
-            None,
-            "unavailable",
-            "Status unavailable",
-            "start",
-            false,
-            None,
-        ),
+        (Some("stopped"), "stopped", "Stopped", None),
+        (Some("starting"), "starting", "Starting…", None),
+        (Some("stopping"), "stopping", "Stopping…", None),
+        (Some("crashed"), "unavailable", "Status unavailable", None),
+        (None, "unavailable", "Status unavailable", None),
     ];
-    for (state, status, status_label, action, enabled, run_endpoint) in cases {
+    for (state, status, status_label, run_endpoint) in cases {
         let selected = select(json!({
             "action": "selection",
             "snapshot": snapshot("simulate", "stopped", ""),
@@ -171,31 +133,22 @@ fn a_managed_runtime_action() {
             .clone();
         assert_eq!(selected["status"], status, "{state:?}");
         assert_eq!(selected["statusLabel"], status_label, "{state:?}");
-        assert_eq!(selected["primary"]["action"], action, "{state:?}");
-        assert_eq!(selected["primary"]["enabled"], enabled, "{state:?}");
         assert_eq!(selected["runEndpoint"], json!(run_endpoint), "{state:?}");
+        assert_eq!(
+            selected["controller"],
+            json!({ "owner": "managed", "endpoint": "tcp://127.0.0.1:9910", "process": status }),
+            "{state:?}"
+        );
     }
-    let unavailable = select(json!({
-        "action": "selection",
-        "snapshot": snapshot("simulate", "stopped", ""),
-        "managed": [{ "name": "cell1", "controlEndpoint": "tcp://127.0.0.1:9910" }],
-        "selectedId": "cell1",
-    }));
-    assert_eq!(
-        unavailable["selected"]["primary"]["hint"],
-        "Status unavailable — refresh managed runtimes before starting."
-    );
-    assert_eq!(unavailable["selected"]["primary"]["gateable"], false);
 }
 
-/// Any other runtime Connects and Disconnects and is never stopped: Disconnect while connected,
-/// `Connecting…` while connecting, Connect disabled with its reason while known unreachable (its
-/// probe in this refresh failed), the reason pointing to Devices & Connections, and Connect enabled
-/// while no probe asked it (specification 25 §5.1). Catches Stop offered for a runtime the
-/// extension does not own, a Connect button that can only fail, and an unprobed runtime called
-/// not reachable with Connect disabled.
+/// Any other runtime is `Connected` while its session is attached, `Connecting…` while it connects,
+/// `Not reachable` while known not to answer (its probe in this refresh failed), when Connect
+/// waits with the reason pointing to Devices & Connections, and `Not connected` while no probe
+/// asked it (specification 25 §5.1). Catches a Connect that can only fail, and an unprobed runtime
+/// called not reachable, whose Connect would wait.
 #[test]
-fn a_remote_runtime_action() {
+fn a_remote_runtime_status() {
     let endpoint = "tcp://10.0.0.2:9901";
     let mut connecting = snapshot("online", "stopped", endpoint);
     connecting["starting"] = json!(true);
@@ -209,34 +162,22 @@ fn a_remote_runtime_action() {
             snapshot("online", "connected", endpoint),
             "connected",
             "Connected",
-            "disconnect",
-            true,
         ),
-        (connecting, "starting", "Connecting…", "none", false),
-        (
-            unreachable,
-            "unreachable",
-            "Not reachable",
-            "connect",
-            false,
-        ),
-        (unprobed, "disconnected", "Not connected", "connect", true),
+        (connecting, "starting", "Connecting…"),
+        (unreachable, "unreachable", "Not reachable"),
+        (unprobed, "disconnected", "Not connected"),
         (
             snapshot("online", "stopped", endpoint),
             "disconnected",
             "Not connected",
-            "connect",
-            true,
         ),
         (
             snapshot("online", "connected", "tcp://other:1"),
             "disconnected",
             "Not connected",
-            "connect",
-            true,
         ),
     ];
-    for (snapshot, status, status_label, action, enabled) in cases {
+    for (snapshot, status, status_label) in cases {
         let selected = select(json!({
             "action": "selection",
             "snapshot": snapshot,
@@ -246,54 +187,54 @@ fn a_remote_runtime_action() {
             .clone();
         assert_eq!(selected["status"], status, "{snapshot}");
         assert_eq!(selected["statusLabel"], status_label, "{snapshot}");
-        assert_eq!(selected["primary"]["action"], action, "{snapshot}");
-        assert_eq!(selected["primary"]["enabled"], enabled, "{snapshot}");
         assert_eq!(selected["runEndpoint"], endpoint);
-        assert_ne!(selected["primary"]["action"], "stop");
-        if status == "unreachable" {
-            assert_eq!(
-                selected["primary"]["hint"],
-                "Not reachable — open Devices & Connections to start or diagnose this runtime."
-            );
-        }
+        let waits = (status == "unreachable").then(|| {
+            json!({
+                "state": "Not reachable",
+                "reason": "Not reachable — open Devices & Connections to start or diagnose this runtime.",
+            })
+        });
+        assert_eq!(selected["controller"]["absent"], json!(waits), "{snapshot}");
     }
 }
 
-/// The status bar names a connected runtime by its endpoint without the scheme, and a local control
-/// socket `runtime`. Catches a socket path in the status bar.
+/// A connected runtime without a name is named by its endpoint without the scheme, and a local
+/// control socket `runtime`. Catches a socket path shown as a runtime's name.
 #[test]
-fn the_connected_label() {
+fn the_runtime_name() {
     for (endpoint, label) in [
         ("tcp://10.0.0.2:9901", "10.0.0.2:9901"),
         ("unix:///tmp/trust-runtime.sock", "runtime"),
         ("UNIX:///tmp/x.sock", "runtime"),
         ("", "runtime"),
     ] {
-        let answer = select(json!({
-            "action": "selection",
-            "snapshot": snapshot("online", "connected", endpoint),
-        }));
-        assert_eq!(answer["connectedLabel"], label, "{endpoint}");
+        assert_eq!(
+            name(snapshot("online", "connected", endpoint), false),
+            label,
+            "{endpoint}"
+        );
     }
 }
 
-/// The status bar and the side panel's Target name a connected runtime by the name the extension
-/// gave it: the debug session's target name, else the name a Connect was given to a runtime that
-/// keeps debugging disabled, which the answer also flags and the side panel shows as `Debugging
-/// disabled` with Connect; the project's own runtime keeps its name. Without a name the endpoint
-/// names it; a debugging-disabled failure of another endpoint leaves the runtime not connected.
-/// Catches the name Connect was given lost without a session (the status bar showed
-/// `127.0.0.1:<port>` where Connect said `Cpu`), the side panel saying `Not connected` where the
-/// status bar says that debugging is disabled, the project's runtime renamed, another runtime's
+/// The side panel's list and HMI Live name a runtime the extension is connected to by the name the
+/// extension gave it: the debug session's target name, else the name a Connect was given to a
+/// runtime that keeps debugging disabled, which the side panel shows as `Debugging disabled`; the
+/// project's own runtime keeps its name. Without a name the endpoint names it; a
+/// debugging-disabled failure of another endpoint names nothing and leaves the runtime `Not
+/// connected`. Catches the name Connect was given lost without a session (the status bar showed
+/// `127.0.0.1:<port>` where Connect said `Cpu`), the project's runtime renamed, another runtime's
 /// failure applied, and an attached session told that debugging is disabled.
 #[test]
-fn the_connected_label_is_the_name_the_extension_gave() {
+fn a_runtime_has_the_name_the_extension_gave() {
     let endpoint = "tcp://127.0.0.1:18093";
+    let selected = |snapshot: Value| {
+        select(json!({ "action": "selection", "snapshot": snapshot, "selectedId": endpoint }))
+            ["selected"]
+            .clone()
+    };
     let mut session = snapshot("online", "connected", endpoint);
     session["targetLabel"] = json!("Line 1");
-    let answer = select(json!({ "action": "selection", "snapshot": session }));
-    assert_eq!(answer["connectedLabel"], "Line 1");
-    assert_eq!(answer["connectedDebuggingDisabled"], false);
+    assert_eq!(name(session, false), "Line 1");
 
     let mut disabled = snapshot("online", "stopped", endpoint);
     disabled["failure"] = json!({
@@ -302,74 +243,29 @@ fn the_connected_label_is_the_name_the_extension_gave() {
         "endpoint": endpoint,
         "label": "Cpu",
     });
-    let answer = select(json!({
-        "action": "selection",
-        "snapshot": disabled.clone(),
-        "selectedId": endpoint,
-    }));
-    assert_eq!(answer["connectedLabel"], "Cpu");
-    assert_eq!(answer["connectedDebuggingDisabled"], true);
-    assert_eq!(
-        answer["selected"]["label"], "Cpu",
-        "the side panel's Target agrees"
-    );
-    assert_eq!(answer["selected"]["statusLabel"], "Debugging disabled");
-    assert_eq!(answer["selected"]["primary"]["action"], "connect");
-    assert_eq!(answer["selected"]["primary"]["enabled"], true);
+    assert_eq!(name(disabled.clone(), false), "Cpu");
+    let target = selected(disabled.clone());
+    assert_eq!(target["label"], "Cpu", "the side panel's Target agrees");
+    assert_eq!(target["statusLabel"], "Debugging disabled");
 
     // The project's own runtime keeps that name on every surface, whatever Connect called it.
     let mut own = with_project(disabled.clone(), true);
     own["projectEndpoint"] = json!(endpoint);
-    let answer = select(json!({ "action": "selection", "snapshot": own }));
-    assert_eq!(answer["connectedLabel"], "This project's runtime");
-    assert_eq!(answer["connectedDebuggingDisabled"], true);
+    assert_eq!(name(own, true), "This project's runtime");
 
     let mut unnamed = disabled.clone();
     unnamed["failure"]["label"] = json!("  ");
-    let answer = select(json!({ "action": "selection", "snapshot": unnamed }));
-    assert_eq!(answer["connectedLabel"], "127.0.0.1:18093");
-    assert_eq!(answer["connectedDebuggingDisabled"], true);
+    assert_eq!(name(unnamed, false), "127.0.0.1:18093");
 
     let mut elsewhere = disabled.clone();
     elsewhere["failure"]["endpoint"] = json!("tcp://10.0.0.2:9901");
-    let answer = select(json!({ "action": "selection", "snapshot": elsewhere }));
-    assert_eq!(answer["connectedLabel"], Value::Null);
-    assert_eq!(answer["connectedDebuggingDisabled"], false);
+    assert_eq!(name(elsewhere.clone(), false), "127.0.0.1:18093");
+    assert_eq!(selected(elsewhere)["statusLabel"], "Not connected");
 
     let mut attached = disabled;
     attached["runtimeState"] = json!("connected");
-    let answer = select(json!({ "action": "selection", "snapshot": attached }));
-    assert_eq!(answer["connectedLabel"], "127.0.0.1:18093");
-    assert_eq!(answer["connectedDebuggingDisabled"], false);
-}
-
-/// The extension is connected while its session is attached, or while a runtime that answered
-/// Connect keeps debugging disabled; a runtime that merely answers is not connected, and the
-/// status bar names no connected runtime then (§6.9, G12). Catches a running Simulator, an
-/// unreachable online target or an answering runtime without a session shown as connected.
-#[test]
-fn connected_or_not() {
-    let mut unreachable = snapshot("online", "stopped", "tcp://10.0.0.2:9901");
-    unreachable["endpointReachable"] = json!(false);
-    let cases = [
-        (
-            snapshot("online", "stopped", "unix:///tmp/trust-runtime.sock"),
-            Value::Null,
-        ),
-        (
-            snapshot("simulate", "connected", "tcp://10.0.0.2:9901"),
-            json!("10.0.0.2:9901"),
-        ),
-        (
-            snapshot("simulate", "running", "tcp://127.0.0.1:9901"),
-            Value::Null,
-        ),
-        (unreachable, Value::Null),
-    ];
-    for (snapshot, label) in cases {
-        let answer = select(json!({ "action": "selection", "snapshot": snapshot }));
-        assert_eq!(answer["connectedLabel"], label, "{snapshot}");
-    }
+    assert_eq!(name(attached.clone(), false), "127.0.0.1:18093");
+    assert_eq!(selected(attached)["statusLabel"], "Connected");
 }
 
 const PROJECT_ENDPOINT: &str = "unix:///home/user/tank/.trust-runtime/control.sock";
@@ -382,10 +278,8 @@ fn with_project(mut snapshot: Value, reachable: bool) -> Value {
 }
 
 /// A runtime that answers without a session, such as the project's own runtime right after it is
-/// selected, is `Not connected` with Connect in the side panel, and the status bar names no
-/// connected runtime, so it shows the side panel's state (specification 25 §6.9). Catches the
-/// status bar saying `This project's runtime connected` while the side panel says `Not connected`
-/// for the same runtime (30 October, G12).
+/// selected, is `Not connected` (specification 25 §6.1, §6.9). Catches a runtime that the side
+/// panel shows as connected before anything connected it.
 #[test]
 fn a_runtime_that_answers_without_a_session_is_not_connected_on_any_surface() {
     let endpoint = "tcp://10.0.0.2:9901";
@@ -395,8 +289,6 @@ fn a_runtime_that_answers_without_a_session_is_not_connected_on_any_surface() {
         "selectedId": endpoint,
     }));
     assert_eq!(answer["selected"]["statusLabel"], "Not connected");
-    assert_eq!(answer["selected"]["primary"]["action"], "connect");
-    assert_eq!(answer["connectedLabel"], Value::Null);
 
     let own = with_project(snapshot("online", "stopped", PROJECT_ENDPOINT), true);
     let answer = select(json!({
@@ -406,7 +298,6 @@ fn a_runtime_that_answers_without_a_session_is_not_connected_on_any_surface() {
     }));
     assert_eq!(answer["selected"]["label"], "This project's runtime");
     assert_eq!(answer["selected"]["statusLabel"], "Not connected");
-    assert_eq!(answer["connectedLabel"], Value::Null);
 }
 
 /// The project's own runtime is listed as `This project's runtime` after the managed runtimes and
@@ -440,64 +331,47 @@ fn the_project_runtime_is_listed_while_it_answers() {
     assert_eq!(ids(&stopped), ["simulator"]);
 }
 
-/// The project's own runtime Connects and Disconnects and is never started or stopped; while it
-/// does not answer it stays listed when selected, `Not running` with Connect disabled and that
-/// reason (specification 25 §5.1). Catches Start or Stop offered for a runtime started outside VS
-/// Code, a selected entry that disappears when its runtime stops, a connected session shown as
-/// not running when one probe fails, and an answering runtime shown as not reachable because the
-/// configured endpoint, its own, is switched off and so not probed.
+/// The project's own runtime has the status of any runtime at its endpoint; while it does not
+/// answer it stays listed when selected, `Not running`, and Connect waits with that reason
+/// (specification 25 §5.1). Catches a selected entry that disappears when its runtime stops, a
+/// connected session shown as not running when one probe fails, and an answering runtime shown as
+/// not reachable because the configured endpoint, its own, is switched off and so not probed.
 #[test]
-fn the_project_runtime_action() {
+fn the_project_runtime_status() {
     let mut connecting = with_project(snapshot("online", "stopped", PROJECT_ENDPOINT), true);
     connecting["starting"] = json!(true);
     let mut endpoint_off = with_project(snapshot("online", "stopped", PROJECT_ENDPOINT), true);
     endpoint_off["endpointReachable"] = json!(false);
     let cases = [
-        (
-            endpoint_off,
-            "disconnected",
-            "Not connected",
-            "connect",
-            true,
-        ),
+        (endpoint_off, "disconnected", "Not connected"),
         (
             with_project(snapshot("simulate", "stopped", ""), true),
             "disconnected",
             "Not connected",
-            "connect",
-            true,
         ),
         (
             with_project(snapshot("online", "connected", PROJECT_ENDPOINT), true),
             "connected",
             "Connected",
-            "disconnect",
-            true,
         ),
         (
             with_project(snapshot("online", "connected", PROJECT_ENDPOINT), false),
             "connected",
             "Connected",
-            "disconnect",
-            true,
         ),
-        (connecting, "starting", "Connecting…", "none", false),
+        (connecting, "starting", "Connecting…"),
         (
             with_project(snapshot("simulate", "stopped", ""), false),
             "unreachable",
             "Not running",
-            "connect",
-            false,
         ),
         (
             snapshot("simulate", "stopped", ""),
             "unreachable",
             "Not running",
-            "connect",
-            false,
         ),
     ];
-    for (snapshot, status, status_label, action, enabled) in cases {
+    for (snapshot, status, status_label) in cases {
         let answer = select(json!({
             "action": "selection",
             "snapshot": snapshot,
@@ -509,14 +383,10 @@ fn the_project_runtime_action() {
         assert_eq!(selected["label"], "This project's runtime", "{snapshot}");
         assert_eq!(selected["status"], status, "{snapshot}");
         assert_eq!(selected["statusLabel"], status_label, "{snapshot}");
-        assert_eq!(selected["primary"]["action"], action, "{snapshot}");
-        assert_eq!(selected["primary"]["enabled"], enabled, "{snapshot}");
-        if status_label == "Not running" {
-            assert_eq!(
-                selected["primary"]["hint"],
-                "This project's runtime is not running."
-            );
-        }
+        let waits = (status == "unreachable").then(|| {
+            json!({ "state": "Not running", "reason": "This project's runtime is not running." })
+        });
+        assert_eq!(selected["controller"]["absent"], json!(waits), "{snapshot}");
     }
 }
 
@@ -536,7 +406,7 @@ fn the_project_runtime_is_its_only_entry() {
     assert_eq!(answer["selectionValid"], true);
     assert_eq!(answer["selected"]["id"], "project");
     assert_eq!(answer["selected"]["status"], "connected");
-    assert_eq!(answer["connectedLabel"], "This project's runtime");
+    assert_eq!(answer["selected"]["label"], "This project's runtime");
 
     let mut gone = with_project(snapshot("online", "stopped", PROJECT_ENDPOINT), false);
     gone["endpointReachable"] = json!(false);

@@ -385,7 +385,6 @@ interface SidebarState {
     readonly label: string;
     readonly status: string;
     readonly statusLabel: string;
-    readonly primary: { readonly enabled: boolean };
   };
   readonly options: ReadonlyArray<{ readonly id: string; readonly label: string; readonly kind: string }>;
   /** The controller bar of the selected target (specification 25 §6.1). */
