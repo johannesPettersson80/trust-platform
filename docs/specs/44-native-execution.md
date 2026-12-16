@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.70 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.71 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -639,23 +639,6 @@ A located structure or array is one record per leaf, each at its own address (sp
 `TIME` that the wire carries as a double word of unsigned whole milliseconds, and the leaf's offset
 in its variable from bit 8. The kernel builds its process image and task state from these records
 as it does today from `RESOURCE_META`.
-
-#### 5.6.1 Copying a directly represented value in WebAssembly
-
-The host and compiled code exchange a process image for directly represented variables
-(IEC 61131-3 §6.5.5.2, §6.8.2 and Table 62). At the beginning of a cycle the guest copies the
-input and marker bindings into their typed places. On success it copies the output and marker
-bindings back. An input never publishes and an output never samples. The sequence of copies is
-the binding order in §5.6. A reference to a field includes the field's byte offset.
-
-The width of a packed bit is zero. Its typed value is a byte, 0 or 1. Publishing a nonzero
-value sets just that bit. A raw scalar copies its 1, 2, 4 or 8 little-endian bytes. The time
-codec reads four unsigned bytes of milliseconds as eight signed bytes of nanoseconds. It
-publishes nonnegative whole milliseconds, truncating towards zero, with an overflow fault on
-a negative duration or a result above 4,294,967,295. Before writing any destination, check
-the whole operation for range, width, bit number, codec and overflow errors. All three
-images precede the typed storage, so no copy can alter a later copy's source. A malformed
-binding reports a module error. A failed operation leaves all destinations unchanged.
 
 ### 5.7 Symbol table
 
@@ -2540,6 +2523,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.67 | 11 December 2026 | §10.3: a failed `cacheflush` fails the module's load with Linux's error, as a failed mapping does. |
 | 0.68 | 12 December 2026 | §4.6: linux-armhf's bundle is built on a linux-x64 runner, not in an ARMv7 container, whose emulated 32-bit programs could not read ext4's folders: the runner's compiler builds its libraries, rustup's ARMv7 compiler, which the bundle carries, its procedural macro library in `cross`'s ARMv7 image, and the release's own ARMv7 `trust-runtime` writes it, the ARMv7 programs under QEMU's user emulation. The bundle's sizes with linux-armhf's, measured: the bundle file about 185 to 285 MB and the installed bundle about 605 to 835 MB (linux-armhf 282 MB and 831 MB). `trust-runtime toolchain bundle` refuses a folder whose compiler is one for another platform's computers. |
 | 0.70 | 16 December 2026 | §4.4: the target `wasm32v1-none` builds a program image for a WebAssembly host: the target field `WASM`, 4-byte addresses, one position-independent module that imports its memory and function table, and entry `i` exported as `trust_entry_<i>` with `code_offset` `i`. A project with Rust POUs does not build for it (specification 48 RU-04). The image checks, signatures and stack analysis treat it as a CPU target's image. The status line names the current version (it named 0.42). |
+| 0.71 | 16 December 2026 | §5.6.1, the copy of directly represented values by a WebAssembly guest, is removed with the module `trust_plc_abi::guest` that carried it: it served one simulator's exchange, and no truST runtime or tool used it. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |
