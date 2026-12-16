@@ -39,6 +39,9 @@ END_VAR
                     ReadReady := TRUE;
                 END_IF;
             END_FOR;
+    ELSE
+        (* Lookup gives a socket of one of these kinds, never a free slot or one that waits. *)
+        Impossible(n, 'ReadReady');
     END_CASE;
 END_FUNCTION
 
@@ -54,6 +57,12 @@ END_VAR
             WriteReady := (Info[n].Connected AND NOT Info[n].SendPending) OR Info[n].Failed OR Info[n].Ended;
         SlotKind#Datagram:
             WriteReady := Info[n].Connected AND NOT Info[n].SendPending;
+        SlotKind#Listener:
+            (* A listener takes no send: it is never ready for one. *)
+            WriteReady := FALSE;
+    ELSE
+        (* Lookup gives a socket of one of these kinds, never a free slot or one that waits. *)
+        Impossible(n, 'WriteReady');
     END_CASE;
 END_FUNCTION
 
@@ -138,10 +147,7 @@ END_VAR
         n := Lookup(pfdExcept^.fd_array[0]);
     END_IF;
     IF n <> 0 THEN
-        Info[n].LastError := 'SysSockSelect refused: it would wait for the network; give a timeout of 0 and call it once a scan';
-        IF Info[n].Refusals < UDINT#4294967295 THEN
-            Info[n].Refusals := Info[n].Refusals + 1;
-        END_IF;
+        Note(n, 'SysSockSelect refused: it would wait for the network; give a timeout of 0 and call it once a scan');
         RefuseSelect := TRUE;
     END_IF;
 END_FUNCTION

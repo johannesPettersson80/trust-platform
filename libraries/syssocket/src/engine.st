@@ -46,17 +46,49 @@ END_VAR
     HandleOf := ADR(Tags[n]);
 END_FUNCTION
 
+(* Keeps the words of a refusal in the slot and counts it, so that the program can read why (§14
+   item 5). *)
+FUNCTION Note : BOOL
+VAR_INPUT
+    n : INT;
+    words : STRING[120];
+END_VAR
+    Note := TRUE;
+    Info[n].LastError := words;
+    IF Info[n].Refusals < UDINT#4294967295 THEN
+        Info[n].Refusals := Info[n].Refusals + 1;
+    END_IF;
+END_FUNCTION
+
 (* Notes that a call was refused because its socket is blocking (§14 item 5). *)
 FUNCTION Refuse : BOOL
 VAR_INPUT
     n : INT;
     call : STRING[40];
 END_VAR
+VAR
+    words : STRING[120];
+END_VAR
     Refuse := TRUE;
-    Info[n].LastError := CONCAT(call, ' refused: the socket is blocking; make it non-blocking with SysSockIoctl and SOCKET_FIONBIO');
-    IF Info[n].Refusals < UDINT#4294967295 THEN
-        Info[n].Refusals := Info[n].Refusals + 1;
-    END_IF;
+    words := CONCAT(call, ' refused: the socket is blocking; make it non-blocking with SysSockIoctl and SOCKET_FIONBIO');
+    Note(n, words);
+END_FUNCTION
+
+(* A function met a slot of a kind it has no rule for. No call of the program brings one: a call
+   works on a slot that Lookup found open and Prepare checked, and the layer's own loops take the
+   kinds they need. So the layer's own state is wrong, and the program sees it as it sees a
+   refusal: the words in the slot's LastError, counted in Refusals (§14 item 3). *)
+FUNCTION Impossible : BOOL
+VAR_INPUT
+    n : INT;
+    where : STRING[40];
+END_VAR
+VAR
+    words : STRING[120];
+END_VAR
+    Impossible := TRUE;
+    words := CONCAT('internal error: ', where, ' met a slot of a kind it does not take');
+    Note(n, words);
 END_FUNCTION
 
 (* Whether a stream's hold has room for the next batch the block writes. *)
@@ -82,6 +114,11 @@ END_VAR
             END_IF;
         SlotKind#Datagram:
             Writes := Udp[n].SockWrites;
+        SlotKind#Listener:
+            (* A listener has no block of its own: the slots that wait for its clients have theirs. *)
+            Writes := 0;
+    ELSE
+        Impossible(n, 'Writes');
     END_CASE;
 END_FUNCTION
 
@@ -108,6 +145,12 @@ END_VAR
             Udp[n](Enable := Info[n].Enabled, LocalHost := Info[n].BindHost, LocalPort := Info[n].BindPort,
                    RetryTime := T#24h, RemoteHost := Info[n].PeerHost, RemotePort := Info[n].PeerPort,
                    TxLength := length, Send := send, RxBuffer := Rx[n], TxBuffer := Tx[n]);
+        SlotKind#Listener:
+            (* A listener has no block of its own: the slots that wait for its clients have theirs. *)
+            Invoke := TRUE;
+    ELSE
+        Impossible(n, 'Invoke');
+        Invoke := FALSE;
     END_CASE;
 END_FUNCTION
 
@@ -285,6 +328,14 @@ END_VAR
             END_IF;
         SlotKind#Datagram:
             TakeDatagram(n);
+        SlotKind#Listener:
+            (* A listener has no block of its own: PollWaiting takes the slots that wait for its
+               clients. A slot that was a stream whose block had been written comes here once, with
+               nothing to take. *)
+            Intake := TRUE;
+    ELSE
+        Impossible(n, 'Intake');
+        Intake := FALSE;
     END_CASE;
 END_FUNCTION
 

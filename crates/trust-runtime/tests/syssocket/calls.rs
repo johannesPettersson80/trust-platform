@@ -131,7 +131,7 @@ fn a_call_with_msg_dontwait_is_non_blocking_on_a_blocking_socket() {
 /// What `SysSockSelect` answers for the socket at handle `slot` in all three sets, with a timeout
 /// of `seconds`: its code, the number of ready handles, and which sets still hold the handle (bit 0
 /// the one for reading, 1 for writing and 2 for failures).
-fn select(plc: &mut Plc, slot: i16, seconds: i32) -> (u32, i32, i32) {
+pub(super) fn select(plc: &mut Plc, slot: i16, seconds: i32) -> (u32, i32, i32) {
     plc.set("slot", Value::Int(slot));
     plc.call(Call::FdZero);
     plc.call(Call::FdInitRead);

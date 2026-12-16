@@ -13,6 +13,8 @@ mod calls;
 mod datagram;
 #[path = "syssocket/guide.rs"]
 mod guide;
+#[path = "syssocket/internal.rs"]
+mod internal;
 #[path = "syssocket/result.rs"]
 mod result;
 #[path = "syssocket/server.rs"]
@@ -97,6 +99,9 @@ mod err {
 const FIONREAD: i32 = 1;
 const FIONBIO: i32 = 2;
 const MSG_DONTWAIT: i32 = 8;
+
+/// The sockets that exist at once: `SlotCount` of `slots.st`.
+const SLOT_COUNT: usize = 16;
 
 /// Why a start was given up: another socket took the chosen port before the runtime opened it.
 #[derive(Debug)]
@@ -237,8 +242,23 @@ impl Plc {
         }
     }
 
-    /// One scan, which must not fault, taking what the links recorded.
+    /// One scan, which must not fault, taking what the links recorded, and after which no slot holds
+    /// an internal error of the layer (§14 item 3): so that every test is also a test that a flow
+    /// of a program never meets a slot a function has no rule for.
     fn scan(&mut self) {
+        self.scan_allowing_internal_errors();
+        for slot in 1..=SLOT_COUNT {
+            let words = self.text(&format!("SysSocket.Info[{slot}].LastError"));
+            assert!(
+                !words.starts_with("internal error"),
+                "the layer found a fault of its own in slot {slot}: {words}"
+            );
+        }
+    }
+
+    /// One scan as [`Plc::scan`] runs it, without the look at the slots' words: for a test that
+    /// makes a function of the layer meet a slot it has no rule for.
+    fn scan_allowing_internal_errors(&mut self) {
         let result = self.harness.cycle();
         assert!(
             result.errors.is_empty(),

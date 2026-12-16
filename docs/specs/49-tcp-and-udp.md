@@ -1266,6 +1266,15 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
      memory for the library's lists than 16 slots take needs a library of smaller lists, which a
      chip's project makes by changing the constants `SlotCount`, `BatchSize` and `HoldSize` at
      the top of `syssocket/src/slots.st`.
+   - **A slot that a function cannot take.** A function of the library that meets a slot of a kind
+     it has no rule for, such as a function that works on a block meeting a free slot, has found
+     the layer's own state wrong, not the program's: a call of the program works on a slot that is
+     open, and the layer's own loops take the kinds they need, so no call brings one. The function
+     does nothing else, and the program sees the error as it sees a refusal (item 5): the slot's
+     `LastError` says `internal error: <function> met a slot of a kind it does not take`, with
+     the function's name, and `Refusals` counts it. A listener is no such slot for any function:
+     it has no block of its own, so a function that works on a block has nothing to do for it, and
+     it is never ready for a send.
    - **What the build does not compile yet** (specification 44 NX-09): the address of a member of
      a `STRUCT OVERLAP`, so that `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))` stops the build
      with "a member of a STRUCT OVERLAP as a VAR_IN_OUT or a reference". The program gives the

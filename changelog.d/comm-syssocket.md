@@ -11,6 +11,10 @@
   runtime decides its destination with the one rule of a block's send. Sockets are non-blocking
   only: a call that would wait on a blocking socket does nothing on the network and answers
   `ERR_NOT_SUPPORTED`, with the reason in `SysSocket.Info[n].LastError`.
+- The layer reports a fault of its own to the program. A function of the library that meets a slot
+  of a kind it has no rule for does nothing else, and leaves `internal error: <function> met a slot
+  of a kind it does not take` in the slot's `SysSocket.Info[n].LastError`, counted in `Refusals`.
+  No call of a program brings such a slot.
 - The runtime writes two outputs into the blocks of the layer, `SockResult`, the CODESYS result code
   of the block's state and latest error, and `SockWrites`, how often the runtime has written the
   block. The mapping is in the portable core (`trust-runtime-core`, `sockets::codesys`).

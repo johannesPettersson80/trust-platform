@@ -969,7 +969,9 @@ of a program that connects has the link `tcp:SysSocket.Tcp[1]`, a client of a li
 `tcp_server:SysSocket.Srv[n]` of the slot that waited for it, and a datagram socket the link
 `udp:SysSocket.Udp[n]`. `trust-runtime ctl events`, `ctl traffic` and `ctl diagnose` take these
 names as they take a block's, and a `Link` block can name one. `SysSocket.Info[n]` holds what the
-layer keeps of the socket, `LastError` and `Refusals` among it.
+layer keeps of the socket, `LastError` and `Refusals` among it. A `LastError` that begins with
+`internal error:` is a fault of the layer, not of the program: a function of the library met a slot
+it has no rule for.
 
 ### Limits
 
