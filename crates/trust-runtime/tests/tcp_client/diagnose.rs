@@ -19,17 +19,18 @@ fn runtime(name: &'static str, port: u16) -> Runtime {
         .start()
 }
 
-/// `ctl diagnose tcp:P1.c`, once the connection step's line starts with `connection`, as the
-/// scans last showed the block.
-fn diagnosed(runtime: &Runtime, connection: &str) -> Output {
+/// `ctl diagnose tcp:P1.c`, once a line of the answer is `shown`. The connection step shows the
+/// block as the scans last showed it, and a connection that opened after that scan as open, with
+/// the counters as that scan left them (specification 49 §8 item 4).
+fn diagnosed(runtime: &Runtime, what: &str, shown: impl Fn(&str) -> bool) -> Output {
     let mut output = None;
-    runtime.wait_until(WAIT, connection, || {
+    runtime.wait_until(WAIT, what, || {
         let diagnosis = runtime.ctl(&["diagnose", "tcp:P1.c"]);
-        let shown = String::from_utf8_lossy(&diagnosis.stdout)
+        let found = String::from_utf8_lossy(&diagnosis.stdout)
             .lines()
-            .any(|line| line.starts_with(connection));
+            .any(&shown);
         output = Some(diagnosis);
-        shown
+        found
     });
     output.expect("a diagnosis")
 }
@@ -43,10 +44,8 @@ fn ctl_diagnose_names_a_port_where_nothing_listens() {
     let held = trust_test_support::refused_loopback_port();
     let port = held.port();
     let runtime = runtime("tcp-client-diagnose-refused", port);
-    let output = diagnosed(
-        &runtime,
-        &format!("connection  failed    0 ms  Failed · 127.0.0.1:{port}, attempt "),
-    );
+    let connection = format!("connection  failed    0 ms  Failed · 127.0.0.1:{port}, attempt ");
+    let output = diagnosed(&runtime, &connection, |line| line.starts_with(&connection));
     assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
     let printed = String::from_utf8_lossy(&output.stdout);
     let lines: Vec<&str> = printed.lines().collect();
@@ -83,7 +82,11 @@ fn ctl_diagnose_tests_no_port_beside_the_open_connection() {
     let server = Server::start(hold);
     let port = server.port;
     let runtime = runtime("tcp-client-diagnose-open", port);
-    let output = diagnosed(&runtime, "connection  ok ");
+    // A diagnosis between the connection's opening and the next scan shows it open with that
+    // earlier scan's counters, 0 connections: wait for the scan that counted it.
+    let output = diagnosed(&runtime, "the scan that counted the connection", |line| {
+        line.starts_with("connection  ok ") && line.contains("; 1 connection, ")
+    });
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
     let printed = String::from_utf8_lossy(&output.stdout);
     let lines: Vec<&str> = printed.lines().collect();
