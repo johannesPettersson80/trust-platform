@@ -5,11 +5,13 @@
 use std::net::TcpListener;
 
 use trust_runtime_core::sockets::ConnectEntry;
+use trust_s7::address::Address;
 use trust_s7::Cause;
 
+use super::super::blocks::Order;
 use super::super::config::parse_s7_toml;
-use super::super::fake::{Behaviour, FakeCpu};
-use super::super::shared::State;
+use super::super::fake::{Behaviour, FakeCpu, DATA_BLOCK};
+use super::super::shared::{LinkKind, Quality, State};
 use super::*;
 
 /// How long a test waits for the stand-in and the worker.
@@ -125,4 +127,100 @@ fn a_change_of_the_list_applies_from_the_next_attempt() {
         1,
         "the worker did not reach the CPU again after the list took it away"
     );
+}
+
+/// Specification 51 §7 item 6 at the host, worked by hand. The CPU holds data block 10, and the
+/// worker panics as it takes a block's request for 4 bytes at `DB10.DBB4`, so that it ends holding
+/// the request and answering none; the runtime did not close the connection. When the scan finds
+/// it (`worker_stopped`), the request ends with `Other` and `the connection's worker stopped`, the
+/// link is `Failed` with the same latest error and its point is `Stale`, and the events are, in
+/// this order, `connected` from the start, `request_failed` for the block `Main.Get` and `closed`
+/// with the cause `Other`, since the connection was open. The next worker waits the retry, 600 ms,
+/// before its first attempt: the stand-in sees no second connection for 200 ms, and the second
+/// connection opens after at least 600 ms. Catches a request that never ends, which keeps its
+/// block `Busy` for ever; a connection that stays `Connected` or a point that stays `Good` after
+/// its worker is gone; a failure of another cause or text; and a replacement that connects at once
+/// and would take the CPU's few connections one after the other if a defect stops it again.
+#[test]
+fn a_worker_that_stopped_fails_what_it_held_and_its_successor_waits_the_retry() {
+    let cpu = FakeCpu::start(Behaviour::default());
+    cpu.set(DATA_BLOCK, 10, &(0..16).collect::<Vec<u8>>());
+    let port = cpu.port();
+    let connection = connection(port, 600);
+    let shared = Arc::new(Shared::new(&connection));
+    let allow = Arc::new(AllowList::default());
+    allow.set(allowing(port));
+    let worker = spawn(
+        Arc::clone(&connection),
+        Arc::clone(&shared),
+        Arc::clone(&allow),
+    )
+    .expect("a thread starts");
+    wait_until(&shared, |state| state.opened.is_some());
+
+    shared.panic_on_next_request();
+    let address: Address = "DB10.DBB4".parse().expect("an address");
+    let id = shared.lock().blocks.add("Main.Get", address, Order::Get(4));
+    shared.notify();
+    let started = Instant::now();
+    while !worker.is_finished() {
+        assert!(started.elapsed() < WAIT, "the worker panics on the request");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(worker.join().is_err(), "the worker ended by a panic");
+    assert!(!shared.stopping(), "the runtime did not close the connection");
+    assert_eq!(
+        shared.lock().blocks.outcome(id),
+        None,
+        "the stopped worker answered nothing"
+    );
+
+    let now = shared.now_ms();
+    shared.lock().worker_stopped(now, connection.retry());
+    {
+        let mut state = shared.lock();
+        let failure = state
+            .blocks
+            .outcome(id)
+            .expect("the request ended")
+            .expect_err("it failed");
+        assert_eq!(failure.cause(), Cause::Other);
+        assert_eq!(failure.text(), "the connection's worker stopped");
+        assert_eq!(state.link(), LinkKind::Failed);
+        assert!(state.opened.is_none());
+        assert_eq!(state.points[0].quality, Quality::Stale);
+        let latest = state.last_error.clone().expect("a latest error");
+        assert_eq!(latest.cause(), Cause::Other);
+        assert_eq!(latest.text(), "the connection's worker stopped");
+        let records = state.take_records(now);
+        let events: Vec<_> = records.iter().map(|record| record.event).collect();
+        assert_eq!(events, ["connected", "request_failed", "closed"]);
+        assert_eq!(records[1].block.as_deref(), Some("Main.Get"));
+        assert_eq!(records[1].address.as_deref(), Some("DB10.DBB4"));
+        assert_eq!(records[1].error, Some("Other"));
+        assert_eq!(records[2].error, Some("Other"));
+        assert_eq!(
+            records[2].text.as_deref(),
+            Some("the connection's worker stopped")
+        );
+    }
+
+    let before = Instant::now();
+    let successor = respawn(
+        Arc::clone(&connection),
+        Arc::clone(&shared),
+        Arc::clone(&allow),
+    )
+    .expect("a thread starts");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(cpu.connections(), 1, "no attempt before the retry");
+    wait_until(&shared, |state| state.opened.is_some());
+    assert!(
+        before.elapsed() >= Duration::from_millis(600),
+        "the first attempt came after {:?}, not after the retry",
+        before.elapsed()
+    );
+    assert_eq!(cpu.connections(), 2);
+    shared.close();
+    successor.join().expect("the worker ends");
 }

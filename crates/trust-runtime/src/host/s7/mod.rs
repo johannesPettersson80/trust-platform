@@ -31,4 +31,4 @@ pub(crate) use blocks::{Order, Outcome};
 pub(crate) use bridge::{Binding, Bridge};
 pub(crate) use failure::Failure;
 pub(crate) use shared::Shared;
-pub(crate) use worker::{spawn, AllowList};
+pub(crate) use worker::{respawn, spawn, AllowList};

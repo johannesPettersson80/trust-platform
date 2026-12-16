@@ -152,6 +152,9 @@ pub(crate) struct Shared {
     epoch: Instant,
     /// The program stops: the worker ends, and what it waits in ends at once.
     stop: Arc<AtomicBool>,
+    /// A test makes the worker panic when it next takes a request, as a defect would (§7 item 6).
+    #[cfg(test)]
+    panic_on_request: AtomicBool,
 }
 
 impl Shared {
@@ -173,6 +176,8 @@ impl Shared {
             wake: Condvar::new(),
             epoch: Instant::now(),
             stop: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            panic_on_request: AtomicBool::new(false),
         }
     }
 
@@ -217,6 +222,22 @@ impl Shared {
     /// The flag that ends what the worker waits in, for the session.
     pub(crate) const fn stop_flag(&self) -> &Arc<AtomicBool> {
         &self.stop
+    }
+
+    /// Makes the worker panic when it next takes a request, which it then holds: a stand-in for a
+    /// defect that stops it, for a test of §7 item 6.
+    #[cfg(test)]
+    pub(crate) fn panic_on_next_request(&self) {
+        self.panic_on_request.store(true, Ordering::Relaxed);
+    }
+
+    /// Panics when a test asked for it, once.
+    #[cfg(test)]
+    pub(crate) fn panic_if_asked(&self) {
+        assert!(
+            !self.panic_on_request.swap(false, Ordering::Relaxed),
+            "a test makes the worker panic"
+        );
     }
 }
 

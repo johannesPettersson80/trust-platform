@@ -55,14 +55,41 @@ pub(crate) fn spawn(
     shared: Arc<Shared>,
     allow: Arc<AllowList>,
 ) -> io::Result<JoinHandle<()>> {
+    start(connection, shared, allow, false)
+}
+
+/// Starts the worker that follows one that stopped (§7 item 6): it waits `retry_ms` before its
+/// first attempt, as a worker does after any failure (§5 item 1).
+///
+/// # Errors
+///
+/// The operating system's error for a thread that does not start.
+pub(crate) fn respawn(
+    connection: Arc<S7Connection>,
+    shared: Arc<Shared>,
+    allow: Arc<AllowList>,
+) -> io::Result<JoinHandle<()>> {
+    start(connection, shared, allow, true)
+}
+
+/// The thread of a worker, which first waits for the retry when `after_failure`.
+fn start(
+    connection: Arc<S7Connection>,
+    shared: Arc<Shared>,
+    allow: Arc<AllowList>,
+    after_failure: bool,
+) -> io::Result<JoinHandle<()>> {
     std::thread::Builder::new()
         .name(format!("s7-{}", connection.name))
-        .spawn(move || run(&connection, &shared, &allow))
+        .spawn(move || run(&connection, &shared, &allow, after_failure))
 }
 
 /// The worker's life: attempts and the connections they open, until the program stops.
-fn run(connection: &S7Connection, shared: &Shared, allow: &AllowList) {
+fn run(connection: &S7Connection, shared: &Shared, allow: &AllowList, after_failure: bool) {
     let mut lookup = Lookup::default();
+    if after_failure {
+        wait_for_retry(connection, shared);
+    }
     while !shared.stopping() {
         let allowed = allow.current();
         let mut pieces = Vec::new();
