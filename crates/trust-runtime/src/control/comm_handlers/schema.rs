@@ -144,7 +144,7 @@ pub(super) fn normalize_protocol(value: &str) -> String {
     value.trim().replace('-', "_").to_ascii_lowercase()
 }
 
-pub(super) fn protocol_to_driver(protocol: &str) -> Option<&'static str> {
+pub(in crate::control) fn protocol_to_driver(protocol: &str) -> Option<&'static str> {
     match normalize_protocol(protocol).as_str() {
         "modbus_tcp" => Some("modbus-tcp"),
         "mqtt" => Some("mqtt"),

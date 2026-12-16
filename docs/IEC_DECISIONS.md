@@ -938,3 +938,9 @@ This file tracks implementation decisions made where IEC 61131-3 leaves room for
     naming members of constants among its operands.
   - Compile-time values are folded into the generated code; a structure's value stays one value in
     the program's storage, so every reader sees the same, read-only, starting value.
+  - The vendors fold only scalar constants. CODESYS's help on arrays says that "the index limits
+    are integers", and its compile option "Replace constants" loads "every scalar constant (not
+    for STRING, ARRAY, or structures)"; its attribute `const_replaced` "has an effect for
+    variables of scalar types only, but not for compound types like arrays and structures".
+    TwinCAT's arrays of fixed length take scalar `VAR CONSTANT` values as bounds. Neither names
+    a member of a structured constant as a bound.

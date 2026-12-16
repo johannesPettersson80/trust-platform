@@ -363,7 +363,15 @@ END_VAR
   frame names no variable in an initial value, NX-09). It has no value at compile time, so
   where the build needs one it cannot name the constant or its members: an array's bounds, a
   subrange's limits, a string's length, a `CASE` label and an elementary variable's or
-  constant's initial value (`docs/IEC_DECISIONS.md`, 2026-12-13).
+  constant's initial value (`docs/IEC_DECISIONS.md`, 2026-12-13). Each of these places refuses
+  a member of such a constant with the same error, E202, which names the path and the constant
+  that it reads: `'Limits.Count' is part of the constant 'Limits', which has no value at
+  compile time: use an elementary constant here`. The path may reach the member through an
+  element (`Steps[1].Count`) and name the constant through its namespace
+  (`Cell.Limits.Count`) or a `USING` of it, and the constant may be declared in any file of the
+  project, with an initial value or without one. A constant's own initial value is refused
+  once. `SIZEOF` reads only its operand's type, so `SIZEOF(Limits.Count)` reads no part of the
+  constant.
 - The closed placement interpretation is recorded in
   `docs/IEC_DECISIONS.md`; accepting a qualifier never permits a variable
   section in an owner that rejects that section.

@@ -18,6 +18,7 @@ mod schema;
 mod search;
 
 pub(crate) use apply::ads_runtime::ensure_ads_runtime_enabled;
+pub(super) use schema::protocol_to_driver;
 
 #[cfg(test)]
 #[path = "capability_contract_tests.rs"]

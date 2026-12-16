@@ -186,6 +186,16 @@ pub fn offline_comm_schema_json(
     comm_handlers::static_comm_schema_value(params)
 }
 
+/// Whether a `comm.apply` of `protocol` keeps a stored secret where its parameters give the marker
+/// `<redacted>` ([`crate::security::SECRET_MARKER`]): an `io.toml` driver's instance does, by the
+/// rules of the I/O configuration routes, so that the marker bears no secret there; a protocol that
+/// `runtime.toml` configures takes the text as it is given (specification 11, communication apply
+/// mutation and security).
+#[must_use]
+pub fn comm_apply_keeps_stored_secrets(protocol: &str) -> bool {
+    comm_handlers::protocol_to_driver(protocol).is_some()
+}
+
 /// Apply a communication setup change directly to project files.
 pub fn offline_comm_apply_json(
     project_root: &Path,
