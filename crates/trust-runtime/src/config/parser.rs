@@ -22,13 +22,13 @@ pub(super) fn parse_io_toml_from_text(
 
 /// `runtime.toml`'s text as the runtime reads it, or how the reading failed.
 pub(super) fn read_runtime_toml(text: &str) -> Result<RuntimeConfig, Refused> {
-    let raw: RuntimeToml = toml::from_str(text).map_err(Refused::Toml)?;
+    let raw: RuntimeToml = from_toml(text)?;
     raw.into_config().map_err(Refused::Settings)
 }
 
 /// `io.toml`'s text as the runtime reads it, or how the reading failed.
 pub(super) fn read_io_toml(text: &str) -> Result<IoConfig, Refused> {
-    let raw: IoToml = toml::from_str(text).map_err(Refused::Toml)?;
+    let raw: IoToml = from_toml(text)?;
     raw.into_config().map_err(Refused::Settings)
 }
 

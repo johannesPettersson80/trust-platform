@@ -13,7 +13,7 @@ use super::transport::{AdsNotificationMode, AdsPointAddress};
 use super::values;
 use super::RuntimeError;
 use crate::config::choices;
-use crate::config::Refused;
+use crate::config::{from_toml, Refused};
 
 #[cfg(test)]
 mod tests;
@@ -178,7 +178,7 @@ pub fn parse_ads_toml(text: &str) -> Result<AdsClientConfig, RuntimeError> {
 
 /// `ads.toml`'s text as the runtime reads it, or how the reading failed.
 pub(crate) fn read_ads_toml(text: &str) -> Result<AdsClientConfig, Refused> {
-    let raw: AdsToml = toml::from_str(text).map_err(Refused::Toml)?;
+    let raw: AdsToml = from_toml(text)?;
     raw.into_config().map_err(Refused::Settings)
 }
 

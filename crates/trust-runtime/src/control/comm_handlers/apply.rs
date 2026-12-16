@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use smol_str::SmolStr;
 
-use crate::config::IoDriverConfig;
+use crate::config::{IoDriverConfig, TomlRefusal};
 use crate::control::fleet_handlers::redacted_toml_params;
 use crate::error::RuntimeError;
 use crate::fleet_topology::same_params;
@@ -465,7 +465,8 @@ fn load_editable_io_config(path: &Path) -> Result<LoadedIoConfig, RuntimeError> 
         )))
     })?;
     let value = text.parse::<toml::Table>().map_err(|error| {
-        RuntimeError::IoDriver(SmolStr::new(format!("invalid io.toml: {error}")))
+        let refusal = TomlRefusal::new(error.message(), error.span(), &text);
+        RuntimeError::IoDriver(SmolStr::new(format!("invalid io.toml: {refusal}")))
     })?;
     let Some(io) = value.get("io").and_then(toml::Value::as_table) else {
         return Ok(LoadedIoConfig {

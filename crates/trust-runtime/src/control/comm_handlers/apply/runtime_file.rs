@@ -9,6 +9,7 @@ use super::{
     strip_empty_optional_values, CommApplyAction, CommApplyRequest, CommApplyResponse,
     CommFieldError,
 };
+use crate::config::TomlRefusal;
 use crate::control::comm_handlers::contract::COMM_SCHEMA_VERSION;
 
 #[path = "runtime_file/path_policy.rs"]
@@ -638,13 +639,14 @@ fn load_runtime_doc(
         }
     };
     text.parse::<DocumentMut>().map_err(|error| {
+        let refusal = TomlRefusal::new(error.message(), error.span(), &text);
         Box::new(blocked_response(
             protocol.to_string(),
             String::new(),
             action,
             vec![field_error(
                 "runtime.toml",
-                format!("invalid TOML: {error}"),
+                format!("invalid TOML: {refusal}"),
             )],
             Some(runtime_path.display().to_string()),
             None,
@@ -1031,9 +1033,10 @@ fn merge_ads_connections_for_add(
     let mut merged = match std::fs::read_to_string(ads_path) {
         Ok(text) => {
             let value = toml::from_str::<toml::Value>(&text).map_err(|error| {
+                let refusal = TomlRefusal::new(error.message(), error.span(), &text);
                 field_error(
                     "connections",
-                    format!("failed to read existing {}: {error}", ads_path.display()),
+                    format!("failed to read existing {}: {refusal}", ads_path.display()),
                 )
             })?;
             value

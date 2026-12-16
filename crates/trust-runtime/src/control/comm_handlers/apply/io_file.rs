@@ -3,7 +3,7 @@ use std::path::Path;
 use toml_edit::{value, Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
 use super::{field_error, CommFieldError};
-use crate::config::IoDriverConfig;
+use crate::config::{IoDriverConfig, TomlRefusal};
 
 pub(super) fn render_io_toml(
     path: &Path,
@@ -33,9 +33,10 @@ pub(super) fn render_io_toml(
 
 fn load_io_doc(path: &Path) -> Result<DocumentMut, CommFieldError> {
     match std::fs::read_to_string(path) {
-        Ok(text) => text
-            .parse::<DocumentMut>()
-            .map_err(|error| field_error("io.toml", format!("invalid TOML: {error}"))),
+        Ok(text) => text.parse::<DocumentMut>().map_err(|error| {
+            let refusal = TomlRefusal::new(error.message(), error.span(), &text);
+            field_error("io.toml", format!("invalid TOML: {refusal}"))
+        }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(DocumentMut::new()),
         Err(error) => Err(field_error(
             "io.toml",
@@ -165,5 +166,38 @@ safe_state = [{ address = "%QX0.0", value = "FALSE" }]
         assert!(rendered.contains("[[io.drivers]]"), "{rendered}");
         crate::config::validate_io_toml_text(&rendered).expect("rendered io.toml should validate");
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_stored_io_toml_that_is_not_toml_is_refused_by_its_line_and_key_and_not_its_text() {
+        // Specification 11: the refusal of the stored `io.toml` that an apply edits names the line,
+        // the column and the secret key whose value it refuses, and quotes no line. The stored
+        // file breaks off a password's string on line 4. A communication apply reads the file
+        // with `load_io_config` first, which refuses it so as well; this reading refuses it should
+        // the file change between the two. Catches toml_edit's own error text, which quotes the
+        // line with the password's text `s3cret` (checklist G573).
+        let root = trust_test_support::unique_temp_path("trust-comm-io-file-not-toml");
+        fs::create_dir_all(&root).expect("create temp root");
+        let path = root.join("io.toml");
+        fs::write(
+            &path,
+            "[io]\ndriver = \"mqtt\"\n[io.params]\npassword = \"s3cret\n",
+        )
+        .expect("write io.toml");
+
+        let refusal = render_io_toml(&path, &[], &[]).expect_err("the stored file is not TOML");
+        fs::remove_dir_all(root).ok();
+
+        assert_eq!(refusal.field, "io.toml");
+        let message = refusal.message;
+        assert!(
+            message.starts_with("invalid TOML: TOML parse error at line 4, column "),
+            "{message}"
+        );
+        assert!(
+            message.contains("the value of `password` is not valid"),
+            "{message}"
+        );
+        assert!(!message.contains("s3cret"), "{message}");
     }
 }

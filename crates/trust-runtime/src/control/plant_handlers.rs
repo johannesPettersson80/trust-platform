@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use toml_edit::{ArrayOfTables, DocumentMut, Item};
 
 use super::{ControlResponse, ControlState, PlantControlService};
+use crate::config::TomlRefusal;
 use crate::scheduler::{ResourceControl, StdClock};
 
 mod edit;
@@ -272,12 +273,14 @@ pub(super) fn saved_plants(
     let document = if bytes.is_empty() {
         toml::Value::Table(toml::map::Map::new())
     } else {
-        match toml::from_str::<toml::Value>(&String::from_utf8_lossy(&bytes)) {
+        let text = String::from_utf8_lossy(&bytes);
+        match toml::from_str::<toml::Value>(&text) {
             Ok(document) => document,
             Err(error) => {
+                let refusal = TomlRefusal::new(error.message(), error.span(), &text);
                 return Err(ControlResponse::error_with_code(
                     id,
-                    format!("invalid saved simulation.toml: {error}"),
+                    format!("invalid saved simulation.toml: {refusal}"),
                     "validation_failed",
                 ));
             }
@@ -582,7 +585,10 @@ fn render_candidate(current: &str, plant: Value) -> Result<String, String> {
     let mut document = if current.trim().is_empty() {
         toml::Value::Table(toml::map::Map::new())
     } else {
-        toml::from_str::<toml::Value>(current).map_err(|error| error.to_string())?
+        toml::from_str::<toml::Value>(current).map_err(|error| {
+            let refusal = TomlRefusal::new(error.message(), error.span(), current);
+            format!("invalid saved simulation.toml: {refusal}")
+        })?
     };
     let (plant, events, plant_id) = split_plant_candidate(plant)?;
     let root = document
@@ -612,9 +618,10 @@ fn render_preserving_candidate(current: &str, plant: Value) -> Result<(String, S
     let mut document = if current.trim().is_empty() {
         DocumentMut::new()
     } else {
-        current
-            .parse::<DocumentMut>()
-            .map_err(|error| format!("invalid saved simulation.toml: {error}"))?
+        current.parse::<DocumentMut>().map_err(|error| {
+            let refusal = TomlRefusal::new(error.message(), error.span(), current);
+            format!("invalid saved simulation.toml: {refusal}")
+        })?
     };
     let root = document.as_table_mut();
     if !root.contains_key("plants") {

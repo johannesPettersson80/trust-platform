@@ -49,11 +49,11 @@ pub use key_edit::{edit_runtime_toml_keys, RuntimeTomlKey, RuntimeTomlValue};
 pub use key_removal::remove_runtime_toml_key;
 pub(crate) use parser::{connect_entry, listen_entry, ListenValue};
 pub use parser::{io_driver_settings_schema, io_toml_schema, runtime_toml_schema, ControlMode};
-pub(crate) use refusal::Refused;
 pub use refusal::{
     ads_toml_refusal, io_toml_refusal, opcua_client_toml_refusal, runtime_toml_refusal,
     simulation_toml_refusal, ConfigRefusal,
 };
+pub(crate) use refusal::{from_toml, Refused, TomlRefusal};
 /// The values of the settings of fixed choices, which the hover of each configuration file lists.
 pub use trust_runtime_services::choices;
 

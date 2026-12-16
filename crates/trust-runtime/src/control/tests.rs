@@ -54,6 +54,7 @@ include!("tests/plant_authorization_contract.rs");
 include!("tests/plant_offline_contract.rs");
 include!("tests/plant_topology_contract.rs");
 include!("tests/plant_full_roundtrip_contract.rs");
+include!("tests/stored_file_refusals.rs");
 
 include!("tests/control_studio_recording.rs");
 include!("tests/control_studio_runtime_facts.rs");

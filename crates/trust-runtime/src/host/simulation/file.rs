@@ -14,7 +14,7 @@ use super::{
     SimulationConfig, SimulationDisturbance, SimulationDisturbanceKind,
 };
 use crate::config::choices::one_of;
-use crate::config::Refused;
+use crate::config::{from_toml, Refused};
 use crate::error::RuntimeError;
 use crate::io::{IoAddress, IoSize};
 use crate::memory::IoArea;
@@ -43,7 +43,7 @@ pub(super) fn read(text: &str, source: &str) -> Result<SimulationConfig, Runtime
 /// with the bytes that it names, else the runtime's refusal of a setting's value (specification
 /// 14 §6.6.12).
 pub(crate) fn read_simulation_toml(text: &str) -> Result<SimulationConfig, Refused> {
-    let raw: SimulationToml = toml::from_str(text).map_err(Refused::Toml)?;
+    let raw: SimulationToml = from_toml(text)?;
     raw.into_config().map_err(Refused::Settings)
 }
 

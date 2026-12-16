@@ -10,6 +10,7 @@ use super::{
     atomic_write, content_revision, project_identity, saved_plant_descriptors, simulation_snapshot,
     PlantHandlerContext, CONTRACT, SCHEMA_VERSION,
 };
+use crate::config::TomlRefusal;
 use crate::control::plant_service::PlantOperationOutcome;
 use crate::control::ControlResponse;
 
@@ -191,9 +192,10 @@ fn perform_plant_remove(
 }
 
 fn render_preserving_removal(current: &str, plant_id: &str) -> Result<String, String> {
-    let mut document = current
-        .parse::<DocumentMut>()
-        .map_err(|error| format!("invalid saved simulation.toml: {error}"))?;
+    let mut document = current.parse::<DocumentMut>().map_err(|error| {
+        let refusal = TomlRefusal::new(error.message(), error.span(), current);
+        format!("invalid saved simulation.toml: {refusal}")
+    })?;
     let root = document.as_table_mut();
     let plants = root
         .get_mut("plants")

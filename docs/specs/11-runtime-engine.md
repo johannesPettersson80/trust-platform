@@ -9398,6 +9398,24 @@ normative for parsing and activation:
   endpoint, path, interface, producer path, symbol pattern, or version-map
   entry. When any of those values is present, it must be nonempty after
   trimming; list and map parsing must not silently discard blank entries.
+- A refusal of a configuration file's text by TOML's reading names the file,
+  the line and the column where TOML's refusal starts, and TOML's message:
+  `runtime.toml: TOML parse error at line 6, column 21: invalid type: string
+  "ten", expected u64`. It quotes no line of the file's text. A refusal of the
+  value of a secret key, one of the keys whose values read surfaces never
+  return (`trust_runtime::security::SECRET_PARAM_KEYS`: `password`,
+  `auth_token`, `token` and the others), names the key and what TOML
+  expected, and not the value, which TOML's message may quote: `runtime.toml:
+  TOML parse error at line 10, column 14: the value of `auth_token` is not
+  valid: expected a string`. This holds for `runtime.toml`, `io.toml`,
+  `simulation.toml`, `ads.toml` and `opcua_client.toml`, for their load, for
+  `trust-runtime check` and for each caller of the runtime's refusal of a
+  file's text, the language server (specification 14 §6.6.12) and a
+  communication apply among them, and for the reading of the stored file that
+  a communication apply or a plant's edit changes. (16 December 2026, checklist G573: TOML's
+  own error text quotes the line that it refuses, so a stored `auth_token =
+  12345` or an unterminated `password = "abc` reached a comm.apply caller and,
+  through the canvas, the language server and the webview.)
 - Resource, task, retain, watchdog, ADS worker, OPC UA client polling, and
   other millisecond values converted into the signed runtime `Duration` must
   be representable without narrowing. The runtime duration stores signed
