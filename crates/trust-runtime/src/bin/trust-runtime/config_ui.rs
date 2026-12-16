@@ -50,7 +50,7 @@ pub fn run_ide_serve(project: Option<PathBuf>, listen: String) -> anyhow::Result
 
     // The cause is kept in the message: the command line prints only an error's outermost text, and
     // an invalid `runtime.toml` must be named before the server starts.
-    let announcement = ide_serve_announcement(project_root.as_path(), listen.as_str())
+    let announcement = ide_serve_announcement(project_root.as_path())
         .map_err(|error| anyhow::anyhow!("resolve standalone IDE announcement: {error:#}"))?;
     // The program of the project must not use its identify output: the load check of `run`
     // (specification 11, "Identify"), so a project the IDE serves is a project `run` accepts.
@@ -84,8 +84,22 @@ pub fn run_ide_serve(project: Option<PathBuf>, listen: String) -> anyhow::Result
         hmi: trust_runtime::hmi::access::config::HmiAccessConfig::default(),
     };
 
+    let discovery = control_state.discovery.clone();
+    let server = start_web_server_with_mode(
+        &config,
+        control_state,
+        Some(discovery.clone()),
+        None,
+        Some(project_root.clone()),
+        None,
+        WebServerMode::StandaloneIde,
+    )
+    .map_err(|error| anyhow::anyhow!("start standalone IDE web server: {error}"))?;
+
     // Announce and browse like a running runtime, or browse only while the project has no runtime
-    // to announce (specification 11, runtime discovery).
+    // to announce (specification 11, runtime discovery). Discovery starts once the server serves,
+    // and announces the address that it serves: with `--listen` on port 0, the port that the
+    // system chose.
     let discovery_config = announcement.as_ref().map_or_else(
         || DiscoveryConfig {
             enabled: true,
@@ -97,7 +111,7 @@ pub fn run_ide_serve(project: Option<PathBuf>, listen: String) -> anyhow::Result
         },
         |item| item.discovery.clone(),
     );
-    let web_listen = announcement.as_ref().map(|item| item.web_listen.as_str());
+    let web_listen = announcement.as_ref().map(|_| server.listen.as_str());
     let control_endpoint = announcement
         .as_ref()
         .and_then(|item| item.control_endpoint.as_ref());
@@ -109,25 +123,13 @@ pub fn run_ide_serve(project: Option<PathBuf>, listen: String) -> anyhow::Result
         web_listen,
         false,
         None,
-        control_state.discovery.clone(),
+        discovery,
     )
     .context("start standalone IDE discovery")?;
 
-    let discovery = control_state.discovery.clone();
-    let _server = start_web_server_with_mode(
-        &config,
-        control_state,
-        Some(discovery),
-        None,
-        Some(project_root.clone()),
-        None,
-        WebServerMode::StandaloneIde,
-    )
-    .map_err(|error| anyhow::anyhow!("start standalone IDE web server: {error}"))?;
-
     outln!(
-        "Standalone IDE running at http://{}/ide (mode=standalone-ide)",
-        listen.trim()
+        "Standalone IDE running at {}/ide (mode=standalone-ide)",
+        server.url
     );
     outln!("Project root: {}", project_root.display());
     outln!("Press Ctrl+C to stop.");
@@ -138,24 +140,22 @@ pub fn run_ide_serve(project: Option<PathBuf>, listen: String) -> anyhow::Result
 }
 
 /// The mDNS announcement inputs of `trust-runtime ide serve` (specification 11, runtime
-/// discovery): the project's `[runtime.discovery]` settings, its resource name, its stable runtime
-/// ID and the web listen address it serves, and no control endpoint, because `ide serve` runs no
-/// control server.
+/// discovery): the project's `[runtime.discovery]` settings, its resource name and its stable
+/// runtime ID, and no control endpoint, because `ide serve` runs no control server. The web port
+/// that it announces is the one that its server serves, known once the server has bound it.
 #[derive(Debug, Clone)]
 struct IdeServeAnnouncement {
     discovery: DiscoveryConfig,
     runtime_name: SmolStr,
     runtime_id: SmolStr,
-    web_listen: SmolStr,
     /// The control endpoint; always `None`, because `ide serve` runs no control server.
     control_endpoint: Option<ControlEndpoint>,
 }
 
-/// The announcement `ide serve` makes for `project_root` and `listen`, or `None` while the project
-/// has no runtime to announce: it then browses only (specification 11, runtime discovery).
+/// The announcement `ide serve` makes for `project_root`, or `None` while the project has no
+/// runtime to announce: it then browses only (specification 11, runtime discovery).
 fn ide_serve_announcement(
     project_root: &Path,
-    listen: &str,
 ) -> Result<Option<IdeServeAnnouncement>, RuntimeError> {
     let Some(path) = primary_runtime_config_path(project_root) else {
         return Ok(None);
@@ -165,7 +165,6 @@ fn ide_serve_announcement(
         discovery: runtime.discovery,
         runtime_name: runtime.resource_name,
         runtime_id: trust_runtime::runtime_id::stable_runtime_id(project_root)?,
-        web_listen: SmolStr::new(listen),
         control_endpoint: None,
     }))
 }
@@ -369,7 +368,7 @@ mod tests {
         write_runtime(&workspace, "root-runtime");
         write_runtime(&workspace.join("aaa-child"), "child-runtime");
 
-        let announcement = ide_serve_announcement(&workspace, "0.0.0.0:18080")
+        let announcement = ide_serve_announcement(&workspace)
             .expect("detect primary runtime")
             .expect("the workspace has a runtime to announce");
         assert_eq!(announcement.runtime_name, SmolStr::new("root-runtime"));
@@ -378,8 +377,8 @@ mod tests {
     }
 
     /// R4 (E13): `ide serve` with a project announces and browses with the project's
-    /// `[runtime.discovery]` settings, its resource name, its stable runtime ID and the web port
-    /// it serves, and no control endpoint, because it runs none; without a project it browses
+    /// `[runtime.discovery]` settings, its resource name and its stable runtime ID, and no control
+    /// endpoint, because it runs none; without a project it browses
     /// only (specification 11: "`trust-runtime ide serve` and setup mode announce and browse in
     /// the same way as a running runtime").
     #[test]
@@ -390,12 +389,11 @@ mod tests {
         std::fs::write(project.join(".trust-runtime/runtime_id"), "ide-serve-id")
             .expect("write runtime ID");
 
-        let announcement = ide_serve_announcement(&project, "0.0.0.0:18080")
+        let announcement = ide_serve_announcement(&project)
             .expect("announcement")
             .expect("a project announces");
         assert_eq!(announcement.runtime_name, SmolStr::new("root-runtime"));
         assert_eq!(announcement.runtime_id, SmolStr::new("ide-serve-id"));
-        assert_eq!(announcement.web_listen, SmolStr::new("0.0.0.0:18080"));
         assert!(
             announcement.control_endpoint.is_none(),
             "ide serve runs no control server, so it announces no control endpoint"
@@ -408,7 +406,7 @@ mod tests {
         // Without a runtime the project has nothing to announce: it browses only.
         let bare = temp_dir("ide-serve-browse-only");
         assert!(
-            ide_serve_announcement(&bare, "0.0.0.0:18080")
+            ide_serve_announcement(&bare)
                 .expect("announcement")
                 .is_none(),
             "a project without runtime.toml browses only"

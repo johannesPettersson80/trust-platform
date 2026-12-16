@@ -1,6 +1,11 @@
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
 
+/// `ide serve` on port 0 prints and announces the port that it serves.
+#[cfg(target_os = "linux")]
+#[path = "runtime_cli_entrypoint/served_port.rs"]
+mod served_port;
+
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
