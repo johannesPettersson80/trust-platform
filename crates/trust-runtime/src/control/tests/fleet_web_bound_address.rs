@@ -17,10 +17,16 @@ fn fleet_state_with_web(listen: &str, bound_address: Option<&str>, bound: bool) 
 
 /// The runtime's own web service endpoint in the `fleet.topology` answer.
 fn web_service_endpoint(state: &ControlState) -> serde_json::Value {
+    listed_web_endpoint(state).unwrap_or_else(|| panic!("no web service endpoint"))
+}
+
+/// The runtime's own web service endpoint in the `fleet.topology` answer, if it lists one.
+fn listed_web_endpoint(state: &ControlState) -> Option<serde_json::Value> {
     fn find(value: &serde_json::Value) -> Option<&serde_json::Value> {
         match value {
             serde_json::Value::Object(map) => {
-                if map.get("protocol") == Some(&json!("web")) && map.get("owned") == Some(&json!(true))
+                if map.get("protocol") == Some(&json!("web"))
+                    && map.get("owned") == Some(&json!(true))
                 {
                     return Some(value);
                 }
@@ -33,9 +39,7 @@ fn web_service_endpoint(state: &ControlState) -> serde_json::Value {
     let response = handle_request_value(json!({"id": 1, "type": "fleet.topology"}), state, None);
     assert!(response.ok, "fleet.topology failed: {:?}", response.error);
     let result = response.result.expect("topology result");
-    find(&result)
-        .cloned()
-        .unwrap_or_else(|| panic!("no web service endpoint in {result}"))
+    find(&result).cloned()
 }
 
 /// Specification 11, fleet topology: once its listener is bound, the web service endpoint reports
@@ -94,4 +98,48 @@ fn a_topology_answer_built_across_the_bind_reports_connected_only_with_the_bound
         "127.0.0.1:0"
     };
     assert_eq!(web["address"], json!(expected), "{web}");
+}
+
+/// Specification 11, fleet topology: the web service endpoint is listed while its listener serves.
+/// A `config.set` of `web.enabled = false` takes effect at the next start, so the endpoint of a
+/// listener bound at 127.0.0.1:43210 stays listed, `connected` at that address, and its `params`
+/// report the configured `enabled = false` and `listen = "0.0.0.0:8080"`; a runtime whose web
+/// interface is disabled and serves nothing lists no web endpoint. Wrong behaviour caught: the
+/// topology dropped the endpoint as soon as the setting changed, hiding a listener that still
+/// serves until the restart (checklist G502).
+#[test]
+fn the_web_endpoint_stays_listed_while_its_listener_serves_after_it_is_disabled() {
+    let state = fleet_state_with_web("0.0.0.0:8080", Some("127.0.0.1:43210"), true);
+    let disabled = handle_request_value(
+        json!({"id": 2, "type": "config.set", "params": {"web.enabled": false}}),
+        &state,
+        None,
+    );
+    assert!(disabled.ok, "config.set failed: {:?}", disabled.error);
+
+    let web = web_service_endpoint(&state);
+
+    assert_eq!(
+        (
+            &web["address"],
+            &web["health"],
+            &web["params"]["enabled"],
+            &web["params"]["listen"],
+        ),
+        (
+            &json!("127.0.0.1:43210"),
+            &json!("connected"),
+            &json!(false),
+            &json!("0.0.0.0:8080"),
+        )
+    );
+
+    let serving_nothing = fleet_state_with_web("0.0.0.0:8080", None, false);
+    serving_nothing
+        .settings
+        .lock()
+        .expect("settings lock")
+        .web
+        .enabled = false;
+    assert_eq!(listed_web_endpoint(&serving_nothing), None);
 }

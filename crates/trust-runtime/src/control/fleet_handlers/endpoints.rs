@@ -7,7 +7,9 @@ pub(super) fn service_endpoints(
     let mut endpoints = Vec::new();
     let state = inputs.state;
     let settings = inputs.settings;
-    if settings.web.enabled {
+    // Listed while its listener serves, also after a `config.set` of `web.enabled = false`, which
+    // takes effect at the next start (spec 11); `params` report the configured values.
+    if settings.web.enabled || inputs.web_listener_bound {
         let bound = inputs.web_listener_bound;
         // The address the listener bound, so that a configured port 0 shows the chosen port
         // (spec 11); `params.listen` below keeps the configured value.
@@ -29,7 +31,10 @@ pub(super) fn service_endpoints(
                 "configured_policy"
             }
             .to_string(),
-            detail: if bound {
+            detail: if bound && !settings.web.enabled {
+                "Web listener serves until the runtime restarts; it is disabled from the next start."
+                    .to_string()
+            } else if bound {
                 "Web listener successfully bound during runtime startup.".to_string()
             } else {
                 "Web is configured, but this control state has no listener-bound evidence."

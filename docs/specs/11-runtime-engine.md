@@ -5860,7 +5860,14 @@ configured value. Before the listener is bound, `address` is the configured
 answer is being built. The `Open:` line of the start-up banner that
 `trust-runtime play` prints names the same bound address, as the URL that
 `config.get` reports as `web.url`. A client that configured port 0 finds the web
-interface through the `fleet.topology` request or `config.get`.
+interface through the `fleet.topology` request or `config.get`. The endpoint is
+listed while its listener serves, also after a `config.set` of `web.enabled =
+false`, which takes effect at the next start: it stays `connected` at the bound
+address, and its `params` report the configured values, `enabled` false among
+them. A runtime whose web interface is disabled and serves nothing lists no web
+endpoint. (16 December 2026, checklist G502: the topology dropped the endpoint
+as soon as `config.set` disabled the web interface, hiding a listener that
+still served until the restart.)
 
 ###### Service clients
 
