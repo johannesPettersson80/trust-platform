@@ -36,10 +36,14 @@ impl Lowerer<'_, '_> {
             let variable = self.dereference(&reference, referenced);
             return match self.copied_place(value, referenced)? {
                 Some(source) => self.copy_place(&variable, &source, value),
-                None => self.store(&variable, value),
+                None => {
+                    let class = self.address_width_of(target);
+                    self.store_narrowed(&variable, value, class)
+                }
             };
         }
-        self.store(place, value)
+        let class = self.address_width_of(target);
+        self.store_narrowed(place, value, class)
     }
 
     /// Whether the assignment target `target` is a `REFERENCE TO`, its aliases followed, under the

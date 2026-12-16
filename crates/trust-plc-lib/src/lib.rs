@@ -17,6 +17,7 @@
 // The fields of a standard function block are the standard's names of its variables.
 #![allow(non_snake_case)]
 
+pub mod address_width;
 mod arith;
 mod assertions;
 mod bistables;
@@ -34,6 +35,10 @@ mod text_functions;
 mod timers;
 mod wide;
 
+pub use address_width::{
+    address_bits, address_int, address_int_cut, address_not, address_rol, address_ror, address_shl,
+    address_shr, address_uint, ADDRESS_BITS,
+};
 pub use arith::{
     abs, add, div, fadd, fdiv, finite, fmul, fneg, fpow, fsub, mul, neg, pow, rem, sub, Integer,
     Real, Signed,
@@ -83,6 +88,8 @@ pub use wide::{
     set_char_wide, string_to_wstring, wstring_to_string, WPiece,
 };
 
+#[cfg(test)]
+mod address_width_tests;
 #[cfg(test)]
 mod pointer_index_tests;
 #[cfg(test)]

@@ -4,6 +4,7 @@
 
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
+use super::address_width::complement;
 use super::literal::{signed_literal, Literal};
 use super::{is_scalar, Lowerer, Place};
 use crate::native::types::{Elem, Kind, Ty};
@@ -115,8 +116,14 @@ impl Lowerer<'_, '_> {
                 let place = self.place(node)?;
                 Ok(self.load(&place))
             }
-            SyntaxKind::BinaryExpr => self.binary(node, ty),
-            SyntaxKind::UnaryExpr => self.unary(node, ty),
+            SyntaxKind::BinaryExpr => {
+                let value = self.binary(node, ty)?;
+                Ok(self.address_result(node, ty, value))
+            }
+            SyntaxKind::UnaryExpr => {
+                let value = self.unary(node, ty)?;
+                Ok(self.address_result(node, ty, value))
+            }
             SyntaxKind::CallExpr => self.call_scalar(node, ty),
             SyntaxKind::SizeOfExpr => self.size_of(node, ty),
             other => Err(self.unsupported(node, format!("the expression {other:?}"))),
@@ -787,7 +794,10 @@ impl Lowerer<'_, '_> {
             return Err(self.unsupported(node, "an operator on a value that is no scalar"));
         };
         match op {
-            Some(SyntaxKind::KwNot) => Ok(format!("(!{value})")),
+            Some(SyntaxKind::KwNot) => {
+                let class = self.address_width_of(node).filter(|_| elem == Elem::LWord);
+                Ok(complement(class, &value))
+            }
             Some(SyntaxKind::Minus) if elem.is_real() => Ok(format!("(-{value})")),
             Some(SyntaxKind::Minus) if elem.is_signed() || elem.is_duration() => {
                 Ok(self.bind(&format!("lib::neg(cx, {value})?")))
@@ -875,7 +885,7 @@ pub(super) fn reference_call(node: &SyntaxNode) -> Option<&'static str> {
 
 /// Whether `node` is arithmetic of untyped numeric literals alone, through parentheses, signs and
 /// `+ - * / MOD`: integer literals, and real ones too when `reals` (specification 05 §5.2.1).
-fn untyped_arithmetic(node: &SyntaxNode, reals: bool) -> bool {
+pub(super) fn untyped_arithmetic(node: &SyntaxNode, reals: bool) -> bool {
     let tokens = || {
         node.descendants_with_tokens()
             .filter_map(|element| element.into_token())
