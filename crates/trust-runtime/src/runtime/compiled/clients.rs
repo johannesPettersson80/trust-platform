@@ -212,6 +212,13 @@ impl CompiledRuntime {
         self.s7.status()
     }
 
+    /// The program's S7 connections, for a test that stops their workers (specification 51 §7
+    /// item 6).
+    #[cfg(test)]
+    pub(in crate::runtime) fn s7_connections(&self) -> &super::super::s7_subsystem::S7Subsystem {
+        &self.s7
+    }
+
     /// Closes the S7 connections and hands what their links recorded as they closed to the event
     /// store at the current logical time (specification 51 §8 item 2).
     pub(super) fn close_s7(&mut self) {

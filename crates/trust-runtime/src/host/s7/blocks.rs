@@ -6,6 +6,7 @@
 //! each request that fails is recorded as `request_failed` on the connection's link (§8 item 2).
 
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
 
 use trust_s7::address::Address;
 use trust_s7::plan::{read_part, write_part};
@@ -53,12 +54,14 @@ pub(crate) struct Request {
 /// How a request ended: the bytes a get read, no byte for a put, or why it failed.
 pub(crate) type Outcome = Result<Vec<u8>, Failure>;
 
-/// The requests of a connection's blocks: those that wait for the worker, and the outcomes that
-/// wait for the scan.
+/// The requests of a connection's blocks: those that wait for the worker, the one the worker took
+/// and has not ended, and the outcomes that wait for the scan.
 #[derive(Debug, Default)]
 pub(crate) struct Queue {
     next: u64,
     waiting: VecDeque<Request>,
+    /// The request that the worker took, which a worker that stopped leaves behind (§7 item 6).
+    running: Option<Request>,
     ended: BTreeMap<u64, Outcome>,
 }
 
@@ -78,7 +81,9 @@ impl Queue {
 
     /// The oldest request that waits, which the worker takes.
     pub(crate) fn next_request(&mut self) -> Option<Request> {
-        self.waiting.pop_front()
+        let request = self.waiting.pop_front()?;
+        self.running = Some(request.clone());
+        Some(request)
     }
 
     /// Whether a request waits for the worker.
@@ -113,6 +118,14 @@ impl State {
                 now,
             );
         }
+        if self
+            .blocks
+            .running
+            .as_ref()
+            .is_some_and(|running| running.id == request.id)
+        {
+            self.blocks.running = None;
+        }
         self.blocks.ended.insert(request.id, outcome);
     }
 
@@ -133,6 +146,31 @@ impl State {
     }
 }
 
+impl State {
+    /// The connection's worker ended at `now` although the runtime did not close the connection
+    /// (§7 item 6): every request that it held or that waited for it fails with the words that the
+    /// worker stopped, and the connection fails with them, as an open connection that ended
+    /// (`closed`) or an attempt that failed (`failed`); the next attempt is due `retry` later.
+    pub(crate) fn worker_stopped(&mut self, now: u64, retry: Duration) {
+        let failure = Failure::worker_stopped();
+        let held: Vec<Request> = self
+            .blocks
+            .running
+            .take()
+            .into_iter()
+            .chain(self.blocks.waiting.drain(..))
+            .collect();
+        for request in held {
+            self.end_request(now, &request, Err(failure.clone()));
+        }
+        if self.opened.is_some() {
+            self.ended(now, failure, retry);
+        } else {
+            self.attempt_failed(now, failure, retry);
+        }
+    }
+}
+
 /// Runs the requests that wait, in the order they came, each before the worker's other work (§5
 /// item 6).
 ///
@@ -146,6 +184,8 @@ pub(crate) fn serve(shared: &Shared, session: &mut Session) -> Result<(), Interr
         let Some(request) = next else {
             return Ok(());
         };
+        #[cfg(test)]
+        shared.panic_if_asked();
         let outcome = run(shared, session, &request);
         let now = shared.now_ms();
         match outcome {

@@ -65,8 +65,9 @@ impl S7Subsystem {
         self.allow.set(allow);
     }
 
-    /// Before a scan, after the inputs: starts the workers of connections that do not run, and
-    /// gives the program the points' qualities and the read points' values (§5 items 3 and 5).
+    /// Before a scan, after the inputs: starts the workers of connections that do not run,
+    /// replaces a worker that stopped (§7 item 6), and gives the program the points' qualities and
+    /// the read points' values (§5 items 3 and 5).
     ///
     /// # Errors
     ///
@@ -79,7 +80,8 @@ impl S7Subsystem {
             if connection.running.is_none() {
                 connection.running = Some(Running::start(connection, &self.allow)?);
             }
-            if let Some(running) = &connection.running {
+            if let Some(running) = &mut connection.running {
+                running.replace_a_stopped_worker(&connection.config, &self.allow)?;
                 running.bridge.apply_inputs(variables);
             }
         }
@@ -126,6 +128,29 @@ impl S7Subsystem {
         records
     }
 
+    /// Makes the worker of every running connection panic when it next takes a request, which it
+    /// then holds, for a test of §7 item 6.
+    #[cfg(test)]
+    pub(super) fn panic_on_next_request(&self) {
+        for running in self
+            .connections
+            .iter()
+            .filter_map(|connection| connection.running.as_ref())
+        {
+            running.bridge.shared().panic_on_next_request();
+        }
+    }
+
+    /// Whether the worker of every running connection has ended, which a test of §7 item 6 waits
+    /// for.
+    #[cfg(test)]
+    pub(super) fn workers_ended(&self) -> bool {
+        self.connections
+            .iter()
+            .filter_map(|connection| connection.running.as_ref())
+            .all(|running| running.worker.is_finished())
+    }
+
     /// Each connection's link, a connection whose worker has not started included (§9).
     pub(super) fn status(&self) -> Vec<S7LinkStatus> {
         self.connections
@@ -169,6 +194,38 @@ impl Drop for S7Subsystem {
 }
 
 impl Running {
+    /// Replaces the worker when it ended while the program runs, as a thread that panicked does
+    /// (§7 item 6): the requests that it held fail and the connection fails with the words that its
+    /// worker stopped, and a new worker starts, which waits the retry before its first attempt.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's refusal of a thread for the new worker.
+    fn replace_a_stopped_worker(
+        &mut self,
+        connection: &Arc<S7Connection>,
+        allow: &Arc<AllowList>,
+    ) -> Result<(), RuntimeError> {
+        let shared = self.bridge.shared();
+        if !self.worker.is_finished() || shared.stopping() {
+            return Ok(());
+        }
+        let now = shared.now_ms();
+        shared.lock().worker_stopped(now, connection.retry());
+        let worker = s7::respawn(
+            Arc::clone(connection),
+            Arc::clone(shared),
+            Arc::clone(allow),
+        )
+        .map_err(|error| {
+            RuntimeError::IoTransport(
+                format!("S7 connection '{}': {error}", connection.name).into(),
+            )
+        })?;
+        let _ = std::mem::replace(&mut self.worker, worker).join();
+        Ok(())
+    }
+
     /// Starts `connection`'s worker, which reaches what `allow` lists.
     fn start(connection: &Configured, allow: &Arc<AllowList>) -> Result<Self, RuntimeError> {
         let shared = Arc::new(Shared::new(&connection.config));

@@ -54,11 +54,11 @@ END_PROGRAM
 ";
 
 /// The `s7.toml` of the connection `press1` to the stand-in on `port`, whose blocks are the only
-/// users: no point, a retry every 100 ms.
-fn config_text(port: u16) -> String {
+/// users: no point, a retry every `retry_ms`.
+fn config_text(port: u16, retry_ms: u64) -> String {
     format!(
         "[[connections]]\nname = \"press1\"\nhost = \"127.0.0.1\"\nport = {port}\nslot = 1\n\
-         cycle_ms = 20\ntimeout_ms = 500\nretry_ms = 100\n"
+         cycle_ms = 20\ntimeout_ms = 500\nretry_ms = {retry_ms}\n"
     )
 }
 
@@ -72,8 +72,13 @@ struct Rig {
 
 impl Rig {
     /// The program with its connection started and allowed, the stand-in behaving as `behaviour`
-    /// and holding the data block 10: the bytes 0 to 15.
+    /// and holding the data block 10: the bytes 0 to 15, and a retry every 100 ms.
     fn start(behaviour: Behaviour) -> Self {
+        Self::start_retrying(behaviour, 100)
+    }
+
+    /// As [`Rig::start`], with a retry every `retry_ms`.
+    fn start_retrying(behaviour: Behaviour, retry_ms: u64) -> Self {
         let cpu = FakeCpu::start(behaviour);
         cpu.set(DATA_BLOCK, 10, &(0..16).collect::<Vec<u8>>());
         let mut harness =
@@ -87,7 +92,7 @@ impl Rig {
         harness
             .runtime_mut()
             .set_socket_allow_list(SocketAllowList::new(vec![entry], Vec::new()));
-        let config = parse_s7_toml(&config_text(port)).expect("the file is valid");
+        let config = parse_s7_toml(&config_text(port, retry_ms)).expect("the file is valid");
         harness
             .runtime_mut()
             .start_s7_connections(&config)
@@ -429,5 +434,81 @@ fn a_stop_forgets_the_request_and_shows_the_block_idle() {
         "{}",
         rig.text("Main.Reader.LastError")
     );
+    assert_eq!(rig.value("window[0]"), Value::Byte(4));
+}
+
+/// Specification 51 §7 item 6 at the scan. The worker panics as it takes the get's request, which
+/// it then holds and answers none; the runtime did not close the connection. Until a scan finds the
+/// worker the block stays `Busy`, as the premise of the rule. In the first scan after, the
+/// request fails: `Error` TRUE, `Busy` FALSE, `Done` FALSE, `ErrorID` `Other` and `LastError`
+/// `the connection's worker stopped`; the link is `Failed` with the same latest error, and the
+/// events are `request_failed` for `Main.Reader` and `closed` with the cause `Other`. The next
+/// worker connects after the retry, 1 s, and the next request is answered: bytes 4 to 7 of the
+/// data block, `Received` 4, over a second connection. Catches a block that stays `Busy` for
+/// ever, an error that shows a scan late or with another cause, a link that still reads
+/// `Connected`, and a stopped worker that is not replaced.
+#[test]
+fn a_block_whose_worker_stopped_fails_in_the_next_scan_and_is_not_busy() {
+    let mut rig = Rig::start_retrying(Behaviour::default(), 1_000);
+    rig.scan_until("the connection", |rig| {
+        rig.status().state == LinkKind::Connected
+    });
+    rig.harness
+        .runtime()
+        .s7_connections()
+        .panic_on_next_request();
+    rig.set("get_req", Value::Bool(true));
+    rig.scan();
+    rig.scan();
+    let deadline = Instant::now() + WAIT;
+    while !rig.harness.runtime().s7_connections().workers_ended() {
+        assert!(Instant::now() < deadline, "the worker panics on the request");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        rig.is("Main.Reader.Busy"),
+        "no scan has found the worker yet, so the block is still busy"
+    );
+
+    rig.scan();
+    assert!(rig.is("Main.Reader.Error"), "the error shows in this scan");
+    assert!(!rig.is("Main.Reader.Busy") && !rig.is("Main.Reader.Done"));
+    assert_eq!(rig.member("Main.Reader.ErrorID"), "Other");
+    assert_eq!(
+        rig.text("Main.Reader.LastError"),
+        "the connection's worker stopped"
+    );
+    let status = rig.status();
+    assert_eq!(status.state, LinkKind::Failed);
+    assert_eq!(
+        status.last_error.as_deref(),
+        Some("the connection's worker stopped")
+    );
+    let events: Vec<_> = rig
+        .events
+        .iter()
+        .filter(|event| event.event != "connected")
+        .map(|event| (event.event, event.block.as_deref(), event.error))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            ("request_failed", Some("Main.Reader"), Some("Other")),
+            ("closed", None, Some("Other")),
+        ]
+    );
+
+    rig.release_get();
+    rig.scan_until("the next worker's connection", |rig| {
+        rig.status().state == LinkKind::Connected
+    });
+    assert_eq!(rig.cpu.connections(), 2);
+    rig.ask_get("press1", "DB10.DBB4", 4);
+    assert!(
+        rig.is("Main.Reader.Done"),
+        "{}",
+        rig.text("Main.Reader.LastError")
+    );
+    assert_eq!(rig.value("Main.Reader.Received"), Value::UDInt(4));
     assert_eq!(rig.value("window[0]"), Value::Byte(4));
 }

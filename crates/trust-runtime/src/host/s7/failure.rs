@@ -220,6 +220,13 @@ impl Failure {
         };
         Self::new(cause, &text)
     }
+
+    /// The thread that runs a connection's points and its blocks' requests ended without the
+    /// runtime closing the connection (§7 item 6).
+    #[must_use]
+    pub fn worker_stopped() -> Self {
+        Self::new(Cause::Other, "the connection's worker stopped")
+    }
 }
 
 /// A time as the socket blocks' texts give their `Timeout`: a `TIME` literal, `T#5s`.
