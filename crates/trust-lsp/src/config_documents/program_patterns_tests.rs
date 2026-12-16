@@ -61,7 +61,32 @@ fn a_runtime_toml_without_the_servers_lists_holds_no_pattern() {
     let (listed, read) = patterns("[resource]\nname = \"Cell\"\n");
     assert_eq!(listed, Vec::new());
     assert_eq!(read.symbol_namespace, "");
+    assert_eq!(read.ads_max_string_bytes, Some(4096));
     assert_eq!(read.historian_mode, Some(RecordingMode::All));
+}
+
+/// The ADS server's `max_string_bytes` is read as the runtime reads it (specification 11, "ADS
+/// server runtime publication and lifecycle"): 8,192 where the file sets 8192, and 4,096, its
+/// default, where the file does not set it; none where the runtime refuses the file, as for 0, -1
+/// or the text `"8192"`. Catches the default read whatever the file sets, by which the editor
+/// listed a `STRING[5000]` that a limit of 8,192 publishes as matching nothing.
+#[test]
+fn runtime_toml_holds_the_ads_servers_string_limit_as_the_runtime_reads_it() {
+    let limit = |text: &str| patterns(text).1.ads_max_string_bytes;
+    assert_eq!(
+        limit("[runtime.ads_server]\nmax_string_bytes = 8192\n"),
+        Some(8192)
+    );
+    assert_eq!(
+        limit("[runtime.ads_server]\nexpose = [\"global.*\"]\n"),
+        Some(4096)
+    );
+    assert_eq!(limit("[runtime.ads_server]\nmax_string_bytes = 0\n"), None);
+    assert_eq!(limit("[runtime.ads_server]\nmax_string_bytes = -1\n"), None);
+    assert_eq!(
+        limit("[runtime.ads_server]\nmax_string_bytes = \"8192\"\n"),
+        None
+    );
 }
 
 /// `[runtime.observability] include` holds the historian's patterns, each as the runtime decodes
