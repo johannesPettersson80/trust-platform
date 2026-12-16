@@ -180,7 +180,11 @@ impl S7Subsystem {
     /// `closed` with no cause (§5 item 7, §8 item 2). A peer that the stop itself closes, a
     /// simulated CPU on a socket block of the same program, would otherwise end it first.
     pub(super) fn begin_stop(&self) {
-        for running in self.connections.iter().filter_map(|connection| connection.running.as_ref()) {
+        for running in self
+            .connections
+            .iter()
+            .filter_map(|connection| connection.running.as_ref())
+        {
             running.bridge.shared().close();
         }
     }
