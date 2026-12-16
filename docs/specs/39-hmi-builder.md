@@ -327,7 +327,8 @@ editor, Live mode and the runtime feed it the same way.
        design width when that fits the room, and otherwise is laid out by these rules at the
        room's width. The container grows downward to hold them.
      - **The process graphic.** The equipment, lines, images and pipes scale uniformly to the
-       inner width when they are wider (their texts keep their size, as before), whatever
+       inner width when they are wider (their texts keep their size, as before; the lettering
+       inside a symbol is part of its drawing and scales with it), whatever
        controls lie in them: the limit of 44 px for the controls of a block does not apply.
        A panel or group that holds an object a pipe ends at, or an instrument (`attach`,
        `measures`, `acts_on`) or the object it is joined to, is part of the process graphic: its
@@ -351,8 +352,8 @@ editor, Live mode and the runtime feed it the same way.
        the width less 32 px for a setpoint or numeric input of 80 px or more in height, less
        144 px for a lower one, less 82 px for a switch, half the width less 20 px for a selector,
        less 8 px for a slider; a mode selector has none), and otherwise wraps within the width
-       less 32 px over lines drawn above the control, each 18 px, with 8 px above them, and the
-       control grows by their height.
+       less 32 px over lines drawn above the control, level with its left edge, each 18 px, with
+       8 px above them, and the control grows by their height.
      - **Texts.** A text wraps at spaces into as many lines as the width needs; a word wider
        than the width breaks after the last letter that fits. Its line is 34 px high for the
        heading variant, 24 px for the body and 20 px for the caption, and its height is the
@@ -364,10 +365,12 @@ editor, Live mode and the runtime feed it the same way.
        state mark, priority and time, on the second its message, wrapping over two lines at
        most and then cut with an ellipsis. Acknowledge is a 44 × 44 px touch target at the end of
        the row, on rows that can be acknowledged. The tag, the value and the state are not
-       shown, and there are no column headings.
+       shown, and there are no column headings. The tabs, the filters and the page buttons keep
+       their size; each has a touch area 44 px high and at least 44 px wide about it, and their
+       rows are 44 px apart.
      - **Small blocks.** A display or indicator that is no wider than the inner width (a gauge,
        a bar, a value, a status) keeps its size and its place by the placing rule above; a wider
-       one scales uniformly to the inner width.
+       one scales uniformly to the inner width (a gauge's number scales with its dial).
    - **Previews.** In Design mode the top bar offers the screen sizes: the design size,
      1920 × 1080, 1280 × 800, 1024 × 768, tablet landscape 1180 × 820, tablet portrait
      820 × 1180, phone portrait 390 × 844 and phone landscape 844 × 390 (added on 16 December
@@ -502,7 +505,11 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
     - **Page area.** It is the screen less the top bar's row and the rows under it, at the full
       width of the screen. The page is laid out for that width by item 5, so a block never
       loses the width of a side bar; a row that appears or goes changes the height only, and
-      the page scrolls vertically when it is taller.
+      the page scrolls vertically when it is taller. In a browser whose scrollbars take room (a
+      desktop's), the area keeps the room of the scrollbar whether the page scrolls or not
+      (`scrollbar-gutter: stable`), so that the width the page is laid out for is the screen's
+      width less the scrollbar's, and does not change when the page grows taller than the area
+      or shorter.
     - **Popups, panels and dialogs.** A popup (item 9), a panel opened for equipment (§8.7) and a
       dialog (login, number entry, settings, an alarm) are no wider and no higher than the
       screen less 16 px; what is taller scrolls inside it. A popup or panel whose design size is
@@ -3147,16 +3154,19 @@ Every behaviour is test-first: the failing test before the code, the same test g
   row and the small blocks. In a browser, at 360 × 800, 390 × 844 and 844 × 390 (phone displays),
   on the equipment example and two more examples with pages of a process graphic, a trend and an
   alarm list: the document and no block scrolls sideways; every touch target has an area of at
-  least 44 × 44 px; each text is drawn at its design size and at least 14 px; the blocks that take
-  the width are the area's width less 32 px wide; the alarm list's rows have two lines with
-  Acknowledge 44 × 44 px; no part of the top bar, its rows, the drawer, a popup, a dialog or a
-  notice lies past the screen's edge; the menu button's name, `aria-expanded` and keyboard use;
-  what closes the drawer; the drawer at 844 × 390; a popup within the screen less 16 px, and one
-  that a window 390 px high is too short for, at 844 × 390, with its header in view and its body
-  scrolling; an expanded trend drawn at the size of the room it has; and at 1280 × 800,
-  1024 × 768, 820 × 1180, 768 × 1024 and 600 × 900, which are no phone displays, the top bar, the
-  navigation, the page area and the page's boxes in the boxes they had before the phone rules, and
-  at all of these but 844 × 390 a popup.
+  least 44 × 44 px; each text is drawn at its design size and at least 14 px (the lettering of a
+  symbol, and the number of a gauge that was scaled, scale with their drawing); the blocks that
+  take the width are the area's width less 32 px wide; the alarm list's rows have two lines with
+  Acknowledge 44 × 44 px, and its tabs, filters and page buttons touch areas 44 px high; no part
+  of the top bar, its rows, the drawer, a popup, a dialog or a notice lies past the screen's edge;
+  the menu button's name, `aria-expanded` and keyboard use; what closes the drawer; the drawer at
+  844 × 390; a popup within the screen less 16 px, and one that a window 390 px high is too short
+  for, at 844 × 390, with its header in view and its body scrolling; an expanded trend drawn at
+  the size of the room it has; in a window 500 px wide of a desktop browser whose scrollbars take
+  room, the page laid out for the width the scrollbar leaves, second after second; and at
+  1280 × 800, 1180 × 820, 1024 × 768, 820 × 1180, 768 × 1024, 600 × 900 and 900 × 480, which are
+  no phone displays, the top bar, the navigation, the page area and the page's boxes in the boxes
+  they had before the phone rules, and at all of these but 844 × 390 a popup.
 - **Routing:** route computation.
 - **Generation:** both directions, including repeated runs.
 - **VS Code:** integration tests registered in `editors/vscode/src/test/suite/index.ts`.
@@ -3408,8 +3418,8 @@ equipment: a panel or group whose objects are joined by pipes or instruments sca
 instead of flowing as a row, because moving its objects against each other would cut their pipes;
 blocks start at the top and move down below the blocks above them, so that a block that shrank
 leaves no gap; the alarm list on a phone shows no column headings, tag, value or state, so it
-cannot be sorted by a heading there, and its tabs and filters stand in rows of 32 px and 28 px
-pills; a label that does not fit goes above its control in lines of 18 px, a button's text wraps
+cannot be sorted by a heading there, and its tabs and filters are pills of 32 px and 28 px with touch
+areas 44 px high; a label that does not fit goes above its control in lines of 18 px, a button's text wraps
 in lines of 20 px, and a text's lines are 34, 24 and 20 px high; a text wider than the room
 wraps, and a bound text keeps one line since the layout does not depend on values.
 

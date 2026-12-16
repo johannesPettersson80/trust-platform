@@ -6040,6 +6040,7 @@ ${MENU_CSS}`;
   .hmi-popup { width: min(var(--hmi-popup-width, 100%), calc(100vw - ${POPUP_MARGIN}px)); max-width: none; }
   .hmi-popup-header button { min-width: 44px; height: 44px; }
   .hmi-pinned { right: 8px; bottom: 8px; max-width: calc(100vw - ${POPUP_MARGIN}px); }
+  .hmi-popup-surface.hmi-scroll { scrollbar-gutter: stable; }
 }
 `;
   var Popups = class {
@@ -6420,6 +6421,8 @@ ${MENU_CSS}`;
 .hmi-surface > svg { display: block; width: 100%; height: 100%; }
 .hmi-surface.hmi-scroll { overflow: auto; }
 .hmi-surface.hmi-scroll > svg { width: auto; height: auto; }
+/* The width a page is laid out for must not depend on whether its scrollbar shows (\xA74 item 5). */
+@media ${PHONE_QUERY} { .hmi-surface.hmi-scroll { scrollbar-gutter: stable; } }
 .hmi-message { box-sizing: border-box; min-height: 100%; display: grid; place-items: center; padding: 32px; }
 .hmi-message section { max-width: 720px; padding: 28px 32px; border-radius: 16px; background: var(--hmi-surface); border: 1px solid var(--hmi-border); }
 .hmi-message h1 { margin: 0 0 12px; font: 650 22px var(--hmi-font); color: var(--hmi-text); }

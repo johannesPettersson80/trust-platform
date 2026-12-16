@@ -10,7 +10,8 @@
   its objects flow in rows; a control stays at least 44 pixels high, gets narrower only and wraps its
   label instead of cutting it; the process graphic scales as a whole, and every touch target in it
   keeps a touch area of 44 × 44 pixels, a press going to the nearer drawing where areas overlap.
-  The alarm list has rows of two lines with a 44 × 44 pixel **Acknowledge** button. The top bar keeps its title, a
+  The alarm list has rows of two lines with a 44 × 44 pixel **Acknowledge** button, and its tabs, filters and page
+  buttons have touch areas 44 pixels high. The top bar keeps its title, a
   shorter alarm counter and **Silence** in its row, with the SIMULATION badge and the newest alarm
   in rows under it. Popups, equipment panels and dialogs are no wider or higher than the screen less
   a margin, with their buttons at 44 pixels. The new word "Menu" is translated in the display's

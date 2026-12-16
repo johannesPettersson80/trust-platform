@@ -21,7 +21,7 @@ import { PlacedFaceplates } from "./placedFaceplates";
 import { SETTINGS_CSS } from "./settings";
 import { POPUP_CSS, Popups } from "./popups";
 import { designPoint, parseMessage, socketUrl, trendSpans } from "./shared";
-import { isPhone } from "./shell";
+import { isPhone, PHONE_QUERY } from "./shell";
 import { pressedObject } from "../drawing/touch";
 import { displaySpeech, say, setSpeech, translate } from "../drawing/speech";
 
@@ -180,6 +180,8 @@ const DISPLAY_CSS = `
 .hmi-surface > svg { display: block; width: 100%; height: 100%; }
 .hmi-surface.hmi-scroll { overflow: auto; }
 .hmi-surface.hmi-scroll > svg { width: auto; height: auto; }
+/* The width a page is laid out for must not depend on whether its scrollbar shows (§4 item 5). */
+@media ${PHONE_QUERY} { .hmi-surface.hmi-scroll { scrollbar-gutter: stable; } }
 .hmi-message { box-sizing: border-box; min-height: 100%; display: grid; place-items: center; padding: 32px; }
 .hmi-message section { max-width: 720px; padding: 28px 32px; border-radius: 16px; background: var(--hmi-surface); border: 1px solid var(--hmi-border); }
 .hmi-message h1 { margin: 0 0 12px; font: 650 22px var(--hmi-font); color: var(--hmi-text); }

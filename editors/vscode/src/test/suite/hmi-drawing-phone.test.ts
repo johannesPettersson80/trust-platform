@@ -96,8 +96,9 @@ suite("HMI drawing: the drawers on a phone display", () => {
   });
 
   test("the label of a control that does not fit its place stands over lines of its own above the control", () => {
-    // 200 × 108: the control is 64 px high under 8 + 2 × 18 = 44 px of label, two lines at x = 16 whose
-    // baselines are 8 + 18 - 4 = 22 and 40; the control itself is drawn under them, moved down by 44 px.
+    // 200 × 108: the control is 64 px high under 8 + 2 × 18 = 44 px of label, two lines level with the
+    // control's left edge, x = 0, whose baselines are 8 + 18 - 4 = 22 and 40; the control itself is drawn
+    // under them, moved down by 44 px.
     const long = object("sp", "setpoint", [0, 0], [200, 108], {
       label: "Supply air temperature setpoint",
       caption: ["Supply air temperature", "setpoint"],
@@ -107,8 +108,8 @@ suite("HMI drawing: the drawers on a phone display", () => {
     assert.deepStrictEqual(
       caption.map((line) => [line.text, line.attrs.x, line.attrs.y]),
       [
-        ["Supply air temperature", "16", "22"],
-        ["setpoint", "16", "40"],
+        ["Supply air temperature", "0", "22"],
+        ["setpoint", "0", "40"],
       ],
     );
     const body = findAll(node, (child) => child.tag === "g" && child.attrs.transform === "translate(0 44)");
@@ -190,7 +191,7 @@ suite("HMI drawing: the alarm list on a phone display", () => {
     // The tabs' words and widths (14 px, weight 700, plus 20 px): "Active 2" 76 px, "Shelved 1" 85, "Suppressed 0"
     // 115, "Out of service 1" 125. In the 358 - 32 = 326 px between the paddings, with 6 px between them:
     // 76 + 6 + 85 + 6 + 115 = 288 fit one row and the fourth, 288 + 6 + 125 = 419, starts the next:
-    // x = 16, 98, 189 and, 38 px lower, 16.
+    // x = 16, 98, 189 and, 44 px lower (a row is as high as a touch area), 16.
     const tabs = parts(node, "alarm-tab").map((tab) => tab.children[0]);
     assert.deepStrictEqual(
       tabs.map((tab) => [tab.attrs.x, tab.attrs.y, tab.attrs.width]),
@@ -198,28 +199,28 @@ suite("HMI drawing: the alarm list on a phone display", () => {
         ["16", "8", "76"],
         ["98", "8", "85"],
         ["189", "8", "115"],
-        ["16", "46", "125"],
+        ["16", "52", "125"],
       ],
     );
     // The chips (14 px, weight 600, plus 24 px) are 72, 55, 79, 52, 142 and 97 px wide: the first four fit
     // one row, 72 + 6 + 55 + 6 + 79 + 6 + 52 = 276, the fifth, 276 + 6 + 142 = 424, starts the next. They start
-    // at 8 + 2 × 38 + 4 = 88 and take 2 × 34 = 68 px, so the rows start at 88 + 68 + 4 = 160.
+    // at 8 + 2 × 44 + 4 = 100 and take 2 × 44 = 88 px, so the rows start at 100 + 88 + 4 = 192.
     const chips = parts(node, "alarm-filter").map((chip) => chip.children[0]);
     assert.deepStrictEqual(
       chips.map((chip) => [chip.attrs.x, chip.attrs.y]),
       [
-        ["16", "88"],
-        ["94", "88"],
-        ["155", "88"],
-        ["240", "88"],
-        ["16", "122"],
-        ["164", "122"],
+        ["16", "100"],
+        ["94", "100"],
+        ["155", "100"],
+        ["240", "100"],
+        ["16", "144"],
+        ["164", "144"],
       ],
     );
     const rows = parts(node, "alarm-row");
     assert.deepStrictEqual(
       rows.map((row) => row.children[0].attrs.y),
-      ["160", "244"],
+      ["192", "276"],
     );
     assert.deepStrictEqual(
       rows.map((row) => row.attrs["data-alarm"]),
@@ -250,11 +251,11 @@ suite("HMI drawing: the alarm list on a phone display", () => {
   test("Acknowledge is a 44 × 44 px target at the end of the row, on a row that can be acknowledged", () => {
     const node = alarmList({ summary: summary([OVERFLOW, LEVEL]) });
     const [overflow, level] = parts(node, "alarm-row");
-    // x = 358 - 16 - 44 = 298, y = 160 + (84 - 44) / 2 = 180.
+    // x = 358 - 16 - 44 = 298, y = 192 + (84 - 44) / 2 = 212.
     const target = parts(overflow, "acknowledge-target");
     assert.deepStrictEqual(
       target.map((box) => [box.attrs.x, box.attrs.y, box.attrs.width, box.attrs.height]),
-      [["298", "180", "44", "44"]],
+      [["298", "212", "44", "44"]],
     );
     const action = findAll(overflow, (child) => child.attrs["data-alarm-action"] === "acknowledge");
     assert.deepStrictEqual(
@@ -270,7 +271,7 @@ suite("HMI drawing: the alarm list on a phone display", () => {
 
   test("rows that do not fit the list's height are paged, and the pager is at its foot", () => {
     const many = [OVERFLOW, LEVEL, alarm("A.One", "One", "low", false, 2), alarm("A.Two", "Two", "low", false, 3)];
-    // 500 px high: with a pager 48 px at the foot (500 - 160 - 48) / 84 = 3.5, so three rows to a page of four.
+    // 500 px high: with a pager 48 px at the foot (500 - 192 - 48) / 84 = 3.1, so three rows to a page of four.
     const node = alarmList({ summary: summary(many) });
     assert.strictEqual(parts(node, "alarm-row").length, 3);
     const pager = parts(node, "alarm-page");
@@ -280,7 +281,41 @@ suite("HMI drawing: the alarm list on a phone display", () => {
       pager.map((button) => button.children[0].attrs.y),
       ["456", "456"],
     );
-    // 500 px hold three rows of the two (500 - 160 - 8) / 84 = 3.95: no pager.
+    // 500 px hold three rows of the two (500 - 192 - 8) / 84 = 3.6: no pager.
     assert.strictEqual(parts(alarmList({ summary: summary([OVERFLOW, LEVEL]) }), "alarm-page").length, 0);
+  });
+
+  test("a tab, a filter and a page button have an invisible touch area 44 px high about their pill, at least 44 px wide", () => {
+    const many = [OVERFLOW, LEVEL, alarm("A.One", "One", "low", false, 2), alarm("A.Two", "Two", "low", false, 3)];
+    const node = alarmList({ summary: summary(many) });
+    // Four tabs, six filters and the two page buttons (the previous one drawn disabled on the first page).
+    const groups = [
+      ...parts(node, "alarm-tab").map((group) => ["tab", group] as const),
+      ...parts(node, "alarm-filter").map((group) => ["filter", group] as const),
+      ...parts(node, "alarm-page").map((group) => ["page button", group] as const),
+    ];
+    assert.deepStrictEqual(
+      ["tab", "filter", "page button"].map((kind) => groups.filter(([name]) => name === kind).length),
+      [4, 6, 2],
+    );
+    const number = (node: SvgNode, key: string): number => Number(node.attrs[key]);
+    for (const [kind, group] of groups) {
+      const pill = group.children[0];
+      const area = findAll(group, (child) => child.attrs["data-part"] === "tap-target");
+      assert.strictEqual(area.length, 1, `a ${kind} has one touch area`);
+      const [x, y, width, height] = ["x", "y", "width", "height"].map((key) => number(area[0], key));
+      assert.strictEqual(height, 44, `a ${kind}'s touch area is 44 px high`);
+      assert.ok(width >= 44, `a ${kind}'s touch area is at least 44 px wide`);
+      // About the pill: the same centre, as 44 - 32 = 12 px more in all, 6 above and 6 below, for a tab.
+      assert.strictEqual(x + width / 2, number(pill, "x") + number(pill, "width") / 2, `a ${kind}: the centres' x`);
+      assert.strictEqual(y + height / 2, number(pill, "y") + number(pill, "height") / 2, `a ${kind}: the centres' y`);
+    }
+    // The first tab, "Active 4": 14 px, weight 700, is 57.13 px of the font's widths and 20 px more, so its pill is
+    // 77 × 32 px at (16, 8) and its area is 77 × 44 px at (16, 8 - 6) = (16, 2).
+    const first = findAll(parts(node, "alarm-tab")[0], (child) => child.attrs["data-part"] === "tap-target")[0];
+    assert.deepStrictEqual(
+      ["x", "y", "width", "height"].map((key) => first.attrs[key]),
+      ["16", "2", "77", "44"],
+    );
   });
 });

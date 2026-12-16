@@ -343,7 +343,8 @@ tabs, as before. On a phone display:
   - The alarm list shows each alarm as a row of two lines: its mark, its priority and its time on
     the first, its message, which wraps, on the second. **Acknowledge** is a button of 44 × 44
     pixels at the end of the row, on the alarms that can be acknowledged. The tag, the value and
-    the state are left out; open the alarm for them.
+    the state are left out; open the alarm for them. Its tabs, filters and page buttons have
+    touch areas 44 pixels high.
   - A gauge, a bar or a value that is no wider than the screen keeps its size.
 - **The top bar fits the row.** It keeps the title and the alarm counter. The counter shows its
   mark and the number of alarms, and screen readers still read "3 alarms". While an alarm

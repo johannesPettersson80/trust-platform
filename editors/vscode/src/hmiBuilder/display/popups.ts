@@ -56,6 +56,7 @@ export const POPUP_CSS = `
   .hmi-popup { width: min(var(--hmi-popup-width, 100%), calc(100vw - ${POPUP_MARGIN}px)); max-width: none; }
   .hmi-popup-header button { min-width: 44px; height: 44px; }
   .hmi-pinned { right: 8px; bottom: 8px; max-width: calc(100vw - ${POPUP_MARGIN}px); }
+  .hmi-popup-surface.hmi-scroll { scrollbar-gutter: stable; }
 }
 `;
 

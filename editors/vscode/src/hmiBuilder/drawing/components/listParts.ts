@@ -33,7 +33,16 @@ const BUTTON = { width: 40, height: 36 };
  * usable button names the first row of its page in `data-page-first`, so the display only has to
  * remember it.
  */
-export function pager(kind: string, first: number, shown: number, total: number, right: number, top: number): SvgNode {
+export function pager(
+  kind: string,
+  first: number,
+  shown: number,
+  total: number,
+  right: number,
+  top: number,
+  /** On a phone display (§4 item 5): the height and the least width of each button's invisible touch area. */
+  touch?: number,
+): SvgNode {
   const page = (direction: "previous" | "next", left: number, target: number | undefined): SvgNode => {
     const usable = target !== undefined;
     return el(
@@ -63,6 +72,18 @@ export function pager(kind: string, first: number, shown: number, total: number,
           "font-weight": 700,
           "text-anchor": "middle",
         }),
+        ...(touch === undefined
+          ? []
+          : [
+              el("rect", {
+                "data-part": "tap-target",
+                x: left - (Math.max(touch, BUTTON.width) - BUTTON.width) / 2,
+                y: top - (touch - BUTTON.height) / 2,
+                width: Math.max(touch, BUTTON.width),
+                height: touch,
+                fill: "transparent",
+              }),
+            ]),
       ],
     );
   };

@@ -19,10 +19,24 @@ const ROW = 84;
 const MESSAGE_LINE = 20;
 /** The touch target of Acknowledge. */
 const TARGET = 44;
-/** The tabs' and the chips' pills, and the pitch of their rows. */
-const TAB = { height: 32, pitch: 38 };
-const CHIP = { height: 28, pitch: 34 };
+/** The tabs' and the chips' pills, and the pitch of their rows: a row is as high as a touch area, which each pill
+ * has about itself, at least 44 px high (§4 item 5). */
+const TAB = { height: 32, pitch: TARGET };
+const CHIP = { height: 28, pitch: TARGET };
 const GAP = 6;
+
+/** The invisible touch area of a pill: its width, or 44 px where that is more, about the pill, 44 px high. */
+function tapTarget(x: number, pillTop: number, pillHeight: number, pillWidth: number): SvgNode {
+  const width = Math.max(TARGET, pillWidth);
+  return el("rect", {
+    "data-part": "tap-target",
+    x: x - (width - pillWidth) / 2,
+    y: pillTop - (TARGET - pillHeight) / 2,
+    width,
+    height: TARGET,
+    fill: "transparent",
+  });
+}
 
 /** What the wide list worked out, which the narrow one draws. */
 interface Narrow {
@@ -92,6 +106,7 @@ export function drawNarrowAlarmList(object: HmiObjectModel, frame: DrawFrame, da
             "font-weight": selected ? 700 : 550,
             "text-anchor": "middle",
           }),
+          tapTarget(x, 8 + y, TAB.height, tabWidths[index]),
         ],
       ),
     );
@@ -130,6 +145,7 @@ export function drawNarrowAlarmList(object: HmiObjectModel, frame: DrawFrame, da
             "font-weight": 600,
             "text-anchor": "middle",
           }),
+          tapTarget(x, chipsTop + y, CHIP.height, chipWidths[index]),
         ],
       ),
     );
@@ -151,7 +167,7 @@ export function drawNarrowAlarmList(object: HmiObjectModel, frame: DrawFrame, da
   const first = Math.min(Math.max(0, view.first ?? 0), lastPage);
   const shown = rows.slice(first, first + capacity);
   if (paged)
-    children.push(pager("alarm", first, shown.length, rows.length, width - LIST_PAD, height - LIST_FOOTER + 4));
+    children.push(pager("alarm", first, shown.length, rows.length, width - LIST_PAD, height - LIST_FOOTER + 4, TARGET));
   if (shown.length === 0) {
     children.push(
       text(data.empty, {

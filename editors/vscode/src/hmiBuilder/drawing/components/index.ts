@@ -68,7 +68,8 @@ export function drawObject(object: HmiObjectModel, frame: DrawFrame): SvgNode {
 }
 
 /** A control whose label did not fit its place on a phone display (§4 item 5): the label's lines
- * above the control, which is drawn without its label in the room below them. */
+ * above the control, level with its left edge, which is drawn without its label in the room below
+ * them. */
 function withCaption(object: HmiObjectModel, draw: Drawer, frame: DrawFrame): SvgNode {
   const lines = object.caption ?? [];
   const above = captionHeight(lines);
@@ -80,7 +81,7 @@ function withCaption(object: HmiObjectModel, draw: Drawer, frame: DrawFrame): Sv
       el("rect", { "data-part": "target", x: 0, y: 0, width, height: above, fill: "transparent" }),
       ...lines.map((line, index) =>
         text(line, {
-          x: 16,
+          x: 0,
           y: CAPTION.top + (index + 1) * CAPTION.line - 4,
           fill: token("muted"),
           "font-size": CAPTION.size,

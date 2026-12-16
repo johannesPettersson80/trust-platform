@@ -4345,7 +4345,7 @@ var TrustHmiDrawing = (() => {
   }
   var PAGER_WIDTH = 204;
   var BUTTON2 = { width: 40, height: 36 };
-  function pager(kind, first, shown, total, right, top) {
+  function pager(kind, first, shown, total, right, top, touch) {
     const page = (direction, left, target) => {
       const usable = target !== void 0;
       return el(
@@ -4374,7 +4374,17 @@ var TrustHmiDrawing = (() => {
             "font-size": 20,
             "font-weight": 700,
             "text-anchor": "middle"
-          })
+          }),
+          ...touch === void 0 ? [] : [
+            el("rect", {
+              "data-part": "tap-target",
+              x: left - (Math.max(touch, BUTTON2.width) - BUTTON2.width) / 2,
+              y: top - (touch - BUTTON2.height) / 2,
+              width: Math.max(touch, BUTTON2.width),
+              height: touch,
+              fill: "transparent"
+            })
+          ]
         ]
       );
     };
@@ -4400,9 +4410,20 @@ var TrustHmiDrawing = (() => {
   var ROW = 84;
   var MESSAGE_LINE = 20;
   var TARGET = 44;
-  var TAB = { height: 32, pitch: 38 };
-  var CHIP = { height: 28, pitch: 34 };
+  var TAB = { height: 32, pitch: TARGET };
+  var CHIP = { height: 28, pitch: TARGET };
   var GAP = 6;
+  function tapTarget(x, pillTop, pillHeight, pillWidth) {
+    const width = Math.max(TARGET, pillWidth);
+    return el("rect", {
+      "data-part": "tap-target",
+      x: x - (width - pillWidth) / 2,
+      y: pillTop - (TARGET - pillHeight) / 2,
+      width,
+      height: TARGET,
+      fill: "transparent"
+    });
+  }
   function flow2(widths, width, pitch) {
     const room = width - 2 * LIST_PAD;
     const at = [];
@@ -4450,7 +4471,8 @@ var TrustHmiDrawing = (() => {
               "font-size": 14,
               "font-weight": selected ? 700 : 550,
               "text-anchor": "middle"
-            })
+            }),
+            tapTarget(x, 8 + y, TAB.height, tabWidths[index])
           ]
         )
       );
@@ -4488,7 +4510,8 @@ var TrustHmiDrawing = (() => {
               "font-size": 14,
               "font-weight": 600,
               "text-anchor": "middle"
-            })
+            }),
+            tapTarget(x, chipsTop + y, CHIP.height, chipWidths[index])
           ]
         )
       );
@@ -4507,7 +4530,7 @@ var TrustHmiDrawing = (() => {
     const first = Math.min(Math.max(0, view.first ?? 0), lastPage);
     const shown = rows.slice(first, first + capacity);
     if (paged)
-      children.push(pager("alarm", first, shown.length, rows.length, width - LIST_PAD, height - LIST_FOOTER + 4));
+      children.push(pager("alarm", first, shown.length, rows.length, width - LIST_PAD, height - LIST_FOOTER + 4, TARGET));
     if (shown.length === 0) {
       children.push(
         text(data.empty, {
@@ -7518,7 +7541,7 @@ var TrustHmiDrawing = (() => {
         el("rect", { "data-part": "target", x: 0, y: 0, width, height: above, fill: "transparent" }),
         ...lines.map(
           (line, index) => text(line, {
-            x: 16,
+            x: 0,
             y: CAPTION.top + (index + 1) * CAPTION.line - 4,
             fill: token("muted"),
             "font-size": CAPTION.size,
