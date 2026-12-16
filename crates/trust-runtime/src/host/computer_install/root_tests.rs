@@ -117,9 +117,9 @@ fn sudo_asks_for_the_password_after_a_sign_in_with_a_key() {
 fn a_user_whom_sudo_refuses_and_a_computer_without_sudo_are_refused() {
     // TARGET-11, word for word. Without `sudo` (the shell's status 127) no password is asked
     // for, since none would help.
-    let mut asked = 0;
+    let asked = std::cell::Cell::new(0);
     let mut ask = || {
-        asked += 1;
+        asked.set(asked.get() + 1);
         Some(String::from("wrong"))
     };
     let mut remote = computer(vec![status(1), status(1)]);
@@ -127,13 +127,13 @@ fn a_user_whom_sudo_refuses_and_a_computer_without_sudo_are_refused() {
         find_root(&mut remote, false, None, &mut ask, "debian", "bbb.local"),
         Err(String::from(REFUSED))
     );
-    assert_eq!(asked, 1);
+    assert_eq!(asked.get(), 1);
     let mut remote = computer(vec![status(127)]);
     assert_eq!(
         find_root(&mut remote, false, None, &mut ask, "debian", "bbb.local"),
         Err(String::from(REFUSED))
     );
-    assert_eq!(asked, 1);
+    assert_eq!(asked.get(), 1);
     let mut nobody = || None;
     let mut remote = computer(vec![status(1)]);
     assert_eq!(

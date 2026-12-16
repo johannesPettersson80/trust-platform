@@ -550,10 +550,12 @@ fn an_update_whose_runtime_does_not_answer_goes_back_to_the_previous_release() {
     let back = &computer.root_scripts.last().unwrap().1;
     assert!(back.contains("ln -sfn '/opt/trust/releases/0.45.0'/trust-runtime"));
     assert!(back.contains("systemctl start trust-runtime@plc.service"));
+    // Nothing is pruned: the release that runs again and the ones beside it stay. Only the
+    // folder that a release is unpacked into, `.<version>.new`, is ever removed on the way.
     assert!(computer
         .root_scripts
         .iter()
-        .all(|(_, script)| !script.contains("rm -rf")));
+        .all(|(_, script)| !script.contains("rm -rf -- '/opt/trust/releases/0")));
 }
 
 #[test]
@@ -598,7 +600,9 @@ fn a_removal_keeps_the_projects_unless_asked_to_delete_them() {
         assert!(script.contains("systemctl disable --now trust-runtime@line2.service || true"));
         assert!(!script.contains("/var/opt/trust"));
     }
-    remove(&mut connector, &mut tools, &mut person(), &target(), true).unwrap();
+    // A removal adds no key, so the second one signs in with the password again.
+    let mut again = self::person();
+    remove(&mut connector, &mut tools, &mut again, &target(), true).unwrap();
     let computer = connector.computer.borrow();
     assert!(computer
         .root_scripts
