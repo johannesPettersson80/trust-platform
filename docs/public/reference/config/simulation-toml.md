@@ -286,7 +286,8 @@ file order.
 `set_sensor_bias` adds its value to the model's output, in model units, after
 `[plants.validity]` has checked it and before measurement effects and
 `output_scale`. A `set_parameter` value outside the range that the model
-allows, such as a `time_constant_s` of 0, faults the plant when the event acts.
+gives the parameter, such as a `time_constant_s` of 0, refuses the file, with
+the plant, the event's time, the parameter and its range.
 `reset_plant` restores the plant's initial state, actuator, delays and random
 streams and undoes its earlier `set_parameter` and `set_sensor_bias` events,
 but not the simulation time.

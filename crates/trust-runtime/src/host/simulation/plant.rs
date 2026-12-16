@@ -88,8 +88,9 @@ use section::{ActuatorFeedbackTarget, PlantParametersSection};
 use status::TraceBuffer;
 use uncertainty::{UncertaintyConfig, UncertaintySection, UncertaintyState};
 use validation::{
-    apply_parameter_overrides, apply_parameter_uncertainties, channel_setting, checked_step,
-    finite, invalid, model_supports_parameter, parse_addresses, valid_id,
+    apply_parameter_overrides, apply_parameter_uncertainties, channel_setting,
+    check_parameter_event, checked_step, finite, invalid, model_supports_parameter,
+    parse_addresses, valid_id,
 };
 use validity::{ValidityConfig, ValiditySection};
 
@@ -239,15 +240,11 @@ pub(super) fn build_config(
             plant.command_sources.len() == 1,
         )?);
         if let Some(PlantEventConfig {
-            action: PlantEventAction::SetParameter { parameter, .. },
-            ..
+            at_nanos,
+            action: PlantEventAction::SetParameter { parameter, value },
         }) = plant.events.last()
-            && !model_supports_parameter(&plant.model, parameter)
         {
-            return invalid(format!(
-                "plant '{}' has no parameter '{parameter}'",
-                plant.id
-            ));
+            check_parameter_event(&plant.id, &plant.model, *at_nanos, parameter, *value)?;
         }
     }
     for plant in &mut plants {

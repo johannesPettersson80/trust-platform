@@ -340,7 +340,13 @@ The supported kinds are:
 - `reset_plant`.
 
 `set_state` and `add_state` require an in-range state `channel` and `value`.
-`set_parameter` requires `parameter` and `value`. `set_sensor_bias` requires an
+`set_parameter` requires `parameter` and `value`, and the value shall lie in the
+range that Section 7 gives the parameter, such as a `time_constant_s` above
+zero: a value outside it rejects configuration, naming the plant, the event,
+the parameter, the value and the range. An uncertainty effect that later takes
+the parameter out of its range is a simulation fault (Section 12). (16 December
+2026, checklist G616: such a value loaded and faulted the plant only when its
+event acted.) `set_sensor_bias` requires an
 in-range output `channel` and `value`. `stick_actuator`, `release_actuator`, and
 `reset_plant` accept none of those three fields. An unknown field or a field not
 owned by the selected kind rejects configuration. An event targeting a disabled

@@ -73,6 +73,45 @@ pub(super) fn model_supports_parameter(model: &PlantModelConfig, parameter: &str
     parameter_value(model, parameter).is_some()
 }
 
+/// Refuses the `set_parameter` event of plant `id` at `at_nanos` unless `parameter` names a
+/// parameter of `model` and `value` lies in the range that specification 46 §7 gives it (§3.6): the
+/// refusal names the plant, the event, the parameter, the value and the range. An uncertainty that
+/// takes the parameter out of its range later still faults the plant when it acts (§12).
+pub(super) fn check_parameter_event(
+    id: &str,
+    model: &PlantModelConfig,
+    at_nanos: i64,
+    parameter: &str,
+    value: f64,
+) -> Result<(), RuntimeError> {
+    let mut changed = model.clone();
+    if !set_parameter(&mut changed, parameter, value) {
+        return invalid(format!("plant '{id}' has no parameter '{parameter}'"));
+    }
+    if validate_effective_model(&changed).is_ok() {
+        return Ok(());
+    }
+    let range = match parameter {
+        "time_constant_s"
+        | "natural_frequency_rad_s"
+        | "area_m2"
+        | "inertia_kg_m2"
+        | "friction_smoothing_rad_s" => "above 0",
+        "damping_ratio"
+        | "dead_time_s"
+        | "outflow_coefficient_m2_sqrt_m_per_s"
+        | "gravity_torque_nm"
+        | "viscous_friction_nm_s_per_rad"
+        | "coulomb_friction_nm" => "at least 0",
+        _ => "in the range of its model",
+    };
+    invalid(format!(
+        "plant '{id}': the set_parameter event at {} ms sets {parameter} to {value}, which must be \
+         {range}",
+        at_nanos / 1_000_000
+    ))
+}
+
 pub(super) fn apply_parameter_overrides(
     model: &mut PlantModelConfig,
     events: &[super::events::PlantEventConfig],
