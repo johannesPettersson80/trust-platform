@@ -16,6 +16,8 @@ mod io_drivers;
 mod key_path;
 mod program_names;
 mod program_patterns;
+#[cfg(test)]
+mod reference_tables;
 mod refusal;
 mod settings_file;
 

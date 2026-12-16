@@ -48,7 +48,7 @@ impl PlantInstance {
         let trace = TraceBuffer::new(
             trace_capacity,
             &config.id,
-            config.model.kind(),
+            config.model_name(),
             config.command_sources.len(),
             state.len(),
             output_count,
@@ -124,7 +124,7 @@ impl PlantInstance {
                 format!(
                     "plant '{}' model '{}' at {} ns substep {} plant advance failed: {error}",
                     self.config.id,
-                    self.config.model.kind(),
+                    self.config.model_name(),
                     self.model_time_nanos,
                     self.last_substeps
                 )
@@ -228,6 +228,7 @@ impl PlantInstance {
                         output_bias,
                         dead_time_s,
                         initial_delayed_input,
+                        ..
                     } => advance_fopdt(
                         &mut self.state[0],
                         self.model_time_nanos,
@@ -241,9 +242,15 @@ impl PlantInstance {
                         *initial_delayed_input,
                     ),
                     PlantModelConfig::Integrator {
-                        gain, input_bias, ..
+                        gain,
+                        input_bias,
+                        state_minimum,
+                        state_maximum,
+                        ..
                     } => {
-                        self.state[0] += h * gain * (self.latest_applied_input[0] - input_bias);
+                        let completed =
+                            self.state[0] + h * gain * (self.latest_applied_input[0] - input_bias);
+                        self.state[0] = model::bounded(completed, *state_minimum, *state_maximum);
                     }
                     PlantModelConfig::IntegratorDeadTime {
                         gain,

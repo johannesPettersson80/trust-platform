@@ -406,7 +406,7 @@ fn offline_service_endpoints(
             health: "configured_policy".to_string(),
             detail: "Configured in ADS project config; runtime is not running.".to_string(),
             live: None,
-            params: Some(ads_client_params(config)),
+            params: Some(ads_client_params(&settings.ads_client, config)),
             children: Vec::new(),
             owned: true,
             supports_test: true,
@@ -428,7 +428,7 @@ fn offline_service_endpoints(
             detail: "Configured in OPC UA client project config; runtime is not running."
                 .to_string(),
             live: None,
-            params: Some(opcua_client_params(config)),
+            params: Some(opcua_client_params(&settings.opcua_client, config)),
             children: Vec::new(),
             owned: true,
             supports_test: true,

@@ -7,8 +7,8 @@ use smol_str::SmolStr;
 use trust_runtime_services::events::EVENT_STORE_CAPACITY;
 
 use crate::config::{
-    MeshRole, RuntimeCloudLinkPreferenceRule, RuntimeCloudProfile, RuntimeCloudWanAllowRule,
-    RuntimeConfig, WebAuthMode,
+    AdsRuntimeConfig, MeshRole, OpcUaClientRuntimeConfig, RuntimeCloudLinkPreferenceRule,
+    RuntimeCloudProfile, RuntimeCloudWanAllowRule, RuntimeConfig, WebAuthMode,
 };
 use crate::execution_backend::ExecutionBackendSource;
 use crate::linux_rt::LinuxRtConfig;
@@ -34,6 +34,13 @@ pub struct RuntimeSettings {
     pub runtime_cloud: RuntimeCloudSettings,
     pub realtime: LinuxRtConfig,
     pub opcua: OpcUaSettings,
+    /// The ADS client's section of `runtime.toml`, `[runtime.ads]`, which the fleet topology gives
+    /// beside the client's connections (specification 11, fleet endpoint parameters). A running
+    /// runtime keeps the one that it started with, as for its other services (specification 34,
+    /// STATE-08).
+    pub ads_client: AdsRuntimeConfig,
+    /// The OPC UA client's section of `runtime.toml`, `[runtime.opcua_client]`, as `ads_client`.
+    pub opcua_client: OpcUaClientRuntimeConfig,
     pub simulation: SimulationSettings,
     /// What the program's socket blocks may reach: `[runtime.sockets]`, or the lists a
     /// `config.set` gave since (specification 49 §3 item 5).
@@ -74,6 +81,8 @@ impl RuntimeSettings {
             runtime_cloud: RuntimeCloudSettings::default(),
             realtime: LinuxRtConfig::default(),
             opcua: OpcUaSettings::default(),
+            ads_client: AdsRuntimeConfig::default(),
+            opcua_client: OpcUaClientRuntimeConfig::default(),
             simulation,
             sockets: trust_runtime_core::sockets::SocketAllowList::default(),
             control_endpoint_file: EndpointFileState::default(),
@@ -153,6 +162,8 @@ impl RuntimeSettings {
             allow_anonymous: config.opcua.security.allow_anonymous,
             username_set: config.opcua.username.is_some(),
         };
+        settings.ads_client = config.ads.clone();
+        settings.opcua_client = config.opcua_client.clone();
         settings.runtime_cloud.profile = config.runtime_cloud_profile;
         settings.runtime_cloud.site = config.runtime_cloud_site.clone();
         settings.runtime_cloud.wan_allow_write = config.runtime_cloud_wan_allow_write.clone();

@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 
 use super::{draft, found};
 use crate::control::plant_handlers::editor::vocabulary;
-use crate::control::plant_handlers::editor::{effects, events};
+use crate::control::plant_handlers::editor::{candidate, effects, events};
 
 fn with_effects(rows: Value, parameters: Value) -> Map<String, Value> {
     draft(json!({"model": "first_order", "parameters": parameters, "uncertainties": rows}))
@@ -433,4 +433,58 @@ fn only_equal_time_events_change_places() {
         events::can_move(&rows, 2, 1),
         "an edited time counts as typed"
     );
+}
+
+#[test]
+fn each_generator_saves_only_keys_that_the_runtime_takes() {
+    // Specification 46 §10.1 (checklist G622): the runtime refuses a key of another generator. A
+    // row that kept every generator's values, as after its generator was changed several times,
+    // saves the keys of its own generator alone, so the effect of each generator loads in the
+    // runtime. Catches Plant Properties writing a key that its generator does not take, which the
+    // runtime's check of the candidate would refuse at Save.
+    let every_value = [
+        ("value", json!(1)),
+        ("minimum", json!(0)),
+        ("maximum", json!(1)),
+        ("duration_s", json!(1)),
+        ("amplitude", json!(1)),
+        ("frequency_hz", json!(1)),
+        ("phase_rad", json!(0)),
+        ("bias", json!(0)),
+        ("mean", json!(0)),
+        ("standard_deviation", json!(0.1)),
+        ("correlation_time_s", json!(1)),
+        ("diffusion_per_sqrt_s", json!(0.1)),
+        ("quantum", json!(0.1)),
+        ("width", json!(0.1)),
+        ("rate_per_s", json!(0.1)),
+        ("dropout_policy", json!("replace")),
+        ("replacement_value", json!(0)),
+    ];
+    for generator in vocabulary::UNCERTAINTY_GENERATORS {
+        let (target, mode) = match generator {
+            "backlash" => ("process_output", "replace"),
+            "quantise" | "clip" | "dropout" => ("measurement", "replace"),
+            _ => ("measurement", "add"),
+        };
+        let mut effect = effects::fresh(&[]);
+        effect.extend(
+            every_value
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.clone())),
+        );
+        for (key, value) in [("generator", generator), ("target", target), ("mode", mode)] {
+            effect.insert(key.into(), json!(value));
+        }
+        let mut plant = super::first_order();
+        plant["uncertainties"] = json!([effect]);
+        let saved = candidate::candidate(&draft(plant));
+        let text = crate::control::plant_handlers::render_candidate(
+            "[simulation]\nenabled = true\nseed = 7\n",
+            saved,
+        )
+        .expect("the candidate renders");
+        let loaded = crate::simulation::SimulationConfig::from_toml_text(&text, "effect");
+        assert!(loaded.is_ok(), "{generator}: {loaded:?}\n{text}");
+    }
 }

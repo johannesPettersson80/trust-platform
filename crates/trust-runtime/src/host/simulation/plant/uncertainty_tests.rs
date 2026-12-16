@@ -132,3 +132,99 @@ fn an_uncertainty_on_a_parameter_that_the_model_lacks_is_refused_when_the_file_l
         assert!(loaded.is_ok(), "{model}: {loaded:?}");
     }
 }
+
+/// A `static_gain` plant `process` whose measurement on channel 0 has the uncertainty `noise`, in
+/// the mode `mode`, with the generator lines `generator`.
+fn measured_with(mode: &str, generator: &str) -> String {
+    format!(
+        r#"
+[simulation]
+enabled = true
+seed = 7
+plant_step_ms = 100
+
+[[plants]]
+id = "process"
+model = "static_gain"
+command_sources = ["%QL0"]
+feedback_targets = ["%IL0"]
+[plants.parameters]
+gain = 1.0
+
+[[plants.uncertainties]]
+id = "noise"
+target = "measurement"
+channel = 0
+mode = "{mode}"
+{generator}
+"#
+    )
+}
+
+/// Each generator takes the keys of its row of §10.1 alone. A key of another generator is refused
+/// when the file loads, naming the plant, the uncertainty, the key and the generator, while the
+/// optional keys of a generator's own row load. Wrong behaviour caught: such a key ignored, so that
+/// the file seemed to describe another uncertainty than the one that ran (checklist G622), or an
+/// optional key of the generator's own row refused.
+#[test]
+fn a_key_of_another_generator_is_refused_when_the_file_loads() {
+    for (mode, generator, key, name) in [
+        (
+            "add",
+            "generator = \"uniform_white\"\nminimum = -1.0\nmaximum = 1.0\nstandard_deviation = 0.1",
+            "standard_deviation",
+            "uniform_white",
+        ),
+        (
+            "add",
+            "generator = \"constant\"\nvalue = 1.0\namplitude = 2.0",
+            "amplitude",
+            "constant",
+        ),
+        (
+            "add",
+            "generator = \"sine\"\namplitude = 1.0\nfrequency_hz = 0.5\nphase_rad = 0.0\nduration_s = 3.0",
+            "duration_s",
+            "sine",
+        ),
+        (
+            "replace",
+            "generator = \"quantise\"\nquantum = 0.5\nreplacement_value = 0.0",
+            "replacement_value",
+            "quantise",
+        ),
+    ] {
+        let refused = SimulationConfig::from_toml_text(&measured_with(mode, generator), "keys")
+            .err()
+            .unwrap_or_else(|| panic!("{key} on {name} loaded"));
+        assert!(
+            refused.to_string().contains(&format!(
+                "plant 'process' uncertainty 'noise': plants.uncertainties.{key} does not belong \
+                 to generator '{name}'"
+            )),
+            "{refused}"
+        );
+    }
+    for (mode, generator) in [
+        (
+            "add",
+            "generator = \"normal_approx_white\"\nstandard_deviation = 0.1\nmean = 0.5",
+        ),
+        (
+            "add",
+            "generator = \"sine\"\namplitude = 1.0\nfrequency_hz = 0.5\nphase_rad = 0.0\nbias = 2.0",
+        ),
+        (
+            "add",
+            "generator = \"random_walk\"\ndiffusion_per_sqrt_s = 0.5\nminimum = -1.0\nmaximum = 1.0",
+        ),
+        (
+            "replace",
+            "generator = \"dropout\"\nrate_per_s = 0.1\nduration_min_s = 0.5\nduration_max_s = 2.0\n\
+             dropout_policy = \"replace\"\nreplacement_value = 0.0",
+        ),
+    ] {
+        let loaded = SimulationConfig::from_toml_text(&measured_with(mode, generator), "keys");
+        assert!(loaded.is_ok(), "{generator}: {loaded:?}");
+    }
+}

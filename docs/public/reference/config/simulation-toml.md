@@ -90,7 +90,7 @@ upper_rad = 1.570796
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `enabled` | bool | inferred | Whether the simulation runs. Absent: it runs when the file has a coupling, a disturbance, an enabled plant, or enabled physics with at least one joint. `false` turns all of them off. |
-| `seed` | integer or `"random"` | `0` | Replay seed. `"random"` resolves to an exposed concrete OS-derived integer. |
+| `seed` | integer or `"random"` | `0` | Replay seed. `"random"` takes a new seed from the operating system at each start; the runtime logs it as the line `simulation_seed` before the first cycle, and the plant status and the trace give it. |
 | `time_scale` | integer | `1` | Simulation time acceleration factor, from `1` to `100`. |
 | `plant_step_ms` | integer | `10` | Default fixed plant integration step; at least `1`. |
 | `max_plant_substeps_per_cycle` | integer | `10000` | Catch-up bound before a visible simulation fault; at least `1`. |
@@ -122,8 +122,8 @@ they are simulation evidence, not a physical safety interlock.
 | `name` | string | no | Display name, not only spaces; default the `id`. |
 | `description` | string | no | Notes on the process; no effect on the simulation. |
 | `model` | string | yes | One of the models in the table below. |
-| `command_sources` | array of strings | yes | One numeric command per model input: a `%Q` or `%M` address, or the path of an unaddressed program variable of an integer, bit-string (read unsigned), `REAL` or `LREAL` type. Several plants may read the same command. |
-| `feedback_targets` | array of strings | yes | One target per model output: a `%I` address, the path of an unaddressed program variable that the program only reads and that is no constant (the plant faults at its first publish on a constant), or `pid:` and the path of a Control library `PID`, whose measurement it replaces. |
+| `command_sources` | array of strings | yes | One command per model input: a `%Q` or `%M` address, or the path of an unaddressed program variable, of a `BOOL` (read as 0 or 1), integer, bit-string (read unsigned), `REAL` or `LREAL` type. Several plants may read the same command. |
+| `feedback_targets` | array of strings | yes | One target per model output: a `%I` address, the path of an unaddressed program variable that the program only reads and that is no constant (the plant faults at its first publish on a constant), or `pid:` and the path of a Control library `PID`, whose measurement it replaces. A `BOOL` target takes 0 as `FALSE` and 1 as `TRUE`; any other value faults the plant. |
 | `actuator_feedback_targets` | array of tables | no | One `{ address = "%IL8" }` or `{}` per command: the value that the actuator applies, in the command's units. Needs a nonzero `input_scale`. |
 | `step_ms` | integer | no | Fixed plant step, at least `1`; default `[simulation] plant_step_ms`. |
 | `initial_state` | array of floats | no | One value per model state; default all `0`. For `integrator`, `integrator_dead_time` and `second_order` the first state is the output less `output_bias`. |
@@ -142,9 +142,9 @@ physics is enabled.
 
 A command source or a feedback target may name a variable of the program that
 has no address, such as `command_sources = ["Main.Command"]` or
-`feedback_targets = ["GVL_IO.lrLevel"]`; the plant converts a variable of an
-integer type, a bit string, which it reads and writes unsigned, `REAL` or
-`LREAL`. A feedback target `pid:Main.TIC101` gives its measurement to the
+`feedback_targets = ["GVL_IO.lrLevel"]`; the plant converts a variable of type
+`BOOL`, which it reads as 0 or 1 and writes from 0 or 1 alone, an integer type,
+a bit string, which it reads and writes unsigned, `REAL` or `LREAL`. A feedback target `pid:Main.TIC101` gives its measurement to the
 Control library's `PID` instance `Main.TIC101` in place of the one that the
 program passes it. In VS Code, such a name, and the name after `pid:`, shows the
 hover of its declaration and goes to it (`F12`), follows a rename in the
@@ -169,9 +169,9 @@ the default; every number is finite.
 | --- | --- | --- | --- |
 | `static_gain` | 1 → 1 | 0 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`) |
 | `first_order` | 1 → 1 | 1 | `time_constant_s` (required, > 0), `gain`, `input_bias`, `output_bias` |
-| `first_order_dead_time` | 1 → 1 | 1 | those of `first_order`, `dead_time_s` (`0`, ≥ 0, at most 99997 plant steps), `initial_delayed_input` (`input_bias`) |
-| `integrator` | 1 → 1 | 1 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`) |
-| `integrator_dead_time` | 1 → 1 | 1 | those of `integrator`, `dead_time_s` (`0`, ≥ 0, at most 99997 plant steps), `initial_delayed_input` (required) |
+| `first_order_dead_time` | 1 → 1 | 1 | those of `first_order`, `dead_time_s` (`0`, ≥ 0), `dead_time_max_s` (the longest dead time that the file sets; not below `dead_time_s`, at most 99997 plant steps), `initial_delayed_input` (`input_bias`) |
+| `integrator` | 1 → 1 | 1 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`), `state_minimum` and `state_maximum` (no limit; the minimum not above the maximum, and `initial_state` within them), which hold the state at the end of each plant step |
+| `integrator_dead_time` | 1 → 1 | 1 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`), `dead_time_s` (required, ≥ 0), `dead_time_max_s` (as for `first_order_dead_time`), `initial_delayed_input` (required) |
 | `second_order` | 1 → 1 | 2 | `natural_frequency_rad_s` (required, > 0), `damping_ratio` (required, ≥ 0), `gain`, `input_bias`, `output_bias` |
 | `piecewise_linear` | 1 → 1 | 0 | `input_points` (required, at least two, increasing), `output_points` (required, as many) |
 | `gravity_tank` | 1 → 1 | 1 | `area_m2` (required, > 0), `outflow_coefficient_m2_sqrt_m_per_s` (required, ≥ 0) |
@@ -179,6 +179,16 @@ the default; every number is finite.
 | `robot_joint` | 1 → 2 | 2 | `inertia_kg_m2` (required, > 0), `friction_smoothing_rad_s` (required, > 0), `gravity_torque_nm`, `viscous_friction_nm_s_per_rad`, `coulomb_friction_nm` (each `0`, ≥ 0) |
 | `state_space` | m → p | n | `a` (n × n), `b` (n × m), `c` (p × n), `d` (p × m), all required; `input_delays_s` (one per command, `0`; in plant steps rounded up, at most 100000 less 3 per command in all) |
 | `discrete_state_space` | m → p | n | `a`, `b`, `c`, `d` as for `state_space`, with one update x = A·x + B·u per plant step |
+
+A delayed model keeps its commands for its longest dead time,
+`dead_time_max_s`, so that a `set_parameter` event or a `parameter`
+uncertainty may change `dead_time_s` while the plant runs. Where the file leaves
+`dead_time_max_s` out, it is the longest dead time that the file sets, in
+`dead_time_s` or in a `set_parameter` event. An event above a `dead_time_max_s`
+that the file gives refuses the file; an uncertainty that takes the dead time
+above `dead_time_max_s` faults the plant, naming both values. For a dead time
+that varies, such as a conveyor's at changing speeds, give `dead_time_max_s`
+the longest that the uncertainty may reach.
 
 The model equations, the actuator, uncertainty and validity tables, the random
 algorithm, the validation rules, and the numeric conformance oracles are
@@ -252,6 +262,10 @@ file order, each on the result of the one before.
 | `backlash` | `width` (> 0); `process_output` with `replace` only | the output with play of `width` |
 | `dropout` | `rate_per_s` (≥ 0), `duration_s` or `duration_min_s` and `duration_max_s`, `dropout_policy`, `replacement_value`; `measurement` with `replace` only | during a dropout, `hold_last` keeps the last measurement, `replace` gives `replacement_value` and `fault` faults the plant |
 
+An entry takes the keys of its generator's row and no key of another generator:
+`standard_deviation` on `uniform_white`, or `amplitude` on `constant`, refuses
+the file and names the plant, the entry, the key and the generator.
+
 #### `[plants.validity]`
 
 The ranges in which the plant's model holds, in model units. A value outside
@@ -286,7 +300,8 @@ file order.
 `set_sensor_bias` adds its value to the model's output, in model units, after
 `[plants.validity]` has checked it and before measurement effects and
 `output_scale`. A `set_parameter` value outside the range that the model
-allows, such as a `time_constant_s` of 0, faults the plant when the event acts.
+gives the parameter, such as a `time_constant_s` of 0, refuses the file, with
+the plant, the event's time, the parameter and its range.
 `reset_plant` restores the plant's initial state, actuator, delays and random
 streams and undoes its earlier `set_parameter` and `set_sensor_bias` events,
 but not the simulation time.
@@ -319,13 +334,18 @@ Disturbances schedule explicit events on the simulated plant.
 ### `[physics]`
 
 Physics runs deterministic virtual plant motion behind `SimulationController`.
-Only the in-tree Rapier backend is supported.
+Only the in-tree Rapier backend is supported. The joints advance with simulation
+time in fixed steps of `step_ms`, as the plants do: each scan takes every whole
+step of the simulation time since the previous scan and keeps the rest for the
+next one, so a joint turns at its velocity whatever the scan interval, and a
+`time_scale` above 1 speeds it up. More steps after one scan than
+`max_plant_substeps_per_cycle` are a simulation fault.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` when `[physics]` exists | Enables physics stepping. |
 | `backend` | string | `in_tree_rapier` | Only `in_tree_rapier` is supported. |
-| `step_ms` | integer | `10` | How far the joints advance on each scan, whatever the time between scans; at least `1`. |
+| `step_ms` | integer | `10` | Simulation time of one physics step; at least `1`. |
 | `encoder_counts_per_radian` | float | `1000.0` | Default encoder scale for joints. |
 
 ### `[[physics.joints]]`
@@ -340,7 +360,7 @@ pre-cycle input write. Encoder feedback must use a word input such as `%IW0`;
 | `kind` | string | yes | Only `revolute` is supported. |
 | `enable_source` | IEC address | yes | PLC output bit, for example `%QX0.0`. |
 | `feedback_target` | IEC address | yes | PLC input word, for example `%IW0`, written on each scan in which the joint is enabled. |
-| `velocity_rad_per_s` | float | no | Joint velocity while enabled: each scan turns the joint by this times `step_ms`; default `0.0`. |
+| `velocity_rad_per_s` | float | no | Joint velocity while enabled, in radians per second of simulation time; default `0.0`. |
 | `lower_rad` | float | no | Lower angle clamp; default `0.0`. |
 | `upper_rad` | float | no | Upper angle clamp; default a quarter turn, π/2 ≈ `1.5708`. |
 | `encoder_counts_per_radian` | float | no | Per-joint encoder scale override; default the `[physics]` value. |

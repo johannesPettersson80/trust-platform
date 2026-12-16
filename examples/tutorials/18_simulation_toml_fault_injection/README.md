@@ -151,7 +151,9 @@ moves that clock by its 100 ms. The same file and program pass through the same 
 times in every run, which is what makes a simulation useful for finding a fault and checking its
 fix. The time scale only runs that clock faster than the wall clock: the fault comes at 25 s of
 simulation time at either speed. `seed` is part of a run's identity; this model has no random
-element, so it changes nothing here, while the plant models of specification 46 use it.
+element, so it changes nothing here, while the plant models of specification 46 use it. Before the
+first cycle the runtime logs the seed that it runs with, as the line `simulation_seed`, so a run
+with `seed = "random"` can be run again with the seed that it chose.
 
 **When a run is a simulation.** `enabled = true` makes `trust-runtime run` a simulation, as does a
 file with couplings or disturbances and no `enabled`. `--simulation` turns on a file that says
@@ -180,6 +182,10 @@ runs a project's simulation for a machine test on a clock that the test moves.
 - Misspell a disturbance's kind as `kind = "dropout"`: `trust-runtime validate --project .` refuses
   the project with `Error: invalid config 'unsupported disturbance kind 'dropout''`, and so does
   `run`.
+- Set `seed = "random"` and run again: before the first cycle the runtime logs a line whose `event`
+  is `simulation_seed`, with the seed that it chose as `effective_seed`, such as
+  `{"effective_seed":"8364913351843620105"}`. `trust-runtime simulate` writes the same line on its
+  standard error. Put that number in `seed` to run with the same seed again, then put `42` back.
 
 ## Reference
 

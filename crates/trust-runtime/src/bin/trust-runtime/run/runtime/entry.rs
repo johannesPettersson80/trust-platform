@@ -210,6 +210,7 @@ pub fn run_runtime(
         ));
     }
     if let Some(simulation) = simulation_controller {
+        log_simulation_seed(&logger, &simulation);
         runner = runner.with_simulation(simulation);
     }
     let mut handle = runner.spawn("trust-runtime")?;

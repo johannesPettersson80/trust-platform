@@ -683,23 +683,23 @@ fn runtime_schema_accepts_every_openot_persistence_backend_table() {
     for (backend, backend_table) in [
         (
             "postgresql",
-            "connection_url_env = \"TRUST_OPENOT_DATABASE_URL\"\nschema = \"trust_logging\"\ntls = \"require\"",
+            "connection_url_env = \"TRUST_OPENOT_DATABASE_URL\"\nschema = \"trust_logging\"\ntls = \"require\"\nca_cert_path = \"certs/openot-database-ca.pem\"",
         ),
         (
             "timescaledb",
-            "connection_url_env = \"TRUST_OPENOT_DATABASE_URL\"\nschema = \"trust_logging\"\ntls = \"require\"",
+            "connection_url_env = \"TRUST_OPENOT_DATABASE_URL\"\nschema = \"trust_logging\"\ntls = \"require\"\nca_cert_path = \"certs/openot-database-ca.pem\"",
         ),
         (
             "mysql",
-            "connection_url_env = \"TRUST_OPENOT_DATABASE_URL\"\ndatabase = \"trust_logging\"\ntls = \"require\"",
+            "connection_url_env = \"TRUST_OPENOT_DATABASE_URL\"\ndatabase = \"trust_logging\"\ntls = \"require\"\nca_cert_path = \"certs/openot-database-ca.pem\"",
         ),
         (
             "sqlserver",
-            "connection_url_env = \"TRUST_OPENOT_DATABASE_URL\"\nschema = \"trust_logging\"\ntls = \"require\"",
+            "connection_url_env = \"TRUST_OPENOT_DATABASE_URL\"\nschema = \"trust_logging\"\ntls = \"require\"\nca_cert_path = \"certs/openot-database-ca.pem\"",
         ),
         (
             "influxdb3",
-            "host_env = \"TRUST_OPENOT_INFLUX_HOST\"\ntoken_env = \"TRUST_OPENOT_INFLUX_TOKEN\"\ndatabase = \"trust_logging\"\nspool_path = \"history/trust-logging-influx-spool.sqlite3\"\nmax_bytes = 1073741824",
+            "host_env = \"TRUST_OPENOT_INFLUX_HOST\"\ntoken_env = \"TRUST_OPENOT_INFLUX_TOKEN\"\ndatabase = \"trust_logging\"\nspool_path = \"history/trust-logging-influx-spool.sqlite3\"\nmax_bytes = 1073741824\nca_cert_path = \"certs/openot-influx-ca.pem\"",
         ),
     ] {
         let text = format!(
@@ -717,7 +717,7 @@ fn runtime_schema_accepts_every_openot_persistence_backend_table() {
 fn runtime_schema_requires_an_explicit_bounded_influx_spool_capacity() {
     let text = format!(
         "{}\n[runtime.openot]\nenabled = true\npath = \"openot.shm\"\n[runtime.openot.persistence]\nenabled = true\nbackend = \"influxdb3\"\n\
-         \n[runtime.openot.persistence.influxdb3]\nhost_env = \"TRUST_OPENOT_INFLUX_HOST\"\ntoken_env = \"TRUST_OPENOT_INFLUX_TOKEN\"\ndatabase = \"trust_logging\"\nspool_path = \"history/trust-logging-influx-spool.sqlite3\"\nmax_bytes = 1048576\n",
+         \n[runtime.openot.persistence.influxdb3]\nhost_env = \"TRUST_OPENOT_INFLUX_HOST\"\ntoken_env = \"TRUST_OPENOT_INFLUX_TOKEN\"\ndatabase = \"trust_logging\"\nspool_path = \"history/trust-logging-influx-spool.sqlite3\"\nmax_bytes = 1048576\nca_cert_path = \"certs/openot-influx-ca.pem\"\n",
         runtime_toml()
     );
 

@@ -6,6 +6,7 @@ mod config;
 mod identify;
 mod identity;
 mod live_add;
+mod live_edit;
 mod plans;
 mod program;
 mod runtimes;

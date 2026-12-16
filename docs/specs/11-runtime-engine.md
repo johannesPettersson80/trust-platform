@@ -2472,6 +2472,17 @@ Overrun policy (default): if a periodic task misses its deadline, the missed act
   configured safe values. A partial safe-state map overrides only its named
   addresses; every unconfigured output therefore retains its last committed
   value and cannot leak the failed scan's pending value.
+- Each `[[io.safe_state]]` entry names one output: its `address` is in the
+  output area, `%Q`, and is no wildcard (IEC 61131-3 Ed.3 §6.5.5.1, Table 16,
+  location prefix `Q`). Loading `io.toml` refuses any other entry, naming its
+  index and its address (`io.safe_state[1].address '%IX0.0' is not an output:
+  a safe-state entry names an output (%Q)`; a wildcard such as `%Q*` `is a
+  wildcard: a safe-state entry names one output (%Q)`), so that
+  `trust-runtime validate`, the start, a deployment and every save of
+  `io.toml` refuse it. An input or memory address is no output that a driver
+  drives, so its safe value would leave the intended output at its last
+  value. (16 December 2026, checklist G592: `%IX0.0`, a typo for `%QX0.0`,
+  loaded and deployed, and a safe halt wrote the input image instead.)
 
 **Debug and resource pause interaction:**
 - The watchdog measures active cycle execution, not operator dwell time at a
@@ -5625,9 +5636,14 @@ are stable and cause no configuration write to be attempted.
 
 Dry-run performs the same validation and lifecycle planning without writing or
 deleting files and without returning a secret-bearing snippet. Add, upsert,
-edit, remove, and disable preserve unrelated instances, project comments
-outside rewritten driver/safe-state items, and safe-state values unless an
-operation explicitly owns that data. Edit requires
+edit, remove, and disable preserve unrelated instances and project comments
+outside rewritten driver items. No action owns the safe state: an `io.toml`
+keeps its `safe_state` entries exactly as they are stored, comments among them,
+and one without any, or one that a request creates, gets none, since a stop or
+a fault without a configured safe state writes nothing (section 6.6). (16
+December 2026, checklist G579: an apply to an `io.toml` without a safe state
+added `%QX0.0 = FALSE`, an output value that nobody configured, which every
+stop and fault then wrote.) Edit requires
 one exact selected instance. Instance IDs are protocol-qualified; missing,
 stale, cross-protocol, and wrong-slot IDs fail closed. Repeating an identical
 edit is byte-identical. Disable retains the selected instance with
@@ -6046,7 +6062,17 @@ mesh's form, whose fields are objects, refused on Save with `Enter a JSON
 object.`)
 
 ADS and OPC UA client endpoint projections retain the configured connection
-denominator and order. ADS parameters expose route name, target identity,
+denominator and order. Beside the connections, each client's parameters give
+its section of `runtime.toml` as the file stores it, live and offline:
+`enabled`, `config_path` and `worker_tick_interval_ms` of `[runtime.ads]`, and
+`enabled`, `config_path` and `poll_interval_ms` of `[runtime.opcua_client]`, so
+that a form that shows the client saves them as it shows them. A running
+runtime gives the section that it started with, as it does for its other
+services (specification 34, STATE-08). (14 December 2026, checklist G586: the
+parameters gave the connections alone, so the client's form showed the
+section's defaults, and a Save of a client whose connections another file holds
+wrote them to the default file, pointed `runtime.toml` there and reset the
+interval.) ADS parameters expose route name, target identity,
 host, AMS port, whether a local identity is set, transport class, automatic
 route policy, and point mapping, but never a route credential. Symbol points
 and index-group points remain distinct. OPC UA parameters expose endpoint,
@@ -8563,11 +8589,26 @@ execution overruns remain governed by the separate watchdog contract.
 The in-tree physics backend accepts revolute joints with output-bit enable
 sources and input-word feedback targets. A physics feedback target that
 duplicates a coupling target or an earlier physics target is rejected before
-activation. Each enabled joint advances by its fixed step, clamps to its
-configured limits, and publishes the rounded product of clamped angle and
-counts-per-radian, bounded to the unsigned 16-bit range, through the queued
-scan-boundary rule. A newly accepted joint starts at angle zero before its first
-fixed step. Replaying the same accepted model and inputs produces the same
+activation. Physics advances with simulation time, as the plants do
+(specification 46 §6.2): each post-cycle boundary adds the simulation time
+elapsed since the previous boundary to an accumulator, takes as many whole fixed
+steps as the accumulator holds, and keeps the remainder for the next boundary.
+A joint therefore turns by its velocity times the elapsed simulation time,
+whatever the scan interval, and an accelerated time scale speeds it up. The
+first boundary counts from the start of the simulation, and a restarted runtime
+counts from the time that it continues from, as a plant does (specification 46
+§5.3). More steps than `max_plant_substeps_per_cycle` after one cycle are a
+simulation fault, as for a plant (specification 46 §6.3). A joint whose enable
+source reads `TRUE` after the cycle turns in each of the cycle's steps and
+clamps to its configured limits; a joint whose enable reads `FALSE` does not
+turn. Each enabled joint then publishes the rounded product of its clamped angle
+and counts-per-radian, bounded to the unsigned 16-bit range, through the queued
+scan-boundary rule, also after a boundary that took no step. A newly accepted
+joint starts at angle zero, and so does every joint after a restart. (Until 16
+December 2026, checklist G608, each post-cycle boundary took exactly one fixed
+step, whatever the time since the previous one, so a joint turned at its
+velocity times `step_ms` divided by the scan interval, and the time scale did
+not speed it up.) Replaying the same accepted model and inputs produces the same
 coupling and physics traces. Helper-selected trace length and a serialized
 trace hash are not part of product compatibility. This contract does not yet
 define different-seed behavior, programmatic disturbance reordering, or
@@ -8599,7 +8640,8 @@ Disturbances are stably sorted by due time: declarations with equal due times
 retain file order.
 
 Physics configuration defaults to the in-tree Rapier backend, a 10 ms fixed
-step, and 1000 encoder counts per radian. The step is within
+step of simulation time (section 6.9.4), and 1000 encoder counts per radian.
+The step is within
 `1..=floor(i64::MAX / 1_000_000)` milliseconds, the largest millisecond value
 representable by the signed nanosecond runtime duration. Global and per-joint
 counts-per-radian are finite and positive. Revolute joint velocity and bounds

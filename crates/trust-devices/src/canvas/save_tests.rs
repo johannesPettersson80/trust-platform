@@ -445,9 +445,10 @@ fn a_connection_that_names_no_instance_is_refused_and_nothing_is_written() {
 #[test]
 fn apply_to_the_running_runtime_names_the_connection_that_the_inspector_shows() {
     // Specification 25 §5.9: `Apply to running runtime` applies the inspector's form to the running
-    // runtime's own copy of the same connection. The `comm.apply` that reaches the runtime names
-    // `modbus_tcp:1`. A wrong implementation names no instance, so the runtime writes the form over
-    // its first Modbus TCP connection.
+    // runtime's own copy of the same connection, and leaves it on or off as it is. The `comm.apply`
+    // that reaches the runtime is an `edit` of `modbus_tcp:1`. A wrong implementation names no
+    // instance, so the runtime writes the form over its first Modbus TCP connection, or sends the
+    // inspector's `upsert`, which writes the connection enabled (checklist G535).
     let runtime = FakeRuntime::start(Script::running());
 
     let reply = act_json(json!({
@@ -471,7 +472,55 @@ fn apply_to_the_running_runtime_names_the_connection_that_the_inspector_shows() 
         .collect();
     assert_eq!(applied.len(), 1, "{applied:?}");
     assert_eq!(applied[0]["params"]["instance_id"], json!("modbus_tcp:1"));
-    assert_eq!(applied[0]["params"]["action"], json!("upsert"));
+    assert_eq!(applied[0]["params"]["action"], json!("edit"));
+}
+
+#[test]
+fn apply_to_the_running_runtime_leaves_the_connection_on_or_off_as_it_is() {
+    // Specification 25 §5.9: `Apply to running runtime` of a configured connection leaves it on or
+    // off as it is: `edit` keeps an I/O connection's `enabled` (specification 11, communication
+    // apply mutation). The runtime's own `comm.apply` of the request that reaches the runtime, on
+    // files whose first Modbus TCP connection is enabled and whose second is disabled, writes the
+    // address that the inspector applied, 10.0.0.9:502, to the connection that it shows, keeps that
+    // connection enabled or disabled as it was, and leaves the other as it was. A wrong
+    // implementation sends the inspector's `upsert`, which writes the disabled connection enabled,
+    // so that the runtime starts it at its next start, or writes the connection disabled whatever
+    // it was (checklist G535).
+    for (index, expected) in [
+        (0_u64, [("10.0.0.9:502", true), ("10.0.0.2:502", false)]),
+        (1, [("10.0.0.1:502", true), ("10.0.0.9:502", false)]),
+    ] {
+        let runtime = FakeRuntime::start(Script::running());
+
+        let reply = act_json(json!({
+            "op": "comm_apply",
+            "runtime": { "endpoint": runtime.endpoint },
+            "args": {
+                "protocol": "modbus_tcp",
+                "action": "upsert",
+                "values": modbus_values("10.0.0.9:502", index + 1),
+                "schema": catalog(),
+                "connection": node(&format!("modbus_tcp:{index}")),
+                "project": true,
+            },
+        }));
+
+        assert!(reply.result.is_some(), "{reply:?}");
+        let applied: Vec<Value> = runtime
+            .requests()
+            .into_iter()
+            .filter(|request| request["type"] == "comm.apply")
+            .collect();
+        assert_eq!(applied.len(), 1, "{applied:?}");
+        let project = project(&format!("live-apply-{index}"), &two_connections(true));
+        let answer = trust_runtime::control::offline_comm_apply_json(
+            &project.path,
+            applied[0]["params"].clone(),
+        )
+        .expect("the runtime's comm.apply answers");
+        assert_eq!(answer["applied"], json!(true), "{answer}");
+        assert_eq!(written(&project), pairs(&expected), "modbus_tcp:{index}");
+    }
 }
 
 #[test]

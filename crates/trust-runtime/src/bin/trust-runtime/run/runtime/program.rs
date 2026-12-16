@@ -179,6 +179,11 @@ impl ProgramReload {
             );
             refresh_resource_settings(&mut settings, fresh);
         }
+        // The reloaded project's simulation draws from its own effective seed, a fresh one for
+        // `seed = "random"` (specification 46 §3.1).
+        if let Some(simulation) = &plan.controller {
+            log_simulation_seed(&self.wiring.logger, simulation);
+        }
         Ok(trust_runtime::scheduler::StartedProgram {
             cycle_interval: bundle_cycle_interval(bundle.as_ref()),
             time_scale: plan.time_scale,
