@@ -783,13 +783,13 @@ fn opcua_trust_server_certificate_is_explicit_and_defaults_false() {
 
 #[test]
 fn probe_value_returns_structured_json_for_local_and_unsupported_protocols() {
-    let local = probe_value(" LOOPBACK ", json!({}));
+    let local = probe_value(None, " LOOPBACK ", json!({}), None);
     assert_eq!(local["schema_version"], COMM_SCHEMA_VERSION);
     assert_eq!(local["protocol"], "loopback");
     assert_eq!(local["supported"], true);
     assert_eq!(local["ok"], true);
 
-    let unsupported = probe_value("not-registered", json!({}));
+    let unsupported = probe_value(None, "not-registered", json!({}), None);
     assert_eq!(unsupported["protocol"], "not_registered");
     assert_eq!(unsupported["supported"], false);
     assert_eq!(unsupported["ok"], false);

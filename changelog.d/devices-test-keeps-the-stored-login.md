@@ -1,3 +1,10 @@
+### Added
+
+- `trust-runtime comm test --instance-id <protocol:index>` tests a configured `io.toml` connection
+  with the values that the project stores for it, as the runtime's `comm.test` request does. The
+  command now runs the test against the project that `--project` names, so an OPC UA client test
+  signs in with the login that the project stores, as the runtime's test does.
+
 ### Fixed
 
 - Devices & Connections: **Test** of a saved MQTT connection whose form shows its stored password as

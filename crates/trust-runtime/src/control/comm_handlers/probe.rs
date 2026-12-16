@@ -86,15 +86,23 @@ pub(super) fn handle_comm_test(
     }
 }
 
-pub(super) fn probe_value(protocol: &str, params: serde_json::Value) -> serde_json::Value {
+/// The answer of the `comm.test` request of `protocol` with `params`, which may name the `io.toml`
+/// instance `instance_id`, at the runtime whose project is at `project_root`, whose stored values
+/// the test keeps ([`kept_for_test`]).
+pub(super) fn probe_value(
+    project_root: Option<&Path>,
+    protocol: &str,
+    params: serde_json::Value,
+    instance_id: Option<&str>,
+) -> serde_json::Value {
     let response = test_request(
         CommTestRequest {
             protocol: protocol.to_string(),
             params,
             credential_channel: None,
-            instance_id: None,
+            instance_id: instance_id.map(str::to_owned),
         },
-        None,
+        project_root,
     );
     serde_json::to_value(response).unwrap_or_else(|error| {
         json!({

@@ -42,6 +42,7 @@ pub fn run_comm(action: CommAction) -> anyhow::Result<()> {
             project,
             protocol,
             params,
+            instance_id,
             json: _,
         } => {
             let parsed_params = parse_params(params.as_str())?;
@@ -49,6 +50,7 @@ pub fn run_comm(action: CommAction) -> anyhow::Result<()> {
                 project.as_path(),
                 protocol.as_str(),
                 parsed_params,
+                instance_id.as_deref(),
             ))
         }
         CommAction::Discover {

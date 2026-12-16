@@ -245,16 +245,17 @@ pub fn offline_ads_import_symbols_json(
     ads_handlers::import_symbols_from_params(project_root, params)
 }
 
-/// Run a communication `comm.test` request from this host without a running runtime.
-///
-/// `project_root` is accepted so the command has the same shape as the runtime request;
-/// `comm.test` probes its explicit parameters and reads no project file.
+/// Run a communication `comm.test` request from this host without a running runtime: the request
+/// of `protocol` with `params`, which may name the `io.toml` instance `instance_id`, against the
+/// project at `project_root`, whose stored values it keeps as the project's runtime keeps them
+/// (specification 11, 6.8.1a and "Communication apply mutation and security").
 pub fn offline_comm_test_json(
-    _project_root: &Path,
+    project_root: &Path,
     protocol: &str,
     params: serde_json::Value,
+    instance_id: Option<&str>,
 ) -> serde_json::Value {
-    comm_handlers::comm_test_probe_value(protocol, params)
+    comm_handlers::comm_test_project_value(project_root, protocol, params, instance_id)
 }
 
 /// Discover communication targets from the current host without a running runtime.

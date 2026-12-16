@@ -50,6 +50,11 @@ pub enum CommAction {
         /// JSON object containing protocol parameters.
         #[arg(long)]
         params: String,
+        /// The configured `io.toml` instance (`protocol:index`) whose settings the test tests; the
+        /// test keeps the values that the project stores for it, such as a password given as
+        /// `<redacted>`.
+        #[arg(long = "instance-id")]
+        instance_id: Option<String>,
         /// Print machine-readable JSON.
         #[arg(long, action = ArgAction::SetTrue)]
         json: bool,

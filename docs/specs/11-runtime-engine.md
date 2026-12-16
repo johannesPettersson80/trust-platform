@@ -5225,7 +5225,9 @@ and emits that operation's JSON result:
   protocol and action, and includes `instance_id` only when one was supplied;
 - `test` requires `--params` to decode as a JSON object and runs the `comm.test`
   request's code for the selected protocol against the selected project, printing
-  that request's answer;
+  that request's answer; it includes `instance_id` only when one was supplied, and
+  keeps the values that the selected project stores as the project's runtime does
+  (16 December 2026, checklist G700: it tested without the project);
 - `discover` forwards the selected protocol, origin, passive flag, and only the
   optional scope fields that were supplied by the caller; each `--ads-port`
   given is forwarded, in the order given, as `scope.ads_ports`, which the

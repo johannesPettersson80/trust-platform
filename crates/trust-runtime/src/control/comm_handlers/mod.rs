@@ -147,7 +147,16 @@ pub(super) fn comm_test_probe_value(
     protocol: &str,
     params: serde_json::Value,
 ) -> serde_json::Value {
-    probe::probe_value(protocol, params)
+    probe::probe_value(None, protocol, params, None)
+}
+
+pub(super) fn comm_test_project_value(
+    project_root: &std::path::Path,
+    protocol: &str,
+    params: serde_json::Value,
+    instance_id: Option<&str>,
+) -> serde_json::Value {
+    probe::probe_value(Some(project_root), protocol, params, instance_id)
 }
 
 /// The parameters of a new I/O driver `driver`, a canonical name of the driver registry, in the

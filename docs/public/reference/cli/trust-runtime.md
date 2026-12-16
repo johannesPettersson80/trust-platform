@@ -634,6 +634,16 @@ Subcommands:
   back on; `disable` keeps an instance with `enabled = false`. An
   `--instance-id` that is not `<protocol>:<index>` is refused. A protocol set
   in `runtime.toml`, such as OPC UA or ADS, takes `enabled` from `--params`.
+- `test` runs the `comm.test` request of `--protocol` with the JSON object
+  `--params` against the project folder `--project`, as the project's runtime
+  answers it, and prints its answer: whether the target accepted a connection,
+  or the field that stopped the test. `--instance-id` names the configured
+  `io.toml` instance whose settings are tested; the test then keeps the values
+  that the project stores for it, so a password given as `<redacted>` is tested
+  as the stored one while the broker, TLS settings, user name and client ID
+  stay the same. An OPC UA client connection whose user name and password are
+  left blank signs in with the login that the project's client file stores for
+  the connection with the same name and endpoint.
 - `topology` projects configured hosts, runtimes, endpoints, and links from
   project files. Configured state is not reported as live connectivity.
 - `discover` performs host-local, connect/read-only discovery. Candidate

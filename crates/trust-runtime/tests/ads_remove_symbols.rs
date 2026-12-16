@@ -203,6 +203,85 @@ fn comm_test_cli_matches_the_control_request() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Specification 11, 6.8.1a and "Communication apply mutation and security": `trust-runtime comm
+/// test --instance-id mqtt:0` runs the `comm.test` request that names the project's `io.toml`
+/// instance `mqtt:0` against the project, and keeps the stored password in the place of the marker
+/// `<redacted>`, as the project's runtime does. Both answer that the broker accepted the
+/// connection, and neither counts the marker as a secret. Wrong behaviour caught: a CLI that tests
+/// without the project, so that it refuses the marker that the runtime keeps (checklist G700).
+#[test]
+fn comm_test_cli_keeps_the_stored_password_as_the_control_request_does() {
+    let broker = accepting_broker();
+    let root = unique_temp_dir("comm-test-kept-parity");
+    std::fs::write(
+        root.join("io.toml"),
+        format!(
+            "[[io.drivers]]\nname = \"mqtt\"\n\
+             params = {{ broker = \"{broker}\", username = \"plant\", password = \"s3cret\" }}\n"
+        ),
+    )
+    .expect("write io.toml");
+    let params = json!({
+        "broker": broker,
+        "username": "plant",
+        "password": "<redacted>",
+        "timeout_ms": 1000,
+    });
+    let state = control_state(&root);
+    let request_answer = send_control_request(
+        start_control_server(state),
+        &json!({
+            "id": 1,
+            "type": "comm.test",
+            "auth": CONTROL_TOKEN,
+            "params": { "protocol": "mqtt", "params": params, "instance_id": "mqtt:0" },
+        }),
+    )
+    .get("result")
+    .cloned()
+    .expect("result");
+
+    let output = Command::new(
+        std::env::var_os("CARGO_BIN_EXE_trust-runtime")
+            .expect("Cargo must provide trust-runtime binary while executing integration tests"),
+    )
+    .args(["comm", "test", "--project"])
+    .arg(&root)
+    .args(["--protocol", "mqtt", "--params", &params.to_string()])
+    .args(["--instance-id", "mqtt:0", "--json"])
+    .output()
+    .expect("run trust-runtime comm test");
+    assert!(
+        output.status.success(),
+        "comm test failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let cli_answer: Value =
+        serde_json::from_slice(&output.stdout).expect("comm test --json stdout");
+
+    assert_eq!(cli_answer, request_answer);
+    assert_eq!(cli_answer["ok"], json!(true), "{cli_answer}");
+    // An answer without field errors leaves the list out.
+    assert_eq!(cli_answer.get("field_errors"), None, "{cli_answer}");
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A loopback address where a broker accepts every TCP connection while the test runs.
+fn accepting_broker() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the broker");
+    let address = listener
+        .local_addr()
+        .expect("the broker's address")
+        .to_string();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            drop(stream);
+        }
+    });
+    address
+}
+
 fn write_tag_project(root: &Path) {
     let snapshots = root.join("ads/snapshots");
     std::fs::create_dir_all(&snapshots).expect("create snapshot directory");

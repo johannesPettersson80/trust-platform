@@ -1699,6 +1699,9 @@ mod tests {
         }
     }
 
+    /// `comm test` names the `io.toml` instance that it tests with `--instance-id`, as `comm apply`
+    /// does, and names none without it (specification 11, 6.8.1a). Wrong behaviour caught: the
+    /// option dropped or read into another field.
     #[test]
     fn parse_comm_test_command() {
         let cli = Cli::parse_from([
@@ -1719,16 +1722,37 @@ mod tests {
                     project,
                     protocol,
                     params,
+                    instance_id,
                     json,
                 } => {
                     assert_eq!(project, PathBuf::from("plant"));
                     assert_eq!(protocol, "simulated");
                     assert_eq!(params, "{}");
+                    assert!(instance_id.is_none());
                     assert!(json);
                 }
                 other => panic!("expected comm test action, got {other:?}"),
             },
             other => panic!("expected comm command, got {other:?}"),
+        }
+        let cli = Cli::parse_from([
+            "trust-runtime",
+            "comm",
+            "test",
+            "--project",
+            "plant",
+            "--protocol",
+            "mqtt",
+            "--params",
+            "{}",
+            "--instance-id",
+            "mqtt:0",
+        ]);
+        match cli.command.expect("command") {
+            Command::Comm {
+                action: CommAction::Test { instance_id, .. },
+            } => assert_eq!(instance_id.as_deref(), Some("mqtt:0")),
+            other => panic!("expected comm test command, got {other:?}"),
         }
     }
 }
