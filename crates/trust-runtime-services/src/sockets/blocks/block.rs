@@ -118,9 +118,9 @@ impl Block {
     }
 
     /// Notes at `now` what the block's connection did since the scan took it last, in the order it
-    /// happened: its link notes each event and each client its port turned away at its time, and
-    /// the traffic keeps each piece of bytes, which the link counts (§5 item 1, §8 items 2, 3 and
-    /// 7). The events, for the block's rules.
+    /// happened: its link notes each event, each client its port turned away and each datagram its
+    /// socket dropped at its time, and the traffic keeps each piece of bytes, which the link counts
+    /// (§5 item 1, §6 item 2, §8 items 2, 3 and 7). The events, for the block's rules.
     fn note_happened(&mut self, happened: Vec<Happened>, now: u64) -> Vec<Event> {
         let mut events = Vec::new();
         for item in happened {
@@ -132,6 +132,10 @@ impl Block {
                 }
                 Happened::TurnedAway(ends, time_us) => {
                     self.history.turned_away(ends, now, time_us);
+                    self.place_records(now);
+                }
+                Happened::Dropped(ends, time_us) => {
+                    self.history.dropped(ends, now, time_us);
                     self.place_records(now);
                 }
                 Happened::Bytes(bytes, time_us) => {

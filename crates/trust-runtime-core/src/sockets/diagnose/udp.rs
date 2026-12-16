@@ -7,27 +7,28 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use core::net::SocketAddrV4;
 
-use super::{listen_cause, listen_result, utc, Diagnosis, Probe, Step, StepKind};
+use super::{listen_cause, listen_result, utc, Diagnosis, PollProbe, Step, StepKind};
 use crate::sockets::udp::check_open;
 use crate::sockets::SocketAllowList;
 
 /// A UDP socket's result of the step `port`, which does not fail.
 const NO_CONNECTION: &str = "not tested: UDP has no connection to try";
 
-impl<P: Probe> Diagnosis<'_, P> {
+impl<P: PollProbe> Diagnosis<'_, P> {
     /// A UDP socket's steps before its own socket's, which end within its 5 s together (§6 item
     /// 3): `name` for a `RemoteHost` that is a name, `list` for its `LocalHost` and `LocalPort` and
     /// then for its `RemoteHost` and `RemotePort`, `route` to the addresses the list allows, and
     /// `port`, which tries nothing. The steps that test the network run only after a `list` that
     /// passed.
-    pub(super) fn udp(&mut self, local_host: &str, local_port: u16, allow: &SocketAllowList) {
+    pub(super) async fn udp(&mut self, local_host: &str, local_port: u16, allow: &SocketAllowList) {
         let listen = local_list(allow, local_host, local_port);
         let first = self.steps.len();
         let deadline = self.probe.now_ms().saturating_add(self.block.timeout_ms);
         let remote = self.block.remote.clone();
-        let addresses = remote
-            .as_ref()
-            .and_then(|(host, port)| self.addresses(host, *port, allow, deadline));
+        let addresses = match remote.as_ref() {
+            Some((host, port)) => self.addresses(host, *port, allow, deadline).await,
+            None => None,
+        };
         let listed = listen.is_ok();
         self.local_list(first, listen);
         if !listed {
@@ -37,7 +38,7 @@ impl<P: Probe> Diagnosis<'_, P> {
             (None, _) => {}
             (Some(_), None) => return,
             (Some(_), Some(addresses)) => {
-                if self.routes(&addresses).is_empty() {
+                if self.routes(&addresses).await.is_empty() {
                     return;
                 }
             }

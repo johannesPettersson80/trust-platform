@@ -801,3 +801,6 @@ fn a_server_that_cannot_listen_says_why() {
 
 #[path = "udp_tests.rs"]
 mod udp;
+
+#[path = "polled_tests.rs"]
+mod polled;

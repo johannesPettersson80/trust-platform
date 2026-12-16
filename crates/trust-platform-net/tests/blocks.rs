@@ -244,7 +244,7 @@ fn events(link: &BlockLink) -> Vec<Event> {
         .into_iter()
         .filter_map(|happened| match happened {
             Happened::Event(event, _) => Some(event),
-            Happened::Bytes(..) | Happened::TurnedAway(..) => None,
+            Happened::Bytes(..) | Happened::TurnedAway(..) | Happened::Dropped(..) => None,
         })
         .collect()
 }
@@ -321,6 +321,7 @@ fn a_client_carries_bytes_both_ways_until_the_peer_closes() {
             Happened::Event(event, _) => format!("{event:?}"),
             Happened::Bytes(bytes, _) => format!("{:?} {:?}", bytes.direction, bytes.data),
             Happened::TurnedAway(..) => "turned away".to_string(),
+            Happened::Dropped(..) => "dropped".to_string(),
         })
         .collect();
     assert_eq!(

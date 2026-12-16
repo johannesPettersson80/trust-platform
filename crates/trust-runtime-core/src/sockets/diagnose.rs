@@ -2,6 +2,11 @@
 //! result, whether it is what a working link gives and how long it took, and one sentence that
 //! names the cause. The runtime gives what its scans last showed of the block and a [`Probe`] that
 //! asks the network; the steps and their words are here, so that every runtime says the same.
+//!
+//! The steps are written once, as a future ([`diagnose_polled`]) that asks a [`PollProbe`], so that
+//! a runtime that must not wait for the network, a chip that polls its network between the scans,
+//! takes the answers over several polls. A runtime that can wait gives a [`Probe`] whose questions
+//! block, and [`diagnose`] runs the same steps over it to their end.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -14,6 +19,9 @@ use super::client::{BlockKind, LinkState};
 use super::history::{bytes, Counts};
 use super::{AddressCheck, NameCheck, SocketAllowList};
 use crate::datetime::civil_from_days;
+
+pub use self::polled::PollProbe;
+use self::polled::{block_on, Blocking};
 
 /// What the scans last showed of a block, which its diagnosis tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,9 +151,22 @@ pub trait Probe {
     fn test(&mut self, to: SocketAddrV4, within_ms: u64, timeout: &str) -> Result<(), Failure>;
 }
 
-/// The diagnosis of `block`, whose `[runtime.sockets]` lists are `allow` (§8 item 4).
+/// The diagnosis of `block`, whose `[runtime.sockets]` lists are `allow` (§8 item 4), its steps
+/// asking `probe`, which answers each question before it returns.
 #[must_use]
 pub fn diagnose(block: &Block, allow: &SocketAllowList, probe: &mut impl Probe) -> Report {
+    block_on(diagnose_polled(block, allow, &mut Blocking(probe)))
+}
+
+/// The diagnosis of `block`, whose `[runtime.sockets]` lists are `allow` (§8 item 4), as a future
+/// that asks `probe` each step's questions and is ready with the report when the last answer is
+/// in. A question whose answer is not in yet leaves the future pending, and the runtime polls it
+/// again between its scans.
+pub async fn diagnose_polled(
+    block: &Block,
+    allow: &SocketAllowList,
+    probe: &mut impl PollProbe,
+) -> Report {
     let mut diagnosis = Diagnosis {
         block,
         probe,
@@ -157,9 +178,11 @@ pub fn diagnose(block: &Block, allow: &SocketAllowList, probe: &mut impl Probe) 
             diagnosis.server(local_host, *port, allow);
         }
         (Some((local_host, port)), BlockKind::UdpSocket) => {
-            diagnosis.udp(local_host, *port, allow);
+            diagnosis.udp(local_host, *port, allow).await;
         }
-        (Some((host, port)), BlockKind::TcpClient) => diagnosis.client(host, *port, allow),
+        (Some((host, port)), BlockKind::TcpClient) => {
+            diagnosis.client(host, *port, allow).await;
+        }
         (None, _) => {}
     }
     diagnosis.connection();
@@ -179,7 +202,7 @@ struct Diagnosis<'a, P> {
     cause: Option<String>,
 }
 
-impl<P: Probe> Diagnosis<'_, P> {
+impl<P: PollProbe> Diagnosis<'_, P> {
     /// Notes a step that gives what a working link gives.
     fn passed(&mut self, kind: StepKind, result: String, ms: u64) {
         self.steps.push(Step {
@@ -208,21 +231,21 @@ impl<P: Probe> Diagnosis<'_, P> {
 
     /// A client's steps 1 to 4, which end within its `Timeout`, the four together, as its attempt
     /// does (§4 item 1).
-    fn client(&mut self, host: &str, port: u16, allow: &SocketAllowList) {
+    async fn client(&mut self, host: &str, port: u16, allow: &SocketAllowList) {
         let deadline = self.probe.now_ms().saturating_add(self.block.timeout_ms);
-        let Some(addresses) = self.addresses(host, port, allow, deadline) else {
+        let Some(addresses) = self.addresses(host, port, allow, deadline).await else {
             return;
         };
         if self.block.state == Some(LinkState::Connected) {
-            self.beside_connection(&addresses, port);
+            self.beside_connection(&addresses, port).await;
         } else {
-            self.reach(&addresses, port, deadline);
+            self.reach(&addresses, port, deadline).await;
         }
     }
 
     /// Steps 1 and 2: the addresses the lists let the block reach for `host` at `port`, as its
     /// attempt finds them (§3 items 1 and 2); none when it can reach none.
-    fn addresses(
+    async fn addresses(
         &mut self,
         host: &str,
         port: u16,
@@ -248,7 +271,7 @@ impl<P: Probe> Diagnosis<'_, P> {
             self.failed(StepKind::List, text, 0, missing_entry(host, port));
             return None;
         }
-        let Some(found) = self.resolve(host, port, deadline) else {
+        let Some(found) = self.resolve(host, port, deadline).await else {
             // A name that did not resolve: only its own entry can be checked.
             if let Some(entry) = allow.name_entry(host, port) {
                 self.passed(StepKind::List, format!("allowed by \"{entry}\""), 0);
@@ -282,11 +305,12 @@ impl<P: Probe> Diagnosis<'_, P> {
 
     /// Step 1: the IPv4 addresses `host` resolves to before `deadline`; none when it does not
     /// resolve.
-    fn resolve(&mut self, host: &str, port: u16, deadline: u64) -> Option<Vec<Ipv4Addr>> {
+    async fn resolve(&mut self, host: &str, port: u16, deadline: u64) -> Option<Vec<Ipv4Addr>> {
         let before = self.probe.now_ms();
         let resolution = self
             .probe
-            .resolve(host, port, deadline.saturating_sub(before));
+            .resolve(host, port, deadline.saturating_sub(before))
+            .await;
         let ms = self.since(before);
         let cannot = Failure::cannot_resolve(host);
         let (text, cause) = match resolution {
@@ -322,12 +346,12 @@ impl<P: Probe> Diagnosis<'_, P> {
     }
 
     /// Step 3: the route to each of `addresses`; those that have one.
-    fn routes(&mut self, addresses: &[Ipv4Addr]) -> Vec<Ipv4Addr> {
+    async fn routes(&mut self, addresses: &[Ipv4Addr]) -> Vec<Ipv4Addr> {
         let before = self.probe.now_ms();
         let mut routed = Vec::new();
         let mut results = Vec::new();
         for &address in addresses {
-            match self.probe.route(address) {
+            match self.probe.route(address).await {
                 Ok(local) => {
                     results.push(format!("{address} from {local}"));
                     routed.push(address);
@@ -360,13 +384,13 @@ impl<P: Probe> Diagnosis<'_, P> {
     /// Steps 3 and 4 while the block's own connection is open: the route to the address it
     /// reached, and no test connection, which a device that serves one connection at a time could
     /// refuse, or answer by dropping the block's.
-    fn beside_connection(&mut self, addresses: &[Ipv4Addr], port: u16) {
+    async fn beside_connection(&mut self, addresses: &[Ipv4Addr], port: u16) {
         let reached = self.block.open.map(|(peer, _)| peer);
         let addresses = match reached {
             Some(peer) => vec![*peer.ip()],
             None => addresses.to_vec(),
         };
-        if self.routes(&addresses).is_empty() {
+        if self.routes(&addresses).await.is_empty() {
             return;
         }
         let result = match reached {
@@ -381,8 +405,8 @@ impl<P: Probe> Diagnosis<'_, P> {
 
     /// Steps 3 and 4: the route to each of `addresses`, and a test connection to each that has
     /// one, in turn, until one accepts it or `deadline` passes.
-    fn reach(&mut self, addresses: &[Ipv4Addr], port: u16, deadline: u64) {
-        let routed = self.routes(addresses);
+    async fn reach(&mut self, addresses: &[Ipv4Addr], port: u16, deadline: u64) {
+        let routed = self.routes(addresses).await;
         if routed.is_empty() {
             return;
         }
@@ -394,7 +418,8 @@ impl<P: Probe> Diagnosis<'_, P> {
             let to = SocketAddrV4::new(address, port);
             let tested = self
                 .probe
-                .test(to, deadline.saturating_sub(at), &self.block.timeout);
+                .test(to, deadline.saturating_sub(at), &self.block.timeout)
+                .await;
             let took = self.since(at);
             match tested {
                 Ok(()) => {
@@ -748,6 +773,7 @@ fn utc(us: u64) -> String {
     )
 }
 
+mod polled;
 #[cfg(test)]
 mod tests;
 mod udp;

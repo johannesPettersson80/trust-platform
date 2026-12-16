@@ -79,6 +79,10 @@ pub enum Happened {
     /// A client that a server's port turned away, which the link of the port's first block
     /// records (§5 item 1); the block's rules do not see it.
     TurnedAway(Ends, u64),
+    /// A datagram that a UDP socket with `LocalPort` 0 dropped because `connect` does not allow its
+    /// source (§6 item 2); the link counts it and records it as `turned_away` (§8 items 2 and 7),
+    /// and the block's rules do not see it.
+    Dropped(Ends, u64),
 }
 
 impl Happened {
@@ -87,7 +91,7 @@ impl Happened {
     pub fn byte_count(&self) -> usize {
         match self {
             Self::Bytes(bytes, _) => bytes.data.len(),
-            Self::Event(..) | Self::TurnedAway(..) => 0,
+            Self::Event(..) | Self::TurnedAway(..) | Self::Dropped(..) => 0,
         }
     }
 }
