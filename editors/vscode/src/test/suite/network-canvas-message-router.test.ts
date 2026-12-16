@@ -14,6 +14,11 @@ suite("Network Canvas message routing", () => {
     // A runtime node's Identify (specification 25 §5.12).
     const identify = { type: "identifyRuntime", name: "line", endpoint: "tcp://10.0.0.9:5510" } as const;
     assert.strictEqual(decodeCanvasMessage(identify), identify);
+    // A socket block's traffic drawer reads the traffic and saves its capture (specification 25 §5.13).
+    const read = { type: "trafficRead", request: 2, link: "tcp:Main.Scale", endpoint: "tcp://10.0.0.9:5510" } as const;
+    assert.strictEqual(decodeCanvasMessage(read), read);
+    const save = { type: "trafficSave", request: 3, link: "tcp:Main.Scale" } as const;
+    assert.strictEqual(decodeCanvasMessage(save), save);
     // The retired schema form's client-side field errors are no longer a message of the canvas.
     assert.strictEqual(decodeCanvasMessage({ type: "commApplyClientError" }), undefined);
   });

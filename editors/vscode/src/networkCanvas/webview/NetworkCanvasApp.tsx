@@ -14,6 +14,8 @@ import { visibleFaultsForValidationState } from "./faults";
 import type { InspectorNode } from "./NodeInspector";
 import { useEquipmentConnections } from "./EquipmentConnections";
 import { useBrowseSession } from "./useBrowseSession";
+import { useSocketTraffic } from "./useSocketTraffic";
+import type { SocketTrafficTarget } from "../fleetModel";
 import { useCanvasHostState } from "./useCanvasHostState";
 import { useDiscoverActions, useDiscoverPaneLifecycle } from "./useDiscoverPane";
 import type { DeviceDraft } from "./discoverPaneModel";
@@ -216,10 +218,17 @@ function Canvas() {
     }
     return false;
   }, []);
+  // A socket block's traffic drawer (specification 25 §5.13).
+  const socketTraffic = useSocketTraffic(post);
+  const handleTrafficMessage = socketTraffic.handleMessage;
+  const handleFeatureMessage = useCallback(
+    (message: unknown) => handlePlantMessage(message) || handleTrafficMessage(message),
+    [handlePlantMessage, handleTrafficMessage],
+  );
   const { graph, schema, reachable, setupMessage, discoveredAds, addGroups } = useCanvasHostState({
     handleDiscoveryMessage,
     handleBrowseMessage,
-    handleMessage: handlePlantMessage,
+    handleMessage: handleFeatureMessage,
     prepareDiscoveryReady,
     onFocusNode: onHostFocusNode,
     onApplyResult: setApplyResult,
@@ -436,6 +445,15 @@ function Canvas() {
     const n = built.nodes.find((node) => node.id === selectedId);
     return n ? { id: n.id, type: n.type, data: n.data as Record<string, unknown> } : undefined;
   }, [selectedId, built.nodes]);
+  // The traffic drawer belongs to its node's inspector: it closes when another node is selected or the node is gone.
+  const closeTraffic = socketTraffic.close;
+  const trafficNodeId = socketTraffic.view?.nodeId;
+  const selectedNodeId = selectedNode?.id;
+  useEffect(() => {
+    if (trafficNodeId !== undefined && trafficNodeId !== selectedNodeId) {
+      closeTraffic();
+    }
+  }, [closeTraffic, selectedNodeId, trafficNodeId]);
   const toolbarAddTarget = useMemo(() => {
     const selectedRuntime = selectedId
       ? built.nodes.find((node) => node.id === selectedId && node.type === "runtime")
@@ -799,6 +817,8 @@ function Canvas() {
       busy: formRequests.busy,
       onFocus: focusNode,
       onBrowse,
+      onTraffic: (node) =>
+        socketTraffic.open(node.id, String(node.data.name ?? ""), node.data.traffic as SocketTrafficTarget),
       onConfigurePlant: plantEditDraft
         ? () => {
             plantDraftOriginRef.current = { selectedId: selectedNode.id };
@@ -812,6 +832,14 @@ function Canvas() {
         clearApplyResult();
         setSelectedId(undefined);
       },
+    };
+  }
+  if (socketTraffic.view && socketTraffic.view.nodeId === selectedNode?.id) {
+    drawerRoutes.traffic = {
+      view: socketTraffic.view,
+      onRefresh: socketTraffic.refresh,
+      onSave: socketTraffic.save,
+      onClose: socketTraffic.close,
     };
   }
   if (browseTags?.protocol === "ads") {

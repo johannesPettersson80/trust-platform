@@ -8,6 +8,12 @@
 
 import type { FleetTopologyConnectorStatus, FleetTopologySlave } from "./fleetTopology";
 
+/** A socket block's traffic: its link, and the control endpoint of its runtime, none for the simulator. */
+export interface SocketTrafficTarget {
+  readonly link: string;
+  readonly controlEndpoint?: string;
+}
+
 export interface CanvasFleetEndpoint {
   readonly id: string;
   readonly kind: string;
@@ -36,6 +42,8 @@ export interface CanvasFleetEndpoint {
   readonly dimmed: boolean;
   /** The target the browse pane opens with, for an ADS or OPC UA client connection. */
   readonly browseTarget?: Record<string, unknown>;
+  /** For a socket block, the traffic its inspector's `Traffic` opens (specification 25 §5.13). */
+  readonly traffic?: SocketTrafficTarget;
   /** Whether a filter that hides it reports it. */
   readonly attention: boolean;
   /** The ADS client's summary. */
