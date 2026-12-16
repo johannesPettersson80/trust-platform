@@ -523,7 +523,7 @@ fn an_uncertainty_holds_the_keys_that_specification_46_lists() {
     );
 }
 
-/// Every setting that `simulation.toml`'s schema describes, the 36 of its six tables and the 96 of
+/// Every setting that `simulation.toml`'s schema describes, the 36 of its six tables and the 99 of
 /// a plant's entry, its actuator feedback, its parameters, its actuator, its uncertainties, its
 /// validity range and a plant event, has a description, and none points into truST's own
 /// documents. Wrong behaviour caught: a setting without hover text, or one that names a
@@ -531,7 +531,7 @@ fn an_uncertainty_holds_the_keys_that_specification_46_lists() {
 #[test]
 fn every_simulation_toml_setting_has_a_description_for_the_user() {
     let properties = properties(&simulation_toml_schema());
-    assert_eq!(properties.len(), 132, "the file's settings: {properties:?}");
+    assert_eq!(properties.len(), 135, "the file's settings: {properties:?}");
     for (name, description) in properties {
         let text = description.unwrap_or_default();
         assert!(!text.trim().is_empty(), "{name} has no description");

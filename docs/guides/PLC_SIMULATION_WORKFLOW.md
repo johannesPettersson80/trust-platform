@@ -68,6 +68,13 @@ order. Scenario events schedule deliberate state, parameter, sensor, actuator,
 reset, or fault changes at simulation time; equal-time events also execute in
 displayed order.
 
+A delayed model keeps its commands for the longest dead time that the file
+sets, so an event may lengthen `dead_time_s`. An imperfection that lengthens it,
+such as a conveyor's dead time that varies with its speed, needs
+`dead_time_max_s` in the plant's `[plants.parameters]`, set by hand in
+`simulation.toml` to the longest dead time that the imperfection may reach: a
+longer dead time faults the plant.
+
 Simulation is not physical-plant evidence. An enabled physical-I/O driver owns
 the process image and blocks simulated plant assignment; there is no mixed-I/O
 override. Validate limits, failure behavior, and safety again on the reviewed

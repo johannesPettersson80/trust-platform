@@ -371,7 +371,7 @@ impl super::PlantInstance {
             format!(
                 "plant '{}' model '{}' at {} ns substep {} feedback publish failed: {error}",
                 self.config.id,
-                self.config.model.kind(),
+                self.config.model_name(),
                 self.model_time_nanos,
                 self.last_substeps
             )
@@ -383,7 +383,7 @@ impl super::PlantInstance {
         let time_s = self.model_time_nanos as f64 / 1_000_000_000.0;
         super::super::PlantStatus {
             id: self.config.id.clone(),
-            model: self.config.model.kind().to_owned(),
+            model: self.config.model_name().to_owned(),
             enabled: true,
             step: self.config.step,
             simulated_time: Duration::from_nanos(self.model_time_nanos),
