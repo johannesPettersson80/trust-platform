@@ -70,7 +70,7 @@ this table is refused, so a misspelt one is not lost.
 | --- | --- | --- | --- |
 | `package` | string | for `trust-dev service install` | The Cargo package of the service, whose release binary `trust-dev service install` puts under the computer's service manager. |
 | `heartbeat` | string | yes | How often the service sends its heartbeat, a duration such as `500ms` or `2s`. |
-| `writes` | array of strings | no | The variables that the service may write, by their paths; every other variable is the program's own. The build refuses a path that names nothing, a constant or an instance, and a variable that two services give. |
+| `writes` | array of strings | no | The variables that the service may write, by their paths, such as `Recipe.target` or `Line.Levels[2]`; every other variable is the program's own. The build refuses a path that names nothing, a constant, an instance, or a value that a write cannot give as one value (a structure, a union, an array, a reference, a pointer or an interface), and a variable that the service gives twice or that two services give. VS Code underlines such a path as you type. |
 | `endpoint` | string | no | The runtime's control endpoint that the service connects to, such as `tcp://127.0.0.1:47800`. Without it, the endpoint that the project's runtime publishes. |
 | `credentials` | string | yes | The file of the service's token, relative to the project: create it with `trust-runtime ctl service-token <name> --out <file>`. Keep it out of version control, readable by its owner only (mode 600). |
 

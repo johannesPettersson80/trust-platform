@@ -255,6 +255,12 @@ impl TrafficStore {
         self.lock().turns.get(link).cloned()
     }
 
+    /// The turn on the network that a block found at `link` takes: the one the link has, which a
+    /// diagnosis that still runs holds after the resource restarted, or else a new one (§8 item 4).
+    pub(super) fn turn_or_new(&self, link: &str) -> Arc<Turn> {
+        self.turn(link).unwrap_or_default()
+    }
+
     /// The links of the program's blocks as its scans last showed them, in the program's order,
     /// or as its stop left them since the program stopped (`fleet.topology`).
     #[must_use]
