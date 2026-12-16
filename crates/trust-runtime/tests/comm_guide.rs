@@ -9,6 +9,7 @@ use trust_runtime::value::Duration;
 
 const ALARM: &str = include_str!("../../../libraries/alarm/src/alarm.st");
 const COMM: &str = include_str!("../../../libraries/comm/src/comm.st");
+const S7: &str = include_str!("../../../libraries/comm/src/s7.st");
 
 fn guide() -> String {
     std::fs::read_to_string(Path::new(concat!(
@@ -32,7 +33,7 @@ fn every_example_of_the_manual_compiles_and_runs_with_the_libraries() {
         examples.len()
     );
     for (index, example) in examples.iter().enumerate() {
-        let mut harness = TestHarness::from_sources(&[ALARM, COMM, example])
+        let mut harness = TestHarness::from_sources(&[ALARM, COMM, S7, example])
             .unwrap_or_else(|error| panic!("example {} compiles: {error:?}\n{example}", index + 1));
         for _ in 0..3 {
             harness.advance_time(Duration::from_millis(100));
@@ -52,6 +53,7 @@ fn the_manual_names_every_block_and_type_the_library_declares() {
     let guide = guide();
     let declared: Vec<&str> = COMM
         .lines()
+        .chain(S7.lines())
         .filter_map(|line| {
             line.strip_prefix("FUNCTION_BLOCK ")
                 .or_else(|| line.strip_prefix("TYPE "))

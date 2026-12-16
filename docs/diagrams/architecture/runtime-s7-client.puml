@@ -1,0 +1,110 @@
+@startuml runtime-s7-client
+!theme plain
+allowmixing
+skinparam backgroundColor #FEFEFE
+skinparam componentStyle uml2
+skinparam linetype ortho
+skinparam nodesep 55
+skinparam ranksep 40
+
+title truST Runtime: the S7 driver (specification 51)
+
+package "Authoring Artifacts" as authoring #LightYellow {
+    artifact "runtime.toml\n[runtime.s7] enabled, config_path\n[runtime.sockets] connect (the list)" as runtimeToml
+    artifact "s7.toml\nconnections: host, rack and slot or TSAPs,\ncycle_ms, timeout_ms, retry_ms;\npoints: var, address, type, access" as s7Toml
+    artifact "libraries/comm/src/s7.st\nComm.S7Quality, Comm.S7Error,\nComm.S7Get, Comm.S7Put" as s7St
+}
+
+package "Compiled Program" as program #LightGreen {
+    component "Globals the points bind\npress1_speed : REAL, and\npress1_speed_quality : Comm.S7Quality" as globals
+    component "Comm.Link instance named s7:<connection>\nState, LastError, counters, Detail, alarm" as linkInstance
+}
+
+package "trust-s7 (no_std, no heap)" as codec #PaleTurquoise {
+    component "tpkt.rs, cotp.rs\nTPKT header, ISO connection request,\nconfirm, data packets (§10 items 1-3)" as isoCodec
+    component "pdu.rs, plan.rs\nsetup, read and write requests and their\nanswers, the items per PDU (§10 items 4-6)" as pduCodec
+    component "address.rs, point.rs, text.rs\nDB10.DBD4, M10.3, IW2; the types\nand their big-endian layout; STRING[n]" as pointCodec
+    component "cause.rs\nthe 25 causes of Comm.S7Error, their\nvalues, what to check, the words of\nan error class and an item code (§7)" as causeTable
+}
+
+package "trust-runtime::host::s7 (std, one worker per connection)" as driver #LightCyan {
+    component "config.rs\nreads s7.toml whole; a refusal names the\nconnection, the point and what to write (§4)" as configRules
+    component "binding.rs\neach point's global, its type and its\n<var>_quality global, checked at the\nprogram's start (§4 item 6)" as binding
+    component "worker.rs\none thread: check the list, connect, open the\nISO and S7 connections, write what the\nprogram handed over, read every cycle_ms,\nwait retry_ms after a failure" as worker
+    component "session.rs\nthe blocking TCP connection with keep-alive,\nrequests and answers in slices that look at\nthe stop flag; notes each packet" as session
+    component "exchange.rs\nwhich points fit one request in the PDU the\nCPU took, and which answer is whose" as exchange
+    component "values.rs\na point's bytes to the program's value\nand back" as values
+    component "shared.rs\nthe points' latest bytes and qualities, what the\nprogram handed over, the link's state, its\nlatest error, history and counters (one mutex)" as shared
+    component "bridge.rs\nbefore a scan: qualities and read values into the\nglobals; after it: changed write points\nhanded to the worker (§5 items 3-5)" as bridge
+    component "history.rs, failure.rs\nthe events connected / closed / failed /\npoint_failed, each kind at once, then counted;\nthe Detail in words; a failure's cause and text" as history
+    component "blocks.rs\nthe requests of the program's blocks, queued per\nconnection; the worker runs them first, a range in\nparts that fit the PDU; NotConnected while the\nconnection is down (§6)" as blockQueue
+    component "status.rs\nS7LinkStatus: state, Detail, latest error,\ncounters, each point's quality" as status
+}
+
+package "trust-runtime::runtime::s7_subsystem" as subsystem #LightCyan {
+    component "S7Subsystem\nholds the connections and their bindings;\nstarts a worker at the first scan;\nresets on stop and restart" as s7Subsystem
+    component "s7_blocks.rs\nS7Blocks: finds Comm.S7Get and Comm.S7Put,\ntakes the request their calls noted, refuses at\nonce what it can, hands the rest to the\nconnection and shows the answer (§6)" as s7Blocks
+}
+
+package "trust-runtime::runtime::link_subsystem" as links #LightCyan {
+    component "LinkSubsystem\nfills the program's Comm.Link blocks (spec 42 §4);\nan s7: link reads the connection's status" as linkSubsystem
+}
+
+package "Resource Lifecycle" as lifecycle #MistyRose {
+    component "bundle_apply.rs\nstart_s7_runtime, set_socket_allow_list" as bundleApply
+    component "scheduler/stopping.rs\nclose_sockets on stop" as stopping
+    component "CompiledRuntime::restart_from\ncloses every connection" as restart
+    component "CompiledRuntime::apply_online_change_bytes\nthe connections stay open" as onlineChange
+    component "HostedCompiledScan\nAfterInputs / BeforeOutputs hooks" as observer
+}
+
+package "Event Store" as store #Lavender {
+    component "DebugControl::push_runtime_event\nRuntimeEvent::S7, its JSON (ctl events,\nevents.tail): each scan's records at its\nlogical time, a stop's or a restart's last ones" as eventStore
+}
+
+cloud "Siemens CPU\n(S7-300, S7-400, S7-1200, S7-1500)\nport 102, PUT/GET" as cpu #LightGray
+
+runtimeToml --> bundleApply : parsed in RuntimeBundle
+s7Toml --> configRules : read with the bundle
+bundleApply --> s7Subsystem : start_s7_connections(config);\nthe allow list, read by each attempt
+s7St --> globals : declares the quality type
+configRules --> binding : the points
+binding --> globals : checks name and type
+observer --> s7Subsystem : AfterInputs: apply_inputs, take_records\nBeforeOutputs: capture_outputs\n(none in a replay)
+s7Subsystem --> bridge : per connection
+bridge --> shared : read points' bytes and qualities,\nhand over write points' bytes
+bridge --> values
+bridge --> globals : write_named
+s7Subsystem --> worker : spawns a thread at the first scan,\nends it on a stop
+s7Subsystem --> s7Blocks : apply_blocks after the inputs;\nforget on a stop
+s7Blocks --> shared : add a request to the queue,\ntake its outcome
+s7Blocks --> globals : the block's outputs and Data
+worker --> blockQueue : serve before the other work
+blockQueue --> session : read / write in parts
+worker --> session : open / read / write
+worker --> exchange
+worker --> shared : answers, failures, pieces
+session --> isoCodec
+session --> pduCodec
+exchange --> pduCodec
+values --> pointCodec
+shared --> history
+history --> causeTable
+shared --> status
+s7Subsystem --> status : status()
+linkSubsystem --> s7Subsystem : status(): state, LastError, Detail
+observer --> linkSubsystem : apply_link_states each scan
+linkSubsystem --> linkInstance : writes outputs
+observer --> eventStore : RuntimeEvent::S7
+stopping --> s7Subsystem : close_sockets: reset
+restart --> s7Subsystem : reset
+restart --> eventStore : the last records
+onlineChange --> s7Subsystem : nothing: connections stay open
+session <--> cpu : TCP, ISO-on-TCP, S7 communication
+
+note bottom of worker
+  The scan never waits for the network (§5): it takes the latest
+  values and hands the program's new ones over under one mutex;
+  the worker reads and writes in its own thread.
+end note
+@enduml
