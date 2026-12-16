@@ -12,7 +12,9 @@ The library also gives the program TCP and UDP sockets of its own: `TcpClient` c
 or a server and exchanges bytes with it, `TcpServer` serves the devices and computers that connect
 to the program, and `UdpSocket` exchanges datagrams with the hosts on a network (see
 [TCP Client](#tcp-client), [TCP Server](#tcp-server) and [UDP Socket](#udp-socket); specification
-49, `docs/specs/49-tcp-and-udp.md`).
+49, `docs/specs/49-tcp-and-udp.md`). A project that runs under the CODESYS profile keeps the socket
+code of its CODESYS programs: [SysSocket (CODESYS)](#syssocket-codesys) maps the `SysSock*` calls
+onto these blocks.
 
 ## Package Setup
 
@@ -683,6 +685,317 @@ steps; it sends no datagram, since UDP has no connection to try.
 The example project `examples/communication/udp_socket` runs such a monitor step by step, on one
 computer, with a second `UdpSocket` that plays the level transmitter.
 
+## SysSocket (CODESYS)
+
+A project that runs under the CODESYS profile keeps the socket code it has. The `SysSocket` library
+gives `SysSockCreate`, `SysSockConnect`, `SysSockSend` and the other calls of CODESYS's library of
+that name, with CODESYS's types, constants and result codes. Each socket that a program makes with
+them is one of the blocks of the chapters above: a stream socket that connects is a `TcpClient`, one
+that listens is a `TcpServer`, and a datagram socket is a `UdpSocket`. So every rule of those chapters
+holds for it. `[runtime.sockets]` lists what it may reach, a refusal and a failure have the causes
+and the texts of the blocks, and its link keeps the events and the traffic and is diagnosed as any
+link is. The layer has no list and no rule of its own. The contract is section 14 of specification
+49, `docs/specs/49-tcp-and-udp.md`.
+
+The project sets `vendor_profile` to `codesys` and adds the library next to Comm and Alarm:
+
+```toml
+[project]
+vendor_profile = "codesys"
+include_paths = ["src"]
+
+[dependencies]
+Alarm = { path = "../../libraries/alarm", version = "0.1.0" }
+Comm = { path = "../../libraries/comm", version = "0.1.0" }
+SysSocket = { path = "../../libraries/syssocket", version = "0.1.0" }
+```
+
+The calls, the types and the constants are global names, as they are in a CODESYS project, so a
+program writes `SysSockCreate` and `RTS_IEC_HANDLE` without `USING`. The result codes are in the
+namespace `Errors`, as CODESYS has them: `Errors.ERR_OK`. A name that a program writes with the
+library's name in front, such as `SysSocket_Implementation.SysSockBind`, is not declared; drop the
+prefix.
+
+### Sockets never wait
+
+The runtime does the network's work between the scans, so no call can wait for the network inside a
+scan. The layer takes non-blocking sockets only:
+
+- A socket is blocking until the program makes it non-blocking, as in CODESYS: `SysSockIoctl(h,
+  SOCKET_FIONBIO, ADR(one))` with a `DINT` `one` other than 0, right after `SysSockCreate`.
+- A call that cannot answer yet answers `ERR_SOCK_WOULDBLOCK` (16#206). The program makes each
+  socket call once a scan and calls again in a later scan, and the runtime's next write brings the
+  answer.
+- A call that would wait on a socket that is still blocking does nothing on the network. It
+  answers `ERR_NOT_SUPPORTED` (16#18), with `0` or `RTS_INVALID_HANDLE` where it gives a count or a
+  handle. The socket's `SysSocket.Info[n].LastError` says why, as `SysSockConnect refused: the
+  socket is blocking; make it non-blocking with SysSockIoctl and SOCKET_FIONBIO`, and
+  `SysSocket.Info[n].Refusals` counts the refusals. `SOCKET_MSG_DONTWAIT` makes one call
+  non-blocking.
+- `SysSockSelect` never waits either: a timeout of any length is taken as 0, and one that would wait
+  without end, `NULL` or a negative `tv_sec`, is refused as a blocking call is.
+
+The answers that a program tests:
+
+| Answer | Code | Meaning |
+| --- | --- | --- |
+| `ERR_OK` | 16#0 | done; `ERR_OK` of `SysSockConnect` means connected |
+| `ERR_SOCK_WOULDBLOCK` | 16#206 | not yet: call again in the next scan |
+| `ERR_SECURITY_CHECKS_FAILED` | 16#39 | `[runtime.sockets]` does not allow the address or the port |
+| `ERR_SOCK_CONNREFUSED` | 16#209 | nothing listens at the address |
+| `ERR_SOCK_TIMEDOUT` | 16#20A | the host does not answer; also `SysSockSelect` with nothing ready |
+| `ERR_SOCK_CLOSED` | 16#211 | the peer ended the connection, after the bytes that it sent |
+| `ERR_SOCK_ADDRINUSE` | 16#207 | another socket holds the port |
+| `ERR_SOCK_NOTCONNECTED` | 16#20E | the socket is not connected |
+| `ERR_SOCK_NOBUFFER` | 16#205 | no free socket (there are 16) |
+| `ERR_NOT_SUPPORTED` | 16#18 | a blocking call, or a mode or option that the layer does not take |
+
+Each cause of a block's `ErrorID` has its code; the whole table is in specification 49, section 14
+item 6.
+
+### A TCP client
+
+A thermometer on a device answers each request, the letter `T`, with its temperature in tenths of a
+degree as two bytes, the high byte first. The program asks, collects the two bytes, which may come
+in parts, and asks again:
+
+```codesys
+PROGRAM Thermometer
+VAR
+    State : INT;
+    Socket : RTS_IEC_HANDLE;
+    Device : SOCKADDRESS;
+    DeviceAddress : STRING := '10.0.1.7';
+    DeviceNumber : UDINT;
+    NonBlocking : DINT := 1;
+    Result : RTS_IEC_RESULT;
+    Request : ARRAY[0..0] OF BYTE := [16#54];
+    Reply : ARRAY[0..1] OF BYTE;
+    Have : __XINT;
+    Taken : __XINT;
+    Tenths : INT;
+END_VAR
+    CASE State OF
+        0: (* A stream socket that never waits. *)
+            Socket := SysSockCreate(SOCKET_AF_INET, SOCKET_STREAM, SOCKET_IPPROTO_TCP, ADR(Result));
+            SysSockIoctl(Socket, SOCKET_FIONBIO, ADR(NonBlocking));
+            Device.sin_family := SOCKET_AF_INET;
+            Device.sin_port := SysSockHtons(4001);
+            SysSockInetAddr(DeviceAddress, ADR(DeviceNumber));
+            Device.sin_addr.ulAddr := DeviceNumber;
+            State := 1;
+        1: (* Each call asks how the connection is going: ERR_SOCK_WOULDBLOCK means not yet. *)
+            Result := SysSockConnect(Socket, ADR(Device), SIZEOF(Device));
+            IF Result = Errors.ERR_OK THEN
+                State := 2;
+            END_IF;
+        2: (* The request is the letter T. *)
+            Taken := SysSockSend(Socket, ADR(Request), SIZEOF(Request), SOCKET_MSG_NONE, ADR(Result));
+            IF Taken = 1 THEN
+                Have := 0;
+                State := 3;
+            END_IF;
+        3: (* The reply is two bytes, the temperature in tenths of a degree, high byte first. They may come in parts. *)
+            Taken := SysSockRecv(Socket, ADR(Reply[Have]), 2 - Have, SOCKET_MSG_NONE, ADR(Result));
+            Have := Have + Taken;
+            IF Have = 2 THEN
+                Tenths := BYTE_TO_INT(Reply[0]) * 256 + BYTE_TO_INT(Reply[1]);
+                State := 2;
+            END_IF;
+    ELSE
+        State := 0;
+    END_CASE;
+END_PROGRAM
+```
+
+The first call of `SysSockConnect` starts the connection and answers `ERR_SOCK_WOULDBLOCK`, and the
+calls after it keep answering that while the runtime connects. Once the device has accepted,
+`SysSockConnect` answers `ERR_OK`. A device that answers with the bytes 16#00 and 16#D7 gives
+`Tenths` the value 215, 21.5 degrees. `SysSockSend` takes up to 4,096 bytes a call, answers how many,
+and takes no new send while the runtime still hands the bytes to the network (`0` with
+`ERR_SOCK_WOULDBLOCK`). `SysSockRecv` answers the bytes that came, in order and at most as many as
+the call asks for, and `0` with `ERR_SOCK_WOULDBLOCK` when none came. After the device has closed the
+connection and the program has taken its bytes, it answers `0` with `ERR_SOCK_CLOSED`.
+
+With `connect` of `runtime.toml` leaving out `10.0.1.7:4001`, the call that follows `SysSockConnect`'s
+first answers `ERR_SECURITY_CHECKS_FAILED` and the socket's link, `tcp:SysSocket.Tcp[1]`, shows
+`NotAllowed` and the entry to add, as a `TcpClient` does.
+
+### A TCP server
+
+A program that serves one client at a time, and answers each request byte with the number of
+requests served, as two bytes:
+
+```codesys
+PROGRAM Counter
+VAR
+    State : INT;
+    Listener : RTS_IEC_HANDLE;
+    Client : RTS_IEC_HANDLE;
+    Local : SOCKADDRESS;
+    Peer : SOCKADDRESS;
+    PeerSize : DINT;
+    NonBlocking : DINT := 1;
+    Result : RTS_IEC_RESULT;
+    Request : ARRAY[0..0] OF BYTE;
+    Answer : ARRAY[0..1] OF BYTE;
+    Taken : __XINT;
+    Served : UINT;
+    PeerPort : WORD;
+END_VAR
+    CASE State OF
+        0: (* A listening socket on port 4002, which accepts without waiting. *)
+            Listener := SysSockCreate(SOCKET_AF_INET, SOCKET_STREAM, SOCKET_IPPROTO_TCP, ADR(Result));
+            SysSockIoctl(Listener, SOCKET_FIONBIO, ADR(NonBlocking));
+            Local.sin_family := SOCKET_AF_INET;
+            Local.sin_port := SysSockHtons(4002);
+            Local.sin_addr.ulAddr := SOCKET_INADDR_ANY;
+            SysSockBind(Listener, ADR(Local), SIZEOF(Local));
+            SysSockListen(Listener, 1);
+            State := 1;
+        1: (* ERR_SOCK_WOULDBLOCK means that no client has connected yet. *)
+            PeerSize := SIZEOF(Peer);
+            Client := SysSockAccept(Listener, ADR(Peer), ADR(PeerSize), ADR(Result));
+            IF Client <> RTS_INVALID_HANDLE THEN
+                PeerPort := SysSockNtohs(Peer.sin_port);
+                State := 2;
+            END_IF;
+        2: (* Each byte the client sends is a request, answered with the number of requests served. *)
+            Taken := SysSockRecv(Client, ADR(Request), SIZEOF(Request), SOCKET_MSG_NONE, ADR(Result));
+            IF Taken = 1 THEN
+                Served := Served + 1;
+                Answer[0] := UINT_TO_BYTE(Served / 256);
+                Answer[1] := UINT_TO_BYTE(Served MOD 256);
+                SysSockSend(Client, ADR(Answer), SIZEOF(Answer), SOCKET_MSG_NONE, ADR(Result));
+            ELSIF Result <> Errors.ERR_SOCK_WOULDBLOCK THEN
+                SysSockClose(Client);
+                State := 1;
+            END_IF;
+    ELSE
+        State := 0;
+    END_CASE;
+END_PROGRAM
+```
+
+`SysSockListen` takes the port that `listen` allows. `SysSockAccept` answers `RTS_INVALID_HANDLE` with
+`ERR_SOCK_WOULDBLOCK` until a client has connected, and then the client's handle with its address and
+port in `Peer`, which are in network order (`SysSockNtohs`). The handle is non-blocking as the
+listener is. When the client closes the connection, `SysSockRecv` answers `ERR_SOCK_CLOSED`, and the
+program closes the handle and accepts the next client. A client that connects while the program has
+not accepted the one before waits (up to `backlog`, at most 4 clients wait) and is turned away
+beyond that, as `TcpServer`'s blocks sharing a port do.
+
+A handle is its client's alone: a client that comes after the first has left is never served through
+the first handle. A client that connected, sent its bytes and left between two calls is accepted all
+the same. `SysSockRecv` gives its bytes and then answers `ERR_SOCK_CLOSED`, and `Peer` holds the
+address 0.0.0.0 with port 0, since the runtime shows no client once it has left.
+
+### A UDP socket
+
+A program that asks a level transmitter for the level with one datagram, the letter `L`, and reads
+the level as digits from the datagram that answers:
+
+```codesys
+PROGRAM Asker
+VAR
+    State : INT;
+    Socket : RTS_IEC_HANDLE;
+    Local : SOCKADDRESS;
+    Transmitter : SOCKADDRESS;
+    TransmitterAddress : STRING := '10.0.1.7';
+    TransmitterNumber : UDINT;
+    Sender : SOCKADDRESS;
+    NonBlocking : DINT := 1;
+    Result : RTS_IEC_RESULT;
+    Request : ARRAY[0..0] OF BYTE := [16#4C];
+    Reply : ARRAY[0..15] OF BYTE;
+    Taken : __XINT;
+    Millimetres : UDINT;
+    i : DINT;
+END_VAR
+    CASE State OF
+        0: (* A datagram socket on port 4001, which sends and receives without waiting. *)
+            Socket := SysSockCreate(SOCKET_AF_INET, SOCKET_DGRAM, SOCKET_IPPROTO_UDP, ADR(Result));
+            SysSockIoctl(Socket, SOCKET_FIONBIO, ADR(NonBlocking));
+            Local.sin_family := SOCKET_AF_INET;
+            Local.sin_port := SysSockHtons(4001);
+            Local.sin_addr.ulAddr := SOCKET_INADDR_ANY;
+            SysSockBind(Socket, ADR(Local), SIZEOF(Local));
+            Transmitter.sin_family := SOCKET_AF_INET;
+            Transmitter.sin_port := SysSockHtons(4002);
+            SysSockInetAddr(TransmitterAddress, ADR(TransmitterNumber));
+            Transmitter.sin_addr.ulAddr := TransmitterNumber;
+            State := 1;
+        1: (* The socket opens between two scans, so the first sends may answer ERR_SOCK_WOULDBLOCK. *)
+            Taken := SysSockSendTo(Socket, ADR(Request), SIZEOF(Request), SOCKET_MSG_NONE,
+                                   ADR(Transmitter), SIZEOF(Transmitter), ADR(Result));
+            IF Taken = 1 THEN
+                State := 2;
+            END_IF;
+        2: (* The reply is the level in millimetres as digits, one datagram. *)
+            Taken := SysSockRecvFrom(Socket, ADR(Reply), SIZEOF(Reply), SOCKET_MSG_NONE,
+                                     ADR(Sender), SIZEOF(Sender), ADR(Result));
+            IF Result = Errors.ERR_OK THEN
+                Millimetres := 0;
+                FOR i := 0 TO __XINT_TO_DINT(Taken) - 1 DO
+                    Millimetres := Millimetres * 10 + BYTE_TO_UDINT(Reply[i]) - 16#30;
+                END_FOR;
+                State := 1;
+            END_IF;
+    ELSE
+        State := 0;
+    END_CASE;
+END_PROGRAM
+```
+
+`SysSockBind` opens the socket between two scans, so a `SysSockSendTo` in the same scan answers
+`0` with `ERR_SOCK_WOULDBLOCK` and the program asks again. `SysSockSendTo` sends through the
+`UdpSocket` of its socket, so the runtime checks the destination with the rule of that block:
+`connect` must allow `10.0.1.7:4002`, and a broadcast address needs an address entry. A refused send
+is answered by the next call of `SysSockSendTo` or `SysSockRecvFrom` as
+`ERR_SECURITY_CHECKS_FAILED`. `SysSockRecvFrom` gives one datagram a call, with its sender in
+`Sender` and its length as the answer; a datagram that is longer than the buffer is cut, and one that
+the program has not taken before the next arrives is replaced by it, as UDP loses datagrams that the
+receiver does not take.
+
+### What the runtime shows
+
+The layer keeps one slot for each socket, in global tables. A socket takes the lowest free slot
+`n`, from 1 to 16, and its block is `SysSocket.Tcp[n]` while it connects, `SysSocket.Srv[n]` for a
+client that a listener accepted and `SysSocket.Udp[n]` for a datagram socket. So the first socket
+of a program that connects has the link `tcp:SysSocket.Tcp[1]`, a client of a listener the link
+`tcp_server:SysSocket.Srv[n]` of the slot that waited for it, and a datagram socket the link
+`udp:SysSocket.Udp[n]`. `trust-runtime ctl events`, `ctl traffic` and `ctl diagnose` take these
+names as they take a block's, and a `Link` block can name one. `SysSocket.Info[n]` holds what the
+layer keeps of the socket, `LastError` and `Refusals` among it.
+
+### Limits
+
+- 16 sockets at once; a listener also holds up to 4 of them to wait for clients, and each accepted
+  client takes one.
+- A send or a datagram of at most 4,096 bytes a call, one send in progress at a time, and 8,192
+  received bytes held until the program takes them. A program that sends and never reads stops
+  sending once the peer has sent it 4,096 bytes more than it took.
+- The library's tables, `SlotCount`, `BatchSize` and `HoldSize` at the top of
+  `libraries/syssocket/src/slots.st`, keep the sizes. A chip with less memory takes a project with
+  smaller values.
+- `SysSockInetAddr` writes the address where its second argument points. Give it the address of a
+  `UDINT` variable, `ADR(DeviceNumber)`, and store that number in `sin_addr.ulAddr`, as the two
+  programs above do. The build does not take the address of `sin_addr.ulAddr` itself, a member of a
+  `STRUCT OVERLAP`, yet, and refuses `ADR(Device.sin_addr.ulAddr)` with `a member of a STRUCT
+  OVERLAP as a VAR_IN_OUT or a reference` (specification 44, NX-09).
+- The three `SysSockFd*` calls take their `SOCKET_FD_SET` as `VAR_IN_OUT`, where CODESYS has a
+  `REFERENCE TO` input, since a function does not write a field through an input (specification 02,
+  section 4.4). A call `SysSockFdZero(fds)` is written as in CODESYS.
+- Not declared, so that a program that uses one does not build: `SysSockRecvMsg`, the second
+  interface for UDP (`SysSockCreateUdp`, `SysSockSendToUdp` and the others), `SysSockGetHostByName`,
+  `SysSockGetHostName`, `SysSockPing` and the calls that read or change the computer's network
+  settings. The reasons are in specification 49, section 14 item 10.
+
+The tests of the layer, `cargo test -p trust-runtime --test syssocket`, run each of these examples
+against sockets on this computer. The project `examples/communication/syssocket` runs a CODESYS
+weighing station against a simulated scale.
+
 ## Examples
 
 A transfer pump stops when the link to its remote I/O fails:
@@ -750,6 +1063,7 @@ cargo test -p trust-runtime --test comm_guide
 cargo test -p trust-runtime --test tcp_client
 cargo test -p trust-runtime --test tcp_server
 cargo test -p trust-runtime --test udp_socket
+cargo test -p trust-runtime --test syssocket
 cargo test -p trust-runtime --lib link_subsystem
 ```
 
@@ -763,5 +1077,7 @@ diagnose`, and this guide's weighing example); `tcp_server` runs the TCP server 
 not allowed, a changed address, an online change, and this guide's scanning example); `udp_socket`
 runs the UDP socket against sockets the test opens (the exchange, truncation, the refusals of a
 send, `LocalPort` 0 and the datagrams it drops, each cause, a changed port, an online change, the
-traffic, `ctl diagnose`, and this guide's level example); the unit tests map every state of ADS
-and OPC UA client connections.
+traffic, `ctl diagnose`, and this guide's level example); `syssocket` runs the SysSocket layer
+against sockets the test opens (each call and its answers, the refusal of a blocking socket, the
+rule that `SysSockSendTo` shares with the block's send, and the three programs of the SysSocket
+chapter); the unit tests map every state of ADS and OPC UA client connections.
