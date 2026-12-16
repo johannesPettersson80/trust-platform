@@ -1630,8 +1630,9 @@ and a role (§12).
    - The runtime serves the display at `/hmi` and at `/hmi/<segment>` for one path segment
      without a dot, also when no page has that name, so a link written wrongly shows the message
      and not "not found". A segment with a dot names a file, which the runtime does not have.
-4. **The request.** The browser's display asks `GET /api/hmi/page?link=<path and query of its
-   address>` (percent-encoded) in place of `name=<page>`. The answer is the page data of §11.1
+4. **The request.** The browser's display asks `GET /api/hmi/page?link=<path, query and fragment
+   of its address>` (percent-encoded) in place of `name=<page>`; the browser's own language
+   choice goes with it as `lang=<tag>`, as it did before. The answer is the page data of §11.1
    for the page the link chose, with `link`:
    `{ "kind", "name"?, "focus"?, "faceplate"?, "pinned"? }`. `kind` is `start`, `page` or
    `faceplate` for a link that was followed, and `unknown_page`, `unknown_instance` or `refused`
