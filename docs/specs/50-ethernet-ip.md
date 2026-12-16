@@ -17,16 +17,18 @@ specification:
   controller's reply; a signed and an unsigned type never match (§4);
 - the causes and their texts (§7);
 - a block's session stays open for 60 s after its last message (§6 item 6);
+- a recording keeps what the driver wrote into the program as it keeps the socket blocks' writes
+  (§10);
 - the message block's host is checked against `[runtime.sockets] connect`; the cyclic
   connections are not, since `enip.toml` is itself the engineer's list (§3).
 
 They are built in this order, each step its own pull request with its part of the guide and its
-tests (§11):
+tests (§12):
 1. the protocol crate (§2), the cyclic exchange (§5), the message block (§6), the causes (§7) and
    the events (§8 item 2);
 2. the traffic and its pcapng file (§8 item 3);
 3. the diagnosis (§8 item 4);
-4. the chips (§10), whose deployment-record section is specified first.
+4. the chips (§11), whose deployment-record section is specified first.
 
 ## 1. Purpose
 
@@ -39,7 +41,7 @@ runtime beside one reads and writes its tags by name, with nothing to install on
   a Logix program does with MSG.
 
 Only explicit messaging is in scope: the controller answers requests, and nothing is configured
-in it. Implicit (I/O) connections and produced and consumed tags are later steps (§12).
+in it. Implicit (I/O) connections and produced and consumed tags are later steps (§13).
 
 ## 2. The protocol
 
@@ -368,7 +370,7 @@ causes (§5 item 5, §8). A text is cut to 120 characters. `<host>:<port>` is fo
 | `CipError` | 17 | `<tag>: <status> (16#<code>[, 16#<ext>])` | the status's meaning, which the text names (Volume 1, Appendix B) |
 | `BadReply` | 18 | `<host>:<port> sent a reply that is not EtherNet/IP: <why>` | whether the device at that address is a Logix controller or its module |
 | `NoBuffer` | 19 | `no Data: <why>` | pass a variable that keeps its value between the scans |
-| `Other` | 20 | `<what failed>: <the operating system's reason>` | the operating system's reason, which the text gives |
+| `Other` | 20 | `<what failed>: <the operating system's reason>`, or `the message's worker stopped` | the operating system's reason, which the text gives; for a stopped worker, that the next message starts a new one (item 4) |
 
 1. **The general status in words** (Volume 1, Appendix B): `0x01` connection failure, `0x02`
    resource unavailable, `0x03` invalid parameter value, `0x04` path segment error, `0x05` path
@@ -389,6 +391,13 @@ causes (§5 item 5, §8). A text is cut to 120 characters. `<host>:<port>` is fo
 3. **Which cause a status is:** `0x01` is `RouteFailed`; `0x04` and `0x05` are `TagNotFound`;
    `0xFF` with `0x2107` is `TypeMismatch`, with `0x2104` or `0x2105` `OutOfRange`; `0x0F` is
    `AccessDenied`; every other is `CipError`.
+4. **A worker that stopped.** A block's messages run on a thread of their own (§6). When that
+   thread ends without answering the message it holds, because it panicked or its channel
+   closed, the block does not stay `Busy`: in the first scan after the runtime sees it, the
+   message fails with `Other` and the text `the message's worker stopped`; `Error` is TRUE and
+   `Busy` FALSE in that scan; `Status`, `ExtStatus`, `Received` and `DataType` are 0, as for any
+   failure without a reply; and the block's link is `Failed` with the same text and records a
+   `failed` event (§8 item 2). The next message starts a new worker.
 
 ## 8. Fault tracing
 
@@ -406,13 +415,26 @@ causes (§5 item 5, §8). A text is cut to 120 characters. `<host>:<port>` is fo
      and the text, and later `Good` again; each point records the first of each and each change
      of its cause;
    - each event has the members `link`, `event`, `peer` (`<host>:<port>`), `slot`, `session`,
-     `point`, `error`, `text`, `attempts`, `down_ms`, `open_ms` and `time_ns`, as they apply.
+     `point`, `error`, `text`, `attempts`, `down_ms`, `open_ms`, `repeats` and `time_ns`, as they
+     apply.
      For example `{"type": "enip", "link": "enip:line1", "event": "failed", "peer":
      "192.168.1.10:44818", "slot": 3, "error": "RouteFailed", "text": "192.168.1.10 cannot
      reach slot 3: connection failure, link address not valid (16#01, 16#0312)", "attempts": 1,
      "time_ns": 2000000000}`.
-   - A link records at most 30 events a minute; it counts those it leaves out and gives the count
-     as `dropped` in its next recorded event.
+   - **How often**, as for every link (specification 49 §8 item 2): a link records an event of a
+     kind at once. For a minute after it, the link counts further events of that kind instead of
+     recording them. When the minute ends, it records the last of them, with how many came as
+     `repeats`, and waits twice as long before it records the next, up to an hour. A minute
+     without one ends the doubling: when the last of them came a minute or more before the wait
+     ended, or none came, the next is recorded at once again. So a controller that is switched
+     off, or a point that fails and recovers all night, leaves some thirty events of a kind, not
+     thousands. The other events of the store, faults included, keep their room. The kinds count
+     apart, each for the whole link: the `point_failed` of one point counts with those of the
+     link's other points, whose names the link's `Detail` (§9) and their quality texts (item 1)
+     keep.
+   - When the program stops or restarts, or an online change removes the block, the block's link
+     records at once the last event of each kind that it counted, with its `repeats`, and then
+     `closed` for a session still open, so that nothing is lost.
 3. **The traffic** (build step 2): each link keeps its latest frames, as a socket block keeps its
    bytes (specification 49 §8 item 3), the newest 64 KiB and at most 4,096 frames, each with its
    time and direction, which `comm.traffic` reads and saves as a pcapng file that Wireshark
@@ -444,13 +466,40 @@ one named `enip_msg:<path>`, `<path>` its instance path:
   words them; for a block: `<host>:<port> slot <slot>` and its last tag.
 - `Comm.Link`'s `Enable` and `Test` do not reach these links, as for the other client links.
 
-## 10. Every runtime
+## 10. Record and replay
+
+A cycle trace, and the flight recorder's, keep what the runtime wrote into the program between
+the scans, and a replay writes it back at its cycle (specification 48 RU-59, RU-60 and Appendix
+C, C.6). What the driver writes is a change from source 8, a link, as the writes into the socket
+blocks are (specification 49 §11):
+1. **A block's outputs.** Each output of a `Comm.EnipMessage` that the runtime writes with a
+   value other than the one it holds is a change of kind 1, a variable's write, of the cycle
+   that the write precedes: `Busy`, `Done`, `Error`, `ErrorID`, `LastError`, `Status`,
+   `ExtStatus`, `Received`, `DataType` and `State` (§6 item 2). An output it writes with the
+   value it already holds changes nothing, and the trace keeps nothing of it.
+2. **A read's bytes.** The bytes that a read puts into `Data` (§6 item 3) are one change of kind
+   8, a write of part of a variable: the path of the variable that `Data` names, as the
+   debugger names it, its type's name, the offset 0, and the bytes written. That variable is
+   the array of bytes that starts where the reference points and holds its extent, such as
+   `P1.Buf`, `P1.F.Data` or `P1.Rows[2]` (specification 49 §11). The bytes come before the
+   block's outputs in the cycle's changes.
+3. **A cyclic point.** The value that the runtime puts into the global of a point that reads,
+   and the quality that it puts into the point's `_quality` global (§5 item 4), are changes of
+   kind 1 of the cycle they precede, each when it changes what the global holds. The path is the
+   global's name as the debugger names it.
+4. **A replay** writes the changes back at their cycles, so that the program gets the same
+   bytes, values, qualities and outputs in the same scans. A replay has no network: it opens no
+   session, sends no message and needs no controller. A cycle whose changes outgrow the room a
+   trace has for one cycle ends the recording `memory_full`, as for every change (RU-59,
+   "Memory"); on a computer, that is a cycle whose changes pass 64 KiB.
+
+## 11. Every runtime
 
 The protocol crate builds for every target. On a chip, the cyclic exchange and the message block
 come with the chip step, which specifies first how its deployment record carries `enip.toml` and
 the allow list, and how many connections and blocks a chip file gives (build step 4).
 
-## 11. The guide and the tests
+## 12. The guide and the tests
 
 1. **The guide:** a page in the user guide's connections section explains both ways of working
    with a full example, and `enip.toml`'s reference lists every key.
@@ -464,7 +513,7 @@ the allow list, and how many connections and blocks a chip file gives (build ste
 4. **On a real controller:** a device-in-the-loop run against a ControlLogix or CompactLogix
    checks the same journeys before a release claims them on hardware.
 
-## 12. Later steps
+## 13. Later steps
 
 - Implicit (I/O) connections, produced and consumed tags, and connected explicit messages
   (`Forward_Open`), which raise the size of a message to 4,000 bytes.
