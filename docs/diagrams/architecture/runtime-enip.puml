@@ -1,0 +1,105 @@
+@startuml runtime-enip
+!theme plain
+allowmixing
+skinparam backgroundColor #FEFEFE
+skinparam componentStyle uml2
+skinparam linetype ortho
+skinparam nodesep 55
+skinparam ranksep 40
+
+title truST Runtime: EtherNet/IP driver, cyclic points and Comm.EnipMessage (specification 50)
+
+package "Authoring Artifacts" as authoring #LightYellow {
+    artifact "enip.toml\n[[connections]] and their points:\nvar, tag, access (§5)" as enipToml
+    artifact "runtime.toml\n[runtime.enip] enabled, config_path\n[runtime.sockets] connect (§3)" as runtimeToml
+    artifact "libraries/comm/src/comm.st\nEnipMessage: counts its calls and the\nrising edges of Execute; EnipError, PointQuality" as commSt
+}
+
+package "Compiled Program" as program #LightGreen {
+    component "Globals the points bind\n<var> and <var>_quality (Comm.PointQuality)" as globals
+    component "EnipMessage instances\ninputs, Data (in-out), outputs,\nhidden counters (§6)" as blocks
+    component "Comm.Link instances named\nenip:<name> and enip_msg:<path>\nState, LastError, Detail (§9)" as linkInstance
+}
+
+package "trust-enip (no dependencies, no_std)" as codec #PaleTurquoise {
+    component "encap.rs\nRegisterSession, UnRegisterSession,\nSendRRData, frame length" as encap
+    component "cip.rs\nrequests and replies, Unconnected_Send\nwith its route, Multiple_Service_Packet" as cip
+    component "logix.rs, path.rs\nRead Tag, Write Tag and their fragmented\nforms; tag names as symbolic segments" as logix
+    component "cause.rs\nCause (21 values), a CIP status in words" as causes
+}
+
+package "trust-runtime::host::enip" as driver #LightCyan {
+    component "config.rs\nparse_enip_toml: every key checked,\nnaming connection, point and key" as config
+    component "layout.rs\nwhich global types a tag takes,\nthe bytes of a value and the value of bytes" as layout
+    component "bridge.rs\nthe scan's side: apply_inputs, capture_outputs,\nlink; binds the globals by name" as bridge
+    component "cyclic.rs + worker.rs\none thread per connection: connect, learn each\npoint's type, then every cycle write what\nwaits and read the points in packets of 480 bytes" as cyclic
+    component "message.rs\nMachine: one thread per block, one message\nat a time, a session kept for 60 s" as machine
+    component "session.rs\nTCP session: allow list, name resolution,\nconnect, register, every wait has a deadline" as session
+    component "tags.rs\nread (in parts), write (in parts),\nread_many in one packet" as tags
+    component "failure.rs, record.rs\ncause and words of a failure;\nevents, at most 30 a minute (§8)" as failure
+}
+
+package "trust-runtime::runtime" as runtime #LightCyan {
+    component "EnipSubsystem\nthe connections: bridge and worker each;\nAfterInputs: apply_inputs, BeforeOutputs:\ncapture_outputs; none in a replay" as enipSubsystem
+    component "EnipMessageSubsystem\nfinds the blocks in the image, starts a message\non a rising edge of Execute, writes the outputs\nbefore each scan the program called the block in" as messageSubsystem
+    component "LinkSubsystem\nfills the program's Comm.Link blocks\nafter the drivers (spec 42 §4)" as linkSubsystem
+}
+
+package "Resource Lifecycle" as lifecycle #MistyRose {
+    component "bundle_apply.rs\nstart_enip_runtime: one connection\nfor each [[connections]]" as bundleApply
+    component "CompiledRuntime::set_socket_allow_list\nthe list a message's attempt reads" as allowList
+    component "restart_from\nreset_enip_messages: each block's\nsession ends; the connections go on" as restart
+    component "apply_online_change_bytes\nthe blocks are found again" as onlineChange
+    component "shutdown\neach worker: UnRegisterSession, close" as shutdown
+}
+
+package "Event Store" as store #Lavender {
+    component "DebugControl::push_runtime_event\nRuntimeEvent::Enip: connected, failed,\nclosed, point_failed, point_recovered" as eventStore
+}
+
+cloud "Logix controller\nTCP 44818, slot in its chassis" as controller #LightGray
+
+enipToml --> config : read
+config --> bundleApply : the parsed connections
+runtimeToml --> bundleApply
+runtimeToml --> allowList
+commSt --> blocks : declares
+bundleApply --> enipSubsystem : start_enip_connection
+bundleApply --> bridge : binds each point's global by name
+bridge --> layout : which type a global may take,\nthe bytes of a value
+cyclic --> layout : the value of the bytes read
+allowList --> messageSubsystem
+enipSubsystem --> bridge : apply_inputs / capture_outputs
+bridge --> globals : puts values and qualities,\ntakes the program's writes
+bridge --> cyclic : shared state under a mutex;\nthe scan never waits for the network
+cyclic --> session
+cyclic --> tags
+messageSubsystem --> blocks : reads inputs, writes outputs and Data
+messageSubsystem --> machine : start / poll / snapshot
+machine --> session
+machine --> tags
+tags --> session : exchange
+session --> encap
+session --> cip
+tags --> logix
+failure --> causes
+cyclic --> failure
+machine --> failure
+linkSubsystem --> enipSubsystem : readings()
+linkSubsystem --> messageSubsystem : readings()
+linkSubsystem --> linkInstance : writes outputs
+cyclic --> eventStore : take_records, each scan
+machine --> eventStore : take_records, each scan
+restart --> messageSubsystem : reset
+onlineChange --> messageSubsystem : program_changed
+shutdown --> cyclic
+session <--> controller : TCP
+
+note bottom of cyclic
+  The scan never waits for the network (§5 item 4):
+  it takes what the worker holds and leaves what
+  waits to be written. A failed point does not stop
+  the others; a failed session is opened again after
+  retry_ms.
+end note
+@enduml
