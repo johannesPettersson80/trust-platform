@@ -1304,20 +1304,26 @@ stable.
 ### 13.1 Command sources
 
 Each command source shall be a concrete `%Q` output or `%M` memory address
-backed by compiled scalar numeric process-image metadata. A memory command
+backed by compiled scalar `BOOL` or numeric process-image metadata. A memory command
 source gives a plant a program variable as its input, for example the setpoint
 that an outer controller passes to an inner loop, so that a model of the inner
 loop closed around its process can be driven by the outer controller. It is read
 at the same post-cycle boundary as an output. A command source may instead name
-a compiled scalar variable of an integer, bit-string, `REAL` or `LREAL` type of
-the program that has no address, by its symbolic path (an address always starts
+a compiled scalar variable of a `BOOL`, integer, bit-string, `REAL` or `LREAL`
+type of the program that has no address, by its symbolic path (an address always starts
 with `%`), for example a controller output that the program maps to its physical
 output through further logic; it is read from program storage at the same
 boundary. A symbolic path's root is a global variable of the program, as Control
 Studio's symbols' is (protocol annex E2.1): a program instance (`Main.Command`),
 a global (`gCommand`), or a global of a namespace by its qualified name, the
-form of a CODESYS GVL member (`GVL_IO.lrPumpCommand`). `BOOL`, character,
-string, aggregate, reference, and untyped byte-sequence commands are invalid.
+form of a CODESYS GVL member (`GVL_IO.lrPumpCommand`). Character, string,
+aggregate, reference, and untyped byte-sequence commands are invalid. A `BOOL`
+command is read as 0 for `FALSE` and 1 for `TRUE`, the value that IEC 61131-3
+gives `BOOL_TO_*` (Table 24 rows 18 to 21, Table 25 rows 35 to 42), at an
+address or a symbolic path alike: the on/off command of a pump, a heater or a
+valve, which the model's gain or an `on-off` actuator (§3.4) scales. (16
+December 2026, checklist G614: an address read a `BOOL` command so while this
+section called it invalid, and a symbolic path refused it.)
 Integer, bit-string, `REAL`, and `LREAL` values are converted to binary64
 exactly where representable and by the runtime's checked numeric-conversion
 rules otherwise; a bit string (`BYTE`, `WORD`, `DWORD`, `LWORD`) is read as the
@@ -1327,9 +1333,9 @@ path.
 ### 13.2 Feedback targets
 
 Each feedback target shall be a concrete `%I` address backed by compiled scalar
-numeric process-image metadata, or the symbolic path of a compiled scalar
-variable of an integer, bit-string, `REAL` or `LREAL` type of the program that
-has no address, rooted as a command source's is (`GVL_IO.lrLT101_Level`). A
+`BOOL` or numeric process-image metadata, or the symbolic path of a compiled
+scalar variable of a `BOOL`, integer, bit-string, `REAL` or `LREAL` type of the
+program that has no address, rooted as a command source's is (`GVL_IO.lrLT101_Level`). A
 symbolic target is written as every named write is (specification 44 §13.3), so
 a target that names a constant (IEC 61131-3 §6.5.2.1, `CONSTANT`: the variable
 cannot be modified) faults the plant at its first publish, naming the target,
@@ -1337,7 +1343,13 @@ with nothing written. The completed scaled feedback is converted to the declared
 target type using the runtime's checked conversion rules; a bit-string target
 takes it as the unsigned integer of its width (`BYTE` 0 to 255), at an address
 or a symbolic path alike, and a value outside that range faults the plant with
-nothing written. A symbolic target is written into program storage at the same
+nothing written. A `BOOL` target takes 0 as `FALSE` and 1 as `TRUE`, the
+inverse of a `BOOL` command's reading, and any other value, 0.5 among them,
+faults the plant with nothing written, at an address or a symbolic path alike:
+IEC 61131-3 converts a number to `BOOL` only through a bit string's rightmost
+bit (Table 24 rows 4, 8, 12 and 16), which truncates. (16 December 2026,
+checklist G614: an address took a `BOOL` target so, and a symbolic path refused
+it.) A symbolic target is written into program storage at the same
 boundary as an input, before the program runs. The program must only read it: a
 value the program assigns itself replaces the feedback during the scan, so a
 client that knows the program's assignments (Control Studio) refuses such a

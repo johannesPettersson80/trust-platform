@@ -3450,8 +3450,8 @@ that its easier to read them".)
     program instance, as `Program.Instance`. ``;
   - a plant's command source or feedback target that names a variable whose
     value the plant does not convert to a number or from one (specification 46
-    §13.1, §13.2), such as a `BOOL`, a string, a time, an enumeration's value, a
-    structure or an array: ``A plant converts only an integer, a bit string,
+    §13.1, §13.2), such as a string, a time, an enumeration's value, a structure
+    or an array: ``A plant converts only a `BOOL`, an integer, a bit string,
     `REAL` or `LREAL`, and `Main.Label` is none.``; after `pid:`, what is no
     instance of the Control library's `PID`, as the runtime tells it (an
     instance of `Control.PID` or of a block derived from it, or of a block named

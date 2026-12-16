@@ -45,7 +45,8 @@ pub(crate) struct PlantSection {
     /// inputs: one, or for `state_space` and `discrete_state_space` one for each column of `b`.
     /// Each is a `%Q` output or `%M` memory address, such as `%QL0`, or the path of a program
     /// variable without an address, such as `Main.Command` or `GVL_IO.lrPumpCommand`, and holds a
-    /// number, not a `BOOL` or text. Several plants may read the same command.
+    /// number or a `BOOL`, which the plant reads as 0 or 1, not text. Several plants may read the
+    /// same command.
     pub(super) command_sources: Vec<String>,
     /// Where the plant writes its measurements before each scan, in the order of the model's
     /// outputs: one; two for `gravity_tank_cascade` (the two levels) and `robot_joint` (the angle,
@@ -53,7 +54,8 @@ pub(crate) struct PlantSection {
     /// input address, such as `%IL0`; the path of a program variable without an address, which
     /// the program must only read; or `pid:` and the path of a `PID` of the Control library, such
     /// as `pid:Main.TIC101`, which then gets the measurement in place of the one that the program
-    /// passes it. No other plant or coupling, nor a joint while physics is on, may write a target
+    /// passes it. A `BOOL` target takes 0 as `FALSE` and 1 as `TRUE`, and any other value faults
+    /// the plant. No other plant or coupling, nor a joint while physics is on, may write a target
     /// that overlaps one of these, as `%IW2` overlaps `%IL0`.
     pub(super) feedback_targets: Vec<String>,
     /// Where the plant writes the value that its actuator applies, one entry for each command, in
