@@ -85,7 +85,9 @@ pub fn run_runtime(
         identify: identify.clone(),
         traces: traces.clone(),
         traffic: traffic.clone(),
-        runtime_id: runtime_identity.as_ref().map(|identity| identity.id.clone()),
+        runtime_id: runtime_identity
+            .as_ref()
+            .map(|identity| identity.id.clone()),
         logger: logger.clone(),
         mesh: bundle.as_ref().map(|bundle| bundle.runtime.mesh.clone()),
     };
@@ -447,7 +449,11 @@ pub fn run_runtime(
     };
     // A mesh that does not start says so; the runtime runs on without it (specification 11).
     if let Some(reason) = _mesh.as_ref().and_then(|mesh| mesh.degraded_reason()) {
-        logger.log(LogLevel::Warn, "mesh_unavailable", json!({ "reason": reason }));
+        logger.log(
+            LogLevel::Warn,
+            "mesh_unavailable",
+            json!({ "reason": reason }),
+        );
     }
     // A mesh says which peers come, go or stay away (specification 11).
     if let (Some(mesh), Some(bundle)) = (_mesh.as_ref(), &bundle) {
@@ -472,10 +478,23 @@ pub fn run_runtime(
     {
         *guard = Some(mesh.topology_evidence());
     }
+    let web_server = if web_config.enabled {
+        Some(start_web_server(
+            &web_config,
+            state.clone(),
+            Some(discovery_state.clone()),
+            pairing.clone(),
+            bundle.as_ref().map(|bundle| bundle.root.clone()),
+            tls_materials.clone(),
+        )?)
+    } else {
+        None
+    };
+    // Discovery starts once the web server serves, and announces the address that it serves: with
+    // `listen` on port 0, the port that the system chose (specification 11, runtime discovery).
     let _discovery_handle = if let Some(bundle) = &bundle {
         if bundle.runtime.discovery.enabled {
-            let web_listen = bundle.runtime.web.listen.as_str();
-            let web_listen = web_config.enabled.then_some(web_listen);
+            let web_listen = web_server.as_ref().map(|server| server.listen.as_str());
             let mesh_listen = _mesh
                 .as_ref()
                 .and_then(|service| service.discovery_mesh_listen());
@@ -493,18 +512,6 @@ pub fn run_runtime(
         } else {
             None
         }
-    } else {
-        None
-    };
-    let web_server = if web_config.enabled {
-        Some(start_web_server(
-            &web_config,
-            state.clone(),
-            Some(discovery_state.clone()),
-            pairing.clone(),
-            bundle.as_ref().map(|bundle| bundle.root.clone()),
-            tls_materials.clone(),
-        )?)
     } else {
         None
     };
@@ -527,9 +534,9 @@ pub fn run_runtime(
                  pause: set runtime.control.debug_enabled = true or mode = \"debug\""
             );
         }
-        control
-            .pause()
-            .map_err(|error| anyhow::anyhow!("pause the resource before its first scan: {error}"))?;
+        control.pause().map_err(|error| {
+            anyhow::anyhow!("pause the resource before its first scan: {error}")
+        })?;
     }
     start_gate.open();
 

@@ -9549,7 +9549,12 @@ Rules:
   `runtime_id_not_kept` with the reason (specification 34, ARCH-07: a tooling
   file never stops a PLC program). The host name is the operating system's host
   name. Web port and TLS flag are announced only while
-  the web server is enabled.
+  the web server is enabled. The web port is the one that the web interface
+  serves: discovery starts once the web server has bound its address, so a
+  `listen` on port 0 announces the port that the system chose. (16 December
+  2026, checklist G501: discovery started before the web server and announced
+  the configured port, so a `listen` on port 0 announced port 0, which no
+  client can reach.)
 - `control` names only a control endpoint that another computer can use: a
   `tcp://` or `tls://` endpoint on an address that is neither loopback nor
   unspecified. A Unix socket path or a loopback endpoint is of no use to a
