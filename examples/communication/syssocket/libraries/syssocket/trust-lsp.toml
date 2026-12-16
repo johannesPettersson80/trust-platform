@@ -6,6 +6,7 @@ version = "0.1.0"
 ## The project's sources and library folders.
 [project]
 include_paths = ["src"]
+vendor_profile = "codesys"
 
 ## The truST packages that this project uses, each under a name that you choose.
 [dependencies]

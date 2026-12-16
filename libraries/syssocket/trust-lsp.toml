@@ -3,6 +3,7 @@ version = "0.1.0"
 
 [project]
 include_paths = ["src"]
+vendor_profile = "codesys"
 
 [dependencies]
 Comm = { path = "../comm", version = "0.1.0" }
