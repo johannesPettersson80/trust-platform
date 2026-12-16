@@ -238,8 +238,6 @@ async fn exchange(
         // has not taken are dropped (§6 item 2).
         state.datagrams.clear();
         state.datagram_bytes = 0;
-        // The socket answers the senders of the datagrams this opening takes (§6 item 3).
-        state.sources.clear();
         state.carried = Carried::default();
         state.event(Event::Opened(local));
     }
@@ -322,7 +320,8 @@ async fn exchange(
     let mut state = shared.lock();
     state.open = false;
     state.outgoing_datagram = None;
-    // A closed socket answers no one (§6 item 3).
+    // A closed socket answers no one, and its next opening only the senders that it takes (§6
+    // item 3). A socket that the scan closes goes with its connection.
     state.sources.clear();
     let carried = state.carried;
     Some(state.down(Event::Ended(ended, carried)))
