@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.69 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.71 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -195,9 +195,9 @@ The generator takes the calling convention (§8.3) and the need for the freestan
 functions (§4.5) from the output it is preparing. The same convention applies to program,
 lifecycle and tool entries. The computer targets link `trust-plc-mem`. The microcontroller
 targets use their compiler's built-ins. An output that uses WebAssembly has the C calling
-convention and compiler built-ins. It has no CPU image identifier. The native linker, stack
-analysis, image checks, signatures, loader and device admission continue to use only §4.4's
-CPU targets.
+convention and compiler built-ins, and its image names §4.4's WebAssembly target. The image
+checks, signatures and stack analysis treat it as they treat a CPU target's image, and each
+loader admits only its own target.
 
 ## 4. The build and the toolchain
 
@@ -291,6 +291,21 @@ and starts where Linux names neither it nor `vfpd32` (bit 19): a 32-bit kernel o
 names neither for 32 registers, and a 64-bit ARM kernel names neither for a 32-bit program (on a
 Raspberry Pi 5, 11 December 2026: `neon`, `vfpv3` and `vfpv4`). It starts too where the auxiliary
 vector cannot be read.
+
+**WebAssembly.** The target `wasm32v1-none` (`trust-runtime build --target wasm32v1-none`, or
+`wasm`) compiles a project for a WebAssembly host with the bundle's WebAssembly target (§4.6). Its
+program image is §5's with three differences. The header's target field holds the four bytes
+`WASM` in file order, outside the CPU numbers of the table above, and its addresses take 4 bytes.
+`CODE` holds one position-independent WebAssembly module: rust-lld links it as a shared module
+(`--experimental-pic`, `--shared`) that imports its linear memory and its function table
+(`--import-memory`, `--import-table`) and keeps its data segments apart
+(`--no-merge-data-segments`), so that the host places it in memory the host chooses. The entry at
+index `i` of `ENTRY` is the module's exported function `trust_entry_<i>`, of type `(i32) -> i32`,
+which takes the address of the kernel context (§8.3); its `code_offset` is `i`, never an address,
+and the image check refuses any other. The build takes the stack bound (§8.5) from the linked
+module's functions and calls, and refuses a module that can panic. A project with Rust POUs does
+not build for this target, since Rust in the scan is native code only (specification 48 RU-04).
+No computer or chip of the table above loads such an image.
 
 ### 4.5 Compiler flags
 
@@ -2499,7 +2514,8 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.66 | 11 December 2026 | §4.6: the sizes of the toolchain bundle with the ARMv7 module target, measured on a linux-x64 bundle and added to each platform's bundle of 0.45.0: the bundle file about 185 to 240 MB and the installed bundle about 605 to 740 MB, where 0.45.0's were 168 to 223 MB and 545 to 677 MB (this section gave 195 to 225 MB and 680 MB); §4.4: the builtins that are Thumb-2 code, all that `compiler_builtins` takes from compiler-rt, written in C and assembly, not its 32-bit divisions alone. |
 | 0.67 | 11 December 2026 | §10.3: a failed `cacheflush` fails the module's load with Linux's error, as a failed mapping does. |
 | 0.68 | 12 December 2026 | §4.6: linux-armhf's bundle is built on a linux-x64 runner, not in an ARMv7 container, whose emulated 32-bit programs could not read ext4's folders: the runner's compiler builds its libraries, rustup's ARMv7 compiler, which the bundle carries, its procedural macro library in `cross`'s ARMv7 image, and the release's own ARMv7 `trust-runtime` writes it, the ARMv7 programs under QEMU's user emulation. The bundle's sizes with linux-armhf's, measured: the bundle file about 185 to 285 MB and the installed bundle about 605 to 835 MB (linux-armhf 282 MB and 831 MB). `trust-runtime toolchain bundle` refuses a folder whose compiler is one for another platform's computers. |
-| 0.69 | 16 December 2026 | §5.6.1, the copy of directly represented values by a WebAssembly guest, is removed with the module `trust_plc_abi::guest` that carried it: it served one simulator's exchange, and no truST runtime or tool used it. The status line names the current version (it named 0.42). |
+| 0.70 | 16 December 2026 | §4.4: the target `wasm32v1-none` builds a program image for a WebAssembly host: the target field `WASM`, 4-byte addresses, one position-independent module that imports its memory and function table, and entry `i` exported as `trust_entry_<i>` with `code_offset` `i`. A project with Rust POUs does not build for it (specification 48 RU-04). The image checks, signatures and stack analysis treat it as a CPU target's image. The status line names the current version (it named 0.42). |
+| 0.71 | 16 December 2026 | §5.6.1, the copy of directly represented values by a WebAssembly guest, is removed with the module `trust_plc_abi::guest` that carried it: it served one simulator's exchange, and no truST runtime or tool used it. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

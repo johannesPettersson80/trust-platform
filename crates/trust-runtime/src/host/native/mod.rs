@@ -50,6 +50,7 @@ mod tables;
 mod toolchain;
 mod tools;
 mod types;
+mod wasm;
 
 use std::path::Path;
 
@@ -159,6 +160,7 @@ pub fn check_resource(image: &[u8], configured: &str) -> Result<(), crate::error
 pub fn target_named(name: &str) -> Option<Target> {
     match name.to_ascii_lowercase().as_str() {
         "host" => Target::this_cpu(),
+        "wasm" | bundle::WASM_TARGET => Some(Target::Wasm),
         "esp32c6" | "esp32-c6" | "riscv32imac" | "riscv32imac-unknown-none-elf" => {
             Some(Target::Rv32imac)
         }
@@ -480,12 +482,13 @@ pub fn build_with_conversions(
 }
 
 /// The module targets whose scan crate graphs the audit reads (specification 44 §4.4).
-const AUDITED_TARGETS: [Target; 5] = [
+const AUDITED_TARGETS: [Target; 6] = [
     Target::Rv32imac,
     Target::ThumbV8mMainHf,
     Target::X86_64,
     Target::Aarch64,
     Target::Armv7,
+    Target::Wasm,
 ];
 
 /// The crates of the scan crate graph of the project in folder `project` that an advisory of the
@@ -756,6 +759,15 @@ fn build_sources(
         }) => (Some(project), Some(krate), Some((timing, root))),
         None => (None, None, None),
     };
+    // Rust in the scan is native code only, and WebAssembly in any form is refused (specification
+    // 48 RU-04), so a project with Rust POUs does not build for the WebAssembly target (44 §4.4).
+    if options.target == Target::Wasm && krate.is_some() {
+        return Err(NativeError::Compile(format!(
+            "a project with Rust POUs does not build for {}: Rust in the scan is native code only \
+             (specification 48 RU-04)",
+            triple(Target::Wasm)
+        )));
+    }
     let front = front_of(sources, tests, conversions, krate.as_ref())?;
     let mut prepared = prepare::generate(
         &front,
@@ -815,6 +827,9 @@ fn build_sources(
         .iter()
         .map(|entry| entry.symbol.clone())
         .collect();
+    if options.target == Target::Wasm {
+        wasm::export_entries(&mut prepared.generated.source, &symbols);
+    }
     let cargo_build::Compiled {
         elf,
         remarks,
@@ -840,25 +855,16 @@ fn build_sources(
             }
         }
     };
-    // A Rust POU's panic is named with the POU and the form to use instead, a changing `static`,
-    // a recursion through Rust and the target's inexact math with the item (specification 48
-    // RU-45).
-    if let Some(krate) = &krate {
-        let graph = call_graph::read(&elf, options.target)?;
-        let calls = panics::panic_calls(&graph);
-        if !calls.is_empty() {
-            return Err(NativeError::Module(rust_pous::panic_refusal(krate, &calls)));
+    let (module, stack) = if options.target == Target::Wasm {
+        wasm::linked(elf, &symbols, &remarks)?
+    } else {
+        if let Some(krate) = &krate {
+            module_rules::check_elf(&elf, options.target, krate)?;
         }
-        let broken = module_rules::refusals(&elf, &graph)?;
-        if !broken.is_empty() {
-            return Err(NativeError::Module(format!(
-                "the module breaks the rules of Rust in the scan (specification 48 §9.4):\n  - {}",
-                broken.join("\n  - ")
-            )));
-        }
-    }
-    let module = module::extract(&elf, options.target, &symbols)?;
-    let stack = stack::bound(&elf, options.target, &stack_frames(&remarks), &symbols)?;
+        let module = module::extract(&elf, options.target, &symbols)?;
+        let stack = stack::bound(&elf, options.target, &stack_frames(&remarks), &symbols)?;
+        (module, stack)
+    };
     let mut writer = image_writer(options, toolchain, sources, &prepared.model)?;
     writer.module(module.code.clone());
     // `SIGN` reserved unsigned, so that a tool that deploys the image signs it in place (§5.11).
