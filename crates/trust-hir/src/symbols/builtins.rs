@@ -57,6 +57,26 @@ pub const STANDARD_FUNCTION_BLOCK_ALIASES: [&str; 2] = ["DIFU", "DIFD"];
 /// (specification 08, section 5A), which the `iec` profile does not offer.
 pub const STANDARD_FUNCTION_BLOCK_EXTENSIONS: [&str; 1] = ["SERVICE_FRESH"];
 
+/// The standard function block that the qualified name `parts` names through CODESYS's library
+/// namespace `Standard` (specification 08 §1, "The `Standard` Library Namespace"): for
+/// `Standard.<name>`, in any case spelling, the IEC block `<name>` of [`STANDARD_FUNCTION_BLOCKS`],
+/// in capitals. truST's own blocks and the aliases are not the library's, so they give `None`, as any
+/// other name does. The caller asks only when nothing of the project's has the name.
+#[must_use]
+pub fn standard_library_block(parts: &[SmolStr]) -> Option<&'static str> {
+    let [namespace, name] = parts else {
+        return None;
+    };
+    if !namespace.eq_ignore_ascii_case("Standard") {
+        return None;
+    }
+    STANDARD_FUNCTION_BLOCKS.into_iter().find(|block| {
+        block.eq_ignore_ascii_case(name)
+            && !STANDARD_FUNCTION_BLOCK_ALIASES.contains(block)
+            && !STANDARD_FUNCTION_BLOCK_EXTENSIONS.contains(block)
+    })
+}
+
 impl SymbolTable {
     pub(super) fn register_builtin_types(&mut self) {
         self.register_builtin(TypeId::UNKNOWN, "UNKNOWN", Type::Unknown);
