@@ -4419,7 +4419,10 @@ watchdog actions, fault policy, retain mode, control mode, mesh role,
 runtime-cloud profile/transport, realtime scheduler, and execution backend.
 Derived startup/backend-source, simulation, observability, served web address,
 and credential presence fields are read-only observations rather than implicit
-authorization for `config.set`.
+authorization for `config.set`. Tables of `runtime.toml` keep their form:
+`mesh.subscribe` is the table of `[runtime.mesh.subscribe]`, each remote topic
+with the local variable that it writes (`{"Plant-1:TempA": "RemoteTemp"}`), as
+`config.set` takes it whole and the fleet endpoint parameters give it.
 
 `web.url` is the URL at which the runtime serves its web interface, recorded
 when the web listener binds: the bound address (with a configured port 0, the
@@ -4788,7 +4791,14 @@ Response projection has closed fallback behavior:
   Warn, and other or absent levels map to Info;
 - settings require a result object and use the documented runtime defaults.
   Negative or unrepresentable cycle intervals and simulation scales are
-  rejected as absent and defaulted rather than narrowed.
+  rejected as absent and defaulted rather than narrowed. The mesh
+  subscriptions are read from the table that `config.get` reports, and the
+  console's `/linking subscribe <topic> <variable>` sends that table with the
+  new entry, so that it adds a subscription and keeps the others. (16 December
+  2026, checklist G712: the console read a list of `{topic, alias}` objects,
+  which `config.get` never sends, so it read no subscription, and its
+  `/linking subscribe` sent the new entry alone, which removed every other
+  subscription of the running runtime.)
 
 The status panel's `Web` line and the `/status` answer show the `web.url` that
 `config.get` reports, the address that the runtime serves. Without one they show

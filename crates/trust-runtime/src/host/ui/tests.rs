@@ -301,7 +301,7 @@ fn parse_snapshot_includes_tasks_io_and_events() {
             "web.listen": "127.0.0.1:8080",
             "control.mode": "rw",
             "mesh.publish": ["Main.speed"],
-            "mesh.subscribe": [{ "topic": "line/a", "alias": "Main.in" }]
+            "mesh.subscribe": { "line/a": "Main.in" }
         }
     });
 

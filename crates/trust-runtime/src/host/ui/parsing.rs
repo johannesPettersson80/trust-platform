@@ -303,15 +303,16 @@ pub(super) fn parse_settings(response: &serde_json::Value) -> Option<SettingsSna
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default(),
+        // The table of `[runtime.mesh.subscribe]`, each remote topic with the local variable that
+        // it writes (specification 11, `config.get`).
         mesh_subscribe: result
             .get("mesh.subscribe")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|entry| {
-                        let topic = entry.get("topic")?.as_str()?.to_string();
-                        let alias = entry.get("alias")?.as_str()?.to_string();
-                        Some((topic, alias))
+            .and_then(|v| v.as_object())
+            .map(|table| {
+                table
+                    .iter()
+                    .filter_map(|(topic, variable)| {
+                        Some((topic.clone(), variable.as_str()?.to_string()))
                     })
                     .collect::<Vec<_>>()
             })

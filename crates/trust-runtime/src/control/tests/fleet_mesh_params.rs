@@ -91,3 +91,29 @@ fn the_projects_mesh_gives_its_subscriptions_and_plugin_versions_as_tables() {
         json!({ "zenoh-plugin-mqtt": "1.7.2" })
     );
 }
+
+/// Specification 11, `config.get`: tables of `runtime.toml` keep their form, so `mesh.subscribe` is
+/// the table of `[runtime.mesh.subscribe]`, each remote topic with the local variable that it
+/// writes, which `config.set` takes whole. The runtime subscribes `plant/level` to `Level` and
+/// `plant/pump` to `Pump.Run`. Wrong behaviour caught: a list of `{topic, alias}` objects, the form
+/// that the terminal console read (checklist G712) and that `config.set` refuses as no object of
+/// strings.
+#[test]
+fn config_get_gives_the_mesh_subscriptions_as_the_table_that_runtime_toml_stores() {
+    let state = control_test_state("PROGRAM Main\nEND_PROGRAM\n");
+    {
+        let mut settings = state.settings.lock().expect("settings lock");
+        settings.mesh.subscribe = IndexMap::from([
+            (SmolStr::new("plant/level"), SmolStr::new("Level")),
+            (SmolStr::new("plant/pump"), SmolStr::new("Pump.Run")),
+        ]);
+    }
+
+    let response = handle_request_value(json!({"id": 1, "type": "config.get"}), &state, None);
+    assert!(response.ok, "config.get failed: {:?}", response.error);
+
+    assert_eq!(
+        response.result.expect("config.get result")["mesh.subscribe"],
+        json!({ "plant/level": "Level", "plant/pump": "Pump.Run" })
+    );
+}

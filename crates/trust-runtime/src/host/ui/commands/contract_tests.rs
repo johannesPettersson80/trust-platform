@@ -698,3 +698,57 @@ fn reload_lists_every_broken_binding_and_the_panel_counts_those_it_leaves_out() 
     finish_client(client, server);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Specification 11, `config.get` and the terminal console: `config.get` reports `mesh.subscribe`
+/// as the table of `[runtime.mesh.subscribe]`, the console reads it, and its
+/// `/linking subscribe <topic> <variable>` sends that table with the new entry. The runtime
+/// subscribes `plant/level` to `Level` and `plant/flow` to `Flow`; the console reads both, and
+/// adding `plant/pump` for `Pump.Run` sends all three in one `config.set`. Wrong behaviour caught:
+/// the console read a list of `{topic, alias}` objects, which `config.get` never sends, so it read
+/// no subscription and sent `plant/pump` alone, which removed the runtime's other subscriptions
+/// (checklist G712).
+#[test]
+fn linking_subscribe_adds_a_subscription_and_keeps_the_runtimes_others() {
+    let settings = super::super::parsing::parse_settings(&json!({
+        "result": {
+            "mesh.subscribe": { "plant/level": "Level", "plant/flow": "Flow" }
+        }
+    }))
+    .expect("settings object");
+    assert_eq!(
+        settings
+            .mesh_subscribe
+            .iter()
+            .cloned()
+            .collect::<std::collections::BTreeMap<_, _>>(),
+        std::collections::BTreeMap::from([
+            ("plant/flow".to_string(), "Flow".to_string()),
+            ("plant/level".to_string(), "Level".to_string()),
+        ])
+    );
+    let mut state = state();
+    state.data.settings = Some(settings);
+    let (mut client, requests, server) = scripted_client(Vec::new());
+
+    handle_linking_command(
+        vec!["subscribe", "plant/pump", "Pump.Run"],
+        &mut client,
+        &mut state,
+    )
+    .expect("the linking command runs");
+    finish_client(client, server);
+
+    let requests = requests.lock().expect("lock request log");
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0]["type"], json!("config.set"));
+    assert_eq!(
+        requests[0]["params"],
+        json!({
+            "mesh.subscribe": {
+                "plant/flow": "Flow",
+                "plant/level": "Level",
+                "plant/pump": "Pump.Run"
+            }
+        })
+    );
+}
