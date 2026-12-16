@@ -408,3 +408,82 @@ fn closing_ends_a_wait_for_an_answer() {
     assert_eq!(result, Err(SessionError::Closing));
     assert!(started.elapsed() < Duration::from_secs(1));
 }
+
+/// A listener on 127.0.0.1 whose queue of connections that wait to be accepted is full, and the
+/// two connections that fill it. Linux drops a SYN while the queue is full, and the system that
+/// sent it sends it again after a second (RFC 6298's first timeout), so the next connection's
+/// handshake waits.
+#[cfg(target_os = "linux")]
+fn full_listener() -> (socket2::Socket, SocketAddrV4, [TcpStream; 2]) {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let listener =
+        Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).expect("a socket");
+    listener
+        .bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())
+        .expect("an address");
+    // A backlog of 1 queues two connections; the third waits.
+    listener.listen(1).expect("listening");
+    let Some(SocketAddr::V4(at)) = listener.local_addr().expect("its address").as_socket() else {
+        panic!("an IPv4 address");
+    };
+    let fillers = [
+        TcpStream::connect(at).expect("the first connection is queued"),
+        TcpStream::connect(at).expect("the second connection is queued"),
+    ];
+    // The listener takes a connection into its queue when the handshake's last packet arrives.
+    std::thread::sleep(Duration::from_millis(20));
+    (listener, at, fillers)
+}
+
+/// Specification 51 §5 items 1 and 7: a stop ends the worker at once, also while it opens a
+/// connection whose handshake waits. The listener's queue is full and stays full, and the stop
+/// comes after 300 ms. Catches an opening that keeps the stop waiting until its handshake ends or
+/// its `timeout_ms` of 10 s passes.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stop_ends_an_opening_whose_handshake_waits() {
+    let (_listener, at, _fillers) = full_listener();
+    let stop = Arc::new(AtomicBool::new(false));
+    let setter = Arc::clone(&stop);
+    let stopping = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        setter.store(true, Ordering::Relaxed);
+    });
+    let started = Instant::now();
+    let opened = open_stream(at, &stop, started + Duration::from_secs(10));
+    let took = started.elapsed();
+    stopping.join().expect("the stop is set");
+    assert!(matches!(opened, Err(Opening::Closing)), "{opened:?}");
+    assert!(took < Duration::from_millis(300) + 3 * SLICE, "{took:?}");
+}
+
+/// Specification 51 §5 item 1: a connection opens within `timeout_ms` although its handshake takes
+/// longer than the slice in which the worker looks at the stop, as a CPU's does over a slow link.
+/// The listener's queue is full until 300 ms, so the first SYN is dropped, and the connection opens
+/// when the SYN is sent again, a second after the first. Catches an opening that gives up when a
+/// slice passes without an answer, and one that starts a new attempt instead: its new SYN would
+/// find room at once after 300 ms, and the connection would open long before the second, while a
+/// handshake slower than the slice would never end.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_opening_whose_handshake_waits_past_a_slice_connects() {
+    let (listener, at, fillers) = full_listener();
+    let freeing = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let queued = [
+            listener.accept().expect("the first queued connection"),
+            listener.accept().expect("the second queued connection"),
+        ];
+        (listener, queued)
+    });
+    let stop = AtomicBool::new(false);
+    let started = Instant::now();
+    let opened =
+        open_stream(at, &stop, started + Duration::from_secs(5)).expect("the connection opens");
+    let took = started.elapsed();
+    let (listener, _queued) = freeing.join().expect("the queue has room");
+    let (_taken, from) = listener.accept().expect("this connection");
+    assert_eq!(from.as_socket(), Some(opened.local_addr().expect("its address")));
+    assert!(took >= Duration::from_millis(800), "the first SYN's attempt: {took:?}");
+    drop(fillers);
+}

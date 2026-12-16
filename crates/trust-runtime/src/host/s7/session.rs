@@ -29,10 +29,9 @@ const PROBES: u32 = 3;
 /// How long a peer may answer nothing before the connection is lost (§8 item 6): the keep-alive
 /// and its probes.
 pub(crate) const SILENCE: Duration = Duration::from_secs(45);
-/// The longest wait of one read, so that closing the connection ends it at once.
+/// The longest wait of one read, and of one look at the stop while a connection is being opened,
+/// so that closing the connection ends it at once.
 const SLICE: Duration = Duration::from_millis(100);
-/// The longest wait of one attempt to connect, for the same reason.
-const CONNECT_SLICE: Duration = Duration::from_millis(250);
 /// The most bytes of one PDU: a TPKT packet's length is 16 bits.
 const MOST_PDU: usize = 65_535;
 /// Windows' code for a connection whose keep-alive probes went unanswered.
@@ -471,40 +470,74 @@ fn connect(
     let mut failure = None;
     for address in addresses(connection, allow, lookup, stop, deadline)? {
         let to = SocketAddrV4::new(address, port);
-        loop {
-            if stop.load(Ordering::Relaxed) {
-                return Err(Interrupt::Closing);
+        match open_stream(to, stop, deadline) {
+            Ok(stream) => {
+                return match stream.set_nodelay(true).and_then(|()| keep_alive(&stream)) {
+                    Ok(()) => Ok((stream, to)),
+                    Err(error) => Err(Failure::other("set the connection's options", &error).into()),
+                };
             }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(Failure::connect(
-                    &io::Error::from(io::ErrorKind::TimedOut),
-                    host,
-                    port,
-                    timeout,
-                )
-                .into());
+            Err(Opening::Closing) => return Err(Interrupt::Closing),
+            Err(Opening::Failed(error)) if error.kind() == io::ErrorKind::TimedOut => {
+                return Err(Failure::connect(&error, host, port, timeout).into());
             }
-            match TcpStream::connect_timeout(&SocketAddr::V4(to), remaining.min(CONNECT_SLICE)) {
-                Ok(stream) => {
-                    return match stream.set_nodelay(true).and_then(|()| keep_alive(&stream)) {
-                        Ok(()) => Ok((stream, to)),
-                        Err(error) => {
-                            Err(Failure::other("set the connection's options", &error).into())
-                        }
-                    };
-                }
-                Err(error) if error.kind() == io::ErrorKind::TimedOut => {}
-                Err(error) => {
-                    failure = Some(Failure::connect(&error, host, port, timeout));
-                    break;
-                }
+            Err(Opening::Failed(error)) => {
+                failure = Some(Failure::connect(&error, host, port, timeout));
             }
         }
     }
     Err(failure
         .unwrap_or_else(|| Failure::cannot_resolve(host, None))
         .into())
+}
+
+/// Why [`open_stream`] gave no connection.
+#[derive(Debug)]
+enum Opening {
+    /// The worker is to stop.
+    Closing,
+    /// The attempt failed, or `TimedOut`: the deadline passed first.
+    Failed(io::Error),
+}
+
+/// Opens a TCP connection to `to` before `deadline`, with `stop` looked at every slice. It is one
+/// attempt, whose handshake goes on until it ends or the deadline passes, so that a CPU whose
+/// handshake takes longer than a slice is reached within `timeout_ms` (§5 item 1): a new attempt
+/// each slice would start the handshake again and never reach it.
+fn open_stream(
+    to: SocketAddrV4,
+    stop: &AtomicBool,
+    deadline: Instant,
+) -> Result<TcpStream, Opening> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()
+        .map_err(Opening::Failed)?;
+    let opened = runtime.block_on(async {
+        let attempt = tokio::net::TcpStream::connect(SocketAddr::V4(to));
+        tokio::pin!(attempt);
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                return Err(Opening::Closing);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Opening::Failed(io::ErrorKind::TimedOut.into()));
+            }
+            tokio::select! {
+                result = &mut attempt => {
+                    return result
+                        .and_then(tokio::net::TcpStream::into_std)
+                        .map_err(Opening::Failed);
+                }
+                () = tokio::time::sleep(remaining.min(SLICE)) => {}
+            }
+        }
+    })?;
+    // The reads and writes of a session wait, each with its own timeout.
+    opened.set_nonblocking(false).map_err(Opening::Failed)?;
+    Ok(opened)
 }
 
 /// Sets `stream`'s keep-alive: probes after 30 s idle, every 5 s, 3 times, and, where the system
