@@ -787,29 +787,35 @@ END_IF;
   previous value. An incompatible typed pointer is a compile-time error rather
   than a reinterpretation or dynamic cast.
 - **Indexing a pointer**, as CODESYS indexes one: for `p : POINTER TO T` and an integer `i`,
-  `p[i]` is the `T` that lies `i` places of `SIZEOF(T)` bytes after the one `p` points at, so
-  `p[0]` is `p^`. It is an implicit dereference: `p[i]` reads and writes as `p^` does, `p[i][j]`
-  indexes a `POINTER TO ARRAY`, and `p[i].x` selects a member. It takes one index of any integer
-  type; `p[i, j]` is refused.
-- **Bounded to the object.** A pointer reaches the object it points at, from where it points to
-  the object's end: the variable `ADR` named, and for an element of an array (`ADR(a[k])`) the
-  array from that element to its end. `ADR(p[i])` points into the same object as `p`, at its
-  element `i`. An index that reaches outside, past the object's end or below 0, is the runtime error
-  `IndexOutOfBounds` (specification 44 §6.5), raised before any read or write: never a read or a
-  write beside the object. Indexing a `NULL` pointer is the runtime error of a `NULL` dereference.
-  Example: with `a : ARRAY[0..9] OF INT` and `p := ADR(a[2])`, `p[0]` is `a[2]`, `p[7]` is `a[9]`,
-  and `p[8]` and `p[-1]` stop the program with `IndexOutOfBounds`.
+  `p[i]` is the `T` that lies `i` places of `SIZEOF(T)` bytes on from the one `p` points at, or
+  back from it when `i` is negative, so `p[0]` is `p^`. It is an implicit dereference: `p[i]`
+  reads and writes as `p^` does, `p[i][j]` indexes a `POINTER TO ARRAY`, and `p[i].x` selects a
+  member. It takes one index of any integer type; `p[i, j]` is refused.
+- **Bounded to the object.** A pointer reaches the whole object it points into, from the object's
+  first byte to its last: the variable `ADR` named, and for an element of an array (`ADR(a[k])`)
+  the whole array, the elements before the one it points at as well as those after it, as CODESYS
+  code reads a buffer from the middle. `ADR(p[i])` points into the same object as `p`, at its
+  element `i`, and reaches the same object. An index that reaches outside the object, before its
+  first element or past its last, is the runtime error `IndexOutOfBounds` (specification 44 §6.5),
+  raised before any read or write: never a read or a write beside the object. Its details are the
+  index, the first index the pointer reaches (0 or below) and the last. Indexing a `NULL` pointer
+  is the runtime error of a `NULL` dereference.
+  Example: with `a : ARRAY[0..9] OF INT` and `p := ADR(a[5])`, `p[0]` is `a[5]`, `p[-1]` is `a[4]`,
+  `p[-5]` is `a[0]` and `p[4]` is `a[9]`, and `p[-6]` and `p[5]` stop the program with
+  `IndexOutOfBounds`; with `q := ADR(x)` of a variable `x` that is no element of an array, `q[0]`
+  is `x` and `q[-1]` and `q[1]` stop the program.
 - **A pointer and `0`.** A pointer compared with `0` (`p = 0`, `p <> 0`, `0 <> p`) is compared with
   `NULL`, and `0` assigned to a pointer, by `:=`, as a declaration's initial value or as a call's
   argument, assigns `NULL`, as CODESYS code tests and clears a pointer. The `0` is an integer
   literal of value zero without a type prefix. Any other number, and `0` for a `REF_TO` or a
   `REFERENCE TO`, whose null is IEC's `NULL` (§6.4.4.10.2), stays a type error.
 - **Two pointers.** `p = q` and `p <> q` compare the addresses the pointers hold: equal when both
-  point at the same object from the same first byte, and not equal when they point at two objects
-  that hold the same value. A `NULL` pointer equals `NULL` alone. CODESYS code tests a handle so, `hSocket =
-  RTS_INVALID_HANDLE`. DEV-031 reads a `REF_TO` or a `REFERENCE TO` as the value it names, never a
-  `POINTER TO`, which only `^` dereferences, so the rule holds under every profile.
-- Pointer arithmetic (`p + 1`) is not supported: `p[i]` reaches the elements after `p`.
+  point at the same place, whatever object each reaches (specification 44 §7.3), and not equal
+  when they point at two places that hold the same value. A `NULL` pointer equals `NULL` alone.
+  CODESYS code tests a handle so, `hSocket = RTS_INVALID_HANDLE`. DEV-031 reads a `REF_TO` or a
+  `REFERENCE TO` as the value it names, never a `POINTER TO`, which only `^` dereferences, so the
+  rule holds under every profile.
+- Pointer arithmetic (`p + 1`) is not supported: `p[i]` reaches the elements before and after `p`.
 - These rules hold under every profile: `POINTER TO` is no IEC type, and IEC 61131-3 Ed.3
   §6.4.4.10.3, NOTE 2, leaves reference arithmetic outside the standard, so no valid IEC program
   changes. Under a CODESYS profile `ADR` of an array also binds a `POINTER TO BYTE` (section 4.4).

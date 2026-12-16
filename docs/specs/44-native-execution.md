@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.42 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.74 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -195,9 +195,9 @@ The generator takes the calling convention (§8.3) and the need for the freestan
 functions (§4.5) from the output it is preparing. The same convention applies to program,
 lifecycle and tool entries. The computer targets link `trust-plc-mem`. The microcontroller
 targets use their compiler's built-ins. An output that uses WebAssembly has the C calling
-convention and compiler built-ins. It has no CPU image identifier. The native linker, stack
-analysis, image checks, signatures, loader and device admission continue to use only §4.4's
-CPU targets.
+convention and compiler built-ins, and its image names §4.4's WebAssembly target. The image
+checks, signatures and stack analysis treat it as they treat a CPU target's image, and each
+loader admits only its own target.
 
 ## 4. The build and the toolchain
 
@@ -291,6 +291,21 @@ and starts where Linux names neither it nor `vfpd32` (bit 19): a 32-bit kernel o
 names neither for 32 registers, and a 64-bit ARM kernel names neither for a 32-bit program (on a
 Raspberry Pi 5, 11 December 2026: `neon`, `vfpv3` and `vfpv4`). It starts too where the auxiliary
 vector cannot be read.
+
+**WebAssembly.** The target `wasm32v1-none` (`trust-runtime build --target wasm32v1-none`, or
+`wasm`) compiles a project for a WebAssembly host with the bundle's WebAssembly target (§4.6). Its
+program image is §5's with three differences. The header's target field holds the four bytes
+`WASM` in file order, outside the CPU numbers of the table above, and its addresses take 4 bytes.
+`CODE` holds one position-independent WebAssembly module: rust-lld links it as a shared module
+(`--experimental-pic`, `--shared`) that imports its linear memory and its function table
+(`--import-memory`, `--import-table`) and keeps its data segments apart
+(`--no-merge-data-segments`), so that the host places it in memory the host chooses. The entry at
+index `i` of `ENTRY` is the module's exported function `trust_entry_<i>`, of type `(i32) -> i32`,
+which takes the address of the kernel context (§8.3); its `code_offset` is `i`, never an address,
+and the image check refuses any other. The build takes the stack bound (§8.5) from the linked
+module's functions and calls, and refuses a module that can panic. A project with Rust POUs does
+not build for this target, since Rust in the scan is native code only (specification 48 RU-04).
+No computer or chip of the table above loads such an image.
 
 ### 4.5 Compiler flags
 
@@ -625,23 +640,6 @@ A located structure or array is one record per leaf, each at its own address (sp
 in its variable from bit 8. The kernel builds its process image and task state from these records
 as it does today from `RESOURCE_META`.
 
-#### 5.6.1 Copying a directly represented value in WebAssembly
-
-The host and compiled code exchange a process image for directly represented variables
-(IEC 61131-3 §6.5.5.2, §6.8.2 and Table 62). At the beginning of a cycle the guest copies the
-input and marker bindings into their typed places. On success it copies the output and marker
-bindings back. An input never publishes and an output never samples. The sequence of copies is
-the binding order in §5.6. A reference to a field includes the field's byte offset.
-
-The width of a packed bit is zero. Its typed value is a byte, 0 or 1. Publishing a nonzero
-value sets just that bit. A raw scalar copies its 1, 2, 4 or 8 little-endian bytes. The time
-codec reads four unsigned bytes of milliseconds as eight signed bytes of nanoseconds. It
-publishes nonnegative whole milliseconds, truncating towards zero, with an overflow fault on
-a negative duration or a result above 4,294,967,295. Before writing any destination, check
-the whole operation for range, width, bit number, codec and overflow errors. All three
-images precede the typed storage, so no copy can alter a later copy's source. A malformed
-binding reports a module error. A failed operation leaves all destinations unchanged.
-
 ### 5.7 Symbol table
 
 Sorted by canonical name (IEC §6.1.2: identifiers are case-insensitive; the canonical name is the
@@ -654,7 +652,7 @@ name in capital letters, so a lookup is one binary search), one 32-byte record p
 | 4 | Type index (§5.8) |
 | 1 | Area id (§7.1); 0 for a symbol that holds no storage (a program root, a POU) |
 | 1 | Flags: bit 0 retained, bit 1 constant, bit 2 input, bit 3 output, bit 4 in-out, bit 5 program root, bit 6 FB or class instance, bit 7 directly addressed |
-| 1 | More flags: bit 0 marked `{attribute 'noinit'}` (§6.7; specification 10 §4.8); bit 1 hidden by `{attribute 'hide'}` or its POU's `{attribute 'hide_all_locals'}`, which the lists of variables a reader browses leave out (specification 10 §4.8); the other bits zero |
+| 1 | More flags: bit 0 marked `{attribute 'noinit'}` (§6.7; specification 10 §4.8); bit 1 hidden by `{attribute 'hide'}` or its POU's `{attribute 'hide_all_locals'}`, or added to a program instance by truST (below), which the lists of variables a reader browses leave out (specification 10 §4.8); the other bits zero |
 | 1 | Owner of a global (control-studio-runtime-protocol annex E2.3): 0 none known, as for a variable that is no global, one that programs of several tasks write, directly or through the POUs their calls reach, or one that a method an interface's call may run writes; 1 to 127 the task at that index less one of the task table (§5.5), whose programs are the only ones that write it, through their bodies or their calls; 128 a global no program writes; 129 a global only programs outside every task write. A member of a global carries its global's. The build takes it from trust-hir's analysis of the programs' writes along their calls, which W012 uses too (specification 28 §6) |
 | 4 | Offset in the area |
 | 4 | Size in bytes (the whole variable, padding excluded) |
@@ -672,7 +670,15 @@ of an array in row-major order within its declared bounds; an index list of an o
 array's (§7.3); a path outside the program is refused with its reason. A walk of the type table finds every function block and class instance where it is
 declared, the elements of an array of instances in row-major order. The private state of a library block, which no program
 declares (a timer's start time, the memory of `R_TRIG`, IEC §6.6.3.5.3), is in the type table's
-member list, for its layout, and has no symbol, as the runtime does not name it either. Frame variables (`VAR` of functions and methods, `VAR_TEMP`)
+member list, for its layout, and has no symbol, as the runtime does not name it either. A program
+instance also holds what its program does not declare: each method's `VAR_STAT` variables
+(specification 01 §3), named `__STAT::<program>::<method>::<name>`, and each edge-qualified input's
+trigger (specification 10 §7.9), named `__TRIG_<input>`. They have symbols, through which an
+online change carries their values by name (§12.2), and are hidden (more flags, bit 1), as no
+declared name begins with `__` (IEC 61131-3 §6.1.2): the debugger's lists and the OPC UA server
+leave them out (specification 10 §4.8). (Until 14 December 2026, checklist G664, they were not
+hidden: the debugger listed them among a program's locals, and the OPC UA server published a
+method's `INT` static that an `expose` pattern matched.) Frame variables (`VAR` of functions and methods, `VAR_TEMP`)
 have symbols with area 7 (stack) and the offset in their frame, for the debugger only.
 
 A debug image (§13.2) has one POU symbol for each POU whose code it holds: a program type's body,
@@ -1355,10 +1361,12 @@ backing and on the wire (`types::pack`), as a structure's declared relative addr
 ### 7.3 References
 
 A `Ref` is 16 bytes: area id (u8), kind (u8: 0 null, 1 variable, 2 instance, 3 character, 4
-pointer, 5 a string's bytes), character index (u16: the 1-based index of a character reference,
-the index from 0 of the first byte that a reference to a string's bytes names, 0 otherwise), offset
-(u32: the target's first byte in the area), extent (u32: the bytes the target spans), generation
-(u32: the installation generation of specification 34 UPDATE-04). A dereference checks that the area exists,
+pointer, 5 a string's bytes), generation (u16: the generation the reference was taken in, 1 for
+every reference a compiled program takes), offset (u32: the target's first byte in the area),
+extent (u32: the bytes the target spans), position (u32: where the target lies in what the
+reference names: the 1-based index of a character reference, the index from 0 of the first byte
+that a reference to a string's bytes names, for a pointer the bytes from its object's first byte to
+its target, 0 otherwise). A dereference checks that the area exists,
 that offset + extent lies inside it, and that the generation is the current one; an online change
 repoints or nulls references by its copy plan (§12.2). Every reference a compiled program takes
 carries generation 1, and the kernel interface of §8.2 carries no generation: the references a
@@ -1413,19 +1421,23 @@ since the starting memory cannot hold where a variable lies. An interface's refe
 instance and the extent of the type it was taken as, which may be a base of the instance's class;
 a call through it reads the class id the instance holds, and views the instance as that class's
 type where its area holds it, so the class id, not the extent, says what lies there. Two references
-are equal when they name the same variable or instance, whatever extent each carries.
+are equal when they name the same variable or instance, whatever extent each carries; two pointers
+are equal when they point at the same place, whatever object each reaches.
 
-A pointer (kind 4) names the object it points at from where it points to the object's end
-(specification 02 §4.2): its offset is the `T` it points at, and its extent the bytes from there to
-the end of the variable `ADR` named, or, for an element of an array, of the array. `ADR(x)` takes
-`x`'s bytes; `ADR(a[k])` the array's bytes from element `k`; `ADR(p[i])` the bytes of `p`'s object
-from its element `i`. A dereference reaches the `T` at the offset, which the extent must hold; a
-reference of any other kind spans exactly its target. `p[i]` takes the reference to the element `i`
-places of `SIZEOF(T)` bytes on (`lib::pointer_index`): from 0 to the extent's last whole `T`, with
-the extent that is left from there; any other index ends the scan with `IndexOutOfBounds`, its
-details the index, 0 and the last index, before any read or write, and a `NULL` pointer with
-`NullReference`. `p[i]` of a pointer to a string's bytes (kind 5 and 6, below) moves its character
-index by `i` elements as far as the capacity. Under the CODESYS profile `ADR(a)` of an array bound to
+A pointer (kind 4) names the whole object it points into, from the object's first byte to its end
+(specification 02 §4.2): its offset is the `T` it points at, its extent the bytes from there to the
+end of the object, and its position the bytes from the object's first byte to there. The object is
+the variable `ADR` named or, for an element of an array, the array. `ADR(x)` takes `x`'s bytes, its
+position 0; `ADR(a[k])` the array's bytes, pointing at element `k` (`lib::reach`); `ADR(p[i])` the
+bytes of `p`'s object, pointing at its element `i`. A dereference reaches the `T` at the offset,
+which the extent must hold; a reference of any other kind spans exactly its target. `p[i]` takes the
+reference to the element `i` places of `SIZEOF(T)` bytes on from the target, or back from it when
+`i` is negative (`lib::pointer_index`): from minus the whole `T`s that the position holds to the
+extent's last whole `T`, with the extent and the position that are left from there; any other index
+ends the scan with `IndexOutOfBounds`, its details the index, the first index and the last index,
+before any read or write, and a `NULL` pointer with `NullReference`. `p[i]` of a pointer to a
+string's bytes (kind 5 and 6, below) moves its character index by `i` elements, from the string's
+first element to its capacity. Under the CODESYS profile `ADR(a)` of an array bound to
 a `POINTER TO BYTE` is a pointer to the array's first byte with the array's bytes as its extent
 (docs/IEC_DEVIATIONS.md DEV-039), which `p[i]` reaches byte by byte.
 
@@ -1569,7 +1581,9 @@ kernel makes the records from the table when it loads the image, each with the t
 the rest 0, keeps them for the program's life, and reads them after an activation, whether it
 returned or faulted, to report them as specification 48 RU-49 and specification 11's events say. A
 release image calls no clock, and its kernel gives it no records. The
-interface is version 8 since `clock` and `rust_times` (18 November 2026, specification 48 RU-49);
+interface is version 9 since the layout of a reference gives a pointer the place of its object's
+first byte (16 December 2026, §7.3: a pointer reaches the whole object it points into);
+version 8 since `clock` and `rust_times` (18 November 2026, specification 48 RU-49);
 version 7 since `interval_ns` (15 November 2026, specification 48 RU-16); version 6
 since the fault code `RustFault` (15 November 2026, specification 48 RU-14, Appendix A); version 5
 since `wall_clock` (25 October 2026, N11: the bytecode
@@ -2055,11 +2069,13 @@ The rules are those of specification 11 §6.7.1, applied to the areas:
   - a reference, a pointer or an interface value names the same variable or instance in the new
     program when the new program has it with the type the reference names (an element of an array
     at the same index, a character of a text at the same index when the new text has it), and is
-    `NULL` otherwise. A pointer that reaches past its target to the end of an array (§7.3), and
-    whose target is the array's element type, reaches to the end of the new program's array from the
-    same element; one that reaches past its target otherwise is `NULL`, among them a
-    `POINTER TO BYTE` that holds the address of an array of another element type (specification 02
-    §4.4), which names no element of the new array.
+    `NULL` otherwise. A pointer whose object is an array (§7.3), and whose target is the array's
+    element type, names the element at the same indices in the new program's array and reaches the
+    whole of the new array, from its first element to its last, so that an array that grew or lost
+    elements gives it more or fewer of them on either side of its target; one whose object is more
+    than its target otherwise is `NULL`, among them a `POINTER TO BYTE` that holds the address of an
+    array of another element type (specification 02 §4.4), which names no element of the new
+    array.
 - **Anything else** keeps the new program's starting value: a new variable, a value the new type
   does not hold.
 
@@ -2536,8 +2552,11 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.67 | 11 December 2026 | §10.3: a failed `cacheflush` fails the module's load with Linux's error, as a failed mapping does. |
 | 0.68 | 12 December 2026 | §4.6: linux-armhf's bundle is built on a linux-x64 runner, not in an ARMv7 container, whose emulated 32-bit programs could not read ext4's folders: the runner's compiler builds its libraries, rustup's ARMv7 compiler, which the bundle carries, its procedural macro library in `cross`'s ARMv7 image, and the release's own ARMv7 `trust-runtime` writes it, the ARMv7 programs under QEMU's user emulation. The bundle's sizes with linux-armhf's, measured: the bundle file about 185 to 285 MB and the installed bundle about 605 to 835 MB (linux-armhf 282 MB and 831 MB). `trust-runtime toolchain bundle` refuses a folder whose compiler is one for another platform's computers. |
 | 0.69 | 14 December 2026 | CODESYS's pointer and type forms (the owner's decisions of 11 December 2026): §7.3, a pointer names its object from where it points to the object's end, `p[i]` takes the element `i` places on through `lib::pointer_index`, and an index outside the object is `IndexOutOfBounds`; under the CODESYS profile `ADR` of an array bound to a `POINTER TO BYTE` reaches the array's bytes (DEV-039); §6.2, `__XINT`, `__UXINT` and `__XWORD` are stored in 8 bytes on every target and kept in 32 bits on a 32-bit target by the library's checks; §12.2, a pointer into an array reaches the new array's end after an online change. |
-| 0.70 | 16 December 2026 | §12.2 made exact for the pointer forms of 0.69: a pointer reaches from an element to the new array's end only when its target is the array's element type; a `POINTER TO BYTE` that holds the address of an array of another element type is `NULL` after an online change. §6.2: the 32-bit checks of `__XINT`, `__UXINT` and `__XWORD` are not built yet; `SIZEOF` gives the address width. |
-| 0.71 | 16 December 2026 | Two bindings that CODESYS socket code relies on compiled (specification 49 §14): two pointers compared for equality (`hSocket = RTS_INVALID_HANDLE`, `p = q`), by the addresses they hold, under the CODESYS profile as under the IEC rules, since DEV-031 reads a reference as the value it names and a pointer only through `^` (specification 02 §4.2); and an integer stored as a bit string of its width, or the other way, in an assignment or as a call's argument (`sin_port := SysSockHtons(8080)` stores a `WORD` in a `UINT`), which keeps the bits as the explicit conversion does (specification 05 §3; DEV-037). The build refused them with "a value that is no scalar where a scalar is needed" and "the implicit conversion of WORD to UINT is not compiled yet" (NX-09). A store between an integer and a bit string of other widths, and the address of a member of a `STRUCT OVERLAP` (`ADR(addr.sin_addr.ulAddr)`), stay refused. The image format is unchanged. |
+| 0.70 | 16 December 2026 | §4.4: the target `wasm32v1-none` builds a program image for a WebAssembly host: the target field `WASM`, 4-byte addresses, one position-independent module that imports its memory and function table, and entry `i` exported as `trust_entry_<i>` with `code_offset` `i`. A project with Rust POUs does not build for it (specification 48 RU-04). The image checks, signatures and stack analysis treat it as a CPU target's image. The status line names the current version (it named 0.42). |
+| 0.71 | 16 December 2026 | §5.6.1, the copy of directly represented values by a WebAssembly guest, is removed with the module `trust_plc_abi::guest` that carried it: it served one simulator's exchange, and no truST runtime or tool used it. |
+| 0.72 | 16 December 2026 | §12.2 made exact for the pointer forms of 0.69: a pointer reaches from an element to the new array's end only when its target is the array's element type; a `POINTER TO BYTE` that holds the address of an array of another element type is `NULL` after an online change. §6.2: the 32-bit checks of `__XINT`, `__UXINT` and `__XWORD` are not built yet; `SIZEOF` gives the address width. |
+| 0.73 | 16 December 2026 | A pointer reaches the whole object it points into, from the object's first byte to its end (the owner, 16 December 2026: `p[-1]` is valid inside the same array, as CODESYS reads it; outside the object it is `IndexOutOfBounds`): §7.3, a pointer's position, the bytes from its object's first byte to its target, joins its offset and extent, and `p[i]` takes an index from minus the whole elements that the position holds to the extent's last whole element, with the details the index, the first index and the last; two pointers are equal when they point at the same place. The reference keeps its 16 bytes and gives the room to the position: its generation is 16 bits and its character index, now the position, 32. §8.2: the kernel interface version 9, since the layout of a reference is part of the interface. §12.2: a pointer into an array reaches the whole new array after an online change. |
+| 0.74 | 16 December 2026 | Two bindings that CODESYS socket code relies on compiled (specification 49 §14): two pointers compared for equality (`hSocket = RTS_INVALID_HANDLE`, `p = q`), by the addresses they hold, under the CODESYS profile as under the IEC rules, since DEV-031 reads a reference as the value it names and a pointer only through `^` (specification 02 §4.2); and an integer stored as a bit string of its width, or the other way, in an assignment or as a call's argument (`sin_port := SysSockHtons(8080)` stores a `WORD` in a `UINT`), which keeps the bits as the explicit conversion does (specification 05 §3; DEV-037). The build refused them with "a value that is no scalar where a scalar is needed" and "the implicit conversion of WORD to UINT is not compiled yet" (NX-09). A store between an integer and a bit string of other widths, and the address of a member of a `STRUCT OVERLAP` (`ADR(addr.sin_addr.ulAddr)`), stay refused. The image format is unchanged. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

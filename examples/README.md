@@ -61,7 +61,7 @@ Each example's README names what else it needs, as the table below does per cate
 | Connectivity | `examples/communication/README.md` | Modbus/TCP, MQTT, OPC UA, EtherCAT, GPIO, multi-driver | the peer of each protocol: an MQTT broker, a Modbus/TCP server, an OPC UA client; EtherCAT and GPIO hardware for their device runs (EtherCAT's mock profile runs without) | 120-220 min |
 | Runtime cloud | `examples/runtime_cloud/README.md` | profiles, preflight/dispatch, federation allowlists | two to five `trust-runtime` processes on one computer | 30-60 min |
 | Visual editors | `examples/ladder/README.md`, `examples/statecharts/README.md`, `examples/blockly/README.md` | visual authoring surfaces tied to companion ST | VS Code with truST | 15-45 min |
-| Vendor profiles | `examples/siemens_scl_v1/README.md`, `examples/mitsubishi_gxworks3_v1/README.md`, `examples/plcopen_xml_st_complete/README.md`, `examples/vendor_library_stubs/README.md` | vendor-oriented authoring and migration | `trust-runtime`; the vendor's tool to import the exports | 20-50 min |
+| Vendor profiles | `examples/siemens_scl_v1/README.md`, `examples/mitsubishi_gxworks3_v1/README.md`, `examples/codesys_frame_reader/README.md`, `examples/plcopen_xml_st_complete/README.md`, `examples/vendor_library_stubs/README.md` | vendor-oriented authoring and migration; CODESYS pointer, buffer and address-width code that runs unchanged | `trust-runtime`; the vendor's tool to import the exports | 20-50 min |
 | Libraries and motion | `examples/plcopen_motion_single_axis_demo/README.md`, `examples/plcopen_motion_single_axis_benchmarks/README.md`, `examples/oscat_smoke/README.md`, `examples/OSCAT/README.md`, `libraries/plant/README.md` | the shipped libraries (OSCAT, PLCopen Motion, Control, Plant, Alarm, HMI and Comm; the HMI, Control and Alarm examples above use theirs) and performance baselines; each library's manual is under `docs/public/develop/libraries/` | `trust-runtime`, and `trust-dev` for the OSCAT tests | 10-40 min |
 | Capstones | `examples/plant_demo/README.md`, `examples/filling_line/README.md`, `examples/web_ui_complete_project/README.md`, `examples/hardware_8do/README.md` | larger multi-file or hardware-leaning projects; the motor station of `web_ui_complete_project` with its screen and browser IDE | `trust-runtime` in simulation and a browser; `hardware_8do` needs its I/O board for the device run | 15-55 min |
 | OpenOT telemetry | `examples/openot_multi_program/README.md` | attribute-driven OpenOT logging, generated producers, one shared-memory ring | `trust-runtime` | 20-30 min |
@@ -99,7 +99,7 @@ goal; keep the two aligned at the category level.
 19. `examples/tutorials/23_observability_historian_prometheus/README.md`
 20. Choose specialization:
    - Interop: `examples/plcopen_xml_st_complete/README.md`
-   - Vendor profiles: `examples/siemens_scl_v1/README.md`, `examples/mitsubishi_gxworks3_v1/README.md`
+   - Vendor profiles: `examples/siemens_scl_v1/README.md`, `examples/mitsubishi_gxworks3_v1/README.md`, `examples/codesys_frame_reader/README.md`
    - Fieldbus backend: `examples/ethercat_ek1100_elx008_v1/README.md`, `examples/ethercat_ek1100_elx008_v2/README.md`
 
 ## For contributors: build from source
@@ -144,6 +144,7 @@ trust-runtime build --project examples/communication/gpio --sources src
 trust-runtime build --project examples/communication/multi_driver --sources src
 trust-runtime build --project examples/siemens_scl_v1 --sources src
 trust-runtime build --project examples/mitsubishi_gxworks3_v1 --sources src
+trust-runtime build --project examples/codesys_frame_reader --sources src
 trust-runtime build --project examples/vendor_library_stubs --sources src --sources vendor/siemens
 ```
 

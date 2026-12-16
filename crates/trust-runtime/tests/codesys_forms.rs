@@ -194,28 +194,79 @@ fn a_pointer_indexes_the_elements_from_where_it_points() {
     harness.assert_eq("a", ints([10, 11, 12, 13, 14, 99, 16, 17, 18, 19]));
 }
 
+/// A pointer reaches the whole array it points into, the elements before its target as well as
+/// those after it (specification 02 §4.2, specification 44 §7.3).
+/// Worked by hand, with `a` holding 10 to 19 at the indices 0 to 9 and `p := ADR(a[5])`: `p[-1]` is
+/// `a[4]` = 14, `p[-5]` is `a[0]` = 10 and `p[4]` is `a[9]` = 19; the loop from -5 to 4 adds all ten
+/// elements, 10 + 11 + ... + 19 = 145; `p[-2] := 99` writes `a[3]`, the element 2 places back from
+/// `a[5]`, and no other; and `q := ADR(p[-3])` points at `a[2]` and reaches the same array, so
+/// `q[-2]` is `a[0]` = 10 and `q[7]` is `a[9]` = 19. Catches a pointer that reaches from its target
+/// only (`p[-1]` would end the scan), a reach back that stops short of the first element, a write
+/// that lands on a neighbour, and `ADR(p[i])` that forgets what lies before the new target.
+#[test]
+fn a_pointer_reaches_the_elements_before_its_target() {
+    let source = r#"
+        PROGRAM Main
+        VAR
+            a : ARRAY[0..9] OF INT := [10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+            p : POINTER TO INT;
+            q : POINTER TO INT;
+            i : INT;
+            before : INT;
+            first : INT;
+            ahead : INT;
+            sum : INT;
+            q_first : INT;
+            q_last : INT;
+        END_VAR
+        p := ADR(a[5]);
+        before := p[-1];
+        first := p[-5];
+        ahead := p[4];
+        FOR i := -5 TO 4 DO
+            sum := sum + p[i];
+        END_FOR;
+        p[-2] := 99;
+        q := ADR(p[-3]);
+        q_first := q[-2];
+        q_last := q[7];
+        END_PROGRAM
+    "#;
+    let mut harness = TestHarness::from_source(source).expect("a pointer index builds");
+    let cycle = harness.cycle();
+    assert!(cycle.errors.is_empty(), "{:?}", cycle.errors);
+    harness.assert_eq("before", 14i16);
+    harness.assert_eq("first", 10i16);
+    harness.assert_eq("ahead", 19i16);
+    harness.assert_eq("sum", 145i16);
+    harness.assert_eq("a", ints([10, 11, 12, 99, 14, 15, 16, 17, 18, 19]));
+    harness.assert_eq("q_first", 10i16);
+    harness.assert_eq("q_last", 19i16);
+}
+
 /// A pointer index outside the object the pointer reaches ends the scan with `IndexOutOfBounds`
-/// before any read or write (specification 02 §4.2, specification 44 §7.3). With `p := ADR(a[2])`
-/// the pointer reaches from `a[2]` to the array's end: 8 elements, the indices 0 to 7, so `p[8]` (a
-/// place beside the array) and `p[-1]` (`a[1]`, below the element it points at) are refused with
-/// the details index, 0 and 7, for a read and for a write alike. Catches a read or a write beside
-/// the object, a bound taken from the pointee's own size (only `p[0]` would hold), and an index below
-/// the pointed element read as an earlier element of the array.
+/// before any read or write (specification 02 §4.2, specification 44 §7.3). With `p := ADR(a[5])`
+/// the pointer reaches the whole array: 5 elements back and 5 on, the indices -5 to 4, so `p[5]` (a
+/// place beside the array's end) and `p[-6]` (beside its start) are refused with the details index,
+/// -5 and 4, for a read and for a write alike. Catches a read or a write beside the object, a bound
+/// taken from the pointee's own size (only `p[0]` would hold), and an index before the array's first
+/// element read as the memory before the array.
 #[test]
 fn a_pointer_index_outside_its_object_ends_the_scan_before_any_access() {
-    for index in [8i64, -1] {
+    for index in [5i64, -6] {
         for access in ["value := p[i];", "p[i] := 77;"] {
             let source = format!(
                 r#"
                 PROGRAM Main
                 VAR
+                    neighbour_before : INT := 54;
                     a : ARRAY[0..9] OF INT := [10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
                     neighbour : INT := 55;
                     p : POINTER TO INT;
                     i : INT := {index};
                     value : INT := 3;
                 END_VAR
-                p := ADR(a[2]);
+                p := ADR(a[5]);
                 {access}
                 END_PROGRAM
                 "#
@@ -226,15 +277,59 @@ fn a_pointer_index_outside_its_object_ends_the_scan_before_any_access() {
                 cycle.errors,
                 vec![RuntimeError::IndexOutOfBounds {
                     index,
-                    lower: 0,
-                    upper: 7,
+                    lower: -5,
+                    upper: 4,
                 }],
                 "{access} at {index}"
             );
             harness.assert_eq("a", ints([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]));
+            harness.assert_eq("neighbour_before", 54i16);
             harness.assert_eq("neighbour", 55i16);
             harness.assert_eq("value", 3i16);
         }
+    }
+}
+
+/// A pointer to one variable reaches that variable only: with `q := ADR(x)` of an `INT` that is no
+/// element of an array, `q[0]` is `x` = 7, and `q[-1]` and `q[1]`, the places beside it, end the
+/// scan with `IndexOutOfBounds` for the index and the bounds 0 and 0, leaving the neighbours
+/// untouched. Catches a pointer given a reach before its target that its object does not have.
+#[test]
+fn a_pointer_to_a_variable_reaches_only_that_variable() {
+    for index in [-1i64, 1] {
+        let source = format!(
+            r#"
+            PROGRAM Main
+            VAR
+                before : INT := 6;
+                x : INT := 7;
+                after : INT := 8;
+                q : POINTER TO INT;
+                i : INT := {index};
+                same : INT;
+                value : INT := 3;
+            END_VAR
+            q := ADR(x);
+            same := q[0];
+            value := q[i];
+            END_PROGRAM
+            "#
+        );
+        let mut harness = TestHarness::from_source(&source).expect("a pointer index builds");
+        let cycle = harness.cycle();
+        assert_eq!(
+            cycle.errors,
+            vec![RuntimeError::IndexOutOfBounds {
+                index,
+                lower: 0,
+                upper: 0,
+            }],
+            "at {index}"
+        );
+        harness.assert_eq("same", 7i16);
+        harness.assert_eq("value", 3i16);
+        harness.assert_eq("before", 6i16);
+        harness.assert_eq("after", 8i16);
     }
 }
 
@@ -259,15 +354,16 @@ fn indexing_a_null_pointer_ends_the_scan_with_a_null_reference() {
 }
 
 /// `p[i]` of a pointer to a structure selects its members, writes them, and `ADR(p[i])` is the
-/// pointer moved on, which reaches the rest of `p`'s object only (specification 02 §4.2, §44 §7.3).
+/// pointer moved on, which reaches the same object as `p` (specification 02 §4.2, §44 §7.3).
 /// Worked by hand: `points` holds the x values 1, 2 and 3; `p := ADR(points[0])`, so `sum_x` is
 /// 1 + 2 + 3 = 6; `p[2].y := 30` sets `points[2].y`; `q := ADR(p[1])` points at `points[1]` and
-/// reaches 2 points, so `q[1].x` is 3 and `q[1].x := 7` sets `points[2].x`; `q[2]`, the third point
-/// from `points[1]`, is beside the array and ends a second scan with `IndexOutOfBounds` for the
-/// index 2 and the bounds 0 and 1. Catches `ADR(p[i])` that reaches as far as `p` does (index 2
-/// would hold), and members read through a copy.
+/// reaches all 3 points, one back and one on, so `q[-1].x` is 1, `q[1].x` is 3 and `q[1].x := 7`
+/// sets `points[2].x`; `q[2]`, the third point from `points[1]`, is beside the array and ends a
+/// second scan with `IndexOutOfBounds` for the index 2 and the bounds -1 and 1. Catches `ADR(p[i])`
+/// that reaches as far as `p` does from its target (index 2 would hold), one that forgets the
+/// points before its target (`q[-1]` would end the scan), and members read through a copy.
 #[test]
-fn a_pointer_to_a_structure_selects_members_and_adr_of_an_element_reaches_the_rest() {
+fn a_pointer_to_a_structure_selects_members_and_adr_of_an_element_reaches_the_array() {
     let source = r#"
         TYPE Point :
         STRUCT
@@ -283,6 +379,7 @@ fn a_pointer_to_a_structure_selects_members_and_adr_of_an_element_reaches_the_re
             q : POINTER TO Point;
             i : INT := 2;
             sum_x : INT;
+            back_q : INT;
             from_q : INT;
             x2 : INT;
             y2 : INT;
@@ -295,6 +392,7 @@ fn a_pointer_to_a_structure_selects_members_and_adr_of_an_element_reaches_the_re
         sum_x := p[0].x + p[1].x + p[2].x;
         p[2].y := 30;
         q := ADR(p[1]);
+        back_q := q[-1].x;
         from_q := q[1].x;
         q[1].x := 7;
         x2 := points[2].x;
@@ -308,11 +406,12 @@ fn a_pointer_to_a_structure_selects_members_and_adr_of_an_element_reaches_the_re
         cycle.errors,
         vec![RuntimeError::IndexOutOfBounds {
             index: 2,
-            lower: 0,
+            lower: -1,
             upper: 1,
         }]
     );
     harness.assert_eq("sum_x", 6i16);
+    harness.assert_eq("back_q", 1i16);
     harness.assert_eq("from_q", 3i16);
     harness.assert_eq("x2", 7i16);
     harness.assert_eq("y2", 30i16);

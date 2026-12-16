@@ -49,6 +49,7 @@ fn generated_entry_abi_and_memory_follow_the_output() {
         (Target::X86_64, "sysv64", true),
         (Target::Aarch64, "C", true),
         (Target::Armv7, "C", true),
+        (Target::Wasm, "C", false),
     ];
     for (target, abi, memory) in targets {
         let prepared = generate(

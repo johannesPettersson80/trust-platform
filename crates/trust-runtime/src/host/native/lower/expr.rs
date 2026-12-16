@@ -306,9 +306,9 @@ impl Lowerer<'_, '_> {
     }
 
     /// A reference of kind `kind`, `VARIABLE` or `POINTER`, to `variable`, as a reference to
-    /// `target` when given (specification 02 §4.2). A pointer to an element reaches from it to the
-    /// end of its object (specification 44 §7.3): `ADR(p[i])` is `p` moved on by `i`, and `ADR(a[k])`
-    /// reaches to the end of the array `a`.
+    /// `target` when given (specification 02 §4.2). A pointer to an element reaches the whole of
+    /// its object (specification 44 §7.3): `ADR(p[i])` is `p` moved on by `i`, and `ADR(a[k])`
+    /// reaches the whole array `a`.
     pub(super) fn refer(
         &mut self,
         node: &SyntaxNode,
@@ -368,7 +368,7 @@ impl Lowerer<'_, '_> {
         let reference = self.bind(&reference);
         match array {
             Some(array) if target.is_none_or(|target| target == place.ty) => {
-                Ok(self.reaching_array_end(&reference, &array))
+                Ok(self.reaching_whole_array(&reference, &array))
             }
             _ => Ok(reference),
         }

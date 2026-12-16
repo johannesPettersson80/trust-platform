@@ -1281,7 +1281,7 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
      address of a `UDINT` variable and stores the number in `sin_addr.ulAddr`; the guide and the
      example do. The calls' own forms that CODESYS code uses, a handle compared with
      `RTS_INVALID_HANDLE` and `sin_port := SysSockHtons(port)` (a `WORD` stored in a `UINT`),
-     build (specification 44 0.71).
+     build (specification 44 0.74).
 4. **The calls.** What a call does, as a socket of the table, and what it answers (item 6 gives the
    codes, item 7 what a call answers while the block has nothing yet):
    - `SysSockCreate(af, type, protocol, pResult)` takes a free slot for a stream socket

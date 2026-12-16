@@ -1,7 +1,8 @@
 //! A pointer indexed, and the pointer to an element (specification 02 §4.2, specification 44
 //! §7.3): `p[i]` is the value `i` places of `SIZEOF(T)` bytes on from the one the pointer `p`
-//! points at, within the object it reaches (`lib::pointer_index`); `ADR(p[i])` is that pointer; and
-//! `ADR(a[k])` points at the element `k` of an array and reaches to the array's end (`lib::reach`).
+//! points at, or back from it, within the whole object it reaches (`lib::pointer_index`);
+//! `ADR(p[i])` is that pointer; and `ADR(a[k])` points at the element `k` of an array and reaches
+//! the whole array (`lib::reach`).
 
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
@@ -24,8 +25,8 @@ impl Lowerer<'_, '_> {
     }
 
     /// `pointer[i]` as a place: the value `i` places on from the one `base`, a `POINTER TO`, points
-    /// at, dereferenced as `^` dereferences it (§7.3): a `NULL` pointer ends the scan with
-    /// `NullReference`, and an index outside the object the pointer reaches with
+    /// at, or back from it, dereferenced as `^` dereferences it (§7.3): a `NULL` pointer ends the
+    /// scan with `NullReference`, and an index outside the object the pointer reaches with
     /// `IndexOutOfBounds`, before any read or write. `None` when `base` is no pointer.
     pub(super) fn pointer_index_place(
         &mut self,
@@ -39,8 +40,8 @@ impl Lowerer<'_, '_> {
         Ok(Some(self.dereference(&moved, target)))
     }
 
-    /// `ADR(p[i])`: the pointer `p` moved on by `i`, which reaches from there to the end of `p`'s
-    /// object (§7.3). `None` when `variable` indexes no pointer, and when the pointer is bound to a
+    /// `ADR(p[i])`: the pointer `p` moved on by `i`, which reaches the same object as `p` does
+    /// (§7.3). `None` when `variable` indexes no pointer, and when the pointer is bound to a
     /// type other than the one `p` points to, which takes the element as a place and its own bytes.
     pub(super) fn moved_element_pointer(
         &mut self,
@@ -65,8 +66,8 @@ impl Lowerer<'_, '_> {
     }
 
     /// The pointer `reference`, which `ADR` took to an element of `array`, a plain array, as one
-    /// that reaches from the element to the array's end (§7.3).
-    pub(super) fn reaching_array_end(&mut self, reference: &str, array: &Place) -> String {
+    /// that reaches the whole array (§7.3).
+    pub(super) fn reaching_whole_array(&mut self, reference: &str, array: &Place) -> String {
         let whole = self.bind(&format!(
             "w.areas.refer(cx, {}, abi::RefValue::POINTER)?",
             array.reference()

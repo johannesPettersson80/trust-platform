@@ -46,6 +46,8 @@ pattern shown in `examples/vendor_library_stubs`:
 - [Vendor libraries](vendor-libraries.md)
 - [Vendor profile reference](../reference/config/vendor-profiles.md)
 - `examples/vendor_library_stubs`
+- `examples/codesys_frame_reader`: a frame reader in the style of a CODESYS program, which builds
+  and runs unchanged under the CODESYS profile
 
 ## CODESYS forms that compile unchanged
 
@@ -54,7 +56,7 @@ CODESYS does (specification 02 §1, §4.2 and §4.4; specification 08 §1):
 
 | Form | What it does | Where it holds |
 | --- | --- | --- |
-| `p[i]` on a `POINTER TO T` | The `i`-th `T` from where `p` points, bounded to the object `p` points into. An index outside it ends the cycle with `IndexOutOfBounds`; nothing beside the object is read or written. `ADR(a[k])` reaches from element `k` to the array's end. | every profile |
+| `p[i]` on a `POINTER TO T` | The `i`-th `T` on from where `p` points, or back from it when `i` is negative, bounded to the whole object `p` points into. An index outside it ends the cycle with `IndexOutOfBounds`; nothing beside the object is read or written. `ADR(a[k])` reaches the whole array: with `p := ADR(a[5])`, `p[-1]` is `a[4]` and `p[-5]` is `a[0]`. | every profile |
 | `__XINT`, `__UXINT`, `__XWORD` | Integers as wide as an address, with CODESYS's conversions `DINT_TO___XINT`, `__XINT_TO_DINT`, `TO___UXINT` and the others. They compute as `LINT`, `ULINT` and `LWORD`; `SIZEOF` gives the address width. On a 32-bit target they still hold 64 bits, so a program that relies on their wrap-around at 32 bits differs (not built yet). | every profile |
 | `p = 0`, `p <> 0`, `p := 0` | `0` is `NULL` for a `POINTER TO`: compared, assigned, given as an argument or as an initial value. | every profile |
 | `Standard.TON` | The standard function block, as CODESYS names it through its library namespace. Any case; every IEC block. A `Standard` namespace of your own comes first. | every profile |

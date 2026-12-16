@@ -12,9 +12,9 @@
 //! an interface value one that holds a class id, a reference one of the type it names or of a type
 //! derived from it. The type table says which interface a variable has but not which classes
 //! implement it, so an interface value goes to the instance at the same place, whatever its class.
-//! A pointer reaches from its target to the end of its object (specification 44 §7.3): one that
-//! reaches from an element to the end of its array names the element at the same indices and reaches
-//! to the end of the new program's array; one that reaches past its target otherwise is `NULL`.
+//! A pointer reaches the whole object it points into (specification 44 §7.3): one whose object is
+//! an array names the element at the same indices and reaches the whole of the new program's array,
+//! from its first byte to its last; one that reaches past its target otherwise is `NULL`.
 
 use alloc::vec::Vec;
 
@@ -31,8 +31,9 @@ use crate::native::image::type_kind as kind;
 use crate::native::values::MAX_TYPE_NESTING;
 use crate::native::values::{damaged, Types};
 
-/// The bytes of a reference (specification 44 §7.3).
-const BYTES: usize = 16;
+/// The first byte and the end of the new program's array that a pointer into it reaches
+/// (specification 44 §7.3).
+type Reach = (u32, u32);
 
 /// A top-level variable of the running program, a global or a variable of a program instance, by
 /// the bytes it spans in its area.
@@ -102,21 +103,21 @@ impl Walk<'_, '_, '_> {
         new: Node,
         new_ty: &Ty,
     ) -> Result<(), RuntimeError> {
-        let mut bytes = [0u8; BYTES];
+        let mut bytes = [0u8; RefValue::SIZE];
         fetch(self.memory, old.spot(), &mut bytes)?;
-        let held = decode(&bytes);
+        let held = RefValue::from_bytes(&bytes);
         if held.kind == RefValue::NULL {
             return self
                 .carry
                 .plan
-                .write(new.spot(), &encode(&RefValue::NULL_REF));
+                .write(new.spot(), &RefValue::NULL_REF.to_bytes());
         }
         match self.repoint(&held, old_ty, new_ty)? {
-            Some(named) => self.carry.plan.write(new.spot(), &encode(&named)),
+            Some(named) => self.carry.plan.write(new.spot(), &named.to_bytes()),
             None => {
                 self.carry
                     .plan
-                    .write(new.spot(), &encode(&RefValue::NULL_REF))?;
+                    .write(new.spot(), &RefValue::NULL_REF.to_bytes())?;
                 self.record(Kind::Cleared, None);
                 Ok(())
             }
@@ -153,8 +154,8 @@ impl Walk<'_, '_, '_> {
         let old_named = named_type(&running.types, old_ty)?;
         let new_named = named_type(&changed.types, new_ty)?;
         let (mut from, mut to) = (Node::of(&symbol), Node::of(&counterpart));
-        // The end of the new program's array when the value reached is an element that a pointer
-        // reaches from to the array's end.
+        // The first byte and the end of the new program's array, when the value reached is an
+        // element at which a pointer points whose object is that array.
         let mut reach = None;
         for _ in 0..=MAX_TYPE_NESTING {
             let old_at = resolve(&running.types, from.ty)?;
@@ -182,16 +183,17 @@ impl Walk<'_, '_, '_> {
 
     /// The member or element of the running program's value `from` that holds the reference's
     /// target, which ends at `end`, and the new program's member of the same name or element at the
-    /// same indices in `to`; `None` when either has none. A pointer that reaches from an element to
-    /// the array's end (specification 44 §7.3) names that element: the third value is then the end
-    /// of the new program's array, to which the new pointer reaches from the same element.
+    /// same indices in `to`; `None` when either has none. A pointer whose object is the array
+    /// (specification 44 §7.3), from its first byte to its end, names that element: the third value
+    /// is then the first byte and the end of the new program's array, which the new pointer, taken
+    /// at the same element, reaches.
     fn inner(
         &self,
         held: &RefValue,
         end: u32,
         (from, old_ty): (Node, &Ty),
         (to, new_ty): (Node, &Ty),
-    ) -> Result<Option<(Node, Node, Option<u32>)>, RuntimeError> {
+    ) -> Result<Option<(Node, Node, Option<Reach>)>, RuntimeError> {
         let (running, changed) = (self.running, self.changed);
         let compound = |of: u32| is_structure(of) || is_instance(of);
         if compound(old_ty.kind()) && compound(new_ty.kind()) {
@@ -218,23 +220,24 @@ impl Walk<'_, '_, '_> {
         let Some(position) = relative.checked_div(stride) else {
             return Ok(None);
         };
-        // A pointer that starts at an element and reaches to the array's end names that element
-        // and its reach; any other target must lie in one element.
-        let reaches_end = held.kind == RefValue::POINTER
+        // A pointer whose object is this array, from its first byte to its end, names the element
+        // it points at and reaches the whole array; any other target must lie in one element.
+        let reaches_array = held.kind == RefValue::POINTER
             && relative.checked_rem(stride) == Some(0)
+            && u64::from(held.position) == relative
             && u64::from(end) == u64::from(from.offset) + u64::from(old_ty.size());
         let element_end = position
             .checked_add(1)
             .and_then(|elements| elements.checked_mul(stride))
             .and_then(|bytes| bytes.checked_add(u64::from(from.offset)));
-        if !reaches_end && element_end.is_none_or(|element_end| u64::from(end) > element_end) {
+        if !reaches_array && element_end.is_none_or(|element_end| u64::from(end) > element_end) {
             return Ok(None);
         }
-        let reach = if reaches_end {
+        let reach = if reaches_array {
             let Some(array_end) = to.offset.checked_add(new_ty.size()) else {
                 return Ok(None);
             };
-            Some(array_end)
+            Some((to.offset, array_end))
         } else {
             None
         };
@@ -264,8 +267,8 @@ fn named_type(types: &Types<'_>, ty: &Ty) -> Result<Option<Ty>, RuntimeError> {
 }
 
 /// Whether `held`, a reference that names a type `named` (none for an interface value), names the
-/// running program's value of type `ty` at its offset; with `reaches`, a pointer that reaches from
-/// an element to the end of its array, the value of type `ty` that the extent holds at least.
+/// running program's value of type `ty` at its offset; with `reaches`, a pointer into an array, the
+/// value of type `ty` that the extent holds at least.
 fn names(
     types: &Types<'_>,
     held: &RefValue,
@@ -285,7 +288,7 @@ fn names(
         (RefValue::CHARACTER, Some(named)) => {
             ty.size() == held.extent
                 && character_of(ty, named)
-                && (1..=ty.record.count).contains(&u32::from(held.char_index))
+                && (1..=ty.record.count).contains(&held.position)
         }
         (RefValue::INSTANCE, None) => held.extent <= ty.size() && holds_class(types, ty)?,
         (RefValue::INSTANCE, Some(named)) => held.extent <= ty.size() && base_of(types, named, ty)?,
@@ -295,45 +298,51 @@ fn names(
 
 /// The reference that names the new program's value of type `ty` at `at` as `held` named the
 /// running program's, when `ty` is what the new reference type names (`named`, none for an
-/// interface value): the reference's kind and character index kept, its extent the type it names,
-/// or, for a pointer that reaches to the end of an array, the bytes from `at` to `reach`, the end
-/// of the new program's array.
+/// interface value): the reference's kind kept, its extent the type it names and its position 0, or
+/// a character reference's index; for a pointer into an array, `reach`, the first byte and the end
+/// of the new program's array, gives the extent, the bytes from `at` to the array's end, and the
+/// position, the bytes from the array's first byte to `at`.
 fn named_anew(
     types: &Types<'_>,
     held: &RefValue,
     at: Node,
     ty: &Ty,
     named: Option<&Ty>,
-    reach: Option<u32>,
+    reach: Option<Reach>,
 ) -> Result<Option<RefValue>, RuntimeError> {
-    let extent = match (held.kind, named) {
+    let (extent, position) = match (held.kind, named) {
         (RefValue::VARIABLE | RefValue::POINTER, Some(named))
             if alike(types, ty.index, named.index)? =>
         {
             match reach {
-                Some(array_end) => match array_end.checked_sub(at.offset) {
-                    Some(extent) => extent,
-                    None => return Ok(None),
-                },
-                None => ty.size(),
+                Some((array_start, array_end)) => {
+                    match (
+                        array_end.checked_sub(at.offset),
+                        at.offset.checked_sub(array_start),
+                    ) {
+                        (Some(extent), Some(position)) => (extent, position),
+                        _ => return Ok(None),
+                    }
+                }
+                None => (ty.size(), 0),
             }
         }
         (RefValue::CHARACTER, Some(named))
-            if character_of(ty, named) && u32::from(held.char_index) <= ty.record.count =>
+            if character_of(ty, named) && held.position <= ty.record.count =>
         {
-            ty.size()
+            (ty.size(), held.position)
         }
-        (RefValue::INSTANCE, None) if holds_class(types, ty)? => ty.size(),
-        (RefValue::INSTANCE, Some(named)) if base_of(types, named, ty)? => named.size(),
+        (RefValue::INSTANCE, None) if holds_class(types, ty)? => (ty.size(), 0),
+        (RefValue::INSTANCE, Some(named)) if base_of(types, named, ty)? => (named.size(), 0),
         _ => return Ok(None),
     };
     Ok(Some(RefValue {
         area: at.area,
         kind: held.kind,
-        char_index: held.char_index,
+        generation: GENERATION,
         offset: at.offset,
         extent,
-        generation: GENERATION,
+        position,
     }))
 }
 
@@ -344,29 +353,4 @@ fn character_of(text: &Ty, character: &Ty) -> bool {
         (text.kind(), character.kind()),
         (kind::STRING, kind::CHAR) | (kind::WSTRING, kind::WCHAR)
     )
-}
-
-/// The reference in `bytes`, laid out as `RefValue` is (specification 44 §7.3).
-fn decode(bytes: &[u8; BYTES]) -> RefValue {
-    let [area, sort, c0, c1, o0, o1, o2, o3, e0, e1, e2, e3, g0, g1, g2, g3] = *bytes;
-    RefValue {
-        area,
-        kind: sort,
-        char_index: u16::from_le_bytes([c0, c1]),
-        offset: u32::from_le_bytes([o0, o1, o2, o3]),
-        extent: u32::from_le_bytes([e0, e1, e2, e3]),
-        generation: u32::from_le_bytes([g0, g1, g2, g3]),
-    }
-}
-
-/// The bytes of `reference`, laid out as `RefValue` is.
-fn encode(reference: &RefValue) -> [u8; BYTES] {
-    let mut bytes = [0u8; BYTES];
-    bytes[0] = reference.area;
-    bytes[1] = reference.kind;
-    bytes[2..4].copy_from_slice(&reference.char_index.to_le_bytes());
-    bytes[4..8].copy_from_slice(&reference.offset.to_le_bytes());
-    bytes[8..12].copy_from_slice(&reference.extent.to_le_bytes());
-    bytes[12..16].copy_from_slice(&reference.generation.to_le_bytes());
-    bytes
 }
