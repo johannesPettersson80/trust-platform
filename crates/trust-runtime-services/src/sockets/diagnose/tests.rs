@@ -11,6 +11,7 @@ use trust_runtime_core::sockets::diagnose::{Report, Step, StepKind};
 
 use crate::access::AccessRole;
 use crate::dispatch::prepare_line;
+use crate::ports::Diagnosis;
 use crate::tests::fake_host::FakeHost;
 
 const LINK: &str = "tcp:Station.Scale";
@@ -40,8 +41,13 @@ fn refused() -> Report {
 }
 
 fn host() -> FakeHost {
+    host_answering(Diagnosis::Done(refused()))
+}
+
+/// A host whose one block's diagnosis is `diagnosis`.
+fn host_answering(diagnosis: Diagnosis) -> FakeHost {
     FakeHost {
-        diagnosis: Some((LINK, refused())),
+        diagnosis: Some((LINK, diagnosis)),
         ..FakeHost::running()
     }
 }
@@ -123,4 +129,34 @@ fn only_the_engineer_role_diagnoses() {
     );
     assert_eq!(answer["ok"], json!(false));
     assert_eq!(answer["error"], json!("forbidden: requires role engineer"));
+}
+
+/// Specification 34 PORT-05, "A diagnosis of a socket block": a runtime whose network is polled
+/// between the scans accepts the request with `{"diagnosis": "running"}`, which its loop replaces by
+/// the report when the steps end. Catches a deferred diagnosis that is refused, one answered with a
+/// report of no steps, and an acceptance that says nothing of a diagnosis running.
+#[test]
+fn a_diagnosis_that_goes_on_over_several_passes_is_accepted_as_running() {
+    let answer = answer(
+        &host_answering(Diagnosis::Deferred),
+        r#"{"id":5,"type":"comm.diagnose","params":{"link":"tcp:Station.Scale"}}"#,
+    );
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert_eq!(answer["result"], json!({"diagnosis": "running"}));
+}
+
+/// Specification 49 §8 item 4: a diagnosis that finds another running is refused with a text that
+/// says to ask again when it ended; two diagnoses never share the network's one question. Catches a
+/// second diagnosis that is accepted and a refusal that names no remedy.
+#[test]
+fn a_diagnosis_asked_while_another_runs_is_refused() {
+    let answer = answer(
+        &host_answering(Diagnosis::Busy),
+        r#"{"id":6,"type":"comm.diagnose","params":{"link":"tcp:Station.Scale"}}"#,
+    );
+    assert_eq!(answer["ok"], json!(false), "{answer}");
+    assert_eq!(
+        answer["error"],
+        json!("a diagnosis is running: ask again when it has ended")
+    );
 }

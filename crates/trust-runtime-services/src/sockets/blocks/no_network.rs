@@ -2,21 +2,28 @@
 //! on there fails with `NoNetwork`, and says so in its link's events.
 
 use alloc::boxed::Box;
+use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use trust_runtime_core::sockets::cause::Failure;
-use trust_runtime_core::sockets::client::{Carried, Event};
+use trust_runtime_core::sockets::client::{BlockKind, Carried, Event};
+use trust_runtime_core::sockets::diagnose::Resolution;
 use trust_runtime_core::sockets::link::{Happened, Last, Timing};
 use trust_runtime_core::sockets::SocketAllowList;
 
-use super::{BlockConnection, BlockNetwork};
+use super::{Answer, BlockConnection, BlockNetwork, Question};
 
-/// The network of a device without one, such as the STM32U5A9 (specification 34 Appendix H).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoNetwork;
+/// The network of a device without one, such as the STM32U5A9 (specification 34 Appendix H). A
+/// diagnosis of a block finds no name that resolves, no route and no test connection that opens
+/// here, and says so with the reason a block gives.
+#[derive(Debug, Default)]
+pub struct NoNetwork {
+    /// The answer to the question of a diagnosis, until it is taken.
+    answer: Option<Answer>,
+}
 
 impl BlockNetwork for NoNetwork {
-    fn connection(&mut self, _timing: Timing) -> Box<dyn BlockConnection> {
+    fn connection(&mut self, _kind: BlockKind, _timing: Timing) -> Box<dyn BlockConnection> {
         Box::new(Unserved::default())
     }
 
@@ -27,6 +34,21 @@ impl BlockNetwork for NoNetwork {
     }
 
     fn set_scan(&mut self, _scan: u64) {}
+
+    fn ask(&mut self, question: Question) {
+        let failure = Failure::no_network();
+        self.answer = Some(match question {
+            Question::Resolve { .. } => {
+                Answer::Resolved(Resolution::Failed(failure.text().to_string()))
+            }
+            Question::Route(_) => Answer::Routed(Err(None)),
+            Question::Test { .. } => Answer::Tested(Err(failure)),
+        });
+    }
+
+    fn answer(&mut self) -> Option<Answer> {
+        self.answer.take()
+    }
 }
 
 /// A connection that no network carries: each order fails at once.

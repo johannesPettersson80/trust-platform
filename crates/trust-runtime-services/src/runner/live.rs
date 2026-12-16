@@ -47,7 +47,7 @@ use crate::live_values::queues::{
 };
 use crate::live_values::var_requests::VariableQueuePort;
 use crate::live_values::RequestQueueFull;
-use crate::sockets::blocks::DeviceBlocks;
+use crate::sockets::blocks::{Begun, DeviceBlocks, Diagnosed};
 
 /// The Live Values of one device: the pending writes and active forces the platform queues, and
 /// the I/O snapshot the runner publishes.
@@ -206,6 +206,21 @@ impl DeviceLiveValues {
     pub(super) fn block_traffic_pieces(&self, link: &str) -> Option<Vec<Piece>> {
         self.with_blocks(|blocks| blocks.traffic_pieces(link))
             .flatten()
+    }
+
+    /// Begins the diagnosis of the block whose link is `link` (`comm.diagnose`, §8 item 4); a program
+    /// without socket blocks has none.
+    pub(super) fn begin_block_diagnosis(&self, link: &str) -> Begun {
+        self.with_blocks(|blocks| blocks.begin_diagnosis(link))
+            .unwrap_or(Begun::NoBlock)
+    }
+
+    /// Takes the diagnosis that runs one pass further, `now_ms` milliseconds on the monotonic clock;
+    /// none while its steps run. Blocks that the program no longer has end it as a block that is
+    /// gone does.
+    pub(super) fn poll_block_diagnosis(&self, now_ms: u64) -> Option<Diagnosed> {
+        self.with_blocks(|blocks| blocks.poll_diagnosis(now_ms))
+            .unwrap_or(Some(Diagnosed::NoBlock))
     }
 
     /// Keeps `file` as the latest capture of a block's traffic and gives its id.

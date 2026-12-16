@@ -45,7 +45,7 @@ use trust_runtime_core::value::Value;
 use super::debugger::{Boundary, StatementStart};
 use super::host::ProgramView;
 use super::shell::Shell;
-use super::{RunnerPlatform, FRAMES_PER_PASS, REPLY_SERVICE_INTERVAL};
+use super::{RunnerPlatform, DIAGNOSIS_INTERVAL, FRAMES_PER_PASS, REPLY_SERVICE_INTERVAL};
 use crate::cycle_step::{StepOutcome, StepRefusal, StepRequest};
 use crate::debug::expression::Names;
 use crate::debug::LineSources;
@@ -355,6 +355,9 @@ where
             // withdrawn here after five seconds, and the requests behind its reply are served again.
             self.expire_change();
             let more_frames = self.serve_held(program);
+            // A diagnosis of a socket block goes on while a scan is held: the network is served in
+            // every state (specification 34 PORT-05).
+            self.step_diagnosis(program);
             self.idle();
             self.feed();
             if self.take_fault() {
@@ -375,6 +378,9 @@ where
             }
             if let Some(expiry) = self.change.expiry() {
                 deadline = deadline.min(expiry);
+            }
+            if self.diagnosis.reply_pending() {
+                deadline = deadline.min(now.saturating_add(DIAGNOSIS_INTERVAL));
             }
             if let Some(due) = self.idle_due(now) {
                 deadline = deadline.min(due);

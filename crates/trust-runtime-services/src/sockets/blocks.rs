@@ -2,54 +2,60 @@
 //! §6, §8 and §10 item 2). The rules, the events and the traffic are the portable core's, as on a
 //! computer; the device gives the connections, which its network steps between the scans, and
 //! this module runs each block's rules once a scan, after the inputs are read. A device runs the
-//! TCP blocks over its network; a `UdpSocket` fails with the reason its connection gives
-//! ([`BlockConnection::open`]).
+//! `TcpClient`, `TcpServer` and `UdpSocket` blocks over its network, and answers the diagnosis of a
+//! block, whose steps its network takes over several passes of the control loop
+//! ([`DeviceBlocks::begin_diagnosis`]).
 
 mod block;
+mod diagnosis;
 mod members;
 mod no_network;
 mod program;
+mod question;
 
 use alloc::boxed::Box;
-use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
+use core::net::SocketAddrV4;
 
-use trust_runtime_core::sockets::cause::{self, Failure};
-use trust_runtime_core::sockets::client::Carried;
+use trust_runtime_core::sockets::cause::Failure;
+use trust_runtime_core::sockets::client::{BlockKind, Carried};
 use trust_runtime_core::sockets::history::Record;
 use trust_runtime_core::sockets::link::{Happened, Last, Timing};
 use trust_runtime_core::sockets::traffic::{Limits, Part, Piece};
 use trust_runtime_core::sockets::SocketAllowList;
 
 use self::block::Block;
+use self::diagnosis::Diagnosing;
+pub use self::diagnosis::{Begun, Diagnosed};
 pub use self::no_network::NoNetwork;
 pub use self::program::{block_count, BlockCount, BlockProgram, BlockStructure};
+pub use self::question::{Answer, Question};
 
-/// A block's connection, which the device's network keeps (specification 49 §3 to §5). It does not
+/// A block's connection, which the device's network keeps (specification 49 §3 to §6). It does not
 /// wait: the network steps it between the scans, and what it did waits in it for the scan to take.
+///
+/// A connection answers the orders of its block's own protocol: the orders and the sends of the
+/// other protocol have no effect, as a block never gives them.
 pub trait BlockConnection {
     /// Connects to `host` and `port`, as a `TcpClient` does, closing the connection to another
     /// address first; each attempt follows `timing`.
-    fn connect(&mut self, host: &str, port: u16, timing: Timing);
+    fn connect(&mut self, _host: &str, _port: u16, _timing: Timing) {}
 
     /// Serves one client on `local_host` and `port`, as a `TcpServer` does, closing its client's
     /// connection on another address first. An empty `local_host` is every interface.
-    fn listen(&mut self, local_host: &str, port: u16, timing: Timing);
+    fn listen(&mut self, _local_host: &str, _port: u16, _timing: Timing) {}
 
-    /// Opens a UDP socket on `local_host`, empty for every interface, and `port`, as a `UdpSocket`
-    /// does, closing the socket on another address first (§6 item 1). A device that cannot open
-    /// the socket at all gives its reason, which the block reports as its failure; a device that
-    /// runs no UDP socket yet says so, which this default does.
+    /// Opens a UDP socket on `local_host`, empty for every interface, and `port`, which is 0 for one
+    /// that the network chooses, as a `UdpSocket` does, closing the socket on another address first
+    /// (§6 item 1). A device that cannot open the socket at all gives its reason, which the block
+    /// reports as its failure; a socket that fails to open later says so in what it did.
     ///
     /// # Errors
     ///
     /// The failure of a device that cannot open the socket.
-    fn open(&mut self, local_host: &str, port: u16, _timing: Timing) -> Result<(), Failure> {
-        let place = cause::listening_on(local_host, port);
-        Err(Failure::other(
-            &format!("open a socket on {place}"),
-            "this device does not run UDP sockets yet",
-        ))
+    fn open(&mut self, _local_host: &str, _port: u16, _timing: Timing) -> Result<(), Failure> {
+        Ok(())
     }
 
     /// Gives the times the attempts and the connection follow from now on.
@@ -61,7 +67,13 @@ pub trait BlockConnection {
 
     /// Hands `bytes` to the connection as send `id`, which it answers with an event when they are
     /// all in the network's hands or the connection ends first (§4 item 4).
-    fn send(&mut self, id: u32, bytes: Vec<u8>);
+    fn send(&mut self, _id: u32, _bytes: Vec<u8>) {}
+
+    /// Hands `bytes` to a UDP socket as send `id`, one datagram to `host` and `port`, which it
+    /// answers with an event when the datagram is in the network's hands or the send fails (§6
+    /// item 3). A name that `host` gives is resolved, and `host` and `port` are checked against the
+    /// lists, within the block's `Timeout`.
+    fn send_to(&mut self, _id: u32, _bytes: Vec<u8>, _host: String, _port: u16) {}
 
     /// The bytes the connection carried since it opened.
     fn carried(&self) -> Carried;
@@ -71,13 +83,47 @@ pub trait BlockConnection {
 
     /// Gives `deliver` the bytes that arrived, at most `limit`, and takes as many as it accepts;
     /// how many it took (§4 item 3).
-    fn receive(&mut self, limit: usize, deliver: &mut dyn FnMut(&[u8]) -> bool) -> usize;
+    fn receive(&mut self, _limit: usize, _deliver: &mut dyn FnMut(&[u8]) -> bool) -> usize {
+        0
+    }
+
+    /// Gives `deliver` the oldest datagram that arrived, the address it came from and its bytes,
+    /// and takes it when `deliver` accepts it; whether it did (§6 item 2).
+    fn receive_datagram(&mut self, _deliver: &mut dyn FnMut(SocketAddrV4, &[u8]) -> bool) -> bool {
+        false
+    }
+
+    /// Takes the block's turn for a diagnosis, once no attempt of the block is under way: the block
+    /// starts no attempt until [`give_turn`](Self::give_turn) (§8 item 4). False while an attempt
+    /// runs, which ends within the block's `Timeout`. A connection that has no attempts to keep
+    /// apart from a diagnosis's test connection gives the turn at once.
+    fn take_turn(&mut self) -> bool {
+        true
+    }
+
+    /// Gives the turn back: the block's next attempt may start.
+    fn give_turn(&mut self) {}
+
+    /// The address and port the open connection reached, and since when, in microseconds since 1970
+    /// or since the device started while its clock is not set: the connection as it is now, not
+    /// only as the last scan showed it (§8 item 4). None without one.
+    fn opened_since(&self) -> Option<(SocketAddrV4, u64)> {
+        None
+    }
+
+    /// The microseconds until the next attempt, from the network's last step, while the connection
+    /// waits to make one: the link's `Detail` says when (§9).
+    fn next_attempt_us(&self) -> Option<u64> {
+        None
+    }
 }
 
-/// The device's network as a program's blocks see it: it gives each block its connection.
+/// The device's network as a program's blocks see it: it gives each block its connection, and
+/// answers the questions of a diagnosis.
 pub trait BlockNetwork {
-    /// The connection of the next block of the program, idle until the block asks for one.
-    fn connection(&mut self, timing: Timing) -> Box<dyn BlockConnection>;
+    /// The connection of the next block of the program, a block of the kind `kind`, idle until the
+    /// block asks for one.
+    fn connection(&mut self, kind: BlockKind, timing: Timing) -> Box<dyn BlockConnection>;
 
     /// Gives the lists of what the blocks may reach and serve, which each attempt reads
     /// (specification 49 §3).
@@ -89,11 +135,21 @@ pub trait BlockNetwork {
 
     /// Sets the number of the scan whose bytes the traffic keeps from now on (§8 item 3).
     fn set_scan(&mut self, scan: u64);
+
+    /// Puts `question` of a diagnosis to the network, which replaces the one before. The network
+    /// answers a route at once, and the other questions over its next steps, so that nothing waits
+    /// for it (specification 34 PORT-05, "A diagnosis of a socket block").
+    fn ask(&mut self, question: Question);
+
+    /// The answer to the question, once it is in; the network then holds none.
+    fn answer(&mut self) -> Option<Answer>;
 }
 
 /// The blocks of one program, which the device runs once a scan, and the traffic they keep.
 pub struct DeviceBlocks {
     network: Box<dyn BlockNetwork>,
+    /// What the blocks may reach and serve (§3), which a diagnosis checks as an attempt does.
+    allow: SocketAllowList,
     limits: Limits,
     /// The program's blocks in the order of its walk, once the first scan found them.
     blocks: Option<Vec<Block>>,
@@ -109,6 +165,8 @@ pub struct DeviceBlocks {
     ended: bool,
     /// What the links recorded last as the program ended, which the runtime takes (§8 item 2).
     last_records: Vec<Record>,
+    /// The diagnosis of a block that runs, which the control loop takes further each pass.
+    diagnosis: Option<Diagnosing>,
 }
 
 impl DeviceBlocks {
@@ -123,6 +181,7 @@ impl DeviceBlocks {
         network.set_allow(allow);
         Self {
             network,
+            allow: allow.clone(),
             limits,
             blocks: None,
             last_piece: 0,
@@ -130,6 +189,7 @@ impl DeviceBlocks {
             now_ms: 0,
             ended: false,
             last_records: Vec::new(),
+            diagnosis: None,
         }
     }
 
@@ -154,15 +214,19 @@ impl DeviceBlocks {
         self.now_ms = now_ms;
         self.network.set_scan(scan);
         let utc_us = self.network.utc_us();
-        let found = self.blocks.get_or_insert_with(|| {
-            program::blocks_of(&*program)
+        if self.blocks.is_none() {
+            let found = program::blocks_of(&*program)
                 .into_iter()
                 .map(|(path, at, kind)| {
                     Block::new(&*program, &path, &at, kind, self.limits, &mut *self.network)
                 })
-                .collect()
-        });
-        for block in found.iter_mut() {
+                .collect();
+            self.blocks = Some(found);
+            // A diagnosis that still runs holds the turn of its block, which the block found again
+            // keeps until the diagnosis ends (specification 34 PORT-05).
+            self.hold_turn_again();
+        }
+        for block in self.blocks.iter_mut().flatten() {
             block.run(program, now_ms, utc_us);
             block.keep_traffic(&mut self.last_piece);
             for kept in block.records.drain(..) {
@@ -247,11 +311,20 @@ impl DeviceBlocks {
             .iter()
             .find(|block| block.link() == link)
     }
+
+    fn block_mut(&mut self, link: &str) -> Option<&mut Block> {
+        self.blocks
+            .as_mut()?
+            .iter_mut()
+            .find(|block| block.link() == link)
+    }
 }
 
 /// The bytes one piece of traffic takes beyond its data: its numbers, its ends and an event's
 /// members (specification 34 Appendix D.2).
 pub const PIECE_BYTES: usize = 192;
 
+#[cfg(test)]
+pub(crate) mod fakes;
 #[cfg(test)]
 mod tests;

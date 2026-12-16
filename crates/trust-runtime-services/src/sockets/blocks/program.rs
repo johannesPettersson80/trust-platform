@@ -80,13 +80,15 @@ pub(super) fn blocks_of<S: BlockStructure + ?Sized>(
     found
 }
 
-/// The blocks of a program that use the device's sockets: the number of its blocks and whether it
-/// has a `TcpServer`, which the load takes the program's sockets from (specification 49 §10 item
-/// 2).
+/// The blocks of a program that use the device's sockets: the number of its blocks, how many of them
+/// are `UdpSocket`s, and whether it has a `TcpServer`, which the load takes the program's sockets
+/// from (specification 49 §10 item 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockCount {
     /// Every block, the servers' and the `UdpSocket`s' among them.
     pub blocks: usize,
+    /// How many of them are `UdpSocket`s.
+    pub udp: usize,
     /// Whether one of them is a `TcpServer`.
     pub serves: bool,
 }
@@ -97,6 +99,10 @@ pub fn block_count<S: BlockStructure + ?Sized>(program: &S) -> BlockCount {
     let found = blocks_of(program);
     BlockCount {
         blocks: found.len(),
+        udp: found
+            .iter()
+            .filter(|(_, _, kind)| *kind == BlockKind::UdpSocket)
+            .count(),
         serves: found
             .iter()
             .any(|(_, _, kind)| *kind == BlockKind::TcpServer),

@@ -58,6 +58,7 @@ mod config;
 mod cycle;
 mod debug_port;
 mod debugger;
+mod diagnosis;
 mod held_time;
 mod hold;
 mod host;
@@ -135,6 +136,11 @@ pub const FRAMES_PER_PASS: usize = 8;
 /// its hardware, so a reply in flight is driven to its end within a millisecond per packet without
 /// depending on the link's interrupts (specification 34, PORT-05).
 pub const REPLY_SERVICE_INTERVAL: TimeSpan = TimeSpan::new(core::time::Duration::from_millis(1));
+
+/// The longest the loop waits while the diagnosis of a socket block runs, so that its steps go on at
+/// least every 5 milliseconds, and sooner when a frame arrives or a timer of the network is due
+/// (specification 34 PORT-05, "A diagnosis of a socket block").
+pub const DIAGNOSIS_INTERVAL: TimeSpan = TimeSpan::new(core::time::Duration::from_millis(5));
 
 /// The leaf of a standard B-tree of thread numbers and call depths, which the debugger's table of
 /// threads takes when the loop is built ([`Runner::heap_bytes`]). The standard library lays a leaf
@@ -564,6 +570,7 @@ where
         self.shell.reset_when_sent();
         self.shell.expire_change();
         let more_frames = self.serve_link();
+        self.step_diagnosis();
         self.supervise();
         self.step_retain();
         self.step_hash();
@@ -588,6 +595,10 @@ where
             // An online change that waits for a boundary is withdrawn after five seconds, whether or
             // not a boundary comes (specification 34 §11.3).
             deadline = deadline.min(expiry);
+        }
+        if self.shell.diagnosis.reply_pending() {
+            // The steps of a diagnosis go on at least every 5 milliseconds, between the scans.
+            deadline = deadline.min(self.clock.now().saturating_add(DIAGNOSIS_INTERVAL));
         }
         if let Some(due) = self.shell.idle_due(self.clock.now()) {
             // The platform's idle work is due then, a network's timer (specification 34 ARCH-12).
@@ -720,6 +731,9 @@ mod disconnect_contract_tests;
 
 #[cfg(test)]
 mod device_contract_tests;
+
+#[cfg(test)]
+mod diagnosis_contract_tests;
 
 #[cfg(test)]
 mod exit_contract_tests;

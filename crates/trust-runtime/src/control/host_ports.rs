@@ -31,7 +31,7 @@ use trust_runtime_services::loading::deployment_hold::DeploymentHold;
 use trust_runtime_services::method_call::{MethodCall, MethodCallRefusal};
 use trust_runtime_services::metrics::RuntimeMetricsSnapshot;
 use trust_runtime_services::ports::{
-    AccessPort, AuditRecord, AuditSink, BrokenBinding, EventSink, ExtensionDispatch,
+    AccessPort, AuditRecord, AuditSink, BrokenBinding, Diagnosis, EventSink, ExtensionDispatch,
     ProgramControl, ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
     TransferSessionError,
 };
@@ -366,9 +366,14 @@ impl ResourcePort for ControlState {
     /// The block as the scans last showed it, tested against the `[runtime.sockets]` lists the
     /// blocks have now. The steps run on this client's thread, which they hold up to the block's
     /// `Timeout`, after the block's attempt that runs, if one does (specification 49 §8 item 4).
-    fn diagnose_link(&self, link: &str) -> Option<trust_runtime_core::sockets::diagnose::Report> {
-        let allow = self.settings.lock().ok()?.sockets.clone();
+    fn diagnose_link(&self, link: &str) -> Diagnosis {
+        let Ok(settings) = self.settings.lock() else {
+            return Diagnosis::NoBlock;
+        };
+        let allow = settings.sockets.clone();
+        drop(settings);
         crate::runtime::diagnose_link(&self.traffic, link, &allow)
+            .map_or(Diagnosis::NoBlock, Diagnosis::Done)
     }
 
     fn keep_capture(&self, file: Vec<u8>) -> Option<u64> {

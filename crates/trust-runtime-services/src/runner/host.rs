@@ -22,6 +22,7 @@ use trust_runtime_core::value::{Duration, Value};
 
 use super::config::ConfigState;
 use super::debugger::ChipDebug;
+use super::diagnosis::DiagnosisState;
 use super::install::InstallState;
 use super::live::DeviceLiveValues;
 use super::online_change::ChangeState;
@@ -46,14 +47,15 @@ use crate::loading::reload;
 use crate::method_call::{MethodCall, MethodCallRefusal};
 use crate::metrics::RuntimeMetricsSnapshot;
 use crate::ports::{
-    part_in_memory, AccessPort, AuditRecord, AuditSink, DevicePort, EventSink, ExtensionDispatch,
-    ProgramControl, ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
-    TransferSessionError,
+    part_in_memory, AccessPort, AuditRecord, AuditSink, DevicePort, Diagnosis, EventSink,
+    ExtensionDispatch, ProgramControl, ProgramIdentities, ProgramIdentity, RecordsPort,
+    ResourcePort, StatusPort, TransferSessionError,
 };
 use crate::protocol::{ControlRequest, ControlResponse};
 use crate::resource::commands::{CommandClass, CommandSendError};
 use crate::resource::replies::no_installed_program;
 use crate::settings::{RuntimeSettings, TokenChange};
+use crate::sockets::blocks::Begun;
 use crate::status::{IoDriverStatus, StatusSettings};
 use crate::trace::requests::{RecordRequest, TraceName, TraceRefusal, TraceStarted, TraceState};
 use crate::trace::session::{Device, Program as TraceProgram};
@@ -290,6 +292,8 @@ pub(super) struct RunnerHost<'a, P, C> {
     pub(super) install: &'a InstallState,
     /// The online change that waits for the program's next boundary.
     pub(super) change: &'a ChangeState,
+    /// The diagnosis of a socket block whose reply the loop holds.
+    pub(super) diagnosis: &'a DiagnosisState,
     /// The step deferred to the loop.
     pub(super) step: &'a StepState,
     /// The change of a `config.set` and the scheduler's copies it left for the loop.
@@ -356,6 +360,19 @@ impl<P: RunnerPlatform, C> ResourcePort for RunnerHost<'_, P, C> {
 
     fn traffic_pieces(&self, link: &str) -> Option<Vec<Piece>> {
         self.platform.live_values().block_traffic_pieces(link)
+    }
+
+    /// Begins the diagnosis of a socket block, whose steps the loop takes over its next passes and
+    /// whose reply it holds (specification 34 PORT-05, "A diagnosis of a socket block").
+    fn diagnose_link(&self, link: &str) -> Diagnosis {
+        match self.platform.live_values().begin_block_diagnosis(link) {
+            Begun::Started => {
+                self.diagnosis.set_began(link);
+                Diagnosis::Deferred
+            }
+            Begun::NoBlock => Diagnosis::NoBlock,
+            Begun::Busy => Diagnosis::Busy,
+        }
     }
 
     fn keep_capture(&self, file: Vec<u8>) -> Option<u64> {

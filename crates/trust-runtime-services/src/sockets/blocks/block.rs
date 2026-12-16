@@ -4,15 +4,21 @@
 
 use alloc::boxed::Box;
 use alloc::format;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use smol_str::SmolStr;
 use trust_runtime_core::sockets::buffer::OutOfReach;
 use trust_runtime_core::sockets::cause::{BufferName, Failure};
-use trust_runtime_core::sockets::client::{BlockKind, Client, Event, Inputs, Order, Request};
+use trust_runtime_core::sockets::client::{
+    BlockKind, Client, Event, Inputs, LinkState, Order, Request,
+};
+use trust_runtime_core::sockets::diagnose::Block as DiagnosedBlock;
 use trust_runtime_core::sockets::history::{History, Record};
 use trust_runtime_core::sockets::link::{Happened, Last, Timing};
 use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
+use trust_runtime_core::sockets::udp::Delivery;
+use trust_runtime_core::value::{format_user_value, Duration as PlcTime, Value};
 
 use super::members::{buffer_at, Members};
 use super::program::{BlockProgram, Located};
@@ -38,6 +44,11 @@ pub(super) struct Block {
     connection: Box<dyn BlockConnection>,
     /// The timing its connection was last given.
     times: Timing,
+    /// Its `KeepAlive` as the program gave it, which its diagnosis words (§8 item 6).
+    keep_alive: PlcTime,
+    /// A UDP socket's `RemoteHost` and `RemotePort` as the program's last scan left them, while it
+    /// has a `RemoteHost`: where its diagnosis tests (§8 item 4).
+    remote: Option<(String, u16)>,
     /// What its link records (§8 item 2).
     history: History,
     /// What its link recorded since the blocks last took it, for the event store.
@@ -61,6 +72,7 @@ impl Block {
     ) -> Self {
         let members = Members::of(program, at);
         let times = members.timing(program);
+        let keep_alive = members.keep_alive_given(program);
         let client = match kind {
             BlockKind::TcpClient => Client::default(),
             BlockKind::TcpServer => Client::server(),
@@ -72,8 +84,10 @@ impl Block {
             error_type: members.error_type(program),
             members,
             client,
-            connection: network.connection(times.clone()),
+            connection: network.connection(kind, times.clone()),
             times,
+            keep_alive,
+            remote: None,
             history: History::new(format!("{}:{path}", kind.link_kind())),
             records: Vec::new(),
             to_keep: Vec::new(),
@@ -169,6 +183,11 @@ impl Block {
             return;
         }
         let times = self.members.timing(&*program);
+        self.keep_alive = self.members.keep_alive_given(&*program);
+        if self.kind == BlockKind::UdpSocket {
+            let (host, port) = self.members.remote(&*program);
+            self.remote = (!host.is_empty()).then_some((host, port));
+        }
         let order = self.client.order(&inputs);
         // The link notes what the connection did before the order, which may close or replace it,
         // so that it records each connection with its own end and bytes (§5 item 1, §8 item 2). A
@@ -223,11 +242,12 @@ impl Block {
         }
         self.send(program, &inputs);
         if self.client.called(&inputs) {
-            let received = self.receive(program);
+            let (received, delivery) = self.receive(program);
             let outputs = self.client.write(&inputs, received);
             self.members.write(
                 program,
                 &outputs,
+                &delivery,
                 self.kind,
                 self.state_type.as_ref(),
                 self.error_type.as_ref(),
@@ -259,7 +279,13 @@ impl Block {
                 bytes.resize(len, 0);
             }
             if held && program.read_bytes(buffer.area, buffer.offset, &mut bytes) {
-                self.connection.send(id, bytes);
+                if self.kind == BlockKind::UdpSocket {
+                    // The datagram goes where `RemoteHost` and `RemotePort` stand now (§6 item 3).
+                    let (host, port) = self.members.remote(&*program);
+                    self.connection.send_to(id, bytes, host, port);
+                } else {
+                    self.connection.send(id, bytes);
+                }
             } else {
                 let why = if held {
                     OutOfReach::OutsideArea.why()
@@ -275,19 +301,97 @@ impl Block {
     }
 
     /// Writes the bytes that arrived into `RxBuffer`, as many as it holds, from its first element:
-    /// how many (§4 item 3). A buffer out of reach receives nothing, and its bytes wait (§4 item
-    /// 5).
-    fn receive<P: BlockProgram + ?Sized>(&mut self, program: &mut P) -> u32 {
+    /// how many (§4 item 3). A UDP socket writes the oldest datagram, cut to the buffer, and says
+    /// where it came from (§6 item 2). A buffer out of reach receives nothing, and its bytes wait
+    /// (§4 item 5).
+    fn receive<P: BlockProgram + ?Sized>(&mut self, program: &mut P) -> (u32, Delivery) {
         let buffer = match buffer_at(&*program, self.members.rx_buffer) {
             Ok(buffer) => buffer,
             Err(why) => {
                 self.client.rx_out_of_reach(why);
-                return 0;
+                return (0, Delivery::default());
             }
         };
+        if self.kind == BlockKind::UdpSocket {
+            let mut delivery = Delivery::default();
+            self.connection.receive_datagram(&mut |from, data| {
+                let (found, fits) = Delivery::of(from, data.len(), buffer.len);
+                let delivered = program.write_bytes(buffer.area, buffer.offset, &data[..fits]);
+                if delivered {
+                    delivery = found;
+                }
+                delivered
+            });
+            return (delivery.received, delivery);
+        }
         let count = self.connection.receive(buffer.len, &mut |bytes| {
             program.write_bytes(buffer.area, buffer.offset, bytes)
         });
-        u32::try_from(count).unwrap_or(u32::MAX)
+        (
+            u32::try_from(count).unwrap_or(u32::MAX),
+            Delivery::default(),
+        )
+    }
+
+    /// Takes the block's turn for a diagnosis, once no attempt of the block is under way (§8 item
+    /// 4). Only a `TcpClient` has attempts that a diagnosis's test connection must not overlap, as
+    /// on a computer, so the other blocks give the turn at once.
+    pub(super) fn take_turn(&mut self) -> bool {
+        self.kind != BlockKind::TcpClient || self.connection.take_turn()
+    }
+
+    /// Gives the turn back: the block's next attempt may start.
+    pub(super) fn give_turn(&mut self) {
+        if self.kind == BlockKind::TcpClient {
+            self.connection.give_turn();
+        }
+    }
+
+    /// The block as its diagnosis tests it (§8 item 4): its link as the scan at `now`, in
+    /// milliseconds on the device's clock, last showed it, `utc_us` being the time of day then in
+    /// microseconds since 1970; a block whose program ended, `running` false, reads stopped. A
+    /// client that the scan left connecting or failed counts as open when its connection opened
+    /// since, with the counters as that scan left them.
+    pub(super) fn diagnosis_view(&self, now: u64, utc_us: u64, running: bool) -> DiagnosedBlock {
+        let state = self.client.state();
+        let carried = self.connection.carried();
+        let next = self
+            .connection
+            .next_attempt_us()
+            .map(|until| now.saturating_add(until.div_ceil(1_000)));
+        // The time it opened on the device's clock, as a time of day.
+        let mut open = self.history.open_connection().map(|(peer, since)| {
+            let ago_us = now.saturating_sub(since).saturating_mul(1_000);
+            (peer, utc_us.saturating_sub(ago_us))
+        });
+        let mut shown = state;
+        let not_open = matches!(state, LinkState::Connecting | LinkState::Failed);
+        if self.kind == BlockKind::TcpClient
+            && not_open
+            && let Some(opened) = self.connection.opened_since()
+        {
+            shown = LinkState::Connected;
+            open = Some(opened);
+        }
+        DiagnosedBlock {
+            kind: self.kind,
+            target: self
+                .history
+                .target()
+                .map(|(host, port)| (host.to_string(), port)),
+            remote: self.remote.clone(),
+            state: running.then_some(shown),
+            detail: self.history.detail(state, now, carried, next),
+            last_error: self.client.last_error().to_string(),
+            timeout_ms: u64::try_from(self.times.timeout.as_millis()).unwrap_or(u64::MAX),
+            timeout: self.times.timeout_text.clone(),
+            keep_alive: self
+                .times
+                .keep_alive
+                .filter(|_| self.kind != BlockKind::UdpSocket)
+                .map(|_| format_user_value(&Value::Time(self.keep_alive))),
+            open: open.filter(|_| running),
+            counts: self.history.counts(),
+        }
     }
 }

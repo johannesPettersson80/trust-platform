@@ -110,6 +110,22 @@ pub trait EventSink {
     fn record_event(&self, event: RuntimeEvent);
 }
 
+/// What `comm.diagnose` of a block's link finds (specification 49 §8 item 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Diagnosis {
+    /// No TCP or UDP block of the program has that link.
+    NoBlock,
+    /// The steps ran on the network before this was returned, and this is their report.
+    Done(trust_runtime_core::sockets::diagnose::Report),
+    /// The steps run on over the next passes of the runtime's loop, which answers the request when
+    /// they end, as it answers an online change: the reply is the one reply in flight
+    /// (specification 34 PORT-05, "A diagnosis of a socket block").
+    Deferred,
+    /// Another diagnosis runs; a loop that reads no request while a reply is in flight never
+    /// finds one.
+    Busy,
+}
+
 /// The resource scheduler of one runtime.
 pub trait ResourcePort {
     /// Current resource state.
@@ -289,11 +305,11 @@ pub trait ResourcePort {
     ) -> Option<Vec<trust_runtime_core::sockets::traffic::Piece>> {
         None
     }
-    /// The diagnosis of the TCP or UDP block whose link is `link`, its steps run on the network
-    /// now; `None` when no such block of the program has that link (`comm.diagnose`,
-    /// specification 49 §8 item 4).
-    fn diagnose_link(&self, _link: &str) -> Option<trust_runtime_core::sockets::diagnose::Report> {
-        None
+    /// The diagnosis of the TCP or UDP block whose link is `link` (`comm.diagnose`, specification 49
+    /// §8 item 4): its steps run on the network now, or a device's loop begins them and answers the
+    /// request when they end ([`Diagnosis::Deferred`]). The default has no such block.
+    fn diagnose_link(&self, _link: &str) -> Diagnosis {
+        Diagnosis::NoBlock
     }
     /// Keeps `file`, the pcapng file of a block's traffic, as the runtime's capture in place of
     /// the one it kept before, and gives its id; `None` when this runtime keeps no capture

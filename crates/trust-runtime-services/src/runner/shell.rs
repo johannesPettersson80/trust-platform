@@ -51,6 +51,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
 use serde::Deserialize;
+use smol_str::SmolStr;
 use trust_runtime_core::deployment::DeviceDescriptor;
 use trust_runtime_core::ports::{
     ControlLink, HardwareWatchdog, LinkFrame, MonotonicClock, MonotonicInstant, PeerClass,
@@ -60,6 +61,7 @@ use trust_runtime_core::scheduler::ResourceState;
 
 use super::config::ConfigState;
 use super::debugger::ChipDebug;
+use super::diagnosis::DiagnosisState;
 use super::host::{ProgramView, RunnerHost};
 use super::install::{InstallState, Step};
 use super::online_change::ChangeState;
@@ -105,6 +107,8 @@ pub(super) struct Shell<L, W, P, C> {
     pub(super) install: InstallState,
     /// The online change that waits for the program's next boundary.
     pub(super) change: ChangeState,
+    /// The diagnosis of a socket block whose reply the loop holds.
+    pub(super) diagnosis: DiagnosisState,
     /// The stepped scan whose cold restart loads a newer program, deferred to the loop.
     pub(super) step: StepState,
     /// The change of a `config.set` and the scheduler's copies it left for the loop.
@@ -152,6 +156,7 @@ where
             debug: ChipDebug::new(stop_capacity),
             install: InstallState::default(),
             change: ChangeState::default(),
+            diagnosis: DiagnosisState::default(),
             step: StepState::default(),
             config: ConfigState::default(),
             traces: RefCell::new(super::trace::ChipTraces::default()),
@@ -286,11 +291,16 @@ where
     }
 
     /// The request to answer next: the one held back for a due boundary, which goes first, else the
-    /// next frame the link has received. None while an install's or an online change's reply is
-    /// pending: that reply is the one reply in flight, so the loop reads no request until it is
-    /// written (specification 34, PORT-05). The requests that arrive meanwhile wait in the link.
+    /// next frame the link has received. None while an install's, an online change's or a
+    /// diagnosis's reply is pending: that reply is the one reply in flight, so the loop reads no
+    /// request until it is written (specification 34, PORT-05). The requests that arrive meanwhile
+    /// wait in the link.
     pub(super) fn next_frame(&self) -> Option<LinkFrame> {
-        if self.install.reply_pending() || self.change.reply_pending() || self.resetting() {
+        if self.install.reply_pending()
+            || self.change.reply_pending()
+            || self.diagnosis.reply_pending()
+            || self.resetting()
+        {
             return None;
         }
         if let Some(held) = self.held.take() {
@@ -347,6 +357,14 @@ where
             }
             return prepared.after_response;
         }
+        if let Some(link) = self.diagnosis.take_began() {
+            // The diagnosis's steps run over the next passes; its reply replaces this acceptance
+            // when they end (diagnosis.rs), and carries the audit record of the request.
+            let audit = audit_id_of(&prepared.response);
+            self.diagnosis
+                .hold(self.request_id(received), audit.map(SmolStr::new), link);
+            return prepared.after_response;
+        }
         if let Some(request) = self.step.take_deferred() {
             // The loop loads the program and writes the step's reply after this pass (stepping.rs).
             self.step.hold(self.request_id(received), request);
@@ -377,6 +395,7 @@ where
             debug: &self.debug,
             install: &self.install,
             change: &self.change,
+            diagnosis: &self.diagnosis,
             step: &self.step,
             config: &self.config,
             traces: self.traces(),
@@ -526,6 +545,7 @@ where
             debug: &self.debug,
             install: &self.install,
             change: &self.change,
+            diagnosis: &self.diagnosis,
             step: &self.step,
             config: &self.config,
             traces: self.traces(),
@@ -575,6 +595,18 @@ where
 #[derive(Deserialize)]
 struct RequestNumber {
     id: u64,
+}
+
+/// The record of the audit that a reply carries, which a reply written after the request's pass
+/// carries too.
+#[derive(Deserialize)]
+struct ReplyAudit {
+    audit_id: Option<String>,
+}
+
+/// The audit record of the reply line `reply`, none when it has none or is no reply.
+fn audit_id_of(reply: &str) -> Option<String> {
+    serde_json::from_str::<ReplyAudit>(reply).ok()?.audit_id
 }
 
 fn too_long(max_len: usize) -> PreparedLine {

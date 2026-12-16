@@ -11,6 +11,7 @@ use trust_runtime_core::sockets::buffer::{self, Buffer, OutOfReach, IN_OUT_SIZE}
 use trust_runtime_core::sockets::cause::TEXT_LENGTH;
 use trust_runtime_core::sockets::client::{BlockKind, Inputs, LinkState, Outputs};
 use trust_runtime_core::sockets::link::Timing;
+use trust_runtime_core::sockets::udp::Delivery;
 use trust_runtime_core::value::{format_user_value, Duration as PlcTime, EnumValue, Value};
 
 use super::program::{BlockProgram, BlockStructure, Located};
@@ -32,6 +33,8 @@ pub(super) struct Members {
     timeout: Option<Located>,
     retry_time: Option<Located>,
     keep_alive: Option<Located>,
+    remote_host: Option<Located>,
+    remote_port: Option<Located>,
     pub(super) rx_buffer: Option<Located>,
     pub(super) tx_buffer: Option<Located>,
     connected: Option<Located>,
@@ -66,6 +69,8 @@ impl Members {
             timeout: member("Timeout"),
             retry_time: member("RetryTime"),
             keep_alive: member("KeepAlive"),
+            remote_host: member("RemoteHost"),
+            remote_port: member("RemotePort"),
             rx_buffer: member("RxBuffer"),
             tx_buffer: member("TxBuffer"),
             connected: member("Connected"),
@@ -133,6 +138,28 @@ impl Members {
         )
     }
 
+    /// The block's `KeepAlive` as the program gave it (§8 item 6), which the diagnosis words.
+    pub(super) fn keep_alive_given<P: BlockProgram + ?Sized>(&self, program: &P) -> PlcTime {
+        match read(program, self.keep_alive) {
+            Some(Value::Time(time)) => time,
+            _ => PlcTime::from_millis(DEFAULT_KEEP_ALIVE_MILLIS),
+        }
+    }
+
+    /// A UDP socket's `RemoteHost`, without the spaces around it, and `RemotePort`, as the
+    /// program's calls left them (§6 item 3).
+    pub(super) fn remote<P: BlockProgram + ?Sized>(&self, program: &P) -> (String, u16) {
+        let host = match read(program, self.remote_host) {
+            Some(Value::String(host)) => host.trim().to_string(),
+            _ => String::new(),
+        };
+        let port = match read(program, self.remote_port) {
+            Some(Value::UInt(port)) => port,
+            _ => 0,
+        };
+        (host, port)
+    }
+
     /// The enumeration its `State` is of, which a written value names.
     pub(super) fn state_type<P: BlockProgram + ?Sized>(&self, program: &P) -> Option<SmolStr> {
         enum_type(program, self.state)
@@ -145,12 +172,13 @@ impl Members {
 
     /// Writes `outputs` into the block's outputs, through the runtime's checks: a member the
     /// runtime refuses keeps its value, and the block shows the rest. A UDP socket's datagram
-    /// outputs show a write that found no datagram, which is every write of a device that runs
-    /// no UDP socket yet (§6 item 2).
+    /// outputs show the datagram this write gave the block, or a write that found none (§6 item
+    /// 2).
     pub(super) fn write<P: BlockProgram + ?Sized>(
         &self,
         program: &mut P,
         outputs: &Outputs,
+        delivery: &Delivery,
         kind: BlockKind,
         state_type: Option<&SmolStr>,
         error_type: Option<&SmolStr>,
@@ -166,10 +194,13 @@ impl Members {
             write(program, self.client_port, &Value::UInt(port));
         }
         if kind == BlockKind::UdpSocket {
-            // A device receives no datagram yet, so each write finds none (§6 item 2).
-            write(program, self.truncated, &Value::Bool(false));
-            write(program, self.from_host, &Value::String(SmolStr::default()));
-            write(program, self.from_port, &Value::UInt(0));
+            let (host, port) = delivery.from.map_or_else(
+                || (SmolStr::default(), 0),
+                |from| (SmolStr::new(from.ip().to_string()), from.port()),
+            );
+            write(program, self.truncated, &Value::Bool(delivery.truncated));
+            write(program, self.from_host, &Value::String(host));
+            write(program, self.from_port, &Value::UInt(port));
         }
         write(program, self.received, &Value::UDInt(outputs.received));
         write(program, self.busy, &Value::Bool(outputs.busy));
