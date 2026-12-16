@@ -18,6 +18,7 @@ fn record(kind: Kind, link: &str, peer: &str) -> SocketRecord {
         kind,
         local: None,
         peer: peer.to_string(),
+        address: None,
         error: None,
         text: None,
         attempts: None,
@@ -112,5 +113,28 @@ fn each_kind_gives_only_the_members_that_apply() {
         json!({"type": "socket", "link": "tcp:Main.Client", "event": "connected",
             "local": "10.0.0.2:50314", "peer": "10.0.0.5:2000", "attempts": 37,
             "down_ms": 185_000, "time_ns": 5_000_000})
+    );
+}
+
+/// Catches a failed attempt to a name given without the address the name resolved to, which the
+/// attempt tried last, or given it in another form than the `peer`'s address and port (§8 item 2).
+#[test]
+fn a_failed_attempt_to_a_name_gives_the_address_it_tried() {
+    let failed = RuntimeEvent::Socket {
+        record: Box::new(SocketRecord {
+            address: Some("10.0.1.7:4001".parse().expect("an address")),
+            error: Some(Cause::Refused),
+            text: Some("connection refused by scale.plant.local:4001".to_string()),
+            attempts: Some(1),
+            ..record(Kind::Failed, "tcp:P1.Scale", "scale.plant.local:4001")
+        }),
+        time: Duration::from_millis(5),
+    };
+    assert_eq!(
+        runtime_event_to_json(failed),
+        json!({"type": "socket", "link": "tcp:P1.Scale", "event": "failed",
+            "peer": "scale.plant.local:4001", "address": "10.0.1.7:4001", "error": "Refused",
+            "text": "connection refused by scale.plant.local:4001", "attempts": 1,
+            "time_ns": 5_000_000})
     );
 }

@@ -40,6 +40,7 @@ fn connected(link: &str) -> Kept {
             kind: Kind::Connected,
             local: None,
             peer: "10.0.0.5:502".to_string(),
+            address: None,
             error: None,
             text: None,
             attempts: None,

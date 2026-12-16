@@ -503,12 +503,16 @@ to trace a block's communication in the runtime, always, for every block, on eve
      `closed`.
    - For example, a peer that goes away for a night leaves `closed` (`PeerSilent`), `failed`
      (`NoAnswer`) and, in the morning, `connected` with the night's `attempts` and `down_ms`.
-   - Each event has the members `link`, `event`, `local`, `peer`, `error` (the `ErrorID` name),
-     `text` (the `LastError`), `attempts`, `down_ms`, `open_ms`, `bytes_in`, `bytes_out` and
-     `repeats`, as they apply, and `time_ns`, the logical time of the scan at whose start the
-     runtime recorded it, or of the stop or the restart at which it recorded it. `peer` is the
-     address and port that the connection reached, or for `failed` the block's `Host` and `Port`
-     (for a server, where it listens).
+   - Each event has the members `link`, `event`, `local`, `peer`, `address`, `error` (the
+     `ErrorID` name), `text` (the `LastError`), `attempts`, `down_ms`, `open_ms`, `bytes_in`,
+     `bytes_out` and `repeats`, as they apply, and `time_ns`, the logical time of the scan at whose
+     start the runtime recorded it, or of the stop or the restart at which it recorded it. `peer` is
+     the address and port that the connection reached, or for `failed` the block's `Host` and
+     `Port` (for a server, where it listens).
+   - When `Host` is a name, `failed` also gives `address`: the address the name resolved to and
+     the port, that the attempt tried last and whose failure it records. An attempt that tried no
+     address, such as one to a name that does not resolve or whose addresses the lists do not
+     allow, gives none.
      For example `{"type": "socket", "link": "tcp:Main.Logix.Client", "event": "closed", "local":
      "10.0.0.2:50312", "peer": "10.0.0.5:44818", "error": "PeerSilent", "text": "10.0.0.5:44818
      (EtherNet/IP) answered nothing for 45 s (os error 110)", "open_ms": 8013000, "bytes_in":
@@ -519,7 +523,15 @@ to trace a block's communication in the runtime, always, for every block, on eve
      piece has its time (UTC, as the runtime's clock reads it), its direction and the cycle it
      belongs to: the number of the scan that ran when the runtime read or wrote it, or, between
      two scans, the number of the next one, as a cycle trace numbers its cycles (specification
-     11). Its connection's events (item 2) sit in their place among them.
+     11). Its connections' events sit in their place among them, with the members of item 2:
+     - each opening and end of a connection, even while the link counts them instead of
+       recording them (item 2), so that each connection's bytes lie between its own opening and
+       end, as a device that opens a connection for each request shows;
+     - the link's other records, as it records them: failed attempts, a server's listening and
+       the clients its port turned away, none of which carry bytes, so that a night of failed
+       attempts or of a client that keeps knocking does not displace the bytes of the fault. A
+       record that counts openings or ends (`repeats`) is not in the traffic, which holds each of
+       them.
    - The runtime adds what a block's connection did to the block's traffic before each scan, in
      the order it happened, so a piece is in the traffic from the next scan on. A client that a
      server's port turned away sits in its place among the bytes of the connection of the block
@@ -547,7 +559,9 @@ to trace a block's communication in the runtime, always, for every block, on eve
        "data": "<base64>"}`, or an event `{"seq": <n>, "time_us": <t>, "event": {...}}` with the
        members of item 2. `time_us` counts microseconds since 1970 (UTC). An event's time is
        when the connection did what it records; for an event that the program or a stop causes,
-       such as `closed` without a cause, it is when the runtime noted it.
+       such as `closed` without a cause, it is when the runtime noted it. A record that counts
+       repeated events has the time of the last of them, which it records; as it comes when the
+       link's wait ends (item 2), its time may be earlier than that of the pieces before it.
      - The runtime numbers the pieces of all blocks from one count, in the order it keeps them, so
        each number is larger than every number it gave before. A block's numbers need not follow
        each other, and a client that follows a block's traffic never takes a new piece for one
@@ -585,16 +599,16 @@ to trace a block's communication in the runtime, always, for every block, on eve
        - a reset: the peer's RST;
        - a refused attempt: its SYN and the peer's RST; an attempt without an answer, or to a host
          that cannot be reached, its SYN alone. The record of an attempt gives neither the address
-         nor the port of the block's end, so these packets have address 0.0.0.0 and port 0 there;
-         an attempt whose record names the host by its name, not its address, shows no packet;
+         nor the port of the block's end, so these packets have address 0.0.0.0 and port 0 there.
+         An attempt to a host named by its name has them at the address its record gives
+         (`address`, item 2); one that tried no address shows no packet;
        - a client that a server turned away (§5 item 1): its opening and the server's FIN.
 
        Any other event, such as a name that does not resolve or a peer that fell silent, is a
        comment on the next packet, or on the file's section header when none follows. So is a
-       record that counts repeated events (`repeats`, item 2), of any kind. It comes when the
-       link's wait ends, after the events it counts and their bytes, so packets for it would be
-       out of place, and an opening would number anew a connection whose bytes the file has
-       already numbered.
+       record that counts repeated events (`repeats`, item 2), such as failed attempts: it comes
+       when the link's wait ends, after the bytes that came meanwhile, so packets for it would be
+       out of place.
      - The runtime writes the file; Devices & Connections only saves it.
    - `trust-runtime ctl traffic <link> [--pcapng [<file>]]` prints the list, a piece per line:
      its number, its time in UTC with microseconds, its cycle, `in` or `out`, its length, and its
@@ -938,6 +952,8 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        the last with `attempts` 100 (§8 item 2);
      - 100 clients turned away within a minute leave two `turned_away` events, the second with
        `repeats` 99 (§8 item 2);
+     - a refused attempt to `localhost` gives `address` 127.0.0.1 and the port, and an attempt to
+       a name that does not resolve gives none (§8 item 2);
    - **Traffic:**
      - the traffic holds the bytes each way in order, with their cycles, and displaces the oldest
        beyond 64 KiB (§8 item 3);
@@ -945,6 +961,12 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        pieces asked for were displaced (§8 item 3);
      - a connection's `connected` sits before its first bytes and its `closed` after its last, and
        the traffic can still be read after the program stopped (§8 item 3);
+     - a device that opens a connection for each request, three times within a minute, leaves
+       three `connected` and three `closed` in the traffic, each connection's bytes between its
+       own, while the event store records the first of each kind and counts the others (§8 items
+       2 and 3);
+     - a record that counts failed attempts sits in the traffic when the link's wait ends, with
+       the time of the last of them (§8 item 3);
      - a client turned away between two pieces of the recording block's bytes sits between them
        (§8 item 3);
      - while no scan takes what a block's connection did, a client that keeps reconnecting stops
@@ -953,8 +975,8 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      - the pcapng file is read back by a reader the test writes from the pcapng specification. It
        holds the packets with the block's addresses and ports, the sequence numbers counting the
        bytes each way, and the events' packets and comments. A record that counts repeated events
-       is a comment alone, and the connection whose opening it counts keeps its numbers (§8 item
-       3);
+       is a comment alone, and a refused attempt to a name has its SYN and RST at the address the
+       name resolved to (§8 item 3);
      - a capture's parts follow on from offset 0 with their CRC-32 and add up to the file of its
        length and SHA-256, and a new capture takes the place of the one before (§8 item 3);
    - **Diagnosis** (§8 item 4):
