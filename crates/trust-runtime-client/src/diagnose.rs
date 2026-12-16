@@ -1,7 +1,9 @@
 //! A socket block's link tested step by step, as a client asks for it (specification 49 §8 item 4).
 //! `comm.diagnose` answers each step with its result, whether it is what a working link gives and
 //! how long it took, and the sentence that names the cause. `trust-runtime ctl diagnose` prints
-//! them.
+//! them, and Devices & Connections shows them in a socket block's drawer (specification 25 §5.13).
+
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -10,6 +12,10 @@ use crate::{ControlClient, ControlError};
 
 /// The control request that tests a block's link.
 pub const REQUEST: &str = "comm.diagnose";
+
+/// How long a client waits for the answer: the steps end within the block's `Timeout`, and an
+/// operating system gives up a connection or a name well within this.
+pub const REPLY_TIMEOUT: Duration = Duration::from_mins(3);
 
 /// A block's link tested step by step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -42,14 +48,32 @@ pub struct Step {
 }
 
 impl Step {
-    /// The step as `trust-runtime ctl diagnose` prints it, in columns: its name, `ok` or
-    /// `failed`, its time and its result.
+    /// `ok` when the step found what a working link gives, else `failed`.
+    #[must_use]
+    pub const fn outcome(&self) -> &'static str {
+        if self.ok {
+            "ok"
+        } else {
+            "failed"
+        }
+    }
+
+    /// How long it took, in milliseconds (`3 ms`).
+    #[must_use]
+    pub fn time(&self) -> String {
+        format!("{} ms", self.ms)
+    }
+
+    /// The step as `trust-runtime ctl diagnose` prints it, in columns: its name, its
+    /// [`outcome`](Self::outcome), its [`time`](Self::time) and its result.
     #[must_use]
     pub fn line(&self) -> String {
-        let outcome = if self.ok { "ok" } else { "failed" };
         format!(
-            "{:<12}{outcome:<6}{:>5} ms  {}",
-            self.step, self.ms, self.result
+            "{:<12}{:<6}{:>8}  {}",
+            self.step,
+            self.outcome(),
+            self.time(),
+            self.result
         )
     }
 }

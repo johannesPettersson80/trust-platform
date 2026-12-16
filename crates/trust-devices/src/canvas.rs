@@ -10,8 +10,9 @@
 //!   topology says about the ADS devices that the last search found.
 //! - `act`: `trust-lsp.devicesCanvasAct`: one action of the canvas, performed here: a form applied,
 //!   tested or saved, an ADS device, ADS tags, exposed globals, `EtherCAT` channels or an OPC UA
-//!   client connection written into the project, a typed ADS port checked, and a runtime address
-//!   added to the fleet.
+//!   client connection written into the project, a typed ADS port checked, a runtime address
+//!   added to the fleet, and a socket block's link tested step by step (specification 49 §8
+//!   item 4).
 //! - `traffic`: `trust-lsp.devicesTraffic`: a socket block's traffic read as rows, and its capture
 //!   saved to the file the user chose (specification 49 §8 item 3).
 //! - `add`: the add picker's groups of the catalog that the canvas holds, by the panel's rule.
@@ -25,6 +26,7 @@ mod browse;
 mod catalog;
 mod comm;
 mod controls;
+mod diagnose;
 mod fleet;
 mod hosts;
 mod identify;
