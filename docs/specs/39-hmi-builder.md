@@ -370,7 +370,8 @@ editor, Live mode and the runtime feed it the same way.
        rows are 44 px apart.
      - **Small blocks.** A display or indicator that is no wider than the inner width (a gauge,
        a bar, a value, a status) keeps its size and its place by the placing rule above; a wider
-       one scales uniformly to the inner width (a gauge's number scales with its dial).
+       one scales uniformly to the inner width (the number of a gauge scales with its dial, and
+       the number of a value with its card, but never below 14 px).
    - **Previews.** In Design mode the top bar offers the screen sizes: the design size,
      1920 × 1080, 1280 × 800, 1024 × 768, tablet landscape 1180 × 820, tablet portrait
      820 × 1180, phone portrait 390 × 844 and phone landscape 844 × 390 (added on 16 December
@@ -3154,9 +3155,9 @@ Every behaviour is test-first: the failing test before the code, the same test g
   row and the small blocks. In a browser, at 360 × 800, 390 × 844 and 844 × 390 (phone displays),
   on the equipment example and two more examples with pages of a process graphic, a trend and an
   alarm list: the document and no block scrolls sideways; every touch target has an area of at
-  least 44 × 44 px; each text is drawn at its design size and at least 14 px (the lettering of a
-  symbol, and the number of a gauge that was scaled, scale with their drawing); the blocks that
-  take the width are the area's width less 32 px wide; the alarm list's rows have two lines with
+  least 44 × 44 px; each text is drawn at its design size (the lettering of a symbol, and the
+  number of a gauge or a value that was scaled, scale with their drawing); the blocks that take
+  the width are the area's width less 32 px wide; the alarm list's rows have two lines with
   Acknowledge 44 × 44 px, and its tabs, filters and page buttons touch areas 44 px high; no part
   of the top bar, its rows, the drawer, a popup, a dialog or a notice lies past the screen's edge;
   the menu button's name, `aria-expanded` and keyboard use; what closes the drawer; the drawer at

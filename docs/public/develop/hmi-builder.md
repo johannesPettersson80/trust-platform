@@ -335,7 +335,9 @@ tabs, as before. On a phone display:
     label of another control stays where it is when it fits, and otherwise wraps above the
     control, which grows by the lines.
   - The process graphic, which is the equipment, the lines, the images and the pipes between
-    them, scales as a whole to the width when it is wider, and its texts keep their size. A panel
+    them, scales as a whole to the width when it is wider, and its texts keep their size: the tag
+    and the state under a symbol are cut with an ellipsis when they no longer fit, and the small
+    lettering inside a symbol scales with the symbol. A panel
     that holds equipment a pipe ends at belongs to it and scales with it, so that no pipe is cut.
     A valve or a pump with a click, and a control in the graphic, has a touch area of at least
     44 × 44 pixels around its drawing, however small the graphic scales it. Where two areas
