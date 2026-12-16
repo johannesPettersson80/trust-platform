@@ -292,7 +292,12 @@ fn finishing_records_what_each_point_and_block_counted() {
     history.note(&failed, 5_000);
     assert_eq!(
         events(&history.take(5_000)),
-        ["connected", "point_failed", "point_failed", "request_failed"]
+        [
+            "connected",
+            "point_failed",
+            "point_failed",
+            "request_failed"
+        ]
     );
     let records = history.finish(
         10_000,
@@ -303,12 +308,7 @@ fn finishing_records_what_each_point_and_block_counted() {
     );
     assert_eq!(
         events(&records),
-        [
-            "point_failed",
-            "point_failed",
-            "request_failed",
-            "closed"
-        ]
+        ["point_failed", "point_failed", "request_failed", "closed"]
     );
     assert_eq!(records[0].point.as_deref(), Some("press1_setpoint"));
     assert_eq!(records[1].point.as_deref(), Some("press1_speed"));
