@@ -2787,19 +2787,25 @@ step's progress and result (specification 25 §5.12).
 - **Computers.** Linux with systemd and an SSH server, on x86-64 (`linux-x64`), 64-bit ARM
   (`linux-arm64`) or 32-bit ARMv7 with the 32 double-precision registers of VFPv3-D32 (`linux-armhf`,
   COMPAT-02), with glibc 2.28 or newer (specification 24). Before it writes anything, the install
-  reads the computer's architecture (`uname -m`), `/etc/os-release`, its glibc version, `/proc/cpuinfo`
-  on ARMv7 (`vfpd32`), whether systemd runs, and the free space under `/opt`, under `/var` and in the
-  signing-in user's home folder, where the package arrives. It refuses a computer outside these with
-  the first of these reasons that applies:
+  reads the computer's architecture (`uname -m`) and the width of its programs (`getconf LONG_BIT`),
+  `/etc/os-release`, its glibc version, `/proc/cpuinfo` on ARMv7 (`vfpd32`), whether systemd runs,
+  and the free space under `/opt`, under `/var` and in the signing-in user's home folder, where the
+  package arrives. `x86_64` takes `linux-x64` and `aarch64` `linux-arm64`; a 64-bit ARM kernel that
+  runs 32-bit programs, as Raspberry Pi OS's 32-bit edition does, takes `linux-armhf`, since every
+  64-bit ARM CPU has the 32 registers of VFPv3-D32, and so does `armv8l`; `armv7l` takes
+  `linux-armhf` when its CPU features name `vfpd32`. The install refuses a computer outside these
+  with the first of these reasons that applies:
   - `this computer's CPU is <architecture>; truST runs on x86-64, 64-bit ARM and 32-bit ARMv7`, with
-    the architecture as `uname -m` prints it; `x86_64`, `aarch64` and `armv7l` are the three it runs on;
+    the architecture as `uname -m` prints it, or `x86_64 with 32-bit programs`;
   - `this computer's CPU has 16 double-precision registers; truST's ARMv7 runtime needs the 32 of
     VFPv3-D32`;
   - `this computer has no glibc; truST needs glibc 2.28 or newer`, or `this computer has glibc
     <version>; truST needs 2.28 or newer`;
   - `this computer does not run systemd; truST's service needs it`;
   - `this computer has <free> MiB free under <folder>; truST needs <needed> MiB there`, with 256 MiB
-    under `/opt`, 64 MiB under `/var` and 128 MiB in the home folder, the free space rounded down.
+    under `/opt`, 64 MiB under `/var` and 128 MiB under the home folder, which the reason names by its
+    path; the free space is rounded down, and a folder that does not exist yet is measured at its
+    nearest existing parent.
 
   A Windows or macOS computer is installed with the release's own installer.
 - **Signing in.** SSH with a user name and a password, or with a key that the computer already
@@ -2812,13 +2818,16 @@ step's progress and result (specification 25 §5.12).
   as truST knows it; check the computer, and if it was set up anew, remove its line from
   <known-hosts file>`. After a sign-in with the password, the install adds truST's key to that user's
   `~/.ssh/authorized_keys` with the comment `truST <name of this computer>`, so that an update and a
-  removal need no password. truST's key is an Ed25519 key, `ssh/id_ed25519` in truST's data folder,
+  removal need no password; an update signed in with the password adds it the same way. truST's key is an Ed25519 key, `ssh/id_ed25519` in truST's data folder,
   made at its first use and readable by its user alone. The password serves the sign-in and `sudo`
   during this one operation; it is never stored, never written to a log or a file, never put on a
-  command line, and never sent anywhere else.
+  command line, and never sent anywhere else. A host key that the user does not confirm ends the
+  operation with `the host key of <computer> was not confirmed, so truST did not sign in`; a password
+  that is not given ends it with `no password was given for <user> on <computer>`, and one that the
+  computer refuses with `<computer> refused the password of <user>`.
 - **Root rights.** The software, the service user and the service need root: the install uses
   `sudo`, with the same password where `sudo` asks for one, or the root account when the user signs in
-  as root. A user whom `sudo` refuses is refused with `sudo on <computer> refused <user>; sign in as a
+  as root. A user whom `sudo` refuses, or a computer without `sudo`, is refused with `sudo on <computer> refused <user>; sign in as a
   user who may use sudo, or as root`.
 - **What is installed.** The runtime package of the tools' own release (TARGET-05),
   `trust-runtime-<platform>.tar.gz`, downloaded from that release into `packages/v<version>/` of
@@ -2826,9 +2835,13 @@ step's progress and result (specification 25 §5.12).
   without the internet; the release's `SHA256SUMS` then lies beside that file. Its SHA-256 sum is
   checked against the release's `SHA256SUMS` before it is sent and again on the computer after it
   arrived; a sum that differs stops the install before anything is unpacked, with `<package> has the
-  SHA-256 <sum>; the release lists <sum>`. The package is unpacked into
-  `/opt/trust/releases/<version>/`, and `/usr/local/bin/trust-runtime` is a link to its
-  `trust-runtime`. No compiler is installed: the tools build a program for the computer's CPU
+  SHA-256 <sum>; the release lists <sum>`. A release whose `SHA256SUMS` lists no package for the
+  computer's platform stops it with `the release v<version> lists no <package>`, and a file of
+  `--from` that is the package of another platform with `<computer> needs <package>, not <file>`. The
+  package is unpacked into `/opt/trust/releases/<version>/`, and `/usr/local/bin/trust-runtime` is a
+  link to its `trust-runtime`; before the release is put in place there, its `trust-runtime --version`
+  must print `trust-runtime <version>`, the tools' release, or the install stops with `<package> holds
+  <what it printed>, not trust-runtime <version>`. No compiler is installed: the tools build a program for the computer's CPU
   (`trust-runtime build --target`, specification 44 §4.4) and deploy it, as CODESYS and TwinCAT build
   on the engineering computer. The toolchain bundle can still be installed on a computer by hand
   (specification 44 §4.6).
@@ -2837,7 +2850,11 @@ step's progress and result (specification 25 §5.12).
   `trust-runtime run --project /var/opt/trust/<runtime> --restart warm` as `trust`, starts at boot and
   is started again when it stops. Several runtimes on one computer are several instances (ARCH-15).
   A runtime's name, `--name`, is 1 to 32 ASCII letters, digits and underscores beginning with a letter,
-  `plc` when none is given; it names the instance, the project folder and the resource. The unit
+  `plc` when none is given; it names the instance, the project folder and the resource. A name that a
+  runtime of the computer has is refused with `a runtime named <name> is installed on <computer>;
+  choose another name, or update truST there`. A further runtime runs the computer's release, so a
+  computer that has another release than the tools' refuses it with `<computer> runs truST <its
+  version>, and these tools install <version>; update truST on <computer> first`. The unit
   grants what truST's I/O drivers need and no more: real-time priority and locked memory
   (`CAP_SYS_NICE`, `CAP_IPC_LOCK`), raw Ethernet for EtherCAT (`CAP_NET_RAW`) and server ports below
   1024, such as Modbus TCP's 502 (`CAP_NET_BIND_SERVICE`); `trust` joins the groups of the computer's
@@ -2847,7 +2864,8 @@ step's progress and result (specification 25 §5.12).
 - **Reaching the runtime.** The install writes the runtime's first project: an `io.toml` with the
   `loopback` driver, as `trust-runtime new` writes it, and a `runtime.toml` with the runtime's name; a
   control endpoint on the network, `tls://0.0.0.0:9901`, the port of a chip's control connection on the
-  network (TARGET-02); the certificate that `trust-runtime tls generate` makes on the computer for its
+  network (TARGET-02), for the computer's first runtime, and the lowest port above it that no runtime
+  of the computer names for each further one; the certificate that `trust-runtime tls generate` makes on the computer for its
   addresses (specification 11 §6.8.0b; `[runtime.tls] mode = "self-managed"`); a control token, which
   grants Admin, made by the tools from their secure random source as a pairing token is, 32 bytes in
   unpadded URL-safe base64 (specification 11 §6.9.6); and discovery announced (`[runtime.discovery]
@@ -2860,13 +2878,21 @@ step's progress and result (specification 25 §5.12).
 - **Ready.** The install starts the service and waits at most 30 seconds until the runtime answers
   `status` over its network endpoint with the token, then reports the runtime's version and its
   control endpoint, and the tools add the runtime to the fleet. A service that does not start is
-  reported with the last 20 lines of its journal.
-- **Update** (TARGET-05). The newer release is unpacked into its own folder beside the running one.
-  The install stops every runtime's service, points `/usr/local/bin/trust-runtime` at the new release,
-  starts the services, and waits at most 30 seconds for each runtime's `status` with the new version.
-  When a runtime does not answer or reports another version, the install points back to the previous
-  release, starts the services again and fails with both versions, the computer's counterpart of a
-  chip's two firmware slots (TARGET-04). The newest release and the one before it are kept. The
+  reported with the last 20 lines of its journal: `the runtime <name> did not start on <computer>; its
+  journal ends:` and the lines. A runtime that answers `status` on the computer, asked as the user
+  `trust` through its endpoint file, but not over the network, is reported as not answering on its
+  port (above).
+- **Update** (TARGET-05). A computer that runs the tools' release already is left as it is, and the
+  update ends with `updated` and that version: no runtime is stopped. Otherwise the tools' release is
+  unpacked into its own folder beside the running one.
+  The install stops the service of each runtime that runs, points `/usr/local/bin/trust-runtime` at
+  the new release, starts those services again, and waits at most 30 seconds until each of those
+  runtimes answers `status` on the computer, asked as the user `trust` through its project's endpoint file (specification 11 §6.8.0a);
+  a service started after the switch runs the new release. When a runtime does not answer, the install
+  points back to the previous release, starts the services again and fails with both versions and the
+  runtime's journal, `the runtime <name> did not answer on truST <new version>, so <computer> runs truST
+  <previous version> again; its journal ends:` and the lines, the computer's counterpart of a chip's
+  two firmware slots (TARGET-04). The newest release and the one before it are kept. The
   projects and their retained values stay as they are, and each program starts as after any restart
   (STATE-08).
 - **Removal.** `Remove truST` stops and disables every runtime instance and removes the unit, the
@@ -2893,7 +2919,10 @@ step's progress and result (specification 25 §5.12).
     "token":<token>,"version":<version>}`, `{"result":"updated","version":<version>}`,
     `{"result":"removed"}` or `{"result":"failed","step":<step>,"error":<reason>}`.
 - **What it never does.** It changes no other service, package, firewall or network setting of the
-  computer, and leaves no password on either computer.
+  computer, and leaves no password on either computer. What it sends lies in `.trust-install/` of the
+  signing-in user's home folder, readable by that user alone, and is removed at the end of the
+  operation, whether it succeeded or failed. A command on the computer that fails otherwise ends its
+  step with `<command> ended with status <status> on <computer>: <its error output>`.
 
 ## 12. Compatibility and numeric behavior
 
