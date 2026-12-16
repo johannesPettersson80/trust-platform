@@ -3547,7 +3547,9 @@ that its easier to read them".)
   A program's `VAR_GLOBAL` is a global, named by its own name, as the runtime
   lifts it into the global table (specification 10); a namespace's global is
   named below its namespace, `Utility.Pressure`, as it keeps its qualified
-  name. The underline follows the program: it comes and goes as the sources
+  name, and so is the `VAR_GLOBAL` of a program that a namespace declares:
+  `Cell.Shared`, not `Shared`, for `PROGRAM Filler` in `NAMESPACE Cell`. The
+  underline follows the program: it comes and goes as the sources
   change, an open source as it is typed. An empty text is not underlined, nor
   is a name of a file in a folder whose program the editor does not analyse.
   It is not the runtime's refusal of the file's text (§12.3), and both show

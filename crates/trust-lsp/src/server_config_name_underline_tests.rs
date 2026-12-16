@@ -13,7 +13,7 @@ use tower_lsp::lsp_types::*;
 use tower_lsp::LanguageServer;
 
 use super::super::StLanguageServer;
-use super::{open_example, open_project, range, MAIN, SOURCES};
+use super::{declared, definition, open_example, open_project, position, range, MAIN, SOURCES};
 use crate::handlers;
 use crate::test_support::{initialize_test_client, test_client, test_client_with_socket};
 
@@ -581,6 +581,58 @@ async fn a_name_without_a_program_is_not_underlined() {
     assert_eq!(
         next_underlines(&mut published, &uri_of("io.toml")).await,
         vec![]
+    );
+}
+
+/// A program's `VAR_GLOBAL` in a namespace is named by its namespace's name and its own, as the
+/// runtime names it (specification 10): `Cell.Shared` in the mesh's `publish` and in an ADS
+/// point's `var` is not underlined, and goes to the declaration. `Shared` alone names no variable
+/// of the runtime, and `Cell.Shard` nothing in `Cell`, each with the message of specification 25
+/// §12.6. Catches `Cell.Shared` underlined as a name of nothing (checklist G665) and going
+/// nowhere, and `Shared` taken for it.
+#[tokio::test]
+async fn a_namespaced_programs_global_is_named_below_its_namespace() {
+    let server = StLanguageServer::new(test_client());
+    server.state.mark_index_first_pass_done();
+    server.state.set_diagnostic_pull_supported(true);
+    server.state.set_diagnostic_refresh_supported(true);
+    let source = "NAMESPACE Cell\nPROGRAM Filler\nVAR_GLOBAL\n    Shared : INT := 3;\nEND_VAR\nEND_PROGRAM\nEND_NAMESPACE\n";
+    let runtime_toml = "[runtime.mesh]\npublish = [\"Cell.Shared\", \"Shared\", \"Cell.Shard\"]\n";
+    let ads_toml =
+        "[[connections]]\nname = \"line1\"\n\n[[connections.points]]\nvar = \"Cell.Shared\"\n";
+    let uri_of = open_project(
+        &server,
+        &[("src/Cell.st", source)],
+        &[("runtime.toml", runtime_toml), ("ads.toml", ads_toml)],
+    )
+    .await;
+    assert_eq!(
+        underlines(&pulled(&server, uri_of("runtime.toml")).await),
+        vec![
+            warning(
+                runtime_toml,
+                "Shared",
+                "The program declares no variable `Shared`."
+            ),
+            warning(
+                runtime_toml,
+                "Cell.Shard",
+                "Namespace `Cell` has no `Shard`."
+            ),
+        ]
+    );
+    assert_eq!(
+        underlines(&pulled(&server, uri_of("ads.toml")).await),
+        vec![]
+    );
+    assert_eq!(
+        definition(
+            &server,
+            uri_of("runtime.toml"),
+            position(runtime_toml, "\"Cell.Shared\"", "Shared")
+        )
+        .await,
+        declared(&uri_of, "src/Cell.st", source, "Shared : INT", "Shared")
     );
 }
 
