@@ -51,6 +51,21 @@ fn sent(cycle: u64, direction: Direction, data: alloc::vec::Vec<u8>) -> Bytes {
             peer: SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 5), 502),
         },
         data,
+        datagram: false,
+    }
+}
+
+/// A datagram that went `direction` in `cycle` between this computer and `peer`, port `port`.
+fn datagram(cycle: u64, direction: Direction, peer: [u8; 4], port: u16, data: Vec<u8>) -> Bytes {
+    Bytes {
+        direction,
+        cycle,
+        ends: Ends {
+            local: Some(SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 5_005)),
+            peer: SocketAddrV4::new(Ipv4Addr::from(peer), port),
+        },
+        data,
+        datagram: true,
     }
 }
 
@@ -88,6 +103,45 @@ fn comm_traffic_answers_the_pieces_in_order_with_their_members() {
                     "link": "tcp:Main.Client", "event": "connected", "peer": "10.0.0.5:502"
                 }},
                 {"seq": 3, "time_us": 2_000, "cycle": 8, "direction": "in", "data": "QUI="},
+            ],
+            "next": 3,
+        })
+    );
+}
+
+/// Catches a datagram piece without its peer, or an empty datagram that no piece shows, and a peer
+/// given to the pieces of a TCP connection (§8 item 3): a datagram of 0 bytes came in from
+/// 10.0.0.9 port 40000, and one of 3 bytes went out to 10.0.0.5 port 5005. The peer is
+/// `<address>:<port>`, and the bytes 1, 2, 3 are `AQID` in base64.
+#[test]
+fn a_datagram_piece_gives_its_peer_also_without_bytes() {
+    let mut traffic = Traffic::new(Limits::COMPUTER);
+    traffic.bytes(
+        1,
+        1_000,
+        datagram(7, Direction::In, [10, 0, 0, 9], 40_000, vec![]),
+    );
+    traffic.bytes(
+        2,
+        2_000,
+        datagram(8, Direction::Out, [10, 0, 0, 5], 5_005, vec![1, 2, 3]),
+    );
+    traffic.bytes(3, 3_000, sent(9, Direction::Out, vec![1, 2, 3]));
+    let host = host_with(traffic);
+    let answer = answer(
+        &host,
+        r#"{"id":1,"type":"comm.traffic","params":{"link":"tcp:Main.Client"}}"#,
+    );
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert_eq!(
+        answer["result"],
+        json!({
+            "pieces": [
+                {"seq": 1, "time_us": 1_000, "cycle": 7, "direction": "in", "data": "",
+                 "peer": "10.0.0.9:40000"},
+                {"seq": 2, "time_us": 2_000, "cycle": 8, "direction": "out", "data": "AQID",
+                 "peer": "10.0.0.5:5005"},
+                {"seq": 3, "time_us": 3_000, "cycle": 9, "direction": "out", "data": "AQID"},
             ],
             "next": 3,
         })

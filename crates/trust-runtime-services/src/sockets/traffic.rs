@@ -195,13 +195,20 @@ pub fn part_json(part: &Part) -> JsonValue {
 /// of the event store's `socket` event (§8 item 2).
 fn piece_json(piece: &Piece) -> JsonValue {
     match &piece.content {
-        Content::Bytes(bytes) => json!({
-            "seq": piece.seq,
-            "time_us": piece.time_us,
-            "cycle": bytes.cycle,
-            "direction": bytes.direction.name(),
-            "data": STANDARD.encode(&bytes.data),
-        }),
+        Content::Bytes(bytes) => {
+            let mut members = json!({
+                "seq": piece.seq,
+                "time_us": piece.time_us,
+                "cycle": bytes.cycle,
+                "direction": bytes.direction.name(),
+                "data": STANDARD.encode(&bytes.data),
+            });
+            // A UDP socket's piece is a datagram, which says where it came from or went to.
+            if bytes.datagram {
+                members["peer"] = JsonValue::String(bytes.ends.peer.to_string());
+            }
+            members
+        }
         Content::Event(record) => json!({
             "seq": piece.seq,
             "time_us": piece.time_us,
