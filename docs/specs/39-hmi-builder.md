@@ -323,8 +323,9 @@ editor, Live mode and the runtime feed it the same way.
        a panel's title), starting a new row when the next object does not fit. An object wider
        than the inner width less the padding shrinks to it: a control gets narrower (below), a
        text, a table, a trend, an event log or an alarm list takes that width and keeps its
-       height, and any other object scales uniformly. A panel or group inside one is laid out by
-       the same rules at that width. The container grows downward to hold them.
+       height, and any other object scales uniformly. A panel or group inside one keeps its
+       design width when that fits the room, and otherwise is laid out by these rules at the
+       room's width. The container grows downward to hold them.
      - **The process graphic.** The equipment, lines, images and pipes scale uniformly to the
        inner width when they are wider (their texts keep their size, as before), whatever
        controls lie in them: the limit of 44 px for the controls of a block does not apply.
@@ -344,7 +345,8 @@ editor, Live mode and the runtime feed it the same way.
        stays at least 44 px high and gets narrower only: its width is its design width, or the
        room's when that is less, but at least 44 px. Its label does not get cut: a button's
        text, 16 px, weight 650, wraps at spaces within the control's width less 52 px, and the
-       button is `max(design height, 44, 24 + 20 × lines)` high; another control's label, 14 px,
+       button is `max(design height, 44, 24 + 20 × lines)` high (a page button's text is 15 px,
+       weight 600, within the width less 24 px, with the same height rule); another control's label, 14 px,
        weight 500, stays where the control draws it when it fits there on one line (the room is
        the width less 32 px for a setpoint or numeric input of 80 px or more in height, less
        144 px for a lower one, less 82 px for a switch, half the width less 20 px for a selector,
