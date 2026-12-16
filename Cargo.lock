@@ -7952,7 +7952,6 @@ dependencies = [
  "trust-plc-abi",
  "trust-runtime-core",
  "trust-runtime-services",
- "wasmparser",
 ]
 
 [[package]]
@@ -8161,6 +8160,7 @@ dependencies = [
  "trust-hir",
  "trust-plc-abi",
  "verification-cases",
+ "wasmparser",
 ]
 
 [[package]]

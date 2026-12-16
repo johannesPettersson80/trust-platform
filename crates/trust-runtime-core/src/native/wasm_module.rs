@@ -1,8 +1,11 @@
-//! The checks of a program's module before the host instantiates it, and where its data and stack
-//! lie (specification 44 NX-18). The module shares the instance's memory and function table, so
-//! nothing of it may run, and no segment of it may be written, before every check passed: a
-//! candidate of an online change that writes outside its own allocation would change the running
-//! program.
+//! The checks of a program's WebAssembly module (specification 44 NX-18). The runtime of a
+//! WebAssembly host runs them before the host instantiates a module: the module shares the
+//! instance's memory and function table, so nothing of it may run, and no segment of it may be
+//! written, before every check passed, as a candidate of an online change that writes outside its
+//! own allocation would change the running program. The build runs the same checks on the module
+//! it links (§4.4), so that an image the build accepts is never refused for its module.
+
+use alloc::{format, string::String, vec, vec::Vec};
 
 use wasmparser::{
     ConstExpr, DataKind, DataSectionReader, Dylink0Subsection, ElementItems, ElementKind,
@@ -307,46 +310,6 @@ pub fn inspect(bytes: &[u8], count: u32) -> Result<Layout, String> {
         return Err(format!("the module does not export trust_entry_{missing}"));
     }
     layout.ok_or_else(|| String::from("the module gives no layout"))
-}
-
-/// Where a program's data and stack lie in the memory the instance keeps for them: the data at the
-/// first address aligned as the module asks and at least to 16 bytes, and the stack's top above the
-/// data and the stack, aligned to 16 bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Placement {
-    /// The address of the data, the module's `__memory_base`.
-    pub data: usize,
-    /// The top of the stack, the module's first `__stack_pointer`.
-    pub stack_top: usize,
-}
-
-fn data_alignment(layout: &Layout) -> Option<usize> {
-    usize::try_from(layout.alignment)
-        .ok()
-        .map(|alignment| alignment.max(16))
-}
-
-/// The bytes the instance keeps for a module of `layout` with a stack of `stack` bytes: enough for
-/// [`placement`] from any address. `None` when they exceed the address space.
-#[must_use]
-pub fn region_bytes(layout: &Layout, stack: usize) -> Option<usize> {
-    let data = usize::try_from(layout.data).ok()?;
-    stack
-        .checked_add(data_alignment(layout)? - 1)?
-        .checked_add(15)?
-        .checked_add(data)
-}
-
-/// The placement of a module of `layout` with a stack of `stack` bytes in memory that starts at
-/// `start` and holds [`region_bytes`]. `None` when it exceeds the address space.
-#[must_use]
-pub fn placement(start: usize, layout: &Layout, stack: usize) -> Option<Placement> {
-    let data = start.checked_next_multiple_of(data_alignment(layout)?)?;
-    let stack_top = data
-        .checked_add(usize::try_from(layout.data).ok()?)?
-        .checked_add(stack)?
-        .checked_next_multiple_of(16)?;
-    Some(Placement { data, stack_top })
 }
 
 #[cfg(test)]

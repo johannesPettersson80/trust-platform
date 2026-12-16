@@ -7,19 +7,20 @@
 //! only unsafe code. The rest:
 //! - [`interface`]: what the interface's numbers mean;
 //! - [`drivers`]: the drivers of a record that the host's process image takes the place of;
-//! - [`module`]: the checks of a program's module before the host instantiates it;
+//! - [`placement`]: where a program's module lies in the instance's memory, after the core's checks
+//!   of the module (`trust_runtime_core::native::wasm_module`);
 //! - `ports`: the clock, the wait, the watchdog, the control link and the process image;
 //! - `storage`: the program and checkpoint slots and the sectors of the settings and pairings;
 //! - `code`: a program's module, bound by the host;
 //! - `loader`: the loader of compiled programs;
 //! - `runtime`: the instance, which the exports drive.
 //!
-//! Only `drivers`, `interface` and `module` build for any other target, for their tests.
+//! Only `drivers`, `interface` and `placement` build for any other target, for their tests.
 #![warn(missing_docs)]
 
 pub mod drivers;
 pub mod interface;
-pub mod module;
+pub mod placement;
 
 #[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code)]

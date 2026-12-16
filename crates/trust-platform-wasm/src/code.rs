@@ -5,9 +5,10 @@
 use trust_plc_abi::kernel::Entry;
 use trust_runtime_core::native::image::{EntryRecord, Image, SectionId};
 use trust_runtime_core::native::program::ModuleCode;
+use trust_runtime_core::native::wasm_module::inspect;
 
 use crate::abi;
-use crate::module::{inspect, placement, region_bytes};
+use crate::placement::{placement, region_bytes};
 
 /// A bound module: the first table slot of its entries, their count, and the memory of its data and
 /// stack.

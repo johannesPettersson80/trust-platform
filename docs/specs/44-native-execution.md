@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.72 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.73 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -303,7 +303,11 @@ program image is §5's with three differences. The header's target field holds t
 index `i` of `ENTRY` is the module's exported function `trust_entry_<i>`, of type `(i32) -> i32`,
 which takes the address of the kernel context (§8.3); its `code_offset` is `i`, never an address,
 and the image check refuses any other. The build takes the stack bound (§8.5) from the linked
-module's functions and calls, and refuses a module that can panic. A project with Rust POUs does
+module's functions and calls, and refuses a module that can panic. It then checks the module, with
+its linker names removed, by the rules a WebAssembly host's runtime checks it by before the host
+binds it (NX-18), with the same code (`trust_runtime_core::native::wasm_module`), and refuses one
+that breaks a rule with `a WebAssembly host would refuse the program: <reason>`: an image the build
+accepts is never refused for its module at install. A project with Rust POUs does
 not build for this target, since Rust in the scan is native code only (specification 48 RU-04).
 No computer or chip of the table above loads such an image.
 
@@ -2602,6 +2606,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.70 | 16 December 2026 | §4.4: the target `wasm32v1-none` builds a program image for a WebAssembly host: the target field `WASM`, 4-byte addresses, one position-independent module that imports its memory and function table, and entry `i` exported as `trust_entry_<i>` with `code_offset` `i`. A project with Rust POUs does not build for it (specification 48 RU-04). The image checks, signatures and stack analysis treat it as a CPU target's image. The status line names the current version (it named 0.42). |
 | 0.71 | 16 December 2026 | §5.6.1, the copy of directly represented values by a WebAssembly guest, is removed with the module `trust_plc_abi::guest` that carried it: it served one simulator's exchange, and no truST runtime or tool used it. |
 | 0.72 | 16 December 2026 | §8.10, NX-17 to NX-19: the runtime in a WebAssembly host, the crate `trust-platform-wasm`, which any host runs through the host interface of NX-19, version 1; a program's module checked before the host instantiates it in the instance's memory and table, the build's other exports left unbound and a module that needs a dynamic loader's relocations or constructors refused (owner, 16 December 2026: the WebAssembly runtime is generic, and a host adopts it). |
+| 0.73 | 16 December 2026 | §4.4: the build checks the WebAssembly module it links by NX-18's rules with the runtime's own code, so that the build and a WebAssembly host's runtime cannot disagree on a module. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

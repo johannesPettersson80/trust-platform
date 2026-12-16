@@ -14,19 +14,13 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 # The kernel and the shared resource loop with its services, as a chip runs them (specification 34
 # §7); the standard library, which `wasm32-unknown-unknown` has.
-trust-runtime-core = { workspace = true, features = ["std"] }
+# `wasm-module`: the checks of a program's module before the host instantiates it (specification 44
+# NX-18), the same code the build checks the module with.
+trust-runtime-core = { workspace = true, features = ["std", "wasm-module"] }
 trust-runtime-services.workspace = true
 # The kernel interface: the entries of a program's module (specification 44 §8.2, §8.3).
 trust-plc-abi.workspace = true
 smol_str.workspace = true
-# The checks of a program's module before the host instantiates it (specification 44 NX-18), with
-# the version the build's checks of the module use.
-wasmparser = { version = "0.228.0", default-features = false }
-
-[dev-dependencies]
-# The tests of those checks confirm that each module they build is valid WebAssembly.
-wasmparser = { version = "0.228.0", default-features = false, features = ["validate", "features"] }
-
 [lints.rust]
 # Only `src/abi.rs`, the host interface, allows unsafe code (xtask/config/full_map_policy.json).
 unsafe_code = "deny"

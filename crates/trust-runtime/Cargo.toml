@@ -216,6 +216,9 @@ full = [
     "dep:rustc-demangle",
     "dep:object",
     "dep:wasmparser",
+    # The checks a WebAssembly host's runtime runs on a program's module, which the build runs on
+    # the module it links (specification 44 §4.4, NX-18).
+    "trust-runtime-core/wasm-module",
     "dep:trust-runtime-client",
     "dep:trust-wasm-analysis",
     "dep:smol_str",

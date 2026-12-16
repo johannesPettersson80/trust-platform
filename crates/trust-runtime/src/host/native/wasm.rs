@@ -2,7 +2,10 @@
 //! Only the link and extraction of the call graph differ from the CPU build.
 use std::{collections::HashMap, fmt::Write as _};
 
-use trust_runtime_core::native::image::{CodeImage, Target};
+use trust_runtime_core::native::{
+    image::{CodeImage, Target},
+    wasm_module,
+};
 use wasmparser::{ExternalKind, KnownCustom, Name, Operator, Parser, Payload, TypeRef};
 
 use super::{
@@ -54,6 +57,16 @@ pub(super) fn linked(
     // The program carries the image's symbol tables. Remove the linker's names only after
     // the same panic, recursion and budget checks as on a computer.
     bytes.drain(names);
+    // A WebAssembly host's runtime checks the module by these rules before it binds it
+    // (specification 44 NX-18): the same code here, so that it never refuses an image this build
+    // accepted.
+    let count = u32::try_from(symbols.len())
+        .map_err(|_| NativeError::Image("too many program entries".into()))?;
+    wasm_module::inspect(&bytes, count).map_err(|reason| {
+        NativeError::Module(format!(
+            "a WebAssembly host would refuse the program: {reason}"
+        ))
+    })?;
     let size = u32::try_from(bytes.len())
         .ok()
         .and_then(|n| n.checked_next_multiple_of(16))
@@ -153,3 +166,7 @@ fn calls(bytes: &[u8]) -> Result<LinkInfo, NativeError> {
     }
     Ok((graph, exports, symbols))
 }
+
+#[cfg(test)]
+#[path = "wasm_tests.rs"]
+mod tests;

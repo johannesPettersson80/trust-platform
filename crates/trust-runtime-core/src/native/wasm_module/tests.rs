@@ -1,7 +1,9 @@
 //! Specification 44 NX-18: a program's module, assembled here from the WebAssembly binary format,
 //! independent of truST's code generator, checked before any of it runs.
 
-use super::{inspect, placement, region_bytes, Layout, Placement};
+use alloc::{format, string::String, vec, vec::Vec};
+
+use super::{inspect, Layout};
 
 const START_OR_OWN_MEMORY: &str =
     "the module has a start function, or a memory or table of its own";
@@ -190,45 +192,4 @@ fn an_import_the_runtime_does_not_give_is_refused() {
         inspect(&bytes, 0).unwrap_err(),
         "the module imports env.abort, which the runtime does not give"
     );
-}
-
-#[test]
-fn the_data_is_aligned_to_at_least_16_bytes_with_the_stack_above_it() {
-    // Catches data placed at the module's own smaller alignment (8) where the kernel's context
-    // needs 16, and a stack top that is not above the data and the whole stack.
-    let small = Layout {
-        data: 32,
-        alignment: 8,
-        table: 0,
-        table_alignment: 1,
-    };
-    assert_eq!(
-        placement(1, &small, 64),
-        Some(Placement {
-            data: 16,
-            stack_top: 112,
-        })
-    );
-    let wide = Layout {
-        alignment: 64,
-        ..small
-    };
-    assert_eq!(
-        placement(1, &wide, 64),
-        Some(Placement {
-            data: 64,
-            stack_top: 160,
-        })
-    );
-    // 64 + 15 + 15 + 32 and 64 + 63 + 15 + 32: from any start, the placement fits.
-    assert_eq!(region_bytes(&small, 64), Some(126));
-    assert_eq!(region_bytes(&wide, 64), Some(174));
-    for layout in [small, wide] {
-        let region = region_bytes(&layout, 64).unwrap();
-        for start in 0..128 {
-            let placed = placement(start, &layout, 64).unwrap();
-            assert!(placed.stack_top <= start + region, "{layout:?} {start}");
-        }
-    }
-    assert_eq!(placement(usize::MAX - 8, &small, 64), None);
 }
