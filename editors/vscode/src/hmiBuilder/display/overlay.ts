@@ -2,6 +2,7 @@
 // and the reload notice, in one layer over the drawing, and their styles.
 
 import type { DisplayHost } from "./runtimeDisplay";
+import { PHONE_QUERY } from "./shell";
 import { say } from "../drawing/speech";
 
 /** How long a notice stays, in milliseconds. */
@@ -41,6 +42,11 @@ export const OPERATE_CSS = `
 .hmi-dialog .hmi-alarm-actions button, .hmi-dialog .hmi-shelve button { min-height: 44px; padding: 8px 16px; }
 .hmi-dialog [data-action="acknowledge"] { background: var(--hmi-accent); border-color: var(--hmi-accent); color: var(--hmi-page); }
 .hmi-reload button { box-sizing: border-box; min-width: 44px; min-height: 44px; font: 600 14px var(--hmi-font); border-radius: 999px; padding: 6px 14px; cursor: pointer; border: 1px solid var(--hmi-accent); background: var(--hmi-accent); color: var(--hmi-page); }
+@media ${PHONE_QUERY} {
+  .hmi-session { box-sizing: border-box; max-width: calc(100vw - 24px); }
+  .hmi-session .hmi-user { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hmi-dialog { box-sizing: border-box; min-width: 0; width: calc(100vw - 32px); max-width: 440px; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; padding: 20px; }
+}
 `;
 
 export class Overlay {

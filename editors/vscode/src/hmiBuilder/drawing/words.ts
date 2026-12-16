@@ -81,6 +81,7 @@ export const WORDS = [
   "M",
   "Manual",
   "Medium",
+  "Menu",
   "Message",
   "Moving",
   "New value",

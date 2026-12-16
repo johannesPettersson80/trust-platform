@@ -39,6 +39,7 @@ import { SCREEN_SIZES, TopBar } from "./TopBar";
 import { canvasOwnsKey } from "./canvasKeys";
 import { useDependencyPick } from "./dependencyPick";
 import { boundPaths, pageArea } from "./liveFrames";
+import { isPhoneSize } from "../../display/shell";
 import { componentName } from "./names";
 import { PickerValues } from "./pickerValues";
 import { refusalText, Rust, rustChannel, useRustAnswer, useRustRules, withObject } from "./rust";
@@ -130,6 +131,13 @@ export function App({ api, fontUrl, assetBase }: AppProps) {
     const [language, setLanguage] = useState<string>();
     const [longest, setLongest] = useState(false);
     const [translating, setTranslating] = useState<{ id: string; text: string }>();
+    const tables = useMemo(() => (projectTexts ? languageTables(projectTexts) : []), [projectTexts]);
+    // The language shown; a language no longer in the project falls back to the first.
+    const table = tables.find((candidate) => candidate.tag === language) ?? tables[0];
+    const speech = useMemo(
+        () => (table ? { texts: table.texts, language: table.tag, longest } : { longest }),
+        [table, longest],
+    );
     const [bottomTab, setBottomTab] = useState<BottomTab>("tags");
     const warningTexts = useMemo(
         () =>
@@ -164,7 +172,19 @@ export function App({ api, fontUrl, assetBase }: AppProps) {
         mode === "design" && page && !page.size
             ? SCREEN_SIZES.find((entry) => entry.value === screenSize)?.size
             : undefined;
-    const preview = previewSize && page ? adaptPage(page, screen.size, pageArea(previewSize, screen)) : undefined;
+    // A phone display lays the page out by its own rules (§4 items 5 and 11), the faceplates placed on
+    // it at its width.
+    const previewPhone = previewSize !== undefined && isPhoneSize(previewSize[0], previewSize[1]);
+    const preview =
+        previewSize && page
+            ? adaptPage(page, screen.size, pageArea(previewSize, screen), {
+                  phone: previewPhone,
+                  placed: Object.fromEntries(
+                      Object.entries(placed).map(([id, entry]) => [id, entry ? entry.model : null]),
+                  ),
+                  speech,
+              })
+            : undefined;
     const canvasScreen: ScreenModel = preview
         ? { ...screen, size: preview.size }
         : page?.size
@@ -323,13 +343,6 @@ export function App({ api, fontUrl, assetBase }: AppProps) {
         return () => window.removeEventListener("message", onMessage);
     }, [adopt, api, restore, channel, changePage]);
 
-    const tables = useMemo(() => (projectTexts ? languageTables(projectTexts) : []), [projectTexts]);
-    // The language shown; a language no longer in the project falls back to the first.
-    const table = tables.find((candidate) => candidate.tag === language) ?? tables[0];
-    const speech = useMemo(
-        () => (table ? { texts: table.texts, language: table.tag, longest } : { longest }),
-        [table, longest],
-    );
     const translatable = mode === "design" && table !== undefined && table.tag !== tables[0]?.tag;
     /** A click on an object in a language other than the first edits its text's translation. */
     const objectClicked = (id: string): void => {
@@ -814,6 +827,7 @@ export function App({ api, fontUrl, assetBase }: AppProps) {
                                 live={mode === "live" ? liveStore.current?.frame(Date.now()) : undefined}
                                 previews={previews}
                                 speech={speech}
+                                phone={previewPhone}
                                 onObjectClick={objectClicked}
                                 dependencyPick={dependencyPick.choose}
                                 dependencyIds={dependencyPick.ids}

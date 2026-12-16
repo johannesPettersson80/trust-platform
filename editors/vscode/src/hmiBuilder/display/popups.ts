@@ -1,19 +1,24 @@
 // Popups on the runtime display (specification 39, §4.9): a popup opens over the page with its
 // title and a close button, its own values and its own commands. It is modal until it is pinned,
-// and it closes with its button or Escape.
+// and it closes with its button or Escape. On a phone display it stays within the screen and, where
+// it is wider than the screen allows, is laid out as a page is in a smaller page area (§4 item 11).
 
 import { patchSurface, updateNode, type Drawn } from "./surfacePatch";
 import { ValuePaintQueue } from "./valuePaintQueue";
+import type { AdaptedPage } from "../drawing/adaptive";
 import type { CustomSymbolModel } from "../drawing/symbols/custom";
 import { AlarmMessage, AlarmView, loadRecords } from "./alarms";
 import type { DrawFrame, HmiPageModel } from "../drawing/model";
+import { screenCoordinates } from "../drawing/regionCoordinates";
 import type { CommandSurface } from "./commands";
 import { assetUrl } from "./frame";
 import { loadHistory, LiveValueStore } from "./liveValues";
 import { TrendActions } from "./trendActions";
 import type { Operation } from "./operate";
 import type { DisplayHost, DrawingApi, SocketLike } from "./runtimeDisplay";
+import { pressedObject } from "../drawing/touch";
 import { designPoint, parseMessage, socketUrl, trendSpans } from "./shared";
+import { isPhone, PHONE_QUERY } from "./shell";
 import { displaySpeech, say } from "../drawing/speech";
 
 /** A popup as `/api/hmi/popup` gives it; a faceplate is titled "P101 — Pump" and may have a
@@ -30,17 +35,29 @@ const FACEPLATE = "faceplate:";
 
 /** How long to wait before a popup's stream connects again. */
 const RECONNECT_MS = 2000;
+/** The space a popup leaves around itself in the window's height, and on a phone display in its width, in all
+ * (§4 item 9, item 11). */
+const POPUP_MARGIN = 16;
 
 export const POPUP_CSS = `
 .hmi-popup-backdrop { position: fixed; inset: 0; z-index: 15; display: grid; place-items: center; background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(2px); }
-.hmi-popup { box-sizing: border-box; display: flex; flex-direction: column; max-width: 92vw; border-radius: 16px; overflow: hidden; background: var(--hmi-surface); border: 1px solid var(--hmi-border); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); }
-.hmi-popup-header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 18px; border-bottom: 1px solid var(--hmi-border); }
+.hmi-popup { box-sizing: border-box; display: flex; flex-direction: column; width: min(var(--hmi-popup-width, 100%), 92vw); max-width: 92vw; border-radius: 16px; overflow: hidden; background: var(--hmi-surface); border: 1px solid var(--hmi-border); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); max-height: calc(100vh - ${POPUP_MARGIN}px); max-height: calc(100dvh - ${POPUP_MARGIN}px); }
+.hmi-popup-header { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 18px; border-bottom: 1px solid var(--hmi-border); }
 .hmi-popup-heading { flex: 1; min-width: 0; }
 .hmi-popup-header h2 { margin: 0; font: 650 16px var(--hmi-font); color: var(--hmi-text); }
 .hmi-popup-header p { margin: 2px 0 0; font: 500 14px var(--hmi-font); color: var(--hmi-muted); }
 .hmi-popup-header button { min-width: 36px; height: 36px; border-radius: 10px; cursor: pointer; border: 1px solid var(--hmi-border); background: var(--hmi-raised); color: var(--hmi-text); font: 600 14px var(--hmi-font); }
+.hmi-popup-surface { aspect-ratio: var(--hmi-popup-ratio, auto); }
 .hmi-popup-surface > svg { display: block; width: 100%; height: 100%; }
+.hmi-popup-surface.hmi-scroll { aspect-ratio: auto; flex: 0 1 auto; min-height: 0; overflow: auto; }
+.hmi-popup-surface.hmi-scroll > svg { width: auto; height: auto; }
 .hmi-pinned { position: fixed; right: 24px; bottom: 24px; z-index: 12; display: flex; flex-direction: column-reverse; gap: 12px; }
+@media ${PHONE_QUERY} {
+  .hmi-popup { width: min(var(--hmi-popup-width, 100%), calc(100vw - ${POPUP_MARGIN}px)); max-width: none; }
+  .hmi-popup-header button { min-width: 44px; height: 44px; }
+  .hmi-pinned { right: 8px; bottom: 8px; max-width: calc(100vw - ${POPUP_MARGIN}px); }
+  .hmi-popup-surface.hmi-scroll { scrollbar-gutter: stable; }
+}
 `;
 
 export class Popups {
@@ -161,6 +178,18 @@ class PopupWindow {
   private closed = false;
   private dragging = false;
   private readonly cleanup: Array<() => void> = [];
+  /** The popup as laid out for the screen: what is drawn, clicked and dragged (§4 item 11). The
+   * commands read the model from it each time. */
+  private readonly shown: {
+    name: string;
+    model: HmiPageModel;
+    roles: Record<string, string | null>;
+    formats?: DrawFrame["formats"];
+  };
+  /** The popup's size as laid out, in the pixels of its drawing. */
+  private layoutSize: [number, number];
+  /** The layout for the area it was last made in: it does not depend on values. */
+  private laidOut: { area: [number, number]; phone: boolean; adapted: AdaptedPage } | undefined;
 
   constructor(
     private readonly popups: Popups,
@@ -185,7 +214,7 @@ class PopupWindow {
     this.window.setAttribute("role", "dialog");
     // The runtime titles a faceplate by its equipment, "P101 — Pump" (§8.4 item 1).
     this.window.setAttribute("aria-label", model.title);
-    this.window.style.width = `min(${model.size[0]}px, 92vw)`;
+    this.window.style.setProperty("--hmi-popup-width", `${model.size[0]}px`);
     const header = document.createElement("header");
     header.className = "hmi-popup-header";
     this.header = header;
@@ -213,28 +242,30 @@ class PopupWindow {
     header.append(this.button("✕", "close", say("Close"), () => this.close()));
     this.surface = document.createElement("div");
     this.surface.className = "hmi-popup-surface";
-    this.surface.style.aspectRatio = `${model.size[0]} / ${model.size[1]}`;
+    this.surface.style.setProperty("--hmi-popup-ratio", `${model.size[0]} / ${model.size[1]}`);
     this.window.append(header, this.surface);
     this.backdrop.append(this.window);
     root.append(this.backdrop);
 
+    this.shown = { name, model, roles, formats };
+    this.layoutSize = model.size;
     this.store = new LiveValueStore({ trendSpansMs: trendSpans(model) });
     this.trends = new TrendActions(
-      () => model,
+      () => this.shown.model,
       this.store,
       (url) => host.fetchJson(url),
       this.surface,
       () => host.now(),
     );
     this.commands = operation.popupSurface(
-      { name, model, roles, formats },
+      this.shown,
       () => this.redraw(),
       (path) => this.store.frame(host.now()).values[path],
     );
     this.surface.addEventListener("click", (event) => this.clicked(event));
     this.surface.addEventListener("pointerdown", (event) => {
       operation.overlay.touched = (event as PointerEvent).pointerType === "touch";
-      const id = (event.target as Element | null)?.closest?.("[data-object]")?.getAttribute("data-object");
+      const id = this.objectOf(event).id;
       // A trend's box or pan (§5.9 item 1), else a slider.
       if (id && this.trends.press(id, this.at(event as MouseEvent), event.target as Element | null)) {
         event.preventDefault();
@@ -269,11 +300,15 @@ class PopupWindow {
       this.dragging = false;
       this.commands.release(this.at(event as MouseEvent));
     };
+    // A turned phone or a resized window lays the popup out again (§4 item 11), as the page is.
+    const resized: EventListener = () => this.redraw();
     pointer.addEventListener("pointermove", move);
     pointer.addEventListener("pointerup", release);
+    pointer.addEventListener("resize", resized);
     this.cleanup.push(
       () => pointer.removeEventListener("pointermove", move),
       () => pointer.removeEventListener("pointerup", release),
+      () => pointer.removeEventListener("resize", resized),
     );
     this.connect();
     this.redraw();
@@ -329,10 +364,49 @@ class PopupWindow {
     this.popups.forget(this);
   }
 
+  /**
+   * The popup laid out for the screen. A phone display (§4 item 11) lays a popup out as a page is
+   * in a smaller page area (§4 item 5) when the screen allows it less than its design width or
+   * height, so its controls keep their sizes and it scrolls. So does any other display whose
+   * window is too short for the popup (a phone turned sideways, §4 item 9), under a header that
+   * stays in view. Otherwise the popup is drawn as designed and scaled to the window.
+   */
+  private layout(): AdaptedPage {
+    const { drawing } = this.popups.context;
+    const view = this.window.ownerDocument.defaultView;
+    const room = (view?.innerHeight ?? 0) - POPUP_MARGIN - this.header.offsetHeight;
+    // As wide as its window (a scroll bar of the surface does not change that), the popup is as high as its
+    // ratio makes it; sizes that the browser has not laid out (0) leave the popup as designed.
+    const [designWidth, designHeight] = this.model.size;
+    const holds = this.window.clientWidth * designHeight <= room * designWidth;
+    const phone = isPhone(view);
+    const width = room > 0 && (phone || !holds) ? this.surface.clientWidth : 0;
+    if (width <= 0) {
+      this.laidOut = undefined;
+      this.surface.classList.remove("hmi-scroll");
+      this.shown.model = this.model;
+      this.layoutSize = this.model.size;
+      return { page: this.model, size: this.model.size, fit: true };
+    }
+    if (this.laidOut?.area[0] !== width || this.laidOut.area[1] !== room || this.laidOut.phone !== phone)
+      this.laidOut = {
+        area: [width, room],
+        phone,
+        adapted: drawing.adaptPage(this.model, this.model.size, [width, room], { phone, speech: displaySpeech() }),
+      };
+    const adapted = this.laidOut.adapted;
+    this.shown.model = screenCoordinates(adapted.page);
+    this.layoutSize = adapted.size;
+    this.surface.classList.toggle("hmi-scroll", !adapted.fit);
+    return adapted;
+  }
+
   private render(): void {
     const { host, drawing, operation } = this.popups.context;
+    const adapted = this.layout();
     const frame = {
-      size: this.model.size,
+      size: adapted.size,
+      phone: isPhone(this.window.ownerDocument.defaultView),
       formats: this.formats,
       ...this.store.frame(host.now()),
       commands: this.commands.states(),
@@ -346,7 +420,7 @@ class PopupWindow {
     };
     this.drawn = patchSurface(
       this.surface,
-      drawing.drawPage(this.model, frame),
+      drawing.drawPage(adapted.page, frame),
       drawing.renderToString,
       this.drawn,
       this.valuePaint,
@@ -383,10 +457,25 @@ class PopupWindow {
     };
   }
 
+  /** The object an event is for: the one under its target, or on a phone display, where the touch
+   * areas of small objects overlap, the one whose drawing is nearest the press (§4 item 5). */
+  private objectOf(event: Event): { id: string | undefined; element: Element | null | undefined } {
+    const clicked = event.target as Element | null;
+    const own = clicked?.closest?.("[data-object]");
+    const ownId = own?.getAttribute("data-object") ?? undefined;
+    if (clicked?.getAttribute?.("data-touch") !== "true") return { id: ownId, element: own };
+    const point = this.at(event as MouseEvent);
+    const id = pressedObject(this.shown.model.object, point.x, point.y) ?? ownId;
+    if (id === ownId) return { id, element: own };
+    return {
+      id,
+      element: [...this.surface.querySelectorAll("[data-object]")].find((e) => e.getAttribute("data-object") === id),
+    };
+  }
+
   private clicked(event: Event): void {
     const clicked = event.target as Element | null;
-    const target = clicked?.closest?.("[data-object]");
-    const id = target?.getAttribute("data-object");
+    const { id, element: target } = this.objectOf(event);
     if (!id) return;
     if (this.trends.click(clicked, id, () => this.redraw())) return;
     if (this.popups.context.operation.alarms.click(clicked, id, this.alarms, () => this.redraw())) return;
@@ -401,7 +490,7 @@ class PopupWindow {
   }
 
   private at(event: MouseEvent): { x: number; y: number } {
-    return designPoint(this.surface, this.model.size, event);
+    return designPoint(this.surface, this.layoutSize, event);
   }
 
   private button(text: string, action: string, label: string, run: () => void): HTMLButtonElement {

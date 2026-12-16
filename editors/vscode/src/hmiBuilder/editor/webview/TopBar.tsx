@@ -57,6 +57,8 @@ export const SCREEN_SIZES: Array<{ value: string; name: string; size?: [number, 
     { value: "1024x768", name: "1024 × 768", size: [1024, 768] },
     { value: "1180x820", name: "Tablet landscape 1180 × 820", size: [1180, 820] },
     { value: "820x1180", name: "Tablet portrait 820 × 1180", size: [820, 1180] },
+    { value: "390x844", name: "Phone portrait 390 × 844", size: [390, 844] },
+    { value: "844x390", name: "Phone landscape 844 × 390", size: [844, 390] },
 ];
 
 interface TopBarProps {

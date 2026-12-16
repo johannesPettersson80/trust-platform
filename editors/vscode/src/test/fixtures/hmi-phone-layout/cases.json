@@ -1,0 +1,356 @@
+{
+  "about": "Pages laid out for a phone display (specification 39, section 4 item 5, \"Phone display\") with the positions, sizes, touch areas, captions and bends the layout must give. editors/vscode/src/test/suite/hmi-drawing-phone-layout.test.ts runs every case through the drawing's adaptPage, and crates/trust-lsp/src/handlers/commands/hmi_agent/adaptive_phone_tests.rs through the language server's adapt_page, so the two layouts are held to the same hand-worked values. A box is [x, y], a size [width, height], a touch area [x, y, width, height]. A key left out is not checked; null says there is none. Every value is worked out by hand from the specification, the texts with the widths of the shipped font (specification 39, section 14.2).",
+  "cases": [
+    {
+      "name": "blocks start at the top margin and move down below what they would overlap",
+      "catches": "a block kept at its design height leaves a gap behind a block that shrank; a block that fits loses its x",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Compact",
+        "object": [
+          { "id": "a", "type": "value", "at": [40, 40], "size": [160, 48] },
+          { "id": "b", "type": "value", "at": [40, 300], "size": [160, 48] },
+          { "id": "c", "type": "value", "at": [220, 600], "size": [100, 48] }
+        ]
+      },
+      "expect": {
+        "size": [390, 844],
+        "objects": {
+          "a": { "at": [40, 16], "size": [160, 48] },
+          "b": { "at": [16, 80], "size": [160, 48] },
+          "c": { "at": [220, 16], "size": [100, 48] }
+        }
+      }
+    },
+    {
+      "name": "a block at the right edge moves left to the margin and the page ends 16 px below its last block",
+      "catches": "a block past the right margin; a page that ends at the last block or at the design height",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Edge",
+        "object": [
+          { "id": "v", "type": "value", "at": [900, 40], "size": [160, 48] },
+          { "id": "tall", "type": "trend", "at": [40, 300], "size": [600, 900] }
+        ]
+      },
+      "expect": {
+        "size": [390, 996],
+        "objects": {
+          "v": { "at": [214, 16], "size": [160, 48] },
+          "tall": { "at": [16, 80], "size": [358, 900] }
+        }
+      }
+    },
+    {
+      "name": "a table, a trend, an event log and an alarm list take the width between the margins and keep their height",
+      "catches": "a list or a trend that keeps its design width and scrolls sideways, or is scaled and loses its text size",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Lists",
+        "object": [
+          { "id": "table", "type": "table", "at": [40, 40], "size": [600, 200] },
+          { "id": "trend", "type": "trend", "at": [40, 300], "size": [700, 300] },
+          { "id": "log", "type": "event-log", "at": [800, 700], "size": [500, 120] },
+          { "id": "alarms", "type": "alarm-list", "at": [40, 900], "size": [800, 400] }
+        ]
+      },
+      "expect": {
+        "size": [390, 1100],
+        "objects": {
+          "table": { "at": [16, 16], "size": [358, 200] },
+          "trend": { "at": [16, 232], "size": [358, 300] },
+          "log": { "at": [16, 548], "size": [358, 120] },
+          "alarms": { "at": [16, 684], "size": [358, 400] }
+        }
+      }
+    },
+    {
+      "name": "a text keeps its text size and grows by the lines its words need; a bound text keeps one line",
+      "catches": "a text scaled down to the width; a text cut at its design height; a bound text laid out by a value",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Texts",
+        "object": [
+          { "id": "note", "type": "text", "at": [40, 40], "size": [600, 30], "text": "Pump room temperature is outside of the permitted range" },
+          { "id": "head", "type": "text", "at": [40, 200], "size": [600, 40], "variant": "heading", "text": "Heater circuit B is out of service until the pump is repaired" },
+          { "id": "live", "type": "text", "at": [40, 400], "size": [600, 30], "text": "Pump room temperature is outside of the permitted range", "bind": { "text": { "path": "Main.name", "direction": "read" } } }
+        ]
+      },
+      "expect": {
+        "objects": {
+          "note": { "at": [16, 16], "size": [358, 48] },
+          "head": { "at": [16, 80], "size": [358, 102] },
+          "live": { "at": [16, 198], "size": [358, 30] }
+        }
+      }
+    },
+    {
+      "name": "a panel without arrange is laid out as a row",
+      "catches": "a panel whose objects keep their design places and run past the width; a row that does not start a new row where the next object does not fit",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Flow",
+        "object": [
+          { "id": "unit", "type": "panel", "at": [40, 40], "size": [700, 300], "label": "Pump" },
+          { "id": "start", "type": "button", "at": [60, 100], "size": [150, 48], "text": "Start" },
+          { "id": "stop", "type": "button", "at": [240, 100], "size": [150, 48], "text": "Stop" },
+          { "id": "reset", "type": "button", "at": [420, 100], "size": [150, 48], "text": "Reset" }
+        ]
+      },
+      "expect": {
+        "objects": {
+          "unit": { "at": [16, 16], "size": [358, 172] },
+          "start": { "at": [32, 60], "size": [150, 48], "touch": [32, 60, 150, 48] },
+          "stop": { "at": [198, 60], "size": [150, 48] },
+          "reset": { "at": [32, 124], "size": [150, 48] }
+        }
+      }
+    },
+    {
+      "name": "an object wider than a container's room: a control gets narrower, a text takes the room, anything else scales",
+      "catches": "a control scaled below its touch size; a text scaled instead of wrapped; a gauge cut instead of scaled",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Wide",
+        "object": [
+          { "id": "box", "type": "panel", "at": [0, 0], "size": [700, 400] },
+          { "id": "go", "type": "button", "at": [20, 20], "size": [500, 48], "text": "Go" },
+          { "id": "note", "type": "text", "at": [20, 80], "size": [500, 30], "text": "Note" },
+          { "id": "dial", "type": "gauge", "at": [20, 120], "size": [400, 200] }
+        ]
+      },
+      "expect": {
+        "objects": {
+          "box": { "size": [358, 305] },
+          "go": { "at": [32, 32], "size": [326, 48] },
+          "note": { "at": [32, 96], "size": [326, 30] },
+          "dial": { "at": [32, 142], "size": [326, 163] }
+        }
+      }
+    },
+    {
+      "name": "a panel inside a panel keeps its width when it fits the room and is laid out at the room's width when it does not",
+      "catches": "an inner panel stretched to the room when it fits; an inner panel wider than the room",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Nested",
+        "object": [
+          { "id": "outer", "type": "panel", "at": [0, 0], "size": [700, 500] },
+          { "id": "a", "type": "panel", "at": [20, 20], "size": [200, 100] },
+          { "id": "goA", "type": "button", "at": [30, 40], "size": [120, 44], "text": "Go" },
+          { "id": "b", "type": "panel", "at": [20, 140], "size": [600, 100] },
+          { "id": "goB", "type": "button", "at": [30, 160], "size": [120, 44], "text": "Go" }
+        ]
+      },
+      "expect": {
+        "objects": {
+          "outer": { "size": [358, 200] },
+          "a": { "at": [32, 32], "size": [200, 76] },
+          "goA": { "at": [48, 48], "size": [120, 44] },
+          "b": { "at": [32, 124], "size": [326, 76] },
+          "goB": { "at": [48, 140] }
+        }
+      }
+    },
+    {
+      "name": "the process graphic keeps its scale when it fits and moves with its pipes' bends",
+      "catches": "a pipe left where it was designed when the equipment moved; equipment scaled when it fits",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Graphic",
+        "object": [
+          { "id": "p1", "type": "pump", "at": [40, 40], "size": [128, 108] },
+          { "id": "t1", "type": "tank", "at": [220, 40], "size": [128, 172] },
+          { "id": "v1", "type": "value", "at": [40, 260], "size": [160, 48] }
+        ],
+        "pipe": [{ "from": "p1.outlet", "to": "t1.inlet", "waypoints": [[200, 94]] }]
+      },
+      "expect": {
+        "objects": {
+          "p1": { "at": [40, 16], "size": [128, 108] },
+          "t1": { "at": [220, 16] },
+          "v1": { "at": [16, 204] }
+        },
+        "pipes": [[[200, 70]]]
+      }
+    },
+    {
+      "name": "a process graphic wider than the width scales uniformly to it and its pipes' bends scale with it",
+      "catches": "equipment scaled by different factors; a pipe's bend that does not scale; a graphic wider than the area",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Long",
+        "object": [
+          { "id": "t1", "type": "tank", "at": [40, 40], "size": [128, 172] },
+          { "id": "p1", "type": "pump", "at": [1000, 40], "size": [128, 108] }
+        ],
+        "pipe": [{ "from": "p1.outlet", "to": "t1.inlet", "waypoints": [[600, 300]] }]
+      },
+      "expect": {
+        "objects": {
+          "t1": { "at": [16, 16], "size": [42, 57] },
+          "p1": { "at": [332, 16], "size": [42, 36] }
+        },
+        "pipes": [[[200, 102]]]
+      }
+    },
+    {
+      "name": "a panel that holds an object a pipe ends at is part of the process graphic: scaled with it, its objects not moved against each other",
+      "catches": "a panel laid out as a row, which cuts the pipe to the tank inside it; a button kept at 44 px high inside the scaled graphic",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Joined",
+        "object": [
+          { "id": "p1", "type": "pump", "at": [40, 40], "size": [128, 108] },
+          { "id": "unit", "type": "panel", "at": [500, 40], "size": [400, 260], "label": "Tank" },
+          { "id": "t1", "type": "tank", "at": [520, 100], "size": [128, 172] },
+          { "id": "go", "type": "button", "at": [700, 100], "size": [100, 48], "text": "Go" }
+        ],
+        "pipe": [{ "from": "p1.outlet", "to": "t1.inlet", "waypoints": [[300, 94]] }]
+      },
+      "expect": {
+        "objects": {
+          "p1": { "at": [16, 16], "size": [53, 45] },
+          "unit": { "at": [207, 16], "size": [167, 108] },
+          "t1": { "at": [216, 41], "size": [53, 72] },
+          "go": { "at": [291, 41], "size": [42, 20], "touch": [290, 29, 44, 44] }
+        },
+        "pipes": [[[124, 38]]]
+      }
+    },
+    {
+      "name": "a control scaled with the process graphic keeps a touch area of 44 by 44 px; equipment without a click has none",
+      "catches": "a valve scaled to 20 px that is touched at 20 px; equipment counted as a touch target",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Valves",
+        "object": [
+          { "id": "t1", "type": "tank", "at": [40, 40], "size": [128, 172] },
+          { "id": "a", "type": "valve", "at": [940, 100], "size": [60, 60], "click": { "popup": "a" } },
+          { "id": "b", "type": "valve", "at": [1054, 100], "size": [60, 60], "click": { "popup": "b" } }
+        ]
+      },
+      "expect": {
+        "objects": {
+          "t1": { "touch": null },
+          "a": { "at": [316, 36], "size": [20, 20], "touch": [304, 24, 44, 44] },
+          "b": { "at": [354, 36], "size": [20, 20], "touch": [342, 24, 44, 44] }
+        }
+      }
+    },
+    {
+      "name": "a control gets narrower and as high as its label needs, never smaller than 44 px",
+      "catches": "a button scaled below 44 px; a button text cut at its design height; a button wider than the width",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Buttons",
+        "object": [
+          { "id": "wrap", "type": "button", "at": [40, 40], "size": [160, 48], "text": "Reset all alarms now" },
+          { "id": "wide", "type": "button", "at": [40, 200], "size": [500, 48], "text": "Go" },
+          { "id": "low", "type": "button", "at": [40, 400], "size": [160, 30], "text": "Go" },
+          { "id": "thin", "type": "button", "at": [40, 600], "size": [20, 48], "text": "Go" }
+        ]
+      },
+      "expect": {
+        "objects": {
+          "wrap": { "at": [40, 16], "size": [160, 64], "touch": [40, 16, 160, 64] },
+          "wide": { "at": [16, 96], "size": [358, 48] },
+          "low": { "at": [16, 160], "size": [160, 44] },
+          "thin": { "at": [16, 220], "size": [44, 64] }
+        }
+      }
+    },
+    {
+      "name": "a label that does not fit its place goes above the control over lines of its own, and the control grows by them",
+      "catches": "a setpoint label cut or overlapping the value; a control that does not grow by its caption",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Labels",
+        "object": [
+          { "id": "long", "type": "setpoint", "at": [40, 40], "size": [200, 64], "label": "Supply air temperature setpoint" },
+          { "id": "tall", "type": "setpoint", "at": [40, 300], "size": [200, 96], "label": "Supply air setpoint" },
+          { "id": "low", "type": "setpoint", "at": [40, 500], "size": [200, 64], "label": "Supply air setpoint" },
+          { "id": "short", "type": "setpoint", "at": [40, 700], "size": [200, 64], "label": "Temp" }
+        ]
+      },
+      "expect": {
+        "objects": {
+          "long": { "size": [200, 108], "caption": ["Supply air temperature", "setpoint"] },
+          "tall": { "size": [200, 96], "caption": null },
+          "low": { "size": [200, 90], "caption": ["Supply air setpoint"] },
+          "short": { "size": [200, 64], "caption": null }
+        }
+      }
+    },
+    {
+      "name": "a display that is no wider than the width keeps its size; a wider one scales uniformly to it",
+      "catches": "a small gauge scaled up or stretched; a wide bar left wider than the width",
+      "design": [1688, 1024],
+      "area": [390, 844],
+      "page": {
+        "title": "Small",
+        "object": [
+          { "id": "bar", "type": "bar", "at": [40, 40], "size": [400, 40] },
+          { "id": "dial", "type": "gauge", "at": [300, 500], "size": [120, 120] }
+        ]
+      },
+      "expect": {
+        "objects": {
+          "bar": { "at": [16, 16], "size": [358, 36] },
+          "dial": { "at": [16, 68], "size": [120, 120] }
+        }
+      }
+    },
+    {
+      "name": "a whole page at 360 by 800: every block between the margins, one under the other, nothing wider than the area",
+      "catches": "any block wider than 360 px; blocks that overlap; a panel of four buttons that keeps a row",
+      "design": [1688, 1024],
+      "area": [360, 800],
+      "page": {
+        "title": "Overview",
+        "object": [
+          { "id": "p1", "type": "pump", "at": [40, 40], "size": [128, 108] },
+          { "id": "t1", "type": "tank", "at": [220, 40], "size": [128, 172] },
+          { "id": "v1", "type": "value", "at": [40, 260], "size": [160, 48] },
+          { "id": "steps", "type": "panel", "at": [760, 40], "size": [880, 116], "label": "Steps", "arrange": "row" },
+          { "id": "b0", "type": "button", "at": [776, 84], "size": [200, 56], "text": "Step 0" },
+          { "id": "b1", "type": "button", "at": [992, 84], "size": [200, 56], "text": "Step 1" },
+          { "id": "b2", "type": "button", "at": [1208, 84], "size": [200, 56], "text": "Step 2" },
+          { "id": "b3", "type": "button", "at": [1424, 84], "size": [200, 56], "text": "Step 3" },
+          { "id": "trends", "type": "group", "at": [40, 360], "size": [1580, 400], "label": "Trends" },
+          { "id": "tr", "type": "trend", "at": [56, 400], "size": [1548, 344] }
+        ],
+        "pipe": [{ "from": "p1.outlet", "to": "t1.inlet", "waypoints": [[200, 94]] }]
+      },
+      "expect": {
+        "size": [360, 1036],
+        "objects": {
+          "p1": { "at": [36, 16] },
+          "t1": { "at": [216, 16] },
+          "steps": { "at": [16, 204], "size": [328, 332] },
+          "b0": { "at": [32, 248] },
+          "b1": { "at": [32, 320] },
+          "b2": { "at": [32, 392] },
+          "b3": { "at": [32, 464] },
+          "v1": { "at": [16, 552] },
+          "trends": { "at": [16, 616], "size": [328, 404] },
+          "tr": { "at": [32, 660], "size": [296, 344] }
+        },
+        "pipes": [[[196, 70]]]
+      }
+    }
+  ]
+}
