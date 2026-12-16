@@ -108,6 +108,7 @@ export function run(): Promise<void> {
   require("./hmi-display-faceplates.test");
   require("./hmi-display-links.test");
   require("./hmi-display-alarms.test");
+  require("./hmi-display-phone.test");
   require("./hmi-drawing-alarms.test");
   require("./hmi-builder-problems.test");
   require("./hmi-builder-rename.test");

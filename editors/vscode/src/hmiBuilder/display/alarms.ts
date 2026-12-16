@@ -104,10 +104,14 @@ export class AlarmView {
         : annunciating.length === 1
           ? say("1 alarm")
           : say("{count} alarms", { count: annunciating.length });
+    // The words are the counter's name; on a phone display the counter shows the mark and the number
+    // alone (§4 item 11), which `data-count` and the number's span are for.
     area.count.replaceChildren(
       ...(top ? [markOf(document, painting, top)] : []),
       spanOf(document, "hmi-alarm-label", label),
+      ...(annunciating.length > 0 ? [numberOf(document, annunciating.length)] : []),
     );
+    flag(area.count, "data-count", annunciating.length > 0 ? String(annunciating.length) : undefined);
     flag(area.count, "data-priority", top);
     flag(area.count, "data-blink", !stale && (summary?.unacknowledged ?? 0) > 0 ? "true" : undefined);
     flag(area.count, "data-stale", stale ? "true" : undefined);
@@ -144,6 +148,13 @@ function markOf(document: Document, painting: AlarmPainting, priority: string): 
   // The drawing module's own markup, for a priority it normalises; no program text goes in.
   mark.innerHTML = painting.mark(priority);
   return mark;
+}
+
+function numberOf(document: Document, count: number): HTMLElement {
+  const number = spanOf(document, "hmi-alarm-number", String(count));
+  // The label already says it, in words.
+  number.setAttribute("aria-hidden", "true");
+  return number;
 }
 
 function spanOf(document: Document, className: string, content: string): HTMLElement {
