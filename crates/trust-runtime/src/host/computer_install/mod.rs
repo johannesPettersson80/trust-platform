@@ -11,6 +11,8 @@
 //!
 //! How it acts:
 //! - [`remote`](crate::computer_install::remote): the connection, as the steps see it;
+//! - [`ssh`](crate::computer_install::ssh): the SSH client that implements that connection, and
+//!   truST's own key;
 //! - [`root`](crate::computer_install::root): root rights on the computer;
 //! - [`package`](crate::computer_install::package): the runtime package it sends;
 //! - [`interaction`](crate::computer_install::interaction): the person or panel it reports to;
@@ -26,4 +28,5 @@ pub mod package;
 pub mod plan;
 pub mod remote;
 pub mod root;
+pub mod ssh;
 pub mod target;
