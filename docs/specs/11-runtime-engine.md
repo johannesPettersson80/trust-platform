@@ -2429,6 +2429,17 @@ Overrun policy (default): if a periodic task misses its deadline, the missed act
   configured safe values. A partial safe-state map overrides only its named
   addresses; every unconfigured output therefore retains its last committed
   value and cannot leak the failed scan's pending value.
+- Each `[[io.safe_state]]` entry names one output: its `address` is in the
+  output area, `%Q`, and is no wildcard (IEC 61131-3 Ed.3 §6.5.5.1, Table 16,
+  location prefix `Q`). Loading `io.toml` refuses any other entry, naming its
+  index and its address (`io.safe_state[1].address '%IX0.0' is not an output:
+  a safe-state entry names an output (%Q)`; a wildcard such as `%Q*` `is a
+  wildcard: a safe-state entry names one output (%Q)`), so that
+  `trust-runtime validate`, the start, a deployment and every save of
+  `io.toml` refuse it. An input or memory address is no output that a driver
+  drives, so its safe value would leave the intended output at its last
+  value. (16 December 2026, checklist G592: `%IX0.0`, a typo for `%QX0.0`,
+  loaded and deployed, and a safe halt wrote the input image instead.)
 
 **Debug and resource pause interaction:**
 - The watchdog measures active cycle execution, not operator dwell time at a
