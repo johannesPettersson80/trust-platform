@@ -99,8 +99,8 @@ Each task needs:
 
 | Key | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `endpoint` | string | no | platform default | `unix://...` or `tcp://...`. Omit it to use the default described below. Must not be empty when set. |
-| `auth_token` | string | no | none | Required for an explicit `tcp://` endpoint. Omit it with the default: on Windows the runtime then generates a token for each start. |
+| `endpoint` | string | no | platform default | `unix://...` or `tcp://...` on a loopback address for this computer, or `tls://...` on any address for other computers (needs `[runtime.tls]` with a certificate and key, and `auth_token`). Omit it to use the default described below. Must not be empty when set. |
+| `auth_token` | string | no | none | Required for an explicit `tcp://` or `tls://` endpoint. Omit it with the default: on Windows the runtime then generates a token for each start. |
 | `mode` | string | no | `production` | `production` or `debug`. |
 | `debug_enabled` | bool | no | derived | Defaults to `true` in `debug` mode and `false` in `production`. |
 
