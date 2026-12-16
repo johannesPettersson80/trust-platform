@@ -47,6 +47,10 @@ impl PartialEq for Served {
     }
 }
 
+/// A block as the port's rules take it: its connection, its `RetryTime` and whether it serves one
+/// client only (§14 item 8).
+type Member = (Served, Duration, bool);
+
 /// What a port's last attempt to listen did.
 #[derive(Clone)]
 enum Status {
@@ -108,8 +112,7 @@ impl Listeners {
         &mut self,
         blocks: impl IntoIterator<Item = (&'a str, u16, &'a Connection, Duration, bool)>,
     ) {
-        let mut ports: FxHashMap<(String, u16), Vec<(Served, Duration, bool)>> =
-            FxHashMap::default();
+        let mut ports: FxHashMap<(String, u16), Vec<Member>> = FxHashMap::default();
         for (host, port, connection, retry, once) in blocks {
             ports.entry((host.to_string(), port)).or_default().push((
                 Served(Arc::clone(&connection.shared)),
@@ -222,7 +225,7 @@ impl Group {
     /// wakes the port's task once the scan takes what it did (§8 item 3). After a failure, the
     /// blocks now on the port give when it tries again (§5 item 1): each block shows that time,
     /// and the port's task waits for it. Gives that time, none while the port has not failed.
-    fn set(&self, blocks: Vec<(Served, Duration, bool)>) -> Option<std::time::Instant> {
+    fn set(&self, blocks: Vec<Member>) -> Option<std::time::Instant> {
         let mut state = self.lock();
         let before = state.next_attempt();
         let joined: Vec<Served> = blocks

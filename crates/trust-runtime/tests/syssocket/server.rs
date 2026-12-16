@@ -246,6 +246,9 @@ fn a_client_that_sent_and_left_between_two_calls_is_accepted_with_its_bytes_and_
 
         let mut slow = client(port);
         slow.write_all(b"slow").expect("the second client's bytes");
+        // The driver accepts on `h[slot]`, which the receives above left at the first client's
+        // handle: the listener is handle 0.
+        plc.set("slot", Value::Int(0));
         plc.set("target", Value::Int(2));
         assert_eq!(plc.call_until_ready(Call::Accept).0, err::OK);
         assert_eq!(plc.receive(2, 10), (err::OK, 4));
