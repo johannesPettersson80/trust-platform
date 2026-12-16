@@ -6443,6 +6443,8 @@ pub fn trust_runtime::CompiledRuntime::start_opcua_client_connection<T>(&mut sel
 pub fn trust_runtime::CompiledRuntime::start_enip_connection(&mut self, connection: &trust_runtime::enip::EnipConnection) -> core::result::Result<(), trust_runtime_core::error::RuntimeError>
 impl core::fmt::Debug for trust_runtime::CompiledRuntime
 pub fn trust_runtime::CompiledRuntime::fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for trust_runtime::CompiledRuntime
+pub fn trust_runtime::CompiledRuntime::drop(&mut self)
 pub struct trust_runtime::CompiledState
 impl trust_runtime::CompiledState
 pub fn trust_runtime::CompiledState::enum_values(&self, symbol: u32) -> alloc::vec::Vec<smol_str::SmolStr>
