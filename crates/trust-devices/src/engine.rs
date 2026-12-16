@@ -552,8 +552,9 @@ fn refresh_delay_ms(refresh: Refresh) -> Option<u64> {
 /// §1.4.1).
 fn running_text(action: &str) -> &'static str {
     match action {
-        "runtime.managed_start" => "Starting…",
-        "runtime.managed_stop" => "Stopping…",
+        "runtime.managed_start" | "runtime.program_start" => "Starting…",
+        "runtime.program_resume" => "Resuming…",
+        "runtime.managed_stop" | "runtime.program_stop" => "Stopping…",
         _ => "Working…",
     }
 }

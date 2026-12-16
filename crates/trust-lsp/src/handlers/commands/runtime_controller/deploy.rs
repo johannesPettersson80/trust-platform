@@ -62,6 +62,7 @@ fn transfer(
     build: impl FnOnce(&Path, native::Target, bool) -> Result<Vec<u8>, String>,
 ) -> Result<Value, String> {
     let _one = state.controller.command.try_lock().ok_or(texts::BUSY)?;
+    let _sending = super::sending(state, &args.target)?;
     let observed = observe(state, &args.target)?;
     let control = enabled_control(&args.target, &observed, &args.control, &args.expected)?;
     // The Simulator's Online Change is the extension's update of the running simulation (§6.3).

@@ -17,10 +17,10 @@ use crate::view::types::{
     Action, DevicesView, Emphasis, HostEffect, ItemId, Look, Op, Pane, Runtime, Tone, UiOp,
 };
 
-const CELL: &str = "tcp://192.168.10.31:5680";
+pub(super) const CELL: &str = "tcp://192.168.10.31:5680";
 const PRESS: &str = "tcp://192.168.10.32:5680";
 
-fn view(targets: Vec<crate::gather::TargetReport>, host: HostFacts) -> DevicesView {
+pub(super) fn view(targets: Vec<crate::gather::TargetReport>, host: HostFacts) -> DevicesView {
     project_view(
         &gathered(no_project(), targets),
         &request(host),
@@ -31,7 +31,7 @@ fn view(targets: Vec<crate::gather::TargetReport>, host: HostFacts) -> DevicesVi
 
 /// The view of the runtime `cell` at `CELL` on another computer, which answers `status` with
 /// `status`.
-fn remote(status: Value, host: HostFacts) -> DevicesView {
+pub(super) fn remote(status: Value, host: HostFacts) -> DevicesView {
     let mut cell = runtime("cell", "cell", "connected", Vec::new());
     cell["control_endpoint"] = json!(CELL);
     view(
@@ -51,7 +51,7 @@ fn program(action: &Action) -> bool {
     rust_action(action).is_some_and(|name| name.starts_with("runtime.program_"))
 }
 
-fn ids(actions: &[Action]) -> Vec<&str> {
+pub(super) fn ids(actions: &[Action]) -> Vec<&str> {
     actions.iter().map(|action| action.id.as_str()).collect()
 }
 
@@ -70,7 +70,7 @@ fn effect(action: &Action) -> Option<&HostEffect> {
 }
 
 /// The first primary action: the lifecycle action.
-fn lifecycle(runtime: &Runtime) -> &Action {
+pub(super) fn lifecycle(runtime: &Runtime) -> &Action {
     &runtime.inspector.primary[0]
 }
 
@@ -475,108 +475,6 @@ fn auth_failure_makes_credential_recovery_primary() {
         );
         assert!(ids(&cell.inspector.secondary).contains(&"set_run_target"));
     }
-}
-
-#[test]
-fn keeps_control_runtime_offers_program_start_and_stop() {
-    // A runtime that reports `keeps_control` and answers with `stopped` keeps serving the control
-    // connection: its program's Start is offered and sent as `restart` with the mode `warm`
-    // (specification 25 §5.1). A Start sent `cold` would reset the RETAIN variables at every Stop
-    // and Start, while a power cycle keeps them (specification 34 STATE-08).
-    let stopped = remote(
-        keeps_control(status("stopped", "admin")),
-        host(RunMode::Online, ""),
-    );
-    let cell = runtime_named(&stopped, "cell");
-    assert_eq!(cell.state.word, "Stopped");
-    assert_eq!(
-        lifecycle(cell).id,
-        "connect",
-        "the session stays Connect and Disconnect"
-    );
-    let start = action(&cell.inspector.primary, "program_start");
-    assert_eq!(start.label, "Start");
-    assert!(start.enabled);
-    assert_eq!(start.emphasis, Emphasis::Primary);
-    assert_eq!(
-        start.op,
-        Op::Rust {
-            action: "runtime.program_start".to_owned(),
-            payload: json!({
-                "runtime": cell.id.as_str(), "endpoint": CELL, "params": { "mode": "warm" },
-            }),
-        }
-    );
-    assert!(!ids(&cell.inspector.primary).contains(&"program_stop"));
-
-    // While its program runs, the program's Stop is offered and sent as `shutdown`.
-    let running = remote(
-        keeps_control(status("running", "admin")),
-        host(RunMode::Online, ""),
-    );
-    let cell = runtime_named(&running, "cell");
-    let stop = action(&cell.inspector.primary, "program_stop");
-    assert_eq!(stop.label, "Stop");
-    assert!(stop.enabled);
-    assert_eq!(stop.emphasis, Emphasis::Secondary);
-    assert_eq!(rust_action(stop), Some("runtime.program_stop"));
-    assert!(!ids(&cell.inspector.primary).contains(&"program_start"));
-
-    // A runtime that does not answer has no program actions: its existing launch path stays.
-    let gone = view(
-        vec![probed(
-            TargetOrigin::Configured,
-            CELL,
-            Some("cell"),
-            TargetProbe::Unreachable,
-        )],
-        host(RunMode::Online, ""),
-    );
-    let primary = ids(&runtime_named(&gone, "cell").inspector.primary);
-    assert!(!primary.contains(&"program_start") && !primary.contains(&"program_stop"));
-}
-
-#[test]
-fn program_stop_disabled_below_admin_with_reason() {
-    let running = remote(
-        keeps_control(status("running", "engineer")),
-        host(RunMode::Online, ""),
-    );
-    let stop = action(
-        &runtime_named(&running, "cell").inspector.primary,
-        "program_stop",
-    );
-    assert!(!stop.enabled, "shutdown needs Admin (specification 11)");
-    assert_eq!(
-        stop.reason.as_deref(),
-        Some("Stopping the program needs the Admin role; this connection has the Engineer role.")
-    );
-    assert_eq!(stop.emphasis, Emphasis::Quiet);
-
-    let stopped = remote(
-        keeps_control(status("stopped", "viewer")),
-        host(RunMode::Online, ""),
-    );
-    let start = action(
-        &runtime_named(&stopped, "cell").inspector.primary,
-        "program_start",
-    );
-    assert!(!start.enabled, "restart needs Operator (specification 11)");
-    assert_eq!(
-        start.reason.as_deref(),
-        Some("Starting the program needs the Operator role; this connection has the Viewer role.")
-    );
-    let operator = remote(
-        keeps_control(status("stopped", "operator")),
-        host(RunMode::Online, ""),
-    );
-    assert!(
-        action(
-            &runtime_named(&operator, "cell").inspector.primary,
-            "program_start"
-        )
-        .enabled
-    );
 }
 
 #[test]

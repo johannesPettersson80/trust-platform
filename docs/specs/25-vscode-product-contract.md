@@ -899,9 +899,19 @@ README that passes fails the check until it is taken off the list.
   as it ends trust-runtime on a computer. A runtime that does not report the
   field counts as `process`. This is a lifecycle fact of every runtime, not a
   board flag. A runtime that the extension does not launch and that reports
-  `keeps_control` also offers Start/Stop for its program: Start, sent as
-  `restart`, while it answers with the state `stopped`, and Stop, sent as
-  `shutdown`, while it answers with another state. Start sends the mode
+  `keeps_control` also offers its program's `Start` (or `Resume`) and `Stop`,
+  decided by the controller bar's rules of §6.1, so that the panel and the bar
+  never disagree (16 December 2026): `Start`, sent as `restart`, while it
+  answers with the state `stopped`; `Resume`, sent as `resume`, in Start's
+  place while its program is paused and no debugger holds it; `Stop`, sent as
+  `shutdown`, while the program runs, is paused or is faulted, after the
+  confirmation of §6.1. Both show in every state, a disabled one with the
+  bar's reason. Before it sends, the panel reads the runtime's `status` again
+  with the endpoint's credential; when the program's state or its hold changed
+  since the panel showed it, it sends nothing and says so. It sends the
+  request once: a lost answer is followed by a reading of the state, never by
+  the request again, and one request to a runtime runs at a time, from the
+  panel or the bar (§6.1). Start sends the mode
   `warm`: the RETAIN variables keep the values they had when the program
   stopped and every other variable takes its initial value (IEC 61131-3 Ed.3
   §6.5.6.1), as a power cycle starts a project that keeps retained values
@@ -912,7 +922,7 @@ README that passes fails the check until it is taken off the list.
   https://docs.tia.siemens.cloud/r/simatic_s7_1500_et_200mp_manual_collection_itit_20/basic-information/automation-system/commissioning/operating-modes/startup-mode).
   A cold start, which also gives the RETAIN variables their initial values,
   stays the explicit `restart cold` of `trust-runtime ctl`. Rust chooses the
-  mode, never the extension. Start needs the Operator role and Stop
+  mode, never the extension. Start and Resume need the Operator role and Stop
   the Admin role, as the runtime's operation registry states (specification
   11); below that role the action stays visible but disabled, and its reason
   names the role needed and the role of the connection. A `process` runtime
@@ -1749,8 +1759,9 @@ is specific to boards.
   stopped runtime may have connections that it shows once it runs.
 - The runtime inspector starts with its actions: the lifecycle action of §5.1
   (a runtime that the extension does not launch offers `Connect`/`Disconnect`
-  for the session and, when it reports `keeps_control`, `Start`/`Stop` for its
-  program, as the owner's plan of 16 October 2026 states for a chip),
+  for the session and, when it reports `keeps_control`, `Start` (or `Resume`)
+  and `Stop` for its program (§5.1), as the owner's plan of 16 October 2026
+  states for a chip),
   `Live Values`, `Debug`, and `Deploy` (disabled with
   `Deploy is not available for this target yet.`; the sidebar's `Download` and
   `Online Change` of §6.1 transfer programs). `Live Values` opens the values of the runtime the extension
@@ -2365,8 +2376,10 @@ allow its request, as the runtime's operation registry states (specification 11 
 names the role needed and the connection's role. `Debug` and `Resume` are disabled while the
 runtime keeps debugging disabled. Before it sends a request the language server reads the target's
 state again; when the target, its `runtime_id` or its state changed since the bar was drawn, it
-sends nothing and says so. One request runs at a time, and a reply that is lost is reconciled by
-reading the state, never by sending the request again.
+sends nothing and says so. One request runs at a time, and one request to a runtime, from the bar
+or from Devices & Connections (§5.1): another waits for nothing and is refused with `Another
+request to this runtime is still running.` A reply that is lost is reconciled by reading the
+state, never by sending the request again.
 
 **The Simulator and a managed runtime.** The extension owns their processes, so they have no
 `Connect`: `Start` compiles the saved project and launches the process with its program (§6.5),

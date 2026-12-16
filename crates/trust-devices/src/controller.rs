@@ -10,11 +10,20 @@ use trust_runtime::security::required_role_for_control_request;
 use trust_runtime_client::ControlEndpoint;
 
 use crate::texts::{controller as texts, graph};
-use crate::view::lifecycle::START_MODE;
 use crate::view::status::{ProgramControl, ProgramState, RuntimeStatus};
 
+mod sending;
 #[cfg(test)]
 mod tests;
+
+pub use sending::Sending;
+
+/// The restart mode that `Start` sends after a Stop: `warm`, so the RETAIN variables keep the
+/// values they had when the program stopped and every other variable takes its initial value, as
+/// a power cycle starts a project that keeps retained values (specification 34 STATE-08) and as an
+/// S7-1500 CPU always starts (specification 25 §5.1). A cold start would give RETAIN its initial
+/// value at every Stop and Start while a power cycle keeps it.
+pub(crate) const START_MODE: &str = "warm";
 
 /// Who owns the target's process, which decides what Start and Stop do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -447,6 +456,47 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
         bar.next = Some(reason);
     }
     bar
+}
+
+/// The program's `Start` (or `Resume`) and `Stop` of a runtime that the extension does not launch
+/// and that answered `status` with its endpoint's credential, as Devices & Connections offers them
+/// (specification 25 §5.1): the bar's own two controls, decided from that answer as the bar decides
+/// them for a connected runtime, so that the panel and the bar follow one rule set. The installed
+/// program is not read: a stopped runtime offers `Start`, and a runtime without a program refuses it
+/// with its own reason.
+#[must_use]
+pub(crate) fn program_controls(name: &str, status: &RuntimeStatus) -> [Control; 2] {
+    let facts = Facts {
+        owner: Owner::Session,
+        name,
+        endpoint: None,
+        process: Process::Unavailable,
+        connected: true,
+        status: None,
+        installed: Installed::Unknown,
+        debugging: false,
+        saved_change: false,
+        project: "",
+        unsaved: 0,
+        gate: Gate::default(),
+        absent: None,
+        failure: None,
+    };
+    let phase = Phase::of(&facts, Some(status));
+    [
+        start(&facts, phase, Some(status)),
+        stop(&facts, phase, Some(status)),
+    ]
+}
+
+/// What the program controls of [`program_controls`] were decided from: the program's state and
+/// whether a debugger holds it. A control acts only while the runtime still answers the same.
+#[must_use]
+pub(crate) fn program_expected(status: &RuntimeStatus) -> Value {
+    json!({
+        "state": status.state.map(ProgramState::word),
+        "held": status.hold.is_some(),
+    })
 }
 
 /// `control`, disabled with the compile gate's `reason` when it would run.

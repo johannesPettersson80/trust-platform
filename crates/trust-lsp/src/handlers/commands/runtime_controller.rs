@@ -30,7 +30,9 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use trust_devices::controller::{bar, Absent, Control, Facts, Gate, Installed, Owner, Process};
+use trust_devices::controller::{
+    bar, Absent, Control, Facts, Gate, Installed, Owner, Process, Sending,
+};
 use trust_devices::texts::controller as texts;
 
 use super::run_targets::connect::{
@@ -254,6 +256,7 @@ pub(super) fn answer(state: &ServerState, argument: Value) -> Result<Value, Stri
 pub(super) fn act(state: &ServerState, argument: Value) -> Result<Value, String> {
     let args: ActArgs = decode(argument)?;
     let _one = state.controller.command.try_lock().ok_or(texts::BUSY)?;
+    let _sending = sending(state, &args.target)?;
     let observed = observe(state, &args.target)?;
     let control = enabled_control(&args.target, &observed, &args.control, &args.expected)?;
     let request = control
@@ -301,6 +304,18 @@ fn enabled_control(
             .unwrap_or_else(|| texts::CHANGED.to_owned()));
     }
     Ok(control.clone())
+}
+
+/// The right to send to the target's runtime (specification 25 §6.1), taken before the target is
+/// read again, so that Devices & Connections sends nothing to it until this request ends. A target
+/// without an endpoint is sent nothing and needs none.
+fn sending(state: &ServerState, target: &Target) -> Result<Option<Sending>, String> {
+    match reach(state, target).endpoint {
+        Some(endpoint) => Sending::take(&endpoint)
+            .map(Some)
+            .ok_or_else(|| texts::RUNTIME_BUSY.to_owned()),
+        None => Ok(None),
+    }
 }
 
 /// Where a target's requests go, and the token they carry.

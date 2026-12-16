@@ -25,6 +25,18 @@ pub(crate) enum ProgramState {
 }
 
 impl ProgramState {
+    /// The word that `status` names the state with.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Paused => "paused",
+            Self::Faulted => "faulted",
+            Self::Stopped => "stopped",
+            Self::Ready => "ready",
+            Self::Boot => "boot",
+        }
+    }
+
     fn read(word: &str) -> Option<Self> {
         match word.trim().to_ascii_lowercase().as_str() {
             "running" => Some(Self::Running),

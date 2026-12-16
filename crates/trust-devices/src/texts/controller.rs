@@ -187,6 +187,9 @@ fn unsaved_note(unsaved: usize) -> String {
 
 /// A control request that another one is still waiting for.
 pub const BUSY: &str = "Another controller request is still running.";
+/// A control request to a runtime that another request, from the bar or from Devices &
+/// Connections, is still being sent to (specification 25 §6.1).
+pub const RUNTIME_BUSY: &str = "Another request to this runtime is still running.";
 
 /// A failed Connect in the bar's message line: the target and the reason.
 #[must_use]

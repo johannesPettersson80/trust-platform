@@ -6,29 +6,23 @@
 //! - The extension owns the simulator's and the managed runtimes' processes: Start and Stop.
 //! - It owns only the session of every other runtime: Connect and Disconnect, and the credential
 //!   recovery after an authentication failure.
-//! - A runtime whose process the extension does not own also offers its program's Start and Stop
-//!   when its `status` reports `program_control` `keeps_control`: it still answers after
-//!   `shutdown`, so `restart` can start it again, as on a chip. Start, sent as `restart` with the
-//!   mode `warm`, while it answers with the state `stopped`; Stop, sent as `shutdown`, while it
-//!   answers with another state. A runtime whose `shutdown` ends its process, or that does not
-//!   report the field, is never stopped from the panel (decision O4). The roles these requests
-//!   need come from the runtime's operation registry.
+//! - A runtime whose process the extension does not own also offers its program's Start (or
+//!   Resume) and Stop when its `status` reports `program_control` `keeps_control`: it still
+//!   answers after `shutdown`, so `restart` can start it again, as on a chip. The controller bar
+//!   decides both, with its reasons, roles and confirmation (specification 25 §6.1), so that the
+//!   panel and the bar follow one rule set. A runtime whose `shutdown` ends its process, or that
+//!   does not report the field, is never stopped from the panel (decision O4).
 
-use serde_json::json;
+use serde_json::{json, Value};
 use trust_runtime::security::required_role_for_control_request;
 use trust_runtime_client::AuthFailure;
 
-use super::status::{ProgramControl, ProgramState, RuntimeStatus};
-use super::types::{Action, Emphasis, HostEffect, ItemId, Op, Pane, UiOp};
+use super::status::{ProgramControl, RuntimeStatus};
+use super::types::{Action, Confirm, Emphasis, HostEffect, ItemId, Op, Pane, UiOp};
+use crate::controller::{self, Control};
+use crate::texts::forms as form_texts;
 use crate::texts::graph as texts;
 use crate::topology::{ManagedRuntime, ManagedState, SimulatorState};
-
-/// The restart mode that `Start` sends after a Stop: `warm`, so the RETAIN variables keep the
-/// values they had when the program stopped and every other variable takes its initial value, as
-/// a power cycle starts a project that keeps retained values (specification 34 STATE-08) and as an
-/// S7-1500 CPU always starts (specification 25 §5.1). A cold start would give RETAIN its initial
-/// value at every Stop and Start while a power cycle keeps it.
-pub(crate) const START_MODE: &str = "warm";
 
 /// The run target that selects the simulator.
 const SIMULATOR_RUN_TARGET: &str = "simulator";
@@ -160,7 +154,7 @@ pub(crate) fn primary_actions(subject: &Subject<'_>) -> Vec<Action> {
         Owner::Managed(managed) => vec![managed_action(subject, managed)],
         Owner::Session => {
             let mut actions = session_actions(subject);
-            actions.extend(program_action(subject));
+            actions.extend(program_actions(subject));
             actions
         }
     };
@@ -291,50 +285,59 @@ fn session_actions(subject: &Subject<'_>) -> Vec<Action> {
     }]
 }
 
-/// The program's Start while the runtime answers `stopped`, and its Stop while it answers another
-/// state, for a runtime that keeps control after `shutdown` (decision O4). A runtime whose
-/// `shutdown` ends its process would leave nothing to start again, so it gets neither. Each
-/// needs the role that the operation registry names for its request.
-fn program_action(subject: &Subject<'_>) -> Option<Action> {
-    let status = subject
+/// The program's `Start` (or `Resume`) and `Stop` of a runtime that keeps control after
+/// `shutdown` (decision O4), as the controller bar decides them (specification 25 §5.1 and §6.1):
+/// both in every state, each disabled with the bar's reason when it is not available, and `Stop`
+/// with the bar's confirmation. A runtime whose `shutdown` ends its process would leave nothing to
+/// start again, so it gets neither. Each action names the state it was decided from, and acts only
+/// while the runtime still answers that state.
+fn program_actions(subject: &Subject<'_>) -> Vec<Action> {
+    let Some(status) = subject
         .status()
-        .filter(|status| status.program_control == ProgramControl::KeepsControl)?;
-    let state = status.state?;
-    let (id, label, request, params, what, emphasis) = if state == ProgramState::Stopped {
-        (
-            "program_start",
-            texts::START,
-            "restart",
-            Some(json!({ "mode": START_MODE })),
-            texts::STARTING_THE_PROGRAM,
-            Emphasis::Primary,
-        )
-    } else {
-        (
-            "program_stop",
-            texts::STOP,
-            "shutdown",
-            None,
-            texts::STOPPING_THE_PROGRAM,
-            Emphasis::Secondary,
-        )
+        .filter(|status| status.program_control == ProgramControl::KeepsControl)
+    else {
+        return Vec::new();
     };
+    let expected = controller::program_expected(status);
+    controller::program_controls(subject.name, status)
+        .into_iter()
+        .map(|control| program_action(subject, control, &expected))
+        .collect()
+}
+
+/// The panel's action of one of the bar's program controls: `program_start`, `program_resume` or
+/// `program_stop`, which sends the Rust action of the same name.
+fn program_action(subject: &Subject<'_>, control: Control, expected: &Value) -> Action {
+    let id = format!("program_{}", control.id);
     let op = rust(
         &format!("runtime.{id}"),
         json!({
             "runtime": subject.id.as_str(),
             "endpoint": subject.endpoint,
-            "params": params,
+            "expected": expected,
         }),
     );
-    let required = required_role_for_control_request(request, params.as_ref());
-    if let Some(role) = status.role
-        && !role.allows(required)
-    {
-        let reason = texts::role_needed(what, required.as_str(), role.as_str());
-        return Some(disabled(id, label, reason, op));
-    }
-    Some(enabled(id, label, emphasis, op))
+    let mut action = match control.reason {
+        Some(reason) if !control.enabled => disabled(&id, control.label, reason, op),
+        _ => {
+            let emphasis = if control.id == "stop" {
+                Emphasis::Secondary
+            } else {
+                Emphasis::Primary
+            };
+            enabled(&id, control.label, emphasis, op)
+        }
+    };
+    // A disabled action is never chosen, so it asks nothing.
+    action.confirm = control
+        .confirm
+        .filter(|_| action.enabled)
+        .map(|text| Confirm {
+            text,
+            confirm: control.label.to_owned(),
+            cancel: form_texts::CANCEL.to_owned(),
+        });
+    action
 }
 
 /// `Live Values` shows the runtime the extension is connected to; another runtime says how to

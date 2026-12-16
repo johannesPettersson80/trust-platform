@@ -22,6 +22,7 @@ mod health;
 mod inputs;
 mod issues;
 mod peers;
+mod program;
 mod runtimes;
 mod scenarios;
 mod search;

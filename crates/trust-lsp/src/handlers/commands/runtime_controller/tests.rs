@@ -389,6 +389,38 @@ fn a_failed_connect_names_the_target_and_the_next_step() {
 }
 
 #[test]
+fn a_request_to_a_runtime_that_devices_and_connections_sends_to_is_refused() {
+    // Specification 25 §6.1: one request to a runtime runs at a time, from the bar or from Devices
+    // & Connections. Catches a Start from the bar sent while the panel's Stop to the same runtime
+    // is still out, and a right that the bar never gives back.
+    let state = ServerState::new();
+    let runtime = runtime("stopped", Arc::default(), &[]);
+    connected(&state, &runtime);
+    let shown = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    let mut request = target(&runtime.endpoint);
+    request["control"] = json!("start");
+    request["expected"] = shown["expected"].clone();
+    let panel = trust_devices::controller::Sending::take(&runtime.endpoint)
+        .expect("no request to the runtime runs yet");
+    let refused = act(&state, request.clone()).expect_err("busy");
+    assert_eq!(refused, "Another request to this runtime is still running.");
+    assert!(!kinds(&runtime).contains(&"restart".to_owned()));
+    drop(panel);
+    act(&state, request).expect("the bar's Start once the panel's request ended");
+    assert_eq!(
+        kinds(&runtime)
+            .iter()
+            .filter(|kind| *kind == "restart")
+            .count(),
+        1
+    );
+    assert!(
+        trust_devices::controller::Sending::take(&runtime.endpoint).is_some(),
+        "the bar gave the right back"
+    );
+}
+
+#[test]
 fn a_second_request_is_refused_while_one_runs() {
     // Catches two control requests sent at once from one window.
     let state = ServerState::new();

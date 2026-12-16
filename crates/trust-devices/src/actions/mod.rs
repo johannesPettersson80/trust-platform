@@ -5,6 +5,8 @@
 //!
 //! - `effects`: the host-effect lists of the runtime actions.
 //! - `runtimes`: Connect, the managed lifecycle, Identify, Add host, Add runtime and Adopt.
+//! - `program`: the program's Start, Resume and Stop of a runtime that the extension does not
+//!   launch, by the controller bar's rules (specification 25 §5.1 and §6.1).
 //! - `config`: the forms and the connection actions, `form.open`, `form.validate`, save, test,
 //!   apply to running runtime, diagnose, remove, disable and enable. Each resolves the runtime it
 //!   writes to from what the session last showed (design §4.3 B7).
@@ -27,6 +29,7 @@ mod ads_tags;
 pub(crate) mod config;
 mod effects;
 pub(crate) mod plans;
+mod program;
 pub(crate) mod runtimes;
 pub(crate) mod write;
 
@@ -40,10 +43,11 @@ pub use effects::managed_label;
 pub use runtimes::{lifecycle_reached, Fleet, SystemFleet};
 
 /// The closed set of actions a view may offer (design §1.4.1).
-const CLOSED_ACTIONS: [&str; 34] = [
+const CLOSED_ACTIONS: [&str; 35] = [
     "runtime.connect",
     "runtime.disconnect",
     "runtime.program_start",
+    "runtime.program_resume",
     "runtime.program_stop",
     "runtime.managed_start",
     "runtime.managed_stop",
@@ -94,6 +98,9 @@ pub fn act_with(session: &mut Session, request: &ActRequest, fleet: &dyn Fleet) 
     match request.op.action.as_str() {
         "runtime.connect" => runtimes::connect(request),
         "runtime.identify" => runtimes::identify(session, request),
+        "runtime.program_start" => program::act(session, request, "start"),
+        "runtime.program_resume" => program::act(session, request, "resume"),
+        "runtime.program_stop" => program::act(session, request, "stop"),
         "runtime.managed_start" => runtimes::managed_start(session, request, fleet),
         "runtime.managed_stop" => runtimes::managed_stop(session, request, fleet),
         "runtime.add_host" => runtimes::add_host(request),

@@ -10,7 +10,7 @@ title Controller bar: one set of rules for every target (specification 25 §6.1)
 package "VS Code extension (presentation and wiring)" as vscode #LightBlue {
     component "Controller bar\n(draws the bar Rust returns,\nasks the confirmation it names)" as bar
     component "Status bar\n(the target and the bar's state)" as statusbar
-    component "Devices & Connections, Live Values\n(their Connect and Disconnect)" as surfaces
+    component "Devices & Connections, Live Values\n(their Connect and Disconnect;\nthe panel's program Start, Resume, Stop)" as surfaces
 }
 
 package "trust-lsp crate" as lsp #LightGreen {
@@ -23,7 +23,9 @@ package "trust-lsp crate" as lsp #LightGreen {
 }
 
 package "trust-devices crate" as devices #Wheat {
-    component "Controller bar rules\n(state words, controls and reasons,\nconfirmations, requests, next step)" as rules <<controller.rs>>
+    component "Controller bar rules\n(state words, controls and reasons,\nconfirmations, requests, next step;\nthe panel's program controls)" as rules <<controller.rs>>
+    component "One request to a runtime\n(the bar's and the panel's)" as sending <<controller/sending.rs>>
+    component "Panel program actions\n(read the runtime again with the\nendpoint's token, send once)" as panelprogram <<actions/program.rs>>
     component "Runtime status reader" as status <<view/status.rs>>
     component "The bar's words" as words <<texts/controller.rs>>
 }
@@ -42,6 +44,12 @@ bar --> commands : the selected target's facts;\nthe chosen control and its conf
 statusbar ..> bar : the same answer
 surfaces --> connect : connect (specification 25 §5.1)
 surfaces --> commands : controllerDisconnect of one endpoint
+surfaces --> panelprogram : devicesAct runtime.program_start |\n_resume | _stop, with the state it showed
+panelprogram --> sending : takes the runtime's right
+panelprogram --> rules : the bar's Start or Resume and Stop\nof the state read again
+panelprogram --> runtime : status;\nrestart warm | resume | shutdown
+commands --> sending : takes the runtime's right\nbefore it reads the target again
+deploy --> sending
 commands --> connect : controllerConnect
 connect --> runtime : status only
 connect --> session : any surface's Connect keeps\nthe window's one connection
