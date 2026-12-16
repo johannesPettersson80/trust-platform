@@ -1,5 +1,5 @@
 //! The session against a CPU stand-in on 127.0.0.1 that answers as an S7-300 and an S7-1500 do
-//! (specification 51 §12 item 3), error answers included. Each test names the wrong behaviour it
+//! (specification 51 §13 item 3), error answers included. Each test names the wrong behaviour it
 //! would catch.
 
 use std::io::{Read, Write};
