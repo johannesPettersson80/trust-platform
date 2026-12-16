@@ -125,7 +125,7 @@ pub(crate) fn send_control(
     params: &Value,
 ) -> Result<Value, String> {
     if matches!(entry, "comm.apply" | "comm.test")
-        && let Some(field) = secret_refusal(endpoint, params.get("params").unwrap_or(&Value::Null))
+        && let Some(field) = secret_refusal(endpoint, entry, params)
     {
         return Ok(secret_blocked_answer(params, &field));
     }
@@ -182,35 +182,53 @@ pub(crate) fn error_text(error: ControlError) -> String {
     }
 }
 
-/// The secret field that `params` would carry over plain TCP to another computer, when it carries
-/// one (specification 25 §5.9): `endpoint` is a `tcp://` endpoint whose host is not this computer,
-/// and a value under a secret key (specification 11 §6.9.7) is a text that is not blank, at any
-/// depth. A Unix socket, a serial line and a loopback address stay on this computer.
+/// The secret field that the request `entry` (`comm.apply` or `comm.test`), whose `protocol` and
+/// `params` `request` gives, would carry over plain TCP to another computer, when it carries one
+/// (specification 25 §5.9): `endpoint` is a `tcp://` endpoint whose host is not this computer, and
+/// a value under a secret key (specification 11 §6.9.7) is a text that is not blank, at any depth.
+/// The marker `<redacted>` is no secret in a `comm.apply` of an `io.toml` connection, as the
+/// runtime keeps the value stored in its place; in a `comm.test`, whose probe reads the value it is
+/// given, and in a `comm.apply` of a protocol that `runtime.toml` configures, which takes the text
+/// as it is given, it is one. A Unix socket, a serial line and a loopback address stay on this
+/// computer.
 #[must_use]
-pub(crate) fn secret_refusal(endpoint: &str, params: &Value) -> Option<String> {
+pub(crate) fn secret_refusal(endpoint: &str, entry: &str, request: &Value) -> Option<String> {
     let endpoint = endpoint.trim();
     let remote = endpoint.starts_with("tcp://")
         && address::endpoint_host(endpoint).is_some_and(|host| !address::is_loopback(&host));
     if remote {
-        secret_field(params)
+        let protocol = request
+            .get("protocol")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let marker_kept = entry == "comm.apply"
+            && trust_runtime::control::comm_apply_keeps_stored_secrets(protocol);
+        secret_field(request.get("params").unwrap_or(&Value::Null), marker_kept)
     } else {
         None
     }
 }
 
-/// The first key that holds a secret text that is not blank, at any depth of `params`.
-fn secret_field(params: &Value) -> Option<String> {
+/// The first key that holds a secret text that is not blank, at any depth of `params`; the marker
+/// `<redacted>` is none where `marker_kept`.
+fn secret_field(params: &Value, marker_kept: bool) -> Option<String> {
     match params {
         Value::Object(values) => values.iter().find_map(|(key, value)| {
             let secret = trust_runtime::security::is_secret_param_key(key.trim())
-                && value.as_str().is_some_and(|text| !text.trim().is_empty());
+                && value.as_str().is_some_and(|text| {
+                    let blank = text.trim().is_empty();
+                    let kept = marker_kept && text == trust_runtime::security::SECRET_MARKER;
+                    !(blank || kept)
+                });
             if secret {
                 Some(key.clone())
             } else {
-                secret_field(value)
+                secret_field(value, marker_kept)
             }
         }),
-        Value::Array(values) => values.iter().find_map(secret_field),
+        Value::Array(values) => values
+            .iter()
+            .find_map(|value| secret_field(value, marker_kept)),
         _ => None,
     }
 }

@@ -5552,6 +5552,17 @@ Server-observed transport identity determines whether a credential channel is
 trusted; a caller cannot self-assert trusted status. Secret-bearing input on an
 untrusted channel is rejected before mutation. Responses, diagnostics, and
 audit records may report secret-field presence but never secret values.
+The marker `<redacted>` bears no secret ("Fleet endpoint parameters" below): a
+request for an `io.toml` instance whose secret-keyed values are the marker
+passes an untrusted channel, since the runtime keeps the value stored in the
+marker's place by the rules below, so that nothing secret travels, and a
+secret typed over the marker is refused there as any other. A `comm.test`,
+whose probe reads the value it is given, and a protocol that `runtime.toml`
+configures, which keeps no stored value by the marker, count the marker as a
+secret on an untrusted channel. (14 December 2026, checklist G580: an MQTT
+connection's form that kept its stored password could not be applied at a
+runtime on another computer, since the editor and the runtime both counted the
+marker as a secret.)
 Authorization and complete request validation precede mutation. Field errors
 are stable and cause no configuration write to be attempted.
 
