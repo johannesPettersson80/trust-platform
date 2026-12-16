@@ -476,7 +476,11 @@ impl PlantSection {
             "integrator_dead_time" => {
                 let dead_time_s = finite(
                     "plants.parameters.dead_time_s",
-                    self.parameters.dead_time_s.unwrap_or(0.0),
+                    self.parameters.dead_time_s.ok_or_else(|| {
+                        RuntimeError::InvalidConfig(
+                            "integrator_dead_time requires dead_time_s".into(),
+                        )
+                    })?,
                 )?;
                 if dead_time_s < 0.0 {
                     return invalid("delayed integrator dead time must be >= 0");

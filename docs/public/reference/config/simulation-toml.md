@@ -171,7 +171,7 @@ the default; every number is finite.
 | `first_order` | 1 → 1 | 1 | `time_constant_s` (required, > 0), `gain`, `input_bias`, `output_bias` |
 | `first_order_dead_time` | 1 → 1 | 1 | those of `first_order`, `dead_time_s` (`0`, ≥ 0, at most 99997 plant steps), `initial_delayed_input` (`input_bias`) |
 | `integrator` | 1 → 1 | 1 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`), `state_minimum` and `state_maximum` (no limit; the minimum not above the maximum, and `initial_state` within them), which hold the state at the end of each plant step |
-| `integrator_dead_time` | 1 → 1 | 1 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`), `dead_time_s` (`0`, ≥ 0, at most 99997 plant steps), `initial_delayed_input` (required) |
+| `integrator_dead_time` | 1 → 1 | 1 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`), `dead_time_s` (required, ≥ 0, at most 99997 plant steps), `initial_delayed_input` (required) |
 | `second_order` | 1 → 1 | 2 | `natural_frequency_rad_s` (required, > 0), `damping_ratio` (required, ≥ 0), `gain`, `input_bias`, `output_bias` |
 | `piecewise_linear` | 1 → 1 | 0 | `input_points` (required, at least two, increasing), `output_points` (required, as many) |
 | `gravity_tank` | 1 → 1 | 1 | `area_m2` (required, > 0), `outflow_coefficient_m2_sqrt_m_per_s` (required, ≥ 0) |

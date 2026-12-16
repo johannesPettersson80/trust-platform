@@ -341,7 +341,7 @@ fn a_plants_settings_are_named_below_the_list_of_plants() {
              overshoots, 1 rises fastest without overshoot, and above 1 rises slower still.",
             "- **`dead_time_s`** · number: The dead time in seconds before a command reaches the \
              model: a finite number of at least 0, not rounded to whole steps, and at most 99997 \
-             plant steps, so 9999.7 s at a step of 100 ms. Default: `0`.",
+             plant steps, so 9999.7 s at a step of 100 ms.",
             "- **`friction_smoothing_rad_s`** · number: The speed in radians per second over which \
              the Coulomb friction builds up from standstill, so that the joint's friction is \
              defined at rest.",

@@ -184,7 +184,7 @@ pub(super) struct PlantParametersSection {
     pub(super) input_delays_s: Option<Vec<f64>>,
     /// The dead time in seconds before a command reaches the model: a finite number of at least 0,
     /// not rounded to whole steps, and at most 99997 plant steps, so 9999.7 s at a step of 100 ms.
-    /// For `first_order_dead_time` and `integrator_dead_time`. Absent: `0`.
+    /// `integrator_dead_time` needs it; for `first_order_dead_time` absent means `0`.
     pub(super) dead_time_s: Option<f64>,
     /// The input that the model sees until the first command has passed the dead time: a finite
     /// number. `integrator_dead_time` needs it; for `first_order_dead_time` absent means

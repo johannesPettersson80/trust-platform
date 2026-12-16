@@ -208,7 +208,7 @@ fn the_first_state_is_the_output_less_output_bias_for_the_integrating_and_second
         (
             "integrator_dead_time",
             "[1.0]",
-            "initial_delayed_input = 0.0",
+            "dead_time_s = 0.5\ninitial_delayed_input = 0.0",
             3.0,
         ),
         (

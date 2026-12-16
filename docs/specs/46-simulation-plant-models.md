@@ -723,7 +723,7 @@ y = x_next
 model. It has one input, one output, and one process state.
 
 It accepts all `first_order` parameters plus nonnegative finite
-`dead_time_s`. Delayed input uses the most recent command sample whose timestamp
+`dead_time_s`, which defaults to zero. Delayed input uses the most recent command sample whose timestamp
 is less than or equal to `t - dead_time_s`. Before such a sample exists, the
 configured `initial_delayed_input`, defaulting to `input_bias`, is used.
 
@@ -768,7 +768,9 @@ them.)
 A scalar integrator with command transport delay. It has one input, one output
 and one state. `gain`, `input_bias` and `output_bias` use the integrator defaults.
 `dead_time_s` is required, finite and nonnegative; `initial_delayed_input` is
-required and finite.
+required and finite. A file that leaves either out is rejected. (16 December
+2026, checklist G613: the runtime ran a delayed integrator without
+`dead_time_s` with a dead time of zero.)
 
 ```text
 dx/dt = gain * (u(t - dead_time_s) - input_bias)
