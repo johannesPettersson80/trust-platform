@@ -62,9 +62,9 @@ fn start(tank: u16, transmitter: u16, zero: bool) -> runtime_process::Runtime {
     ExampleRuntime::new(EXAMPLE)
         .edit_source("runtime.toml", "127.0.0.1:4001", tank_address)
         .edit_source("runtime.toml", "127.0.0.1:4002", transmitter_address)
-        .edit_source("src/tank_monitor.st", "LocalPort := 4001", leak(tank_port))
+        .edit_source("src/main.st", "LocalPort := 4001", leak(tank_port))
         .edit_source(
-            "src/tank_monitor.st",
+            "src/main.st",
             "RemotePort := 4002",
             leak(format!("RemotePort := {transmitter}")),
         )
