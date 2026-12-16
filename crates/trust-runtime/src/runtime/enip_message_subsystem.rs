@@ -16,7 +16,7 @@ use trust_runtime_services::events::EnipRecord;
 
 use super::link_subsystem::{LinkReading, LinkState};
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
-use super::socket_subsystem::{buffer_at, count, read, write};
+use super::socket_subsystem::{buffer_at, buffer_variable, count, read, write, Written};
 use crate::enip::{Allow, BlockState, Done, Failure, Machine, Message, Outcome, Service, Snapshot};
 use crate::value::{EnumValue, Value};
 
@@ -82,6 +82,22 @@ impl Members {
             starts: member("Starts"),
         }
     }
+
+    /// The outputs the runtime writes, each by its declared name (§6 item 2).
+    fn outputs(&self) -> [(&'static str, Option<Located>); 10] {
+        [
+            ("Busy", self.busy),
+            ("Done", self.done),
+            ("Error", self.error),
+            ("ErrorID", self.error_id),
+            ("LastError", self.last_error),
+            ("Status", self.status),
+            ("ExtStatus", self.ext_status),
+            ("Received", self.received),
+            ("DataType", self.data_type),
+            ("State", self.state),
+        ]
+    }
 }
 
 /// A `Comm.EnipMessage` of the program: where its members lie in the program it was found in, and
@@ -114,6 +130,8 @@ pub(super) struct EnipMessageSubsystem {
     blocks: Vec<Block>,
     /// What the blocks' links recorded since the runtime last took it.
     records: Vec<EnipRecord>,
+    /// What the runtime wrote into the blocks since it last took it, for a cycle trace (§10).
+    written: Vec<Written>,
 }
 
 impl EnipMessageSubsystem {
@@ -139,15 +157,38 @@ impl EnipMessageSubsystem {
     }
 
     /// Runs the program's blocks after the inputs are read and before the program runs. A
-    /// program without the block is skipped.
-    pub(super) fn apply(&mut self, program: &mut dyn ProgramWrite) {
+    /// program without the block is skipped. With `record`, what it writes into the blocks is kept
+    /// for [`Self::take_written`] (§10).
+    pub(super) fn apply(&mut self, program: &mut dyn ProgramWrite, record: bool) {
         if !self.find_blocks(&*program) {
             return;
         }
         for block in &mut self.blocks {
-            block.run(program);
+            block.run(program, record.then_some(&mut self.written));
             self.records.extend(block.machine.take_records());
         }
+    }
+
+    /// What the runtime wrote into the blocks since the last call, oldest first: for each block,
+    /// the bytes it put into `Data`, then each output whose value it changed (§10).
+    pub(super) fn take_written(&mut self) -> Vec<Written> {
+        std::mem::take(&mut self.written)
+    }
+
+    /// Replaces the thread of every block with a stand-in that holds its message and answers none
+    /// until the sender it gives is dropped, for a test of §7 item 4.
+    #[cfg(test)]
+    pub(super) fn hold_workers(&mut self) -> Vec<std::sync::mpsc::Sender<()>> {
+        self.blocks
+            .iter_mut()
+            .map(|block| block.machine.hold_worker())
+            .collect()
+    }
+
+    /// Whether the thread of every block has ended, which a test of §7 item 4 waits for.
+    #[cfg(test)]
+    pub(super) fn workers_ended(&self) -> bool {
+        self.blocks.iter().all(|block| block.machine.worker_ended())
     }
 
     /// What the blocks' links recorded since the last call, oldest first, for the event store.
@@ -231,8 +272,12 @@ impl Block {
     }
 
     /// One scan of the block (§6): a message the call started, the outcome of the thread, and the
-    /// write, when the program called the block since the last.
-    fn run(&mut self, program: &mut dyn ProgramWrite) {
+    /// write, when the program called the block since the last. `written`, when given, takes what
+    /// the runtime wrote: the bytes into `Data`, then each output whose value changed (§10).
+    fn run(&mut self, program: &mut dyn ProgramWrite, mut written: Option<&mut Vec<Written>>) {
+        let before = written
+            .is_some()
+            .then(|| self.members.outputs().map(|(_, at)| read(&*program, at)));
         let starts = count(&*program, self.members.starts);
         if starts != self.last_starts {
             self.last_starts = starts;
@@ -247,7 +292,15 @@ impl Block {
         let calls = count(&*program, self.members.calls);
         if calls != self.last_calls {
             self.last_calls = calls;
-            self.deliver(program);
+            self.deliver(program, written.as_deref_mut());
+        }
+        if let (Some(written), Some(before)) = (written, before) {
+            for ((name, at), old) in self.members.outputs().into_iter().zip(before) {
+                if read(&*program, at) != old {
+                    let path = format!("{}.{name}", self.path);
+                    written.push(Written::Output(SmolStr::new(path)));
+                }
+            }
         }
     }
 
@@ -327,10 +380,11 @@ impl Block {
 
     /// Writes the block's outputs, and a read's bytes into `Data`, as the program's call finds
     /// them (§6 item 2): `Done` is TRUE for this write only, when the message just succeeded.
-    fn deliver(&mut self, program: &mut dyn ProgramWrite) {
+    /// `written`, when given, takes the bytes, by the variable that `Data` names (§10).
+    fn deliver(&mut self, program: &mut dyn ProgramWrite, written: Option<&mut Vec<Written>>) {
         let members = self.members;
         let outcome = self.outcome.take().map(|outcome| match outcome {
-            Ok(done) => put_bytes(program, members, done),
+            Ok(done) => put_bytes(program, members, done, written),
             Err(failure) => Err(failure),
         });
         let busy = outcome.is_none() && self.machine.busy();
@@ -409,11 +463,13 @@ impl Block {
 
 /// Puts a read's bytes into `Data` (§6 item 3): none when `Data` holds fewer bytes than came, which
 /// fails the message with `NoRoom`, nor when it is out of reach (`NoBuffer`). The bytes put, as
-/// the number `Received` gives.
+/// the number `Received` gives. `written`, when given, takes them as a write of part of the
+/// variable that `Data` names, from its first element (§10).
 fn put_bytes(
     program: &mut dyn ProgramWrite,
     members: Members,
     done: Done,
+    written: Option<&mut Vec<Written>>,
 ) -> Result<(Done, u32), Failure> {
     if done.bytes.is_empty() {
         return Ok((done, 0));
@@ -426,6 +482,17 @@ fn put_bytes(
         return Err(Failure::no_buffer(
             trust_runtime_core::sockets::buffer::OutOfReach::OutsideArea.why(),
         ));
+    }
+    // A checked reference names the whole of a declared array of bytes, as truST's pointers are
+    // typed and have no arithmetic (specification 02 §4.2), so its variable is found.
+    if let Some(written) = written
+        && let Some((path, type_name)) = buffer_variable(&*program, buffer)
+    {
+        written.push(Written::Bytes {
+            path,
+            type_name,
+            bytes: done.bytes.clone(),
+        });
     }
     let received = u32::try_from(done.bytes.len()).unwrap_or(u32::MAX);
     Ok((done, received))
@@ -486,3 +553,6 @@ fn blocks_of<P: ProgramRead + ?Sized>(program: &P) -> Vec<(SmolStr, Located)> {
     });
     found
 }
+
+#[cfg(test)]
+mod tests;

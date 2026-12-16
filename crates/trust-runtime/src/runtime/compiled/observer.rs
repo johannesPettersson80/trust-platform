@@ -394,15 +394,22 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 // The EtherNet/IP connections give their values and qualities to the program's
                 // globals, and its `Comm.EnipMessage` blocks start and finish their messages
                 // (specification 50 §5 item 4, §6); what their links recorded goes into the event
-                // store (§8 item 2).
+                // store (§8 item 2). A recording keeps what the runtime wrote into the globals and
+                // the blocks as changes of this cycle (§10).
                 let mut enip_records = Vec::new();
-                if let Some(enip) = self.enip.as_deref_mut() {
-                    enip.apply_inputs_compiled(variables)?;
-                    enip_records.extend(enip.take_records());
-                }
-                if let Some(messages) = self.enip_messages.as_deref_mut() {
-                    messages.apply(&mut Access(variables));
-                    enip_records.extend(messages.take_records());
+                {
+                    let mut recordings = recordings(&mut self.trace, &mut self.flight);
+                    if let Some(enip) = self.enip.as_deref_mut() {
+                        let written =
+                            enip.apply_inputs_compiled(variables, !recordings.is_empty())?;
+                        record_link_writes(&mut recordings, &written, &*variables);
+                        enip_records.extend(enip.take_records());
+                    }
+                    if let Some(messages) = self.enip_messages.as_deref_mut() {
+                        messages.apply(&mut Access(variables), !recordings.is_empty());
+                        record_link_writes(&mut recordings, &messages.take_written(), &*variables);
+                        enip_records.extend(messages.take_records());
+                    }
                 }
                 if let Some(debug) = &self.debug {
                     for record in enip_records {

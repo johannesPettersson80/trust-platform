@@ -8,6 +8,7 @@ use trust_runtime_core::native::variables::CompiledVariables;
 use trust_runtime_services::events::EnipRecord;
 
 use super::link_subsystem::{LinkReading, LinkState};
+use super::socket_subsystem::Written;
 use crate::enip::{Bridge, Link, Standing, Worker};
 use crate::error::RuntimeError;
 
@@ -35,15 +36,20 @@ impl EnipSubsystem {
     }
 
     /// Puts what each connection's worker holds into the program's globals, after the scan's
-    /// inputs are read (§5 item 4).
+    /// inputs are read (§5 item 4). With `record`, the globals whose value it changed, for a
+    /// cycle trace (§10).
     pub(super) fn apply_inputs_compiled(
         &mut self,
         variables: &mut dyn CompiledVariables,
-    ) -> Result<(), RuntimeError> {
+        record: bool,
+    ) -> Result<Vec<Written>, RuntimeError> {
+        let mut changed = Vec::new();
         for connection in &mut self.connections {
-            connection.bridge.apply_inputs(variables)?;
+            connection
+                .bridge
+                .apply_inputs(variables, record.then_some(&mut changed))?;
         }
-        Ok(())
+        Ok(changed.into_iter().map(Written::Output).collect())
     }
 
     /// Takes what the program wrote into the globals of the writing points, after its scan and

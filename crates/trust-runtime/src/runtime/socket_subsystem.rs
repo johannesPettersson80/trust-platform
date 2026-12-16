@@ -20,7 +20,7 @@ mod traffic;
 mod written;
 
 pub use self::traffic::{new_traffic, LinkView, SharedTraffic, TrafficStore};
-pub(super) use self::written::Written;
+pub(super) use self::written::{buffer_variable, Written};
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

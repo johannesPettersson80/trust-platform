@@ -120,7 +120,9 @@ impl Rig {
 
     /// The scan's inputs: the runtime puts the values and the qualities into the globals.
     fn inputs(&mut self) {
-        self.bridge.apply_inputs(&mut self.globals).expect("inputs");
+        self.bridge
+            .apply_inputs(&mut self.globals, None)
+            .expect("inputs");
     }
 
     /// The scan's outputs: the runtime takes what the program wrote.
@@ -600,4 +602,45 @@ fn stopping_ends_the_session_and_records_a_close_without_a_cause() {
     assert_eq!(closed.event, EnipEvent::Closed);
     assert_eq!(closed.error, None);
     assert!(closed.open_ms.is_some());
+}
+
+/// Catches a change list that names a global the scan wrote with the value it already held, one
+/// that misses a change or names the quality before the value, and one that is not asked for
+/// without a recording (§10 item 3): the globals start `-1` and `Stale`; the scans until the
+/// value 10 is there name `speed` and then `speed_quality`, each once, whichever scan brought
+/// each; three more scans with the same value name nothing; and the value 11 names `speed` alone.
+#[test]
+fn the_bridge_names_the_globals_it_changed_and_only_those() {
+    let controller = Controller::start(0);
+    controller.add("Speed", DataType::Atomic(code::DINT), 4, dints(&[10]), true);
+    let point = dint_point("speed", "speed_quality", "Speed", Access::Read);
+    let mut rig = Rig::new(controller, NORMAL, &[point]);
+    let mut first = Vec::new();
+    wait_until("the first value", || {
+        rig.bridge
+            .apply_inputs(&mut rig.globals, Some(&mut first))
+            .expect("inputs");
+        rig.get("speed") == Value::DInt(10) && rig.quality("speed_quality") == 1
+    });
+    let named: Vec<&str> = first.iter().map(SmolStr::as_str).collect();
+    assert_eq!(named, ["speed", "speed_quality"]);
+
+    let mut again = Vec::new();
+    for _ in 0..3 {
+        rig.bridge
+            .apply_inputs(&mut rig.globals, Some(&mut again))
+            .expect("inputs");
+    }
+    assert!(again.is_empty(), "{again:?}");
+
+    rig.controller.set_bytes("Speed", dints(&[11]));
+    let mut second = Vec::new();
+    wait_until("the second value", || {
+        rig.bridge
+            .apply_inputs(&mut rig.globals, Some(&mut second))
+            .expect("inputs");
+        rig.get("speed") == Value::DInt(11)
+    });
+    let named: Vec<&str> = second.iter().map(SmolStr::as_str).collect();
+    assert_eq!(named, ["speed"]);
 }

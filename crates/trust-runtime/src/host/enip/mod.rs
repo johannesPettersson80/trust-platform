@@ -9,7 +9,7 @@ mod config;
 mod cyclic;
 mod failure;
 #[cfg(test)]
-mod fake;
+pub(crate) mod fake;
 mod layout;
 mod message;
 mod record;

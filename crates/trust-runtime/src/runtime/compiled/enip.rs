@@ -38,6 +38,15 @@ impl CompiledRuntime {
         self.record_enip_events();
     }
 
+    /// The program's `Comm.EnipMessage` blocks, for a test that holds their workers (specification
+    /// 50 §7 item 4).
+    #[cfg(test)]
+    pub(in crate::runtime) fn enip_messages_mut(
+        &mut self,
+    ) -> &mut super::super::enip_message_subsystem::EnipMessageSubsystem {
+        &mut self.enip_messages
+    }
+
     /// Hands what the EtherNet/IP links recorded outside a scan to the event store at the current
     /// logical time (specification 50 §8 item 2).
     pub(super) fn record_enip_events(&mut self) {

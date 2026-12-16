@@ -198,12 +198,16 @@ impl Bridge {
     /// yet, or is older than the quality allows, keeps the global's last value, and a
     /// `read_write` point does not overwrite the global while the program's write waits.
     ///
+    /// `changed`, when given, takes the name of each global whose value the runtime changed, a
+    /// point's and a quality's, for a cycle trace (§10).
+    ///
     /// # Errors
     ///
     /// The error of a global the program does not take the value into.
     pub fn apply_inputs(
         &mut self,
         variables: &mut dyn CompiledVariables,
+        mut changed: Option<&mut Vec<SmolStr>>,
     ) -> Result<(), RuntimeError> {
         let now = Instant::now();
         let taken: Vec<(Option<Value>, Quality)> = {
@@ -224,7 +228,16 @@ impl Bridge {
         };
         for (slot, (value, quality)) in self.points.iter_mut().zip(taken) {
             if let Some(value) = value {
+                let held = changed
+                    .is_some()
+                    .then(|| variables.read(&slot.global))
+                    .transpose()?;
                 variables.write(&slot.global, value.clone())?;
+                if let (Some(changed), Some(held)) = (changed.as_deref_mut(), held)
+                    && held != value
+                {
+                    changed.push(slot.global.0.clone());
+                }
                 slot.baseline = Some(value);
             }
             if let Some(target) = &mut slot.quality
@@ -237,14 +250,21 @@ impl Bridge {
                         _ => continue,
                     },
                 };
-                variables.write(
-                    &target.global,
-                    Value::Enum(Box::new(EnumValue::from_canonical_parts(
-                        type_name.clone(),
-                        SmolStr::new(quality.name()),
-                        quality.value(),
-                    ))),
-                )?;
+                let held = changed
+                    .is_some()
+                    .then(|| variables.read(&target.global))
+                    .transpose()?;
+                let value = Value::Enum(Box::new(EnumValue::from_canonical_parts(
+                    type_name.clone(),
+                    SmolStr::new(quality.name()),
+                    quality.value(),
+                )));
+                variables.write(&target.global, value.clone())?;
+                if let (Some(changed), Some(held)) = (changed.as_deref_mut(), held)
+                    && held != value
+                {
+                    changed.push(target.global.0.clone());
+                }
                 target.type_name = Some(type_name);
                 target.written = Some(quality);
             }
