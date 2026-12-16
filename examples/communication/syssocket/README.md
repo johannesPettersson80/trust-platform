@@ -44,7 +44,7 @@ calls make.
     ```text
     Wrote ./program.tpi
     Wrote ./build/install.x86_64-unknown-linux-gnu.bin for trust-runtime ctl install
-    Debug image 535420 bytes: code 98115, read-only data 303, starting memory 293232
+    Debug image 536780 bytes: code 98931, read-only data 303, starting memory 293232
     ```
 
     The sources are the four files of `src` and the three libraries that `trust-lsp.toml` names:
