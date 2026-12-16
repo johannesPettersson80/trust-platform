@@ -1355,10 +1355,12 @@ backing and on the wire (`types::pack`), as a structure's declared relative addr
 ### 7.3 References
 
 A `Ref` is 16 bytes: area id (u8), kind (u8: 0 null, 1 variable, 2 instance, 3 character, 4
-pointer, 5 a string's bytes), character index (u16: the 1-based index of a character reference,
-the index from 0 of the first byte that a reference to a string's bytes names, 0 otherwise), offset
-(u32: the target's first byte in the area), extent (u32: the bytes the target spans), generation
-(u32: the installation generation of specification 34 UPDATE-04). A dereference checks that the area exists,
+pointer, 5 a string's bytes), generation (u16: the generation the reference was taken in, 1 for
+every reference a compiled program takes), offset (u32: the target's first byte in the area),
+extent (u32: the bytes the target spans), position (u32: where the target lies in what the
+reference names: the 1-based index of a character reference, the index from 0 of the first byte
+that a reference to a string's bytes names, for a pointer the bytes from its object's first byte to
+its target, 0 otherwise). A dereference checks that the area exists,
 that offset + extent lies inside it, and that the generation is the current one; an online change
 repoints or nulls references by its copy plan (§12.2). Every reference a compiled program takes
 carries generation 1, and the kernel interface of §8.2 carries no generation: the references a
@@ -1413,19 +1415,23 @@ since the starting memory cannot hold where a variable lies. An interface's refe
 instance and the extent of the type it was taken as, which may be a base of the instance's class;
 a call through it reads the class id the instance holds, and views the instance as that class's
 type where its area holds it, so the class id, not the extent, says what lies there. Two references
-are equal when they name the same variable or instance, whatever extent each carries.
+are equal when they name the same variable or instance, whatever extent each carries; two pointers
+are equal when they point at the same place, whatever object each reaches.
 
-A pointer (kind 4) names the object it points at from where it points to the object's end
-(specification 02 §4.2): its offset is the `T` it points at, and its extent the bytes from there to
-the end of the variable `ADR` named, or, for an element of an array, of the array. `ADR(x)` takes
-`x`'s bytes; `ADR(a[k])` the array's bytes from element `k`; `ADR(p[i])` the bytes of `p`'s object
-from its element `i`. A dereference reaches the `T` at the offset, which the extent must hold; a
-reference of any other kind spans exactly its target. `p[i]` takes the reference to the element `i`
-places of `SIZEOF(T)` bytes on (`lib::pointer_index`): from 0 to the extent's last whole `T`, with
-the extent that is left from there; any other index ends the scan with `IndexOutOfBounds`, its
-details the index, 0 and the last index, before any read or write, and a `NULL` pointer with
-`NullReference`. `p[i]` of a pointer to a string's bytes (kind 5 and 6, below) moves its character
-index by `i` elements as far as the capacity. Under the CODESYS profile `ADR(a)` of an array bound to
+A pointer (kind 4) names the whole object it points into, from the object's first byte to its end
+(specification 02 §4.2): its offset is the `T` it points at, its extent the bytes from there to the
+end of the object, and its position the bytes from the object's first byte to there. The object is
+the variable `ADR` named or, for an element of an array, the array. `ADR(x)` takes `x`'s bytes, its
+position 0; `ADR(a[k])` the array's bytes, pointing at element `k` (`lib::reach`); `ADR(p[i])` the
+bytes of `p`'s object, pointing at its element `i`. A dereference reaches the `T` at the offset,
+which the extent must hold; a reference of any other kind spans exactly its target. `p[i]` takes the
+reference to the element `i` places of `SIZEOF(T)` bytes on from the target, or back from it when
+`i` is negative (`lib::pointer_index`): from minus the whole `T`s that the position holds to the
+extent's last whole `T`, with the extent and the position that are left from there; any other index
+ends the scan with `IndexOutOfBounds`, its details the index, the first index and the last index,
+before any read or write, and a `NULL` pointer with `NullReference`. `p[i]` of a pointer to a
+string's bytes (kind 5 and 6, below) moves its character index by `i` elements, from the string's
+first element to its capacity. Under the CODESYS profile `ADR(a)` of an array bound to
 a `POINTER TO BYTE` is a pointer to the array's first byte with the array's bytes as its extent
 (docs/IEC_DEVIATIONS.md DEV-039), which `p[i]` reaches byte by byte.
 
@@ -1569,7 +1575,9 @@ kernel makes the records from the table when it loads the image, each with the t
 the rest 0, keeps them for the program's life, and reads them after an activation, whether it
 returned or faulted, to report them as specification 48 RU-49 and specification 11's events say. A
 release image calls no clock, and its kernel gives it no records. The
-interface is version 8 since `clock` and `rust_times` (18 November 2026, specification 48 RU-49);
+interface is version 9 since the layout of a reference gives a pointer the place of its object's
+first byte (16 December 2026, §7.3: a pointer reaches the whole object it points into);
+version 8 since `clock` and `rust_times` (18 November 2026, specification 48 RU-49);
 version 7 since `interval_ns` (15 November 2026, specification 48 RU-16); version 6
 since the fault code `RustFault` (15 November 2026, specification 48 RU-14, Appendix A); version 5
 since `wall_clock` (25 October 2026, N11: the bytecode
@@ -2055,11 +2063,13 @@ The rules are those of specification 11 §6.7.1, applied to the areas:
   - a reference, a pointer or an interface value names the same variable or instance in the new
     program when the new program has it with the type the reference names (an element of an array
     at the same index, a character of a text at the same index when the new text has it), and is
-    `NULL` otherwise. A pointer that reaches past its target to the end of an array (§7.3), and
-    whose target is the array's element type, reaches to the end of the new program's array from the
-    same element; one that reaches past its target otherwise is `NULL`, among them a
-    `POINTER TO BYTE` that holds the address of an array of another element type (specification 02
-    §4.4), which names no element of the new array.
+    `NULL` otherwise. A pointer whose object is an array (§7.3), and whose target is the array's
+    element type, names the element at the same indices in the new program's array and reaches the
+    whole of the new array, from its first element to its last, so that an array that grew or lost
+    elements gives it more or fewer of them on either side of its target; one whose object is more
+    than its target otherwise is `NULL`, among them a `POINTER TO BYTE` that holds the address of an
+    array of another element type (specification 02 §4.4), which names no element of the new
+    array.
 - **Anything else** keeps the new program's starting value: a new variable, a value the new type
   does not hold.
 
@@ -2537,6 +2547,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.68 | 12 December 2026 | §4.6: linux-armhf's bundle is built on a linux-x64 runner, not in an ARMv7 container, whose emulated 32-bit programs could not read ext4's folders: the runner's compiler builds its libraries, rustup's ARMv7 compiler, which the bundle carries, its procedural macro library in `cross`'s ARMv7 image, and the release's own ARMv7 `trust-runtime` writes it, the ARMv7 programs under QEMU's user emulation. The bundle's sizes with linux-armhf's, measured: the bundle file about 185 to 285 MB and the installed bundle about 605 to 835 MB (linux-armhf 282 MB and 831 MB). `trust-runtime toolchain bundle` refuses a folder whose compiler is one for another platform's computers. |
 | 0.69 | 14 December 2026 | CODESYS's pointer and type forms (the owner's decisions of 11 December 2026): §7.3, a pointer names its object from where it points to the object's end, `p[i]` takes the element `i` places on through `lib::pointer_index`, and an index outside the object is `IndexOutOfBounds`; under the CODESYS profile `ADR` of an array bound to a `POINTER TO BYTE` reaches the array's bytes (DEV-039); §6.2, `__XINT`, `__UXINT` and `__XWORD` are stored in 8 bytes on every target and kept in 32 bits on a 32-bit target by the library's checks; §12.2, a pointer into an array reaches the new array's end after an online change. |
 | 0.70 | 16 December 2026 | §12.2 made exact for the pointer forms of 0.69: a pointer reaches from an element to the new array's end only when its target is the array's element type; a `POINTER TO BYTE` that holds the address of an array of another element type is `NULL` after an online change. §6.2: the 32-bit checks of `__XINT`, `__UXINT` and `__XWORD` are not built yet; `SIZEOF` gives the address width. |
+| 0.71 | 16 December 2026 | A pointer reaches the whole object it points into, from the object's first byte to its end (the owner, 16 December 2026: `p[-1]` is valid inside the same array, as CODESYS reads it; outside the object it is `IndexOutOfBounds`): §7.3, a pointer's position, the bytes from its object's first byte to its target, joins its offset and extent, and `p[i]` takes an index from minus the whole elements that the position holds to the extent's last whole element, with the details the index, the first index and the last; two pointers are equal when they point at the same place. The reference keeps its 16 bytes and gives the room to the position: its generation is 16 bits and its character index, now the position, 32. §8.2: the kernel interface version 9, since the layout of a reference is part of the interface. §12.2: a pointer into an array reaches the whole new array after an online change. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |
