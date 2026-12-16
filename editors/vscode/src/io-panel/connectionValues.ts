@@ -24,6 +24,15 @@ export type ConnectionRead =
   | { readonly connected: true; readonly state: unknown }
   | { readonly connected: true; readonly failure: NetworkCanvasRuntimeFailure };
 
+/** Whether two statuses name the same target, as the language server is asked about it. */
+function sameTarget(first: ConnectionTarget, second: ConnectionTarget): boolean {
+  return (
+    first.runtimeMode === second.runtimeMode &&
+    first.endpoint === second.endpoint &&
+    (first.projectEndpoint ?? "") === (second.projectEndpoint ?? "")
+  );
+}
+
 function target(status: ConnectionTarget): object {
   return {
     runtimeMode: status.runtimeMode,
@@ -64,7 +73,8 @@ export async function actOverConnection(
 export class ConnectionReader<R = ConnectionRead> {
   private timer: NodeJS.Timeout | undefined;
   private following: ConnectionTarget | undefined;
-  /** Counts the stops, so that a request that ran across one neither shows its answer nor reads again. */
+  /** Counts the stops and the changes of target, so that a request that ran across one neither shows its answer nor
+   * reads again. */
   private generation = 0;
 
   constructor(
@@ -83,6 +93,11 @@ export class ConnectionReader<R = ConnectionRead> {
     if (!visible || status?.windowConnection !== true) {
       this.stop();
       return;
+    }
+    // Another runtime: the answer in flight is the old one's, so it is dropped as a stop drops it, and the reading
+    // starts again on the new one.
+    if (this.following && !sameTarget(this.following, status)) {
+      this.stop();
     }
     this.following = status;
     if (!this.timer) {

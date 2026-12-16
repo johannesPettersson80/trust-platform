@@ -88,4 +88,28 @@ suite("Live Values connection reader", () => {
     assert.strictEqual(asked.length, 3, "only the new reading goes on");
     reader.stop();
   });
+
+  // Catches the rows of one runtime shown as another's, which Write and Force would then act on: when the status names
+  // another runtime while a read is in flight, that read's answer is not shown, and the reading goes on with the new one.
+  test("another target drops the answer in flight and reads the new target", async () => {
+    const { reader, asked, shown, answer } = harness();
+    const other: ConnectionTarget = { ...CONNECTED, endpoint: "tcp://10.0.0.6:4840" };
+    reader.follow(CONNECTED, true);
+    await wait(20);
+    reader.follow(other, true);
+    await wait(20);
+    assert.deepStrictEqual(
+      asked.map((status) => status.endpoint),
+      [CONNECTED.endpoint, other.endpoint],
+      "the new target is read at once",
+    );
+    await answer();
+    assert.deepStrictEqual(shown, [], "the old target's answer is not shown");
+    await wait(20);
+    assert.strictEqual(asked.length, 2, "the old target is read no further");
+    await answer();
+    assert.strictEqual(shown.length, 1, "the new target's answer is shown");
+    assert.strictEqual(reader.target(), other);
+    reader.stop();
+  });
 });
