@@ -7,6 +7,9 @@
   written whole into `RxBuffer`, one per write, with the address and port it came from in
   `FromHost` and `FromPort`, and `Truncated` says when it was cut. A socket with `LocalPort` 0 takes
   only datagrams from hosts and ports that `connect` allows, and counts the others as dropped.
+  A send to the sender of a datagram that the socket took needs no entry of `connect`, as a TCP
+  server answers its client, so a UDP server answers clients whose ports the network chose; the
+  socket keeps its newest 64 senders until it closes.
   A send above 65,507 bytes fails with the new cause `DatagramTooLarge`. The runtime opens and
   keeps the socket on its network thread and opens it again after `RetryTime`, so a scan never
   waits for the network.

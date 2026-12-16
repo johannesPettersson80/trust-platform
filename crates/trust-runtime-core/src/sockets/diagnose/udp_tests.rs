@@ -16,6 +16,7 @@ fn socket(local_host: &str, local_port: u16, remote: Option<(&str, u16)>, port_o
         kind: BlockKind::UdpSocket,
         target: Some((local_host.to_string(), local_port)),
         remote: remote.map(|(host, port)| (host.to_string(), port)),
+        answers: false,
         state: Some(LinkState::Connected),
         detail: String::new(),
         last_error: String::new(),
@@ -274,5 +275,59 @@ fn a_socket_that_is_not_open_yet_says_so() {
         ]
     );
     assert_eq!(report.cause, "The socket is not open yet.");
+    assert!(network.asked.is_empty(), "{:?}", network.asked);
+}
+
+/// Catches a socket whose `RemoteHost` and `RemotePort` answer a sender it keeps given the
+/// refusal of `connect`, which its sends do not meet, not routed to that sender, or the answer
+/// given for a socket that keeps no such sender (§6 item 3).
+#[test]
+fn an_answer_to_a_sender_the_socket_keeps_needs_no_entry() {
+    let allow = lists(&["127.0.0.1:4002"], &["127.0.0.1:4002"]);
+    let mut network = Network::default().route("127.0.0.1", "127.0.0.1");
+    let block = Block {
+        answers: true,
+        ..socket("127.0.0.1", 4002, Some(("127.0.0.1", 61234)), 4002)
+    };
+    let report = diagnose(&block, &allow, &mut network);
+    assert_eq!(
+        steps(&report),
+        vec![
+            step(
+                "list",
+                true,
+                0,
+                "allowed by \"127.0.0.1:4002\"; answers 127.0.0.1:61234, which sent a datagram"
+            ),
+            step("route", true, 0, "127.0.0.1 from 127.0.0.1"),
+            step("port", true, 0, "not tested: UDP has no connection to try"),
+            step(
+                "connection",
+                true,
+                0,
+                &format!(
+                    "open since 2026-12-13T10:15:42.123456Z on 127.0.0.1, port 4002; \
+                     {NOTHING_YET}"
+                )
+            ),
+        ]
+    );
+    assert_eq!(report.cause, "The socket is open on 127.0.0.1, port 4002.");
+    assert_eq!(network.asked, ["route 127.0.0.1"]);
+
+    // The socket keeps no such sender: its sends need the entry.
+    let mut network = Network::default();
+    let block = socket("127.0.0.1", 4002, Some(("127.0.0.1", 61234)), 4002);
+    let report = diagnose(&block, &allow, &mut network);
+    assert_eq!(
+        steps(&report)[0],
+        step(
+            "list",
+            false,
+            0,
+            "allowed by \"127.0.0.1:4002\"; not allowed: 127.0.0.1:61234 is not in \
+             [runtime.sockets] connect"
+        )
+    );
     assert!(network.asked.is_empty(), "{:?}", network.asked);
 }

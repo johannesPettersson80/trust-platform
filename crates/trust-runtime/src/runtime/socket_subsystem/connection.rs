@@ -24,6 +24,7 @@ use tokio::time::Instant;
 use trust_runtime_core::sockets::cause::Failure;
 use trust_runtime_core::sockets::client::{Carried, Ends, Event};
 use trust_runtime_core::sockets::traffic::{Bytes, Direction, Limits};
+use trust_runtime_core::sockets::udp::Sources;
 use trust_runtime_core::sockets::{AddressCheck, NameCheck, SocketAllowList};
 
 use super::os_errors::{self, Doing};
@@ -188,6 +189,9 @@ struct State {
     /// bytes they hold (§6 item 2).
     datagrams: VecDeque<Datagram>,
     datagram_bytes: usize,
+    /// A UDP socket: the destinations its sends reached by a name and the senders of the
+    /// datagrams it took, from its opening to its close (§6 items 2 and 3).
+    sources: Sources,
     /// The bytes the open connection, or the last one, carried each way (§8 item 2).
     carried: Carried,
     /// When the next attempt comes, after a failed attempt or an end (§9).
@@ -263,6 +267,7 @@ impl Shared {
                 outgoing_datagram: None,
                 datagrams: VecDeque::new(),
                 datagram_bytes: 0,
+                sources: Sources::default(),
                 carried: Carried::default(),
                 next_attempt: None,
                 port_wake: None,

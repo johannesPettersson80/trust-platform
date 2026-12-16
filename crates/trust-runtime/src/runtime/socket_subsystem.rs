@@ -503,6 +503,15 @@ impl Block {
         }
     }
 
+    /// Whether the block's `RemoteHost` and `RemotePort` are a sender that its socket took a
+    /// datagram from and keeps, which its sends answer without an entry of `connect` (§6 item 3).
+    fn answers(&self) -> bool {
+        match (&self.remote, &self.connection) {
+            (Some((host, port)), Some(connection)) => connection.answers(host, *port),
+            _ => false,
+        }
+    }
+
     /// The block's link at `now` as the fleet topology lists it (specification 11 §6.8.1a,
     /// "Program socket blocks").
     fn view(&self, clock: &Clock, now: u64) -> LinkView {
@@ -521,6 +530,7 @@ impl Block {
                 .target()
                 .map(|(host, port)| (host.to_string(), port)),
             remote: self.remote.clone(),
+            answers: self.answers(),
             state: Some(state),
             last_error,
             cause: self.client.last_cause(),

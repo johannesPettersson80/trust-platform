@@ -67,6 +67,7 @@ fn failing_client(port: u16) -> (TrafficStore, Arc<Turn>, SocketAllowList) {
         kind: BlockKind::TcpClient,
         target: Some(("127.0.0.1".to_string(), port)),
         remote: None,
+        answers: false,
         state: Some(LinkState::Failed),
         last_error: format!("connection refused by 127.0.0.1:{port}"),
         cause: Cause::Refused,

@@ -3,9 +3,9 @@
 //! a second `UdpSocket` of the project, answers each request datagram to the port it came from.
 //! The monitor shows the reading and where it came from, and says that the level is unknown after
 //! 3 s without a reply, which the link does not (§6 item 3); `ctl traffic` lists each datagram with
-//! its peer, and `ctl diagnose` gives the socket's steps. With `LocalPort` 0 for the monitor's
-//! socket, the transmitter's answer is refused, as `connect` names no port that the network
-//! chooses.
+//! its peer, and `ctl diagnose` gives the socket's steps. The transmitter's answer needs no entry
+//! of `connect`, as it goes to the sender of the request (§6 item 3), so the monitor gets its
+//! answers with `LocalPort` 0 too; an answer to another port is refused.
 
 use std::net::UdpSocket;
 use std::time::{Duration, Instant};
@@ -52,6 +52,11 @@ fn leak(text: String) -> &'static str {
 /// `transmitter` in place of 4002, in `runtime.toml` and in both programs; with `zero`, the tank's
 /// socket has `LocalPort` 0.
 fn start(tank: u16, transmitter: u16, zero: bool) -> runtime_process::Runtime {
+    example(tank, transmitter, zero).start()
+}
+
+/// The example of [`start`], not started yet, which a test may edit further.
+fn example(tank: u16, transmitter: u16, zero: bool) -> ExampleRuntime {
     let tank_address = leak(format!("127.0.0.1:{tank}"));
     let transmitter_address = leak(format!("127.0.0.1:{transmitter}"));
     let tank_port = if zero {
@@ -73,7 +78,14 @@ fn start(tank: u16, transmitter: u16, zero: bool) -> runtime_process::Runtime {
             "LocalPort := 4002",
             leak(format!("LocalPort := {transmitter}")),
         )
-        .start()
+}
+
+/// The step `list` of the diagnosis of `link`, as `ctl diagnose` prints it.
+fn listed(runtime: &runtime_process::Runtime, link: &str) -> String {
+    let diagnosis = runtime.ctl(&["diagnose", link]);
+    let printed = String::from_utf8_lossy(&diagnosis.stdout).to_string();
+    assert_eq!(diagnosis.status.code(), Some(0), "{printed}");
+    printed.lines().next().unwrap_or_default().to_string()
 }
 
 /// Waits until both sockets are open, or one found its port taken.
@@ -169,6 +181,17 @@ fn the_udp_example_reads_the_level_and_knows_when_the_transmitter_goes_silent() 
         assert_eq!(events[0]["peer"], format!("127.0.0.1, port {tank}"));
         assert_eq!(events[0]["local"], format!("127.0.0.1:{tank}"));
 
+        // "What happened": the transmitter's answer to the tank's port, which `connect` does not
+        // name, goes to the sender of the request (§6 item 3), and its diagnosis says so (§8 item
+        // 4).
+        assert_eq!(
+            listed(&runtime, "udp:Transmitter.Socket"),
+            format!(
+                "list        ok        0 ms  allowed by \"{peer}\"; answers 127.0.0.1:{tank}, \
+                 which sent a datagram"
+            )
+        );
+
         // Step 8: the traffic, a datagram a line: the request out to the transmitter, the reading
         // in from it.
         let traffic = runtime.ctl_ok(&["traffic", "udp:Tank.Asker"]);
@@ -245,23 +268,68 @@ fn the_udp_example_reads_the_level_and_knows_when_the_transmitter_goes_silent() 
 }
 
 #[test]
-fn the_udp_example_with_local_port_0_gets_no_answer_because_connect_names_no_such_port() {
-    // The README's Try-it-yourself (§3 item 1, §6 item 3, §7): the monitor's socket receives on a
-    // port that the network chooses, so the transmitter's answer is a send to a port that no entry
-    // of `connect` names, and it fails with `NotAllowed` and the address it refused. Catches an
-    // answer that the list lets through, and a text that does not name the refused address.
+fn the_udp_example_with_local_port_0_gets_its_answers_on_the_port_the_network_chose() {
+    // The README's Try-it-yourself (§3 item 1, §6 item 3, §8 item 4): the monitor's socket
+    // receives on a port that the network chooses, which no entry of `connect` names; the
+    // transmitter's answer goes to the sender of the request and needs none, so the replies come,
+    // and the monitor's diagnosis says that `LocalPort` 0 needs no entry. Catches an answer that
+    // the list refuses, an answer to another port than the request's, and a `LocalPort` 0 asked
+    // for an entry.
     on_free_ports(|tank, transmitter| {
         let mut runtime = start(tank, transmitter, true);
+        sockets_open(&runtime, (tank, transmitter))?;
+        runtime.wait_until(WAIT, "the first reply", || {
+            value(&runtime, "Tank.Replies").as_u64() >= Some(1)
+        });
+        assert_eq!(value(&runtime, "Tank.LevelKnown"), true);
+        assert_eq!(value(&runtime, "Transmitter.Socket.Error"), false);
+        let events = events_of(&runtime, "udp:Tank.Asker");
+        let local = events[0]["local"]
+            .as_str()
+            .expect("where the socket receives");
+        let chosen: u16 = local
+            .strip_prefix("127.0.0.1:")
+            .and_then(|port| port.parse().ok())
+            .expect("the port the network chose");
+        assert_ne!(chosen, 0);
+        assert_eq!(value(&runtime, "Transmitter.Requester"), "127.0.0.1");
+        assert_eq!(value(&runtime, "Transmitter.RequesterPort"), chosen);
+        assert_eq!(
+            listed(&runtime, "udp:Tank.Asker"),
+            format!(
+                "list        ok        0 ms  LocalPort 0 needs no entry; allowed by \
+                 \"127.0.0.1:{transmitter}\""
+            )
+        );
+        runtime.ctl_ok(&["shutdown", "--exit"]);
+        let status = runtime.wait_for_exit(WAIT);
+        assert!(status.success(), "{status}\n{}", runtime.diagnostics());
+        Ok(())
+    });
+}
+
+#[test]
+fn the_udp_example_refuses_an_answer_to_a_port_that_sent_nothing() {
+    // The README's Try-it-yourself (§6 item 3, §7): the transmitter answers port 4003, which sent
+    // no request and which no entry of `connect` names, so each answer fails with `NotAllowed` and
+    // the text that names the entry to add, and no reply comes. A port that the system chooses is
+    // never 4003, so the test's ports are never that port. Catches an answer let through to a
+    // port that sent nothing, and a refusal with another cause or text.
+    on_free_ports(|tank, transmitter| {
+        let mut runtime = example(tank, transmitter, false)
+            .edit_source(
+                "src/level_transmitter.st",
+                "RequesterPort := Socket.FromPort;",
+                "RequesterPort := 4003;",
+            )
+            .start();
         sockets_open(&runtime, (tank, transmitter))?;
         runtime.wait_until(WAIT, "the answer refused", || {
             value(&runtime, "Transmitter.Socket.ErrorID") == "NotAllowed"
         });
-        let text = value(&runtime, "Transmitter.Socket.LastError");
-        let text = text.as_str().expect("LastError").to_string();
-        assert!(
-            text.starts_with("not allowed: 127.0.0.1:")
-                && text.ends_with(" is not in [runtime.sockets] connect"),
-            "{text}"
+        assert_eq!(
+            value(&runtime, "Transmitter.Socket.LastError"),
+            "not allowed: 127.0.0.1:4003 is not in [runtime.sockets] connect"
         );
         assert_eq!(value(&runtime, "Tank.Replies"), 0, "no reply came");
         assert_eq!(value(&runtime, "Tank.LevelKnown"), false);

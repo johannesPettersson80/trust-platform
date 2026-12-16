@@ -9,8 +9,9 @@ of each datagram.
 
 - `[runtime.sockets]` in `runtime.toml` names what the program's socket blocks may reach. A
   `Comm.UdpSocket` that receives on a port needs that port in `listen`, and each host and port that
-  it sends to needs an entry in `connect`. A block that tries anything else fails with
-  `NotAllowed`, and its error names the entry to add.
+  it sends to needs an entry in `connect`, except the sender of a datagram that it took: its answer
+  needs none, as a TCP server's answer to its client needs none. A block that tries anything else
+  fails with `NotAllowed`, and its error names the entry to add.
 - A `Comm.UdpSocket` is open while `Enable` is TRUE. A rising edge of `Send` sends the first
   `TxLength` bytes of `TxBuffer` as one datagram to `RemoteHost` and `RemotePort`. Before each
   scan, the runtime puts the next datagram that arrived into `RxBuffer`, with its length in
@@ -71,15 +72,15 @@ of each datagram.
 
     ```toml
     [runtime.sockets]
-    connect = ["127.0.0.1:4001", "127.0.0.1:4002"]
+    connect = ["127.0.0.1:4002"]
     listen = ["127.0.0.1:4001", "127.0.0.1:4002"]
     ```
 
     `listen` allows a socket to receive on a port: the tank's socket on 4001 and the simulated
     transmitter's on 4002, each on the loopback address only, which nothing outside this computer
-    can reach. `connect` allows where a send goes: the tank sends to port 4002, and the
-    transmitter answers to port 4001, the port that the request came from. Check the
-    configuration:
+    can reach. `connect` allows where a send goes: the tank sends to port 4002. The transmitter
+    answers to port 4001, the port that the request came from, and an answer to the sender of a
+    datagram needs no entry. Check the configuration:
 
     ```text
     trust-runtime validate --project .
@@ -257,9 +258,19 @@ runtime puts the oldest datagram that arrived and that no write has given the pr
 
 **The answer goes to the sender.** The simulated transmitter does not know the tank's address. It
 answers each request to the `FromHost` and `FromPort` of the datagram it just took
-(`src/level_transmitter.st`), and the runtime checks that destination against `connect` like any
-other: the entry `127.0.0.1:4001` is what allows the answer. So the tank's socket has a port of
-its own, 4001, which `connect` names.
+(`src/level_transmitter.st`). That answer needs no entry of `connect`: a socket's send to the
+address and port of a datagram that it took answers that datagram's sender, as a TCP server
+answers its client on the connection that the client opened. The runtime keeps the newest 64
+senders of each socket until the socket closes. `trust-runtime ctl --project . diagnose
+udp:Transmitter.Socket` says so in its first line, the step `list`:
+
+```text
+list        ok        0 ms  allowed by "127.0.0.1:4002"; answers 127.0.0.1:4001, which sent a datagram
+```
+
+Every other destination needs its entry, another port of the same host too. A datagram's sender
+can be forged, so a program answers only the requests that it expects, as the transmitter answers
+only a request that starts with `L`.
 
 **The message.** UDP delivers each datagram whole or not at all, and the borders of the messages
 stay: the reply `1250` is one write of 4 bytes, and the tank needs no line's end and no length to
@@ -280,30 +291,50 @@ socket opened and closed and why.
 - Let the network choose the tank's port: in `src/main.st`, change `LocalPort := 4001` to
   `LocalPort := 0`, build the project again and start the runtime. A socket with `LocalPort` 0
   needs no entry in `listen`, and it takes only datagrams from the hosts and ports that `connect`
-  allows. The tank asks, but the transmitter's answer is a send to the port that the network
-  chose, and no entry of `connect` names that port. It is refused:
+  allows, here the transmitter's. The transmitter answers the port that the network chose, which
+  needs no entry either, so the tank gets its replies as before. Read them with `trust-runtime
+  ctl --project . read Tank.Replies Tank.LevelKnown Transmitter.Requester
+  Transmitter.RequesterPort`:
 
     ```text
-    Transmitter.Socket.Error : BOOL = true
-    Transmitter.Socket.ErrorID : Comm.SocketError = "NotAllowed"
-    Transmitter.Socket.LastError : STRING[120] = "not allowed: 127.0.0.1:55818 is not in [runtime.sockets] connect"
-    Tank.Replies : UDINT = 0
-    Tank.LevelKnown : BOOL = false
+    scan=51 time_ns=5100341670 state=running quality=good
+    Tank.Replies : UDINT = 3
+    Tank.LevelKnown : BOOL = true
+    Transmitter.Requester : STRING[80] = "127.0.0.1"
+    Transmitter.RequesterPort : UINT = 38974
     ```
 
-  The port is the one the network chose in this run, so yours differs. `trust-runtime ctl --project .
-  diagnose udp:Tank.Asker` shows the socket as it opened, on `127.0.0.1, port 55818`, and that its
-  `LocalPort` 0 needs no entry:
+  `RequesterPort` is the port that the network chose in this run, so yours differs. `trust-runtime
+  ctl --project . diagnose udp:Tank.Asker` shows the socket as it opened, on that port, and that
+  its `LocalPort` 0 needs no entry:
 
     ```text
     list        ok        0 ms  LocalPort 0 needs no entry; allowed by "127.0.0.1:4002"
     route       ok        0 ms  127.0.0.1 from 127.0.0.1
     port        ok        0 ms  not tested: UDP has no connection to try
-    connection  ok        0 ms  open since 2026-12-16T06:08:38.933334Z on 127.0.0.1, port 55818, last out 2026-12-16T06:08:42.735471Z; 1 connection, 0 failures, 0 B in, 3 B out, 0 datagrams dropped
-    The socket is open on 127.0.0.1, port 55818.
+    connection  ok        0 ms  open since 2026-12-16T16:07:42.315468Z on 127.0.0.1, port 38974, last in 2026-12-16T16:07:46.215571Z, last out 2026-12-16T16:07:45.915767Z; 1 connection, 0 failures, 3 B in, 3 B out, 0 datagrams dropped
+    The socket is open on 127.0.0.1, port 38974.
     ```
 
   Change `LocalPort` back to 4001 and build again.
+
+- Answer another port: in `src/level_transmitter.st`, change `RequesterPort := Socket.FromPort;`
+  to `RequesterPort := 4003;`, build the project again and start the runtime. Port 4003 sent
+  nothing, and no entry of `connect` names it, so each answer is refused, and the tank hears
+  nothing. `trust-runtime ctl --project . read Transmitter.Socket.Error Transmitter.Socket.ErrorID
+  Transmitter.Socket.LastError Tank.Replies Tank.LevelKnown` shows it:
+
+    ```text
+    scan=54 time_ns=5400651021 state=running quality=good
+    Transmitter.Socket.Error : BOOL = true
+    Transmitter.Socket.ErrorID : Comm.SocketError = "NotAllowed"
+    Transmitter.Socket.LastError : STRING[120] = "not allowed: 127.0.0.1:4003 is not in [runtime.sockets] connect"
+    Tank.Replies : UDINT = 0
+    Tank.LevelKnown : BOOL = false
+    ```
+
+  The error names the destination and the list that would have to name it. Change the line back to
+  `RequesterPort := Socket.FromPort;` and build again.
 
 - Play the transmitter yourself, on Linux or macOS: switch the simulated transmitter off
   (`trust-runtime ctl --project . io-write %IX0.0 true`), and listen on its port with
