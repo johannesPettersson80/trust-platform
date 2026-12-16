@@ -13,7 +13,8 @@ import { fitWidth, textWidth, timeOfDay } from "../format";
 import type { AlarmColumn, AlarmFilter, AlarmRowModel, AlarmTab, DrawFrame, HmiObjectModel, ListView } from "../model";
 import { token } from "../parts";
 import { el, SvgNode, text } from "../svg";
-import { pager, PAGER_WIDTH } from "./listParts";
+import { drawNarrowAlarmList } from "./alarmListPhone";
+import { card, pager, PAGER_WIDTH } from "./listParts";
 import { say, translate } from "../speech";
 import type { Word } from "../words";
 
@@ -68,6 +69,22 @@ export function drawAlarmList(object: HmiObjectModel, frame: DrawFrame): SvgNode
   const listed = (name: AlarmTab): AlarmRowModel[] => alarms?.summary?.[name] ?? [];
   const all = listed(tab);
   const rows = sorted(filteredRows(all, view.filter), tab, view.sort);
+  // A phone display has a narrow layout of two-line rows (§4 item 5).
+  if (frame.phone) {
+    const tabs = TABS.map(({ tab: name, label }) => ({ tab: name, words: say(label), count: listed(name).length }));
+    const empty = say(TABS.find((entry) => entry.tab === tab)?.empty ?? "No alarms");
+    const count = filtering(view.filter) ? say("{count} of {total}", { count: rows.length, total: all.length }) : "";
+    return drawNarrowAlarmList(object, frame, {
+      tab,
+      view,
+      rows,
+      stale,
+      tabs,
+      chips: chipsOf(view.filter),
+      count,
+      empty,
+    });
+  }
   const stateWidth = Math.min(
     280,
     Math.max(160, Math.ceil(Math.max(0, ...rows.map((row) => textWidth(rowStateName(row, tab), 14)))) + 16),
@@ -152,21 +169,6 @@ export function drawAlarmList(object: HmiObjectModel, frame: DrawFrame): SvgNode
   });
 
   return el("g", { class: "hmi-object hmi-alarm-list", "data-stale": stale ? "true" : undefined }, children);
-}
-
-/** The list's card, its edge dashed while the data is stale (§13.6, item 8). */
-function card(width: number, height: number, stale: boolean): SvgNode {
-  return el("rect", {
-    "data-part": "card",
-    x: 0.5,
-    y: 0.5,
-    width: Math.max(0, width - 1),
-    height: Math.max(0, height - 1),
-    rx: 14,
-    fill: token("surface"),
-    stroke: stale ? token("stale") : token("border"),
-    "stroke-dasharray": stale ? "6 4" : undefined,
-  });
 }
 
 /**
@@ -294,11 +296,20 @@ function filteredRows(rows: AlarmRowModel[], filter: AlarmFilter | undefined): A
   );
 }
 
-/** The search, the quick filters and, while they keep fewer rows, how many they show of how many. */
-function filterRow(filter: AlarmFilter | undefined, shown: number, total: number, width: number): SvgNode[] {
+/** A filter chip: what it filters, the value it sets, its words and whether it is on. */
+interface FilterChip {
+  kind: string;
+  value?: string;
+  label: string;
+  selected: boolean;
+}
+
+/** The chips of the filter row: the search, the quick filters and, while a filter keeps fewer rows,
+ * Clear. */
+function chipsOf(filter: AlarmFilter | undefined): FilterChip[] {
   const text_ = filter?.text?.trim();
   const priorities = filter?.priorities ?? [];
-  const chips: Array<{ kind: string; value?: string; label: string; selected: boolean }> = [
+  return [
     { kind: "text", label: text_ ? `“${text_}”` : say("Search"), selected: Boolean(text_) },
     ...(["high", "medium", "low"] as const).map((priority) => ({
       kind: "priority",
@@ -314,6 +325,11 @@ function filterRow(filter: AlarmFilter | undefined, shown: number, total: number
     },
     ...(filtering(filter) ? [{ kind: "clear", label: say("Clear"), selected: false }] : []),
   ];
+}
+
+/** The search, the quick filters and, while they keep fewer rows, how many they show of how many. */
+function filterRow(filter: AlarmFilter | undefined, shown: number, total: number, width: number): SvgNode[] {
+  const chips = chipsOf(filter);
   const nodes: SvgNode[] = [];
   const count = filtering(filter) ? say("{count} of {total}", { count: shown, total }) : "";
   const end = width - PAD - (count ? textWidth(count, 14) + 12 : 0);

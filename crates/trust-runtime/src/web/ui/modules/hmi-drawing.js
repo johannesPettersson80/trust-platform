@@ -32,30 +32,6 @@ var TrustHmiDrawing = (() => {
     tokensCss: () => tokensCss
   });
 
-  // src/hmiBuilder/drawing/cuts.ts
-  var collecting;
-  function drawingObject(id, draw) {
-    const now = collecting;
-    if (!now) return draw();
-    const before = now.object;
-    now.object = id;
-    try {
-      return draw();
-    } finally {
-      now.object = before;
-    }
-  }
-  function heard(text2) {
-    collecting?.said.add(text2);
-    return text2;
-  }
-  function noteCut(text2) {
-    const now = collecting;
-    if (now?.object === void 0 || !now.said.has(text2)) return;
-    if (!now.cuts.some((cut) => cut.object === now.object && cut.text === text2))
-      now.cuts.push({ object: now.object, text: text2 });
-  }
-
   // src/hmiBuilder/drawing/fontMetrics.ts
   var FONT_UNITS = 2048;
   var FONT_CHARS = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\xA0\xA1\xA2\xA3\xA4\xA5\xA6\xA7\xA8\xA9\xAA\xAB\xAC\xAE\xAF\xB0\xB1\xB2\xB3\xB4\xB5\xB6\xB7\xB8\xB9\xBA\xBB\xBC\xBD\xBE\xBF\xC0\xC1\xC2\xC3\xC4\xC5\xC6\xC7\xC8\xC9\xCA\xCB\xCC\xCD\xCE\xCF\xD0\xD1\xD2\xD3\xD4\xD5\xD6\xD7\xD8\xD9\xDA\xDB\xDC\xDD\xDE\xDF\xE0\xE1\xE2\xE3\xE4\xE5\xE6\xE7\xE8\xE9\xEA\xEB\xEC\xED\xEE\xEF\xF0\xF1\xF2\xF3\xF4\xF5\xF6\xF7\xF8\xF9\xFA\xFB\xFC\xFD\xFE\xFF\u0100\u0101\u0102\u0103\u0104\u0105\u0106\u0107\u0108\u0109\u010A\u010B\u010C\u010D\u010E\u010F\u0110\u0111\u0112\u0113\u0114\u0115\u0116\u0117\u0118\u0119\u011A\u011B\u011C\u011D\u011E\u011F\u0120\u0121\u0122\u0123\u0124\u0125\u0126\u0127\u0128\u0129\u012A\u012B\u012C\u012D\u012E\u012F\u0130\u0131\u0132\u0133\u0134\u0135\u0136\u0137\u0138\u0139\u013A\u013B\u013C\u013D\u013E\u013F\u0140\u0141\u0142\u0143\u0144\u0145\u0146\u0147\u0148\u014A\u014B\u014C\u014D\u014E\u014F\u0150\u0151\u0152\u0153\u0154\u0155\u0156\u0157\u0158\u0159\u015A\u015B\u015C\u015D\u015E\u015F\u0160\u0161\u0162\u0163\u0164\u0165\u0166\u0167\u0168\u0169\u016A\u016B\u016C\u016D\u016E\u016F\u0170\u0171\u0172\u0173\u0174\u0175\u0176\u0177\u0178\u0179\u017A\u017B\u017C\u017D\u017E\u017F\u0374\u0375\u0376\u037A\u037B\u037C\u037D\u037E\u037F\u0384\u0385\u0386\u0387\u0388\u0389\u038A\u038C\u038E\u038F\u0390\u0391\u0392\u0393\u0394\u0395\u0396\u0397\u0398\u0399\u039A\u039B\u039C\u039D\u039E\u039F\u03A0\u03A1\u03A3\u03A4\u03A5\u03A6\u03A7\u03A8\u03A9\u03AA\u03AB\u03AC\u03AD\u03AE\u03AF\u03B0\u03B1\u03B2\u03B3\u03B4\u03B5\u03B6\u03B7\u03B8\u03B9\u03BA\u03BB\u03BC\u03BD\u03BE\u03BF\u03C0\u03C1\u03C2\u03C3\u03C4\u03C5\u03C6\u03C7\u03C8\u03C9\u03CA\u03CB\u03CC\u03CD\u03CE\u03CF\u03D0\u03D1\u03D2\u03D3\u03D4\u03D5\u03D6\u03D7\u03DC\u03DD\u03F0\u03F1\u03F2\u03F3\u03F4\u03F5\u03F6\u03F9\u03FA\u03FC\u03FD\u03FE\u03FF\u0400\u0401\u0402\u0403\u0404\u0405\u0406\u0407\u0408\u0409\u040A\u040B\u040C\u040D\u040E\u040F\u0410\u0411\u0412\u0413\u0414\u0415\u0416\u0417\u0418\u0419\u041A\u041B\u041C\u041D\u041E\u041F\u0420\u0421\u0422\u0423\u0424\u0425\u0426\u0427\u0428\u0429\u042A\u042B\u042C\u042D\u042E\u042F\u0430\u0431\u0432\u0433\u0434\u0435\u0436\u0437\u0438\u0439\u043A\u043B\u043C\u043D\u043E\u043F\u0440\u0441\u0442\u0443\u0444\u0445\u0446\u0447\u0448\u0449\u044A\u044B\u044C\u044D\u044E\u044F\u0450\u0451\u0452\u0453\u0454\u0455\u0456\u0457\u0458\u0459\u045A\u045B\u045C\u045D\u045E\u045F\u2010\u2011\u2012\u2013\u2014\u2015\u2016\u2017\u2018\u2019\u201A\u201B\u201C\u201D\u201E\u201F\u2020\u2021\u2022\u2023\u2024\u2025\u2026\u2027\u2030\u2031\u2032\u2033\u2034\u2035\u2036\u2037\u2038\u2039\u203A\u20AC\u2190\u2191\u2192\u2193\u2212\u2264\u2265";
@@ -84,6 +60,30 @@ var TrustHmiDrawing = (() => {
     let units = 0;
     for (const letter of content) units += widths.get(letter) ?? FONT_UNITS;
     return units / FONT_UNITS * size;
+  }
+
+  // src/hmiBuilder/drawing/cuts.ts
+  var collecting;
+  function drawingObject(id, draw) {
+    const now = collecting;
+    if (!now) return draw();
+    const before = now.object;
+    now.object = id;
+    try {
+      return draw();
+    } finally {
+      now.object = before;
+    }
+  }
+  function heard(text2) {
+    collecting?.said.add(text2);
+    return text2;
+  }
+  function noteCut(text2) {
+    const now = collecting;
+    if (now?.object === void 0 || !now.said.has(text2)) return;
+    if (!now.cuts.some((cut) => cut.object === now.object && cut.text === text2))
+      now.cuts.push({ object: now.object, text: text2 });
   }
 
   // src/hmiBuilder/drawing/speech.ts
@@ -120,6 +120,80 @@ var TrustHmiDrawing = (() => {
   }
   function fill(text2, values) {
     return text2.replace(/\{([A-Za-z]+)\}/g, (whole, name) => name in values ? String(values[name]) : whole);
+  }
+
+  // src/hmiBuilder/drawing/wrap.ts
+  function wrapLines(content, width, size, weight) {
+    const lines = [];
+    let line = "";
+    for (const word of content.split(" ").filter((part) => part.length > 0)) {
+      const joined2 = line ? `${line} ${word}` : word;
+      if (textWidth(joined2, size, weight) <= width) {
+        line = joined2;
+        continue;
+      }
+      if (line) lines.push(line);
+      let letters = Array.from(word);
+      while (letters.length > 1 && textWidth(letters.join(""), size, weight) > width) {
+        let fit = 1;
+        while (fit < letters.length - 1 && textWidth(letters.slice(0, fit + 1).join(""), size, weight) <= width) fit += 1;
+        lines.push(letters.slice(0, fit).join(""));
+        letters = letters.slice(fit);
+      }
+      line = letters.join("");
+    }
+    lines.push(line);
+    return lines;
+  }
+
+  // src/hmiBuilder/drawing/controlLabels.ts
+  var TOUCH = 44;
+  var CAPTION = { size: 14, weight: 500, line: 18, top: 8 };
+  var BUTTON = { size: 16, weight: 650, line: 20, padding: 24, away: 52 };
+  var PAGE_BUTTON = { size: 15, weight: 600, line: 20, padding: 24, away: 24 };
+  var TALL = 80;
+  function isButton(type) {
+    return type === "button" || type === "pulse-button" || type === "page-button";
+  }
+  function buttonLines(object, width, speak = translate) {
+    const style = object.type === "page-button" ? PAGE_BUTTON : BUTTON;
+    const own = object.text ?? object.label ?? (object.type === "page-button" ? object.click?.page ?? "" : "");
+    return wrapLines(speak(own), Math.max(1, width - style.away), style.size, style.weight);
+  }
+  function labelRoom(object, width, body) {
+    switch (object.type) {
+      case "setpoint":
+      case "numeric-input":
+        return body >= TALL ? width - 32 : width - 144;
+      case "switch":
+        return width - 82;
+      case "selector":
+        return width / 2 - 20;
+      case "slider":
+        return width - 8;
+      default:
+        return void 0;
+    }
+  }
+  function captionLines(object, width, body) {
+    if (!object.label || isButton(object.type)) return void 0;
+    const room = labelRoom(object, width, body);
+    if (room === void 0) return void 0;
+    const label = translate(object.label);
+    if (textWidth(label, CAPTION.size, CAPTION.weight) <= room) return void 0;
+    return wrapLines(label, width - 32, CAPTION.size, CAPTION.weight);
+  }
+  function captionHeight(lines) {
+    return CAPTION.top + lines.length * CAPTION.line;
+  }
+  function controlSize(object, width) {
+    const base2 = Math.max(TOUCH, object.size[1]);
+    if (isButton(object.type)) {
+      const style = object.type === "page-button" ? PAGE_BUTTON : BUTTON;
+      return { height: Math.max(base2, style.padding + style.line * buttonLines(object, width).length) };
+    }
+    const caption = captionLines(object, width, base2);
+    return caption ? { height: base2 + captionHeight(caption), caption } : { height: base2 };
   }
 
   // src/hmiBuilder/drawing/format.ts
@@ -3017,10 +3091,11 @@ var TrustHmiDrawing = (() => {
     Object.entries(ART).map(([type, art]) => [type, shipped(type, art)])
   );
 
-  // src/hmiBuilder/drawing/adaptive.ts
+  // src/hmiBuilder/drawing/adaptiveShared.ts
+  var PLACED_FACEPLATE = "faceplate";
+  var PLACED_HEADER = 44;
   var SPACE = 16;
   var TITLE = 44;
-  var TOUCH = 44;
   var CONTAINERS = /* @__PURE__ */ new Set(["panel", "group"]);
   var CONTROLS = /* @__PURE__ */ new Set([
     "button",
@@ -3035,49 +3110,6 @@ var TrustHmiDrawing = (() => {
   ]);
   function isGraphic(type) {
     return symbolFor(type) !== void 0 || type === "junction" || type === "line" || type === "image";
-  }
-  function adaptPage(page, design, area) {
-    if (page.regions?.length) return { page, size: design, fit: area[0] >= design[0] && area[1] >= design[1] };
-    if (area[0] >= design[0] && area[1] >= design[1]) return { page, size: design, fit: true };
-    if (area[0] >= design[0]) return { page, size: design, fit: false };
-    const width = area[0];
-    const blocks = blocksOf(page);
-    if (blocks.length === 0) return { page, size: [width, area[1]], fit: false };
-    const margin = Math.max(0, Math.min(...blocks.map((block) => block.box.x)));
-    const top = Math.max(0, Math.min(...blocks.map((block) => block.box.y)));
-    const placed3 = [];
-    const objects = /* @__PURE__ */ new Map();
-    let pipePoint;
-    for (const block of readingOrder(blocks)) {
-      const laid = layOut(block, width - 2 * margin);
-      let x = block.box.x;
-      if (x + laid.width > width - margin) x = Math.max(margin, width - margin - laid.width);
-      const box = { x, y: block.box.y, width: laid.width, height: laid.height };
-      if (placed3.some((other) => overlap(box, other))) box.x = margin;
-      for (let blocking = placed3.filter((other) => overlap(box, other)); blocking.length > 0; blocking = placed3.filter((other) => overlap(box, other))) {
-        box.y = Math.max(...blocking.map((other) => other.y + other.height)) + SPACE;
-      }
-      placed3.push(box);
-      for (const [id, where] of laid.objects)
-        objects.set(id, { at: [box.x + where.at[0], box.y + where.at[1]], size: where.size });
-      if (block.graphic) pipePoint = (point2) => add(laid.point(point2), [box.x, box.y]);
-    }
-    const right = Math.max(...placed3.map((box) => box.x + box.width));
-    const bottom = Math.max(...placed3.map((box) => box.y + box.height));
-    return {
-      page: {
-        ...page,
-        object: page.object.map((object) => {
-          const where = objects.get(object.id);
-          return where ? { ...object, at: where.at, size: where.size } : object;
-        }),
-        pipe: page.pipe.map(
-          (pipe) => pipe.waypoints && pipePoint ? { ...pipe, waypoints: pipe.waypoints.map(pipePoint) } : pipe
-        )
-      },
-      size: [Math.max(width, right + margin), Math.max(area[1], bottom + top)],
-      fit: false
-    };
   }
   function readingOrder(blocks) {
     const bands = [];
@@ -3140,14 +3172,6 @@ var TrustHmiDrawing = (() => {
     }
     return blocks;
   }
-  function layOut(block, inner) {
-    const items = block.container ? [block.container] : block.items;
-    const all = items.flatMap(flatten);
-    if (block.box.width <= inner) return scaled(all, block.box, 1);
-    const container = block.container?.object;
-    if (block.container && container?.arrange) return arranged(block.container, inner);
-    return scaled(all, block.box, scaleFor(all, inner / block.box.width));
-  }
   function scaled(objects, box, k) {
     const point2 = (point3) => [
       Math.round((point3[0] - box.x) * k),
@@ -3171,7 +3195,12 @@ var TrustHmiDrawing = (() => {
     );
     return Math.min(1, Math.max(wanted, least));
   }
-  function arranged(container, width) {
+  function shrunkPiece(item, room) {
+    const box = boxOf(item.object);
+    const all = flatten(item);
+    return scaled(all, box, box.width > room ? scaleFor(all, room / box.width) : 1);
+  }
+  function arranged(container, width, piece = shrunkPiece) {
     const object = container.object;
     const gap = object.gap ?? SPACE;
     const upper = object.label ? TITLE : SPACE;
@@ -3179,17 +3208,13 @@ var TrustHmiDrawing = (() => {
     const items = [...container.inside].sort(
       (a, b) => a.object.at[1] - b.object.at[1] || a.object.at[0] - b.object.at[0]
     );
-    const pieces = items.map((item) => {
-      const box = boxOf(item.object);
-      const all = flatten(item);
-      return scaled(all, box, box.width > room ? scaleFor(all, room / box.width) : 1);
-    });
+    const pieces = items.map((item) => piece(item, room));
     const corners = [];
     let height = 0;
     if (object.arrange === "grid") {
       const cell2 = [
-        Math.max(0, ...pieces.map((piece) => piece.width)),
-        Math.max(0, ...pieces.map((piece) => piece.height))
+        Math.max(0, ...pieces.map((piece2) => piece2.width)),
+        Math.max(0, ...pieces.map((piece2) => piece2.height))
       ];
       const columns = Math.max(1, Math.floor((room + gap) / (cell2[0] + gap)));
       pieces.forEach(
@@ -3197,27 +3222,27 @@ var TrustHmiDrawing = (() => {
       );
       height = pieces.length > 0 ? Math.ceil(pieces.length / columns) * (cell2[1] + gap) - gap : 0;
     } else if (object.arrange === "column") {
-      for (const piece of pieces) {
+      for (const piece2 of pieces) {
         corners.push([0, height]);
-        height += piece.height + gap;
+        height += piece2.height + gap;
       }
       height = Math.max(0, height - gap);
     } else {
       let [x, y, line] = [0, 0, 0];
-      for (const piece of pieces) {
-        if (x > 0 && x + piece.width > room) [x, y, line] = [0, y + line + gap, 0];
+      for (const piece2 of pieces) {
+        if (x > 0 && x + piece2.width > room) [x, y, line] = [0, y + line + gap, 0];
         corners.push([x, y]);
-        x += piece.width + gap;
-        line = Math.max(line, piece.height);
+        x += piece2.width + gap;
+        line = Math.max(line, piece2.height);
       }
       height = y + line;
     }
     const objects = /* @__PURE__ */ new Map();
     const total = upper + height + SPACE;
     objects.set(object.id, { at: [0, 0], size: [width, total] });
-    pieces.forEach((piece, index) => {
-      for (const [id, where] of piece.objects)
-        objects.set(id, { at: add(where.at, [SPACE + corners[index][0], upper + corners[index][1]]), size: where.size });
+    pieces.forEach((piece2, index) => {
+      for (const [id, where] of piece2.objects)
+        objects.set(id, { ...where, at: add(where.at, [SPACE + corners[index][0], upper + corners[index][1]]) });
     });
     const origin = boxOf(object);
     return { width, height: total, objects, point: (point2) => [point2[0] - origin.x, point2[1] - origin.y] };
@@ -3237,6 +3262,273 @@ var TrustHmiDrawing = (() => {
   }
   function add(a, b) {
     return [a[0] + b[0], a[1] + b[1]];
+  }
+
+  // src/hmiBuilder/drawing/textStyle.ts
+  var TEXT_VARIANTS = {
+    heading: { size: 26, weight: 650, colour: "text", line: 34 },
+    body: { size: 18, weight: 500, colour: "text", line: 24 },
+    caption: { size: 14, weight: 500, colour: "muted", line: 20 }
+  };
+  function textVariant(variant) {
+    return TEXT_VARIANTS[variant ?? "body"] ?? TEXT_VARIANTS.body;
+  }
+
+  // src/hmiBuilder/drawing/touch.ts
+  function opens(object) {
+    const own = object.click ? Object.entries(object.click).find(([key]) => key !== "instance") : void 0;
+    return own ?? (object.type !== "faceplate" && object.faceplate ? ["faceplate", object.faceplate] : void 0);
+  }
+  function isTouchTarget(object) {
+    return CONTROLS.has(object.type) || opens(object) !== void 0;
+  }
+  function drawnBox(object) {
+    const [x, y] = object.at;
+    const [width, height] = object.size;
+    if (object.rotation % 180 === 0) return { x, y, width, height };
+    return { x: x + width / 2 - height / 2, y: y + height / 2 - width / 2, width: height, height: width };
+  }
+  function touchSize(object) {
+    return [Math.max(TOUCH, object.size[0]), Math.max(TOUCH, object.size[1])];
+  }
+  function touchArea(object) {
+    const [width, height] = touchSize(object);
+    const box = drawnBox(object);
+    const [across, down] = object.rotation % 180 === 0 ? [width, height] : [height, width];
+    return [box.x + box.width / 2 - across / 2, box.y + box.height / 2 - down / 2, across, down];
+  }
+
+  // src/hmiBuilder/drawing/adaptivePhone.ts
+  var MARGIN = 16;
+  var WIDE = /* @__PURE__ */ new Set(["table", "trend", "event-log", "alarm-list", "text", PLACED_FACEPLATE]);
+  function adaptPhone(page, area, options = {}) {
+    const width = area[0];
+    const inner = width - 2 * MARGIN;
+    const models = options.placed ?? {};
+    const blocks = joined(page, blocksOf(page));
+    if (blocks.length === 0) return { page, size: [width, area[1]], fit: false };
+    const placed3 = [];
+    const objects = /* @__PURE__ */ new Map();
+    const processes = [];
+    for (const block of readingOrder(blocks)) {
+      const laid = layOutBlock(block, inner, models);
+      const x = block.box.x + laid.width > width - MARGIN ? width - MARGIN - laid.width : block.box.x;
+      const box = { x: Math.max(MARGIN, x), y: MARGIN, width: laid.width, height: laid.height };
+      if (placed3.some((other) => overlap(box, other))) box.x = MARGIN;
+      for (let blocking = placed3.filter((other) => overlap(box, other)); blocking.length > 0; blocking = placed3.filter((other) => overlap(box, other))) {
+        box.y = Math.max(...blocking.map((other) => other.y + other.height)) + SPACE;
+      }
+      placed3.push(box);
+      for (const [id, where] of laid.objects) objects.set(id, { ...where, at: add(where.at, [box.x, box.y]) });
+      if (block.graphic)
+        processes.push({
+          ids: new Set(
+            itemsOf(block).flatMap(flatten).map((object) => object.id)
+          ),
+          point: laid.point,
+          corner: [box.x, box.y]
+        });
+    }
+    const bottom = Math.max(...placed3.map((box) => box.y + box.height));
+    return {
+      page: {
+        ...page,
+        object: page.object.map((object) => adaptedObject(object, objects.get(object.id))),
+        pipe: page.pipe.map((pipe) => {
+          const frame = processes.find((process) => process.ids.has(endOf(pipe.from)));
+          return frame && pipe.waypoints ? { ...pipe, waypoints: pipe.waypoints.map((point2) => add(frame.point(point2), frame.corner)) } : pipe;
+        })
+      },
+      size: [width, Math.max(area[1], bottom + MARGIN)],
+      fit: false
+    };
+  }
+  function placedContent(model, width) {
+    const design = model.size ?? [width, 0];
+    return design[0] <= width ? { page: model, size: design, fit: false } : adaptPhone(model, [width, 0]);
+  }
+  function adaptedObject(object, where) {
+    if (!where) return object;
+    const moved2 = { ...object, at: where.at, size: where.size };
+    if (where.caption) moved2.caption = where.caption;
+    return isTouchTarget(moved2) ? { ...moved2, touch: touchArea(moved2) } : moved2;
+  }
+  function itemsOf(block) {
+    return block.container ? [block.container] : block.items;
+  }
+  function endOf(port) {
+    return port.split(".")[0];
+  }
+  function joined(page, blocks) {
+    const owner = /* @__PURE__ */ new Map();
+    blocks.forEach(
+      (block, index) => itemsOf(block).flatMap(flatten).forEach((object) => owner.set(object.id, index))
+    );
+    const links = page.pipe.map((pipe) => [endOf(pipe.from), endOf(pipe.to)]);
+    for (const object of page.object) {
+      for (const target of [object.attach, object.measures, object.acts_on]) {
+        if (!target) continue;
+        if (!target.startsWith("pipe:")) links.push([object.id, target]);
+        else if (page.pipe[Number(target.slice(5))])
+          links.push([object.id, endOf(page.pipe[Number(target.slice(5))].from)]);
+      }
+    }
+    const linked = new Set(links.flat());
+    const process = /* @__PURE__ */ new Set();
+    blocks.forEach((block, index) => {
+      if (block.graphic || block.container && flatten(block.container).some((object) => linked.has(object.id)))
+        process.add(index);
+    });
+    const parent = blocks.map((_block, index) => index);
+    const find = (index) => parent[index] === index ? index : parent[index] = find(parent[index]);
+    for (const [first, second] of links) {
+      const [a, b] = [owner.get(first), owner.get(second)];
+      if (a !== void 0 && b !== void 0 && process.has(a) && process.has(b)) parent[find(a)] = find(b);
+    }
+    const wholes = /* @__PURE__ */ new Map();
+    const result = [];
+    blocks.forEach((block, index) => {
+      if (!process.has(index)) {
+        result.push(block);
+        return;
+      }
+      const root = find(index);
+      const whole = wholes.get(root);
+      if (whole) whole.items.push(...itemsOf(block));
+      else {
+        const made = { items: [...itemsOf(block)], box: block.box, graphic: true };
+        wholes.set(root, made);
+        result.push(made);
+      }
+    });
+    for (const whole of wholes.values()) {
+      const ids = new Set(whole.items.flatMap(flatten).map((object) => object.id));
+      const corners = whole.items.flatMap((item) => [boxOf(item.object)]).flatMap(cornersOf);
+      const bends = page.pipe.filter((pipe) => ids.has(endOf(pipe.from))).flatMap((pipe) => pipe.waypoints ?? []);
+      const points = [...corners, ...bends];
+      const [left, upper] = [Math.min(...points.map((point2) => point2[0])), Math.min(...points.map((point2) => point2[1]))];
+      whole.box = {
+        x: left,
+        y: upper,
+        width: Math.max(...points.map((point2) => point2[0])) - left,
+        height: Math.max(...points.map((point2) => point2[1])) - upper
+      };
+    }
+    return result;
+  }
+  function cornersOf(box) {
+    return [
+      [box.x, box.y],
+      [box.x + box.width, box.y + box.height]
+    ];
+  }
+  function layOutBlock(block, inner, models) {
+    if (block.graphic) {
+      const all = block.items.flatMap(flatten);
+      return scaled(all, block.box, block.box.width > inner ? inner / block.box.width : 1);
+    }
+    if (block.container) return arranged(block.container, inner, (item, room) => pieceOf(item, room, models));
+    const object = block.items[0].object;
+    return leaf(object, inner, WIDE.has(object.type), models);
+  }
+  function pieceOf(item, room, models) {
+    const object = item.object;
+    if (CONTAINERS.has(object.type))
+      return arranged(item, Math.min(object.size[0], room), (inside2, space) => pieceOf(inside2, space, models));
+    return leaf(object, room, false, models);
+  }
+  function leaf(object, room, takes, models) {
+    const [designWidth, designHeight] = object.size;
+    let width;
+    let height = designHeight;
+    let caption;
+    if (CONTROLS.has(object.type)) {
+      width = Math.max(TOUCH, Math.min(designWidth, room));
+      const sized = controlSize(object, width);
+      height = sized.height;
+      caption = sized.caption;
+    } else if (WIDE.has(object.type)) {
+      width = takes ? room : Math.min(designWidth, room);
+      if (object.type === "text") height = textHeight(object, width);
+      else if (object.type === PLACED_FACEPLATE) {
+        const model = models[object.id];
+        if (model) height = PLACED_HEADER + placedContent(model, width).size[1];
+      }
+    } else {
+      const k = designWidth > room ? room / designWidth : 1;
+      width = Math.round(designWidth * k);
+      height = Math.round(designHeight * k);
+    }
+    const where = { at: [0, 0], size: [width, height], ...caption ? { caption } : {} };
+    return {
+      width,
+      height,
+      objects: /* @__PURE__ */ new Map([[object.id, where]]),
+      point: (point2) => [point2[0] - object.at[0], point2[1] - object.at[1]]
+    };
+  }
+  function textHeight(object, width) {
+    if (object.bind.text) return object.size[1];
+    const style = textVariant(object.variant);
+    const lines = wrapLines(translate(object.text ?? ""), width, style.size, style.weight);
+    return Math.max(object.size[1], lines.length * style.line);
+  }
+
+  // src/hmiBuilder/drawing/adaptive.ts
+  function adaptPage(page, design, area, options = {}) {
+    if (page.regions?.length) return { page, size: design, fit: area[0] >= design[0] && area[1] >= design[1] };
+    if (area[0] >= design[0] && area[1] >= design[1]) return { page, size: design, fit: true };
+    if (area[0] >= design[0]) return { page, size: design, fit: false };
+    if (options.phone) {
+      const phone = () => adaptPhone(page, area, options);
+      return options.speech ? withSpeech(options.speech, phone) : phone();
+    }
+    const width = area[0];
+    const blocks = blocksOf(page);
+    if (blocks.length === 0) return { page, size: [width, area[1]], fit: false };
+    const margin = Math.max(0, Math.min(...blocks.map((block) => block.box.x)));
+    const top = Math.max(0, Math.min(...blocks.map((block) => block.box.y)));
+    const placed3 = [];
+    const objects = /* @__PURE__ */ new Map();
+    let pipePoint;
+    for (const block of readingOrder(blocks)) {
+      const laid = layOut(block, width - 2 * margin);
+      let x = block.box.x;
+      if (x + laid.width > width - margin) x = Math.max(margin, width - margin - laid.width);
+      const box = { x, y: block.box.y, width: laid.width, height: laid.height };
+      if (placed3.some((other) => overlap(box, other))) box.x = margin;
+      for (let blocking = placed3.filter((other) => overlap(box, other)); blocking.length > 0; blocking = placed3.filter((other) => overlap(box, other))) {
+        box.y = Math.max(...blocking.map((other) => other.y + other.height)) + SPACE;
+      }
+      placed3.push(box);
+      for (const [id, where] of laid.objects)
+        objects.set(id, { at: [box.x + where.at[0], box.y + where.at[1]], size: where.size });
+      if (block.graphic) pipePoint = (point2) => add(laid.point(point2), [box.x, box.y]);
+    }
+    const right = Math.max(...placed3.map((box) => box.x + box.width));
+    const bottom = Math.max(...placed3.map((box) => box.y + box.height));
+    return {
+      page: {
+        ...page,
+        object: page.object.map((object) => {
+          const where = objects.get(object.id);
+          return where ? { ...object, at: where.at, size: where.size } : object;
+        }),
+        pipe: page.pipe.map(
+          (pipe) => pipe.waypoints && pipePoint ? { ...pipe, waypoints: pipe.waypoints.map(pipePoint) } : pipe
+        )
+      },
+      size: [Math.max(width, right + margin), Math.max(area[1], bottom + top)],
+      fit: false
+    };
+  }
+  function layOut(block, inner) {
+    const items = block.container ? [block.container] : block.items;
+    const all = items.flatMap(flatten);
+    if (block.box.width <= inner) return scaled(all, block.box, 1);
+    const container = block.container?.object;
+    if (block.container && container?.arrange) return arranged(block.container, inner);
+    return scaled(all, block.box, scaleFor(all, inner / block.box.width));
   }
 
   // src/hmiBuilder/drawing/alarms.ts
@@ -4036,8 +4328,23 @@ var TrustHmiDrawing = (() => {
   }
 
   // src/hmiBuilder/drawing/components/listParts.ts
+  var LIST_PAD = 16;
+  var LIST_FOOTER = 48;
+  function card2(width, height, stale) {
+    return el("rect", {
+      "data-part": "card",
+      x: 0.5,
+      y: 0.5,
+      width: Math.max(0, width - 1),
+      height: Math.max(0, height - 1),
+      rx: 14,
+      fill: token("surface"),
+      stroke: stale ? token("stale") : token("border"),
+      "stroke-dasharray": stale ? "6 4" : void 0
+    });
+  }
   var PAGER_WIDTH = 204;
-  var BUTTON = { width: 40, height: 36 };
+  var BUTTON2 = { width: 40, height: 36 };
   function pager(kind, first, shown, total, right, top) {
     const page = (direction, left, target) => {
       const usable = target !== void 0;
@@ -4054,14 +4361,14 @@ var TrustHmiDrawing = (() => {
           el("rect", {
             x: left,
             y: top,
-            width: BUTTON.width,
-            height: BUTTON.height,
-            rx: BUTTON.height / 2,
+            width: BUTTON2.width,
+            height: BUTTON2.height,
+            rx: BUTTON2.height / 2,
             fill: token("raised"),
             stroke: token("border")
           }),
           text(direction === "previous" ? "\u2039" : "\u203A", {
-            x: left + BUTTON.width / 2,
+            x: left + BUTTON2.width / 2,
             y: top + 24,
             fill: usable ? token("text") : token("unknown"),
             "font-size": 20,
@@ -4076,7 +4383,7 @@ var TrustHmiDrawing = (() => {
     const next = first + shown < total ? first + shown : void 0;
     return el("g", { "data-part": `${kind}-pager` }, [
       text(say("{first}\u2013{last} of {total}", { first: first + 1, last: first + shown, total }), {
-        x: right - 2 * BUTTON.width - 20,
+        x: right - 2 * BUTTON2.width - 20,
         y: top + 23,
         fill: token("muted"),
         "font-size": 14,
@@ -4084,9 +4391,235 @@ var TrustHmiDrawing = (() => {
         "text-anchor": "end",
         "font-variant-numeric": "tabular-nums"
       }),
-      page("previous", right - 2 * BUTTON.width - 8, previous),
-      page("next", right - BUTTON.width, next)
+      page("previous", right - 2 * BUTTON2.width - 8, previous),
+      page("next", right - BUTTON2.width, next)
     ]);
+  }
+
+  // src/hmiBuilder/drawing/components/alarmListPhone.ts
+  var ROW = 84;
+  var MESSAGE_LINE = 20;
+  var TARGET = 44;
+  var TAB = { height: 32, pitch: 38 };
+  var CHIP = { height: 28, pitch: 34 };
+  var GAP = 6;
+  function flow2(widths, width, pitch) {
+    const room = width - 2 * LIST_PAD;
+    const at = [];
+    let [x, row] = [0, 0];
+    for (const pill of widths) {
+      if (x > 0 && x + pill > room) [x, row] = [0, row + 1];
+      at.push([LIST_PAD + x, row * pitch]);
+      x += pill + GAP;
+    }
+    return { at, height: widths.length === 0 ? 0 : (row + 1) * pitch };
+  }
+  function drawNarrowAlarmList(object, frame, data) {
+    const [width, height] = object.size;
+    const alarms = frame.alarms;
+    const { tab, view, rows, stale } = data;
+    const children = [card2(width, height, stale)];
+    const tabWidths = data.tabs.map(({ words, count }) => Math.round(textWidth(`${words} ${count}`, 14, 700) + 20));
+    const tabsFlow = flow2(tabWidths, width, TAB.pitch);
+    data.tabs.forEach(({ tab: name, words, count }, index) => {
+      const [x, y] = tabsFlow.at[index];
+      const selected = name === tab;
+      children.push(
+        el(
+          "g",
+          {
+            "data-part": "alarm-tab",
+            "data-alarm-tab": name,
+            "data-selected": selected ? "true" : void 0,
+            cursor: "pointer"
+          },
+          [
+            el("rect", {
+              x,
+              y: 8 + y,
+              width: tabWidths[index],
+              height: TAB.height,
+              rx: TAB.height / 2,
+              fill: selected ? token("raised") : "transparent",
+              stroke: selected ? token("accent") : "none"
+            }),
+            text(`${words} ${count}`, {
+              x: x + tabWidths[index] / 2,
+              y: 8 + y + 21,
+              fill: selected ? token("accent") : token("muted"),
+              "font-size": 14,
+              "font-weight": selected ? 700 : 550,
+              "text-anchor": "middle"
+            })
+          ]
+        )
+      );
+    });
+    const chipsTop = 8 + tabsFlow.height + 4;
+    const chipWidths = data.chips.map((chip2) => Math.round(textWidth(chip2.label, 14, 600) + 24));
+    const countWidth = data.count ? Math.ceil(textWidth(data.count, 14)) : 0;
+    const chipsFlow = flow2(data.count ? [...chipWidths, countWidth] : chipWidths, width, CHIP.pitch);
+    data.chips.forEach((chip2, index) => {
+      const [x, y] = chipsFlow.at[index];
+      children.push(
+        el(
+          "g",
+          {
+            "data-part": "alarm-filter",
+            "data-alarm-filter": chip2.kind,
+            "data-value": chip2.value,
+            "data-selected": chip2.selected ? "true" : void 0,
+            cursor: "pointer"
+          },
+          [
+            el("rect", {
+              x,
+              y: chipsTop + y,
+              width: chipWidths[index],
+              height: CHIP.height,
+              rx: CHIP.height / 2,
+              fill: chip2.selected ? token("raised") : "transparent",
+              stroke: chip2.selected ? token("accent") : token("border")
+            }),
+            text(chip2.label, {
+              x: x + chipWidths[index] / 2,
+              y: chipsTop + y + 19,
+              fill: chip2.selected ? token("accent") : token("muted"),
+              "font-size": 14,
+              "font-weight": 600,
+              "text-anchor": "middle"
+            })
+          ]
+        )
+      );
+    });
+    if (data.count) {
+      const [x, y] = chipsFlow.at[chipsFlow.at.length - 1];
+      children.push(
+        text(data.count, { x, y: chipsTop + y + 19, fill: token("muted"), "font-size": 14, "data-part": "alarm-count" })
+      );
+    }
+    const rowsTop = chipsTop + chipsFlow.height + 4;
+    const room = (footer) => Math.max(1, Math.floor((height - rowsTop - (footer ? LIST_FOOTER : 8)) / ROW));
+    const paged = rows.length > room(false);
+    const capacity = paged ? room(true) : room(false);
+    const lastPage = Math.max(0, Math.floor((rows.length - 1) / capacity) * capacity);
+    const first = Math.min(Math.max(0, view.first ?? 0), lastPage);
+    const shown = rows.slice(first, first + capacity);
+    if (paged)
+      children.push(pager("alarm", first, shown.length, rows.length, width - LIST_PAD, height - LIST_FOOTER + 4));
+    if (shown.length === 0) {
+      children.push(
+        text(data.empty, {
+          x: width / 2,
+          y: rowsTop + (height - rowsTop) / 2,
+          fill: token("muted"),
+          "font-size": 15,
+          "font-weight": 550,
+          "text-anchor": "middle"
+        })
+      );
+    }
+    shown.forEach((row, index) => {
+      const acknowledging = alarms?.pending?.[row.path]?.includes("acknowledge") === true;
+      children.push(drawRow(row, tab, rowsTop + index * ROW, width, stale, acknowledging, frame.nowMs ?? 0));
+    });
+    return el(
+      "g",
+      { class: "hmi-object hmi-alarm-list", "data-narrow": "true", "data-stale": stale ? "true" : void 0 },
+      children
+    );
+  }
+  function drawRow(row, tab, top, width, stale, acknowledging, nowMs) {
+    const priority = alarmPriority(row.priority);
+    const acknowledge = tab === "active" && (row.actions?.includes("acknowledge") ?? false);
+    const mark = priorityMark(priority, LIST_PAD + 10, top + 22, 20);
+    if (row.unacknowledged && !stale) blinking(mark, nowMs);
+    const name = priorityName(priority);
+    const bold = row.unacknowledged ? 700 : 550;
+    const room = width - 2 * LIST_PAD - (acknowledge ? TARGET + 8 : 0);
+    const message = wrapLines(translate(row.message || row.path), room, 15, bold);
+    const lines = message.length > 2 ? [message[0], fitWidth(message.slice(1).join(" "), room, 15, bold)] : message.slice(0, 2);
+    const children = [
+      // The whole row opens the alarm (§5.7, item 4).
+      el("rect", { x: 1, y: top, width: Math.max(0, width - 2), height: ROW, fill: "transparent", cursor: "pointer" }),
+      el("line", { x1: LIST_PAD, y1: top, x2: width - LIST_PAD, y2: top, stroke: token("line"), "stroke-width": 1 }),
+      mark,
+      el("g", { "data-part": "alarm-line", "data-line": "1" }, [
+        text(name, {
+          x: LIST_PAD + 28,
+          y: top + 27,
+          fill: token("text"),
+          "font-size": 14,
+          "font-weight": 600,
+          "data-column": "priority"
+        }),
+        text(timeOfDay(row.since_ms), {
+          x: LIST_PAD + 28 + Math.ceil(textWidth(name, 14, 600)) + 12,
+          y: top + 27,
+          fill: token("muted"),
+          "font-size": 14,
+          "font-weight": 400,
+          "font-variant-numeric": "tabular-nums",
+          "data-column": "time"
+        })
+      ]),
+      el(
+        "g",
+        { "data-part": "alarm-line", "data-line": "2" },
+        lines.map(
+          (line, index) => text(line, {
+            x: LIST_PAD,
+            y: top + 52 + index * MESSAGE_LINE,
+            fill: token("text"),
+            "font-size": 15,
+            "font-weight": bold,
+            "data-column": "message"
+          })
+        )
+      )
+    ];
+    if (acknowledge) {
+      const left = width - LIST_PAD - TARGET;
+      const buttonTop = top + (ROW - TARGET) / 2;
+      const colour = token(acknowledging ? "pending" : "accent");
+      const words = say(acknowledging ? "Sending\u2026" : "Acknowledge");
+      children.push(
+        el(
+          "g",
+          {
+            "data-alarm-action": "acknowledge",
+            "data-alarm": row.path,
+            "data-outcome": acknowledging ? "pending" : void 0,
+            "data-disabled": acknowledging ? "true" : void 0,
+            "aria-label": words,
+            cursor: acknowledging ? void 0 : "pointer"
+          },
+          [
+            { ...el("title"), text: words },
+            el("rect", {
+              "data-part": "acknowledge-target",
+              x: left,
+              y: buttonTop,
+              width: TARGET,
+              height: TARGET,
+              rx: 12,
+              fill: token("raised"),
+              stroke: colour
+            }),
+            text(acknowledging ? "\u2026" : "\u2713", {
+              x: left + TARGET / 2,
+              y: buttonTop + 29,
+              fill: colour,
+              "font-size": 20,
+              "font-weight": 700,
+              "text-anchor": "middle"
+            })
+          ]
+        )
+      );
+    }
+    return el("g", { "data-part": "alarm-row", "data-alarm": row.path }, children);
   }
 
   // src/hmiBuilder/drawing/components/alarmList.ts
@@ -4099,7 +4632,7 @@ var TrustHmiDrawing = (() => {
   var PAD = 16;
   var HEADER = 52;
   var FILTERS = 36;
-  var CHIP = 28;
+  var CHIP2 = 28;
   var HEADINGS = 28;
   var HEADINGS_TOP = HEADER + FILTERS;
   var ROWS_TOP = HEADINGS_TOP + HEADINGS;
@@ -4113,9 +4646,9 @@ var TrustHmiDrawing = (() => {
   ];
   var LEFT_OUT = ["value", "tag", "time", "state"];
   var PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
-  var ROW = 50;
+  var ROW2 = 50;
   var FOOTER = 48;
-  var BUTTON2 = { width: 128, height: 40 };
+  var BUTTON3 = { width: 128, height: 40 };
   var LINE2 = 22;
   function drawAlarmList(object, frame) {
     const [width, height] = object.size;
@@ -4127,6 +4660,21 @@ var TrustHmiDrawing = (() => {
     const listed = (name) => alarms?.summary?.[name] ?? [];
     const all = listed(tab);
     const rows = sorted(filteredRows(all, view.filter), tab, view.sort);
+    if (frame.phone) {
+      const tabs = TABS.map(({ tab: name, label }) => ({ tab: name, words: say(label), count: listed(name).length }));
+      const empty = say(TABS.find((entry) => entry.tab === tab)?.empty ?? "No alarms");
+      const count = filtering(view.filter) ? say("{count} of {total}", { count: rows.length, total: all.length }) : "";
+      return drawNarrowAlarmList(object, frame, {
+        tab,
+        view,
+        rows,
+        stale,
+        tabs,
+        chips: chipsOf(view.filter),
+        count,
+        empty
+      });
+    }
     const stateWidth = Math.min(
       280,
       Math.max(160, Math.ceil(Math.max(0, ...rows.map((row) => textWidth(rowStateName(row, tab), 14)))) + 16)
@@ -4172,7 +4720,7 @@ var TrustHmiDrawing = (() => {
       x += tabWidth + 6;
     }
     const headerFits = x + PAGER_WIDTH <= width - PAD;
-    const room = (footer) => Math.max(1, Math.floor((height - ROWS_TOP - (footer ? FOOTER : 8)) / ROW));
+    const room = (footer) => Math.max(1, Math.floor((height - ROWS_TOP - (footer ? FOOTER : 8)) / ROW2));
     const paged = rows.length > room(false);
     const capacity = paged && !headerFits ? room(true) : room(false);
     const lastPage = Math.max(0, Math.floor((rows.length - 1) / capacity) * capacity);
@@ -4199,23 +4747,10 @@ var TrustHmiDrawing = (() => {
     }
     shown.forEach((row, index) => {
       const acknowledging = alarms?.pending?.[row.path]?.includes("acknowledge") === true;
-      const top = ROWS_TOP + index * ROW;
-      children.push(drawRow(row, tab, top, width, stale, acknowledging, frame.nowMs ?? 0, columns, frame.formats));
+      const top = ROWS_TOP + index * ROW2;
+      children.push(drawRow2(row, tab, top, width, stale, acknowledging, frame.nowMs ?? 0, columns, frame.formats));
     });
     return el("g", { class: "hmi-object hmi-alarm-list", "data-stale": stale ? "true" : void 0 }, children);
-  }
-  function card2(width, height, stale) {
-    return el("rect", {
-      "data-part": "card",
-      x: 0.5,
-      y: 0.5,
-      width: Math.max(0, width - 1),
-      height: Math.max(0, height - 1),
-      rx: 14,
-      fill: token("surface"),
-      stroke: stale ? token("stale") : token("border"),
-      "stroke-dasharray": stale ? "6 4" : void 0
-    });
   }
   function drawUnavailable(width, height, sentence) {
     const room = Math.max(0, width - 2 * PAD);
@@ -4245,7 +4780,7 @@ var TrustHmiDrawing = (() => {
     ]);
   }
   function placed(width, acknowledge, stateWidth, valueWidth) {
-    const button = acknowledge ? BUTTON2.width + 12 : 0;
+    const button = acknowledge ? BUTTON3.width + 12 : 0;
     const needed = (columns2) => 2 * PAD + button + columns2.reduce((sum, entry) => sum + entry.width, 0);
     let columns = COLUMNS.filter((entry) => valueWidth > 0 || entry.column !== "value").map(
       (entry) => entry.column === "state" ? { ...entry, width: stateWidth } : entry.column === "value" ? { ...entry, width: valueWidth } : entry
@@ -4305,10 +4840,10 @@ var TrustHmiDrawing = (() => {
       ))
     );
   }
-  function filterRow(filter, shown, total, width) {
+  function chipsOf(filter) {
     const text_ = filter?.text?.trim();
     const priorities = filter?.priorities ?? [];
-    const chips = [
+    return [
       { kind: "text", label: text_ ? `\u201C${text_}\u201D` : say("Search"), selected: Boolean(text_) },
       ...["high", "medium", "low"].map((priority) => ({
         kind: "priority",
@@ -4324,6 +4859,9 @@ var TrustHmiDrawing = (() => {
       },
       ...filtering(filter) ? [{ kind: "clear", label: say("Clear"), selected: false }] : []
     ];
+  }
+  function filterRow(filter, shown, total, width) {
+    const chips = chipsOf(filter);
     const nodes = [];
     const count = filtering(filter) ? say("{count} of {total}", { count: shown, total }) : "";
     const end2 = width - PAD - (count ? textWidth(count, 14) + 12 : 0);
@@ -4346,8 +4884,8 @@ var TrustHmiDrawing = (() => {
               x,
               y: HEADER + 2,
               width: chipWidth,
-              height: CHIP,
-              rx: CHIP / 2,
+              height: CHIP2,
+              rx: CHIP2 / 2,
               fill: chip2.selected ? token("raised") : "transparent",
               stroke: chip2.selected ? token("accent") : token("border")
             }),
@@ -4400,12 +4938,12 @@ var TrustHmiDrawing = (() => {
     };
     return [...rows].sort((a, b) => sort.reversed ? -compare(a, b) : compare(a, b));
   }
-  function drawRow(row, tab, top, width, stale, acknowledging, nowMs, columns, formats) {
+  function drawRow2(row, tab, top, width, stale, acknowledging, nowMs, columns, formats) {
     const priority = alarmPriority(row.priority);
     const acknowledge = tab === "active" && (row.actions?.includes("acknowledge") ?? false);
-    const mark = priorityMark(priority, PAD + 10, top + ROW / 2, 20);
+    const mark = priorityMark(priority, PAD + 10, top + ROW2 / 2, 20);
     if (row.unacknowledged && !stale) blinking(mark, nowMs);
-    const middle2 = top + ROW / 2 + 5;
+    const middle2 = top + ROW2 / 2 + 5;
     const cell2 = ({ column, x, width: room }) => {
       const bold = row.unacknowledged ? 700 : 550;
       const [content, left, size, weight, colour] = column === "priority" ? [priorityName(priority), x + 28, 14, 600, token("text")] : column === "time" ? [timeOfDay(row.since_ms), x, 14, 400, token("muted")] : column === "tag" ? [tagOf(row), x, 14, 600, token("text")] : column === "message" ? [translate(row.message || row.path), x, 15, bold, token("text")] : column === "value" ? [valueText(row, formats), x, 14, 600, token("text")] : [rowStateName(row, tab), x, 14, 400, token("muted")];
@@ -4422,14 +4960,14 @@ var TrustHmiDrawing = (() => {
     };
     const children = [
       // The whole row opens the alarm (§5.7, item 4).
-      el("rect", { x: 1, y: top, width: Math.max(0, width - 2), height: ROW, fill: "transparent", cursor: "pointer" }),
+      el("rect", { x: 1, y: top, width: Math.max(0, width - 2), height: ROW2, fill: "transparent", cursor: "pointer" }),
       el("line", { x1: PAD, y1: top, x2: width - PAD, y2: top, stroke: token("line"), "stroke-width": 1 }),
       mark,
       ...columns.map(cell2)
     ];
     if (acknowledge) {
-      const left = width - PAD - BUTTON2.width;
-      const buttonTop = top + (ROW - BUTTON2.height) / 2;
+      const left = width - PAD - BUTTON3.width;
+      const buttonTop = top + (ROW2 - BUTTON3.height) / 2;
       const colour = token(acknowledging ? "pending" : "accent");
       children.push(
         el(
@@ -4445,14 +4983,14 @@ var TrustHmiDrawing = (() => {
             el("rect", {
               x: left,
               y: buttonTop,
-              width: BUTTON2.width,
-              height: BUTTON2.height,
-              rx: BUTTON2.height / 2,
+              width: BUTTON3.width,
+              height: BUTTON3.height,
+              rx: BUTTON3.height / 2,
               fill: token("raised"),
               stroke: colour
             }),
             text(say(acknowledging ? "Sending\u2026" : "Acknowledge"), {
-              x: left + BUTTON2.width / 2,
+              x: left + BUTTON3.width / 2,
               y: buttonTop + 25,
               fill: colour,
               "font-size": 14,
@@ -4931,16 +5469,20 @@ var TrustHmiDrawing = (() => {
     const label = object.text ?? object.label ?? "";
     const size = Math.min(16, fontSize(height, 0.4));
     const cx = width - Math.min(radius, 18);
-    const [from, to] = command ? [12, cx - 9 - 4] : [12, width - 12];
-    children.push(
-      text(fitWidth(label, to - from, size, 650), {
-        x: (from + to) / 2,
-        y: height / 2 + 5,
-        "text-anchor": "middle",
-        fill: token(stop ? "alarm" : "page"),
-        "font-size": size,
-        "font-weight": 650
-      })
+    const [from, to] = frame.phone ? [26, width - 26] : command ? [12, cx - 9 - 4] : [12, width - 12];
+    const lines = frame.phone ? buttonLines(object, width, (words) => words) : [fitWidth(label, to - from, size, 650)];
+    const first = height / 2 + 5 - (lines.length - 1) * 20 / 2;
+    lines.forEach(
+      (line, index) => children.push(
+        text(line, {
+          x: (from + to) / 2,
+          y: first + index * 20,
+          "text-anchor": "middle",
+          fill: token(stop ? "alarm" : "page"),
+          "font-size": size,
+          "font-weight": 650
+        })
+      )
     );
     if (command) {
       const [said, colour] = OUTCOMES[command.outcome];
@@ -5295,7 +5837,7 @@ var TrustHmiDrawing = (() => {
   var OUT_OF_SERVICE_OPACITY = 0.45;
   var TAG_BASELINE = 20;
   var STATE_BASELINE = 40;
-  var GAP = 8;
+  var GAP2 = 8;
   function drawEquipment(object, frame) {
     const type = object.type.replace(":", "-");
     const definition = symbolFor(object.type);
@@ -5342,7 +5884,7 @@ var TrustHmiDrawing = (() => {
     }
     const tag = object.tag ?? object.label;
     if (beside) {
-      const start = round(symbolWidth * scale + GAP + 6);
+      const start = round(symbolWidth * scale + GAP2 + 6);
       const first = round((height - LABEL_HEIGHT) / 2);
       if (tag) {
         children.push(
@@ -5395,9 +5937,9 @@ var TrustHmiDrawing = (() => {
     if (reading.live?.staleMs !== void 0)
       signs.push({ name: "stale", label: formatAge(reading.live.staleMs), paint: "raised", ink: "stale", edge: "stale" });
     const widths = signs.map((sign) => Math.max(22, Math.round(textWidth(sign.label, 14, 700) + 14)));
-    const signsWidth = signs.length === 0 ? 0 : widths.reduce((sum, signWidth) => sum + signWidth, 0) + GAP * (signs.length - 1);
+    const signsWidth = signs.length === 0 ? 0 : widths.reduce((sum, signWidth) => sum + signWidth, 0) + GAP2 * (signs.length - 1);
     const room = width - (start ?? 0);
-    const shown = reading.word ? fitWidth(reading.word, Math.max(0, room - (signs.length === 0 ? 0 : signsWidth + GAP)), 14, 500) : "";
+    const shown = reading.word ? fitWidth(reading.word, Math.max(0, room - (signs.length === 0 ? 0 : signsWidth + GAP2)), 14, 500) : "";
     const word = (x2, anchor) => text(shown, {
       "data-part": "state",
       x: round(x2),
@@ -5409,10 +5951,10 @@ var TrustHmiDrawing = (() => {
     });
     if (signs.length === 0) return shown ? [start === void 0 ? word(width / 2, "middle") : word(start, "start")] : [];
     const wordWidth = shown ? textWidth(shown, 14, 500) : 0;
-    const total = wordWidth + (shown ? GAP : 0) + signsWidth;
+    const total = wordWidth + (shown ? GAP2 : 0) + signsWidth;
     const wordEnd = start === void 0 ? Math.max(wordWidth, (width - total) / 2 + wordWidth) : start + wordWidth;
     const nodes = shown ? [word(wordEnd, "end")] : [];
-    let x = shown ? wordEnd + GAP : start ?? Math.max(0, (width - signsWidth) / 2);
+    let x = shown ? wordEnd + GAP2 : start ?? Math.max(0, (width - signsWidth) / 2);
     signs.forEach((sign, index) => {
       const signWidth = widths[index];
       const top = baseline - 16;
@@ -5438,7 +5980,7 @@ var TrustHmiDrawing = (() => {
           })
         ])
       );
-      x += signWidth + GAP;
+      x += signWidth + GAP2;
     });
     return nodes;
   }
@@ -5465,7 +6007,7 @@ var TrustHmiDrawing = (() => {
   };
   var PAD2 = 16;
   var HEADER2 = 56;
-  var ROW2 = 52;
+  var ROW3 = 52;
   var FOOTER2 = 48;
   function drawEventLog(object, frame) {
     const [width, height] = object.size;
@@ -5487,7 +6029,7 @@ var TrustHmiDrawing = (() => {
       text(say("Events"), { x: PAD2 + 4, y: 33, fill: token("text"), "font-size": 15, "font-weight": 650 })
     ];
     const headerFits = PAD2 + 80 + PAGER_WIDTH <= width - PAD2;
-    const room = (footer) => Math.max(1, Math.floor((height - HEADER2 - (footer ? FOOTER2 : 8)) / ROW2));
+    const room = (footer) => Math.max(1, Math.floor((height - HEADER2 - (footer ? FOOTER2 : 8)) / ROW3));
     const paged = records.length > room(false);
     const capacity = paged && !headerFits ? room(true) : room(false);
     const lastPage = Math.max(0, Math.floor((records.length - 1) / capacity) * capacity);
@@ -5509,7 +6051,7 @@ var TrustHmiDrawing = (() => {
         })
       );
     }
-    shown.forEach((record, index) => children.push(drawRecord(record, HEADER2 + index * ROW2, width)));
+    shown.forEach((record, index) => children.push(drawRecord(record, HEADER2 + index * ROW3, width)));
     return el("g", { class: "hmi-object hmi-event-log", "data-stale": stale ? "true" : void 0 }, children);
   }
   function drawRecord(record, top, width) {
@@ -5521,7 +6063,7 @@ var TrustHmiDrawing = (() => {
     const right = width - PAD2;
     return el("g", { "data-part": "event-row", "data-seq": record.seq, "data-kind": record.kind }, [
       el("line", { x1: PAD2, y1: top, x2: width - PAD2, y2: top, stroke: token("line"), "stroke-width": 1 }),
-      markOf(record, outcome, PAD2 + 12, top + ROW2 / 2),
+      markOf(record, outcome, PAD2 + 12, top + ROW3 / 2),
       text(fitWidth(`${what} \xB7 ${translate(record.message || record.path)}`, right - 48, 15, 600), {
         x: 48,
         y: top + 22,
@@ -5809,27 +6351,31 @@ var TrustHmiDrawing = (() => {
       })
     ]);
   }
-  function drawPageButton(object) {
+  function drawPageButton(object, frame) {
     const [width, height] = object.size;
     const label = object.text ?? object.label ?? object.click?.page ?? "";
+    const lines = frame?.phone ? buttonLines(object, width, (words) => words) : [fitWidth(label, width - 24, 15, 600)];
+    const first = height / 2 + 5 - (lines.length - 1) * 20 / 2;
     return el("g", { class: "hmi-object hmi-page-button" }, [
       el("rect", {
         x: 0.5,
         y: 0.5,
         width: width - 1,
         height: height - 1,
-        rx: (height - 1) / 2,
+        rx: frame?.phone ? Math.min((height - 1) / 2, 22) : (height - 1) / 2,
         fill: token("raised"),
         stroke: token("border")
       }),
-      text(fitWidth(label, width - 24, 15, 600), {
-        x: width / 2,
-        y: height / 2 + 5,
-        fill: token("text"),
-        "font-size": 15,
-        "font-weight": 600,
-        "text-anchor": "middle"
-      })
+      ...lines.map(
+        (line, index) => text(line, {
+          x: width / 2,
+          y: first + index * 20,
+          fill: token("text"),
+          "font-size": 15,
+          "font-weight": 600,
+          "text-anchor": "middle"
+        })
+      )
     ]);
   }
 
@@ -6122,7 +6668,7 @@ var TrustHmiDrawing = (() => {
 
   // src/hmiBuilder/drawing/components/table.ts
   var PAD3 = 16;
-  var ROW3 = 30;
+  var ROW4 = 30;
   var CHAR = 7.6;
   function isStructure(value) {
     return value !== null && value !== void 0 && typeof value === "object" && !Array.isArray(value);
@@ -6294,23 +6840,23 @@ var TrustHmiDrawing = (() => {
           ...titles,
           el("line", {
             x1: PAD3,
-            y1: top + ROW3,
+            y1: top + ROW4,
             x2: width - PAD3,
-            y2: top + ROW3,
+            y2: top + ROW4,
             stroke: token("border"),
             "stroke-width": 1
           })
         ])
       );
-      top += ROW3;
+      top += ROW4;
     }
-    const fit = Math.max(0, Math.floor((height - PAD3 - top) / ROW3));
+    const fit = Math.max(0, Math.floor((height - PAD3 - top) / ROW4));
     const notes = grid.empty > 0 ? 1 : 0;
     const space = Math.max(0, fit - notes);
     const overflow = grid.rows.length > space;
     const shown = overflow ? Math.max(0, space - 1) : grid.rows.length;
     grid.rows.slice(0, shown).forEach((row2, position) => {
-      const rowTop = top + position * ROW3;
+      const rowTop = top + position * ROW4;
       const baseline = rowTop + 20;
       const nodes = [];
       if (row2.label !== "") {
@@ -6331,7 +6877,7 @@ var TrustHmiDrawing = (() => {
             flagMark(
               item.on,
               grid.header ? Number(at.x) : (lefts[column] ?? cellsLeft) + (widths[column] ?? room) - 8,
-              rowTop + ROW3 / 2
+              rowTop + ROW4 / 2
             )
           );
         } else if (item.content !== "") {
@@ -6341,11 +6887,11 @@ var TrustHmiDrawing = (() => {
           );
         }
       });
-      if (position < shown - 1 || overflow || notes > 0) nodes.push(separator(rowTop + ROW3));
+      if (position < shown - 1 || overflow || notes > 0) nodes.push(separator(rowTop + ROW4));
       children.push(el("g", { "data-part": "row", "data-y": rowTop }, nodes));
     });
     const note = (part, words, line) => {
-      const rowTop = top + line * ROW3;
+      const rowTop = top + line * ROW4;
       children.push(
         el("g", { "data-part": part, "data-y": rowTop }, [
           text(words, { x: PAD3, y: rowTop + 20, fill: token("muted"), "font-size": 14, "font-weight": 500 })
@@ -6358,28 +6904,31 @@ var TrustHmiDrawing = (() => {
   }
 
   // src/hmiBuilder/drawing/components/text.ts
-  var VARIANTS = {
-    heading: { size: 26, weight: 650, colour: "text" },
-    body: { size: 18, weight: 500, colour: "text" },
-    caption: { size: 14, weight: 500, colour: "muted" }
-  };
   function drawText(object, drawFrame) {
     const height = object.size[1];
-    const variant = VARIANTS[object.variant ?? "body"] ?? VARIANTS.body;
+    const variant = textVariant(object.variant);
     const live = liveValueOf(object, "text", drawFrame);
     const unknown = live?.state === "unknown";
     const content = live ? unknown ? "?" : formatValue(live.value, object) : object.text ?? "";
-    return el("g", { class: "hmi-object hmi-text", ...stateAttributes(live) }, [
-      // Text that does not fit is cut with "…" (§14.5 item 6).
-      text(fitWidth(content, object.size[0], variant.size, variant.weight), {
-        x: 0,
-        y: height / 2 + variant.size * 0.35,
-        fill: unknown ? token("unknown") : token(variant.colour),
-        "font-size": variant.size,
-        "font-weight": variant.weight,
-        "letter-spacing": variant === VARIANTS.heading ? -0.3 : void 0
-      })
-    ]);
+    const lines = drawFrame.phone && !live ? wrapLines(content, object.size[0], variant.size, variant.weight) : [content];
+    const first = height / 2 - (lines.length - 1) * variant.line / 2 + variant.size * 0.35;
+    return el(
+      "g",
+      { class: "hmi-object hmi-text", ...stateAttributes(live) },
+      lines.map(
+        (line, index) => (
+          // Text that does not fit is cut with "…" (§14.5 item 6).
+          text(fitWidth(line, object.size[0], variant.size, variant.weight), {
+            x: 0,
+            y: first + index * variant.line,
+            fill: unknown ? token("unknown") : token(variant.colour),
+            "font-size": variant.size,
+            "font-weight": variant.weight,
+            "letter-spacing": variant === TEXT_VARIANTS.heading ? -0.3 : void 0
+          })
+        )
+      )
+    );
   }
 
   // src/hmiBuilder/drawing/components/trend.ts
@@ -6394,7 +6943,7 @@ var TrustHmiDrawing = (() => {
   var LANES_TOP = 12;
   var LEGEND_ROW = 24;
   var TOOLS = 30;
-  var CHIP2 = 26;
+  var CHIP3 = 26;
   var RANGES = [300, 3600, 28800, 86400];
   var TIME_ROW = 22;
   var CHAR2 = 9;
@@ -6579,8 +7128,8 @@ var TrustHmiDrawing = (() => {
             x,
             y: top,
             width: widths[index],
-            height: CHIP2,
-            rx: CHIP2 / 2,
+            height: CHIP3,
+            rx: CHIP3 / 2,
             fill: chip2.selected ? token("raised") : "transparent",
             stroke: chip2.selected ? token("accent") : token("border")
           }),
@@ -6955,12 +7504,34 @@ var TrustHmiDrawing = (() => {
   };
   function drawObject(object, frame) {
     const draw = DRAWERS[object.type] ?? (symbolFor(object.type) ? drawEquipment : void 0);
-    return draw ? draw(object, frame) : drawPlaceholder(object);
+    if (!draw) return drawPlaceholder(object);
+    return object.caption?.length ? withCaption(object, draw, frame) : draw(object, frame);
+  }
+  function withCaption(object, draw, frame) {
+    const lines = object.caption ?? [];
+    const above = captionHeight(lines);
+    const [width, height] = object.size;
+    const body = draw({ ...object, label: void 0, caption: void 0, size: [width, height - above] }, frame);
+    return {
+      ...body,
+      children: [
+        el("rect", { "data-part": "target", x: 0, y: 0, width, height: above, fill: "transparent" }),
+        ...lines.map(
+          (line, index) => text(line, {
+            x: 16,
+            y: CAPTION.top + (index + 1) * CAPTION.line - 4,
+            fill: token("muted"),
+            "font-size": CAPTION.size,
+            "font-weight": CAPTION.weight,
+            "data-part": "caption"
+          })
+        ),
+        el("g", { transform: `translate(0 ${above})` }, body.children)
+      ]
+    };
   }
 
   // src/hmiBuilder/drawing/placed.ts
-  var PLACED_FACEPLATE = "faceplate";
-  var PLACED_HEADER = 44;
   function drawPlaced(object, frame, content) {
     const [width, height] = object.size;
     const placement = frame.placed?.[object.id];
@@ -6979,6 +7550,20 @@ var TrustHmiDrawing = (() => {
       problems: void 0,
       warnings: void 0
     };
+    if (frame.phone) {
+      const adapted = placedContent(model, width);
+      return el("g", { class: "hmi-object hmi-placed" }, [
+        el("svg", { "data-placed": object.id, width, height, viewBox: `0 0 ${width} ${height}`, overflow: "visible" }, [
+          card(width, height, void 0, 16),
+          header(model.title, model.description !== void 0 ? translate(model.description) : void 0, width),
+          el(
+            "g",
+            { transform: `translate(0 ${PLACED_HEADER})` },
+            content(translatedPage(adapted.page), { ...inner, size: adapted.size })
+          )
+        ])
+      ]);
+    }
     const total = faceplateHeight + PLACED_HEADER;
     return el("g", { class: "hmi-object hmi-placed" }, [
       el(
@@ -7216,9 +7801,17 @@ var TrustHmiDrawing = (() => {
     const [x, y] = object.at;
     const [width, height] = object.size;
     const transform = object.rotation ? `translate(${x} ${y}) rotate(${object.rotation} ${width / 2} ${height / 2})` : `translate(${x} ${y})`;
-    const own = object.click ? Object.entries(object.click).find(([key]) => key !== "instance") : void 0;
-    const click = own ?? (object.type !== "faceplate" && object.faceplate ? ["faceplate", object.faceplate] : void 0);
-    const hit = el("rect", { "data-part": "hit", x: 0, y: 0, width, height, fill: "transparent" });
+    const click = opens(object);
+    const [across, down] = object.touch ? touchSize(object) : [width, height];
+    const hit = el("rect", {
+      "data-part": "hit",
+      "data-touch": object.touch ? "true" : void 0,
+      x: (width - across) / 2,
+      y: (height - down) / 2,
+      width: across,
+      height: down,
+      fill: "transparent"
+    });
     return {
       ...drawn2,
       attrs: {
@@ -7227,7 +7820,7 @@ var TrustHmiDrawing = (() => {
         transform,
         ...click ? { "data-click": `${click[0]}:${click[1]}` } : {}
       },
-      children: click ? [hit, ...drawn2.children] : drawn2.children
+      children: click || object.touch ? [hit, ...drawn2.children] : drawn2.children
     };
   }
 

@@ -203,6 +203,8 @@ export function run(): Promise<void> {
   require("./hmi-drawing-plant.test");
   require("./hmi-drawing-phase3.test");
   require("./hmi-drawing-adaptive.test");
+  require("./hmi-drawing-phone.test");
+  require("./hmi-drawing-phone-layout.test");
   require("./hmi-drawing-my-symbols.test");
   require("./hmi-drawing-communication.test");
   require("./lsp.integration.test");

@@ -120,11 +120,16 @@ suite("HMI Builder editor: screen size previews", function () {
     assert.strictEqual(view.query('[data-part="canvas-page"]').style.width, "390px");
     view.choose(view.query('[data-action="preview-size"]'), "844x390");
     await rendered();
-    // 844 px is no phone display: the side bar stands beside the page, as on a tablet.
-    assert.strictEqual(view.query('[data-part="canvas-page"]').style.width, "612px");
+    // 390 px is below 480 px high, so a phone held sideways is a phone display too (§4 item 11): the
+    // drawer holds the navigation, and the page has the full 844 px.
+    assert.strictEqual(view.query('[data-part="canvas-page"]').style.width, "844px");
+    view.choose(view.query('[data-action="preview-size"]'), "1024x768");
+    await rendered();
+    // 1024 × 768 is no phone display: the 232 px side bar stands beside the page.
+    assert.strictEqual(view.query('[data-part="canvas-page"]').style.width, "792px");
   });
 
-  test("below 600 px wide the page area is the screen less the top bar's row; at 600 px the side bar returns", () => {
+  test("below 600 px wide or 480 px high the page area is the screen less the top bar's row; at 600 × 480 px the side bar returns", () => {
     const bar = { ...SCREEN, topBar: true };
     assert.deepStrictEqual(pageArea([390, 844], { ...bar, navigation: "side" }), [390, 788]);
     assert.deepStrictEqual(pageArea([599, 800], { ...bar, navigation: "tabs" }), [599, 744]);
@@ -133,6 +138,11 @@ suite("HMI Builder editor: screen size previews", function () {
     assert.deepStrictEqual(pageArea([390, 844], { ...SCREEN, topBar: false, navigation: "side" }), [390, 788]);
     assert.deepStrictEqual(pageArea([390, 844], { ...SCREEN, topBar: false, navigation: "none" }), [390, 844]);
     assert.deepStrictEqual(pageArea([600, 800], { ...bar, navigation: "side" }), [368, 744]);
-    assert.deepStrictEqual(pageArea([844, 390], { ...bar, navigation: "tabs" }), [844, 286]);
+    // A phone held sideways is a phone display: the menu holds the navigation, so no tabs take 48 px.
+    assert.deepStrictEqual(pageArea([844, 390], { ...bar, navigation: "tabs" }), [844, 334]);
+    assert.deepStrictEqual(pageArea([844, 479], { ...bar, navigation: "side" }), [844, 423]);
+    // Not below 480 px high: the tablet display, with its side bar and its tabs.
+    assert.deepStrictEqual(pageArea([844, 480], { ...bar, navigation: "side" }), [612, 424]);
+    assert.deepStrictEqual(pageArea([844, 480], { ...bar, navigation: "tabs" }), [844, 376]);
   });
 });

@@ -16,6 +16,7 @@ import { loadHistory, LiveValueStore } from "./liveValues";
 import { TrendActions } from "./trendActions";
 import type { Operation } from "./operate";
 import type { DisplayHost, DrawingApi, SocketLike } from "./runtimeDisplay";
+import { pressedObject } from "../drawing/touch";
 import { designPoint, parseMessage, socketUrl, trendSpans } from "./shared";
 import { isPhone, PHONE_QUERY } from "./shell";
 import { displaySpeech, say } from "../drawing/speech";
@@ -187,7 +188,7 @@ class PopupWindow {
   /** The popup's size as laid out, in the pixels of its drawing. */
   private layoutSize: [number, number];
   /** The layout for the area it was last made in: it does not depend on values. */
-  private laidOut: { area: [number, number]; adapted: AdaptedPage } | undefined;
+  private laidOut: { area: [number, number]; phone: boolean; adapted: AdaptedPage } | undefined;
 
   constructor(
     private readonly popups: Popups,
@@ -263,7 +264,7 @@ class PopupWindow {
     this.surface.addEventListener("click", (event) => this.clicked(event));
     this.surface.addEventListener("pointerdown", (event) => {
       operation.overlay.touched = (event as PointerEvent).pointerType === "touch";
-      const id = (event.target as Element | null)?.closest?.("[data-object]")?.getAttribute("data-object");
+      const id = this.objectOf(event).id;
       // A trend's box or pan (§5.9 item 1), else a slider.
       if (id && this.trends.press(id, this.at(event as MouseEvent), event.target as Element | null)) {
         event.preventDefault();
@@ -377,7 +378,8 @@ class PopupWindow {
     // ratio makes it; sizes that the browser has not laid out (0) leave the popup as designed.
     const [designWidth, designHeight] = this.model.size;
     const holds = this.window.clientWidth * designHeight <= room * designWidth;
-    const width = room > 0 && (isPhone(view) || !holds) ? this.surface.clientWidth : 0;
+    const phone = isPhone(view);
+    const width = room > 0 && (phone || !holds) ? this.surface.clientWidth : 0;
     if (width <= 0) {
       this.laidOut = undefined;
       this.surface.classList.remove("hmi-scroll");
@@ -385,8 +387,12 @@ class PopupWindow {
       this.layoutSize = this.model.size;
       return { page: this.model, size: this.model.size, fit: true };
     }
-    if (this.laidOut?.area[0] !== width || this.laidOut.area[1] !== room)
-      this.laidOut = { area: [width, room], adapted: drawing.adaptPage(this.model, this.model.size, [width, room]) };
+    if (this.laidOut?.area[0] !== width || this.laidOut.area[1] !== room || this.laidOut.phone !== phone)
+      this.laidOut = {
+        area: [width, room],
+        phone,
+        adapted: drawing.adaptPage(this.model, this.model.size, [width, room], { phone, speech: displaySpeech() }),
+      };
     const adapted = this.laidOut.adapted;
     this.shown.model = screenCoordinates(adapted.page);
     this.layoutSize = adapted.size;
@@ -399,6 +405,7 @@ class PopupWindow {
     const adapted = this.layout();
     const frame = {
       size: adapted.size,
+      phone: isPhone(this.window.ownerDocument.defaultView),
       formats: this.formats,
       ...this.store.frame(host.now()),
       commands: this.commands.states(),
@@ -449,10 +456,25 @@ class PopupWindow {
     };
   }
 
+  /** The object an event is for: the one under its target, or on a phone display, where the touch
+   * areas of small objects overlap, the one whose drawing is nearest the press (§4 item 5). */
+  private objectOf(event: Event): { id: string | undefined; element: Element | null | undefined } {
+    const clicked = event.target as Element | null;
+    const own = clicked?.closest?.("[data-object]");
+    const ownId = own?.getAttribute("data-object") ?? undefined;
+    if (clicked?.getAttribute?.("data-touch") !== "true") return { id: ownId, element: own };
+    const point = this.at(event as MouseEvent);
+    const id = pressedObject(this.shown.model.object, point.x, point.y) ?? ownId;
+    if (id === ownId) return { id, element: own };
+    return {
+      id,
+      element: [...this.surface.querySelectorAll("[data-object]")].find((e) => e.getAttribute("data-object") === id),
+    };
+  }
+
   private clicked(event: Event): void {
     const clicked = event.target as Element | null;
-    const target = clicked?.closest?.("[data-object]");
-    const id = target?.getAttribute("data-object");
+    const { id, element: target } = this.objectOf(event);
     if (!id) return;
     if (this.trends.click(clicked, id, () => this.redraw())) return;
     if (this.popups.context.operation.alarms.click(clicked, id, this.alarms, () => this.redraw())) return;

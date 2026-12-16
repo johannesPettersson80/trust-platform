@@ -1,7 +1,9 @@
 // One drawer per component type; an unknown type draws a placeholder.
 
+import { captionHeight, CAPTION } from "../controlLabels";
 import type { DrawFrame, HmiObjectModel } from "../model";
-import type { SvgNode } from "../svg";
+import { token } from "../parts";
+import { el, SvgNode, text } from "../svg";
 import { drawAlarmList } from "./alarmList";
 import { drawBar } from "./bar";
 import { drawModeSelector, drawSelector, drawSwitch } from "./choices";
@@ -61,5 +63,32 @@ export function drawable(type: string): boolean {
 export function drawObject(object: HmiObjectModel, frame: DrawFrame): SvgNode {
   // The project's own symbols are drawn as equipment (§14.4).
   const draw = DRAWERS[object.type] ?? (symbolFor(object.type) ? drawEquipment : undefined);
-  return draw ? draw(object, frame) : drawPlaceholder(object);
+  if (!draw) return drawPlaceholder(object);
+  return object.caption?.length ? withCaption(object, draw, frame) : draw(object, frame);
+}
+
+/** A control whose label did not fit its place on a phone display (§4 item 5): the label's lines
+ * above the control, which is drawn without its label in the room below them. */
+function withCaption(object: HmiObjectModel, draw: Drawer, frame: DrawFrame): SvgNode {
+  const lines = object.caption ?? [];
+  const above = captionHeight(lines);
+  const [width, height] = object.size;
+  const body = draw({ ...object, label: undefined, caption: undefined, size: [width, height - above] }, frame);
+  return {
+    ...body,
+    children: [
+      el("rect", { "data-part": "target", x: 0, y: 0, width, height: above, fill: "transparent" }),
+      ...lines.map((line, index) =>
+        text(line, {
+          x: 16,
+          y: CAPTION.top + (index + 1) * CAPTION.line - 4,
+          fill: token("muted"),
+          "font-size": CAPTION.size,
+          "font-weight": CAPTION.weight,
+          "data-part": "caption",
+        }),
+      ),
+      el("g", { transform: `translate(0 ${above})` }, body.children),
+    ],
+  };
 }

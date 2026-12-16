@@ -5,6 +5,25 @@ import { token } from "../parts";
 import { el, SvgNode, text } from "../svg";
 import { say } from "../speech";
 
+/** The padding of an alarm list's or event log's card, and the pager's row at its foot. */
+export const LIST_PAD = 16;
+export const LIST_FOOTER = 48;
+
+/** An alarm list's card, its edge dashed while the data is stale (§13.6, item 8). */
+export function card(width: number, height: number, stale: boolean): SvgNode {
+  return el("rect", {
+    "data-part": "card",
+    x: 0.5,
+    y: 0.5,
+    width: Math.max(0, width - 1),
+    height: Math.max(0, height - 1),
+    rx: 14,
+    fill: token("surface"),
+    stroke: stale ? token("stale") : token("border"),
+    "stroke-dasharray": stale ? "6 4" : undefined,
+  });
+}
+
 /** The room the pager takes, from its right edge. */
 export const PAGER_WIDTH = 204;
 const BUTTON = { width: 40, height: 36 };

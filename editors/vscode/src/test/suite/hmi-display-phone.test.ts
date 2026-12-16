@@ -1,7 +1,7 @@
 import * as assert from "assert";
 
 import { startDisplay, type PageData } from "../../hmiBuilder/display/runtimeDisplay";
-import { PHONE_QUERY } from "../../hmiBuilder/display/shell";
+import { isPhoneSize, PHONE_QUERY } from "../../hmiBuilder/display/shell";
 import { click, drawing, Host, openedWith, settle } from "./hmiDisplayHost";
 
 const { JSDOM } = require("jsdom") as { JSDOM: new (html: string) => any };
@@ -493,5 +493,24 @@ suite("HMI display: phone display (§4 item 11)", () => {
       assert.ok(trend, "the trend itself");
       assert.strictEqual(trend.getAttribute("transform"), inset, `phone display: ${phone}, the trend's inset`);
     }
+  });
+
+  test("a window below 600 px wide or below 480 px high is a phone display, and both limits are in the media query", () => {
+    // §4 item 11, decided on 16 December 2026: a phone held sideways (844 × 390) has the drawer too.
+    // Without the height, 844 × 390 would be a tablet display with its side bar eating a quarter of the width.
+    assert.deepStrictEqual(
+      [
+        [599, 800],
+        [390, 844],
+        [844, 390],
+        [1280, 479],
+        [600, 480],
+        [844, 480],
+        [1024, 768],
+        [1280, 800],
+      ].map(([width, height]) => isPhoneSize(width, height)),
+      [true, true, true, true, false, false, false, false],
+    );
+    assert.strictEqual(PHONE_QUERY, "(max-width: 599.98px), (max-height: 479.98px)");
   });
 });

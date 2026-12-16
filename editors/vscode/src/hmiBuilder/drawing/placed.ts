@@ -3,6 +3,8 @@
 // and no close button. Header and objects are one picture with the faceplate's proportions, so a
 // resized placement scales as one (item 4).
 
+import { PLACED_FACEPLATE, PLACED_HEADER } from "./adaptiveShared";
+import { placedContent } from "./adaptivePhone";
 import { fitWidth } from "./format";
 import { textWidth } from "./measure";
 import type { DrawFrame, HmiObjectModel, HmiPageModel } from "./model";
@@ -11,11 +13,7 @@ import { say, translate } from "./speech";
 import { el, SvgNode, text } from "./svg";
 import { translatedPage } from "./translated";
 
-/** The type of a placed faceplate. */
-export const PLACED_FACEPLATE = "faceplate";
-
-/** The header's height at the faceplate's design scale. */
-export const PLACED_HEADER = 44;
+export { PLACED_FACEPLATE, PLACED_HEADER };
 
 /** Draws a page's or a faceplate's pipes, lines and objects. */
 export type DrawContent = (page: HmiPageModel, frame: DrawFrame) => SvgNode[];
@@ -40,6 +38,22 @@ export function drawPlaced(object: HmiObjectModel, frame: DrawFrame, content: Dr
     problems: undefined,
     warnings: undefined,
   };
+  // On a phone display the faceplate's objects are laid out at the placement's width and drawn at
+  // scale 1 (§4 item 5), the card as wide as the placement.
+  if (frame.phone) {
+    const adapted = placedContent(model, width);
+    return el("g", { class: "hmi-object hmi-placed" }, [
+      el("svg", { "data-placed": object.id, width, height, viewBox: `0 0 ${width} ${height}`, overflow: "visible" }, [
+        card(width, height, undefined, 16),
+        header(model.title, model.description !== undefined ? translate(model.description) : undefined, width),
+        el(
+          "g",
+          { transform: `translate(0 ${PLACED_HEADER})` },
+          content(translatedPage(adapted.page), { ...inner, size: adapted.size }),
+        ),
+      ]),
+    ]);
+  }
   const total = faceplateHeight + PLACED_HEADER;
   return el("g", { class: "hmi-object hmi-placed" }, [
     el(

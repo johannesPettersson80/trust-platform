@@ -22,6 +22,7 @@ import { SETTINGS_CSS } from "./settings";
 import { POPUP_CSS, Popups } from "./popups";
 import { designPoint, parseMessage, socketUrl, trendSpans } from "./shared";
 import { isPhone } from "./shell";
+import { pressedObject } from "../drawing/touch";
 import { displaySpeech, say, setSpeech, translate } from "../drawing/speech";
 
 /** The top bar a screen layout turns on (§4.8). */
@@ -146,8 +147,17 @@ export interface DisplayHost {
 
 /** The drawing module, as the runtime's `TrustHmiDrawing` global gives it. */
 export interface DrawingApi {
-  /** The page laid out for its page area (§4 item 5). */
-  adaptPage(page: HmiPageModel, design: [number, number], area: [number, number]): AdaptedPage;
+  /** The page laid out for its page area (§4 item 5); on a phone display, by the phone rules. */
+  adaptPage(
+    page: HmiPageModel,
+    design: [number, number],
+    area: [number, number],
+    options?: {
+      phone?: boolean;
+      placed?: Record<string, HmiPageModel | null | undefined>;
+      speech?: Pick<DrawFrame, "texts" | "language" | "longest">;
+    },
+  ): AdaptedPage;
   /** Makes the project's own symbols known to the drawing (§14.4). */
   registerSymbols(models: CustomSymbolModel[]): void;
   drawPage(page: HmiPageModel, frame: DrawFrame): SvgNode;
@@ -406,7 +416,7 @@ export async function startDisplay(
   const shown = { name: page.name, model: page.model, roles: data.roles ?? {}, formats: data.formats };
   let layout: { size: [number, number]; fit: boolean } = { size: screen.size, fit: true };
   /** The page laid out for the area it was last drawn in: the layout does not depend on values. */
-  let laidOut: { area: [number, number]; adapted: AdaptedPage } | undefined;
+  let laidOut: { area: [number, number]; phone: boolean; adapted: AdaptedPage } | undefined;
   const render = (): void => {
     if (signal?.aborted) return;
     pending = false;
@@ -414,8 +424,18 @@ export async function startDisplay(
     // An area not yet measured shows the page as designed.
     const area: [number, number] =
       surface.clientWidth > 0 && surface.clientHeight > 0 ? [surface.clientWidth, surface.clientHeight] : screen.size;
-    if (laidOut?.area[0] !== area[0] || laidOut.area[1] !== area[1])
-      laidOut = { area, adapted: drawing.adaptPage(page.model, screen.size, area) };
+    // A phone display lays the page out by its own rules and draws it for them (§4 items 5 and 11).
+    const phone = onPhone();
+    if (laidOut?.area[0] !== area[0] || laidOut.area[1] !== area[1] || laidOut.phone !== phone)
+      laidOut = {
+        area,
+        phone,
+        adapted: drawing.adaptPage(page.model, screen.size, area, {
+          phone,
+          placed: placedFaceplates.models(),
+          speech: displaySpeech(),
+        }),
+      };
     const adapted = laidOut.adapted;
     shown.model = screenCoordinates(adapted.page);
     layout = adapted;
@@ -423,6 +443,7 @@ export async function startDisplay(
     const drawFrame: DrawFrame = {
       currentPage: page.name,
       size: adapted.size,
+      phone,
       formats: data.formats,
       ...store.frame(host.now()),
       commands: operation.states(),
@@ -513,13 +534,30 @@ export async function startDisplay(
     () => redraw(),
     (path) => store.frame(host.now()).values[path],
     () => shown.model,
+    onPhone,
   );
+  // The page's point a pointer event is at, in design pixels.
+  const at = (event: MouseEvent): { x: number; y: number } => designPoint(surface, layout.size, event);
+  /** The object an event is for: the one under its target, but on a phone display, where the touch
+   * areas of small objects overlap, the one whose drawing is nearest the press (§4 item 5). */
+  const objectOf = (event: Event): { id: string | undefined; element: Element | null | undefined } => {
+    const clicked = event.target as Element | null;
+    const own = clicked?.closest?.("[data-object]");
+    if (clicked?.getAttribute?.("data-touch") !== "true")
+      return { id: own?.getAttribute("data-object") ?? undefined, element: own };
+    const point = at(event as MouseEvent);
+    const id = pressedObject(shown.model.object, point.x, point.y) ?? own?.getAttribute("data-object") ?? undefined;
+    if (id === own?.getAttribute("data-object")) return { id, element: own };
+    return {
+      id,
+      element: [...surface.querySelectorAll("[data-object]")].find((e) => e.getAttribute("data-object") === id),
+    };
+  };
   surface.addEventListener("click", (event) => {
     const clicked = event.target as Element | null;
     if (placedFaceplates.click(clicked, clicked?.closest?.("[data-option]")?.getAttribute("data-option") ?? undefined))
       return;
-    const target = clicked?.closest?.("[data-object]");
-    const id = target?.getAttribute("data-object");
+    const { id, element: target } = objectOf(event);
     // A trend's chips (§5.9 item 1); the alarm list's tabs, pages, buttons and rows (§5.7, item 4).
     if (trends.click(clicked, id ?? undefined, redraw)) return;
     if (operation.alarms.click(clicked, id ?? undefined, alarms, redraw)) return;
@@ -529,10 +567,9 @@ export async function startDisplay(
     else if (id) operation.click(id, option);
   });
   // A slider is dragged from a press on it until the pointer is released anywhere (§5.8).
-  const at = (event: MouseEvent): { x: number; y: number } => designPoint(surface, layout.size, event);
   surface.addEventListener("pointerdown", (event) => {
     operation.overlay.touched = (event as PointerEvent).pointerType === "touch";
-    const id = (event.target as Element | null)?.closest?.("[data-object]")?.getAttribute("data-object");
+    const { id } = objectOf(event);
     // A placed faceplate's slider (§8.9), a trend's box or pan (§5.9 item 1), else a slider.
     if (placedFaceplates.press(event.target as Element | null, at(event as MouseEvent))) event.preventDefault();
     else if (id && trends.press(id, at(event as MouseEvent), event.target as Element | null)) {
