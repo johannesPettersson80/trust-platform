@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use trust_runtime::security::required_role_for_control_request;
 
 use crate::texts::{controller as texts, graph};
+use crate::view::lifecycle::START_MODE;
 use crate::view::status::{ProgramControl, ProgramState, RuntimeStatus};
 
 #[cfg(test)]
@@ -424,8 +425,9 @@ fn start(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Con
         }
         Phase::Held => Control::disabled("resume", texts::RESUME, texts::HELD_CONTINUE),
         Phase::NoProgram => start.off(texts::NO_PROGRAM_INSTALLED),
+        // The Start of Devices & Connections, a warm restart (specification 25 §5.1).
         Phase::Stopped => start
-            .sends("restart", Some(json!({ "mode": "warm" })))
+            .sends("restart", Some(json!({ "mode": START_MODE })))
             .within(status, graph::STARTING_THE_PROGRAM),
         Phase::Faulted => start.off(texts::FAULTED_STOP_FIRST),
         _ => start.off(texts::IS_RUNNING),
