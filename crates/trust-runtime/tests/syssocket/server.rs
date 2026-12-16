@@ -300,3 +300,41 @@ fn a_client_that_comes_as_the_first_leaves_is_a_socket_of_its_own() {
         Ok(())
     });
 }
+
+/// Catches a listen on the handle of a client that a listener accepted, which answers
+/// `ERR_PARAMETER` as for a socket of a server, turns the client's socket into a listener so that it
+/// serves no more, or takes a slot (§14 items 4 and 8): a listener of backlog 1 is handle 0 (slot
+/// 1) and accepts a client as handle 1 (slot 2); `SysSockListen` on handle 1 answers
+/// `ERR_SOCK_ISCONNECTED` (16#20D); slot 2 stays a stream socket (`Stream`, 1), the slot after the
+/// one that waits for the next client is not taken (slot 4 `Free`, 0), and the client's 2 bytes
+/// `hi` are received through handle 1.
+#[test]
+fn a_listen_on_an_accepted_client_is_refused_and_the_client_is_still_served() {
+    on_free_ports(|| {
+        let port = free_port();
+        let mut plc = Plc::new(&[], &[port.to_string()]);
+        listening(&mut plc, port, 1)?;
+        let mut served = client(port);
+        plc.set("target", Value::Int(1));
+        assert_eq!(plc.call_until_ready(Call::Accept).0, err::OK);
+
+        plc.set("slot", Value::Int(1));
+        plc.set("backlog", Value::DInt(1));
+        assert_eq!(
+            plc.call(Call::Listen).0,
+            err::ISCONNECTED,
+            "a client of a listener is a connected socket"
+        );
+        assert_eq!(plc.kind_of(2), ("Stream".to_string(), 1));
+        assert_eq!(
+            plc.kind_of(3),
+            ("Waiting".to_string(), 4),
+            "the slot that waits for the next client"
+        );
+        assert_eq!(plc.kind_of(4), ("Free".to_string(), 0), "no slot is taken");
+        served.write_all(b"hi").expect("the client's bytes");
+        assert_eq!(plc.receive(1, 10), (err::OK, 2));
+        assert_eq!(plc.bytes("Main.rxbuf", 2), b"hi");
+        Ok(())
+    });
+}

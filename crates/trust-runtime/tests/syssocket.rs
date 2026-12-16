@@ -92,6 +92,7 @@ mod err {
     pub const ADDRINUSE: u32 = 0x207;
     pub const CONNREFUSED: u32 = 0x209;
     pub const TIMEDOUT: u32 = 0x20A;
+    pub const ISCONNECTED: u32 = 0x20D;
     pub const CLOSED: u32 = 0x211;
 }
 
@@ -240,6 +241,11 @@ impl Plc {
             Value::Enum(value) => (value.variant_name().to_string(), value.numeric_value()),
             other => panic!("{name} is {other:?}"),
         }
+    }
+
+    /// The kind of slot `slot` of the layer's table, by name and number (`SlotKind` of `types.st`).
+    fn kind_of(&self, slot: usize) -> (String, i64) {
+        self.word(&format!("SysSocket.Info[{slot}].Kind"))
     }
 
     /// One scan, which must not fault, taking what the links recorded, and after which no slot holds

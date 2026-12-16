@@ -181,7 +181,9 @@ END_VAR
 END_FUNCTION
 
 (* Turns a bound stream socket into a listener, which keeps up to the backlog of slots, at most
-   MaxWaiting, waiting for clients on its address and port. *)
+   MaxWaiting, waiting for clients on its address and port. A socket that connects or is connected
+   cannot listen: it answers ERR_SOCK_ISCONNECTED, as an operating system's listen() does, and stays
+   as it is (§14 item 4). *)
 FUNCTION SysSockListen : RTS_IEC_RESULT
 USING SysSocket;
 VAR_INPUT
@@ -196,7 +198,13 @@ END_VAR
         SysSockListen := Errors.ERR_SOCK_NOTSOCKET;
         RETURN;
     END_IF;
-    IF Info[n].Kind <> SlotKind#Stream OR Info[n].Server OR NOT Info[n].Bound OR Info[n].BindPort = 0 OR diMaxConnections < 1 THEN
+    (* A client that SysSockConnect started, whatever has come of it since, and a client that
+       SysSockAccept took, which is the one stream socket whose block is a server's. *)
+    IF Info[n].Kind = SlotKind#Stream AND (Info[n].Connecting OR Info[n].Server) THEN
+        SysSockListen := Errors.ERR_SOCK_ISCONNECTED;
+        RETURN;
+    END_IF;
+    IF Info[n].Kind <> SlotKind#Stream OR NOT Info[n].Bound OR Info[n].BindPort = 0 OR diMaxConnections < 1 THEN
         SysSockListen := Errors.ERR_PARAMETER;
         RETURN;
     END_IF;

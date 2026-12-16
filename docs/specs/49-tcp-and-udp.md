@@ -1313,6 +1313,15 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
    - `SysSockListen(h, backlog)` turns a bound stream socket into a listener and takes up to
      `backlog` slots, at most 4, as servers on the address and port (item 8). It answers `ERR_OK`;
      a `backlog` below 1 or a socket not bound answers `ERR_PARAMETER`.
+     - A socket that connects or is connected cannot listen, as an operating system's `listen()`
+       refuses a connected socket: the call answers `ERR_SOCK_ISCONNECTED` (16#20D). It holds for
+       a client that `SysSockConnect` has started (while it connects, once it is connected, and
+       after its connect failed or its connection ended, until the program closes it) and for a
+       client that `SysSockAccept` took. The refusal comes before the checks of the address and
+       the backlog, so a connecting socket that was never bound answers it too.
+     - The call changes nothing: the socket stays the stream socket it was, no slot is taken, and
+       its connect or its connection goes on, so that the calls after it answer as they would have
+       without it.
    - `SysSockAccept` answers by item 8.
    - `SysSockSend` and `SysSockRecv` work on a stream socket, `SysSockSendTo` and `SysSockRecvFrom`
      on a datagram socket; the other pair answers `ERR_NOT_SUPPORTED`. Each takes `diFlags` of
@@ -1394,7 +1403,7 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
 
    The calls themselves add `ERR_PARAMETER` (16#2) for an argument they refuse,
    `ERR_SOCK_NOTSOCKET` (16#202) for a handle that is none, `ERR_SOCK_AFUNSUPPORTED` (16#203),
-   `ERR_SOCK_PROTOUNSUPPORTED` (16#204), `ERR_SOCK_ISCONNECTED` (16#20D, item 7),
+   `ERR_SOCK_PROTOUNSUPPORTED` (16#204), `ERR_SOCK_ISCONNECTED` (16#20D, items 4 and 7),
    `ERR_NOT_SUPPORTED` (16#18) for a mode, option or form that the layer does not take, and
    `ERR_OK`. The codes carry CODESYS's values (`CmpErrors2 Interfaces`).
 7. **What a call answers while the block has nothing yet.** A call that a socket cannot answer yet

@@ -241,3 +241,152 @@ fn a_hold_that_is_full_stops_sends_until_the_program_reads_and_loses_no_byte() {
     peer.read_exact(&mut sent).expect("the 5 bytes");
     assert_eq!(sent.to_vec(), pattern_bytes(5));
 }
+
+/// The connection of handle 0 works both ways: a send of the 5 bytes of the pattern reaches `peer`,
+/// and the 3 bytes `abc` that `peer` sends are received.
+fn the_connection_serves(plc: &mut Plc, peer: &mut TcpStream) {
+    plc.load_pattern(5);
+    assert_eq!(plc.call(Call::Send), (err::OK, 5), "5 bytes accepted");
+    plc.idle(2);
+    let mut sent = [0u8; 5];
+    peer.read_exact(&mut sent).expect("the 5 bytes");
+    assert_eq!(sent.to_vec(), pattern_bytes(5));
+    peer.write_all(b"abc").expect("the server's bytes");
+    assert_eq!(plc.receive(0, 10), (err::OK, 3));
+    assert_eq!(plc.bytes("Main.rxbuf", 3), b"abc");
+}
+
+/// Catches a listen that turns a socket whose connect has started into a listener, or answers it as
+/// a socket that is not bound, and a refusal that changes the socket or takes a slot (§14 item 4):
+/// after the first `SysSockConnect`, which answers `ERR_SOCK_WOULDBLOCK` (16#206), `SysSockListen`
+/// answers `ERR_SOCK_ISCONNECTED` (16#20D) while the socket is not bound, and again after a bind to
+/// a port of the program's own; the socket stays a stream socket (slot 1 `Stream`, 1), no slot
+/// waits for a client (slot 2 `Free`, 0), the connect goes on (a receive answers
+/// `ERR_SOCK_WOULDBLOCK`, "nothing held", once the connection is made), and the connection sends
+/// the 5 bytes of the pattern and receives the 3 bytes `abc`.
+#[test]
+fn a_listen_on_a_socket_that_is_connecting_is_refused_and_the_connect_goes_on() {
+    let server = TcpListener::bind(("127.0.0.1", 0)).expect("the test's server");
+    let port = server.local_addr().expect("its address").port();
+    let own = free_port();
+    let mut plc = Plc::new(&[entry(port)], &[own.to_string()]);
+    assert_eq!(plc.create(0, 1), (err::OK, 0));
+    plc.non_blocking(0);
+    plc.address(LOOPBACK, port);
+    assert_eq!(
+        plc.call(Call::Connect).0,
+        err::WOULDBLOCK,
+        "the first call starts the connection"
+    );
+
+    plc.set("backlog", Value::DInt(1));
+    assert_eq!(
+        plc.call(Call::Listen).0,
+        err::ISCONNECTED,
+        "a socket that connects cannot listen, bound or not"
+    );
+    plc.address(0, own);
+    assert_eq!(
+        plc.call(Call::Bind).0,
+        err::OK,
+        "a stream socket's bind only remembers the address"
+    );
+    assert_eq!(
+        plc.call(Call::Listen).0,
+        err::ISCONNECTED,
+        "bound, it is still a socket that connects"
+    );
+    assert_eq!(plc.kind_of(1), ("Stream".to_string(), 1));
+    assert_eq!(plc.kind_of(2), ("Free".to_string(), 0), "no slot waits");
+
+    plc.set("size", Value::DInt(10));
+    plc.call_until("the connect is made", Call::Recv, |code, _| code == err::WOULDBLOCK);
+    let (mut peer, _) = server.accept().expect("the client's connection");
+    peer.set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("a read timeout");
+    the_connection_serves(&mut plc, &mut peer);
+}
+
+/// Catches a listen that turns a connected socket into a listener, which ends its service, and a
+/// refusal that changes the socket or takes a slot (§14 item 4): on a socket that has connected, a
+/// bind to a port of the program's own and `SysSockListen` of backlog 1 answer `ERR_OK` and
+/// `ERR_SOCK_ISCONNECTED` (16#20D); the socket stays a stream socket (slot 1 `Stream`, 1), no slot
+/// waits for a client (slot 2 `Free`, 0), and the connection sends the 5 bytes of the pattern and
+/// receives the 3 bytes `abc`.
+#[test]
+fn a_listen_on_a_connected_socket_is_refused_and_the_connection_keeps_working() {
+    let server = TcpListener::bind(("127.0.0.1", 0)).expect("the test's server");
+    let port = server.local_addr().expect("its address").port();
+    let own = free_port();
+    let mut plc = Plc::new(&[entry(port)], &[own.to_string()]);
+    let mut peer = connected(&mut plc, &server, port);
+
+    plc.address(0, own);
+    assert_eq!(
+        plc.call(Call::Bind).0,
+        err::OK,
+        "a stream socket's bind only remembers the address"
+    );
+    plc.set("backlog", Value::DInt(1));
+    assert_eq!(
+        plc.call(Call::Listen).0,
+        err::ISCONNECTED,
+        "a connected socket cannot listen"
+    );
+    assert_eq!(plc.kind_of(1), ("Stream".to_string(), 1));
+    assert_eq!(plc.kind_of(2), ("Free".to_string(), 0), "no slot waits");
+    the_connection_serves(&mut plc, &mut peer);
+}
+
+/// Catches a listen that turns a socket into a listener after its connect failed or its connection
+/// ended, which leaves the failure or the end it answers under a listener's slot, and a refusal that
+/// loses them (§14 items 4 and 7): handle 0 connects to a port nothing listens on and is answered
+/// `ERR_SOCK_CONNREFUSED` (16#209); handle 1 connects to the test's server, which closes the
+/// connection, and is answered `ERR_SOCK_CLOSED` (16#211); `SysSockListen` of each answers
+/// `ERR_SOCK_ISCONNECTED` (16#20D), and each still answers what it answered.
+#[test]
+fn a_listen_on_a_socket_whose_connect_failed_or_whose_connection_ended_is_refused() {
+    let server = TcpListener::bind(("127.0.0.1", 0)).expect("the test's server");
+    let port = server.local_addr().expect("its address").port();
+    let nowhere = free_port();
+    let mut plc = Plc::new(&[entry(port), entry(nowhere)], &[]);
+    assert_eq!(plc.create(0, 1), (err::OK, 0));
+    plc.non_blocking(0);
+    plc.address(LOOPBACK, nowhere);
+    assert_eq!(plc.call(Call::Connect).0, err::WOULDBLOCK);
+    assert_eq!(plc.call_until_ready(Call::Connect).0, err::CONNREFUSED);
+    plc.set("backlog", Value::DInt(1));
+    assert_eq!(
+        plc.call(Call::Listen).0,
+        err::ISCONNECTED,
+        "a connect that failed"
+    );
+    assert_eq!(
+        plc.call(Call::Connect).0,
+        err::CONNREFUSED,
+        "the failure is still answered"
+    );
+
+    assert_eq!(plc.create(1, 1), (err::OK, 0));
+    plc.non_blocking(1);
+    plc.address(LOOPBACK, port);
+    assert_eq!(plc.call(Call::Connect).0, err::WOULDBLOCK);
+    assert_eq!(plc.call_until_ready(Call::Connect).0, err::OK);
+    let (peer, _) = server.accept().expect("the client's connection");
+    drop(peer);
+    assert_eq!(
+        plc.receive(1, 4),
+        (err::CLOSED, 0),
+        "the end of the connection"
+    );
+    assert_eq!(
+        plc.call(Call::Listen).0,
+        err::ISCONNECTED,
+        "a connection that ended"
+    );
+    assert_eq!(
+        plc.call(Call::Recv),
+        (err::CLOSED, 0),
+        "the end is still answered"
+    );
+}

@@ -879,7 +879,9 @@ END_VAR
 END_PROGRAM
 ```
 
-`SysSockListen` takes the port that `listen` allows. `SysSockAccept` answers `RTS_INVALID_HANDLE` with
+`SysSockListen` takes the port that `listen` allows. A socket that the program has connected, or that
+a listener accepted, cannot listen: `SysSockListen` answers `ERR_SOCK_ISCONNECTED` and leaves it as it
+was. `SysSockAccept` answers `RTS_INVALID_HANDLE` with
 `ERR_SOCK_WOULDBLOCK` until a client has connected, and then the client's handle with its address and
 port in `Peer`, which are in network order (`SysSockNtohs`). The handle is non-blocking as the
 listener is. When the client closes the connection, `SysSockRecv` answers `ERR_SOCK_CLOSED`, and the
