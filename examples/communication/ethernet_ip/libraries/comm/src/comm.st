@@ -199,6 +199,71 @@ END_VAR
     SendLast := Send;
 END_FUNCTION_BLOCK
 
+(* A UDP socket on LocalHost and LocalPort, which the runtime runs between the scans (specification
+   49, §6). While Enable is TRUE the runtime opens the socket, on every interface when LocalHost is
+   empty, and as [runtime.sockets] listen allows unless LocalPort is 0, which takes a port the
+   network chooses; it opens it again RetryTime after it could not. Each write into RxBuffer puts
+   the oldest datagram that arrived, cut to RxBuffer, and says where it came from in FromHost and
+   FromPort; Truncated says it was cut. A rising edge of Send sends the first TxLength bytes of
+   TxBuffer, which must keep them while Busy, as one datagram to RemoteHost and RemotePort as the
+   runtime reads them when it takes the request, as [runtime.sockets] connect allows. A UDP socket
+   with LocalPort 0 takes only datagrams from a host and port that connect allows. *)
+FUNCTION_BLOCK UdpSocket
+VAR_INPUT
+    Enable : BOOL;
+    LocalHost : STRING[80];
+    LocalPort : UINT;
+    RetryTime : TIME := T#5s;
+    RemoteHost : STRING[80];
+    RemotePort : UINT;
+    TxLength : UDINT;
+    Send : BOOL;
+END_VAR
+VAR_IN_OUT
+    RxBuffer : ARRAY[*] OF BYTE;
+    TxBuffer : ARRAY[*] OF BYTE;
+END_VAR
+VAR_OUTPUT
+    Ready : BOOL;
+    Received : UDINT;
+    Truncated : BOOL;
+    FromHost : STRING[80];
+    FromPort : UINT;
+    Busy : BOOL;
+    Done : BOOL;
+    Error : BOOL;
+    ErrorID : SocketError := SocketError#None;
+    LastError : STRING[120];
+    State : LinkState := LinkState#Unknown;
+END_VAR
+VAR
+    (* What the runtime reads between the scans, as for TcpClient (§6 item 3). *)
+    {attribute 'hide'}
+    Calls : UDINT;
+    {attribute 'hide'}
+    SendLast : BOOL;
+    {attribute 'hide'}
+    SendRequests : UDINT;
+    {attribute 'hide'}
+    SendLength : UDINT;
+END_VAR
+    IF Calls < UDINT#4294967295 THEN
+        Calls := Calls + 1;
+    ELSE
+        Calls := 0;
+    END_IF;
+    IF Send AND NOT SendLast THEN
+        IF SendRequests < UDINT#4294967295 THEN
+            SendRequests := SendRequests + 1;
+        ELSE
+            SendRequests := 0;
+        END_IF;
+        SendLength := TxLength;
+        Busy := TRUE;
+    END_IF;
+    SendLast := Send;
+END_FUNCTION_BLOCK
+
 (* What a message of EnipMessage does (specification 50, §6). *)
 TYPE EnipService :
 (

@@ -20,6 +20,13 @@ The program serves TCP clients with `Comm.TcpServer`. The block listens on a loc
 as many clients, each new client going to the first block without one. It gives the client's
 address in `ClientHost` and `ClientPort`, and sends and receives as `Comm.TcpClient` does.
 
+The program exchanges UDP datagrams with `Comm.UdpSocket`. The block opens a socket on a local
+address and port, which `[runtime.sockets] listen` allows unless the port is 0, and sends each
+`TxBuffer` as one datagram to a host and port that `connect` allows. Each datagram that arrives
+is written into `RxBuffer` whole, with the address and port it came from in `FromHost` and
+`FromPort`. A socket with `LocalPort` 0 takes only datagrams from hosts and ports that `connect`
+allows, and counts the others as dropped.
+
 The program reads and writes the tags of a Logix controller with `Comm.EnipMessage`, an explicit
 EtherNet/IP message as the `MSG` instruction sends one. The block's `Host` and `Port` must be in
 `[runtime.sockets] connect`, it keeps its session between messages, and it says why a message failed
@@ -36,10 +43,10 @@ Siemens's `GET` and `PUT` do, over a connection of the same `s7.toml`. The contr
 [specification 51](../../docs/specs/51-s7.md).
 
 The public namespace contains `Comm.Link`, with its alarm `LinkFailed`, the enum `Comm.LinkState`,
-the blocks `Comm.TcpClient`, `Comm.TcpServer`, `Comm.EnipMessage`, `Comm.S7Get` and `Comm.S7Put`,
-the enum `Comm.SocketError`, and the enums `Comm.EnipService`, `Comm.EnipError`,
-`Comm.PointQuality`, `Comm.S7Quality` and `Comm.S7Error`. The library ships the link faceplate and
-its pair under `hmi/`.
+the blocks `Comm.TcpClient`, `Comm.TcpServer`, `Comm.UdpSocket`, `Comm.EnipMessage`, `Comm.S7Get`
+and `Comm.S7Put`, the enum `Comm.SocketError`, and the enums `Comm.EnipService`,
+`Comm.EnipError`, `Comm.PointQuality`, `Comm.S7Quality` and `Comm.S7Error`. The library ships the
+link faceplate and its pair under `hmi/`.
 
 Add the package, and the Alarm library it uses, to a project's `trust-lsp.toml`:
 
