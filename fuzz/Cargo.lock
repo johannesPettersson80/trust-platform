@@ -6693,6 +6693,7 @@ dependencies = [
  "thiserror 2.0.21",
  "trust-hir",
  "trust-plc-abi",
+ "wasmparser",
 ]
 
 [[package]]
