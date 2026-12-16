@@ -6,7 +6,9 @@ Status: decided with the owner on 11 December 2026.
 - **The runtime:** it does the network work, in Rust, between the scans.
 - **The buffers:** the owner asked for the buffer size to be a setting. Each block works on buffers
   the program declares, of any size, which is how PLCs make it one.
-- **What a program may reach:** `runtime.toml` lists it, and nothing else is reached (§3).
+- **What a program may reach:** `runtime.toml` lists it, and nothing else is reached (§3). A
+  `UdpSocket` answers the sender of a datagram it took without an entry, as a TCP server answers
+  its client (§6 item 3; the owner, 16 December 2026).
 - **Fault tracing:** the owner asked that the communication be easier to trace than on CODESYS,
   TwinCAT or a Siemens controller, with clear error messages (§7, §8).
 - **Every runtime** runs the blocks, chips included.
@@ -113,7 +115,9 @@ listen = [2000, "192.168.10.5:2222"]
 ```
 
 1. **`connect`** lists the hosts and ports a `TcpClient` may connect to and a `UdpSocket` may send
-   to. An entry is `<host>:<port>`, and the port is a number from 1 to 65,535. The host is one of:
+   to. A `UdpSocket`'s answer to the sender of a datagram it took needs no entry (§6 item 3), as a
+   `TcpServer` answers its client on the connection that the client opened. An entry is
+   `<host>:<port>`, and the port is a number from 1 to 65,535. The host is one of:
    - an IPv4 address;
    - a network, given as its first address and a prefix length from 0 to 32 (`10.0.1.0/24`;
      `0.0.0.0/0` is every address);
@@ -437,6 +441,22 @@ listen = [2000, "192.168.10.5:2222"]
      `connect`, resolving a name as §3 item 2 says. A UDP socket has no `Timeout`, so a name's
      resolution ends within 5 s, the default `Timeout` of a `TcpClient`: `cannot resolve <host>
      within T#5s`.
+   - **An answer** needs no entry of `connect`. A send to the address and port of a datagram
+     that the socket took since it opened answers that datagram's sender, as a `TcpServer`
+     answers its client on the connection that the client opened (owner, 16 December 2026: "what
+     is most professional and best for the end user"). A UDP server so answers clients whose
+     ports the network chose, which no entry could name.
+     - The socket keeps the newest 64 senders that it took a datagram from, each address and
+       port once, and forgets them when it closes. A sender is kept as the datagram arrives, and
+       a datagram the socket drops (item 2) keeps none.
+     - The send answers when `RemoteHost` is the sender's IPv4 address, as `FromHost` gives it,
+       and `RemotePort` its port. A name, another port of the same host, a sender the socket no
+       longer keeps, a broadcast address and `0.0.0.0` are checked against `connect` as any
+       destination is.
+     - A datagram's sender address can be forged. A program that answers every datagram can so
+       be made to send to a host that never asked, so a program answers only the requests it
+       expects, as the example's transmitter answers only a request that starts with `L` (§12
+       item 1).
    - A `TxLength` of 0 sends a datagram without bytes, as UDP allows.
    - The datagram goes to the first address the lists allow. The network may refuse it with
      `Unreachable` (`no route to <host>`, `network unreachable for <host>`) or `Other` (`send to
@@ -816,7 +836,10 @@ to trace a block's communication in the runtime, always, for every block, on eve
        without a `RemoteHost` has neither.
      - `list` gives what a server's gives for its `LocalHost` and `LocalPort`, or `LocalPort 0
        needs no entry`, or for such a socket the §7 text of its refused `LocalHost`; then, after
-       `; `, what a client's gives for its `RemoteHost` and `RemotePort`.
+       `; `, what a client's gives for its `RemoteHost` and `RemotePort`. When the scans last
+       showed that its `RemoteHost` and `RemotePort` are a sender it keeps (§6 item 3), that part
+       is `answers 10.0.1.7:61234, which sent a datagram` with the sender's address and port, and
+       does not fail; `route` then takes that address.
      - `port`: `not tested: UDP has no connection to try`, which does not fail, once the steps
        before it passed.
      - `connection`: an open socket is `open since <UTC> on every interface, port 5005` (or `on
@@ -1030,10 +1053,11 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      program shows the reading and where it came from, and says that the level is unknown after 3 s
      without a reply, which the link does not (§6 item 3): the datagrams, the traffic with each
      datagram's peer, the events and the diagnosis (§6, §8 items 2 to 4, §9).
-     - The asking socket has a port of its own, not `LocalPort` 0: the transmitter's answer is a
-       send, which `connect` must allow (§3 item 1), and an entry names one port, so no list
-       allows the port that the network chooses for `LocalPort` 0. With `LocalPort` 0 the
-       transmitter's answer fails with `NotAllowed`, which the README shows.
+     - `connect` names the transmitter's port 4002 alone: the transmitter's answer goes to the
+       sender of the request, which needs no entry (§6 item 3). So the asking socket gets its
+       answer on a port that the network chooses for `LocalPort` 0 too, which the README tries.
+       A transmitter that answers another port than the sender's fails with `NotAllowed`, which
+       the README shows.
 2. **Native tests of the runtime.** Each takes its expected values from this specification and
    names the rule it holds. None needs the rights of an administrator.
    - **Exchange:**
@@ -1143,6 +1167,11 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      - a port `listen` does not allow fails with `NotAllowed`, and a port another socket holds
        with `PortInUse`; a `LocalHost` of `0.0.0.0` is refused with `LocalPort` 0 too (§6 item
        1);
+     - an answer: a socket on a port `listen` allows takes a datagram from the test's socket,
+       whose address and port no entry of `connect` names, and its send to the datagram's
+       `FromHost` and `FromPort` reaches the test's socket; a send to another port of that host
+       fails with `NotAllowed`, and so does a send to that sender after a change of `LocalPort`
+       opened the socket anew; a socket keeps the newest 64 senders, each once (§6 item 3);
      - a change of `LocalPort` closes the socket with `closed` and opens it on the new port with
        `connected`, and `Enable` FALSE closes it (§6 item 1, §8 item 2);
      - an online change keeps the socket of a block at the same path (§6 item 4);
@@ -1156,7 +1185,9 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        datagram sends nothing in it (§6 item 2, §11);
      - the traffic holds each datagram with its peer, and the pcapng file holds UDP datagrams with
        the right checksums and the events as comments (§8 item 3);
-     - the diagnosis gives a UDP socket's steps and cause (§8 item 4);
+     - the diagnosis gives a UDP socket's steps and cause, and for a socket whose `RemoteHost`
+       and `RemotePort` answer a sender it keeps, the `list` part `answers <address>:<port>,
+       which sent a datagram` (§8 item 4);
      - the link's `Detail`, its counters with the datagrams dropped, and its endpoint in the fleet
        topology (§8 item 7, §9).
 3. **On a chip:** the device-in-the-loop case runs a `TcpClient` and a `UdpSocket` of an ESP32-C6
