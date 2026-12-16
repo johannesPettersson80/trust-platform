@@ -10,11 +10,13 @@ failed, since when and why. The contract is specification 42,
 
 The library also gives the program TCP and UDP sockets of its own: `TcpClient` connects to a device
 or a server and exchanges bytes with it, `TcpServer` serves the devices and computers that connect
-to the program, and `UdpSocket` exchanges datagrams with the hosts on a network (see
-[TCP Client](#tcp-client), [TCP Server](#tcp-server) and [UDP Socket](#udp-socket); specification
-49, `docs/specs/49-tcp-and-udp.md`). A project that runs under the CODESYS profile keeps the socket
-code of its CODESYS programs: [SysSocket (CODESYS)](#syssocket-codesys) maps the `SysSock*` calls
-onto these blocks.
+to the program, and `UdpSocket` exchanges datagrams with the hosts on a network (see [TCP
+Client](#tcp-client), [TCP Server](#tcp-server) and [UDP Socket](#udp-socket); specification 49,
+`docs/specs/49-tcp-and-udp.md`). A project that runs under the CODESYS profile keeps the socket code
+of its CODESYS programs: [SysSocket (CODESYS)](#syssocket-codesys) maps the `SysSock*` calls onto
+these blocks. `EnipMessage` reads and writes the tags of a Logix controller with an explicit
+EtherNet/IP message (see [EtherNet/IP Message](#ethernetip-message); specification 50,
+`docs/specs/50-ethernet-ip.md`).
 
 ## Package Setup
 
@@ -61,6 +63,9 @@ A link's name is the identity Devices & Connections uses:
 | `TcpClient` | a TCP connection of the program's own, to a host and a port | none | none |
 | `TcpServer` | serves one client at a time on a local port | none | none |
 | `UdpSocket` | sends and receives UDP datagrams on a local port | none | none |
+| `EnipMessage` | reads or writes one tag of a Logix controller with an EtherNet/IP message | none | none |
+| `S7Get` | reads an address range of a Siemens CPU on demand | none | none |
+| `S7Put` | writes an address range of a Siemens CPU on demand | none | none |
 
 ## Common Types
 
@@ -1016,6 +1021,235 @@ The tests of the layer, `cargo test -p trust-runtime --test syssocket`, run each
 against sockets on this computer. The project `examples/communication/syssocket` runs a CODESYS
 weighing station against a simulated scale.
 
+## EtherNet/IP Message
+
+`EnipMessage` reads or writes one tag of a Logix controller, a ControlLogix or a CompactLogix, with
+an explicit message over EtherNet/IP on TCP port 44818, as the `MSG` instruction of a Logix program
+does. The runtime runs the message and its session on a thread of its own, so a scan never waits
+for the network. The same driver also exchanges, cyclically and without a block in the program, the
+points that `enip.toml` lists; the EtherNet/IP page of the connections section describes both.
+
+The runtime reaches only where `runtime.toml` allows it. A block's `Host` and `Port` must be in
+`[runtime.sockets] connect`, as for a `TcpClient`:
+
+```toml
+[runtime.sockets]
+connect = ["192.168.1.10:44818"]
+```
+
+A block whose host the list does not allow fails with `NotAllowed`, and its `LastError` names the
+entry to add.
+
+| Member | Kind | Meaning |
+| --- | --- | --- |
+| `Execute` | input | a rising edge starts a message while `Busy` is FALSE |
+| `Host` | input | the controller's address, or its Ethernet module's |
+| `Port` | input | the TCP port, 44818 by default |
+| `Slot` | input | the controller's slot in the chassis, 0 on a CompactLogix |
+| `Service` | input | an `EnipService`: `ReadTag` or `WriteTag` |
+| `Tag` | input | the tag as the controller names it, such as `Line_Speed`, `Recipe[3].Temp` or `Program:MainProgram.Count` |
+| `Elements` | input | how many elements the message reads or writes, 1 by default |
+| `Timeout` | input | how long the whole message may take, `T#5s` by default |
+| `Data` | in-out | the `ARRAY[*] OF BYTE` a read puts the tag's bytes into and a write takes them from |
+| `Busy` | output | a message is in progress, from the call that saw the rising edge of `Execute` |
+| `Done` | output | the message succeeded, for one write |
+| `Error` | output | the message failed |
+| `ErrorID` | output | why, as an `EnipError` |
+| `LastError` | output | why, in words, with the controller's status |
+| `Status` | output | the reply's CIP general status, 0 without a reply |
+| `ExtStatus` | output | the first word of the reply's extended status, 0 without one |
+| `Received` | output | how many bytes a read put into `Data` |
+| `DataType` | output | the tag's type code from the reply: 16#00C4 for a `DINT`, 16#00CA for a `REAL`, 16#0FCE for a Logix `STRING` |
+| `State` | output | `Unknown` before the first message, `Connecting`, `Connected` while the session is open, `Failed` after a failed message, `Disabled` after the session closed when idle |
+
+How the block works:
+
+- A rising edge of `Execute` while `Busy` is FALSE starts a message; one while `Busy` is TRUE is
+  ignored. The runtime takes the inputs as they are before the next scan, and for a write the
+  bytes of `Data`, so `Data` keeps them while `Busy`.
+- The runtime writes the outputs before each scan in which the program called the block, so a
+  block called only now and then misses no result. `Done` is TRUE for one write. `Error` and
+  `ErrorID` stay until the next message starts, and `LastError` keeps its text until a later
+  message fails.
+- A read puts the tag's bytes into `Data` from its first element, in the controller's own layout:
+  a `DINT` is four bytes, the least significant first. A `Data` that holds fewer bytes than came
+  fails with `NoRoom` and keeps its bytes.
+- A write needs the tag's type, so the runtime reads one element of the tag first, once per
+  session. It then sends the first `Elements` times the element's size bytes of `Data`; a shorter
+  `Data` fails with `NoRoom` before anything is sent.
+- The block keeps its session, so the next message does not connect again. The runtime closes it
+  60 s after the last message, when the next message names another `Host`, `Port` or `Slot`, when
+  the connection fails, and when the program stops or an online change removes the block.
+- `Timeout` bounds the whole message: connecting, the session and every reply. A message that is
+  not done within it fails with `NoAnswer` while connecting and `NoReply` after, and its
+  connection closes.
+- `ErrorID` is an `EnipError`, one of 21 causes such as `RouteFailed`, `TagNotFound` or
+  `TypeMismatch`; the EtherNet/IP page gives each cause's text and what to check. `Status` and
+  `ExtStatus` carry the controller's own CIP statuses, for its documentation.
+- The block's link is `enip_msg:` and the block's path, for example `enip_msg:ReadSpeed.Ask`,
+  which a `Link` shows. The runtime records the session's start, its end and a failure as events
+  of type `enip` (`trust-runtime ctl events`).
+
+`EnipService` is `ReadTag` (0) or `WriteTag` (1). `PointQuality` is the quality of a cyclic point,
+`Stale` (0), `Good` (1) or `Error` (2), which a global named `<var>_quality` takes.
+
+A program that reads the line speed, a `DINT`, once a second:
+
+```iecst
+USING Comm;
+
+PROGRAM ReadSpeed
+VAR
+    Ask : EnipMessage;
+    Tick : TON;
+    Reply : ARRAY[0..3] OF BYTE;
+    Raw : DWORD;
+    Speed : DINT;
+END_VAR
+    Tick(IN := NOT Tick.Q, PT := T#1s);
+    Ask(Execute := Tick.Q, Host := '192.168.1.10', Slot := 0, Tag := 'Line_Speed',
+        Elements := 1, Data := Reply);
+    IF Ask.Done THEN
+        Raw := SHL(BYTE_TO_DWORD(Reply[3]), INT#24) OR SHL(BYTE_TO_DWORD(Reply[2]), INT#16)
+            OR SHL(BYTE_TO_DWORD(Reply[1]), INT#8) OR BYTE_TO_DWORD(Reply[0]);
+        Speed := DWORD_TO_DINT(Raw);
+    END_IF;
+END_PROGRAM
+```
+
+The example project `examples/communication/ethernet_ip` runs such a station step by step, on one
+computer, against a simulated Logix controller: its points, its message and the events of its
+links.
+
+## S7 Types
+
+The runtime's S7 driver (the page "Siemens S7" under External Systems) reads and writes the
+points of `s7.toml` in the program's globals. The library, in the file
+`s7.st`, holds the two types that it writes there and the two blocks that read and write an
+address range on demand, which follow the types.
+
+`S7Quality`, the quality of a point, which the runtime writes to the global `<var>_quality` when
+the program declares one:
+
+| Quality | Value | Meaning |
+| --- | --- | --- |
+| `Stale` | 0 | no answer yet, the connection is down, or a read point's last good answer is older than `cycle_ms` plus `timeout_ms` |
+| `Good` | 1 | the CPU answered the read, or took the latest write |
+| `Error` | 2 | the CPU refused the point; the global keeps its last value |
+
+`S7Error`, why a connection or a point failed, with the values of `SocketError` for the first eight
+causes:
+
+| Cause | Value | What to check |
+| --- | --- | --- |
+| `None` | 0 | |
+| `NotAllowed` | 1 | the entry to add to `runtime.toml`, which the text names |
+| `CannotResolve` | 2 | the name's spelling; the DNS servers of the computer |
+| `Refused` | 3 | nothing listens on port 102 of that host: the address, the CPU's Ethernet interface |
+| `NoAnswer` | 4 | whether the CPU is on and the address right; a firewall |
+| `Unreachable` | 5 | the computer's network: the cable, the address and network mask, the gateway |
+| `ClosedByPeer` | 6 | the CPU closed the connection: it restarted, or it had no free connection |
+| `ConnectionLost` | 7 | the CPU or a device between reset the connection |
+| `PeerSilent` | 8 | the cable, a switch or the CPU went down |
+| `ConnectionRejected` | 9 | the rack and slot, or the TSAPs; whether the CPU has a free connection |
+| `NotPermitted` | 10 | PUT/GET permission on an S7-1200 or S7-1500 |
+| `AddressOutOfRange` | 11 | the length of the data block; "Optimized block access" on an S7-1200 or S7-1500 |
+| `AccessDenied` | 12 | the CPU's protection level; a write-protected data block |
+| `NoSuchObject` | 13 | whether the CPU has the data block; for inputs and outputs, the module |
+| `TypeNotSupported` | 14 | the address's area: the CPU does not serve it this way |
+| `TypeInconsistent` | 15 | the length of the data for that address |
+| `HardwareFault` | 16 | the module that holds the area |
+| `Rejected` | 17 | the CPU's diagnostic buffer; the class and code |
+| `BadAnswer` | 18 | whether the device on that port is an S7 CPU |
+| `UnknownConnection` | 19 | the connection to add to `s7.toml` |
+| `BadAddress` | 20 | the address of a block |
+| `BadLength` | 21 | the length of a block's data |
+| `NoBuffer` | 22 | a variable that keeps its value between the scans |
+| `NotConnected` | 23 | the link `s7:<connection>` and its latest error |
+| `Other` | 24 | the operating system's reason, which the text gives |
+
+## S7 Blocks
+
+`S7Get` and `S7Put` read and write an address range of a Siemens CPU on demand, as Siemens's `GET`
+and `PUT` do. They name a connection of `s7.toml`, so that the CPU's address, rack and slot are set
+in one place, and `[runtime.sockets]` lists what they may reach, as it does for the points. The
+runtime runs the requests between the scans, so a scan never waits for the network.
+
+| Member | Kind | Meaning |
+| --- | --- | --- |
+| `Req` | input | a rising edge starts a request while `Busy` is FALSE |
+| `Connection` | input | the name of a connection of `s7.toml` |
+| `Address` | input | where the bytes start in the CPU, written as a point's address: `DB10.DBB4`, `M10.0`, `IW2` |
+| `Length` | input | how many bytes, from 1; a bit address needs 1 |
+| `Data` | in-out | the bytes as the CPU holds them, big-endian, from the first element of an `ARRAY[*] OF BYTE` |
+| `Busy` | output | the request runs |
+| `Done` | output | the request succeeded: for `S7Get`, `Data` holds the bytes |
+| `Error` | output | the request failed |
+| `ErrorID` | output | why it failed, an `S7Error`; `None` while it runs and after it succeeded |
+| `LastError` | output | the latest error in words, kept after a request succeeds |
+| `Received` | output | `S7Get` only: how many bytes the latest successful request put into `Data` |
+
+A request goes as follows:
+
+- A rising edge of `Req` starts a request while `Busy` is FALSE. The block sets `Busy` and clears
+  `Done`, `Error` and `ErrorID` in that call. A rising edge while `Busy` is TRUE starts nothing.
+- A request that the runtime can refuse by looking at the block ends at once with `Error`:
+  `UnknownConnection`, `BadAddress`, `BadLength` for a `Length` of 0, one beyond `Data` or one that
+  a bit address does not take, and `NoBuffer` for a `Data` that keeps no value between the scans.
+- Before the first scan after the request ended, `Busy` is FALSE and `Done` is TRUE, or `Error` is
+  TRUE. They stay TRUE until the program has called the block once with them, so that a program that
+  calls it only now and then does not miss the answer.
+- A connection that is not open fails the request with `NotConnected`, and the text names the
+  connection's latest error. A CPU that refuses it fails it with the cause the CPU's answer
+  gives, such as `NotPermitted` for an S7-1200 or S7-1500 that does not permit PUT/GET.
+- A range longer than one PDU goes in several requests, one after the other; each is consistent in
+  itself, as for Siemens's blocks.
+- A bit address, such as `M10.3`, reads or writes that one bit as one byte, 0 or 1.
+
+The bytes are the CPU's: S7 keeps numbers big-endian, so a `REAL` at `DB10.DBD4` is four bytes with
+the sign and the exponent first. The program turns them into a value with the standard functions,
+here for the default `iec` profile, in which `DWORD_TO_REAL` keeps the bits of a `DWORD` (the
+`codesys` profile converts the number instead, specification 07):
+
+```iecst
+USING Comm;
+
+PROGRAM PressReader
+VAR
+    Read : S7Get;
+    Bytes : ARRAY[0..7] OF BYTE;
+    Ask : BOOL;
+    Raw : DWORD;
+    Pressure : REAL;
+END_VAR
+    Read(Req := Ask, Connection := 'press1', Address := 'DB10.DBB0', Length := 8, Data := Bytes);
+    IF Read.Done THEN
+        Raw := SHL(BYTE_TO_DWORD(Bytes[0]), 24) OR SHL(BYTE_TO_DWORD(Bytes[1]), 16)
+            OR SHL(BYTE_TO_DWORD(Bytes[2]), 8) OR BYTE_TO_DWORD(Bytes[3]);
+        Pressure := DWORD_TO_REAL(Raw);
+    END_IF;
+END_PROGRAM
+```
+
+A `PUT` is the same the other way. The bytes of an `INT` setpoint of 600, `16#0258`, go in `Data`
+before the request:
+
+```iecst
+USING Comm;
+
+PROGRAM PressWriter
+VAR
+    Write : S7Put;
+    Bytes : ARRAY[0..1] OF BYTE := [16#02, 16#58];
+    Send : BOOL;
+END_VAR
+    Write(Req := Send, Connection := 'press1', Address := 'DB10.DBW6', Length := 2, Data := Bytes);
+    IF Write.Error THEN
+        Send := FALSE;
+    END_IF;
+END_PROGRAM
+```
+
 ## Examples
 
 A transfer pump stops when the link to its remote I/O fails:
@@ -1084,20 +1318,26 @@ cargo test -p trust-runtime --test tcp_client
 cargo test -p trust-runtime --test tcp_server
 cargo test -p trust-runtime --test udp_socket
 cargo test -p trust-runtime --test syssocket
+cargo test -p trust-runtime --test enip_message
+cargo test -p trust-runtime --test enip_cyclic
 cargo test -p trust-runtime --lib link_subsystem
+cargo test -p trust-runtime --lib s7
 ```
 
-`comm_links` drives a link through its states and checks an unknown name, a disabled driver and
-the alarm; `comm_link_actions` switches a driver's link off and on, tests it and checks its
-counters, their reset and its response time against a simulated device; `comm_faceplates` checks the pair and the faceplate against the library; `comm_guide`
-compiles and runs every example of this guide; `tcp_client` runs the TCP client against servers
-the test starts (the exchange, the sends and their refusals, each cause, the retry, `ctl
-diagnose`, and this guide's weighing example); `tcp_server` runs the TCP server against clients the test connects
-(blocks sharing a port, a client turned away, each end of a client's connection, a port in use or
-not allowed, a changed address, an online change, and this guide's scanning example); `udp_socket`
-runs the UDP socket against sockets the test opens (the exchange, truncation, the refusals of a
-send, `LocalPort` 0 and the datagrams it drops, each cause, a changed port, an online change, the
-traffic, `ctl diagnose`, and this guide's level example); `syssocket` runs the SysSocket layer
-against sockets the test opens (each call and its answers, the refusal of a blocking socket, the
-rule that `SysSockSendTo` shares with the block's send, and the three programs of the SysSocket
-chapter); the unit tests map every state of ADS and OPC UA client connections.
+`comm_links` drives a link through its states and checks an unknown name, a disabled driver and the
+alarm; `comm_link_actions` switches a driver's link off and on, tests it and checks its counters,
+their reset and its response time against a simulated device; `comm_faceplates` checks the pair and
+the faceplate against the library; `comm_guide` compiles and runs every example of this guide;
+`tcp_client` runs the TCP client against servers the test starts (the exchange, the sends and their
+refusals, each cause, the retry, `ctl diagnose`, and this guide's weighing example); `tcp_server`
+runs the TCP server against clients the test connects (blocks sharing a port, a client turned away,
+each end of a client's connection, a port in use or not allowed, a changed address, an online
+change, and this guide's scanning example); `udp_socket` runs the UDP socket against sockets the
+test opens (the exchange, truncation, the refusals of a send, `LocalPort` 0 and the datagrams it
+drops, each cause, a changed port, an online change, the traffic, `ctl diagnose`, and this guide's
+level example); `syssocket` runs the SysSocket layer against sockets the test opens (each call and
+its answers, the refusal of a blocking socket, the rule that `SysSockSendTo` shares with the block's
+send, and the three programs of the SysSocket chapter); `enip_message` runs `EnipMessage` against a
+simulated Logix controller (a read and a write, each cause, the session kept and closed, and this
+guide's example); `enip_cyclic` runs the points of `enip.toml` against it; the unit tests map every
+state of ADS and OPC UA client connections.

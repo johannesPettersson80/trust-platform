@@ -13,13 +13,9 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 
 use super::cause::{Cause, Failure};
 use super::client::{BlockKind, Carried, Ends, Event, Order};
-
-/// How long a link counts the events of a kind after it recorded one, at first: a minute, in
-/// milliseconds.
-const MINUTE: u64 = 60_000;
-
-/// The longest it counts them: an hour.
-const HOUR: u64 = 60 * MINUTE;
+use crate::throttle::{Repeats, Throttle};
+#[cfg(test)]
+use crate::throttle::{HOUR, MINUTE};
 
 /// A kind of event a link records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +97,21 @@ pub struct Record {
     pub repeats: Option<u32>,
 }
 
+/// A record that the link records or counts, with the time the runtime gave as the connection did
+/// it, in microseconds since 1970 (UTC): a record that counts repeated events keeps the time of the
+/// last of them (§8 item 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Timed {
+    record: Record,
+    time_us: u64,
+}
+
+impl Repeats for Timed {
+    fn set_repeats(&mut self, count: u32) {
+        self.record.repeats = Some(count);
+    }
+}
+
 /// The events of one block's link, between the scans: what it records, at the times the runtime
 /// gives in milliseconds from a clock of its own that only goes forward, and what the block's
 /// traffic keeps of them, at the times the runtime gives as the connection did them.
@@ -114,8 +125,9 @@ pub struct History {
     kind: BlockKind,
     /// Whether a server's port listens for the block, since its last order.
     listening: bool,
-    /// The open connection's ends, and since when it is open.
-    open: Option<(Ends, u64)>,
+    /// The open connection's ends, since when it is open at the runtime's times, and when it
+    /// opened, in microseconds since 1970 (UTC), as the runtime noted it.
+    open: Option<(Ends, u64, u64)>,
     /// The failed attempts since the connection was last open, `Enable` went TRUE or the address
     /// changed.
     attempts: u32,
@@ -124,7 +136,7 @@ pub struct History {
     down_since: u64,
     /// The cause of the latest failed attempt since then.
     failed: Option<Cause>,
-    throttles: [Throttle; 5],
+    throttles: [Throttle<Timed>; 5],
     /// What the link recorded, and what the traffic keeps, since the runtime last took them.
     given: Given,
     /// The link's counters (§8 item 7).
@@ -167,10 +179,13 @@ impl History {
     }
 
     /// The open connection: the address and port it reached, a server's client, or where a UDP
-    /// socket receives, and since when it is open, at the times the runtime gives (§8 item 4).
+    /// socket receives, and when it opened, in microseconds since 1970 (UTC), as the runtime noted
+    /// its opening (§8 item 4).
     #[must_use]
     pub fn open_connection(&self) -> Option<(SocketAddrV4, u64)> {
-        self.open.as_ref().map(|(ends, since)| (ends.peer, *since))
+        self.open
+            .as_ref()
+            .map(|(ends, _, opened)| (ends.peer, *opened))
     }
 
     /// Notes the block's order at `now`, which the runtime noted at `time_us` (§4 item 1),
@@ -219,7 +234,7 @@ impl History {
                     ..self.record(Kind::Connected, ends.peer.to_string())
                 };
                 self.offer(record, now, time_us);
-                self.open = Some((*ends, now));
+                self.open = Some((*ends, now, time_us));
                 self.attempts = 0;
                 self.failed = None;
             }
@@ -239,7 +254,7 @@ impl History {
                     local: Some(*local),
                     peer: *local,
                 };
-                self.open = Some((ends, now));
+                self.open = Some((ends, now, time_us));
                 self.attempts = 0;
                 self.failed = None;
             }
@@ -270,7 +285,7 @@ impl History {
                 if !self.listens() {
                     self.count_failure();
                 }
-                if let Some((ends, since)) = self.open.take() {
+                if let Some((ends, since, _)) = self.open.take() {
                     let record = Record {
                         local: ends.local,
                         open_ms: Some(now.saturating_sub(since)),
@@ -412,7 +427,7 @@ impl History {
     /// `closed` with no cause for the open connection, which closes at `now`; none when no
     /// connection is open.
     fn closing(&mut self, now: u64, carried: Carried) -> Option<Record> {
-        let (ends, since) = self.open.take()?;
+        let (ends, since, _) = self.open.take()?;
         Some(Record {
             local: ends.local,
             error: Some(Cause::None),
@@ -476,7 +491,7 @@ impl History {
         if record.kind.opens_or_ends() {
             self.given.shown.push((record.clone(), time_us));
         }
-        self.throttles[record.kind.index()].offer(record, now, time_us, &mut self.given);
+        self.throttles[record.kind.index()].offer(Timed { record, time_us }, now, &mut self.given);
     }
 }
 
@@ -499,84 +514,12 @@ impl Given {
     }
 }
 
-/// How often a link records the events of one kind: one at once, then, for a wait of a minute,
-/// it counts those that follow, and when the wait ends records the last of them with how many
-/// came, and waits twice as long, up to an hour. A minute without one ends the doubling: when
-/// the last of them came a minute or more before the wait ended, or none came, the next is
-/// recorded at once again.
-#[derive(Debug, Clone)]
-struct Throttle {
-    /// How long the current or the next wait is.
-    wait: u64,
-    /// When the current wait ends; none while the next event is recorded at once.
-    until: Option<u64>,
-    /// The last event counted in the current wait, when the connection did it, and how many came.
-    counted: Option<(Record, u64, u32)>,
-    /// When the last event came.
-    last: u64,
-}
-
-impl Default for Throttle {
-    fn default() -> Self {
-        Self {
-            wait: MINUTE,
-            until: None,
-            counted: None,
-            last: 0,
+impl Extend<Timed> for Given {
+    /// Takes the records that the throttles let through, oldest first.
+    fn extend<I: IntoIterator<Item = Timed>>(&mut self, records: I) {
+        for Timed { record, time_us } in records {
+            self.record(record, time_us);
         }
-    }
-}
-
-impl Throttle {
-    /// Takes `record`, which came at `now`, of what the connection did at `time_us`: recorded into
-    /// `given` at once, or counted.
-    fn offer(&mut self, record: Record, now: u64, time_us: u64, given: &mut Given) {
-        self.flush(now, given);
-        self.last = now;
-        if self.until.is_some() {
-            let count = self.counted.as_ref().map_or(0, |(.., count)| *count);
-            self.counted = Some((record, time_us, count.saturating_add(1)));
-        } else {
-            given.record(record, time_us);
-            self.until = Some(now.saturating_add(self.wait));
-        }
-    }
-
-    /// Ends each wait that has ended by `now`, recording the last event it counted into `given`.
-    fn flush(&mut self, now: u64, given: &mut Given) {
-        while let Some(until) = self.until
-            && now >= until
-        {
-            match self.counted.take() {
-                Some((mut record, time_us, count)) => {
-                    record.repeats = Some(count);
-                    given.record(record, time_us);
-                    if until.saturating_sub(self.last) >= MINUTE {
-                        self.end();
-                    } else {
-                        self.wait = self.wait.saturating_mul(2).min(HOUR);
-                        self.until = Some(until.saturating_add(self.wait));
-                    }
-                }
-                None => self.end(),
-            }
-        }
-    }
-
-    /// Records the last event counted in the current wait into `given` before the wait ends, with
-    /// how many came: the link records nothing after it.
-    fn finish(&mut self, given: &mut Given) {
-        if let Some((mut record, time_us, count)) = self.counted.take() {
-            record.repeats = Some(count);
-            given.record(record, time_us);
-        }
-        self.end();
-    }
-
-    /// Ends the doubling: the next event is recorded at once.
-    fn end(&mut self) {
-        self.wait = MINUTE;
-        self.until = None;
     }
 }
 
@@ -592,7 +535,7 @@ mod counts;
 mod detail;
 
 pub use counts::Counts;
-pub use detail::bytes;
+pub use detail::{bytes, time};
 
 #[cfg(test)]
 mod server_tests;

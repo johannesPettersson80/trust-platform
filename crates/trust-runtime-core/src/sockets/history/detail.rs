@@ -41,7 +41,7 @@ impl History {
         let target = self.place();
         match (state, &self.open) {
             (LinkState::Disabled, _) => String::new(),
-            (LinkState::Connected, Some((ends, since))) if self.kind == BlockKind::UdpSocket => {
+            (LinkState::Connected, Some((ends, since, _))) if self.kind == BlockKind::UdpSocket => {
                 let dropped = match self.counts.dropped {
                     0 => String::new(),
                     1 => String::from(", 1 datagram dropped"),
@@ -55,7 +55,7 @@ impl History {
                     bytes(carried.bytes_out),
                 )
             }
-            (LinkState::Connected, Some((ends, since))) => format!(
+            (LinkState::Connected, Some((ends, since, _))) => format!(
                 "{}, open {}, {} in, {} out",
                 ends.peer,
                 time(now.saturating_sub(*since)),
@@ -89,7 +89,8 @@ impl History {
 
 /// `ms` in its two largest units, rounded down, without the smaller of the two when that is 0:
 /// `0 s`, `45 s`, `12 min 5 s`, `2 h 13 min`, `3 d`.
-fn time(ms: u64) -> String {
+#[must_use]
+pub fn time(ms: u64) -> String {
     let mut units = TIME_UNITS.iter().skip_while(|(unit, _)| ms < *unit);
     let Some(&(unit, name)) = units.next() else {
         return String::from("0 s");

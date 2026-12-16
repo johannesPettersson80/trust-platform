@@ -1,6 +1,6 @@
-//! What the runtime wrote into the program's blocks, for a cycle trace (specification 49 §11): each
-//! output whose value it changed, and the bytes it wrote into a block's `RxBuffer`, by the variable
-//! that the buffer names.
+//! What the runtime wrote into the program's blocks, for a cycle trace (specification 49 §11, and
+//! specification 50 §10 for the EtherNet/IP driver): each output whose value it changed, and the
+//! bytes it wrote into a block's buffer, by the variable that the buffer names.
 
 use smol_str::SmolStr;
 use trust_runtime_core::native::memory::type_name;
@@ -30,7 +30,7 @@ pub(in crate::runtime) enum Written {
 
 /// The variable that `buffer` names, by its path and its type's name: the array of bytes that
 /// starts at the buffer's place and holds its extent. `None` for a place that no such array holds.
-pub(super) fn buffer_variable<P: ProgramRead + ?Sized>(
+pub(in crate::runtime) fn buffer_variable<P: ProgramRead + ?Sized>(
     program: &P,
     buffer: Buffer,
 ) -> Option<(SmolStr, SmolStr)> {

@@ -26,7 +26,8 @@ mod written;
 
 pub use self::diagnosis::diagnose_link;
 pub use self::traffic::{new_traffic, LinkTimes, LinkView, SharedTraffic, TrafficStore};
-pub(super) use self::written::Written;
+pub(super) use self::members::{buffer_at, count, read, write};
+pub(super) use self::written::{buffer_variable, Written};
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -543,11 +544,9 @@ impl Block {
             detail,
             counts: self.history.counts(),
             times: self.times.map(|times| LinkTimes::of(times, self.kind)),
-            // The time it opened on the clock, as the computer's clock read it then.
-            open: self.history.open_connection().map(|(peer, since)| {
-                let ago_us = now.saturating_sub(since).saturating_mul(1_000);
-                (peer, utc_us().saturating_sub(ago_us))
-            }),
+            // When it opened, as the computer's clock read it then: the time of its opening, which
+            // a pause of the scans or a later change of the clock does not move (§8 item 4).
+            open: self.history.open_connection(),
         }
     }
 

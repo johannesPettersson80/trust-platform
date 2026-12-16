@@ -76,6 +76,21 @@ fn a_first_connection_gives_its_addresses_alone() {
     assert_eq!(history.take(40), vec![connected(None, None)]);
 }
 
+/// Catches an open connection shown open since the scan that took its opening, or since a time
+/// worked out again from the runtime's clock, instead of since it opened (§8 item 4: `open since
+/// <UTC>`): it opened at 4.2 s, while the scans were paused, and the scan at 5 s took it, so it
+/// is open since 1,800,000,004,200,000 µs (the tests' clock starts at 1,800,000,000 s), at that
+/// scan and at every later one.
+#[test]
+fn an_open_connection_is_open_since_it_opened_not_since_a_scan_took_it() {
+    let mut history = enabled(0);
+    history.note(&Event::Connected(ENDS), 5_000, utc(4_200));
+    let opened = Some((ENDS.peer, 1_800_000_004_200_000));
+    assert_eq!(history.open_connection(), opened);
+    assert_eq!(history.take(9_000), vec![connected(None, None)]);
+    assert_eq!(history.open_connection(), opened, "at a later scan");
+}
+
 /// Catches failed attempts not counted, the same cause recorded again, and `down_ms` measured
 /// from another time than `Enable` going TRUE: enabled at 1 s, refused at 2, 7 and 12 s,
 /// connected at 17 s, so 3 attempts and 16,000 ms down.
@@ -373,6 +388,14 @@ fn numbered(number: u32) -> Record {
     }
 }
 
+/// The record numbered `number`, which the connection did at `ms` on the runtime's clock.
+fn numbered_at(number: u32, ms: u64) -> Timed {
+    Timed {
+        record: numbered(number),
+        time_us: utc(ms),
+    }
+}
+
 /// Catches a kind recorded more than once a minute, a counted event lost or recorded with the
 /// wrong count, and a wait that does not double: events at 0, 10 and 20 s; the first is recorded
 /// at once, the last at 60 s with 2 repeats, and the next wait lasts 2 min, to 180 s.
@@ -380,9 +403,9 @@ fn numbered(number: u32) -> Record {
 fn a_kind_is_recorded_at_once_then_counted_for_a_minute() {
     let mut throttle = Throttle::default();
     let mut given = Given::default();
-    throttle.offer(numbered(1), 0, utc(0), &mut given);
-    throttle.offer(numbered(2), 10_000, utc(10_000), &mut given);
-    throttle.offer(numbered(3), 20_000, utc(20_000), &mut given);
+    throttle.offer(numbered_at(1, 0), 0, &mut given);
+    throttle.offer(numbered_at(2, 10_000), 10_000, &mut given);
+    throttle.offer(numbered_at(3, 20_000), 20_000, &mut given);
     throttle.flush(59_999, &mut given);
     assert_eq!(given.recorded, vec![numbered(1)]);
     throttle.flush(60_000, &mut given);
@@ -407,7 +430,7 @@ fn a_kind_that_repeats_all_day_is_recorded_29_times() {
     let mut throttle = Throttle::default();
     let mut given = Given::default();
     for (number, at) in (0..=8_640u32).zip((0..=86_400_000u64).step_by(10_000)) {
-        throttle.offer(numbered(number), at, utc(at), &mut given);
+        throttle.offer(numbered_at(number, at), at, &mut given);
     }
     // Event n comes at n × 10 s, so the last before the end of minute m is 6m - 1.
     let minutes: Vec<u64> = given.recorded[1..]
@@ -429,10 +452,10 @@ fn a_kind_that_repeats_all_day_is_recorded_29_times() {
 fn a_minute_without_one_ends_the_doubling() {
     let mut throttle = Throttle::default();
     let mut given = Given::default();
-    throttle.offer(numbered(1), 0, utc(0), &mut given);
-    throttle.offer(numbered(2), 10_000, utc(10_000), &mut given);
+    throttle.offer(numbered_at(1, 0), 0, &mut given);
+    throttle.offer(numbered_at(2, 10_000), 10_000, &mut given);
     throttle.flush(180_000, &mut given);
-    throttle.offer(numbered(3), 200_000, utc(200_000), &mut given);
+    throttle.offer(numbered_at(3, 200_000), 200_000, &mut given);
     assert_eq!(
         given.recorded,
         vec![
@@ -445,9 +468,9 @@ fn a_minute_without_one_ends_the_doubling() {
         ]
     );
 
-    throttle.offer(numbered(4), 210_000, utc(210_000), &mut given);
-    throttle.offer(numbered(5), 300_000, utc(300_000), &mut given);
-    throttle.offer(numbered(6), 400_000, utc(400_000), &mut given);
+    throttle.offer(numbered_at(4, 210_000), 210_000, &mut given);
+    throttle.offer(numbered_at(5, 300_000), 300_000, &mut given);
+    throttle.offer(numbered_at(6, 400_000), 400_000, &mut given);
     assert_eq!(
         given.recorded[3..],
         [

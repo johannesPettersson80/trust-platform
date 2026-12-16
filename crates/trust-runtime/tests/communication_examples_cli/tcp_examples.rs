@@ -26,11 +26,11 @@ const THROTTLE: Duration = Duration::from_secs(65);
 /// Why a start was given up: another socket took the chosen port before the simulated scale
 /// listened there.
 #[derive(Debug)]
-struct Taken(u16);
+pub(super) struct Taken(pub(super) u16);
 
 /// Runs `test` on a fresh port, and again on another one when another socket took the port
 /// before the simulated scale listened there, ten times at most.
-fn on_a_free_port(test: impl Fn(u16) -> Result<(), Taken>) {
+pub(super) fn on_a_free_port(test: impl Fn(u16) -> Result<(), Taken>) {
     let mut taken = Vec::new();
     for _ in 0..10 {
         match test(free_port()) {
@@ -50,7 +50,7 @@ fn free_port() -> u16 {
         .port()
 }
 
-fn leak(text: String) -> &'static str {
+pub(super) fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
@@ -99,7 +99,12 @@ pub(super) fn value(runtime: &runtime_process::Runtime, path: &str) -> Value {
 
 /// Waits until `path` reads `expected`, failing with what it read meanwhile, each change once, and
 /// the runtime's logs.
-fn wait_for_value(runtime: &runtime_process::Runtime, path: &str, expected: &str, what: &str) {
+pub(super) fn wait_for_value(
+    runtime: &runtime_process::Runtime,
+    path: &str,
+    expected: &str,
+    what: &str,
+) {
     let deadline = Instant::now() + WAIT;
     let mut seen: Vec<Value> = Vec::new();
     loop {

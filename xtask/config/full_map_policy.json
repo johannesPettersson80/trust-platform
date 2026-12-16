@@ -196,6 +196,14 @@
     },
     {
       "from": "trust-runtime",
+      "to": "trust-enip",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "EtherNet/IP communication (specification 50)",
+      "rationale": "The EtherNet/IP driver's connections and the Comm library's message block build and check every frame with the one EtherNet/IP protocol crate (specification 50); trust-enip has no dependencies."
+    },
+    {
+      "from": "trust-runtime",
       "to": "trust-tcads-native",
       "kind": "normal",
       "status": "allowed",
@@ -345,6 +353,14 @@
       "status": "allowed",
       "owner": "language server/control",
       "rationale": "the language server's runtime commands use the shared runtime protocol client"
+    },
+    {
+      "from": "trust-runtime",
+      "to": "trust-s7",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "Siemens S7 communication (specification 51)",
+      "rationale": "The S7 driver's connections and the Comm library's S7 blocks build and check every frame with the one S7 protocol crate (specification 51 \u00a710); trust-s7 has no dependencies and no heap, so a chip can build it alike."
     },
     {
       "from": "trust-runtime-services",

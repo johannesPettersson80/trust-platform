@@ -9,6 +9,8 @@ mod builder;
 mod compiled;
 #[cfg(test)]
 mod critical_section_tests;
+mod enip_message_subsystem;
+mod enip_subsystem;
 mod hmi_methods;
 pub(crate) mod hmi_stale;
 mod hmi_subsystem;
@@ -23,6 +25,8 @@ mod opcua_client_subsystem;
 mod openot_alarm_records;
 mod openot_telemetry;
 pub mod program_access;
+mod s7_blocks;
+mod s7_subsystem;
 #[cfg(test)]
 mod safe_state_publish_tests;
 mod socket_subsystem;

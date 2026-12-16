@@ -86,6 +86,11 @@ pub mod error {
 #[cfg(feature = "full")]
 #[path = "host/device_link.rs"]
 pub mod device_link;
+/// The EtherNet/IP driver for Logix controllers: cyclic points and the message block
+/// (specification 50).
+#[cfg(feature = "full")]
+#[path = "host/enip/mod.rs"]
+pub mod enip;
 /// Where the reported execution backend came from.
 #[cfg(feature = "full")]
 #[path = "host/execution_backend.rs"]
@@ -174,6 +179,11 @@ pub mod runtime_cloud;
 #[cfg(feature = "full")]
 #[path = "host/runtime_sources.rs"]
 pub mod runtime_sources;
+/// Siemens S7 communication: the connections of `s7.toml` and their cyclic exchange
+/// (specification 51).
+#[cfg(feature = "full")]
+#[path = "host/s7/mod.rs"]
+pub mod s7;
 /// Resource scheduling helpers and clocks.
 #[cfg(feature = "full")]
 pub mod scheduler;
