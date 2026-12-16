@@ -237,7 +237,11 @@ fn a_client_that_sent_and_left_between_two_calls_is_accepted_with_its_bytes_and_
         assert_eq!((plc.udint("fromIp"), plc.uint("fromPort")), (0, 0));
         assert_eq!(plc.receive(1, 10), (err::OK, 5));
         assert_eq!(plc.bytes("Main.rxbuf", 5), b"quick");
-        assert_eq!(plc.receive(1, 10), (err::CLOSED, 0), "the end, after the bytes");
+        assert_eq!(
+            plc.receive(1, 10),
+            (err::CLOSED, 0),
+            "the end, after the bytes"
+        );
         assert_eq!(plc.call(Call::Recv), (err::CLOSED, 0), "and again");
 
         let mut slow = client(port);

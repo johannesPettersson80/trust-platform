@@ -91,7 +91,10 @@ fn a_port_waits_the_shortest_retry_time_of_its_blocks() {
         ("C", Duration::from_secs(10), false),
     ]);
     assert_eq!(port.retry(), Some(Duration::from_secs(2)));
-    port.set([("A", FIVE_SECONDS, false), ("C", Duration::from_secs(10), false)]);
+    port.set([
+        ("A", FIVE_SECONDS, false),
+        ("C", Duration::from_secs(10), false),
+    ]);
     assert_eq!(port.retry(), Some(FIVE_SECONDS));
     port.set([]);
     assert_eq!(port.retry(), None);
@@ -152,11 +155,7 @@ fn a_block_that_serves_one_client_only_has_none_once_it_left_the_port_and_came_b
     port.free(&"A");
     port.set([("B", FIVE_SECONDS, true)]);
     port.set([("A", FIVE_SECONDS, true), ("B", FIVE_SECONDS, true)]);
-    assert_eq!(
-        port.hand_over(),
-        Some(&"A"),
-        "A came back without a client"
-    );
+    assert_eq!(port.hand_over(), Some(&"A"), "A came back without a client");
 }
 
 /// Specification 49 §5 item 2 and §14 item 8: next to a block that serves one client only, a block

@@ -111,10 +111,11 @@ impl Listeners {
         let mut ports: FxHashMap<(String, u16), Vec<(Served, Duration, bool)>> =
             FxHashMap::default();
         for (host, port, connection, retry, once) in blocks {
-            ports
-                .entry((host.to_string(), port))
-                .or_default()
-                .push((Served(Arc::clone(&connection.shared)), retry, once));
+            ports.entry((host.to_string(), port)).or_default().push((
+                Served(Arc::clone(&connection.shared)),
+                retry,
+                once,
+            ));
         }
         self.0.retain(|key, _| ports.contains_key(key));
         for (key, blocks) in ports {
