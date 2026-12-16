@@ -5,6 +5,8 @@
 //! take a port the test chose before the runtime opens it: the test then runs again on a fresh
 //! port ([`on_free_ports`]). The tests of `real_runtime` run the real `trust-runtime`.
 
+#[path = "udp_socket/answers.rs"]
+mod answers;
 #[path = "udp_socket/guide.rs"]
 mod guide;
 #[path = "udp_socket/lifecycle.rs"]

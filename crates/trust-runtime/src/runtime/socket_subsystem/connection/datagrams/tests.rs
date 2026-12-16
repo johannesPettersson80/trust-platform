@@ -1,14 +1,15 @@
-//! A UDP socket's receive queue against a socket of this computer (specification 49 §6 item 2): the
-//! datagrams it keeps for its block, the bound at which it reads no more, and how it reads on.
-//! The numbers hold for the Linux kernel's receive buffer, which keeps more than nine datagrams of
-//! 8,000 bytes.
+//! A UDP socket against a socket of this computer (specification 49 §6 items 2 and 3): the
+//! datagrams it keeps for its block, the bound at which it reads no more, how it reads on, and the
+//! senders it answers. The numbers hold for the Linux kernel's receive buffer, which keeps more than
+//! nine datagrams of 8,000 bytes.
 
 use std::net::UdpSocket;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::Event;
-use trust_runtime_core::sockets::{ConnectEntry, SocketAllowList};
+use trust_runtime_core::sockets::{ConnectEntry, ListenEntry, SocketAllowList};
 
 use super::super::{AllowList, Connection, Happened, Network, Timing};
 
@@ -32,6 +33,92 @@ fn opened_at(connection: &Connection) -> u16 {
     }
 }
 
+/// The socket's times: an answer within 2 s, and `RetryTime` 100 ms.
+fn timing() -> Timing {
+    Timing {
+        timeout: Duration::from_secs(2),
+        timeout_text: "T#2s".to_string(),
+        retry: Duration::from_millis(100),
+        keep_alive: None,
+    }
+}
+
+/// The lists that allow a socket on `port` of 127.0.0.1 and name no destination.
+fn listening(port: u16) -> SocketAllowList {
+    let entry: ListenEntry = format!("127.0.0.1:{port}").parse().expect("an entry");
+    SocketAllowList::new(Vec::new(), vec![entry])
+}
+
+/// Takes what the connection did, as a scan does, until its socket opened or its first opening
+/// failed: the port it receives on, or the failure's cause.
+fn opening(connection: &Connection) -> Result<u16, Cause> {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        for item in connection.take_happened() {
+            match item {
+                Happened::Event(Event::Opened(local), _) => return Ok(local.port()),
+                Happened::Event(Event::Failed(failure), _) => return Err(failure.cause()),
+                _ => {}
+            }
+        }
+        assert!(
+            Instant::now() < until,
+            "the socket opens or fails within 10 s"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Takes what the connection did, as a scan does, until its open socket ended: the cause.
+fn ended(connection: &Connection) -> Cause {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        for item in connection.take_happened() {
+            if let Happened::Event(Event::Ended(failure, _), _) = item {
+                return failure.cause();
+            }
+        }
+        assert!(Instant::now() < until, "the socket ends within 10 s");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Takes what the connection did and the next datagram, as a scan does, until a datagram came.
+fn took_one(connection: &Connection) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while !connection.receive_datagram(|_| true) {
+        assert!(Instant::now() < until, "a datagram within 10 s");
+        let _ = connection.take_happened();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A socket on a port of 127.0.0.1 that `allow` lists, as a block with that `LocalPort` opens it:
+/// the socket and its port.
+fn socket_on_a_listed_port(network: &mut Network, allow: &Arc<AllowList>) -> (Connection, u16) {
+    for _ in 0..10 {
+        // A port that another program takes before the socket opens fails with PortInUse.
+        // port-retry-ok: the loop then tries another port.
+        let port = UdpSocket::bind(("127.0.0.1", 0))
+            .and_then(|probe| probe.local_addr())
+            .expect("a free port")
+            .port();
+        allow.set(listening(port));
+        let connection = Connection::socket(network, "127.0.0.1", port, timing(), allow);
+        match opening(&connection) {
+            Ok(opened) => {
+                assert_eq!(opened, port, "the socket receives on its LocalPort");
+                return (connection, port);
+            }
+            Err(cause) => {
+                assert_eq!(cause, Cause::PortInUse, "only a taken port is tried again");
+                let _ = connection.close();
+            }
+        }
+    }
+    panic!("a free port within 10 tries");
+}
+
 /// Specification 49 §6 item 2, worked by hand: the socket keeps the datagrams its block has not
 /// taken until they hold 64 KiB, 65,536 bytes, or number 4,096, and then reads no more. Datagrams of
 /// 8,000 bytes: 8 of them hold 64,000 bytes, below the bound, so the 9th is read too, and 9 hold
@@ -51,14 +138,8 @@ fn a_socket_reads_no_more_once_64_kib_wait_for_its_block_and_reads_on_as_the_blo
     let allow = Arc::new(AllowList::default());
     allow.set(SocketAllowList::new(vec![entry], Vec::new()));
     let mut network = Network::default();
-    let timing = Timing {
-        timeout: Duration::from_secs(2),
-        timeout_text: "T#2s".to_string(),
-        retry: Duration::from_millis(100),
-        keep_alive: None,
-    };
     // `LocalPort` 0: the network chooses the port, which the `connected` event gives.
-    let connection = Connection::socket(&mut network, "127.0.0.1", 0, timing, &allow);
+    let connection = Connection::socket(&mut network, "127.0.0.1", 0, timing(), &allow);
     let port = opened_at(&connection);
 
     for number in 0..40u16 {
@@ -116,5 +197,52 @@ fn a_socket_reads_no_more_once_64_kib_wait_for_its_block_and_reads_on_as_the_blo
         held(&connection),
         (0, 0),
         "the block took what the socket held"
+    );
+}
+
+/// Specification 49 §6 item 3: a socket forgets the senders it keeps when it closes. A socket on a
+/// port that `listen` allows takes a datagram from the test's socket, whose port no entry of
+/// `connect` names, and answers it. A list that no longer allows the socket's port closes it (§6
+/// item 1), and the closed socket answers no one. Once the list allows the port again, the socket
+/// opens again `RetryTime` later, and it answers the test's socket only after that sent again.
+///
+/// Catches a socket that keeps its senders after it closed for an error of its own, so that its
+/// next opening answers a host that sent to the one before, and a closed socket that the diagnosis
+/// shows as answering one.
+#[test]
+fn a_socket_forgets_its_senders_when_it_closes() {
+    let peer = UdpSocket::bind(("127.0.0.1", 0)).expect("the test's socket");
+    let peer_port = peer.local_addr().expect("its address").port();
+    let allow = Arc::new(AllowList::default());
+    let mut network = Network::default();
+    let (connection, port) = socket_on_a_listed_port(&mut network, &allow);
+
+    peer.send_to(b"L", ("127.0.0.1", port))
+        .expect("the test's datagram");
+    took_one(&connection);
+    assert!(
+        connection.answers("127.0.0.1", peer_port),
+        "the sender of a datagram that the socket took"
+    );
+
+    allow.set(SocketAllowList::default());
+    assert_eq!(ended(&connection), Cause::NotAllowed, "the list closed it");
+    assert!(
+        !connection.answers("127.0.0.1", peer_port),
+        "a closed socket answers no one"
+    );
+
+    allow.set(listening(port));
+    assert_eq!(opened_at(&connection), port, "opened again on its port");
+    assert!(
+        !connection.answers("127.0.0.1", peer_port),
+        "an opening answers no sender of the one before"
+    );
+    peer.send_to(b"L", ("127.0.0.1", port))
+        .expect("the test's datagram");
+    took_one(&connection);
+    assert!(
+        connection.answers("127.0.0.1", peer_port),
+        "the sender of a datagram that this opening took"
     );
 }

@@ -148,3 +148,87 @@ fn the_destinations_reached_by_name_are_bounded() {
     sources.sent("sensor.plant.local", last);
     assert_eq!(sources.len(), 64);
 }
+
+/// Catches a send to a sender that the socket took a datagram from refused for want of an entry,
+/// another port of that host, a name or a sender the socket never heard from let through without
+/// one, an address that an entry allows treated as an answer, or senders kept after the close
+/// (§6 item 3).
+#[test]
+fn a_send_answers_the_sender_of_a_datagram_it_took() {
+    let allow = lists(&["127.0.0.1:4002"], &["4002"]);
+    let mut sources = Sources::default();
+    let sender = address("10.0.1.7:61234");
+    assert_eq!(
+        sources.answer(&allow, "10.0.1.7", 61234),
+        None,
+        "before its datagram"
+    );
+    sources.took(sender);
+    assert!(sources.keeps(sender));
+    assert_eq!(sources.answer(&allow, "10.0.1.7", 61234), Some(sender));
+    assert_eq!(
+        sources.answer(&allow, "10.0.1.7", 61235),
+        None,
+        "another port of that host"
+    );
+    assert_eq!(
+        sources.answer(&allow, "10.0.1.8", 61234),
+        None,
+        "another host"
+    );
+    // A name is checked against `connect`, even one that resolves to the sender.
+    assert_eq!(sources.answer(&allow, "sensor.plant.local", 61234), None);
+    // An address that an entry allows is sent to as any destination is: it needs no answer.
+    sources.took(address("127.0.0.1:4002"));
+    assert_eq!(sources.answer(&allow, "127.0.0.1", 4002), None);
+    // The same sender twice is kept once.
+    sources.took(sender);
+    assert_eq!(sources.len(), 2);
+    sources.clear();
+    assert!(sources.is_empty());
+    assert_eq!(
+        sources.answer(&allow, "10.0.1.7", 61234),
+        None,
+        "after the close"
+    );
+}
+
+/// Catches a socket that keeps `0.0.0.0`, `255.255.255.255` or a multicast address as a sender,
+/// or that answers a sender whose address `connect` refuses as the broadcast address of a network
+/// entry (§3 item 1, §6 item 3).
+#[test]
+fn a_broadcast_or_no_destination_is_never_answered() {
+    let allow = lists(&["10.0.1.0/24:102"], &[]);
+    let mut sources = Sources::default();
+    for from in ["0.0.0.0:5005", "255.255.255.255:5005", "224.0.0.251:5353"] {
+        sources.took(address(from));
+        assert!(!sources.keeps(address(from)), "{from} is kept");
+    }
+    assert!(sources.is_empty());
+    // The last address of 10.0.1.0/24 is its broadcast address, which `connect` refuses.
+    sources.took(address("10.0.1.255:102"));
+    assert_eq!(sources.answer(&allow, "10.0.1.255", 102), None);
+}
+
+/// Catches a socket that keeps every sender without a bound, keeps one sender twice, or forgets
+/// a sender that sent again before the older ones (§6 item 3).
+#[test]
+fn the_newest_64_senders_are_kept() {
+    let mut sources = Sources::default();
+    let sender = |port| SocketAddrV4::new(Ipv4Addr::new(10, 0, 1, 7), port);
+    for port in 1..=100 {
+        sources.took(sender(port));
+    }
+    // Ports 37 to 100 are the newest 64.
+    assert_eq!(sources.len(), 64);
+    assert!(!sources.keeps(sender(36)));
+    assert!(sources.keeps(sender(37)));
+    // Port 37 sends again and becomes the newest, so port 101 forgets port 38 in its place.
+    sources.took(sender(37));
+    sources.took(sender(101));
+    assert_eq!(sources.len(), 64);
+    assert!(sources.keeps(sender(37)));
+    assert!(!sources.keeps(sender(38)));
+    assert!(sources.keeps(sender(39)));
+    assert!(sources.keeps(sender(101)));
+}

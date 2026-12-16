@@ -86,6 +86,9 @@ pub struct LinkView {
     /// A UDP socket's `RemoteHost` and `RemotePort` as the program's last scan left them, while it
     /// has a `RemoteHost`; none for a TCP block (§8 item 4).
     pub remote: Option<(String, u16)>,
+    /// Whether that `RemoteHost` and `RemotePort` are a sender that the socket took a datagram from
+    /// and keeps, which its sends answer without an entry of `connect` (§6 item 3).
+    pub answers: bool,
     /// The link's state; none once the program stopped.
     pub state: Option<LinkState>,
     /// The block's `LastError`.
@@ -143,6 +146,7 @@ impl LinkView {
             kind: self.kind,
             target: self.target.clone(),
             remote: self.remote.clone(),
+            answers: self.answers,
             state: self.state,
             detail: self.detail.clone(),
             last_error: self.last_error.clone(),

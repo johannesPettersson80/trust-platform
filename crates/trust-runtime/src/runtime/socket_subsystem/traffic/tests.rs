@@ -169,6 +169,7 @@ fn failing(path: &str) -> LinkView {
         kind: BlockKind::TcpClient,
         target: Some(("10.0.0.5".to_string(), 502)),
         remote: None,
+        answers: false,
         state: Some(LinkState::Failed),
         last_error: "connection refused by 10.0.0.5:502 (Modbus TCP) (os error 111)".to_string(),
         cause: Cause::Refused,

@@ -536,9 +536,10 @@ listen = [4001, "192.168.10.5:4003"]
 `listen` allows the port a socket receives on: on every interface as a port, on one interface as an
 address and a port. A socket with `LocalPort` 0, which receives on a port that the network
 chooses, needs no entry. `connect` allows where a send goes, as for `TcpClient`, and a broadcast
-address goes only to an address entry that names it (`10.0.1.255:2222`). A socket whose
-`LocalHost` and `LocalPort` `listen` does not allow fails with `NotAllowed`, a send whose
-`RemoteHost` and `RemotePort` `connect` does not allow ends with `NotAllowed`, and each
+address goes only to an address entry that names it (`10.0.1.255:2222`). An answer to the sender
+of a datagram that the socket took needs no entry (below). A socket whose `LocalHost` and
+`LocalPort` `listen` does not allow fails with `NotAllowed`, a send whose `RemoteHost` and
+`RemotePort` `connect` does not allow and that answers no sender ends with `NotAllowed`, and each
 `LastError` names the entry to add.
 
 | Member | Kind | Meaning |
@@ -657,11 +658,23 @@ END_PROGRAM
 ```
 
 A program that answers a request sends to the address and port the request came from, which the
-block gives in `FromHost` and `FromPort`, and that send is checked against `connect` like any
-other. The entries name one port each, so a program answers only the ports they name: the asking
-socket above takes `LocalPort := 4001`, which the answering side's `connect` names. A request from
-any other port gets its answer refused with `NotAllowed`, and `LastError` names the entry that
-would allow it. The example project below shows both.
+block gives in `FromHost` and `FromPort`. That send needs no entry of `connect`: a socket's send to
+the address and port of a datagram that it took answers that datagram's sender, as a `TcpServer`
+answers its client on the connection that the client opened. So a socket on a port of its own
+serves the clients whose ports the network chose, which no entry could name.
+
+- The runtime keeps each socket's newest 64 senders, each address and port once, and forgets them
+  when the socket closes. A datagram that a socket with `LocalPort` 0 drops gives no sender.
+- The answer goes to the sender's IPv4 address, as `FromHost` gives it, and to its port. A name,
+  another port of the same host and a sender that the socket no longer keeps need their entry, and
+  a broadcast address is never an answer.
+- A datagram's sender can be forged, and a program that answers every datagram can so be made to
+  send to a host that never asked. A program answers only the requests that it expects, as the
+  example project's transmitter answers only a request that starts with `L`.
+
+`ctl diagnose` says when the socket's `RemoteHost` and `RemotePort` answer a sender, in its step
+`list`: `answers 10.0.1.9:61234, which sent a datagram`. The example project below shows an
+answer, and a send to another port that is refused.
 
 Each socket is a link named `udp:` and its instance path: `udp:P1.Transmitter` when the
 configuration runs `LevelAsking` as `P1`. Its history holds:

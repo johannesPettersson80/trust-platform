@@ -3,8 +3,9 @@
 //! and opens the socket, and opens it again `RetryTime` after it could not or after an error
 //! closed it (§6 item 1). While it is open it keeps the datagrams that arrive for the block, drops
 //! those that a socket with `LocalPort` 0 may not take (§6 item 2), and sends each request as one
-//! datagram, after it resolved a name and checked the address against `connect` (§6 item 3). The
-//! scan gives it its orders and takes what it did, and never waits for the network.
+//! datagram, after it resolved a name and checked the address against `connect`, or as the answer
+//! to the sender of a datagram it took, which needs no entry (§6 item 3). The scan gives it its
+//! orders and takes what it did, and never waits for the network.
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::Arc;
@@ -14,7 +15,7 @@ use tokio::time::Instant;
 use trust_runtime_core::sockets::cause::Failure;
 use trust_runtime_core::sockets::client::{Carried, Ends, Event};
 use trust_runtime_core::sockets::traffic::{Bytes, Direction};
-use trust_runtime_core::sockets::udp::{check_open, Sources};
+use trust_runtime_core::sockets::udp::check_open;
 use trust_runtime_core::sockets::SocketAllowList;
 
 use super::super::os_errors;
@@ -46,10 +47,12 @@ pub(super) struct Outgoing {
     port: u16,
 }
 
-/// A send the socket took: its destination resolves and is checked within `deadline`.
+/// A send the socket took: its destination resolves and is checked within `deadline`, unless it
+/// answers a sender that the socket keeps, `answers` (§6 item 3).
 struct Sending {
     outgoing: Outgoing,
     deadline: Option<Instant>,
+    answers: Option<SocketAddrV4>,
 }
 
 impl State {
@@ -135,6 +138,15 @@ impl Connection {
             drop(state);
             self.shared.wake.notify_one();
         }
+    }
+
+    /// Whether `host` and `port` are the address and port of a sender that the socket took a
+    /// datagram from and keeps, which its sends answer without an entry of `connect` (§6 item 3).
+    pub(in crate::runtime::socket_subsystem) fn answers(&self, host: &str, port: u16) -> bool {
+        host.parse::<Ipv4Addr>().is_ok_and(|address| {
+            let to = SocketAddrV4::new(address, port);
+            self.shared.lock().sources.keeps(to)
+        })
     }
 
     /// Offers the oldest datagram that arrived to `deliver`, and drops it when that gives true;
@@ -230,7 +242,6 @@ async fn exchange(
         state.event(Event::Opened(local));
     }
     let mut changes = allow.changes();
-    let mut sources = Sources::default();
     let mut buffer = vec![0u8; usize::from(u16::MAX) + 1];
     let mut sending: Option<Sending> = None;
     let ended = loop {
@@ -240,10 +251,17 @@ async fn exchange(
                 state.open = false;
                 None
             } else {
-                if sending.is_none() {
-                    sending = state.outgoing_datagram.take().map(|outgoing| Sending {
+                if sending.is_none()
+                    && let Some(outgoing) = state.outgoing_datagram.take()
+                {
+                    let answers =
+                        state
+                            .sources
+                            .answer(&allow.current(), &outgoing.host, outgoing.port);
+                    sending = Some(Sending {
                         deadline: Instant::now().checked_add(state.timing.timeout),
                         outgoing,
+                        answers,
                     });
                 }
                 Some(state.reads_more())
@@ -255,11 +273,13 @@ async fn exchange(
         tokio::select! {
             received = socket.recv_from(&mut buffer), if reads => match received {
                 Ok((count, SocketAddr::V4(from))) => {
-                    let taken = sources.takes(&allow.current(), port, from);
+                    let allowed = allow.current();
                     let cycle = shared.cycle();
                     let ends = Ends { local: Some(local), peer: from };
                     let mut state = shared.lock();
-                    if taken {
+                    if state.sources.takes(&allowed, port, from) {
+                        // Its sender is one that the socket's sends may answer (§6 item 3).
+                        state.sources.took(from);
                         state.arrived(ends, &buffer[..count], cycle);
                     } else {
                         state.happened.push(Happened::Dropped(ends, utc_us()));
@@ -280,7 +300,7 @@ async fn exchange(
                                 state.carried.bytes_out.saturating_add(bytes(outgoing.bytes.len()));
                             state.datagram(Direction::Out, ends, &outgoing.bytes, cycle);
                             state.event(Event::Sent(outgoing.id));
-                            sources.sent(&outgoing.host, to);
+                            state.sources.sent(&outgoing.host, to);
                         }
                         Err(failure) => state.event(Event::SendFailed(outgoing.id, failure)),
                     }
@@ -300,13 +320,16 @@ async fn exchange(
     let mut state = shared.lock();
     state.open = false;
     state.outgoing_datagram = None;
+    // A closed socket answers no one, and its next opening only the senders that it takes (§6
+    // item 3). A socket that the scan closes goes with its connection.
+    state.sources.clear();
     let carried = state.carried;
     Some(state.down(Event::Ended(ended, carried)))
 }
 
 /// The send's datagram, handed to the network after its destination was resolved and checked
-/// within the send's time (§6 item 3): where it went, which the destination's first allowed
-/// address gives.
+/// within the send's time, or at once to the sender it answers (§6 item 3): where it went, which
+/// the destination's first allowed address gives.
 async fn send(
     socket: &UdpSocket,
     send: Option<&Sending>,
@@ -314,20 +337,31 @@ async fn send(
     timing: &Timing,
     lookup: &mut Lookup,
 ) -> Result<SocketAddrV4, Failure> {
-    let Some(Sending { outgoing, deadline }) = send else {
+    let Some(Sending {
+        outgoing,
+        deadline,
+        answers,
+    }) = send
+    else {
         return std::future::pending().await;
     };
-    let reachable = addresses(
-        &outgoing.host,
-        outgoing.port,
-        &allow.current(),
-        *deadline,
-        timing,
-        lookup,
-    )
-    .await?;
-    // The datagram goes to the first address the lists allow (§6 item 3).
-    let to = SocketAddrV4::new(reachable[0], outgoing.port);
+    let to = match answers {
+        // An answer to a sender that the socket keeps needs no entry (§6 item 3).
+        Some(sender) => *sender,
+        None => {
+            let reachable = addresses(
+                &outgoing.host,
+                outgoing.port,
+                &allow.current(),
+                *deadline,
+                timing,
+                lookup,
+            )
+            .await?;
+            // The datagram goes to the first address the lists allow (§6 item 3).
+            SocketAddrV4::new(reachable[0], outgoing.port)
+        }
+    };
     match socket.send_to(&outgoing.bytes, SocketAddr::V4(to)).await {
         Ok(_) => Ok(to),
         Err(error) => Err(os_errors::send_failure(

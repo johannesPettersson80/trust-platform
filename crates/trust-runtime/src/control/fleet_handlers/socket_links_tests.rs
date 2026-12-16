@@ -60,6 +60,7 @@ fn view(
         kind,
         target: target.map(|(host, port)| (host.to_string(), port)),
         remote: None,
+        answers: false,
         state,
         last_error: last_error.to_string(),
         cause,

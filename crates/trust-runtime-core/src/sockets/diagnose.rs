@@ -26,6 +26,10 @@ pub struct Block {
     /// A UDP socket's `RemoteHost` and `RemotePort`, where its sends go, while it is enabled; none
     /// for a TCP block, and for a UDP socket without a `RemoteHost` (§6).
     pub remote: Option<(String, u16)>,
+    /// Whether that `RemoteHost` and `RemotePort` are the address and port of a sender that the
+    /// socket took a datagram from and keeps, which a send answers without an entry of `connect`
+    /// (§6 item 3); false for a TCP block.
+    pub answers: bool,
     /// Its link's state; none once the program stopped.
     pub state: Option<LinkState>,
     /// Its link's `Detail` (§9).
@@ -233,6 +237,12 @@ impl<P: Probe> Diagnosis<'_, P> {
             return match allow.address_entry(address, port) {
                 Ok(entry) => {
                     self.passed(StepKind::List, format!("allowed by \"{entry}\""), 0);
+                    Some(vec![address])
+                }
+                // A UDP socket's answer to a sender it keeps needs no entry (§6 item 3).
+                Err(AddressCheck::NotListed) if self.block.answers => {
+                    let text = format!("answers {address}:{port}, which sent a datagram");
+                    self.passed(StepKind::List, text, 0);
                     Some(vec![address])
                 }
                 Err(refusal) => {

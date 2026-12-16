@@ -139,6 +139,7 @@ fn client(host: &str, port: u16) -> Block {
         kind: BlockKind::TcpClient,
         target: Some((host.to_string(), port)),
         remote: None,
+        answers: false,
         state: Some(LinkState::Failed),
         detail: format!("{host}:{port}, attempt 37, next in 4 s"),
         last_error: Failure::refused(host, port).text().to_string(),

@@ -435,6 +435,8 @@ impl LanguageServer for StLanguageServer {
 
     async fn did_rename_files(&self, params: RenameFilesParams) {
         handlers::did_rename_files(&self.client, &self.state, params).await;
+        handlers::publish_open_settings_files(&self.client, &self.state).await;
+        handlers::publish_open_naming_documents(&self.client, &self.state).await;
     }
 
     async fn diagnostic(

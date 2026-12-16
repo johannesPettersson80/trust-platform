@@ -14,10 +14,11 @@ mode = "production"
 debug_enabled = false
 
 # What the program's socket blocks may reach: both sockets receive on this computer's loopback
-# address only, and each sends to the other's port. Anything else is refused.
+# address only, and the tank sends to the transmitter's port. The transmitter's answer goes to the
+# port that the request came from, which needs no entry. Anything else is refused.
 ## What the program's TCP and UDP blocks may reach.
 [runtime.sockets]
-connect = ["127.0.0.1:4001", "127.0.0.1:4002"]
+connect = ["127.0.0.1:4002"]
 listen = ["127.0.0.1:4001", "127.0.0.1:4002"]
 
 ## The built-in web server.

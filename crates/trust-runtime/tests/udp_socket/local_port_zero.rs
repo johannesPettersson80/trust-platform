@@ -11,7 +11,7 @@ use trust_runtime_core::sockets::history::Kind;
 use super::{Peer, Plc, LINK};
 
 /// The port the network chose for the socket: where its `connected` record says it receives.
-fn chosen_port(plc: &Plc) -> u16 {
+pub(super) fn chosen_port(plc: &Plc) -> u16 {
     plc.records()
         .iter()
         .find(|record| record.kind == Kind::Connected)

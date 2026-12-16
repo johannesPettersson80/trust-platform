@@ -976,8 +976,9 @@ Validation constraints:
 This optional section lists what the program's socket blocks may reach, such as the Comm
 library's `TcpClient`, `TcpServer` and `UdpSocket`. Anything else is refused, and an absent or empty
 list allows nothing. The TCP client needs only `connect`, and the TCP server only `listen`. A UDP
-socket needs `listen` for its `LocalPort` and `connect` for each host and port it sends to; with
-`LocalPort` 0 it needs no `listen` entry.
+socket needs `listen` for its `LocalPort` and `connect` for each host and port it sends to, but
+none for its answer to the sender of a datagram that it took; with `LocalPort` 0 it needs no
+`listen` entry.
 
 ```toml
 [runtime.sockets]
