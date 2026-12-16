@@ -107,8 +107,12 @@ pub(super) fn handle_comm_compare(
     search::handle_comm_compare(id, params, state)
 }
 
-pub(super) fn handle_comm_test(id: u64, params: Option<serde_json::Value>) -> ControlResponse {
-    probe::handle_comm_test(id, params)
+pub(super) fn handle_comm_test(
+    id: u64,
+    params: Option<serde_json::Value>,
+    project_root: Option<&std::path::Path>,
+) -> ControlResponse {
+    probe::handle_comm_test(id, params, project_root)
 }
 
 pub(super) fn static_comm_schema_value(
@@ -142,8 +146,9 @@ pub(super) fn browse_symbols_value(
 pub(super) fn comm_test_probe_value(
     protocol: &str,
     params: serde_json::Value,
+    project_root: Option<&std::path::Path>,
 ) -> serde_json::Value {
-    probe::probe_value(protocol, params)
+    probe::probe_value(protocol, params, project_root)
 }
 
 /// The parameters of a new I/O driver `driver`, a canonical name of the driver registry, in the

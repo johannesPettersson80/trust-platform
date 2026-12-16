@@ -2,12 +2,15 @@ import { execFile } from "child_process";
 import * as vscode from "vscode";
 
 import { getBinaryPath } from "./binary";
+import { resourceProjectDir } from "./runtimeConnection";
 
 // §0.5 OPC-UA client cert trust is "trust on first use" + EXPLICIT consent (never auto). This command
 // is the reversible escape hatch: list/clear the trusted OPC-UA server certificates so a trust
-// decision can be undone. Offline — reads the runtime's PKI dir, no running runtime needed.
+// decision can be undone. Offline: it reads the OPC UA client's certificate store of the workspace's
+// runtime project, which the runtime keeps there too (specification 11), with no running runtime.
 
 interface TrustListResponse {
+  pki_dir?: string;
   trusted?: { file_name?: string; path?: string }[];
 }
 interface TrustClearResponse {
@@ -44,7 +47,16 @@ export function registerOpcuaTrust(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("trust-lsp.opcua.clearTrustedCertificates", async () => {
       const bin = getBinaryPath(context, "trust-runtime", "runtime.cli.path");
-      const list = await runJson<TrustListResponse>(bin, ["comm", "opcua-trust", "list", "--json"]);
+      // The store of the runtime project; without one, that of the operations without a project.
+      const project = await resourceProjectDir(vscode.window.activeTextEditor?.document.uri);
+      const store = project ? ["--project", project] : [];
+      const list = await runJson<TrustListResponse>(bin, [
+        "comm",
+        "opcua-trust",
+        "list",
+        ...store,
+        "--json",
+      ]);
       if (!list.ok) {
         await vscode.window.showWarningMessage(
           `Could not read trusted OPC UA server certificates: ${list.error}`
@@ -52,21 +64,28 @@ export function registerOpcuaTrust(context: vscode.ExtensionContext): void {
         return;
       }
       const trusted = Array.isArray(list.value.trusted) ? list.value.trusted : [];
+      const storeName = list.value.pki_dir ? ` in ${list.value.pki_dir}` : "";
       if (trusted.length === 0) {
         await vscode.window.showInformationMessage(
-          "No trusted OPC UA server certificates to clear."
+          `No trusted OPC UA server certificates to clear${storeName}.`
         );
         return;
       }
       const choice = await vscode.window.showWarningMessage(
-        `Clear ${trusted.length} trusted OPC UA server certificate(s)? truST will require explicit trust again the next time it connects.`,
+        `Clear ${trusted.length} trusted OPC UA server certificate(s)${storeName}? truST will require explicit trust again the next time it connects.`,
         { modal: true },
         "Clear"
       );
       if (choice !== "Clear") {
         return;
       }
-      const result = await runJson<TrustClearResponse>(bin, ["comm", "opcua-trust", "clear", "--json"]);
+      const result = await runJson<TrustClearResponse>(bin, [
+        "comm",
+        "opcua-trust",
+        "clear",
+        ...store,
+        "--json",
+      ]);
       if (!result.ok) {
         await vscode.window.showWarningMessage(
           `Could not clear trusted OPC UA server certificates: ${result.error}`
