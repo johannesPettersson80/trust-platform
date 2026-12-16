@@ -1,7 +1,7 @@
-//! The PLC signals a plant can bind to (specification 47 §8): the compiled numeric process-image
-//! bindings of the current project (`trust-lsp.hmiBindings`), commands from `%Q` outputs and `%M`
-//! memory and feedback to `%I` inputs, each with its current value when live evidence has one, and
-//! the enabled physical I/O drivers that own the process image.
+//! The PLC signals a plant can bind to (specification 47 §8): the compiled process-image bindings of
+//! the current project (`trust-lsp.hmiBindings`) of a `BOOL`, bit-string or numeric type, commands
+//! from `%Q` outputs and `%M` memory and feedback to `%I` inputs, each with its current value when
+//! live evidence has one, and the enabled physical I/O drivers that own the process image.
 
 use serde_json::{json, Map, Value};
 
@@ -117,9 +117,10 @@ impl Catalog {
 /// The catalog from the project's compiled bindings (the `trust-lsp.hmiBindings` answer), the live
 /// process image (`inputs`, `outputs`, `memory` entries with `address` and `value`) and the
 /// communication schema and topology the canvas shows: compiled commands (outputs, then memory) and
-/// feedbacks in the order compiled, each with its current value when the live entry at the same
-/// canonical address holds one, and the enabled physical I/O drivers. A failed or missing
-/// compilation offers no signal and says why.
+/// feedbacks, each area's numeric signals with the `BOOL` bits (`booleans`) and bit strings
+/// (`bitStrings`) whose address is in it, ordered by address and then symbol, each with its current
+/// value when the live entry at the same canonical address holds one, and the enabled physical I/O
+/// drivers. A failed or missing compilation offers no signal and says why.
 pub(in crate::control::plant_handlers) fn build(
     compiled: Option<&Value>,
     live: Option<&Value>,
@@ -141,12 +142,30 @@ pub(in crate::control::plant_handlers) fn build(
     let image = compiled.get("processImage").and_then(Value::as_object);
     let entries = |key: &str| image.and_then(|image| image.get(key));
     let live_entries = |key: &str| live.and_then(|live| live.get(key));
-    let mut commands = candidates(entries("commands"), live_entries("outputs"));
-    commands.extend(candidates(entries("memory"), live_entries("memory")));
+    // An area's numeric signals, with the BOOL bits and bit strings that every area lists together,
+    // each in the area that its address names (IEC 61131-3 §6.5.5, Table 16: `%I`, `%Q`, `%M`).
+    let area = |numeric: &str, live_key: &str, prefix: &str| {
+        let mut signals = candidates(entries(numeric), live_entries(live_key));
+        for shared in ["booleans", "bitStrings"] {
+            signals.extend(
+                candidates(entries(shared), live_entries(live_key))
+                    .into_iter()
+                    .filter(|candidate| canonical(&candidate.address).starts_with(prefix)),
+            );
+        }
+        signals.sort_by(|left, right| {
+            left.address
+                .cmp(&right.address)
+                .then_with(|| left.symbol.cmp(&right.symbol))
+        });
+        signals
+    };
+    let mut commands = area("commands", "outputs", "%Q");
+    commands.extend(area("memory", "memory", "%M"));
     Catalog {
         ready: true,
         commands,
-        feedbacks: candidates(entries("feedbacks"), live_entries("inputs")),
+        feedbacks: area("feedbacks", "inputs", "%I"),
         physical_drivers: physical_drivers(schema, topology),
         error: None,
     }

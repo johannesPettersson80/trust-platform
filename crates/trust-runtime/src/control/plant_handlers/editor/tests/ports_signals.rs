@@ -98,21 +98,22 @@ fn an_address_must_be_a_usable_compiled_signal_of_its_direction() {
         refused(&catalog(), "command", "%iw0", &[]),
         (
             "wrong_direction",
-            "Use a compiled numeric %Q output or %M memory value for a command.".to_string()
+            "Use a compiled %Q output or %M memory value for a command.".to_string()
         )
     );
     assert_eq!(
         refused(&catalog(), "command", "%QW9", &[]),
         (
             "not_compiled",
-            "Enter or choose a compiled numeric %Q output or %M memory value.".to_string()
+            "Enter or choose a compiled %Q output or %M memory value of a BOOL, bit-string or numeric type."
+                .to_string()
         )
     );
     assert_eq!(
         refused(&catalog(), "feedback", "%QW0", &[]),
         (
             "wrong_direction",
-            "Use a compiled numeric %I input for feedback.".to_string()
+            "Use a compiled %I input for feedback.".to_string()
         )
     );
     assert_eq!(
@@ -263,6 +264,93 @@ fn the_catalog_offers_compiled_numeric_signals_with_current_values() {
         Catalog::from_json(Some(&built.to_json())),
         built,
         "the catalog the editor sends back reads as it was built"
+    );
+}
+
+#[test]
+fn the_catalog_offers_the_bool_bits_and_bit_strings_of_each_direction() {
+    // Specification 47 §8 (checklist G715): a port binds a compiled `BOOL`, bit-string or numeric
+    // signal, as specification 46 §13 converts them; the `BOOL` bits and the bit strings, which
+    // the compiled bindings list for every area together, go to the direction that their address
+    // names, and each direction is ordered by address and then symbol (outputs, then memory, for
+    // commands). Catches a `BOOL` output or a `WORD` input refused as not compiled, so that a plant
+    // bound to one could not be saved, an input offered as a command or memory as feedback, and
+    // the shared lists appended out of order.
+    let signal = |symbol: &str, address: &str, data_type: &str| json!({"symbol": symbol, "address": address, "type": data_type});
+    let compiled = json!({
+        "ok": true,
+        "processImage": {
+            "commands": [signal("Main.Valve", "%QW0", "INT")],
+            "memory": [signal("Main.Setpoint", "%MD4", "REAL")],
+            "feedbacks": [signal("Main.Level", "%IW0", "INT")],
+            "booleans": [
+                signal("Main.LimitOpen", "%IX0.0", "BOOL"),
+                signal("Main.Enable", "%MX8.0", "BOOL"),
+                signal("Main.PumpOn", "%QX2.0", "BOOL"),
+            ],
+            "bitStrings": [
+                signal("Main.Status", "%IW4", "WORD"),
+                signal("Main.Mode", "%MB0", "BYTE"),
+                signal("Main.Raw", "%QB1", "BYTE"),
+            ],
+        },
+    });
+    let live = json!({
+        "outputs": [{"address": "%QX2.0", "value": "TRUE"}],
+        "inputs": [{"address": "%iw4", "value": "16"}],
+        "memory": [],
+    });
+    let built = signals::build(Some(&compiled), Some(&live), None, None);
+    let mut pump = candidate("Main.PumpOn", "%QX2.0", "BOOL");
+    pump.current_value = Some("TRUE".into());
+    let mut status = candidate("Main.Status", "%IW4", "WORD");
+    status.current_value = Some("16".into());
+    assert_eq!(
+        built.commands,
+        [
+            candidate("Main.Raw", "%QB1", "BYTE"),
+            candidate("Main.Valve", "%QW0", "INT"),
+            pump,
+            candidate("Main.Mode", "%MB0", "BYTE"),
+            candidate("Main.Setpoint", "%MD4", "REAL"),
+            candidate("Main.Enable", "%MX8.0", "BOOL"),
+        ]
+    );
+    assert_eq!(
+        built.feedbacks,
+        [
+            candidate("Main.Level", "%IW0", "INT"),
+            status,
+            candidate("Main.LimitOpen", "%IX0.0", "BOOL"),
+        ]
+    );
+    for (direction, address, compiled) in [
+        ("command", "%qx2.0", "%QX2.0"),
+        ("command", "%MX8.0", "%MX8.0"),
+        ("command", "%QB1", "%QB1"),
+        ("feedback", "%IX0.0", "%IX0.0"),
+        ("feedback", "%IW4", "%IW4"),
+    ] {
+        assert_eq!(
+            ports::check_address(&built, direction, address, &[]),
+            Ok(compiled.to_string()),
+            "{direction} {address}"
+        );
+    }
+    assert_eq!(
+        ports::check_address(&built, "command", "%IX0.0", &[]).unwrap_err(),
+        (
+            "wrong_direction",
+            "Use a compiled %Q output or %M memory value for a command.".to_string()
+        )
+    );
+    assert_eq!(
+        ports::check_address(&built, "feedback", "%MX8.0", &[]).unwrap_err(),
+        (
+            "wrong_direction",
+            "Use a compiled %I input for feedback.".to_string()
+        ),
+        "a memory value is never a feedback target"
     );
 }
 

@@ -609,6 +609,7 @@ fn hmi_bindings_value_with_context<C: ServerContext>(
             "feedbacks": feedbacks,
             "memory": memory,
             "booleans": boolean_process_image(&io_snapshot),
+            "bitStrings": bit_string_process_image(&io_snapshot),
         },
     });
     if let Some(key) = cache_key {
@@ -650,16 +651,32 @@ fn plant_signal_entries(entries: &[trust_runtime::io::IoSnapshotEntry]) -> Vec<V
 }
 
 /// The BOOL bits of the process image, listed as `booleans`: a declared state may name one, such as `%MX40.0` (specification 35,
-/// B1.3). They are not plant candidates, so the plant lists keep the numeric signals only.
+/// B1.3), and a plant's port may bind one (specification 47 §8). They stay apart from the numeric lists, which Control Studio
+/// offers for its loops.
 fn boolean_process_image(snapshot: &trust_runtime::io::IoSnapshot) -> Vec<Value> {
-    let mut booleans = Vec::new();
+    every_area_process_image(snapshot, |value_type| value_type == "BOOL")
+}
+
+/// The bit strings of the process image, `BYTE`, `WORD`, `DWORD` and `LWORD`, listed as `bitStrings`: a plant's port may bind
+/// one, as the unsigned integer of its width (specification 46 §13, specification 47 §8). They stay apart from the numeric
+/// lists, as the booleans do.
+fn bit_string_process_image(snapshot: &trust_runtime::io::IoSnapshot) -> Vec<Value> {
+    every_area_process_image(snapshot, |value_type| {
+        matches!(value_type, "BYTE" | "WORD" | "DWORD" | "LWORD")
+    })
+}
+
+/// The addressed, named signals of the inputs, outputs and memory whose IEC type `accepts`, ordered by address and then symbol.
+fn every_area_process_image(
+    snapshot: &trust_runtime::io::IoSnapshot,
+    accepts: impl Fn(&str) -> bool + Copy,
+) -> Vec<Value> {
+    let mut signals = Vec::new();
     for area in [&snapshot.inputs, &snapshot.outputs, &snapshot.memory] {
-        booleans.extend(process_image_entries(area, |value_type| {
-            value_type == "BOOL"
-        }));
+        signals.extend(process_image_entries(area, accepts));
     }
-    booleans.sort_by(plant_signal_order);
-    booleans
+    signals.sort_by(plant_signal_order);
+    signals
 }
 
 /// The addressed, named signals of one area whose IEC type `accepts`, each as its symbol, address and type.

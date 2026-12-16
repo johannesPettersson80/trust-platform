@@ -9,8 +9,11 @@ command and reads `%I` feedback exactly as it would with an actuator and sensor.
 1. Open **truST: Devices & Connections**.
 2. Open **Add**, then click or drag **Simulated plant** onto the runtime.
 3. Choose **Tank or accumulated level**.
-4. Select a compiled numeric `%Q` output as the command and a compiled numeric
-   `%I` input as the feedback.
+4. Select a compiled `%Q` output as the command and a compiled `%I` input as
+   the feedback. The lists offer the `BOOL`, bit-string and numeric signals of
+   the program: a `BOOL` command, such as a pump's on/off output, is read as 0
+   or 1. For a level, choose a numeric input, since a `BOOL` feedback takes 0
+   and 1 alone.
 5. Keep the proposed gain and initial state for a first run, then select
    **Save**.
 

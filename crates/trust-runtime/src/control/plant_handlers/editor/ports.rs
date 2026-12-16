@@ -45,9 +45,9 @@ pub(super) fn canonical(address: &str) -> String {
 }
 
 /// Why `address` cannot serve as a `direction` signal (`"command"` or `"feedback"`), or the compiled
-/// address it names (specification 47 §8): the project compiled; the address is a compiled numeric
-/// signal of that direction (a `%Q` output or `%M` memory value for a command, a `%I` input for
-/// feedback); a feedback address is not already written by another plant (`used`); and no enabled
+/// address it names (specification 47 §8): the project compiled; the address is a compiled signal
+/// of a `BOOL`, bit-string or numeric type of that direction (a `%Q` output or `%M` memory value for
+/// a command, a `%I` input for feedback); a feedback address is not already written by another plant (`used`); and no enabled
 /// physical I/O driver owns the process image.
 pub(super) fn check_address(
     catalog: &Catalog,
@@ -79,9 +79,9 @@ pub(super) fn check_address(
             return Err((
                 "wrong_direction",
                 if command {
-                    "Use a compiled numeric %Q output or %M memory value for a command."
+                    "Use a compiled %Q output or %M memory value for a command."
                 } else {
-                    "Use a compiled numeric %I input for feedback."
+                    "Use a compiled %I input for feedback."
                 }
                 .into(),
             ));
@@ -89,9 +89,9 @@ pub(super) fn check_address(
         return Err((
             "not_compiled",
             if command {
-                "Enter or choose a compiled numeric %Q output or %M memory value."
+                "Enter or choose a compiled %Q output or %M memory value of a BOOL, bit-string or numeric type."
             } else {
-                "Enter or choose a compiled numeric %I input."
+                "Enter or choose a compiled %I input of a BOOL, bit-string or numeric type."
             }
             .into(),
         ));

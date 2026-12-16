@@ -1,6 +1,6 @@
 /**
  * The PLC signals a plant's ports can bind to, as Rust's `plant.signals` answers them (specification
- * 47 §8): compiled numeric commands and feedbacks with their current values, the enabled physical
+ * 47 §8): compiled `BOOL`, bit-string and numeric commands and feedbacks with their current values, the enabled physical
  * I/O drivers, or why none is offered. Rust also judges every binding (`plant.edit`).
  */
 

@@ -492,24 +492,33 @@ measured response. Prediction rendering remains governed by its separate contrac
 The PLC signals section is used to connect the controller to the plant through
 the normal process image.
 
-Command rows shall select ordered numeric `%Q` sources. Feedback rows shall
-select ordered numeric `%I` targets. Each selectable signal shall show, when
+Command rows shall select ordered `%Q` or `%M` sources. Feedback rows shall
+select ordered `%I` targets. Each selectable signal shall show, when
 available:
 
 - Structured Text symbol;
 - direct address;
-- declared numeric type; and
+- declared type; and
 - current value when live evidence exists.
 
 The selectable catalog shall come from a successful compilation of the
 current project sources. It shall contain only direct process-image bindings
-whose declared type is `SINT`, `INT`, `DINT`, `LINT`, `USINT`, `UINT`,
-`UDINT`, `ULINT`, `REAL`, or `LREAL`. Bit-string, Boolean, time, date, string,
-enumeration, aggregate, untyped, wildcard, and unresolved bindings shall not
-be offered. A `%M` memory binding is offered as a command source only, as
-specification 46 §13.1 allows a memory command; it is never a feedback target.
-Within each direction, candidates shall be ordered by direct address and then
-symbol so the stopped and running views remain stable.
+whose declared type specification 46 §13 converts: `BOOL`, a bit string
+(`BYTE`, `WORD`, `DWORD`, `LWORD`), or a numeric type (`SINT`, `INT`, `DINT`,
+`LINT`, `USINT`, `UINT`, `UDINT`, `ULINT`, `REAL`, `LREAL`), the elementary
+types of IEC 61131-3's `ANY_BIT` and `ANY_NUM` (§6.4.3, Figure 5). A `BOOL`
+command is read as 0 or 1, the on/off command of a pump, a heater or a valve. A
+`BOOL` target takes 0 and 1 alone, so it suits a model output that is 0 or 1,
+such as a `static_gain` of a `BOOL` command; any other value faults the plant
+when it runs (specification 46 §13.2). Time, date, string, enumeration,
+aggregate, untyped, wildcard, and unresolved bindings shall not be offered. A
+`%M` memory binding is offered as a command source only, as specification 46
+§13.1 allows a memory command; it is never a feedback target. Within each
+direction, candidates shall be ordered by direct address and then symbol so the
+stopped and running views remain stable. (16 December 2026, checklist G715: the
+catalog offered the numeric types alone, so Plant Properties refused a plant
+bound to a `BOOL` or bit-string signal that the runtime runs, and blocked its
+Save.)
 
 When compilation fails, the picker shall offer no candidates and shall show
 the compile failure without exposing partial or source-scanned guesses. A

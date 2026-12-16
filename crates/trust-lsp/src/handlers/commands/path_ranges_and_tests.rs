@@ -917,7 +917,7 @@ END_CONFIGURATION
     }
 
     #[test]
-    fn hmi_bindings_command_includes_only_numeric_plant_process_image_bindings() {
+    fn hmi_bindings_command_lists_numeric_bool_and_bit_string_bindings_apart() {
         let root = temp_dir("trustlsp-plant-signals");
         let src_dir = root.join("src");
         std::fs::create_dir_all(&src_dir).expect("create src dir");
@@ -934,6 +934,9 @@ VAR
     Feedback : REAL;
     Enabled : BOOL;
     Scratch : DINT;
+    Status : WORD;
+    Mode : BYTE;
+    Flags : DWORD;
     PID : CustomRegulator;
 END_VAR
 END_PROGRAM
@@ -948,6 +951,9 @@ VAR_CONFIG
     P1.Feedback AT %ID8 : REAL;
     P1.Enabled AT %QX16.0 : BOOL;
     P1.Scratch AT %MD20 : DINT;
+    P1.Status AT %IW12 : WORD;
+    P1.Mode AT %QB20 : BYTE;
+    P1.Flags AT %MD24 : DWORD;
 END_VAR
 END_CONFIGURATION
 "#,
@@ -1005,7 +1011,17 @@ END_CONFIGURATION
                 "address": "%QX16.0",
                 "type": "BOOL"
             })]),
-            "a BOOL bit is listed apart from the plant candidates, so a declared state can name it"
+            "a BOOL bit is listed apart from the numeric signals, so a declared state and a plant's port can name it"
+        );
+        assert_eq!(
+            process_image.get("bitStrings").and_then(Value::as_array),
+            Some(&vec![
+                json!({"symbol": "P1.Status", "address": "%IW12", "type": "WORD"}),
+                json!({"symbol": "P1.Flags", "address": "%MD24", "type": "DWORD"}),
+                json!({"symbol": "P1.Mode", "address": "%QB20", "type": "BYTE"}),
+            ]),
+            "the bit strings of every area are listed apart from the numeric signals, by address, so that a plant's \
+             port can bind one (specification 47 §8, checklist G715) while Control Studio's lists stay numeric"
         );
 
         let symbols = result["controlSymbols"]["symbols"]
