@@ -15,7 +15,7 @@ debug_enabled = false
 
 # What the program's socket calls may reach: the station connects to the scale, and the simulated
 # scale listens on this computer's loopback address only. Anything else is refused.
-## What the program's TCP and UDP sockets may reach.
+## What the program's TCP and UDP blocks may reach.
 [runtime.sockets]
 connect = ["127.0.0.1:4001"]
 listen = ["127.0.0.1:4001"]
