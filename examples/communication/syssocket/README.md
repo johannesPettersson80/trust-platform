@@ -44,7 +44,7 @@ calls make.
     ```text
     Wrote ./program.tpi
     Wrote ./build/install.x86_64-unknown-linux-gnu.bin for trust-runtime ctl install
-    Debug image 526220 bytes: code 93811, read-only data 183, starting memory 293232
+    Debug image 529244 bytes: code 95075, read-only data 183, starting memory 293232
     ```
 
     The sources are the four files of `src` and the three libraries that `trust-lsp.toml` names:
@@ -152,7 +152,7 @@ calls make.
     ```
 
     ```text
-    scan=22 time_ns=2200236073 state=running quality=good
+    scan=22 time_ns=2227349752 state=running quality=good
     Station.Step : INT = 2
     Station.Weight : STRING[40] = "+0000.000 kg"
     Station.Replies : UDINT = 1
@@ -170,7 +170,7 @@ calls make.
     ```
 
     ```text
-    scan=23 time_ns=2300384825 state=running quality=good
+    scan=23 time_ns=2300515117 state=running quality=good
     SysSocket.Tcp[1].State : Comm.LinkState = "Connected"
     SysSocket.Info[1].Kind : SysSocket.SlotKind = "Stream"
     SysSocket.Info[2].Kind : SysSocket.SlotKind = "Listener"
@@ -194,15 +194,15 @@ calls make.
     own:
 
     ```text
-    {"event":"listening","link":"tcp_server:SysSocket.Srv[4]","peer":"127.0.0.1, port 4001","time_ns":500096721,"type":"socket"}
-    {"event":"connected","link":"tcp_server:SysSocket.Srv[3]","local":"127.0.0.1:4001","peer":"127.0.0.1:35562","time_ns":300109476,"type":"socket"}
-    {"event":"connected","link":"tcp:SysSocket.Tcp[1]","local":"127.0.0.1:35562","peer":"127.0.0.1:4001","time_ns":300109476,"type":"socket"}
-    {"event":"listening","link":"tcp_server:SysSocket.Srv[3]","peer":"127.0.0.1, port 4001","time_ns":200102058,"type":"socket"}
+    {"event":"listening","link":"tcp_server:SysSocket.Srv[4]","peer":"127.0.0.1, port 4001","time_ns":501687065,"type":"socket"}
+    {"event":"connected","link":"tcp_server:SysSocket.Srv[3]","local":"127.0.0.1:4001","peer":"127.0.0.1:39430","time_ns":300095868,"type":"socket"}
+    {"event":"connected","link":"tcp:SysSocket.Tcp[1]","local":"127.0.0.1:39430","peer":"127.0.0.1:4001","time_ns":300095868,"type":"socket"}
+    {"event":"listening","link":"tcp_server:SysSocket.Srv[3]","peer":"127.0.0.1, port 4001","time_ns":200257478,"type":"socket"}
     ```
 
     From the oldest: the waiting socket 3 listened on port 4001. Then the station's connection
     came, and the same connection is two links, one at each end: `tcp:SysSocket.Tcp[1]` is the
-    station's socket, which the computer connected from port 35562, and `tcp_server:SysSocket.Srv[3]`
+    station's socket, which the computer connected from port 39430, and `tcp_server:SysSocket.Srv[3]`
     is the scale's side of it. A moment later the scale accepted the client, and the replacement
     for the waiting socket, 4, listened for the next. The links are named as those of the `Comm`
     blocks are, by their kind and the place of the block, so every command that takes a link takes
@@ -216,9 +216,9 @@ calls make.
     ```
 
     ```text
-    scan=676 time_ns=67602419365 state=running quality=good
+    scan=688 time_ns=68800253605 state=running quality=good
     Station.Weight : STRING[40] = "+0012.345 kg"
-    Station.Replies : UDINT = 53
+    Station.Replies : UDINT = 54
     ```
 
 10. Switch the scale off with the input `%IX0.0`, and read at once what the station knows:
@@ -229,7 +229,7 @@ calls make.
     ```
 
     ```text
-    scan=689 time_ns=68900239260 state=running quality=good
+    scan=701 time_ns=70100276320 state=running quality=good
     Station.Step : INT = 4
     Station.Failure : UDINT = 529
     Station.Weight : STRING[40] = ""
@@ -245,7 +245,7 @@ calls make.
     ```
 
     ```text
-    scan=690 time_ns=69000268371 state=running quality=good
+    scan=702 time_ns=70200594557 state=running quality=good
     SysSocket.Tcp[1].State : Comm.LinkState = "Disabled"
     SysSocket.Tcp[1].ErrorID : Comm.SocketError = "ClosedByPeer"
     SysSocket.Tcp[1].LastError : STRING[120] = "closed by 127.0.0.1:4001"
@@ -259,7 +259,7 @@ calls make.
     ```
 
     ```text
-    connection  failed    0 ms  Disabled; closed by 127.0.0.1:4001; 1 connection, 1 failure, 756 B in, 162 B out
+    connection  failed    0 ms  Disabled; closed by 127.0.0.1:4001; 1 connection, 1 failure, 770 B in, 165 B out
     The block is switched off.
     ```
 
@@ -272,7 +272,7 @@ calls make.
     ```
 
     ```text
-    scan=724 time_ns=72400097844 state=running quality=good
+    scan=736 time_ns=73600099798 state=running quality=good
     Station.Step : INT = 4
     Station.Failure : UDINT = 521
     SysSocket.Tcp[1].ErrorID : Comm.SocketError = "Refused"
@@ -292,11 +292,11 @@ calls make.
     ```
 
     ```text
-    scan=738 time_ns=73800236003 state=running quality=good
+    scan=760 time_ns=76000235678 state=running quality=good
     Station.Step : INT = 2
     Station.Failure : UDINT = 0
     Station.Weight : STRING[40] = "+0012.345 kg"
-    Station.Replies : UDINT = 55
+    Station.Replies : UDINT = 56
     ```
 
     The station connected at its next attempt, by itself, and `Failure` is 0 again.
@@ -308,15 +308,15 @@ calls make.
     ```
 
     ```text
-    {"event":"listening","link":"tcp_server:SysSocket.Srv[4]","peer":"127.0.0.1, port 4001","time_ns":73401889986,"type":"socket"}
-    {"event":"connected","link":"tcp_server:SysSocket.Srv[2]","local":"127.0.0.1:4001","peer":"127.0.0.1:52590","time_ns":73200102088,"type":"socket"}
-    {"event":"connected","link":"tcp:SysSocket.Tcp[3]","local":"127.0.0.1:52590","peer":"127.0.0.1:4001","time_ns":73200102088,"type":"socket"}
-    {"event":"listening","link":"tcp_server:SysSocket.Srv[2]","peer":"127.0.0.1, port 4001","time_ns":72900887203,"type":"socket"}
-    {"attempts":1,"error":"Refused","event":"failed","link":"tcp:SysSocket.Tcp[1]","peer":"127.0.0.1:4001","text":"connection refused by 127.0.0.1:4001 (os error 111)","time_ns":70600384610,"type":"socket"}
-    {"bytes_in":756,"bytes_out":162,"error":"ClosedByPeer","event":"closed","link":"tcp:SysSocket.Tcp[1]","local":"127.0.0.1:35562","open_ms":67700,"peer":"127.0.0.1:4001","text":"closed by 127.0.0.1:4001","time_ns":68000105543,"type":"socket"}
+    {"event":"listening","link":"tcp_server:SysSocket.Srv[4]","peer":"127.0.0.1, port 4001","time_ns":74702898193,"type":"socket"}
+    {"event":"connected","link":"tcp_server:SysSocket.Srv[2]","local":"127.0.0.1:4001","peer":"127.0.0.1:59640","time_ns":74500101734,"type":"socket"}
+    {"event":"connected","link":"tcp:SysSocket.Tcp[3]","local":"127.0.0.1:59640","peer":"127.0.0.1:4001","time_ns":74500101734,"type":"socket"}
+    {"event":"listening","link":"tcp_server:SysSocket.Srv[2]","peer":"127.0.0.1, port 4001","time_ns":74000108360,"type":"socket"}
+    {"attempts":1,"error":"Refused","event":"failed","link":"tcp:SysSocket.Tcp[1]","peer":"127.0.0.1:4001","text":"connection refused by 127.0.0.1:4001 (os error 111)","time_ns":71900106849,"type":"socket"}
+    {"bytes_in":770,"bytes_out":165,"error":"ClosedByPeer","event":"closed","link":"tcp:SysSocket.Tcp[1]","local":"127.0.0.1:39430","open_ms":68900,"peer":"127.0.0.1:4001","text":"closed by 127.0.0.1:4001","time_ns":69200966041,"type":"socket"}
     ```
 
-    From the oldest: the station's connection ended with `ClosedByPeer` after 67.7 s open, with
+    From the oldest: the station's connection ended with `ClosedByPeer` after 68.9 s open, with
     the bytes each way, and its first attempt after that was refused. The scale listened again, and
     the station connected. The sockets of that attempt have other numbers than the first ones, the
     station's `Tcp[3]` and the scale's `Srv[2]`, since each socket takes the lowest slot that is
@@ -401,6 +401,7 @@ the bytes come.
     ```
 
     ```text
+    scan=11 time_ns=1100315208 state=running quality=good
     Station.Failure : UDINT = 57
     SysSocket.Tcp[1].ErrorID : Comm.SocketError = "NotAllowed"
     SysSocket.Tcp[1].LastError : STRING[120] = "not allowed: 127.0.0.1:4001 is not in [runtime.sockets] connect"
@@ -416,6 +417,7 @@ the bytes come.
     ```
 
     ```text
+    scan=11 time_ns=1100266224 state=running quality=good
     Station.Failure : UDINT = 24
     SysSocket.Info[1].LastError : STRING[120] = "SysSockConnect refused: the socket is blocking; make it non-blocking with SysSockIoctl and SOCKET_FIONBIO"
     SysSocket.Info[1].Refusals : UDINT = 1
