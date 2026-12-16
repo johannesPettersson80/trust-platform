@@ -1524,6 +1524,17 @@ README that passes fails the check until it is taken off the list.
   the field is refused with the reason, and nothing is written (specification
   11, communication apply mutation). (10 December 2026, checklist G578: a Save
   of an MQTT connection's form wrote `<redacted>` over its stored password.)
+- A secret that a form would send over plain TCP to a runtime on another
+  computer is never sent: the form names the secret's field with
+  `Secret fields cannot be sent over an untrusted remote plain-TCP channel.`,
+  and nothing is applied. The marker `<redacted>` is no secret in an Apply of
+  an `io.toml` connection, as the runtime keeps the stored value in its place,
+  so such a form that keeps a stored secret applies at a runtime on another
+  computer. In a Test, whose probe reads the value it is given, and in an
+  Apply of a protocol that `runtime.toml` configures, which takes the text as
+  it is given, it counts as one (specification 11, communication apply
+  mutation and security). (14 December 2026, checklist G580: such a form could
+  not be applied at a runtime on another computer.)
 - The form writes into the open project's files and applies at its run target,
   so it changes only a connection of the open project's own runtime: the
   project's configured runtime, the simulator that runs the project, or the
