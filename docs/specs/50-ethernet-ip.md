@@ -263,8 +263,10 @@ Controllers Data Access", for the Logix tag services.
    are `Stale` meanwhile. A reply that does not come within `timeout_ms` closes the connection
    (`NoReply`), since a later reply could otherwise be taken for the next request's.
 7. **Stopping.** When the runtime shuts down, each worker ends its session (`UnRegisterSession`)
-   and closes its connection. A resource that stops and starts again keeps its connections, as
-   the ADS and OPC UA clients do; the program sees their values again at its first scan.
+   and closes its connection, and the connection's link records what it counted and the end of
+   its session in the event store (§8 item 2). A resource that stops and starts again keeps its
+   connections, as the ADS and OPC UA clients do; the program sees their values again at its
+   first scan.
 
 ## 6. `Comm.EnipMessage`
 
@@ -429,12 +431,20 @@ causes (§5 item 5, §8). A text is cut to 120 characters. `<host>:<port>` is fo
      ended, or none came, the next is recorded at once again. So a controller that is switched
      off, or a point that fails and recovers all night, leaves some thirty events of a kind, not
      thousands. The other events of the store, faults included, keep their room. The kinds count
-     apart, each for the whole link: the `point_failed` of one point counts with those of the
-     link's other points, whose names the link's `Detail` (§9) and their quality texts (item 1)
-     keep.
+     apart, and the points of a connection count apart: `connected`, `failed` and `closed` each
+     count for the whole link, and `point_failed` and `point_recovered` each count for each
+     point, by its `var`. So a second point that fails within the minute of the first is recorded
+     at once, with its own name and cause, and the same point failing again is counted. The
+     points of a connection are those of its file, which is finite, so the history stays bounded:
+     a connection counts at most three kinds and, for each of its points, two.
    - When the program stops or restarts, or an online change removes the block, the block's link
      records at once the last event of each kind that it counted, with its `repeats`, and then
-     `closed` for a session still open, so that nothing is lost.
+     `closed` for a session still open, so that nothing is lost. So does the link of each cyclic
+     connection when the runtime shuts down (§5 item 7): its worker ends the session, and the
+     runtime hands the connection's records to the event store before it lets the connection
+     go, the last event of each kind and point that it counted with its `repeats`, and then
+     `closed` with no cause. That `closed` is recorded whatever the link recorded of the kind
+     before, and is not counted with it.
 3. **The traffic** (build step 2): each link keeps its latest frames, as a socket block keeps its
    bytes (specification 49 §8 item 3), the newest 64 KiB and at most 4,096 frames, each with its
    time and direction, which `comm.traffic` reads and saves as a pcapng file that Wireshark
