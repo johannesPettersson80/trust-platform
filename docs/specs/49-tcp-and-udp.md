@@ -655,7 +655,8 @@ to trace a block's communication in the runtime, always, for every block, on eve
      - The test connection never overlaps the block's own attempts. A diagnosis that starts while
        the block attempts waits for that attempt to end, which it does within the block's
        `Timeout` (§4 item 1). The block's next attempt then waits until the diagnosis ends. Two
-       diagnoses of one block run one after the other.
+       diagnoses of one block run one after the other. A restart of the resource, or its stop and
+       start, does not end that wait: the block found again waits for a diagnosis that still runs.
      - A connection that opened after the scan the link shows counts as open: step 4 makes no
        test connection, and step 5 gives the address it reached and since when, with the
        counters as that scan left them.
