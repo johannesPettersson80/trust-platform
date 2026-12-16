@@ -218,6 +218,9 @@ pub(crate) struct FakeHost {
     pub(crate) traffic: Option<(&'static str, trust_runtime_core::sockets::traffic::Traffic)>,
     /// The latest capture of the traffic, with its id (`comm.traffic` with `"format": "pcapng"`).
     pub(crate) capture: RefCell<Option<(u64, Vec<u8>)>>,
+    /// The one socket block's link and the diagnosis its runtime gives, when a test gives them
+    /// (`comm.diagnose`).
+    pub(crate) diagnosis: Option<(&'static str, trust_runtime_core::sockets::diagnose::Report)>,
 }
 
 /// Pairings kept in memory: an empty file, writes that succeed, and zero bytes as random numbers,
@@ -297,6 +300,7 @@ impl FakeHost {
             holds_asked_at_commit: RefCell::new(Vec::new()),
             traffic: None,
             capture: RefCell::new(None),
+            diagnosis: None,
         }
     }
 
@@ -422,6 +426,11 @@ impl ResourcePort for FakeHost {
     ) -> Option<Vec<trust_runtime_core::sockets::traffic::Piece>> {
         let (name, traffic) = self.traffic.as_ref()?;
         (*name == link).then(|| traffic.pieces().cloned().collect())
+    }
+
+    fn diagnose_link(&self, link: &str) -> Option<trust_runtime_core::sockets::diagnose::Report> {
+        let (name, report) = self.diagnosis.as_ref()?;
+        (*name == link).then(|| report.clone())
     }
 
     fn keep_capture(&self, file: Vec<u8>) -> Option<u64> {

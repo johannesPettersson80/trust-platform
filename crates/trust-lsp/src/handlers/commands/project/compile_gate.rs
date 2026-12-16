@@ -2,16 +2,20 @@
 //! errors VS Code shows in Problems and the last Compile.
 //!
 //! An error in a Structured Text source (`.st`, `.pou`) blocks with `Fix N errors to <verb>.`; an
-//! error in `runtime.toml` or `trust-lsp.toml` blocks with `Fix runtime.toml to <verb>.`. Without
-//! errors in Problems, a failed Compile blocks the same way, by the kind of its error issues. Debug
-//! is also unavailable while the target is unreachable or starting.
+//! error in a configuration file, one whose text the runtime checks or the project's settings file,
+//! blocks with `Fix <file> to <verb>.`, which names each such file in error. Without errors in
+//! Problems, a failed Compile blocks the same way, by the kind of its error issues. Debug is also
+//! unavailable while the target is unreachable or starting.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::decode;
+use crate::config::CONFIG_FILES;
+use crate::config_documents::{checked_by_runtime_names, is_hmi_path};
 
 #[derive(Deserialize)]
 struct Args {
@@ -66,15 +70,17 @@ struct TargetArgs {
     status: String,
 }
 
-/// The errors Problems shows, split by kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// The errors Problems shows, split by kind, and the configuration files in error.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct ErrorCounts {
     source: usize,
     config: usize,
+    /// The configuration files with an error, by their place among [`configuration_files`].
+    config_files: BTreeSet<usize>,
 }
 
 impl ErrorCounts {
-    fn total(self) -> usize {
+    fn total(&self) -> usize {
         self.source + self.config
     }
 }
@@ -96,11 +102,11 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
         .map(|verb| {
             (
                 (*verb).to_owned(),
-                json!(gate_reason(problems, failed_compile, verb)),
+                json!(gate_reason(&problems, failed_compile.as_ref(), verb)),
             )
         })
         .collect();
-    let debug_reason = gate_reason(problems, failed_compile, "debug");
+    let debug_reason = gate_reason(&problems, failed_compile.as_ref(), "debug");
     let target_status = args
         .target
         .as_ref()
@@ -123,7 +129,7 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
             "sourceErrors": problems.source,
             "configErrors": problems.config,
         },
-        "compile": failed_compile.map(|(errors, counts)| json!({
+        "compile": failed_compile.as_ref().map(|(errors, counts)| json!({
             "errors": errors,
             "sourceErrors": counts.source,
             "configErrors": counts.config,
@@ -133,13 +139,17 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
     }))
 }
 
-/// The errors of the Structured Text sources and of the project settings among `diagnostics`;
+/// The errors of the Structured Text sources and of the configuration files among `diagnostics`;
 /// other files do not gate.
 fn problem_counts(diagnostics: &[DiagnosticCount]) -> ErrorCounts {
     let mut counts = ErrorCounts::default();
     for diagnostic in diagnostics {
-        if is_settings_file(&diagnostic.path) {
+        if let Some(place) = configuration_file(&diagnostic.path) {
             counts.config += diagnostic.errors;
+            // A file with warnings alone comes with no error.
+            if diagnostic.errors > 0 {
+                counts.config_files.insert(place);
+            }
         } else if is_source_file(&diagnostic.path) {
             counts.source += diagnostic.errors;
         }
@@ -147,8 +157,9 @@ fn problem_counts(diagnostics: &[DiagnosticCount]) -> ErrorCounts {
     counts
 }
 
-/// The error count of a failed Compile and its error issues by kind. An issue about a settings
-/// file, or whose code names the configuration, is a settings error.
+/// The error count of a failed Compile and its error issues by kind. An issue about a
+/// configuration file, or whose code names the configuration, is a settings error: of its file,
+/// else of `runtime.toml`, the project's configuration.
 fn compile_counts(report: Option<&CheckReport>) -> (usize, ErrorCounts) {
     let Some(report) = report else {
         return (1, ErrorCounts::default());
@@ -158,15 +169,27 @@ fn compile_counts(report: Option<&CheckReport>) -> (usize, ErrorCounts) {
         if !issue.severity.eq_ignore_ascii_case("error") {
             continue;
         }
-        let settings = issue.file.as_deref().is_some_and(is_settings_file)
-            || issue
-                .code
-                .as_deref()
-                .is_some_and(|code| code.to_ascii_lowercase().contains("config"));
-        if settings {
-            counts.config += 1;
-        } else {
-            counts.source += 1;
+        let names_configuration = issue
+            .code
+            .as_deref()
+            .is_some_and(|code| code.to_ascii_lowercase().contains("config"));
+        let file = issue
+            .file
+            .as_deref()
+            .and_then(configuration_file)
+            .or_else(|| {
+                if names_configuration {
+                    place_of("runtime.toml")
+                } else {
+                    None
+                }
+            });
+        match file {
+            Some(place) => {
+                counts.config += 1;
+                counts.config_files.insert(place);
+            }
+            None => counts.source += 1,
         }
     }
     let errors = report.errors.unwrap_or(report.issues.len());
@@ -176,27 +199,42 @@ fn compile_counts(report: Option<&CheckReport>) -> (usize, ErrorCounts) {
 /// Why `verb` may not run, or `None`. Problems decide first; a failed Compile decides when Problems
 /// shows no error.
 fn gate_reason(
-    problems: ErrorCounts,
-    failed_compile: Option<(usize, ErrorCounts)>,
+    problems: &ErrorCounts,
+    failed_compile: Option<&(usize, ErrorCounts)>,
     verb: &str,
 ) -> Option<String> {
     if problems.total() > 0 {
         return Some(if problems.config > 0 {
-            settings_reason(verb)
+            settings_reason(&problems.config_files, verb)
         } else {
             source_reason(problems.source, verb)
         });
     }
     let (errors, counts) = failed_compile?;
     Some(if counts.config > 0 {
-        settings_reason(verb)
+        settings_reason(&counts.config_files, verb)
     } else {
-        source_reason(errors, verb)
+        source_reason(*errors, verb)
     })
 }
 
-fn settings_reason(verb: &str) -> String {
-    format!("Fix runtime.toml to {verb}.")
+/// `Fix runtime.toml and io.toml to <verb>.`: the configuration files in error, in the order of
+/// [`configuration_files`].
+fn settings_reason(files: &BTreeSet<usize>, verb: &str) -> String {
+    let names: Vec<&str> = configuration_files()
+        .enumerate()
+        .filter(|(place, _)| files.contains(place))
+        .map(|(_, name)| name)
+        .collect();
+    format!("Fix {} to {verb}.", listed(&names))
+}
+
+/// `names` as a sentence lists them: `a`, `a and b`, `a, b and c`.
+fn listed(names: &[&str]) -> String {
+    match names {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
+    }
 }
 
 fn source_reason(errors: usize, verb: &str) -> String {
@@ -220,11 +258,26 @@ fn plural(count: usize, word: &str) -> String {
     }
 }
 
-/// `runtime.toml` or `trust-lsp.toml`, in any letter case.
-fn is_settings_file(path: &str) -> bool {
-    file_name(path).is_some_and(|name| {
-        name.eq_ignore_ascii_case("runtime.toml") || name.eq_ignore_ascii_case("trust-lsp.toml")
-    })
+/// The configuration files whose errors gate, in the order in which a reason names them: those
+/// whose text the runtime checks, `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` and
+/// `opcua_client.toml`, then the project's settings file by each of its names, `trust-lsp.toml`,
+/// `.trust-lsp.toml` and `trustlsp.toml`.
+fn configuration_files() -> impl Iterator<Item = &'static str> {
+    checked_by_runtime_names().chain(CONFIG_FILES.iter().copied())
+}
+
+/// The place among [`configuration_files`] of the file that `path` names, in any letter case,
+/// unless it lies in a folder of the HMI, whose pages may have such names (`hmi/pages/io.toml`).
+fn configuration_file(path: &str) -> Option<usize> {
+    if is_hmi_path(path.split(['/', '\\'])) {
+        return None;
+    }
+    place_of(file_name(path)?)
+}
+
+/// The place of the file `name` among [`configuration_files`], in any letter case.
+fn place_of(name: &str) -> Option<usize> {
+    configuration_files().position(|file| file.eq_ignore_ascii_case(name))
 }
 
 /// A Structured Text source: `.st` or `.pou`, in any letter case.

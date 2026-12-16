@@ -6663,6 +6663,7 @@ dependencies = [
  "tungstenite",
  "ureq",
  "urlencoding",
+ "wasmparser",
  "windows-sys 0.61.2",
  "zenoh",
 ]
@@ -6679,7 +6680,6 @@ dependencies = [
  "sha2 0.11.0",
  "thiserror 2.0.21",
  "time",
- "ureq",
 ]
 
 [[package]]
@@ -7173,6 +7173,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23f0c9c52aa7cd7d77769a4cfe2a9adb1b331f489a41d912ce14513d5ab995c6"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.228.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4abf1132c1fdf747d56bbc1bb52152400c70f336870f968b85e89ea422198ae3"
+dependencies = [
+ "bitflags 2.13.2",
 ]
 
 [[package]]

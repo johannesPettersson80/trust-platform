@@ -4,7 +4,7 @@
 
 use alloc::format;
 use alloc::string::String;
-use core::net::Ipv4Addr;
+use core::net::{Ipv4Addr, SocketAddrV4};
 
 /// The longest text a block's `LastError` holds (§7 item 3).
 pub const TEXT_LENGTH: usize = 120;
@@ -206,7 +206,8 @@ pub fn listening_on(local_host: &str, port: u16) -> String {
 }
 
 /// `port`, with the protocol a well-known port names after it (§7 item 1).
-fn port_named(port: u16) -> String {
+#[must_use]
+pub fn port_named(port: u16) -> String {
     match protocol(port) {
         Some(protocol) => format!("{port} ({protocol})"),
         None => format!("{port}"),
@@ -222,11 +223,13 @@ pub enum BufferName {
     Tx,
 }
 
-/// A failure of a socket block: its cause and its text, cut to [`TEXT_LENGTH`] characters.
+/// A failure of a socket block: its cause and its text, cut to [`TEXT_LENGTH`] characters, and for
+/// a failed attempt the address it tried last.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
     cause: Cause,
     text: String,
+    address: Option<SocketAddrV4>,
 }
 
 impl Failure {
@@ -236,6 +239,7 @@ impl Failure {
         Self {
             cause,
             text: text.chars().take(TEXT_LENGTH).collect(),
+            address: None,
         }
     }
 
@@ -251,6 +255,22 @@ impl Failure {
         &self.text
     }
 
+    /// The address and port that the failed attempt tried last, whose failure this is; none when
+    /// it tried no address, as when its name did not resolve (§8 item 2).
+    #[must_use]
+    pub const fn address(&self) -> Option<SocketAddrV4> {
+        self.address
+    }
+
+    /// The same failure, of an attempt that tried `address` last.
+    #[must_use]
+    pub fn at(self, address: SocketAddrV4) -> Self {
+        Self {
+            address: Some(address),
+            ..self
+        }
+    }
+
     /// The same failure, its text ending with the operating system's own code, as a computer's
     /// texts of the causes the operating system reported end (§7 item 2). The code stays whole: a
     /// text too long for both is cut before it, with `...` (§7 item 3).
@@ -264,10 +284,7 @@ impl Failure {
             let head: String = self.text.chars().take(room - CUT.len()).collect();
             format!("{head}{CUT}{end}")
         };
-        Self {
-            cause: self.cause,
-            text,
-        }
+        Self { text, ..self }
     }
 
     /// `connect` allows no entry for the host and the port.

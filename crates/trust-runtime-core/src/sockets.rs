@@ -14,6 +14,7 @@ use self::cause::Failure;
 pub mod buffer;
 pub mod cause;
 pub mod client;
+pub mod diagnose;
 pub mod history;
 pub mod pcapng;
 pub mod server;
@@ -216,24 +217,32 @@ impl SocketAllowList {
     /// checked first, letters in any case (§3 items 1 and 2). A text that is no host name is
     /// refused.
     pub fn check_name(&self, name: &str, port: u16) -> NameCheck {
-        let Ok(name) = host_name(name) else {
+        if host_name(name).is_err() {
             return NameCheck::Refused;
-        };
-        let mut resolve = false;
-        for entry in self.connect.iter().filter(|entry| entry.port == port) {
-            match &entry.host {
-                ConnectHost::Name(allowed) if allowed.eq_ignore_ascii_case(name) => {
-                    return NameCheck::Allowed;
-                }
-                ConnectHost::Name(_) => {}
-                ConnectHost::Address(_) | ConnectHost::Network { .. } => resolve = true,
-            }
         }
+        if self.name_entry(name, port).is_some() {
+            return NameCheck::Allowed;
+        }
+        let resolve = self
+            .connect
+            .iter()
+            .any(|entry| entry.port == port && !matches!(entry.host, ConnectHost::Name(_)));
         if resolve {
             NameCheck::Resolve
         } else {
             NameCheck::Refused
         }
+    }
+
+    /// The first entry of `connect` that names `name`, a block's `Host` that is no IPv4 address,
+    /// at `port`, letters in any case (§3 items 1 and 2); none for a text that is no host name.
+    /// A diagnosis gives it as the entry that allows the name (§8 item 4).
+    pub fn name_entry(&self, name: &str, port: u16) -> Option<&ConnectEntry> {
+        let name = host_name(name).ok()?;
+        self.connect.iter().find(|entry| {
+            entry.port == port
+                && matches!(&entry.host, ConnectHost::Name(allowed) if allowed.eq_ignore_ascii_case(name))
+        })
     }
 
     /// Whether a block may reach `address` at `port` when it gives the address itself, or a name
@@ -250,32 +259,47 @@ impl SocketAllowList {
     /// How `address` fares at `port`, by the rules of [`allows_address`](Self::allows_address),
     /// and why it is refused, which the refusal's text says (§7).
     pub fn check_address(&self, address: Ipv4Addr, port: u16) -> AddressCheck {
+        self.address_entry(address, port)
+            .map_or_else(|refusal| refusal, |_| AddressCheck::Allowed)
+    }
+
+    /// The first entry of `connect` that allows a block to reach `address` at `port`, by the rules
+    /// of [`allows_address`](Self::allows_address). A diagnosis gives it as the entry that allows
+    /// the address (§8 item 4).
+    ///
+    /// # Errors
+    ///
+    /// Why no entry allows it, as [`check_address`](Self::check_address) answers it:
+    /// `NotListed`, `Broadcast` or `NoDestination`.
+    pub fn address_entry(
+        &self,
+        address: Ipv4Addr,
+        port: u16,
+    ) -> Result<&ConnectEntry, AddressCheck> {
         if !is_destination(address) {
-            return AddressCheck::NoDestination;
+            return Err(AddressCheck::NoDestination);
         }
         let mut broadcast = address.is_broadcast();
         for entry in self.connect.iter().filter(|entry| entry.port == port) {
             match entry.host {
-                ConnectHost::Address(allowed) if allowed == address => {
-                    return AddressCheck::Allowed;
-                }
+                ConnectHost::Address(allowed) if allowed == address => return Ok(entry),
                 ConnectHost::Network { first, prefix } if in_network(address, first, prefix) => {
                     if address.is_broadcast()
                         || (prefix <= 30 && address == last_address(first, prefix))
                     {
                         broadcast = true;
                     } else {
-                        return AddressCheck::Allowed;
+                        return Ok(entry);
                     }
                 }
                 ConnectHost::Address(_) | ConnectHost::Network { .. } | ConnectHost::Name(_) => {}
             }
         }
-        if broadcast {
+        Err(if broadcast {
             AddressCheck::Broadcast
         } else {
             AddressCheck::NotListed
-        }
+        })
     }
 
     /// Whether a block may reach `address`, which a name resolved to, at `port`, as `check`, the
@@ -285,12 +309,30 @@ impl SocketAllowList {
     /// entry allows what it allows for the address itself.
     pub fn allows_resolved(&self, check: NameCheck, address: Ipv4Addr, port: u16) -> bool {
         match check {
-            NameCheck::Allowed => {
-                (is_destination(address) && !address.is_broadcast())
-                    || self.allows_address(address, port)
-            }
+            NameCheck::Allowed => name_entry_reaches(address) || self.allows_address(address, port),
             NameCheck::Resolve => self.allows_address(address, port),
             NameCheck::Refused => false,
+        }
+    }
+
+    /// The entry of `connect` that allows a block to reach `address`, which `name` resolved to, at
+    /// `port`, by the rules of [`allows_resolved`](Self::allows_resolved), `check` being the
+    /// answer of [`check_name`](Self::check_name) for the name: the name's entry, or else the
+    /// first that allows the address itself. A diagnosis gives it for each address (§8 item 4).
+    pub fn resolved_entry(
+        &self,
+        check: NameCheck,
+        name: &str,
+        address: Ipv4Addr,
+        port: u16,
+    ) -> Option<&ConnectEntry> {
+        match check {
+            NameCheck::Allowed => match self.name_entry(name, port) {
+                Some(entry) if name_entry_reaches(address) => Some(entry),
+                _ => self.address_entry(address, port).ok(),
+            },
+            NameCheck::Resolve => self.address_entry(address, port).ok(),
+            NameCheck::Refused => None,
         }
     }
 
@@ -298,9 +340,16 @@ impl SocketAllowList {
     /// on every interface without one (§3 item 3). A port entry allows the port on every
     /// interface; an entry `<address>:<port>` only on the interface the block names by it.
     pub fn allows_listen(&self, local: Option<Ipv4Addr>, port: u16) -> bool {
+        self.listen_entry(local, port).is_some()
+    }
+
+    /// The first entry of `listen` that allows `port` on the interface with address `local`, or
+    /// on every interface without one, by the rules of [`allows_listen`](Self::allows_listen). A
+    /// diagnosis gives it as the entry that allows a server's port (§8 item 4).
+    pub fn listen_entry(&self, local: Option<Ipv4Addr>, port: u16) -> Option<&ListenEntry> {
         self.listen
             .iter()
-            .any(|entry| entry.port == port && (entry.address.is_none() || entry.address == local))
+            .find(|entry| entry.port == port && (entry.address.is_none() || entry.address == local))
     }
 
     /// Whether a server may listen on `local_host` and `port`: the address it listens on, none
@@ -409,6 +458,13 @@ fn host_name(text: &str) -> Result<&str, EntryError> {
 /// is specified (§13), nor `0.0.0.0`.
 fn is_destination(address: Ipv4Addr) -> bool {
     !address.is_multicast() && !address.is_unspecified()
+}
+
+/// Whether a name entry lets a block reach `address`, which the name resolved to: any address
+/// but a multicast one, `0.0.0.0` and `255.255.255.255`, since a broadcast goes only to an address
+/// an address entry names (§3 item 1).
+fn name_entry_reaches(address: Ipv4Addr) -> bool {
+    is_destination(address) && !address.is_broadcast()
 }
 
 /// The network mask of `prefix`; a prefix past 32, which no entry read from text has, counts as 32.

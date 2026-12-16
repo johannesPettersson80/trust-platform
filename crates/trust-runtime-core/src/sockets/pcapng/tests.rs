@@ -37,6 +37,7 @@ fn record(kind: Kind, local: Option<SocketAddrV4>, peer: &str, error: Option<Cau
         kind,
         local,
         peer: peer.to_string(),
+        address: None,
         error,
         text: None,
         attempts: None,
@@ -532,6 +533,24 @@ fn a_refused_attempt_is_a_syn_and_an_rst_and_one_without_an_answer_its_syn() {
     );
 }
 
+/// Catches an attempt to a name shown without packets although its record gives the address the
+/// name resolved to (§8 item 2), or shown at its `peer`, which is no address: the scale's name
+/// resolved to 10.0.0.5, which refused port 502.
+#[test]
+fn a_refused_attempt_to_a_name_is_shown_at_the_address_it_tried() {
+    let refused = Record {
+        address: Some(PEER),
+        ..record(Kind::Failed, None, "scale.plant:502", Some(Cause::Refused))
+    };
+    assert_eq!(
+        packets(CLIENT, &[event(1, 100, refused)]),
+        [
+            expect(100, OUT, (UNKNOWN, PEER), "SYN", (0, 0)).noted("failed scale.plant:502"),
+            expect(100, IN, (PEER, UNKNOWN), "RST ACK", (0, 1)),
+        ]
+    );
+}
+
 /// Catches the peer's close or reset sent from the runtime's end, or a reset numbered as if it
 /// took a number: the peer closes one connection after sending a byte, and resets the next.
 #[test]
@@ -606,10 +625,11 @@ fn an_end_that_no_packet_shows_is_a_comment_on_the_section_header_when_none_foll
 
 /// Catches a record that counts repeated events shown as packets: it comes when the link's wait
 /// ends, after the bytes of the connection it counts, so its handshake would number that
-/// connection anew from 0 and give its next bytes numbers its first bytes had. A client connects
-/// and closes, then connects again within the minute, which its link counts: the second
-/// connection's bytes are numbered from 1 each way, as its opening is not in the traffic, and the
-/// counted opening, which comes after its first bytes, is a comment on its next segment.
+/// connection anew from 0 and give its next bytes numbers its first bytes had. The link gives the
+/// traffic each opening instead of such a record (§8 item 3), but the file holds to the rule for
+/// every record that counts: here the second connection's opening is not in the pieces, so its
+/// bytes are numbered from 1 each way, and the counted opening, which comes after its first bytes,
+/// is a comment on its next segment.
 #[test]
 fn a_counted_opening_is_a_comment_and_its_connection_is_numbered_on() {
     let second = SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 50_313);

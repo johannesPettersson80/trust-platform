@@ -1,13 +1,14 @@
 //! What a socket block's link records in the runtime's event store (specification 49 §8 item 2):
 //! its connections' openings and ends and its failed attempts, and a server's listening and the
 //! clients it turns away, each kind at once and then less and less often while it repeats. The
-//! runtime that runs the block gives the times, the ends of a connection and the bytes it carried;
-//! these rules are the same on every runtime (§10 item 3).
+//! block's traffic keeps each opening and end and the link's other records, at the times the
+//! connection did them (§8 item 3). The runtime that runs the block gives the times, the ends of a
+//! connection and the bytes it carried; these rules are the same on every runtime (§10 item 3).
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::net::SocketAddrV4;
+use core::net::{Ipv4Addr, SocketAddrV4};
 
 use super::cause::{Cause, Failure};
 use super::client::{Carried, Ends, Event, Order};
@@ -43,6 +44,12 @@ impl Kind {
         }
     }
 
+    /// Whether an event of the kind opens or ends a connection, whose bytes lie between: the
+    /// traffic keeps each of them, while the link may count them (§8 item 3).
+    const fn opens_or_ends(self) -> bool {
+        matches!(self, Self::Connected | Self::Closed)
+    }
+
     const fn index(self) -> usize {
         match self {
             Self::Connected => 0,
@@ -67,6 +74,9 @@ pub struct Record {
     /// the block's `Host` and `Port`; for a server's listening or its failure, where it listens,
     /// for example `every interface, port 2000`.
     pub peer: String,
+    /// For a failed attempt to a host the block names by its name, the address the name resolved
+    /// to and the port, that the attempt tried last.
+    pub address: Option<SocketAddrV4>,
     /// The cause: of a failed attempt, of a connection's end, or `None` when the block closed it.
     pub error: Option<Cause>,
     /// The cause's text, `LastError`; none when the block closed the connection.
@@ -84,14 +94,24 @@ pub struct Record {
     pub repeats: Option<u32>,
 }
 
-impl Repeats for Record {
+/// A record that the link records or counts, with the time the runtime gave as the connection did
+/// it, in microseconds since 1970 (UTC): a record that counts repeated events keeps the time of the
+/// last of them (§8 item 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Timed {
+    record: Record,
+    time_us: u64,
+}
+
+impl Repeats for Timed {
     fn set_repeats(&mut self, count: u32) {
-        self.repeats = Some(count);
+        self.record.repeats = Some(count);
     }
 }
 
 /// The events of one block's link, between the scans: what it records, at the times the runtime
-/// gives in milliseconds from a clock of its own that only goes forward.
+/// gives in milliseconds from a clock of its own that only goes forward, and what the block's
+/// traffic keeps of them, at the times the runtime gives as the connection did them.
 #[derive(Debug, Clone)]
 pub struct History {
     link: String,
@@ -101,8 +121,9 @@ pub struct History {
     listens: bool,
     /// Whether a server's port listens for the block, since its last order.
     listening: bool,
-    /// The open connection's ends, and since when it is open.
-    open: Option<(Ends, u64)>,
+    /// The open connection's ends, since when it is open at the runtime's times, and when it
+    /// opened, in microseconds since 1970 (UTC), as the runtime noted it.
+    open: Option<(Ends, u64, u64)>,
     /// The failed attempts since the connection was last open, `Enable` went TRUE or the address
     /// changed.
     attempts: u32,
@@ -111,9 +132,9 @@ pub struct History {
     down_since: u64,
     /// The cause of the latest failed attempt since then.
     failed: Option<Cause>,
-    throttles: [Throttle<Record>; 5],
-    /// What the link recorded since the runtime last took it.
-    due: Vec<Record>,
+    throttles: [Throttle<Timed>; 5],
+    /// What the link recorded, and what the traffic keeps, since the runtime last took them.
+    given: Given,
     /// The link's counters (§8 item 7).
     counts: Counts,
 }
@@ -132,7 +153,7 @@ impl History {
             down_since: 0,
             failed: None,
             throttles: Default::default(),
-            due: Vec::new(),
+            given: Given::default(),
             counts: Counts::default(),
         }
     }
@@ -153,31 +174,41 @@ impl History {
             .map(|(host, port)| (host.as_str(), *port))
     }
 
-    /// Notes the block's order at `now` (§4 item 1), `carried` being what its connection carried
-    /// so far: a close or a change of address closes the open connection with no cause, and the
-    /// attempts after a change of address or `Enable` going TRUE are counted anew.
-    pub fn order(&mut self, order: &Order, now: u64, carried: Carried) {
+    /// The open connection: the address and port it reached, or a server's client, and when it
+    /// opened, in microseconds since 1970 (UTC), as the runtime noted its opening (§8 item 4).
+    #[must_use]
+    pub fn open_connection(&self) -> Option<(SocketAddrV4, u64)> {
+        self.open
+            .as_ref()
+            .map(|(ends, _, opened)| (ends.peer, *opened))
+    }
+
+    /// Notes the block's order at `now`, which the runtime noted at `time_us` (§4 item 1),
+    /// `carried` being what its connection carried so far: a close or a change of address closes
+    /// the open connection with no cause, and the attempts after a change of address or `Enable`
+    /// going TRUE are counted anew.
+    pub fn order(&mut self, order: &Order, now: u64, time_us: u64, carried: Carried) {
         match order {
             Order::Keep => {}
             Order::Connect { host, port } | Order::Listen { host, port } => {
-                self.close(now, carried);
+                self.close(now, time_us, carried);
                 self.target = Some((host.clone(), *port));
                 self.listens = matches!(order, Order::Listen { .. });
                 self.listening = false;
                 self.down(now);
             }
             Order::Close => {
-                self.close(now, carried);
+                self.close(now, time_us, carried);
                 self.target = None;
                 self.listening = false;
             }
         }
     }
 
-    /// Notes what the block's connection did, as the runtime took it at `now`, and counts it (§8
-    /// item 7): a connection that opened, a failed attempt, and the end of a client's connection,
-    /// which makes its link `Failed` (§9).
-    pub fn note(&mut self, event: &Event, now: u64) {
+    /// Notes what the block's connection did at `time_us`, as the runtime took it at `now`, and
+    /// counts it (§8 item 7): a connection that opened, a failed attempt, and the end of a client's
+    /// connection, which makes its link `Failed` (§9).
+    pub fn note(&mut self, event: &Event, now: u64, time_us: u64) {
         if self.target.is_none() {
             return;
         }
@@ -191,8 +222,8 @@ impl History {
                     down_ms: after_failures.then(|| now.saturating_sub(self.down_since)),
                     ..self.record(Kind::Connected, ends.peer.to_string())
                 };
-                self.offer(record, now);
-                self.open = Some((*ends, now));
+                self.offer(record, now, time_us);
+                self.open = Some((*ends, now, time_us));
                 self.attempts = 0;
                 self.failed = None;
             }
@@ -210,10 +241,11 @@ impl History {
                     self.failed = Some(failure.cause());
                     let peer = self.place();
                     let record = Record {
+                        address: self.resolved(failure),
                         attempts: Some(self.attempts),
                         ..self.with_cause(Kind::Failed, peer, failure)
                     };
-                    self.offer(record, now);
+                    self.offer(record, now, time_us);
                 }
             }
             Event::Ended(failure, carried) => {
@@ -222,14 +254,14 @@ impl History {
                 if !self.listens {
                     self.count_failure();
                 }
-                if let Some((ends, since)) = self.open.take() {
+                if let Some((ends, since, _)) = self.open.take() {
                     let record = Record {
                         local: ends.local,
                         open_ms: Some(now.saturating_sub(since)),
                         carried: Some(*carried),
                         ..self.with_cause(Kind::Closed, ends.peer.to_string(), failure)
                     };
-                    self.offer(record, now);
+                    self.offer(record, now, time_us);
                 }
                 self.down(now);
             }
@@ -243,7 +275,7 @@ impl History {
                     down_ms: after_failures.then(|| now.saturating_sub(self.down_since)),
                     ..self.record(Kind::Listening, self.place())
                 };
-                self.offer(record, now);
+                self.offer(record, now, time_us);
                 self.listening = true;
                 self.attempts = 0;
                 self.failed = None;
@@ -252,9 +284,10 @@ impl History {
         }
     }
 
-    /// Notes that the server closed a client at `ends` at `now`, as no block was free for it (§5
-    /// item 1, §8 item 2): `turned_away`, with this runtime's end and the client's.
-    pub fn turned_away(&mut self, ends: Ends, now: u64) {
+    /// Notes that the server closed a client at `ends` at `time_us`, as the runtime took it at
+    /// `now`, as no block was free for it (§5 item 1, §8 item 2): `turned_away`, with this
+    /// runtime's end and the client's.
+    pub fn turned_away(&mut self, ends: Ends, now: u64, time_us: u64) {
         if self.target.is_none() {
             return;
         }
@@ -262,7 +295,7 @@ impl History {
             local: ends.local,
             ..self.record(Kind::TurnedAway, ends.peer.to_string())
         };
-        self.offer(record, now);
+        self.offer(record, now, time_us);
     }
 
     /// Where the block connects, `<Host>:<Port>`, or where a server listens: `every interface,
@@ -279,40 +312,56 @@ impl History {
     /// What the link recorded by `now`, oldest first: the events it recorded at once, and the last
     /// of those it counted whose wait has ended, with how many came.
     pub fn take(&mut self, now: u64) -> Vec<Record> {
-        for throttle in &mut self.throttles {
-            throttle.flush(now, &mut self.due);
-        }
-        core::mem::take(&mut self.due)
+        self.flush(now);
+        core::mem::take(&mut self.given.recorded)
     }
 
-    /// The link's last records, when the runtime closes the block's connection at `now` because
-    /// the program stops or restarts or an online change removes the block, `carried` being what
-    /// the connection carried: what the link recorded and has not been taken, the last event of
-    /// each kind that it counted so far, with how many came, and `closed` with no cause for the
-    /// open connection. The link records nothing after them.
-    pub fn finish(&mut self, now: u64, carried: Carried) -> Vec<Record> {
+    /// The events that the block's traffic keeps by `now`, oldest first, each with the time the
+    /// runtime gave as the connection did it (§8 item 3): each opening and end of a connection,
+    /// and the link's other records, one that counts repeated events at the time of the last of
+    /// them.
+    pub fn take_traffic(&mut self, now: u64) -> Vec<(Record, u64)> {
+        self.flush(now);
+        core::mem::take(&mut self.given.shown)
+    }
+
+    /// The link's last records, when the runtime closes the block's connection at `now`, noted at
+    /// `time_us`, because the program stops or restarts or an online change removes the block,
+    /// `carried` being what the connection carried: what the link recorded and has not been taken,
+    /// the last event of each kind that it counted so far, with how many came, and `closed` with
+    /// no cause for the open connection, which the traffic keeps too. The link records nothing
+    /// after them.
+    pub fn finish(&mut self, now: u64, time_us: u64, carried: Carried) -> Vec<Record> {
         for throttle in &mut self.throttles {
-            throttle.flush(now, &mut self.due);
-            throttle.finish(&mut self.due);
+            throttle.flush(now, &mut self.given);
+            throttle.finish(&mut self.given);
         }
         if let Some(record) = self.closing(now, carried) {
-            self.due.push(record);
+            self.given.shown.push((record.clone(), time_us));
+            self.given.recorded.push(record);
         }
         self.target = None;
-        core::mem::take(&mut self.due)
+        core::mem::take(&mut self.given.recorded)
     }
 
-    /// The block closed its open connection at `now`: `closed`, with no cause.
-    fn close(&mut self, now: u64, carried: Carried) {
+    /// Ends each wait that has ended by `now`, recording the last event it counted.
+    fn flush(&mut self, now: u64) {
+        for throttle in &mut self.throttles {
+            throttle.flush(now, &mut self.given);
+        }
+    }
+
+    /// The block closed its open connection at `now`, noted at `time_us`: `closed`, with no cause.
+    fn close(&mut self, now: u64, time_us: u64, carried: Carried) {
         if let Some(record) = self.closing(now, carried) {
-            self.offer(record, now);
+            self.offer(record, now, time_us);
         }
     }
 
     /// `closed` with no cause for the open connection, which closes at `now`; none when no
     /// connection is open.
     fn closing(&mut self, now: u64, carried: Carried) -> Option<Record> {
-        let (ends, since) = self.open.take()?;
+        let (ends, since, _) = self.open.take()?;
         Some(Record {
             local: ends.local,
             error: Some(Cause::None),
@@ -336,6 +385,7 @@ impl History {
             kind,
             local: None,
             peer,
+            address: None,
             error: None,
             text: None,
             attempts: None,
@@ -355,9 +405,62 @@ impl History {
         }
     }
 
-    fn offer(&mut self, record: Record, now: u64) {
-        self.throttles[record.kind.index()].offer(record, now, &mut self.due);
+    /// The address a name resolved to that a failed attempt tried last, when the block names its
+    /// host by its name (§8 item 2); its `peer` gives an address itself.
+    fn resolved(&self, failure: &Failure) -> Option<SocketAddrV4> {
+        match &self.target {
+            Some((host, _)) if !self.listens && host.parse::<Ipv4Addr>().is_err() => {
+                failure.address()
+            }
+            _ => None,
+        }
     }
+
+    /// Offers `record`, of what the connection did at `time_us`, to the link at `now`: the traffic
+    /// keeps each opening and end of a connection at once, and the link records it, or counts it
+    /// (§8 items 2 and 3).
+    fn offer(&mut self, record: Record, now: u64, time_us: u64) {
+        if record.kind.opens_or_ends() {
+            self.given.shown.push((record.clone(), time_us));
+        }
+        self.throttles[record.kind.index()].offer(Timed { record, time_us }, now, &mut self.given);
+    }
+}
+
+/// What a link gives the runtime, oldest first: what it records in the event store (§8 item 2),
+/// and the events that its block's traffic keeps, each with its time (§8 item 3).
+#[derive(Debug, Clone, Default)]
+struct Given {
+    recorded: Vec<Record>,
+    shown: Vec<(Record, u64)>,
+}
+
+impl Given {
+    /// `record`, which the link records, of what the connection did at `time_us`: the traffic keeps
+    /// it too, unless it opens or ends a connection, of which the traffic keeps each as it comes.
+    fn record(&mut self, record: Record, time_us: u64) {
+        if !record.kind.opens_or_ends() {
+            self.shown.push((record.clone(), time_us));
+        }
+        self.recorded.push(record);
+    }
+}
+
+impl Extend<Timed> for Given {
+    /// Takes the records that the throttles let through, oldest first.
+    fn extend<I: IntoIterator<Item = Timed>>(&mut self, records: I) {
+        for Timed { record, time_us } in records {
+            self.record(record, time_us);
+        }
+    }
+}
+
+/// The time the tests give as the connection did what they note at `ms` on the runtime's clock:
+/// microseconds since 1970 (UTC), the clock's start being 1,800,000,000 s after 1970, so that a
+/// time on the wrong clock shows.
+#[cfg(test)]
+fn utc(ms: u64) -> u64 {
+    1_800_000_000_000_000 + ms * 1_000
 }
 
 mod counts;

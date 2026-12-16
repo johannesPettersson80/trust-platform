@@ -597,6 +597,9 @@ pub fn socket_members(record: &SocketRecord) -> serde_json::Map<String, serde_js
         put("local", json!(format!("{local}")));
     }
     put("peer", json!(record.peer));
+    if let Some(address) = record.address {
+        put("address", json!(format!("{address}")));
+    }
     if let Some(error) = record.error {
         put("error", json!(error.name()));
     }

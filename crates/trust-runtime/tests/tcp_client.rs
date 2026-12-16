@@ -8,6 +8,8 @@
 mod causes;
 #[path = "tcp_client/config_set.rs"]
 mod config_set;
+#[path = "tcp_client/diagnose.rs"]
+mod diagnose;
 #[path = "tcp_client/events.rs"]
 mod events;
 #[path = "tcp_client/exchange.rs"]

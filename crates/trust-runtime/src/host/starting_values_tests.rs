@@ -1,7 +1,7 @@
-//! Which declared types the OPC UA and ADS servers publish, read through their own rules from the
-//! starting value of a variable of each, each expected value read from specification 11's lists
-//! ("OPC UA server surface, security, and cold start" and "ADS server runtime publication and
-//! lifecycle").
+//! Which declared types the OPC UA and ADS servers publish, read through their own rules: the OPC
+//! UA server's from the starting value of a variable of each, the ADS server's from the declared
+//! type, each expected value read from specification 11's lists ("OPC UA server surface, security,
+//! and cold start" and "ADS server runtime publication and lifecycle").
 
 use smol_str::SmolStr;
 use trust_hir::types::{ReferenceSpelling, StructField, TypeRegistry, UnionVariant};
@@ -18,11 +18,17 @@ fn opcua_publishes(registry: &TypeRegistry, type_id: TypeId) -> bool {
         .is_some()
 }
 
-/// Whether the ADS server publishes a global of `type_id`: the value has a descriptor, at the
-/// default limit on a text's bytes, which sizes a `STRING` symbol and publishes one at any limit.
+/// Whether the ADS server publishes a global of `type_id`: its declared type, the shape that the
+/// compiled program gives it, has a descriptor at the default limit of 4,096 characters of a
+/// `STRING`.
 fn ads_publishes(registry: &TypeRegistry, type_id: TypeId) -> bool {
-    starting_value(registry, type_id)
-        .is_some_and(|value| crate::ads::server::descriptor_for_value(&value, 1024).is_some())
+    crate::native::declared_shape(registry, type_id).is_some_and(|shape| {
+        crate::ads::server::descriptor_for_shape(
+            &shape,
+            crate::ads::server::DEFAULT_ADS_SERVER_MAX_STRING_BYTES,
+        )
+        .is_some()
+    })
 }
 
 /// A field of a structure, of type `type_id`.
@@ -39,11 +45,13 @@ fn field(name: &str, type_id: TypeId) -> StructField {
 /// it, and whether the ADS server publishes a global of it. The OPC UA server takes `BOOL`, the
 /// integers and bit strings, `REAL`, `LREAL`, the four character types and an enum, also a type
 /// of named values, which it exports by its value's name, and nothing else. The ADS server takes
-/// `BOOL`, the integers and bit strings, `REAL`, `LREAL`, `STRING` and an array of one of them, but
-/// no `WSTRING`, `CHAR`, `WCHAR` or enum. Neither takes a time or date value, a structure, a
-/// reference or an instance. Catches a type of named values taken as its base integer (as the
-/// default value is, so that the ADS server would seem to publish it), an array that the ADS server
-/// would seem not to publish, and a derived type not followed to the type that it names.
+/// `BOOL`, the integers and bit strings, `REAL`, `LREAL`, a `STRING` of at most 4,096 characters
+/// and an array of one of them, but no `WSTRING`, `CHAR`, `WCHAR`, enum or array of arrays. Neither
+/// takes a time or date value, a structure, a reference or an instance. Catches a type of named
+/// values taken as its base integer (as the default value is, so that the ADS server would seem to
+/// publish it), an array that the ADS server would seem not to publish, a derived type not
+/// followed to the type that it names, and a `STRING` published by the text that it holds rather
+/// than by its declared length.
 #[test]
 fn each_server_publishes_the_types_that_specification_11_names() {
     let mut registry = TypeRegistry::new();
@@ -73,9 +81,11 @@ fn each_server_publishes_the_types_that_specification_11_names() {
         },
     );
     let short_text = registry.register_string_with_length(20);
+    let long_text = registry.register_string_with_length(5000);
     let counts = registry.register_array(TypeId::INT, vec![(1, 3)]);
     let texts = registry.register_array(TypeId::STRING, vec![(0, 1)]);
     let grid = registry.register_array(TypeId::DINT, vec![(0, 1), (1, 2)]);
+    let rows = registry.register_array(counts, vec![(1, 2)]);
     let modes = registry.register_array(mode, vec![(1, 2)]);
     let wide_texts = registry.register_array(TypeId::WSTRING, vec![(1, 2)]);
     let pair = registry.register_struct("Pair", vec![field("A", TypeId::INT)]);
@@ -104,6 +114,7 @@ fn each_server_publishes_the_types_that_specification_11_names() {
         ("LREAL", TypeId::LREAL, true, true),
         ("STRING", TypeId::STRING, true, true),
         ("STRING[20]", short_text, true, true),
+        ("STRING[5000]", long_text, true, false),
         ("WSTRING", TypeId::WSTRING, true, false),
         ("CHAR", TypeId::CHAR, true, false),
         ("WCHAR", TypeId::WCHAR, true, false),
@@ -122,6 +133,7 @@ fn each_server_publishes_the_types_that_specification_11_names() {
         ("ARRAY[1..3] OF INT", counts, false, true),
         ("ARRAY[0..1] OF STRING", texts, false, true),
         ("ARRAY[0..1, 1..2] OF DINT", grid, false, true),
+        ("ARRAY[1..2] OF ARRAY[1..3] OF INT", rows, false, false),
         ("ARRAY[1..2] OF Mode", modes, false, false),
         ("ARRAY[1..2] OF WSTRING", wide_texts, false, false),
         ("Pair, a structure", pair, false, false),

@@ -551,6 +551,7 @@ pub(super) fn checked_file_query(
     let (mut symbols, mut diagnostics, pending_types, deferred_initializers) =
         SymbolCollector::with_project_types(&provider)
             .with_dialect(*project.dialect(db))
+            .with_other_tables(&project_tables, file_id)
             .collect_for_project_with_constants(&root, &constants, &declared);
     // The merge is a deterministic function of the local table and the other files'
     // tables. When this file's table equals the one merged_project_symbols_query started

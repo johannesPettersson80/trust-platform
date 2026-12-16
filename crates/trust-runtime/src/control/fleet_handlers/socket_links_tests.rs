@@ -59,6 +59,8 @@ fn view(
         cause,
         detail: detail.to_string(),
         counts: Counts::default(),
+        times: None,
+        open: None,
     }
 }
 

@@ -326,6 +326,7 @@ fn an_installed_bundle_builds_for_every_module_target() {
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu",
         "armv7-unknown-linux-gnueabihf",
+        "wasm32v1-none",
     ] {
         succeeded(&fixture.run(
             &[
@@ -345,6 +346,22 @@ fn an_installed_bundle_builds_for_every_module_target() {
                 .is_file(),
             "no image for {target}"
         );
+        if target == "wasm32v1-none" {
+            // Specification 44 §4.4: a WebAssembly program image names the target `WASM` and holds
+            // a WebAssembly module as its code. Catches a build that writes a CPU module under the
+            // WebAssembly target's name.
+            use trust_runtime_core::native::image::{Image, SectionId};
+            let bytes = std::fs::read(project.join("build/program.wasm32v1-none.tpi"))
+                .expect("the WebAssembly image");
+            let image = Image::parse(&bytes).expect("a program image");
+            assert_eq!(image.header().target.to_le_bytes(), *b"WASM");
+            assert!(
+                image
+                    .section_bytes(SectionId::Code)
+                    .starts_with(b"\0asm\x01\0\0\0"),
+                "the code is no WebAssembly module"
+            );
+        }
     }
     // Specification 44 §4.6: the installed bundle carries the WebAssembly target beside the CPU
     // targets, with its `core` and `compiler_builtins` from rust-std, the program library, its

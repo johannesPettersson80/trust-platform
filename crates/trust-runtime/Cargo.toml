@@ -9,6 +9,8 @@ rust-version.workspace = true
 autobins = false
 
 [dependencies]
+# Reads a linked WebAssembly program module: its entries, calls and data (specification 44 §4.4).
+wasmparser = { version = "0.228.0", default-features = false, optional = true }
 
 trust-syntax = { workspace = true, optional = true }
 trust-hir = { workspace = true, optional = true }
@@ -220,6 +222,7 @@ full = [
     "dep:proc-macro2",
     "dep:rustc-demangle",
     "dep:object",
+    "dep:wasmparser",
     "dep:trust-runtime-client",
     "dep:trust-wasm-analysis",
     "dep:smol_str",

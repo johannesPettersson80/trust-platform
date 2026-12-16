@@ -1519,6 +1519,17 @@ README that passes fails the check until it is taken off the list.
   the field is refused with the reason, and nothing is written (specification
   11, communication apply mutation). (10 December 2026, checklist G578: a Save
   of an MQTT connection's form wrote `<redacted>` over its stored password.)
+- A secret that a form would send over plain TCP to a runtime on another
+  computer is never sent: the form names the secret's field with
+  `Secret fields cannot be sent over an untrusted remote plain-TCP channel.`,
+  and nothing is applied. The marker `<redacted>` is no secret in an Apply of
+  an `io.toml` connection, as the runtime keeps the stored value in its place,
+  so such a form that keeps a stored secret applies at a runtime on another
+  computer. In a Test, whose probe reads the value it is given, and in an
+  Apply of a protocol that `runtime.toml` configures, which takes the text as
+  it is given, it counts as one (specification 11, communication apply
+  mutation and security). (14 December 2026, checklist G580: such a form could
+  not be applied at a runtime on another computer.)
 - The form writes into the open project's files and applies at its run target,
   so it changes only a connection of the open project's own runtime: the
   project's configured runtime, the simulator that runs the project, or the
@@ -2366,14 +2377,26 @@ file VS Code shows in Problems, the last Compile and the selected target's
 status, and shows the answer.
 
 - An error in a Structured Text source (`.st`, `.pou`) blocks a verb with
-  `Fix N error(s) to <verb>.`. An error in `runtime.toml` or `trust-lsp.toml`
-  (any letter case) blocks it with `Fix runtime.toml to <verb>.`, also beside
-  source errors. Errors in other files do not gate.
+  `Fix N error(s) to <verb>.`. An error in a configuration file blocks it with
+  `Fix <file> to <verb>.`, also beside source errors. The configuration files
+  are those whose text the runtime checks, `runtime.toml`, `io.toml`,
+  `simulation.toml`, `ads.toml` and `opcua_client.toml` (§12.3), and the
+  project's settings file by each of its names, `trust-lsp.toml`,
+  `.trust-lsp.toml` and `trustlsp.toml`, in any letter case. A file in a folder
+  of the HMI is none of them, whatever its name (`hmi/pages/io.toml`,
+  specification 14 §6.6.12). The reason names each configuration file in
+  error once, in that order, as a sentence lists them: `Fix runtime.toml and
+  io.toml to start.`, `Fix runtime.toml, io.toml and ads.toml to start.`.
+  Errors in other files do not gate.
 - Without errors in Problems, a failed Compile blocks the same way, by the kind
-  of its error issues: an issue about `runtime.toml` or `trust-lsp.toml`, or
-  whose code names the configuration (such as `config.resource`), is a settings
-  error, and the count is the report's error count. A Compile that passed, is
-  stale after a save or has not run blocks nothing.
+  of its error issues: an issue about a configuration file, or whose code names
+  the configuration (such as `config.resource`), is a settings error of its
+  file, else of `runtime.toml`, and the count is the report's error count. A
+  Compile that passed, is stale after a save or has not run blocks nothing.
+- (Until 14 December 2026, checklist G629, every settings error was named
+  `runtime.toml`, also one in `trust-lsp.toml`, and an error in `io.toml`,
+  `simulation.toml`, `ads.toml`, `opcua_client.toml`, `.trust-lsp.toml` or
+  `trustlsp.toml` in Problems did not gate.)
 - Only Start is gated as the primary action. The sidebar's Update running
   simulation is gated by Problems and the last Compile; the
   `trust-lsp.debug.reload` command by Problems alone.
@@ -2500,49 +2523,6 @@ in UTF-16 code units and the end after the last character (specification 11
 §6.8.1c). The extension shows them as they are, in place of the last build's: a
 build without diagnostics clears them, and they stay after the session ends until
 the next build. They lie in `.rs` files, so they do not gate (§6.6).
-
-### 6.11 Open Industry Project Live Link
-
-The project selected for Start owns the simulation connection. The Rust client speaks
-[OIP Live Link v1](https://github.com/Open-Industry-Project/Open-Industry-Project/blob/e24241506570856ba8a08973f003d9cee6bfa7ed/docs/live-link.md)
-at `http://127.0.0.1:5190` on the desktop running the simulator. The connection neither
-uses a proxy nor follows redirects. Only pairing proceeds without authentication. The
-engineer chooses permissions and approves them in OIP. The editor keeps a pairing in
-secret storage, outside project files, diagnostics and logs.
-
-An attached view displays running values only after a version 1 hello identifies a
-module whose source SHA-256 matches the current project. A new hello clears the previous
-observations and forces. A new program, a changed source, a missing tag, a stale connection
-or a disconnected stream must never leave the old value in the editor. Samples carry
-simulation time and a scan number. They are an observation stream, unsuitable as a
-lossless replay of IEC 61131-3 §6.8.2 task releases.
-
-The first values event is a snapshot. A single event may contain all 5,000 watched
-names and their values, including escaped strings. The client must read a complete
-snapshot even when its JSON line exceeds the request body's 1 MiB limit. It bounds
-the stream separately and clears observations if a line exceeds that bound or
-an event ends prematurely. Later events replace only the values they name.
-Missing names lose their values. The current hello supplies the initial forced names.
-An inventory identifies one program and its list of named variables and types.
-
-Before a load, the engineer confirms the destination window and the program to replace.
-The client checks the pair's digest locally and reads the current state again. Version 1
-follows the active OIP window and cannot atomically identify a project for control or
-replacement. The confirmation must explain this limitation. A load while running needs
-a separate reload or restart to become active. A restart loses the simulated state.
-Controls, writes, forces and releases follow their granted permissions and the current
-program identity. Never retry a mutation automatically. A rejected or interrupted command
-reports what happened. Closing a viewer detaches it without stopping the simulator.
-Only a hello with an explicit null program and a stopped simulation matches a confirmed
-empty destination. An absent identity never authorizes replacing a running program.
-An upload must match both the build's digest and the v1 manifest's module digest.
-Verify the new program after starting it. For OIP v1 the module id hashes the lowercase
-hex module digest, one LF and the exact compact UTF-8 manifest sent in the upload.
-Two builds with the same source can have different program ids. Check both the source
-and the id before displaying a sample. A stopped inventory is empty with a null id.
-Use the step response's time and count to report a completed physics step. A hello
-can still show the previous tick. An interrupted or unacknowledged operation is
-never reported as completed, even after an HTTP success.
 
 ## 7. Libraries
 
@@ -3312,11 +3292,13 @@ that its easier to read them".)
   | `ads.toml` | `var` of each entry of `points` | a global variable, by its name: `line1_temp` |
   | `simulation.toml` | each text of `command_sources` and of `feedback_targets` of a `[[plants]]` plant that is no address, which begins with `%`, and no `pid:` target; a text that is no path of names, such as `Main.Levels[1]`, is the runtime's to refuse (§12.3) and is not read here | a variable of the program that holds a number, by its path as `publish` names a variable, but without an array element: `Main.Command`, `gCommand`, `GVL_IO.lrPumpCommand`, `Main.Valve.Position` (specification 46 §13.1, §13.2) |
   | `simulation.toml` | the path after `pid:` in a text of `feedback_targets` | an instance of the Control library's `PID`, whose measurement the plant gives: `pid:Main.TIC101` (specification 46 §13.2) |
+  | `trust.toml` | each text of `writes` of a service, `[services.<name>]` | a variable that the service may write, by its path as `publish` names a variable: `Recipe.target`, `Line.Tank.Level`, `Main.Levels[2]` (specification 48 RU-63) |
 
 - A variable is named as the runtime names it (specification 10 §11.1.2): a
   global by its name, `TempA`, or a program instance's variable by the
-  instance's name and the variable's, `Main.Speed`. In `publish` and
-  `subscribe`, where no global has the name, a variable's name alone names the
+  instance's name and the variable's, `Main.Speed`. In `publish`,
+  `subscribe` and a service's `writes`, where no global has the name, a
+  variable's name alone names the
   variable of that name of the one program instance that declares one; an MQTT
   `tag` always names the instance. A program instance has the name that the
   configuration gives it, `Main` in `PROGRAM Main WITH Fast : MainProgram;`;
@@ -3365,9 +3347,11 @@ that its easier to read them".)
   - as an error where the runtime refuses to start with it, or fails its
     first scan: an MQTT `tag` (specification 32 §5), a point's `var` in
     `opcua_client.toml` and `ads.toml`, and a producer of `[runtime.openot]`,
-    which the runtime reads after each scan (specification 27 §12.2); and a
+    which the runtime reads after each scan (specification 27 §12.2); a
     plant's command source or feedback target, with which the plant faults
-    at its first publish (specification 46 §13.2);
+    at its first publish (specification 46 §13.2); and a text of a service's
+    `writes`, with which the build refuses the project, so that it never runs
+    (specification 48 RU-63);
   - as a warning where the runtime runs and leaves the name out: a text of
     `publish`, which it does not publish, and a value of `subscribe`, which
     takes no value. The warning's message ends `The runtime leaves it out.`
@@ -3388,8 +3372,8 @@ that its easier to read them".)
     `line1_tmp`.`` for a point's `var`, or ``The program declares no namespace
     `Utilty`.`` where a name follows it; ``The program has no program instance
     `Mian`.`` for a `tag` and a producer; ``The program declares no variable
-    `Speedd`.`` for `publish`, `subscribe` and a plant's command source or
-    feedback target, also after `pid:`; ``The program declares no global
+    `Speedd`.`` for `publish`, `subscribe`, a service's `writes` and a
+    plant's command source or feedback target, also after `pid:`; ``The program declares no global
     variable, program instance or namespace `Lop`.`` for a write rule's `path`
     and an alert's `variable`. A producer of one name: ``A producer names a
     function block instance of a program instance, as
@@ -3400,8 +3384,8 @@ that its easier to read them".)
     path, such as `Main..Speed`: ``An MQTT tag names a program instance's
     variable, as `Instance.Variable`.``; in another setting, a text that is no
     path has the message of a first name that names nothing;
-  - in `publish` and `subscribe`, a variable's name alone that more than one
-    program instance declares: ``More than one program instance declares
+  - in `publish`, `subscribe` and a service's `writes`, a variable's name
+    alone that more than one program instance declares: ``More than one program instance declares
     `Mode`: `Backup.Mode`, `Main.Mode`.``, the instances in order of name;
   - a later name that names nothing: ``Program instance `Main` has no variable
     `Sped`.``, ``Namespace `Utility` has no `Presure`.``, or below a variable
@@ -3420,7 +3404,8 @@ that its easier to read them".)
     names a value that the historian records. ``; `` `Main.Line.Producer` is a
     member; a producer names a function block instance of a program instance, as
     `Program.Instance`. ``; `` `Utility` is a namespace; a plant takes a
-    variable. ``; and after `pid:`, `` `Utility` is a namespace; `pid:` names an
+    variable. ``; `` `Utility` is a namespace; a service writes a variable of
+    an elementary type, an enumeration or a subrange. ``; and after `pid:`, `` `Utility` is a namespace; `pid:` names an
     instance of the Control library's `PID`. ``. What a name names is said as a
     namespace, a global variable, a program instance, a variable of a program
     instance, a member, a member of an array element, or an array element;
@@ -3446,14 +3431,77 @@ that its easier to read them".)
     measurement, from a library older than the plants' extension:
     `` `Main.TIC101` is a `PID` without the simulation members `HeldMeasurement`
     and `MeasurementHeld`. ``;
-  - not a write rule's `path`, nor a plant's command source or feedback
-    target, that goes on to a property of the instance of a function block or
-    a class (`Main.V1.Setpoint`): the runtime HMI writes, and a plant reads
-    and writes, a property that the program keeps as an alias of a variable
-    (specification 39 §7 item 2; specification 44 §5.8, whose name lookup
-    finds such an alias), and the editor does not tell such an alias from a
-    property that computes its value. A rename of what the steps before the
-    property name renames them there too;
+  - a text of a service's `writes` that the build refuses beyond a name that
+    names nothing (specification 48 RU-63; specification 44 §5.14):
+    - a constant, or a member or an element of one, which no write changes
+      (IEC 61131-3 §6.5.4): `` `Main.Limit` is a constant: the build refuses
+      a service that writes it. ``;
+    - a value that a service's write cannot give as one value, whose type,
+      through any alias, is a structure, a union, an array, a reference, a
+      pointer or an interface: `` `Main.Recipe` is a structure; a service
+      writes a variable of an elementary type, an enumeration or a
+      subrange. ``, with a union, an array, a reference, a pointer or an
+      interface named in its place;
+    - a variable that the service gives again: `` `[services.recipe]` writes
+      this variable already, as `Main.target`. ``; and one that a service
+      before it gives: `` `[services.recipe]` writes this variable already,
+      as `Main.target`: a variable has one service that writes it. `` Two
+      texts give one variable where they name the same variable, member or
+      element, so that `MAIN.TARGET` gives `Main.target`, and where they
+      name two values in the backing of one `STRUCT OVERLAP` that lie at the
+      same place and are of the same type, which share their storage
+      (specification 02 §3.6), whichever members and elements reach them, as
+      the build tells variables apart by their place and their type, one type
+      for each layout and meaning (specification 48 RU-63). A member of the
+      overlap lies at its relative address; below it, a structure's field
+      lies where `SIZEOF` lays it out, and an array's element at its position
+      in row-major order times its element type's `SIZEOF` (specification 29
+      §1): in a `STRUCT OVERLAP` that holds `words AT %B0 : ARRAY[0..1] OF
+      WORD` and `tail AT %B2 : WORD`, `frame.words[1]` and `frame.tail` give
+      one variable. A `BOOL` in the backing, a member of the overlap at a bit
+      address or a byte address or a structure's field there, takes its bit
+      of its byte, a type of its own apart from an array's `BOOL` element,
+      which fills its byte (specification 02 §3.6, specification 44 §5.8):
+      `flag AT %X40.0 : BOOL` and `flags[0]` of
+      `flags AT %B40 : ARRAY[0..1] OF BOOL` give two variables, and
+      `whole AT %B41 : BOOL`, `bit AT %X41.0 : BOOL` and the first `BOOL`
+      field of a structure at `%B41` one. A union's
+      variants are variables of their own (specification 02 §3.7). The
+      running program holds each of them, one after another where a
+      structure of them would hold them (specification 44 §5.8), and so
+      does a backing: a union's variant lies there at that place, and a
+      union there takes the bytes of all its variants, more than its
+      `SIZEOF`, the largest variant's, in a structure and as an array's
+      element too. With `Cell : UNION count : INT; level : INT;
+      END_UNION`, `a AT %B0 : Cell` and `b AT %B0 : Cell`, `frame.a.count`
+      and `frame.b.count` give one variable, and `frame.b.level` lies at
+      byte 2, apart from `frame.a.count`; a `WORD` after a `Cell` in a
+      structure lies 4 bytes after its start, and element 1 of an
+      `ARRAY[0..1] OF Cell` 4 bytes after element 0.
+      (14 December 2026, checklist G696: the editor told such values apart by
+      the shapes of their paths, and compared only members at one relative
+      address and the same member or element below two of them; a union's
+      variant in a backing had no place there, so two members of one union
+      type at one address were told apart by their names.) The
+      services are read in the order in
+      which the file first names each, by a heading or a key, and each
+      `writes` in its order, as the build reads them: after
+      `services.first.heartbeat`, `services.second.writes` and then
+      `services.first.writes`, `first`'s writes come before `second`'s. The
+      later text is underlined; a text that the build refuses for another
+      reason is not compared;
+    - a text that the build does not read as a path, such as one with a
+      space in a name (`Main. target`), has the message of a first name that
+      names nothing;
+  - not a write rule's `path`, a plant's command source or feedback target,
+    nor a text of a service's `writes`, that goes on to a property of the
+    instance of a function block or a class (`Main.V1.Setpoint`): the runtime
+    HMI writes, a plant reads and writes, and a service writes a property that
+    the program keeps as an alias of a variable (specification 39 §7 item 2;
+    specification 44 §5.8, whose name lookup finds such an alias), and the
+    editor does not tell such an alias from a property that computes its
+    value. A rename of what the steps before the property name renames them
+    there too;
   - not a producer that names the hidden `OotProducer` that the compile
     session gives a program with a variable that has an OpenOT attribute
     (specification 27 §10.3), such as `Filler.OotProducer`, though no source
@@ -3479,7 +3527,9 @@ that its easier to read them".)
   A program's `VAR_GLOBAL` is a global, named by its own name, as the runtime
   lifts it into the global table (specification 10); a namespace's global is
   named below its namespace, `Utility.Pressure`, as it keeps its qualified
-  name. The underline follows the program: it comes and goes as the sources
+  name, and so is the `VAR_GLOBAL` of a program that a namespace declares:
+  `Cell.Shared`, not `Shared`, for `PROGRAM Filler` in `NAMESPACE Cell`. The
+  underline follows the program: it comes and goes as the sources
   change, an open source as it is typed. An empty text is not underlined, nor
   is a name of a file in a folder whose program the editor does not analyse.
   It is not the runtime's refusal of the file's text (§12.3), and both show
@@ -3494,7 +3544,7 @@ that its easier to read them".)
   | Setting | The names that its patterns match |
   | --- | --- |
   | `expose` in `[runtime.opcua]` | the variables that the OPC UA server can publish: each global by its name and each variable of a program instance as `Instance.Variable`, but no instance of a function block or a class, no hidden variable (specification 10 §4.8) and no variable of a type that the server does not publish (specification 11, "OPC UA server surface, security, and cold start") |
-  | `expose` in `[runtime.ads_server]` | the globals that the ADS server can publish, each as `global.Name`, or `<namespace>.global.Name` with a `symbol_namespace`, and by its name alone, but no instance and no global of a type that the server does not publish (specification 11, "ADS server runtime publication and lifecycle") |
+  | `expose` in `[runtime.ads_server]` | the globals that the ADS server can publish, each as `global.Name`, or `<namespace>.global.Name` with a `symbol_namespace`, and by its name alone, but no instance and no global of a type that the server does not publish, a `STRING` declared longer than the file's `max_string_bytes` among them (specification 11, "ADS server runtime publication and lifecycle") |
   | `writable` in `[runtime.ads_server]` | the globals that the patterns of `expose` publish, named as there |
   | `include` in `[runtime.observability]` | the variables that the historian can record: each global by its name and each variable of a program instance as `Instance.Variable`, a structure and an instance of a function block or a class by each of its members (`Main.Recipe.Temp`, `Main.Timer.Q`), and an array by each of its elements, named by its declared subscripts (`Main.Levels[1]`), each of a type that the historian records (specification 11, "Runtime historian recording and export contract"); an entry that equals a name records it, though as a pattern its `[1]` matches only the character `1` |
 
@@ -3527,7 +3577,9 @@ that its easier to read them".)
 
   A text that is no glob pattern, such as `Main.[`, is neither listed nor
   underlined here: the runtime refuses the file (§12.3); nor is a pattern of
-  `writable` while a pattern of `expose` is no glob pattern. A pattern that
+  `writable` while a pattern of `expose` is no glob pattern, nor a pattern of
+  the ADS server while its `max_string_bytes` is no whole number from 1, which
+  the runtime refuses. A pattern that
   the file writes with an escape or as a multi-line string, such as
   `"global.\u0054empA"`, which the runtime reads as `global.TempA`, is neither
   listed nor underlined, as its text in the file is not the pattern, but it

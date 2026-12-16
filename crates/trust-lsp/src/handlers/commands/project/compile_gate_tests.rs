@@ -66,22 +66,124 @@ fn a_failed_compile_blocks_when_problems_shows_none() {
 }
 
 #[test]
-fn a_compile_error_about_the_settings_names_runtime_toml() {
-    // `config.resource` (the RESOURCE of runtime.toml) and an issue in trust-lsp.toml are settings
-    // errors. Catches: a code that names the configuration counted as a source error.
-    for issue in [
-        json!({ "severity": "Error", "code": "config.resource" }),
-        json!({ "severity": "error", "code": "compile", "file": "/p/trust-lsp.toml" }),
+fn each_configuration_file_in_problems_gates_with_its_name() {
+    // One error in each file whose text the runtime checks, and in the settings file by each of its
+    // names, in any letter case and with either separator: every verb names the file. Catches:
+    // io.toml, simulation.toml, ads.toml, opcua_client.toml and the settings file's other names
+    // ignored, which left Start, Update and Debug open, and trust-lsp.toml named runtime.toml.
+    for (path, name) in [
+        ("/p/runtime.toml", "runtime.toml"),
+        ("/p/io.toml", "io.toml"),
+        ("C:\\p\\Simulation.toml", "simulation.toml"),
+        ("/p/ads.toml", "ads.toml"),
+        ("/p/OPCUA_CLIENT.TOML", "opcua_client.toml"),
+        ("/p/trust-lsp.toml", "trust-lsp.toml"),
+        ("/p/.trust-lsp.toml", ".trust-lsp.toml"),
+        ("C:\\p\\trustlsp.toml", "trustlsp.toml"),
+    ] {
+        let answer = gate(json!({ "diagnostics": [{ "path": path, "errors": 1 }] }));
+        for verb in ["start", "update", "debug"] {
+            assert_eq!(
+                answer["reasons"][verb],
+                json!(format!("Fix {name} to {verb}.")),
+                "{path}"
+            );
+        }
+        assert_eq!(answer["validity"]["configErrors"], json!(1), "{path}");
+    }
+}
+
+#[test]
+fn the_configuration_files_in_error_are_named_once_each_in_their_order() {
+    // Errors in opcua_client.toml, in io.toml of two folders, in runtime.toml and in a source, and a
+    // warning alone in trust-lsp.toml: the three files in error, once each, in the order runtime.toml,
+    // io.toml, simulation.toml, ads.toml, opcua_client.toml, then the settings file; every error
+    // counts. Catches: a file named twice or in the order of Problems, a file without an error named.
+    let answer = gate(json!({ "diagnostics": [
+        { "path": "/p/opcua_client.toml", "errors": 2 },
+        { "path": "/p/io.toml", "errors": 1 },
+        { "path": "/q/io.toml", "errors": 1 },
+        { "path": "/p/runtime.toml", "errors": 1 },
+        { "path": "/p/src/Main.st", "errors": 3 },
+        { "path": "/p/trust-lsp.toml", "errors": 0 },
+    ] }));
+    assert_eq!(
+        answer["reasons"]["start"],
+        json!("Fix runtime.toml, io.toml and opcua_client.toml to start.")
+    );
+    assert_eq!(answer["validity"]["configErrors"], json!(5));
+    assert_eq!(answer["validity"]["errors"], json!(8));
+    let answer = gate(json!({ "diagnostics": [
+        { "path": "/p/ads.toml", "errors": 1 },
+        { "path": "/p/simulation.toml", "errors": 1 },
+    ] }));
+    assert_eq!(
+        answer["reasons"]["debug"],
+        json!("Fix simulation.toml and ads.toml to debug.")
+    );
+}
+
+#[test]
+fn a_page_of_the_hmi_named_like_a_configuration_file_does_not_gate() {
+    // `hmi/pages/io.toml` is a page of the HMI (specification 39 §8.7), no configuration file.
+    // Catches: a file told by its name alone, which named io.toml for the page's errors.
+    let answer = gate(json!({ "diagnostics": [{ "path": "/p/hmi/pages/io.toml", "errors": 2 }] }));
+    assert_eq!(answer["reasons"]["start"], Value::Null);
+    assert_eq!(answer["validity"]["ok"], json!(true));
+}
+
+#[test]
+fn a_compile_error_about_the_configuration_names_its_file() {
+    // A failed Compile's error issue about a configuration file names that file, and one whose code
+    // names the configuration without a file names runtime.toml. Catches: every settings error
+    // named runtime.toml, and a code that names the configuration counted as a source error.
+    for (issue, name) in [
+        (
+            json!({ "severity": "error", "code": "config.io", "file": "/p/io.toml" }),
+            "io.toml",
+        ),
+        (
+            json!({ "severity": "error", "code": "config.simulation", "file": "C:\\p\\simulation.toml" }),
+            "simulation.toml",
+        ),
+        (
+            json!({ "severity": "Error", "code": "config.resource", "file": "/p/runtime.toml" }),
+            "runtime.toml",
+        ),
+        (
+            json!({ "severity": "Error", "code": "config.resource" }),
+            "runtime.toml",
+        ),
+        (
+            json!({ "severity": "error", "code": "compile", "file": "/p/trust-lsp.toml" }),
+            "trust-lsp.toml",
+        ),
     ] {
         let answer = gate(json!({
             "compile": { "state": "failed", "report": { "errors": 1, "issues": [issue] } },
         }));
         assert_eq!(
             answer["reasons"]["update"],
-            json!("Fix runtime.toml to update.")
+            json!(format!("Fix {name} to update.")),
+            "{name}"
         );
-        assert_eq!(answer["compile"]["configErrors"], json!(1));
+        assert_eq!(answer["compile"]["configErrors"], json!(1), "{name}");
     }
+    let answer = gate(json!({
+        "compile": { "state": "failed", "report": { "errors": 3, "issues": [
+            { "severity": "error", "code": "config.opcua_client", "file": "/p/opcua_client.toml" },
+            { "severity": "error", "code": "config.ads", "file": "/p/ads.toml" },
+            { "severity": "error", "code": "compile", "file": "/p/src/Main.st" },
+        ] } },
+    }));
+    assert_eq!(
+        answer["reasons"]["start"],
+        json!("Fix ads.toml and opcua_client.toml to start.")
+    );
+    assert_eq!(
+        answer["compile"],
+        json!({ "errors": 3, "sourceErrors": 1, "configErrors": 2 })
+    );
 }
 
 #[test]

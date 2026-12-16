@@ -503,12 +503,16 @@ to trace a block's communication in the runtime, always, for every block, on eve
      `closed`.
    - For example, a peer that goes away for a night leaves `closed` (`PeerSilent`), `failed`
      (`NoAnswer`) and, in the morning, `connected` with the night's `attempts` and `down_ms`.
-   - Each event has the members `link`, `event`, `local`, `peer`, `error` (the `ErrorID` name),
-     `text` (the `LastError`), `attempts`, `down_ms`, `open_ms`, `bytes_in`, `bytes_out` and
-     `repeats`, as they apply, and `time_ns`, the logical time of the scan at whose start the
-     runtime recorded it, or of the stop or the restart at which it recorded it. `peer` is the
-     address and port that the connection reached, or for `failed` the block's `Host` and `Port`
-     (for a server, where it listens).
+   - Each event has the members `link`, `event`, `local`, `peer`, `address`, `error` (the
+     `ErrorID` name), `text` (the `LastError`), `attempts`, `down_ms`, `open_ms`, `bytes_in`,
+     `bytes_out` and `repeats`, as they apply, and `time_ns`, the logical time of the scan at whose
+     start the runtime recorded it, or of the stop or the restart at which it recorded it. `peer` is
+     the address and port that the connection reached, or for `failed` the block's `Host` and
+     `Port` (for a server, where it listens).
+   - When `Host` is a name, `failed` also gives `address`: the address the name resolved to and
+     the port, that the attempt tried last and whose failure it records. An attempt that tried no
+     address, such as one to a name that does not resolve or whose addresses the lists do not
+     allow, gives none.
      For example `{"type": "socket", "link": "tcp:Main.Logix.Client", "event": "closed", "local":
      "10.0.0.2:50312", "peer": "10.0.0.5:44818", "error": "PeerSilent", "text": "10.0.0.5:44818
      (EtherNet/IP) answered nothing for 45 s (os error 110)", "open_ms": 8013000, "bytes_in":
@@ -519,7 +523,15 @@ to trace a block's communication in the runtime, always, for every block, on eve
      piece has its time (UTC, as the runtime's clock reads it), its direction and the cycle it
      belongs to: the number of the scan that ran when the runtime read or wrote it, or, between
      two scans, the number of the next one, as a cycle trace numbers its cycles (specification
-     11). Its connection's events (item 2) sit in their place among them.
+     11). Its connections' events sit in their place among them, with the members of item 2:
+     - each opening and end of a connection, even while the link counts them instead of
+       recording them (item 2), so that each connection's bytes lie between its own opening and
+       end, as a device that opens a connection for each request shows;
+     - the link's other records, as it records them: failed attempts, a server's listening and
+       the clients its port turned away, none of which carry bytes, so that a night of failed
+       attempts or of a client that keeps knocking does not displace the bytes of the fault. A
+       record that counts openings or ends (`repeats`) is not in the traffic, which holds each of
+       them.
    - The runtime adds what a block's connection did to the block's traffic before each scan, in
      the order it happened, so a piece is in the traffic from the next scan on. A client that a
      server's port turned away sits in its place among the bytes of the connection of the block
@@ -547,7 +559,9 @@ to trace a block's communication in the runtime, always, for every block, on eve
        "data": "<base64>"}`, or an event `{"seq": <n>, "time_us": <t>, "event": {...}}` with the
        members of item 2. `time_us` counts microseconds since 1970 (UTC). An event's time is
        when the connection did what it records; for an event that the program or a stop causes,
-       such as `closed` without a cause, it is when the runtime noted it.
+       such as `closed` without a cause, it is when the runtime noted it. A record that counts
+       repeated events has the time of the last of them, which it records; as it comes when the
+       link's wait ends (item 2), its time may be earlier than that of the pieces before it.
      - The runtime numbers the pieces of all blocks from one count, in the order it keeps them, so
        each number is larger than every number it gave before. A block's numbers need not follow
        each other, and a client that follows a block's traffic never takes a new piece for one
@@ -585,16 +599,16 @@ to trace a block's communication in the runtime, always, for every block, on eve
        - a reset: the peer's RST;
        - a refused attempt: its SYN and the peer's RST; an attempt without an answer, or to a host
          that cannot be reached, its SYN alone. The record of an attempt gives neither the address
-         nor the port of the block's end, so these packets have address 0.0.0.0 and port 0 there;
-         an attempt whose record names the host by its name, not its address, shows no packet;
+         nor the port of the block's end, so these packets have address 0.0.0.0 and port 0 there.
+         An attempt to a host named by its name has them at the address its record gives
+         (`address`, item 2); one that tried no address shows no packet;
        - a client that a server turned away (§5 item 1): its opening and the server's FIN.
 
        Any other event, such as a name that does not resolve or a peer that fell silent, is a
        comment on the next packet, or on the file's section header when none follows. So is a
-       record that counts repeated events (`repeats`, item 2), of any kind. It comes when the
-       link's wait ends, after the events it counts and their bytes, so packets for it would be
-       out of place, and an opening would number anew a connection whose bytes the file has
-       already numbered.
+       record that counts repeated events (`repeats`, item 2), such as failed attempts: it comes
+       when the link's wait ends, after the bytes that came meanwhile, so packets for it would be
+       out of place.
      - The runtime writes the file; Devices & Connections only saves it.
    - `trust-runtime ctl traffic <link> [--pcapng [<file>]]` prints the list, a piece per line:
      its number, its time in UTC with microseconds, its cycle, `in` or `out`, its length, and its
@@ -629,13 +643,123 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - A `TcpServer` has no host to test. Its diagnosis gives the `listen` entry, whether the port
      is held, and its client, if it has one.
    - The diagnosis never touches the block's own connection.
+   - It tests the address that the block's link shows in Devices & Connections (specification 11
+     §6.8.1a), as the program's last scan left it, or the program's stop: a client's `Host` and
+     `Port`, or a server's `LocalHost` and `Port`, with the block's `Timeout` and `KeepAlive`. A
+     block switched off shows no address, and has step 5 alone.
+   - A client's steps 1 to 4 follow its attempt (§3 item 2, §4 item 1), and end, as it does,
+     within the block's `Timeout`, the four together:
+     - Step 1 runs for a `Host` that is a name, and only when the list could allow the name,
+       since an attempt resolves no other. It resolves the name to IPv4 addresses, as an attempt
+       does, and gives them in the order the name servers gave them.
+     - Step 2 gives the entry of `connect` that allows the address, or each address the name
+       resolved to, as `runtime.toml` writes it; for a name that did not resolve, the name entry
+       that allows it. For what it refuses, it gives the §7 text. Step 2 is left out for a name
+       that did not resolve and that no name entry allows, since only its addresses could be
+       checked.
+     - Steps 3 and 4 take the addresses the list allows, in that order, as an attempt tries them:
+       step 3 finds each one's route, and step 4 tests each one that has a route until one
+       accepts the test connection or `Timeout` has passed, which leaves the addresses after it
+       untested, as it ends an attempt. Step 3 asks the computer which of its own addresses it
+       would send from, which sends nothing on the network.
+     - While the block's own connection is open, steps 3 and 4 take the address it reached, and
+       step 4 makes no test connection: a device that serves one connection at a time could
+       refuse it, or drop the block's. Its result is then `not tested: the block's connection to
+       <peer> is open`, which does not fail.
+     - The test connection never overlaps the block's own attempts. A diagnosis that starts while
+       the block attempts waits for that attempt to end, which it does within the block's
+       `Timeout` (§4 item 1). The block's next attempt then waits until the diagnosis ends. Two
+       diagnoses of one block run one after the other. A restart of the resource, or its stop and
+       start, does not end that wait: the block found again waits for a diagnosis that still runs.
+     - A connection that opened after the scan the link shows counts as open: step 4 makes no
+       test connection, and step 5 gives the address it reached and since when, with the
+       counters as that scan left them.
+   - A client's results, with a well-known port's protocol after the port as §7 item 1 gives it.
+     A step that took several addresses gives each one's result, joined by `; `:
+     - `name`: `plc7.plant.local resolves to 10.0.1.7, 10.0.1.8`, or the §7 text of
+       `CannotResolve`, then after a colon the reason: the name servers' own, or `no IPv4
+       address` for a name that resolves to IPv6 addresses only.
+     - `list`: for an address, `allowed by "10.0.1.0/24:102"`; for a name that resolved, each
+       address, `10.0.1.7 allowed by "plc7.plant.local:102"`, or `10.0.1.8 in no entry`; for a
+       name that did not resolve, `allowed by "plc7.plant.local:102"`. A refusal is the §7 text
+       of `NotAllowed` that an attempt gives, which names the entry to add; for a name none of
+       whose addresses is allowed, it follows them.
+     - `route`: `10.0.1.7 from 10.0.1.2`, the local address, or `no network of this computer
+       reaches 10.0.1.7`, with the operating system's code.
+     - `port`: `10.0.1.7:102 (S7 communication) accepted the test connection`, or the §7 text
+       that an attempt gives for the same failure: `connection refused by …`, `no answer from …
+       within <Timeout>`, `no route to …` or `network unreachable for …`.
+     - `connection`: what the block's own connection is, then the counters. An open connection is
+       `open since <UTC> to <peer>`, then `last in <UTC>` and `last out <UTC>` once bytes went
+       that way, and `keep-alive <KeepAlive>`, or `no keep-alive` for `T#0s`, joined by `, `.
+       One that is not open is the link's state (§9) and its `Detail` joined by ` · ` (`Failed ·
+       10.0.1.7:4001, attempt 37, next in 4 s`), or `Disabled` for a block switched off, or `the
+       program stopped`; then its latest error, if it has one. The counters are `<n>
+       connections, <n> failures, <bytes> in, <bytes> out`, the words singular for 1, the bytes
+       in the units of `Detail` (§9). The parts are joined by `; `.
+   - A step fails when its result is not what a working link gives: a name that does not
+     resolve, a list that refuses every address, no route to any address, no address that
+     accepted the test connection, and a block's own connection that is not open, which includes
+     a block switched off and a stopped program's block. After a failed step 1, 2 or 3, the steps
+     that test the network do not run; step 5, which tests nothing, does.
+   - The cause is the first failed step's, in one sentence; `<n>` is how long the test
+     connection took and `<protocol>` the port's protocol in parentheses:
+     - `name`: `<Host> does not resolve: <the reason>.`, or `The name servers did not answer for
+       <Host> within <Timeout>.`
+     - `list`: `[runtime.sockets] connect does not allow <Host>:<Port>; add "<Host>:<Port>" to
+       it.`, `<address> is a broadcast address; name it in [runtime.sockets] connect.`, or
+       `<address> is no address to reach.`, as the §7 text that the step gives.
+     - `route`: `No network of this computer reaches <address>: check its cable or Wi-Fi, its
+       address and network mask, and its gateway.`
+     - `port`: `Nothing listens on port <port> <protocol> of <address>: the host refused the test
+       connection in <n> ms.`, `<address> did not answer on port <port> <protocol> within
+       <Timeout>: the host is off, its address is wrong, or a firewall drops the connection.`, or
+       `<address> cannot be reached: <the port step's result>.`, for the last address it took.
+     - `connection`: `The block is switched off.`, `The program is stopped.`, or `The port
+       accepts a test connection, but the block's own connection is not open: <its latest
+       error>.`, or without one `… is not open yet.`
+     - No failed step: `The link works: its connection to <peer> is open.`
+   - A server's steps are `list`, `port` and `connection`; it tests nothing on the network:
+     - `list`: `allowed by 2000` or `allowed by "192.168.10.5:2222"`, the entry of `listen` as
+       `runtime.toml` writes it, or the §7 text of `NotAllowed` that the block gives.
+     - `port`: `listening on port 2000 of every interface`, or `of 192.168.10.5`, while the link
+       is `Connecting` or `Connected`, which a server is only while its port listens (§9); or,
+       while it is `Failed`, its latest error, such as `port 2000 is in use`. It makes no test,
+       since a listener of its own would take the port from the block. A stopped program's
+       server has no `port` step, since the stop closed its port.
+     - `connection`: an open connection as a client's, `open since <UTC> to <its client>`, or
+       `waiting for a client`, which does not fail, then the counters.
+     - The cause is the first failed step's:
+       - `list`: `[runtime.sockets] listen does not allow port <Port>; add <Port> to it.` for an
+         empty `LocalHost`, `[runtime.sockets] listen does not allow <LocalHost>:<Port>; add
+         "<LocalHost>:<Port>" to it.` for an address, and for any other `LocalHost` the step's
+         §7 text as a sentence, its first letter a capital: `Not allowed: LocalHost 0.0.0.0 is
+         no address of this computer; leave LocalHost empty for every interface.`
+       - `port`: `The block cannot listen on port <port>: <its latest error>.`
+       - `connection`: `The block is switched off.` or `The program is stopped.`
+       - No failed step: `The server listens on port <port>; it serves <client>.`, or `The
+         server listens on port <port>; no client is connected.`
    - For example: "Nothing listens on port 102 (S7 communication) of 10.0.1.7: the host refused
      the test connection in 1 ms."
    - `comm.diagnose` answers `{"steps": [{"step": "name", "result": "...", "ok": true, "ms": <n>},
      ...], "cause": "..."}`, with those of the steps `name`, `list`, `route`, `port` and
-     `connection` that apply.
-   - `ctl diagnose` prints a step per line and the cause. It ends with 0 when no step failed and 1
-     otherwise.
+     `connection` that apply, `ms` in whole milliseconds. A name that no TCP or UDP block of the
+     program has as its link is refused: `no block for '<name>': no TCP or UDP block has this
+     link`.
+   - `ctl diagnose` prints a line per step, its name, `ok` or `failed`, its time and its result in
+     columns, then the cause. It ends with 0 when no step failed and 1 otherwise. It waits up to
+     3 minutes for the answer: the steps end within the block's `Timeout`, and an operating
+     system gives up a connection or a name well within that.
+
+     ```text
+     $ trust-runtime ctl diagnose tcp:Station.Scale
+     name        ok        3 ms  scale.plant.local resolves to 10.0.1.7
+     list        ok        0 ms  10.0.1.7 allowed by "10.0.1.0/24:4001"
+     route       ok        0 ms  10.0.1.7 from 10.0.1.2
+     port        failed    1 ms  connection refused by 10.0.1.7:4001 (os error 111)
+     connection  failed    0 ms  Failed · scale.plant.local:4001, attempt 37, next in 4 s; connection refused by scale.plant.local:4001 (os error 111); 0 connections, 37 failures, 0 B in, 0 B out
+     Nothing listens on port 4001 of 10.0.1.7: the host refused the test connection in 1 ms.
+     ```
 5. **Before the program runs:** the language server and `trust-runtime build` warn when the
    project's `runtime.toml` does not allow a block's address, naming the entry to add.
    - They check an address written as literals, in the block's call or in its instance's initial
@@ -829,6 +953,8 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        the last with `attempts` 100 (§8 item 2);
      - 100 clients turned away within a minute leave two `turned_away` events, the second with
        `repeats` 99 (§8 item 2);
+     - a refused attempt to `localhost` gives `address` 127.0.0.1 and the port, and an attempt to
+       a name that does not resolve gives none (§8 item 2);
    - **Traffic:**
      - the traffic holds the bytes each way in order, with their cycles, and displaces the oldest
        beyond 64 KiB (§8 item 3);
@@ -836,6 +962,12 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        pieces asked for were displaced (§8 item 3);
      - a connection's `connected` sits before its first bytes and its `closed` after its last, and
        the traffic can still be read after the program stopped (§8 item 3);
+     - a device that opens a connection for each request, three times within a minute, leaves
+       three `connected` and three `closed` in the traffic, each connection's bytes between its
+       own, while the event store records the first of each kind and counts the others (§8 items
+       2 and 3);
+     - a record that counts failed attempts sits in the traffic when the link's wait ends, with
+       the time of the last of them (§8 item 3);
      - a client turned away between two pieces of the recording block's bytes sits between them
        (§8 item 3);
      - while no scan takes what a block's connection did, a client that keeps reconnecting stops
@@ -844,12 +976,23 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      - the pcapng file is read back by a reader the test writes from the pcapng specification. It
        holds the packets with the block's addresses and ports, the sequence numbers counting the
        bytes each way, and the events' packets and comments. A record that counts repeated events
-       is a comment alone, and the connection whose opening it counts keeps its numbers (§8 item
-       3);
+       is a comment alone, and a refused attempt to a name has its SYN and RST at the address the
+       name resolved to (§8 item 3);
      - a capture's parts follow on from offset 0 with their CRC-32 and add up to the file of its
        length and SHA-256, and a new capture takes the place of the one before (§8 item 3);
-   - **Diagnosis:** it names a refusal, a missing answer and a missing entry at the right step,
-     and makes no test connection to an address the list does not allow (§8 item 4);
+   - **Diagnosis** (§8 item 4):
+     - it names a refusal, a missing answer and a missing entry at the right step, with the
+       results and the cause that item 4 words;
+     - it makes no test connection to an address the list does not allow, nor while the block's
+       own connection is open, nor while the block attempts, and the block makes no attempt while
+       the diagnosis runs;
+     - a connection that opened after the scan the link shows counts as open;
+     - of a name that resolves to two addresses, the first refusing, it tests both in order and
+       the second accepts, and once `Timeout` has passed it leaves the second untested; steps 1
+       to 4 end within `Timeout` together;
+     - a server's steps give its entry, its port and its client, and test nothing;
+     - `ctl diagnose` prints the steps and the cause and ends with 0 or 1, and a link that no
+       block has is refused;
    - **Build:** the build warns about a literal host that `[runtime.sockets]` does not allow, and
      not about one it allows (§8 item 5);
    - **Keep-alive:**

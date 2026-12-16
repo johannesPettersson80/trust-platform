@@ -12,20 +12,23 @@
 //! cycle trace records, it notes what it wrote, for the trace to keep (§11).
 
 mod connection;
+mod diagnosis;
 mod os_errors;
 mod tcp_options;
 #[cfg(test)]
 mod tests;
 mod traffic;
+mod turn;
 mod written;
 
-pub use self::traffic::{new_traffic, LinkView, SharedTraffic, TrafficStore};
+pub use self::diagnosis::diagnose_link;
+pub use self::traffic::{new_traffic, LinkTimes, LinkView, SharedTraffic, TrafficStore};
 pub(super) use self::written::{buffer_variable, Written};
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use smol_str::SmolStr;
 use trust_runtime_core::native::image::{type_kind, Header, Image, TypeRecord};
 use trust_runtime_core::native::memory::Place;
@@ -41,6 +44,7 @@ use crate::value::{format_user_value, Duration as PlcTime, EnumValue, Value};
 
 use self::connection::{AllowList, Connection, Last, Listeners, Network, Timing};
 use self::traffic::{utc_us, Happened, Kept};
+use self::turn::Turn;
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
 
 /// The client block the runtime runs (§4).
@@ -152,6 +156,8 @@ struct Block {
     error_type: Option<SmolStr>,
     client: Client,
     connection: Option<Connection>,
+    /// Its turn on the network, which its connections and diagnoses share (§8 item 4).
+    turn: Arc<Turn>,
     /// A server's `LocalHost` and `Port` while it is enabled on them (§5 item 1).
     listens_on: Option<(String, u16)>,
     /// The times its connection was last given.
@@ -314,8 +320,9 @@ impl SocketSubsystem {
                 now,
                 record.then_some(&mut *written),
             );
-            // The records whose wait ended now, at the scan's time (§8 item 2).
-            block.place_records(now, utc_us());
+            // The records whose wait ended now, each at the time of the last event it counts (§8
+            // items 2 and 3).
+            block.place_records(now);
             records.append(&mut block.records);
             if !block.to_keep.is_empty() {
                 traffic.keep(block.history.link(), std::mem::take(&mut block.to_keep));
@@ -413,7 +420,7 @@ impl SocketSubsystem {
                     kept => kept,
                 };
                 self.blocks
-                    .push(Block::new(program, path, &at, serves, kept));
+                    .push(Block::new(program, path, &at, serves, kept, &self.traffic));
             }
         } else {
             self.listeners.clear();
@@ -425,11 +432,11 @@ impl SocketSubsystem {
             self.records.extend(block.finish(now, &self.traffic));
         }
         // The traffic of a block that is no longer in the program is dropped, after its last
-        // pieces were added above (§8 item 3), and so is its link in the fleet topology.
-        let links: FxHashSet<SmolStr> = self
+        // pieces were added above (§8 item 3), and so are its link in the topology and its turn.
+        let links: FxHashMap<SmolStr, Arc<Turn>> = self
             .blocks
             .iter()
-            .map(|block| SmolStr::new(block.history.link()))
+            .map(|block| (SmolStr::new(block.history.link()), Arc::clone(&block.turn)))
             .collect();
         self.traffic.retain(&links);
         declares
@@ -437,15 +444,16 @@ impl SocketSubsystem {
 }
 
 impl Block {
-    /// The block at `at`, named `path`, a server when `serves`, keeping the rules' state and the
-    /// connection of `kept`, the block of the same kind found at that path in the program before
-    /// an online change.
+    /// The block at `at`, named `path`, a server when `serves`, keeping the rules' state, the
+    /// connection and the turn of `kept`, the block of the same kind found at that path before an
+    /// online change; without it, taking the turn its link has in `traffic` (§8 item 4).
     fn new<P: ProgramRead + ?Sized>(
         program: &P,
         path: SmolStr,
         at: &Located,
         serves: bool,
         kept: Option<Block>,
+        traffic: &SharedTraffic,
     ) -> Self {
         let members = Members::of(program, at);
         let type_of =
@@ -453,6 +461,7 @@ impl Block {
                 Some(Value::Enum(value)) => Some(value.type_name().clone()),
                 _ => None,
             };
+        let turn = kept.as_ref().map(|kept| Arc::clone(&kept.turn));
         let (client, connection, listens_on, times, history) = match kept {
             Some(block) => {
                 let mut client = block.client;
@@ -480,6 +489,9 @@ impl Block {
                 History::new(format!("tcp:{path}")),
             ),
         };
+        // A block found again after the resource restarted takes the turn its link has, which a
+        // diagnosis that still runs holds.
+        let turn = turn.unwrap_or_else(|| traffic.turn_or_new(history.link()));
         Self {
             path,
             serves,
@@ -488,6 +500,7 @@ impl Block {
             members,
             client,
             connection,
+            turn,
             listens_on,
             times,
             history,
@@ -507,31 +520,29 @@ impl Block {
             .take()
             .map_or_else(Last::default, Connection::close);
         self.note_happened(last.happened, now);
-        let time_us = utc_us();
-        for record in self.history.finish(now, last.carried) {
-            self.to_keep.push(Kept::Event(record.clone(), time_us));
-            self.records.push(record);
-        }
+        let records = self.history.finish(now, utc_us(), last.carried);
+        self.records.extend(records);
+        self.place_records(now);
         traffic.keep(self.history.link(), std::mem::take(&mut self.to_keep));
         std::mem::take(&mut self.records)
     }
 
     /// Notes at `now` what the block's connection did since the scan last took it, in the order it
-    /// happened: its link notes each event and each client its port turned away, whose records the
-    /// traffic keeps at their time, and the traffic keeps each piece of bytes, which the link
-    /// counts (§5 item 1, §8 items 2, 3 and 7). The events, for the block's rules.
+    /// happened: its link notes each event and each client its port turned away at its time, and
+    /// the traffic keeps each piece of bytes, which the link counts (§5 item 1, §8 items 2, 3 and
+    /// 7). The events, for the block's rules.
     fn note_happened(&mut self, happened: Vec<Happened>, now: u64) -> Vec<Event> {
         let mut events = Vec::new();
         for item in happened {
             match item {
                 Happened::Event(event, time_us) => {
-                    self.history.note(&event, now);
-                    self.place_records(now, time_us);
+                    self.history.note(&event, now, time_us);
+                    self.place_records(now);
                     events.push(event);
                 }
                 Happened::TurnedAway(ends, time_us) => {
-                    self.history.turned_away(ends, now);
-                    self.place_records(now, time_us);
+                    self.history.turned_away(ends, now, time_us);
+                    self.place_records(now);
                 }
                 Happened::Bytes(bytes, time_us) => {
                     self.history
@@ -543,12 +554,12 @@ impl Block {
         events
     }
 
-    /// Takes what the link recorded by `now` into the block's records, and into its traffic at
-    /// `time_us` (§8 items 2 and 3).
-    fn place_records(&mut self, now: u64, time_us: u64) {
-        for record in self.history.take(now) {
-            self.to_keep.push(Kept::Event(record.clone(), time_us));
-            self.records.push(record);
+    /// Takes what the link recorded by `now` into the block's records, and the events that its
+    /// traffic keeps into the traffic, each at the time the connection did it (§8 items 2 and 3).
+    fn place_records(&mut self, now: u64) {
+        self.records.extend(self.history.take(now));
+        for (record, time_us) in self.history.take_traffic(now) {
+            self.to_keep.push(Kept::Event(record, time_us));
         }
     }
 
@@ -590,6 +601,10 @@ impl Block {
             cause: self.client.last_cause(),
             detail,
             counts: self.history.counts(),
+            times: self.times.map(LinkTimes::of),
+            // When it opened, as the computer's clock read it then: the time of its opening, which
+            // a pause of the scans or a later change of the clock does not move (§8 item 4).
+            open: self.history.open_connection(),
         }
     }
 
@@ -631,16 +646,17 @@ impl Block {
             None => Last::default(),
         };
         let earlier = self.note_happened(last.happened, now);
-        self.history.order(&order, now, last.carried);
         // A close the order makes is the program's, at the scan's time (§8 item 3).
-        self.place_records(now, utc_us());
+        self.history.order(&order, now, utc_us(), last.carried);
+        self.place_records(now);
         let mut ports_changed = self.serves && !kept;
         match order {
             Order::Keep => {}
             Order::Connect { host, port } => {
                 // The connection to the old address closed above, as the new one starts.
-                self.connection =
-                    Some(Connection::open(network, &host, port, timing(times), allow));
+                let turn = &self.turn;
+                let opened = Connection::open(network, &host, port, timing(times), allow, turn);
+                self.connection = Some(opened);
                 self.times = Some(times);
             }
             Order::Listen { host, port } => {
@@ -879,12 +895,13 @@ fn timing(times: Times) -> Timing {
 
 /// A link state's name and value in `Comm.LinkState` (specification 42 §3).
 fn state_of(state: LinkState) -> (&'static str, i64) {
-    match state {
-        LinkState::Connecting => ("Connecting", 1),
-        LinkState::Connected => ("Connected", 2),
-        LinkState::Failed => ("Failed", 4),
-        LinkState::Disabled => ("Disabled", 5),
-    }
+    let value = match state {
+        LinkState::Connecting => 1,
+        LinkState::Connected => 2,
+        LinkState::Failed => 4,
+        LinkState::Disabled => 5,
+    };
+    (state.name(), value)
 }
 
 /// The value `name`, `value` of the enumeration `type_name`.

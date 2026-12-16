@@ -161,7 +161,7 @@ pub use crate::runtime::{
 /// The traffic of a runtime's socket blocks (specification 49 §8 item 3): the store its scan
 /// thread keeps it in and `comm.traffic` reads, with each block's link, which `fleet.topology`
 /// lists (specification 11 §6.8.1a, "Program socket blocks").
-pub use crate::runtime::{new_traffic, LinkView, SharedTraffic, TrafficStore};
+pub use crate::runtime::{new_traffic, LinkTimes, LinkView, SharedTraffic, TrafficStore};
 
 /// The transfers of this process (specification 34, PORT-05). Its boot number is the process start
 /// in seconds since the epoch, so a transfer id does not repeat after a restart.
@@ -184,6 +184,16 @@ pub fn offline_comm_schema_json(
     params: Option<&serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
     comm_handlers::static_comm_schema_value(params)
+}
+
+/// Whether a `comm.apply` of `protocol` keeps a stored secret where its parameters give the marker
+/// `<redacted>` ([`crate::security::SECRET_MARKER`]): an `io.toml` driver's instance does, by the
+/// rules of the I/O configuration routes, so that the marker bears no secret there; a protocol that
+/// `runtime.toml` configures takes the text as it is given (specification 11, communication apply
+/// mutation and security).
+#[must_use]
+pub fn comm_apply_keeps_stored_secrets(protocol: &str) -> bool {
+    comm_handlers::protocol_to_driver(protocol).is_some()
 }
 
 /// Apply a communication setup change directly to project files.

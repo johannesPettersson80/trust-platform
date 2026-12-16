@@ -207,6 +207,8 @@ pub enum Target {
     /// ARMv7-A with hardware floating point in the ARM instruction set, every 32-bit ARM computer
     /// that runs Linux.
     Armv7 = 5,
+    /// A WebAssembly module, no CPU: specification 44 §4.4.
+    Wasm = u32::from_le_bytes(*b"WASM"),
 }
 
 impl Target {
@@ -219,6 +221,7 @@ impl Target {
             Self::X86_64,
             Self::Aarch64,
             Self::Armv7,
+            Self::Wasm,
         ]
         .into_iter()
         .find(|target| *target as u32 == raw)
@@ -265,7 +268,7 @@ impl Target {
     pub fn pointer_bytes(self) -> u64 {
         match self {
             Self::X86_64 | Self::Aarch64 => 8,
-            Self::Rv32imac | Self::ThumbV8mMainHf | Self::Armv7 => 4,
+            Self::Rv32imac | Self::ThumbV8mMainHf | Self::Armv7 | Self::Wasm => 4,
         }
     }
 }
@@ -882,6 +885,13 @@ impl<'a> Image<'a> {
         for (index, entry) in (0u32..).zip(entries.iter()) {
             if EntryKind::from_raw(entry.kind).is_none() {
                 return Err(record(SectionId::Entry, index, "unknown entry kind"));
+            }
+            if self.header.target == Target::Wasm as u32 && entry.code_offset != index {
+                return Err(record(
+                    SectionId::Entry,
+                    index,
+                    "wrong WebAssembly entry index",
+                ));
             }
             let address = if thumb {
                 entry.code_offset & !1

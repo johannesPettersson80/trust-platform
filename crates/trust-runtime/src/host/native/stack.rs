@@ -30,6 +30,7 @@ pub(super) fn calls(target: Target) -> (&'static [u32], i64) {
         // R_X86_64_PC32, R_X86_64_PLT32, R_X86_64_GOTPCREL (a call through the table the image
         // builder relaxes).
         Target::X86_64 => (&[2, 4, 9], 4),
+        Target::Wasm => (&[], 0), // Direct calls are in the Wasm code section.
         // R_RISCV_JAL, R_RISCV_CALL, R_RISCV_CALL_PLT.
         Target::Rv32imac => (&[17, 18, 19], 0),
         // R_ARM_THM_CALL, and its tail-call forms, every Thumb branch to another function:
@@ -74,10 +75,28 @@ pub(super) fn bound(
     // linker folded into one, such as two entry points of the same code, share one start: the first
     // name stays in the graph, and every name keeps its start in `starts`.
     let graph = super::call_graph::read(elf, target)?;
+    let file = object::File::parse(elf).map_err(|error| refuse(format!("{error}")))?;
+    let starts: HashMap<String, u64> = file
+        .symbols()
+        .filter(|symbol| symbol.kind() == object::SymbolKind::Text)
+        .filter_map(|symbol| Some((symbol.name().ok()?.to_string(), symbol.address() & !1)))
+        .collect();
+    graph_bound(&graph, &starts, target, frames, entries)
+}
+
+/// The bounds depend on the linked calls and frame sizes, irrespective of object format.
+pub(super) fn graph_bound(
+    graph: &CallGraph,
+    starts: &HashMap<String, u64>,
+    target: Target,
+    frames: &[(String, u64)],
+    entries: &[String],
+) -> Result<StackFigure, NativeError> {
+    let refuse = NativeError::Module;
     if graph.functions.is_empty() {
         return Err(refuse("the module has no code".into()));
     }
-    let unbounded = unbounded_cycles(&graph);
+    let unbounded = unbounded_cycles(graph);
     if !unbounded.is_empty() {
         let cycles: Vec<String> = unbounded
             .iter()
@@ -92,12 +111,6 @@ pub(super) fn bound(
             cycles.join("; ")
         )));
     }
-    let file = object::File::parse(elf).map_err(|error| refuse(format!("{error}")))?;
-    let starts: HashMap<String, u64> = file
-        .symbols()
-        .filter(|symbol| symbol.kind() == object::SymbolKind::Text)
-        .filter_map(|symbol| Some((symbol.name().ok()?.to_string(), symbol.address() & !1)))
-        .collect();
     let functions = &graph.functions;
     let containing = |address: u64| {
         let index = functions.partition_point(|function| function.start <= address);

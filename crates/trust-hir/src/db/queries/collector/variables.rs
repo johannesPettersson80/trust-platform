@@ -739,6 +739,10 @@ impl SymbolCollector<'_> {
                 range,
                 format!("ambiguous constant or enum value '{name}'"),
             ),
+            ConstEvalError::ConstantPart(refusal) => {
+                self.diagnostics
+                    .error(DiagnosticCode::InvalidOperation, range, refusal);
+            }
             ConstEvalError::NotConstant => self.diagnostics.error(
                 DiagnosticCode::InvalidOperation,
                 range,
