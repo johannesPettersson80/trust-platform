@@ -93,6 +93,13 @@ An integer seed selects a reproducible run. `seed = "random"` selects a fresh
 effective unsigned 64-bit seed at activation. Before the first PLC cycle, the
 runtime shall expose and log that effective seed. Trace export shall store the
 effective integer, never the word `random`, so the run can be replayed.
+The log is one line with the event `simulation_seed` at level `info`, whose
+`effective_seed` is the seed as a decimal string, as the plant status gives it,
+at each activation, the reload of a program among them, whether the seed came
+from the file or from `random`. `trust-runtime run` writes it with its other
+log lines, and the simulator of a machine test on its standard error
+(specification 11 §6.8.1). (16 December 2026, checklist G610: the runtime
+exposed the seed in the plant status and the trace but logged no line.)
 The fresh seed shall come from the host operating system's randomness source.
 If that source is unavailable, activation shall fail rather than substituting a
 timestamp, process identifier, or fixed seed.

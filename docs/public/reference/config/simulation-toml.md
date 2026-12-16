@@ -90,7 +90,7 @@ upper_rad = 1.570796
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `enabled` | bool | inferred | Whether the simulation runs. Absent: it runs when the file has a coupling, a disturbance, an enabled plant, or enabled physics with at least one joint. `false` turns all of them off. |
-| `seed` | integer or `"random"` | `0` | Replay seed. `"random"` resolves to an exposed concrete OS-derived integer. |
+| `seed` | integer or `"random"` | `0` | Replay seed. `"random"` takes a new seed from the operating system at each start; the runtime logs it as the line `simulation_seed` before the first cycle, and the plant status and the trace give it. |
 | `time_scale` | integer | `1` | Simulation time acceleration factor, from `1` to `100`. |
 | `plant_step_ms` | integer | `10` | Default fixed plant integration step; at least `1`. |
 | `max_plant_substeps_per_cycle` | integer | `10000` | Catch-up bound before a visible simulation fault; at least `1`. |

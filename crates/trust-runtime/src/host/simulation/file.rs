@@ -83,8 +83,8 @@ struct SimulationSection {
     enabled: Option<bool>,
     /// The seed of the simulation's random values, such as a plant's noise, so that a run can be
     /// replayed: a whole number from 0 to 18446744073709551615, or `"random"` for a new seed from
-    /// the operating system at each start, which the simulation's status and its trace give.
-    /// Absent: `0`.
+    /// the operating system at each start, which the runtime logs as `simulation_seed` before the
+    /// first cycle and the simulation's status and its trace give. Absent: `0`.
     seed: Option<SeedSelection>,
     /// How many times faster than real time the simulation runs: a whole number from 1 to 100.
     /// It applies only while the simulation runs; `trust-runtime run --time-scale` above 1

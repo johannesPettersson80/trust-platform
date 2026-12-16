@@ -52,7 +52,8 @@ fn each_table_says_what_it_is_for_and_that_it_may_be_left_out() {
             "- **`seed`** · whole number or text: The seed of the simulation's random values, such \
              as a plant's noise, so that a run can be replayed: a whole number from 0 to \
              18446744073709551615, or `\"random\"` for a new seed from the operating system at \
-             each start, which the simulation's status and its trace give. Default: `0`.",
+             each start, which the runtime logs as `simulation_seed` before the first cycle and \
+             the simulation's status and its trace give. Default: `0`.",
             "- **`time_scale`** · whole number: How many times faster than real time the \
              simulation runs: a whole number from 1 to 100. Default: `1`.",
         ])
@@ -125,8 +126,9 @@ fn the_seed_takes_a_whole_number_or_text() {
             "**`simulation.seed`** · whole number or text · optional",
             "The seed of the simulation's random values, such as a plant's noise, so that a run \
              can be replayed: a whole number from 0 to 18446744073709551615, or `\"random\"` for a \
-             new seed from the operating system at each start, which the simulation's status and \
-             its trace give.",
+             new seed from the operating system at each start, which the runtime logs as \
+             `simulation_seed` before the first cycle and the simulation's status and its trace \
+             give.",
             "**Default:** `0`",
         ])
     );
