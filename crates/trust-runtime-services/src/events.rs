@@ -26,8 +26,8 @@ use trust_runtime_core::value::{Duration, Value};
 mod enip;
 mod s7;
 
-use s7::s7_json;
 pub use enip::{members_of as enip_members, EnipEvent, EnipRecord};
+use s7::s7_json;
 pub use s7::{s7_members, S7Record};
 
 /// Runtime scheduling and diagnostic events.
