@@ -9,9 +9,12 @@ title Controller bar: one set of rules for every target (specification 25 §6.1)
 
 package "VS Code extension (presentation and wiring)" as vscode #LightBlue {
     component "Controller bar\n(draws the bar Rust returns,\nasks the confirmation it names)" as bar
+    component "Status bar\n(the target and the bar's state)" as statusbar
+    component "Devices & Connections, Live Values\n(their Connect and Disconnect)" as surfaces
 }
 
 package "trust-lsp crate" as lsp #LightGreen {
+    component "Run targets\nselection: each target's status and the\nbar's facts (owner, endpoint, process;\nnot answering, failed start)" as selection <<handlers/commands/run_targets/selection.rs>>
     component "Controller commands\ntrust-lsp.runTargets: controller,\ncontrollerConnect, controllerDisconnect,\ncontrollerAct" as commands <<handlers/commands/runtime_controller.rs>>
     component "Download and Online Change\ncontrollerDeploy: build for the target's\nplatform, read the target again, send once" as deploy <<handlers/commands/runtime_controller/deploy.rs>>
     component "Connect checks\n(reachable; status with the token)" as connect <<handlers/commands/run_targets/connect.rs>>
@@ -34,10 +37,15 @@ component "trust-runtime build\n(the extension's executable)" as builder
 
 node "truST runtime\ncontrol endpoint" as runtime
 
+bar --> selection : the stored target
 bar --> commands : the selected target's facts;\nthe chosen control and its confirmation
+statusbar ..> bar : the same answer
+surfaces --> connect : connect (specification 25 §5.1)
+surfaces --> commands : controllerDisconnect of one endpoint
 commands --> connect : controllerConnect
 connect --> runtime : status only
-commands --> session : keeps or loses the connection
+connect --> session : any surface's Connect keeps\nthe window's one connection
+commands --> session : keeps, adopts the runtime a debug\nsession of the window attached to,\nor loses the connection
 commands --> rules : facts → bar
 rules --> status
 rules --> words

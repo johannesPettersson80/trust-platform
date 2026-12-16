@@ -5,7 +5,7 @@
   "docs/diagrams/architecture/control-pid-library.puml": "62eb0fd74f284b5b88fd95b2bfe78a99a8cb01b63263fab9f5f606282e6ea53b",
   "docs/diagrams/architecture/control-studio.puml": "962841bccd6bce6162b89da2072d3860503a28f8e485e069a2ac85dfdc13dcc2",
   "docs/diagrams/architecture/control-symbolic-acquisition.puml": "c8668665908369ffa0daebe66b9aabc635cef5d5c5d985ef38e244500eaf73bc",
-  "docs/diagrams/architecture/controller-bar.puml": "baccd55a3b481fc86c69ec335b8b9d1fb2e0c146beef15ee2cf1264fd1be4e65",
+  "docs/diagrams/architecture/controller-bar.puml": "cd4a521499cbe72d9153271590e275085dd37aaa56366312270fa1d67cfb8009",
   "docs/diagrams/architecture/examples-project-landing.puml": "e8ecc65eca51e9e5a8ac365444f29a84b3d4066745bf28361ab58d6f2d7628df",
   "docs/diagrams/architecture/full-software-map-generated.puml": "2125dbe9ab8fc0391bcef916c9c86fa8584f9285a430c4161ebf7cf064246e25",
   "docs/diagrams/architecture/hmi-agent-authoring.puml": "db0c4020f1926a8aee18de27a78d815a9e174216ad81fdadc88e9821d6c22b78",
