@@ -115,7 +115,7 @@ impl Lowerer<'_, '_> {
         self.line(&format!(
             "let {temp}: abi::OpenRef<{rank}> = <abi::OpenRef<{rank}> as Plain>::ZEROED;"
         ));
-        if super::expr::is_null(value) {
+        if self.is_null(value) {
             return Ok(format!("&{temp}"));
         }
         let taken = match value.kind() {

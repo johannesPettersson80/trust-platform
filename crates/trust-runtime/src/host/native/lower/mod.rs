@@ -26,6 +26,7 @@ mod open;
 mod overlap;
 mod partial;
 mod places;
+mod pointer_index;
 mod prelude;
 mod reference_copies;
 mod reference_inputs;
@@ -626,7 +627,7 @@ impl<'m, 'a> Lowerer<'m, 'a> {
     /// Whether `value`, assigned to a reference to `target`, is a value of the referenced type
     /// rather than a reference, `NULL` or an instance whose reference the assignment takes.
     fn writes_through_reference(&mut self, value: &SyntaxNode, target: Ty) -> bool {
-        if expr::is_null(value) || self.info(target).kind.is_instance() {
+        if self.is_null(value) || self.info(target).kind.is_instance() {
             return false;
         }
         self.type_of(value).map_or(true, |ty| {
