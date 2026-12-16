@@ -1,0 +1,43 @@
+# s7.toml: the S7 CPUs this runtime talks to and the values it exchanges with them. Reference:
+# https://johannespettersson80.github.io/trust-platform/connect/external-systems/s7/
+
+# The press's CPU. Here it is the simulated one that the project runs itself, on this computer's
+# loopback address, port 10102. A real S7-1200 or S7-1500 is at its own address, on port 102 (the
+# default), with rack 0 and slot 1.
+[[connections]]
+name = "press1"
+host = "127.0.0.1"
+port = 10102
+rack = 0
+slot = 1
+cycle_ms = 100
+retry_ms = 1000
+
+# Read: the runtime reads the value from the CPU and the program sees it in its global.
+[[connections.points]]
+var = "press1_pressure"
+address = "DB10.DBW0"
+type = "INT"
+
+[[connections.points]]
+var = "press1_strokes"
+address = "DB10.DBD2"
+type = "DINT"
+
+[[connections.points]]
+var = "press1_moving"
+address = "DB10.DBX8.1"
+type = "BOOL"
+
+# Write: the program sets its global and the runtime writes the value to the CPU.
+[[connections.points]]
+var = "press1_setpoint"
+address = "DB10.DBW6"
+type = "INT"
+access = "write"
+
+[[connections.points]]
+var = "press1_start"
+address = "DB10.DBX8.0"
+type = "BOOL"
+access = "write"

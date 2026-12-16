@@ -25,11 +25,11 @@ const THROTTLE: Duration = Duration::from_secs(65);
 /// Why a start was given up: another socket took the chosen port before the simulated scale
 /// listened there.
 #[derive(Debug)]
-struct Taken(u16);
+pub(super) struct Taken(pub(super) u16);
 
 /// Runs `test` on a fresh port, and again on another one when another socket took the port
 /// before the simulated scale listened there, ten times at most.
-fn on_a_free_port(test: impl Fn(u16) -> Result<(), Taken>) {
+pub(super) fn on_a_free_port(test: impl Fn(u16) -> Result<(), Taken>) {
     let mut taken = Vec::new();
     for _ in 0..10 {
         match test(free_port()) {
@@ -49,7 +49,7 @@ fn free_port() -> u16 {
         .port()
 }
 
-fn leak(text: String) -> &'static str {
+pub(super) fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
@@ -74,7 +74,7 @@ fn start(port: u16, connect: bool) -> runtime_process::Runtime {
 }
 
 /// The values that `ctl read` prints for `paths`, each as the JSON the line ends with.
-fn read(runtime: &runtime_process::Runtime, paths: &[&str]) -> Vec<Value> {
+pub(super) fn read(runtime: &runtime_process::Runtime, paths: &[&str]) -> Vec<Value> {
     let args: Vec<&str> = std::iter::once("read")
         .chain(paths.iter().copied())
         .collect();
@@ -92,13 +92,18 @@ fn read(runtime: &runtime_process::Runtime, paths: &[&str]) -> Vec<Value> {
         .collect()
 }
 
-fn value(runtime: &runtime_process::Runtime, path: &str) -> Value {
+pub(super) fn value(runtime: &runtime_process::Runtime, path: &str) -> Value {
     read(runtime, &[path]).remove(0)
 }
 
 /// Waits until `path` reads `expected`, failing with what it read meanwhile, each change once, and
 /// the runtime's logs.
-fn wait_for_value(runtime: &runtime_process::Runtime, path: &str, expected: &str, what: &str) {
+pub(super) fn wait_for_value(
+    runtime: &runtime_process::Runtime,
+    path: &str,
+    expected: &str,
+    what: &str,
+) {
     let deadline = Instant::now() + WAIT;
     let mut seen: Vec<Value> = Vec::new();
     loop {
@@ -139,7 +144,7 @@ fn scale_listens(runtime: &runtime_process::Runtime, port: u16) -> Result<(), Ta
 /// events` gives at most), the oldest first. The runtime's other events come between the link's,
 /// such as a task's overruns on a slow computer, so a short list may no longer hold the link's
 /// earlier events.
-fn events_of(runtime: &runtime_process::Runtime, link: &str) -> Vec<Value> {
+pub(super) fn events_of(runtime: &runtime_process::Runtime, link: &str) -> Vec<Value> {
     let result = runtime.ctl_result(&["events", "--limit", "1000"]);
     let mut events: Vec<Value> = result["events"]
         .as_array()
