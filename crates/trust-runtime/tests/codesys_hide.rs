@@ -19,8 +19,9 @@ const PATH: &str = "src/main.st";
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// A global, a block's input and local, a program's variable, each once shown and once hidden, and a
-/// block whose `VAR` locals `hide_all_locals` hides while its input stays shown.
+/// A global, a block's input and local, a program's variable, each once shown and once hidden, a
+/// block whose `VAR` locals `hide_all_locals` hides while its input stays shown, and a program whose
+/// method's `VAR_STAT` and edge-qualified input give its instance members it does not declare.
 const SOURCE: &str = r#"
 VAR_GLOBAL
     gShown : DINT := 1;
@@ -57,6 +58,9 @@ inside := inside + visibleIn;
 END_FUNCTION_BLOCK
 
 PROGRAM Main
+VAR_INPUT
+    start : BOOL R_EDGE;
+END_VAR
 VAR
     fb : FB_Hide;
     priv : FB_Private;
@@ -65,10 +69,17 @@ VAR
     secret : DINT := 7;
     readSecret : DINT := 0;
 END_VAR
-count := count + 1;
+count := count + Tally();
 fb();
 priv();
 readSecret := secret + gHidden + INT_TO_DINT(fb.outCopy);
+METHOD Tally : DINT
+VAR_STAT
+    calls : DINT := 100;
+END_VAR
+    calls := calls + 1;
+    Tally := calls;
+END_METHOD
 END_PROGRAM
 "#;
 
@@ -150,18 +161,21 @@ fn reference_of(variables: &[(String, u64)], name: &str) -> u64 {
 }
 
 /// Worked from the program, held at its last statement in the second scan:
-/// - the locals of `Main` list `count`, `fb`, `priv` and `readSecret`, in the symbol table's order
-///   (by canonical name, specification 44 §5.7), and not `secret`;
+/// - the locals of `Main` list `count`, `fb`, `priv`, `readSecret` and `start`, in the symbol
+///   table's order (by canonical name, specification 44 §5.7), and not `secret`, nor what truST
+///   adds to the instance: `Tally`'s `VAR_STAT` `calls` and `start`'s trigger (G664);
 /// - the globals list `gShown`, and not `gHidden`;
 /// - `fb` lists `inShown`, `outCopy` and `shown`, and not `inHidden` or `hidden`; `priv` lists
 ///   `visibleIn` and not `inside`, a `VAR` local of a block marked `hide_all_locals`;
 /// - the code still reads the hidden variables (`outCopy` copies `hidden` in the block), so
 ///   `readSecret` is 7 + 2 + 4 = 13 after the scan, and the hidden program variable reads 7 by its
-///   name.
+///   name; `Tally`'s hidden static still keeps its value between calls, so `Tally` gives 101 and
+///   then 102, and `count` is 101 + 102 = 203.
 ///
-/// Wrong behaviour caught: a hidden variable listed by the debugger, a list that also drops what is
-/// not hidden (an input of a `hide_all_locals` block, a shown sibling), and a hidden variable that
-/// code or its name no longer reaches.
+/// Wrong behaviour caught: a hidden variable listed by the debugger, a program's method static or
+/// input trigger listed under its internal name (G664), a list that also drops what is not hidden
+/// (an input of a `hide_all_locals` block, a shown sibling, the edge-qualified input itself), and a
+/// hidden variable that code or its name no longer reaches.
 #[test]
 fn the_debugger_lists_leave_out_hidden_variables_that_code_and_names_still_reach() {
     let mut runtime = build();
@@ -206,7 +220,10 @@ fn the_debugger_lists_leave_out_hidden_variables_that_code_and_names_still_reach
             .unwrap_or_else(|| panic!("a {name} scope: {scopes}"))
     };
     let locals = listed(&debugger, scope("Locals"));
-    assert_eq!(names(&locals), ["count", "fb", "priv", "readSecret"]);
+    assert_eq!(
+        names(&locals),
+        ["count", "fb", "priv", "readSecret", "start"]
+    );
     let globals = listed(&debugger, scope("Globals"));
     assert_eq!(names(&globals), ["gShown"]);
     let fb = listed(&debugger, reference_of(&locals, "fb"));
@@ -222,4 +239,5 @@ fn the_debugger_lists_leave_out_hidden_variables_that_code_and_names_still_reach
         Ok(Value::DInt(13))
     );
     assert_eq!(runtime.read_variable("Main.secret"), Ok(Value::DInt(7)));
+    assert_eq!(runtime.read_variable("Main.count"), Ok(Value::DInt(203)));
 }

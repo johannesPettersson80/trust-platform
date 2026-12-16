@@ -15,6 +15,8 @@ mod unused;
 mod using;
 
 #[cfg(test)]
+mod constant_part_tests;
+#[cfg(test)]
 mod tests;
 
 pub(super) use call_bindings::check_empty_named_actuals;

@@ -38,7 +38,7 @@ impl History {
         let target = self.place();
         match (state, &self.open) {
             (LinkState::Disabled, _) => String::new(),
-            (LinkState::Connected, Some((ends, since))) => format!(
+            (LinkState::Connected, Some((ends, since, _))) => format!(
                 "{}, open {}, {} in, {} out",
                 ends.peer,
                 time(now.saturating_sub(*since)),

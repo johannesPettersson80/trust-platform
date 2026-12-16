@@ -235,7 +235,7 @@ fn apply_request_with_project_root(
             "Instance name must not be empty when provided.",
         ));
     }
-    if secret_values_present(&request.params)
+    if stored_secrets::sends_secret(&request.params)
         && request.credential_channel.as_deref() != Some("trusted_same_host")
     {
         field_errors.push(field_error(

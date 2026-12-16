@@ -420,7 +420,7 @@ impl SocketSubsystem {
                     kept => kept,
                 };
                 self.blocks
-                    .push(Block::new(program, path, &at, serves, kept));
+                    .push(Block::new(program, path, &at, serves, kept, &self.traffic));
             }
         } else {
             self.listeners.clear();
@@ -444,15 +444,16 @@ impl SocketSubsystem {
 }
 
 impl Block {
-    /// The block at `at`, named `path`, a server when `serves`, keeping the rules' state and the
-    /// connection of `kept`, the block of the same kind found at that path in the program before
-    /// an online change.
+    /// The block at `at`, named `path`, a server when `serves`, keeping the rules' state, the
+    /// connection and the turn of `kept`, the block of the same kind found at that path before an
+    /// online change; without it, taking the turn its link has in `traffic` (§8 item 4).
     fn new<P: ProgramRead + ?Sized>(
         program: &P,
         path: SmolStr,
         at: &Located,
         serves: bool,
         kept: Option<Block>,
+        traffic: &SharedTraffic,
     ) -> Self {
         let members = Members::of(program, at);
         let type_of =
@@ -460,9 +461,7 @@ impl Block {
                 Some(Value::Enum(value)) => Some(value.type_name().clone()),
                 _ => None,
             };
-        let turn = kept
-            .as_ref()
-            .map_or_else(Arc::default, |kept| Arc::clone(&kept.turn));
+        let turn = kept.as_ref().map(|kept| Arc::clone(&kept.turn));
         let (client, connection, listens_on, times, history) = match kept {
             Some(block) => {
                 let mut client = block.client;
@@ -490,6 +489,9 @@ impl Block {
                 History::new(format!("tcp:{path}")),
             ),
         };
+        // A block found again after the resource restarted takes the turn its link has, which a
+        // diagnosis that still runs holds.
+        let turn = turn.unwrap_or_else(|| traffic.turn_or_new(history.link()));
         Self {
             path,
             serves,
@@ -600,11 +602,9 @@ impl Block {
             detail,
             counts: self.history.counts(),
             times: self.times.map(LinkTimes::of),
-            // The time it opened on the clock, as the computer's clock read it then.
-            open: self.history.open_connection().map(|(peer, since)| {
-                let ago_us = now.saturating_sub(since).saturating_mul(1_000);
-                (peer, utc_us().saturating_sub(ago_us))
-            }),
+            // When it opened, as the computer's clock read it then: the time of its opening, which
+            // a pause of the scans or a later change of the clock does not move (§8 item 4).
+            open: self.history.open_connection(),
         }
     }
 

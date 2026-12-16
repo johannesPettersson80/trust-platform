@@ -40,7 +40,8 @@ use crate::native::image::{
 use crate::native::memory::{layout, member_display_path, unaliased_type, Layout, Place};
 use crate::native::program::{admit, Device, ModuleCode, NativeProgram};
 use crate::native::reflect::{
-    array_shape, leaf_type, path_of, resolve_for_write, resolve_path, Located, PathError,
+    array_shape, is_variable_path, leaf_type, path_of, resolve_for_write, resolve_path, Located,
+    PathError,
 };
 use crate::value::{Duration, Value};
 
@@ -318,7 +319,7 @@ fn a_path_resolves_through_elements_members_and_two_dimensions() {
 #[test]
 fn a_write_refuses_a_constant_an_instance_and_a_path_the_program_does_not_hold() {
     // Specification 11 ("Runtime control I/O and variable mutation contract") and IEC 61131-3
-    // §6.5.6: a constant, a member of one and an instance, which holds no value, are refused with
+    // §6.5.4: a constant, a member of one and an instance, which holds no value, are refused with
     // their own reason; an element past an array's bounds, a member a block does not declare and a
     // name nothing declares name no variable. Catches a constant written, an instance taken for its
     // first member, and an index outside the bounds taken modulo.
@@ -652,4 +653,38 @@ fn a_members_path_and_an_address_values_bytes_are_what_a_trace_records() {
     assert_eq!(&out[..2], &[0x34, 0x12]);
     assert_eq!(typed("%IX0.3", Value::Bool(true), &mut out), Some(1));
     assert_eq!(out[0], 1);
+}
+
+#[test]
+fn a_path_is_names_joined_by_dots_each_with_any_index_lists() {
+    // Specification 11 §6.8.1 and specification 48 RU-63, as the editor asks it of a service's
+    // `writes` (specification 25 §12.6): names of letters, digits and `_` joined by `.`, each
+    // followed by any number of index lists, with spaces only around an index. Catches a path read
+    // with a space or another character in a name, with an empty name, or with an index list that
+    // is not closed or holds no integer, which a lookup would then refuse as no variable instead.
+    for path in [
+        "speed",
+        "Main.target",
+        "GVL_IO.lrLevel",
+        "Main.Levels[2]",
+        "Main.Grid[1, 2].Value",
+        "Main.Grid[ 1 ,-2 ][3]",
+    ] {
+        assert!(is_variable_path(path), "{path}");
+    }
+    for path in [
+        "",
+        " Main.target",
+        "Main. target",
+        "Main..target",
+        "Main.target.",
+        "Main-1.target",
+        "peer:Main.target",
+        "Main.Levels[2",
+        "Main.Levels[]",
+        "Main.Levels[x]",
+        "Main.Levels[2]x",
+    ] {
+        assert!(!is_variable_path(path), "{path}");
+    }
 }

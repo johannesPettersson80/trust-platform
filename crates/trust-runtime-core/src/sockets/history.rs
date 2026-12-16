@@ -110,8 +110,9 @@ pub struct History {
     listens: bool,
     /// Whether a server's port listens for the block, since its last order.
     listening: bool,
-    /// The open connection's ends, and since when it is open.
-    open: Option<(Ends, u64)>,
+    /// The open connection's ends, since when it is open at the runtime's times, and when it
+    /// opened, in microseconds since 1970 (UTC), as the runtime noted it.
+    open: Option<(Ends, u64, u64)>,
     /// The failed attempts since the connection was last open, `Enable` went TRUE or the address
     /// changed.
     attempts: u32,
@@ -162,11 +163,13 @@ impl History {
             .map(|(host, port)| (host.as_str(), *port))
     }
 
-    /// The open connection: the address and port it reached, or a server's client, and since when
-    /// it is open, at the times the runtime gives (§8 item 4).
+    /// The open connection: the address and port it reached, or a server's client, and when it
+    /// opened, in microseconds since 1970 (UTC), as the runtime noted its opening (§8 item 4).
     #[must_use]
     pub fn open_connection(&self) -> Option<(SocketAddrV4, u64)> {
-        self.open.as_ref().map(|(ends, since)| (ends.peer, *since))
+        self.open
+            .as_ref()
+            .map(|(ends, _, opened)| (ends.peer, *opened))
     }
 
     /// Notes the block's order at `now`, which the runtime noted at `time_us` (§4 item 1),
@@ -209,7 +212,7 @@ impl History {
                     ..self.record(Kind::Connected, ends.peer.to_string())
                 };
                 self.offer(record, now, time_us);
-                self.open = Some((*ends, now));
+                self.open = Some((*ends, now, time_us));
                 self.attempts = 0;
                 self.failed = None;
             }
@@ -240,7 +243,7 @@ impl History {
                 if !self.listens {
                     self.count_failure();
                 }
-                if let Some((ends, since)) = self.open.take() {
+                if let Some((ends, since, _)) = self.open.take() {
                     let record = Record {
                         local: ends.local,
                         open_ms: Some(now.saturating_sub(since)),
@@ -347,7 +350,7 @@ impl History {
     /// `closed` with no cause for the open connection, which closes at `now`; none when no
     /// connection is open.
     fn closing(&mut self, now: u64, carried: Carried) -> Option<Record> {
-        let (ends, since) = self.open.take()?;
+        let (ends, since, _) = self.open.take()?;
         Some(Record {
             local: ends.local,
             error: Some(Cause::None),

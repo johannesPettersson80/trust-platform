@@ -43,7 +43,6 @@ pub use target_status::{probe, ProbeTimeouts, TargetProbe};
 pub use transport::ByteStream;
 
 pub mod diagnose;
-pub mod oip;
 pub mod project_files;
 pub mod replay;
 pub mod trace;

@@ -177,7 +177,7 @@ static FILES: [ConfigFile; 8] = [
         summary: "the project's Rust settings",
         settings_below: no_settings_below,
         check: None,
-        program_names: None,
+        program_names: Some(program_names::trust_toml),
         program_patterns: program_patterns::none,
     },
     ConfigFile {
@@ -215,9 +215,12 @@ const HMI_FOLDERS: [&str; 6] = ["pages", "popups", "pairs", "panels", "symbols",
 /// Whether `uri` names a file in a folder of the HMI, such as the page `hmi/pages/io.toml`, which
 /// is no configuration file whatever its name (specification 14 §6.6.12).
 fn is_hmi_file(uri: &Url) -> bool {
-    let Some(mut segments) = uri.path_segments() else {
-        return false;
-    };
+    uri.path_segments().is_some_and(is_hmi_path)
+}
+
+/// Whether the path whose parts are `segments` names a file in a folder of the HMI, as
+/// `is_hmi_file` tells a document's.
+pub(crate) fn is_hmi_path<'a>(mut segments: impl DoubleEndedIterator<Item = &'a str>) -> bool {
     let _file = segments.next_back();
     let folder = segments.next_back();
     folder.is_some_and(|folder| HMI_FOLDERS.contains(&folder))
@@ -237,6 +240,15 @@ pub(crate) fn is_settings_file(uri: &Url) -> bool {
 /// `io.toml`, `simulation.toml`, `ads.toml` or `opcua_client.toml`.
 pub(crate) fn is_checked_by_runtime(uri: &Url) -> bool {
     file_of(uri).is_some_and(|file| file.check.is_some())
+}
+
+/// The names of the configuration documents whose text the runtime checks, in that order:
+/// `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` and `opcua_client.toml`.
+pub(crate) fn checked_by_runtime_names() -> impl Iterator<Item = &'static str> {
+    FILES
+        .iter()
+        .filter(|file| file.check.is_some())
+        .flat_map(|file| file.names.iter().copied())
 }
 
 /// Whether `uri` names a configuration document whose settings name variables of the program,

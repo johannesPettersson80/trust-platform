@@ -3,9 +3,9 @@
 //! instance that the request replaces, by the rules of the I/O configuration routes
 //! ([`crate::io::kept_secrets`]).
 
-use crate::io::kept_secrets;
+use crate::io::kept_secrets::{self, SECRET_MARKER};
 
-use super::{field_error, CommFieldError};
+use super::{field_error, is_secret_key, CommFieldError};
 
 /// The refusal of a marker for which the instance that the request replaces stores no value, as in
 /// an add.
@@ -52,4 +52,22 @@ pub(super) fn check_destination(
             DESTINATION_CHANGED,
         )
     })
+}
+
+/// Whether `params`, the parameters of a request for an `io.toml` instance, send a secret: a text
+/// under a secret key at any depth that is neither blank nor the marker, which bears no secret and
+/// keeps the value stored in its place, so that a form that keeps a stored secret passes an
+/// untrusted channel (specification 11, communication apply mutation and security).
+pub(super) fn sends_secret(params: &serde_json::Value) -> bool {
+    match params {
+        serde_json::Value::Object(values) => values.iter().any(|(key, value)| {
+            is_secret_key(key)
+                && value
+                    .as_str()
+                    .is_some_and(|text| !text.trim().is_empty() && text != SECRET_MARKER)
+                || sends_secret(value)
+        }),
+        serde_json::Value::Array(values) => values.iter().any(sends_secret),
+        _ => false,
+    }
 }

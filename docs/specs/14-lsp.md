@@ -177,6 +177,15 @@ workspace indexing.
 | Statement start | Keywords, variables, standard functions (IEC 61131-3 Ed.3, Tables 22-36) |
 | Expression | Variables, literals, standard functions/FBs with IEC docs (IEC 61131-3 Ed.3, Tables 22-36, 43-46) |
 
+A POU's body begins after the `END_VAR` of its last VAR block, as its declaration parts come first (IEC 61131-3 Ed.3
+§6.5.2.1). A position there is a statement start, also while the body has no statement yet and beside a comment, and
+completion offers the statement list, the POU's variables among it. A position between two VAR blocks offers the
+list of a VAR block: the declaration keywords with `CONSTANT`, `RETAIN` and `PERSISTENT`, and no variables. A VAR
+block whose `END_VAR` is not typed yet runs on to the end of what follows it, so a position after its declarations is
+in the block and gets no statement list. (16 December 2026, checklist G516: the first line of a new body offered
+the list of a VAR block and none of the program's variables, since the whitespace after `END_VAR` belongs to the
+VAR block in the syntax tree.)
+
 After `.` on a function-block instance, completion offers the members that code there may name. Outside the block
 these are its inputs, which the separate input assignment `FB_INST.In := A` sets, its outputs, which
 `B := FB_INST.Out` reads, and its public variables, properties and methods (IEC 61131-3 Ed.3 §6.6.3.4.2, Figure 13;

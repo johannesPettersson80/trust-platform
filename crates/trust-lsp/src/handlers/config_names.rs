@@ -14,6 +14,7 @@ use trust_hir::db::FileId;
 use trust_ide::variable_paths::{Named, PathPart, PathStep, ProgramPaths};
 use trust_runtime::hmi::member_paths::{MemberPath, PathSegment};
 use trust_runtime::openot_authoring::{generates_producer, GENERATED_PRODUCER_NAME};
+use trust_runtime::runtime_core::native::reflect::is_variable_path;
 
 use super::lsp_utils::offset_to_position;
 use crate::config_documents::{NameRule, ProgramName};
@@ -24,6 +25,7 @@ mod historian;
 mod patterns;
 mod plants;
 mod rename;
+mod services;
 pub(crate) use patterns::{config_pattern_diagnostics, config_pattern_hover};
 pub(crate) use rename::{config_name_references, config_name_renames};
 
@@ -88,8 +90,9 @@ pub(crate) fn config_name_definition(
 /// with it at its first publish, and a warning where it leaves it out; one for each alert's
 /// `variable` that names a value that the historian does not compare (`alerts`); and one for each
 /// plant's signal that names a variable whose value the plant does not convert, or after `pid:`
-/// no controller that takes its measurement (`plants`). None where the server reads no source of
-/// the document's project.
+/// no controller that takes its measurement (`plants`); and one for each text of a service's
+/// `writes` that names a variable that the service cannot write, or that it or a service before it
+/// gives already (`services`). None where the server reads no source of the document's project.
 pub(crate) fn config_name_diagnostics(
     state: &ServerState,
     uri: &Url,
@@ -106,6 +109,8 @@ pub(crate) fn config_name_diagnostics(
         let paths = ProgramPaths::new(db, file_id);
         // What the historian records, found once, for the first alert that needs it.
         let mut recorded = None;
+        // The variables that the services give, as far as the names read.
+        let mut given = services::Given::default();
         names
             .iter()
             .filter_map(|(name, range)| {
@@ -117,6 +122,7 @@ pub(crate) fn config_name_diagnostics(
                             .as_ref()?
                             .refusal(&name.text)?
                     }
+                    None if name.rule == NameRule::ServiceWrite => given.again(&paths, name)?,
                     None => return None,
                 };
                 Some(Diagnostic {
@@ -158,10 +164,11 @@ fn renamed_parts(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<Vec<Pat
 /// Whether `steps`, the steps of a name of a setting of `rule`, of which `parts` name what the
 /// program's sources declare, go on to what the runtime takes though no source declares it as a
 /// variable, so that the name is not underlined:
-/// - in a write rule's `path` and a plant's signal, a property of an instance: the runtime HMI
-///   writes, and a plant reads and writes, a property that the program keeps as an alias of a
-///   variable (specification 39 §7 item 2; specification 44 §5.8, whose name lookup finds the
-///   alias), and the editor does not tell an alias from a property that computes its value;
+/// - in a write rule's `path`, a plant's signal and a service's `writes`, a property of an
+///   instance: the runtime HMI writes, a plant reads and writes, and a service writes a property
+///   that the program keeps as an alias of a variable (specification 39 §7 item 2; specification
+///   44 §5.8, whose name lookup finds the alias), and the editor does not tell an alias from a
+///   property that computes its value;
 /// - in a producer, the hidden producer instance that the compile session gives a program with a
 ///   variable that has an OpenOT attribute (specification 27 §10.3), `Filler.OotProducer`.
 fn names_beyond_sources(
@@ -171,7 +178,7 @@ fn names_beyond_sources(
     parts: &[PathPart],
 ) -> bool {
     match rule {
-        NameRule::HmiPoint | NameRule::HmiBelow | NameRule::PlantValue => {
+        NameRule::HmiPoint | NameRule::HmiBelow | NameRule::PlantValue | NameRule::ServiceWrite => {
             paths.names_property(steps)
         }
         NameRule::Producer => match (steps, parts) {
@@ -190,9 +197,13 @@ fn names_beyond_sources(
     }
 }
 
-/// A name as its setting writes it, read as a path: `None` for a text that is no path, and for one
-/// that names another runtime's variable (`peer:path`).
+/// A name as its setting writes it, read as a path: `None` for a text that is no path, for one
+/// that names another runtime's variable (`peer:path`), and for a text of a service's `writes` that
+/// the build does not read as a path, such as one with a space in a name.
 fn path_of(name: &ProgramName) -> Option<MemberPath> {
+    if name.rule == NameRule::ServiceWrite && !is_variable_path(&name.text) {
+        return None;
+    }
     MemberPath::parse(text_of_name(name))
         .ok()
         .filter(|path| !path.root.contains(':'))
@@ -228,8 +239,9 @@ struct Read {
     parts: Vec<PathPart>,
 }
 
-/// How far `steps`, the steps of a name of a setting of `rule`, name something. In `publish` and
-/// `subscribe`, a first name that names no global, program instance or namespace is a variable's
+/// How far `steps`, the steps of a name of a setting of `rule`, name something. In `publish`,
+/// `subscribe` and a service's `writes`, a first name that names no global, program instance or
+/// namespace is a variable's
 /// name alone, which names the variable of that name of the one program instance that declares
 /// one, as the runtime reads it (specification 10 §11.1.2). `Err` with the instances, in order of
 /// name, where more than one declares it.
@@ -241,7 +253,11 @@ fn read(
     let parts = paths.resolve_prefix(steps);
     let alone = matches!(
         rule,
-        NameRule::Path | NameRule::Variable | NameRule::PlantValue | NameRule::PlantController
+        NameRule::Path
+            | NameRule::Variable
+            | NameRule::PlantValue
+            | NameRule::PlantController
+            | NameRule::ServiceWrite
     ) && parts.is_empty();
     let first = match steps.first() {
         Some(&PathStep::Name(first)) if alone => first,
@@ -289,7 +305,8 @@ fn fits(rule: NameRule, named: &[Named]) -> bool {
         | NameRule::Variable
         | NameRule::HmiPoint
         | NameRule::PlantValue
-        | NameRule::PlantController => named.last() != Some(&Named::Namespace),
+        | NameRule::PlantController
+        | NameRule::ServiceWrite => named.last() != Some(&Named::Namespace),
         NameRule::HmiBelow => !named.is_empty(),
         NameRule::Alert => matches!(
             named.last(),
@@ -299,9 +316,9 @@ fn fits(rule: NameRule, named: &[Named]) -> bool {
 }
 
 /// The underline's severity for a name of a setting of `rule`: an error where the runtime refuses
-/// to start, or fails its first scan, with a name that names no variable, or the plant whose name
-/// it is faults at its first publish (specification 46 §13.2); a warning where the runtime runs
-/// and leaves the name out.
+/// to start, or fails its first scan, with a name that names no variable, the plant whose name it
+/// is faults at its first publish (specification 46 §13.2), or the build refuses the project
+/// (specification 48 RU-63); a warning where the runtime runs and leaves the name out.
 fn severity(rule: NameRule) -> DiagnosticSeverity {
     match rule {
         NameRule::Path
@@ -314,7 +331,8 @@ fn severity(rule: NameRule) -> DiagnosticSeverity {
         | NameRule::InstanceVariable
         | NameRule::Producer
         | NameRule::PlantValue
-        | NameRule::PlantController => DiagnosticSeverity::ERROR,
+        | NameRule::PlantController
+        | NameRule::ServiceWrite => DiagnosticSeverity::ERROR,
     }
 }
 
@@ -355,6 +373,9 @@ fn refusal(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<String> {
                         None if name.rule == NameRule::PlantController => {
                             return plants::controller_refusal(paths, &full, &name.text);
                         }
+                        None if name.rule == NameRule::ServiceWrite => {
+                            return services::value_refusal(paths, &full, &read.parts, &name.text);
+                        }
                         None => return None,
                     }
                 }
@@ -370,7 +391,8 @@ fn refusal(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<String> {
         | NameRule::InstanceVariable
         | NameRule::Producer
         | NameRule::PlantValue
-        | NameRule::PlantController => message,
+        | NameRule::PlantController
+        | NameRule::ServiceWrite => message,
     })
 }
 
@@ -489,9 +511,11 @@ fn names_nothing(paths: &ProgramPaths<'_>, rule: NameRule, full: &[PathStep<'_>]
         NameRule::InstanceVariable | NameRule::Producer => {
             format!("The program has no program instance `{first}`.")
         }
-        NameRule::Path | NameRule::Variable | NameRule::PlantValue | NameRule::PlantController => {
-            format!("The program declares no variable `{first}`.")
-        }
+        NameRule::Path
+        | NameRule::Variable
+        | NameRule::PlantValue
+        | NameRule::PlantController
+        | NameRule::ServiceWrite => format!("The program declares no variable `{first}`."),
         NameRule::HmiPoint | NameRule::HmiBelow | NameRule::Alert => format!(
             "The program declares no global variable, program instance or namespace `{first}`."
         ),
@@ -526,6 +550,9 @@ fn takes(rule: NameRule) -> &'static str {
         NameRule::Producer => PRODUCER_TAKES,
         NameRule::PlantValue => "a plant takes a variable.",
         NameRule::PlantController => "`pid:` names an instance of the Control library's `PID`.",
+        NameRule::ServiceWrite => {
+            "a service writes a variable of an elementary type, an enumeration or a subrange."
+        }
     }
 }
 

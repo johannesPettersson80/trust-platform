@@ -76,6 +76,21 @@ fn a_first_connection_gives_its_addresses_alone() {
     assert_eq!(history.take(40), vec![connected(None, None)]);
 }
 
+/// Catches an open connection shown open since the scan that took its opening, or since a time
+/// worked out again from the runtime's clock, instead of since it opened (§8 item 4: `open since
+/// <UTC>`): it opened at 4.2 s, while the scans were paused, and the scan at 5 s took it, so it
+/// is open since 1,800,000,004,200,000 µs (the tests' clock starts at 1,800,000,000 s), at that
+/// scan and at every later one.
+#[test]
+fn an_open_connection_is_open_since_it_opened_not_since_a_scan_took_it() {
+    let mut history = enabled(0);
+    history.note(&Event::Connected(ENDS), 5_000, utc(4_200));
+    let opened = Some((ENDS.peer, 1_800_000_004_200_000));
+    assert_eq!(history.open_connection(), opened);
+    assert_eq!(history.take(9_000), vec![connected(None, None)]);
+    assert_eq!(history.open_connection(), opened, "at a later scan");
+}
+
 /// Catches failed attempts not counted, the same cause recorded again, and `down_ms` measured
 /// from another time than `Enable` going TRUE: enabled at 1 s, refused at 2, 7 and 12 s,
 /// connected at 17 s, so 3 attempts and 16,000 ms down.
