@@ -18,7 +18,8 @@
   records the sessions and the failures of each connection and block as events of type `enip`,
   which `trust-runtime ctl events` shows: an event of a kind at once, then the repeats of the next
   minute counted in `repeats`, as for every link, so that a controller that is switched off does
-  not fill the history.
+  not fill the history. Each point counts its own failures, and a runtime that shuts down records
+  what its connections counted and the end of their sessions.
 - A recording of cycles, on demand or the flight recorder's, keeps what the EtherNet/IP driver
   writes into the program: the outputs of each `Comm.EnipMessage` that change, the bytes a read
   puts into `Data`, and the values and qualities of a cyclic point's globals. A replay writes them

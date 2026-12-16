@@ -36,7 +36,7 @@ package "trust-runtime::host::enip" as driver #LightCyan {
     component "message.rs\nMachine: one thread per block, one message\nat a time, a session kept for 60 s" as machine
     component "session.rs\nTCP session: allow list, name resolution,\nconnect, register, every wait has a deadline" as session
     component "tags.rs\nread (in parts), write (in parts),\nread_many in one packet" as tags
-    component "failure.rs, record.rs\ncause and words of a failure;\nthe events, one throttle for each kind (§8)" as failure
+    component "failure.rs, record.rs\ncause and words of a failure;\nthe events, one throttle for each kind\nand each point (§8)" as failure
 }
 
 package "trust-runtime-core" as core #PaleGreen {
@@ -54,7 +54,7 @@ package "Resource Lifecycle" as lifecycle #MistyRose {
     component "CompiledRuntime::set_socket_allow_list\nthe list a message's attempt reads" as allowList
     component "restart_from\nreset_enip_messages: each block's\nsession ends; the connections go on" as restart
     component "apply_online_change_bytes\nthe blocks are found again" as onlineChange
-    component "shutdown\neach worker: UnRegisterSession, close" as shutdown
+    component "shutdown (CompiledRuntime::drop)\neach worker: UnRegisterSession, close;\nits link records what it counted, then closed" as shutdown
 }
 
 package "Event Store" as store #Lavender {
@@ -91,7 +91,7 @@ session --> encap
 session --> cip
 tags --> logix
 failure --> causes
-failure --> throttle : one for each kind
+failure --> throttle : one for each kind\nand point
 cyclic --> failure
 machine --> failure
 linkSubsystem --> enipSubsystem : readings()
@@ -104,6 +104,7 @@ messageSubsystem --> recorder : take_written: the bytes of Data,\nthe outputs th
 restart --> messageSubsystem : reset
 onlineChange --> messageSubsystem : program_changed
 shutdown --> cyclic
+shutdown --> eventStore : the connections' last records
 session <--> controller : TCP
 
 note bottom of cyclic

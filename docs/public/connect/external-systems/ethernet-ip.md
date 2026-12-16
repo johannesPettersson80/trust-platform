@@ -162,10 +162,12 @@ The runtime records each connection's and each block's history as events of type
 `point_recovered`. A link records an event of a kind at once. For a minute after it, the link
 counts further events of that kind, then records the last of them with how many came as `repeats`
 and waits twice as long, up to an hour, so a controller that is switched off, or a point that fails
-and recovers all night, does not fill the history. A stop, a restart or an online change records
-what a block's link counted at once. The kinds count apart, each for the whole link: the
-`point_failed` of one point counts with those of the link's other points, whose names the link's
-detail and their quality texts keep. For example:
+and recovers all night, does not fill the history. The kinds count apart: `connected`, `failed` and
+`closed` for the whole link, and `point_failed` and `point_recovered` for each point, by its
+variable, so a second point that fails within the minute is recorded at once with its own name. A
+stop, a restart or an online change records at once what a block's link counted, and when the
+runtime shuts down the link of each connection does the same, with a `closed` for its session. For
+example:
 
 ```json
 {"type": "enip", "link": "enip:line1", "event": "failed", "peer": "192.168.1.10:44818",
