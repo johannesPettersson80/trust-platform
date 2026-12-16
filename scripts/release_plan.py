@@ -556,7 +556,8 @@ def plan(
             return Plan("package", pr_head, version, "the pull request changes what the packages hold", PACKAGE_PLATFORMS)
         return Plan("skip", pr_head, version, "the pull request keeps the version and the packages")
     if event == "workflow_dispatch":
-        return Plan("rehearsal", dispatch_sha, version_at(dispatch_sha), "a manual run rehearses", ALL_PLATFORMS)
+        # PROBE (checklist G730): a manual run of the probe branch plans the nightly run of its commit.
+        event, schedule_sha = "schedule", dispatch_sha
     if event == "schedule":
         if repository != official:
             return Plan("skip", schedule_sha, "", "only the official repository builds the nightly package")
