@@ -2,7 +2,6 @@
 //! checkouts (specification 14, "Dependency graph, trust, and lock integrity").
 
 use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -141,10 +140,15 @@ pub fn sanitize_for_path(value: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-/// The 16 hexadecimal digits that tell apart the cache folders of one name.
+/// The 16 hexadecimal digits that tell apart the cache folders of one name: the 64-bit FNV-1a hash
+/// of `value`'s bytes, which is the same in every release (specification 14: "Cache directory
+/// names are stable across processes"; std's `DefaultHasher` may change between Rust releases).
 #[must_use]
 pub fn stable_hash_hex(value: &str) -> String {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    value.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let hash = value.bytes().fold(OFFSET_BASIS, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(PRIME)
+    });
+    format!("{hash:016x}")
 }

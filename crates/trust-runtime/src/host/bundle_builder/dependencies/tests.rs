@@ -267,3 +267,16 @@ fn offline_resolution_of_an_unpinned_dependency_takes_only_its_locked_commit() {
 
     fs::remove_dir_all(root).ok();
 }
+
+/// Specification 14: "Cache directory names are stable across processes", and so across releases,
+/// since the build (G627) takes a `git` dependency from the cache folder that the language server
+/// named. The name's hash is the 64-bit FNV-1a hash, whose published test vectors are
+/// `cbf29ce484222325` for "", `af63dc4c8601ec8c` for "a" and `85944171f73967e8` for "foobar"
+/// (the FNV reference, http://www.isthe.com/chongo/tech/comp/fnv/). Catches a hash that a Rust
+/// release may change, as std's `DefaultHasher` (before checklist G710).
+#[test]
+fn the_cache_folder_hash_is_64_bit_fnv_1a() {
+    assert_eq!(stable_hash_hex(""), "cbf29ce484222325");
+    assert_eq!(stable_hash_hex("a"), "af63dc4c8601ec8c");
+    assert_eq!(stable_hash_hex("foobar"), "85944171f73967e8");
+}

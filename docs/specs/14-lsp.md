@@ -1312,8 +1312,11 @@ December 2026, checklist G627: offline resolution checked out the commit and,
 unlocked, rewrote the lock; checklist G708: an entry without a revision or lock
 entry took the default branch as the cache last fetched it.) Normal online mode may populate or refresh
 the deterministic `.trust-lsp/deps/git/<sanitized-name>-<url-hash>` cache.
-Cache directory names are stable across processes and do not contain path
-separators or credentials.
+Cache directory names are stable across processes and releases and do not
+contain path separators or credentials: `<url-hash>` is the 64-bit FNV-1a hash
+of the entry's URL without its surrounding spaces, in 16 lowercase hexadecimal digits. (16 December
+2026, checklist G710: it was the hash of Rust's `DefaultHasher`, which a Rust
+release may change, so that a release could name every cache anew.)
 
 Local paths and `file://` git URLs are local sources. HTTPS is enabled by
 default. Plain HTTP and SSH/SCP syntax require their explicit policy flags.
