@@ -32,6 +32,7 @@ mod identify;
 mod input_overlap;
 pub(crate) mod kept_secrets;
 mod link_names;
+pub mod live_rows;
 mod loopback;
 mod param_keys;
 #[cfg(target_os = "linux")]

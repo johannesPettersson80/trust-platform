@@ -1236,7 +1236,7 @@ suite("Phase 4 — Live Values (v5 shell)", () => {
   test("Live Values renders visible data-type labels instead of hidden value inference", () => {
     const web = readSrc("ioPanel.webview.js");
     for (const [name, source] of [["ioPanel.webview.js", web]] as const) {
-      // The debug adapter names the type, by the address's size when the runtime names none (io_values_tests.rs).
+      // The debug adapter names the type, by the address's size when the runtime names none (live_rows_tests.rs).
       assert.ok(
         source.includes("entry.valueType") &&
           !source.includes("typeFromAddress") &&

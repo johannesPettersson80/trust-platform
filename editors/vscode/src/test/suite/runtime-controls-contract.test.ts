@@ -251,7 +251,7 @@ suite("truST sidebar — control surface contract", () => {
     );
   });
 
-  // The debug adapter writes the values as Live Values shows them (trust-debug adapter/io_values.rs and its tests). Catches
+  // The debug adapter writes the values as Live Values shows them (trust-runtime io/live_rows.rs and its tests). Catches
   // an extension that rewrites the adapter's values or drops the ADS group, and a raw event body sent to the webview.
   test("Live Values forwards the adapter's I/O state as the adapter wrote it", () => {
     const outputs = [

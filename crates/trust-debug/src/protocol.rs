@@ -98,34 +98,11 @@ pub struct OutputEventBody {
     pub column: Option<u32>,
 }
 
-/// I/O state entry for debugger panels.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct IoStateEntry {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    pub address: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub value_type: Option<String>,
-    pub value: String,
-    #[serde(default)]
-    pub forced: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writable: Option<bool>,
-}
-
-/// Custom event body carrying I/O state snapshots.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct IoStateEventBody {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scan: Option<u64>,
-    pub inputs: Vec<IoStateEntry>,
-    pub outputs: Vec<IoStateEntry>,
-    pub memory: Vec<IoStateEntry>,
-}
+/// I/O state entry for debugger panels: one row of Live Values, shared with the language server
+/// (`trust_runtime::io::live_rows`, specification 25 §4.3).
+pub use trust_runtime::io::live_rows::IoRow as IoStateEntry;
+/// Custom event body carrying I/O state snapshots, as the runtime's `io.read` gives them.
+pub use trust_runtime::io::live_rows::IoSnapshot as IoStateEventBody;
 
 /// Arguments for custom `stIoWrite` requests.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

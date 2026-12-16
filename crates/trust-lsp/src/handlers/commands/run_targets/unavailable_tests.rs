@@ -91,10 +91,11 @@ fn every_other_target_is_told_to_start() {
 }
 
 /// Catches: a runtime that the controller bar is connected to told to Connect again, which it is,
-/// instead of that Live Values reads a debug session (specification 25 §6.1: a connection is not a
-/// debug session); also for the project's own runtime, whose settings name no endpoint.
+/// or to Debug, which Live Values does not need: it reads the runtime over the window's connection
+/// (specification 25 §4.1) and waits for its values; also for the project's own runtime, whose
+/// settings name no endpoint.
 #[test]
-fn a_runtime_the_bar_is_connected_to_is_told_to_debug() {
+fn a_runtime_the_bar_is_connected_to_is_waited_for() {
     let state = ServerState::new();
     *state.controller.connection.write() = Some(Connection {
         id: 1,
@@ -106,14 +107,14 @@ fn a_runtime_the_bar_is_connected_to_is_told_to_debug() {
     let told = |snapshot: Value| unavailable_in(&state, snapshot)["message"].clone();
     assert_eq!(
         told(json!({ "runtimeMode": "online", "runtimeState": "stopped", "endpoint": ENDPOINT })),
-        "Debug the connected runtime to see live values."
+        "Waiting for the connected runtime's values."
     );
     assert_eq!(
         told(json!({
             "runtimeMode": "online", "runtimeState": "stopped", "endpoint": "",
             "projectEndpoint": ENDPOINT,
         })),
-        "Debug the connected runtime to see live values."
+        "Waiting for the connected runtime's values."
     );
     assert_eq!(
         told(json!({
@@ -121,8 +122,8 @@ fn a_runtime_the_bar_is_connected_to_is_told_to_debug() {
         })),
         "Connect to the selected runtime to see live values."
     );
-    // Catches a runtime that keeps debugging disabled told to Debug, which its bar disables: it
-    // is told why it has no session, with the state `Debugging disabled` (§4.4).
+    // Catches a connected runtime that keeps debugging disabled shown as without values: reading
+    // and writing its I/O over the connection needs no debugging (specification 11 §6.9.5).
     if let Some(connection) = state.controller.connection.write().as_mut() {
         connection.debug_disabled = true;
     }
@@ -132,8 +133,7 @@ fn a_runtime_the_bar_is_connected_to_is_told_to_debug() {
     );
     assert_eq!(
         disabled["message"],
-        "Remote debugging is disabled for this runtime. Set debug_enabled = true under \
-         [runtime.control] in its runtime.toml, restart the runtime, then connect again."
+        "Waiting for the connected runtime's values."
     );
-    assert_eq!(disabled["debugDisabled"], true);
+    assert_eq!(disabled["debugDisabled"], false);
 }

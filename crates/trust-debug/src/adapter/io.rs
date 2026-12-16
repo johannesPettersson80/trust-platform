@@ -68,7 +68,7 @@ impl DebugAdapter {
                 ..DispatchOutcome::default()
             };
         }
-        let event = self.event("stIoState", Some(super::io_values::display_io_state(&body)));
+        let event = self.event("stIoState", Some(body.shown()));
         DispatchOutcome {
             responses: vec![self.ok_response::<Value>(&request, None)],
             events: vec![event],

@@ -103,7 +103,7 @@ impl DebugAdapter {
         if let Ok(mut cache) = self.last_io_state.lock() {
             *cache = Some(body.clone());
         }
-        let shown = crate::adapter::io_values::display_io_state(&body);
+        let shown = body.shown();
         Some(self.event("stIoState", Some(shown)))
     }
 }

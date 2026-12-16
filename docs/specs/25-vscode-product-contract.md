@@ -731,6 +731,24 @@ README that passes fails the check until it is taken off the list.
   `Connect with an engineer token to write or force.` (§6.9).
 - Write, Force, and Release MUST use the attach-safe I/O request path for
   remote sessions.
+- Without a debug session, Live Values reads and writes the runtime that the
+  window is connected to (§6.1) over that connection, with the token that
+  Connect authenticated with, as CODESYS and TwinCAT offer Write Values and
+  Force Values after Login without a debugger (`liveIo` and `liveIoAct`,
+  §6.9). Its target is the runtime that the settings name online, at their
+  endpoint or, when they name none, at the project's own runtime's; another
+  runtime is never read over the window's connection. While the panel is
+  visible it asks `io.read` every 250 ms, one request at a time, and shows the
+  scan as a session's (§4.3). Write, Force and Release send `io.write`,
+  `io.force` and `io.unforce` for a direct address and `set`, `var.force` and
+  `var.unforce` for a global's row (specification 11 §6.8.1), once each; a
+  Write or a Force needs a value. The runtime decides by the token's role
+  (specification 11 §6.9.5): the I/O requests need no debugging, a global's
+  need the runtime's debug surface, and a refusal is the operation's error
+  with the runtime's words. The runtime status asks the target with the same
+  token, so the rows follow the role the writes are sent with, and says
+  `windowConnection`; the header then reads `Connected`. A read that gets no
+  answer is `connection_lost` and a refused read `request_failed` (§4.4).
 
 ### 4.2 Force safety and mutation feedback
 
@@ -832,9 +850,9 @@ README that passes fails the check until it is taken off the list.
   `Connect to the selected runtime to see live values.`, or, when that runtime
   answered Connect but keeps debugging disabled (§5.1), that reason and the
   state `Debugging disabled`; a runtime that the controller bar is connected
-  to (§6.1), whose connection is not a debug session, gets `Debug the
-  connected runtime to see live values.`, or, when it said at Connect that it
-  keeps debugging disabled, that reason and the state `Debugging disabled`;
+  to (§6.1) needs no session, since Live Values reads it over that connection
+  without debugging (§4.1), and gets `Waiting for the connected runtime's
+  values.` until its values arrive, also when it keeps debugging disabled;
   every other target, the Simulator among them, gets `Start the runtime to see
   live values.`
 - The language server reads a failed I/O state request of Live Values
@@ -857,7 +875,8 @@ README that passes fails the check until it is taken off the list.
     text>`, shown as the panel's status; the rows stay.
 - An attached session is `Connected`; its endpoint comes from the debug
   session. A reachable online target without an attached session is
-  `Not connected`, not `Running`. When that runtime answered Connect but keeps
+  `Not connected`, not `Running`, unless the window is connected to it, when
+  it is `Connected` (§4.1). When that runtime answered Connect but keeps
   debugging disabled, Live Values' state is `Debugging disabled` and the status
   bar reads `<runtime> · debugging disabled`, so neither says `connected` while
   the other says it is not.
@@ -2676,7 +2695,9 @@ the runtime lifecycle show of a runtime; the extension shows its answers.
   (an enabled Start, §6.6), the endpoint that selecting a target points the
   runtime settings at, and the runtime the status bar names connected
   (`selection`); the Live Values status with the row operations of §4.1 and
-  whether a Force must be armed (`liveValues`); the simulator's speed and its
+  whether a Force must be armed (`liveValues`); the I/O state of the runtime
+  that the window is connected to, and Write, Force and Release on it, without
+  a debug session (`liveIo`, `liveIoAct`, §4.1); the simulator's speed and its
   words (`speed`); the Connect check of §5.1 (`connect`); the kind of a
   failure from its text, or of a simulator Start whose session ended
   (`failure`, §5.10); what Live Values says when it has no session to read

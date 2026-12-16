@@ -88,6 +88,8 @@ pub(crate) mod credentials;
 mod run_targets;
 // The controller bar's session and checked control requests (specification 25 §6.1).
 mod runtime_controller;
+// Live Values over the window's connection, without a debug session (specification 25 §4.1).
+mod live_io;
 pub use run_targets::RUN_TARGET_COMMANDS;
 // The HMI Builder's project rules (specification 39): what the editor writes into a project and
 // checks before it writes.

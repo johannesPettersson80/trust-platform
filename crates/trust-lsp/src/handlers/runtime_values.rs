@@ -36,6 +36,9 @@ struct DebugScope {
 struct DebugVariable {
     name: String,
     value: String,
+    /// The handle that lists the variable's members, `0` for a value that has none.
+    #[serde(default)]
+    variables_reference: u32,
 }
 
 pub(crate) fn fetch_runtime_inline_values(
@@ -248,7 +251,9 @@ fn fetch_variables(
     let mut out = FxHashMap::default();
     for variable in variables {
         let name = variable.name.trim();
-        if name.is_empty() {
+        // A variable with members, such as a function block instance whose value is its type's
+        // name, has no value of its own to show (specification 14 §7.1.2).
+        if name.is_empty() || variable.variables_reference != 0 {
             continue;
         }
         out.entry(SmolStr::new(name)).or_insert(variable.value);

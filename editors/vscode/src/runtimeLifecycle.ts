@@ -753,7 +753,7 @@ function structuredTextSessionKey(session: vscode.DebugSession): string {
 }
 
 /** The I/O state that the debug adapter's `stIoState` event carries. The adapter writes it as Live Values shows it: values in
- * IEC text, types in capitals, the ADS tags apart (trust-debug `adapter/io_values.rs`, specification 25 §4.3); this keeps
+ * IEC text, types in capitals, the ADS tags apart (trust-runtime `io/live_rows.rs`, specification 25 §4.3); this keeps
  * only the entries of the event's shape. */
 export function normalizeIoState(value: unknown): IoState {
   if (!isRecord(value)) {

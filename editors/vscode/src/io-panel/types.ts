@@ -40,6 +40,9 @@ export type RuntimeStatusPayload = {
   projectEndpoint?: string;
   /** Whether the project's own runtime answers there, so that the Target picker offers it. */
   projectReachable?: boolean;
+  /** The window is connected to this target without a session: Live Values reads and writes over that connection
+   * (specification 25 §4.1). */
+  windowConnection?: boolean;
   access?: RuntimeAccessPayload;
   /** A Force on this target must be armed first (specification 25 §4.2), as the language server decides it. */
   forceRequiresArm?: boolean;

@@ -19,6 +19,16 @@ With nothing running, Live Values clears stale rows and explains that there is n
 simulator or connect a remote from the truST sidebar or Devices & Connections; lifecycle controls do not
 live inside the value-safety surface.
 
+## A connected runtime
+
+When the controller bar is **Connected** to the selected runtime, Live Values reads its I/O over that
+connection: no debug session is needed, and a runtime that keeps debugging disabled shows its values
+too. The values refresh four times a second while the panel is visible. **Write**, **Force** and
+**Release** go to the runtime with the token you connected with, and the runtime decides by that
+token's role: a viewer token reads, an engineer token also writes and forces. A global's row needs the
+runtime's debugging on, as a debug session does. If the runtime refuses an operation, Live Values shows
+its reason.
+
 ## Live I/O while it runs
 
 Once the simulator is running, the **I/O** tree fills in, grouped into **Inputs**, **Outputs**, and

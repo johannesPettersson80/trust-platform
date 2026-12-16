@@ -18,13 +18,15 @@
 //! - `trust-lsp.runTargets` `{ action: "controller" | "controllerConnect" | "controllerDisconnect" |
 //!   "controllerAct" | "controllerDeploy", … }`: the controller bar of the selected target, the
 //!   window's connection, the bar's checked control requests, and Download and Online Change (§6.1).
+//! - `trust-lsp.runTargets` `{ action: "liveIo" | "liveIoAct", … }`: Live Values read, written,
+//!   forced and released over the window's connection, without a debug session (§4.1).
 //!
 //! Each answer is an object with `ok`; a refused request answers `ok: false` and an `error` text.
 
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
-use super::runtime_controller;
+use super::{live_io, runtime_controller};
 use crate::state::ServerState;
 
 pub(super) mod connect;
@@ -84,7 +86,9 @@ fn run_targets(state: &ServerState, argument: Value) -> Result<Value, String> {
         "managed" | "managedOutcome" | "managedLogs" | "managedStopEndsSession" => {
             managed::answer(&action, argument)
         }
-        "liveValues" | "speed" => live_values::answer(&action, argument),
+        "liveValues" | "speed" => live_values::answer(state, &action, argument),
+        "liveIo" => live_io::read(state, argument),
+        "liveIoAct" => live_io::act(state, argument),
         "connect" | "failure" => connect::answer(state, &action, argument),
         "controller" => runtime_controller::answer(state, argument),
         "controllerConnect" => runtime_controller::connect(state, argument),

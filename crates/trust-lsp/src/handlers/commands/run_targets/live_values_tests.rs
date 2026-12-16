@@ -417,7 +417,8 @@ fn the_simulation_facts_of_a_status() {
 #[test]
 fn the_speed_of_a_runtime_that_does_not_answer() {
     let (_held, endpoint) = super::super::fake_runtime::closed_endpoint();
-    let unread = answer("speed", json!({ "endpoint": endpoint })).expect("an answer");
+    let state = crate::state::ServerState::new();
+    let unread = answer(&state, "speed", json!({ "endpoint": endpoint })).expect("an answer");
     assert_eq!(unread, json!({ "ok": true, "read": null }));
 }
 
@@ -456,4 +457,65 @@ fn the_speed_of_a_runtime_that_answers() {
     assert_eq!(*told.asked.borrow(), ["status tcp://10.0.0.2:9901 t0k"]);
     let silent = Told::default();
     assert_eq!(speed(&args, &silent), json!({ "ok": true, "read": null }));
+}
+
+/// Without a session, the window's connection to the target (§6.1) is the target Live Values reads
+/// (§4.1): it is probed and asked with the connection's token, also when the settings follow the
+/// project's own runtime or turned the endpoint off, and the status says `windowConnection` so the
+/// panel reads and writes over it; the runtime's role decides the rows. Catches a connected window
+/// whose Live Values stays `Not connected`, a status asked with another token than the one the
+/// writes are sent with, and a disabled endpoint setting that hides the connection.
+#[test]
+fn the_window_connection_is_read_as_the_target() {
+    let told = Told {
+        status: Some(json!({
+            "access": { "role": "engineer", "io": { "write": true, "force": true, "release": true } },
+        })),
+        reachable: true,
+        ..Told::default()
+    };
+    let mut args: LiveArgs = serde_json::from_value(json!({
+        "runtimeMode": "online",
+        "endpoint": "",
+        "endpointEnabled": false,
+        "projectEndpoint": "tcp://10.0.0.5:4840",
+    }))
+    .expect("the arguments");
+    args.window = Some("tcp://10.0.0.5:4840".to_owned());
+    args.auth_token = Some("connect-token".to_owned());
+    let (status, _) = live_values(&args, &told);
+    assert_eq!(
+        told.asked.borrow().as_slice(),
+        [
+            "probe tcp://10.0.0.5:4840",
+            "status tcp://10.0.0.5:4840 connect-token",
+            "ads tcp://10.0.0.5:4840",
+        ]
+    );
+    assert_eq!(status["windowConnection"], true);
+    assert_eq!(status["endpoint"], "tcp://10.0.0.5:4840");
+    assert_eq!(status["endpointConfigured"], false);
+    assert_eq!(status["endpointProbed"], true);
+    assert_eq!(status["runtimeState"], "stopped");
+    assert_eq!(status["running"], false);
+    assert_eq!(status["access"]["allowForce"], true);
+    assert_eq!(status["rows"]["inputs"]["live"]["write"], true);
+    assert_eq!(status["forceRequiresArm"], true);
+
+    // A session's own endpoint wins: the window's connection is not read beside it.
+    let mut args: LiveArgs = serde_json::from_value(json!({
+        "runtimeMode": "online",
+        "endpoint": "tcp://10.0.0.5:4840",
+        "session": { "request": "attach", "endpoint": "tcp://10.0.0.5:4840", "authToken": "debug-token" },
+    }))
+    .expect("the arguments");
+    args.window = Some("tcp://10.0.0.5:4840".to_owned());
+    let told = Told::default();
+    let (status, _) = live_values(&args, &told);
+    assert_eq!(status["windowConnection"], false);
+    assert_eq!(status["runtimeState"], "connected");
+    assert_eq!(
+        told.asked.borrow().as_slice(),
+        ["status tcp://10.0.0.5:4840 debug-token"]
+    );
 }

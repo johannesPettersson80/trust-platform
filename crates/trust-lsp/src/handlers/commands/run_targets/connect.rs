@@ -48,7 +48,7 @@ const IO_STATE: &str = "ioState";
 /// The message of an I/O state request with no session to ask, or whose session is gone.
 const NO_SESSION: &str = "No active Structured Text debug session.";
 /// What Live Values says when the connection under its I/O state request failed.
-const CONNECTION_LOST: &str =
+pub(in crate::handlers::commands) const CONNECTION_LOST: &str =
     "Live Values lost connection to the runtime. Restart or reconnect the runtime, then retry.";
 /// What a simulator Start says when its debug session ends while it settles.
 const SIMULATOR_STOPPED: &str =
@@ -260,7 +260,12 @@ pub(in crate::handlers::commands) fn authenticate(
 
 /// A failure: its kind and message, and the text it was read from and the endpoint it belongs to
 /// when there are such.
-fn failure_json(kind: &str, message: &str, detail: Option<&str>, endpoint: Option<&str>) -> Value {
+pub(in crate::handlers::commands) fn failure_json(
+    kind: &str,
+    message: &str,
+    detail: Option<&str>,
+    endpoint: Option<&str>,
+) -> Value {
     let mut failure = Map::new();
     failure.insert("kind".into(), json!(kind));
     failure.insert("message".into(), json!(message));

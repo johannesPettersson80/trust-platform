@@ -1083,7 +1083,9 @@ advertised known scope. Known names are case-insensitive `locals`, `globals`,
 `retain`, and `instances`; unknown scopes are ignored. Each requested
 variables result must contain a valid array of string name/value pairs. Names
 are trimmed, blank names are discarded, and duplicate names retain their first
-value. If any advertised locals/globals/retain scope cannot be fetched, the
+value. A variable with members, a nonzero `variablesReference` such as a
+function block instance whose value is its type's name (`TON`), has no value
+of its own and shows none; its members are values. If any advertised locals/globals/retain scope cannot be fetched, the
 entire runtime snapshot is rejected rather than mixing values from different
 runtime observations.
 

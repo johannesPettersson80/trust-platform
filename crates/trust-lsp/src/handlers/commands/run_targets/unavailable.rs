@@ -1,9 +1,9 @@
 //! What Live Values says when it has no session to read (specification 25 §4.4). A selected online
 //! runtime that the lifecycle does not name connected is told to Connect, or, when that runtime
 //! answered Connect but keeps debugging disabled, why it has no session, with the state `Debugging
-//! disabled`; one that the controller bar is connected to is told to Debug, since a connection is
-//! not a debug session (§6.1), unless it said at Connect that it keeps debugging disabled. Every
-//! other target, the Simulator among them, is told to Start.
+//! disabled`. One that the controller bar is connected to needs no session: Live Values reads it
+//! over the window's connection (§4.1), which needs no debugging either, so until its values
+//! arrive it is waiting for them. Every other target, the Simulator among them, is told to Start.
 //!
 //! - `unavailable` `{ snapshot }`, the lifecycle snapshot of `selection`, or that of a debug session
 //!   that just ended: `{ ok: true, message, debugDisabled }`.
@@ -20,8 +20,9 @@ use crate::state::ServerState;
 const START: &str = "Start the runtime to see live values.";
 /// What Live Values says of an online runtime without a session.
 const CONNECT: &str = "Connect to the selected runtime to see live values.";
-/// What Live Values says of a runtime that the controller bar is connected to, without a session.
-const DEBUG: &str = "Debug the connected runtime to see live values.";
+/// What Live Values says of a runtime that the controller bar is connected to, until its values
+/// arrive over the connection.
+const WAITING: &str = "Waiting for the connected runtime's values.";
 
 #[derive(Deserialize)]
 struct Args {
@@ -38,22 +39,20 @@ pub(super) fn answer(state: &ServerState, argument: Value) -> Result<Value, Stri
     // The settings name no endpoint while they follow the project's own runtime.
     let endpoint = non_blank(Some(snapshot.endpoint.as_str()))
         .or_else(|| non_blank(Some(snapshot.project_endpoint.as_str())));
-    let connection = state
+    let bar_connected = state
         .controller
         .connection
         .read()
-        .clone()
-        .filter(|connection| online && endpoint.as_deref() == Some(connection.endpoint.as_str()));
-    // A runtime that said at Connect that it keeps debugging disabled has no session to give.
-    let debug_disabled = debug_disabled
-        || connection
-            .as_ref()
-            .is_some_and(|connection| connection.debug_disabled);
-    let bar_connected = connection.is_some();
-    let message = if debug_disabled {
+        .as_ref()
+        .is_some_and(|connection| {
+            online && endpoint.as_deref() == Some(connection.endpoint.as_str())
+        });
+    // Live Values reads the connected runtime without debugging, so its setting does not apply.
+    let debug_disabled = debug_disabled && !bar_connected;
+    let message = if bar_connected {
+        WAITING
+    } else if debug_disabled {
         DEBUG_DISABLED
-    } else if bar_connected {
-        DEBUG
     } else if online {
         CONNECT
     } else {

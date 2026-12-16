@@ -334,6 +334,7 @@ export function run(): Promise<void> {
   require("./ads-multiport-live-values.test");
   require("./ads-discovery-results-rendered.test");
   require("./live-values-webview-interactions.test");
+  require("./live-values-connection-reader.test");
   require("./ads-tag-selection-interactions.test");
   require("./network-canvas-session-model.test");
   require("./network-canvas-fleet-identity.test");
