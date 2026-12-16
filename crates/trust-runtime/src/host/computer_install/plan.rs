@@ -5,7 +5,7 @@
 //! the signing-in user's own shell only starts it.
 
 use super::files::{project_folder, PROJECTS, UNIT_FILE};
-use super::target::{check_runtime_name, is_release_version, CONTROL_PORT};
+use super::target::{check_runtime_name, is_release_version, CONTROL_PORT, WEB_PORT};
 
 /// Where the releases are unpacked, one folder for each version.
 pub const RELEASES: &str = "/opt/trust/releases";
@@ -113,6 +113,8 @@ pub struct Inventory {
     pub runtimes: Vec<(String, Option<u16>)>,
     /// The runtimes whose service runs: an update stops and starts these and no other.
     pub active: Vec<String>,
+    /// The runtimes, each with the port of its `[runtime.web] listen` when it names one.
+    pub web: Vec<(String, Option<u16>)>,
 }
 
 /// The command, run as root, that prints the inventory: sections that start with `@`. It reads
@@ -132,6 +134,14 @@ for folder in /var/opt/trust/*/; do
 done
 echo @active
 systemctl list-units --plain --no-legend --state=active 'trust-runtime@*' 2>/dev/null
+echo @web
+for folder in /var/opt/trust/*/; do
+  if [ -f \"${folder}runtime.toml\" ]; then
+    name=${folder%/}; name=${name##*/}
+    listen=$(awk '/^[[:space:]]*\\[/ { web = ($0 ~ /^[[:space:]]*\\[runtime\\.web\\][[:space:]]*$/) }; web && /^[[:space:]]*listen[[:space:]]*=/ { print; exit }' \"${folder}runtime.toml\")
+    echo \"$name $listen\"
+  fi
+done
 echo @end
 ";
 
@@ -170,6 +180,12 @@ impl Inventory {
                             .push((name.to_string(), endpoint_port(endpoint)));
                     }
                 }
+                "web" => {
+                    let (name, listen) = line.split_once(' ').unwrap_or((line, ""));
+                    if check_runtime_name(name).is_ok() {
+                        inventory.web.push((name.to_string(), listen_port(listen)));
+                    }
+                }
                 "active" => {
                     // `trust-runtime@plc.service loaded active running truST runtime plc`
                     let unit = line.split_whitespace().next().unwrap_or("");
@@ -205,6 +221,33 @@ impl Inventory {
             .find(|port| !taken.contains(port))
             .unwrap_or(CONTROL_PORT)
     }
+
+    /// The port of a new runtime's web interface: 8080 for the first runtime of the computer,
+    /// otherwise the lowest port above it that no runtime names in its `[runtime.web] listen`. A
+    /// runtime that names none listens on 8080, the default, so it takes 8080.
+    #[must_use]
+    pub fn next_web_port(&self) -> u16 {
+        let taken: Vec<u16> = self
+            .runtimes
+            .iter()
+            .map(|(runtime, _)| {
+                self.web
+                    .iter()
+                    .find(|(name, _)| name == runtime)
+                    .and_then(|(_, port)| *port)
+                    .unwrap_or(WEB_PORT)
+            })
+            .collect();
+        (WEB_PORT..=u16::MAX)
+            .find(|port| !taken.contains(port))
+            .unwrap_or(WEB_PORT)
+    }
+}
+
+/// The port of a line `listen = "0.0.0.0:8080"`: the digits after the last colon.
+fn listen_port(line: &str) -> Option<u16> {
+    let value = line.split_once('=')?.1.trim().trim_matches(['"', '\'']);
+    value.rsplit_once(':')?.1.parse().ok()
 }
 
 /// The port of a line `endpoint = "tls://0.0.0.0:9901"`: the digits after the last colon of a

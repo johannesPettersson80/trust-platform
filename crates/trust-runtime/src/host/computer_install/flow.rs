@@ -232,6 +232,7 @@ fn install_on<R: Remote>(
         send(remote, io, &package, &stage, computer, staged)
     })?;
     let port = inventory.next_port();
+    let web_port = inventory.next_web_port();
     let (token, cert_sha256) = step(io, Step::Install, |_| {
         install_software(remote, &root, &version, &package, &stage, true, computer)?;
         if password.is_some() {
@@ -242,7 +243,7 @@ fn install_on<R: Remote>(
             remote,
             &stage,
             STAGED_RUNTIME_TOML,
-            runtime_toml(runtime, &token, port).as_bytes(),
+            runtime_toml(runtime, &token, port, web_port).as_bytes(),
             computer,
         )?;
         put(
@@ -340,12 +341,28 @@ fn update_on<R: Remote>(
         Ok(())
     })?;
     step(io, Step::Service, |_| {
-        succeeded(
+        let Err(error) = succeeded(
             root.run(remote, &switch_script(&version, &inventory.active))?,
             "switch",
             computer,
-        )
-        .map(drop)
+        ) else {
+            return Ok(());
+        };
+        // A switch that failed may have stopped the services and moved the link already: it goes
+        // back as a runtime that does not answer does, so no runtime stays stopped on the new
+        // release (TARGET-11, "Update").
+        let Some(previous) = &inventory.current else {
+            return Err(error);
+        };
+        match root
+            .run(remote, &switch_script(previous, &inventory.active))
+            .and_then(|output| succeeded(output, "switch", computer))
+        {
+            Ok(_) => Err(format!("{error}; {computer} runs truST {previous} again")),
+            Err(back) => Err(format!(
+                "{error}; going back to truST {previous} failed too: {back}"
+            )),
+        }
     })?;
     step(io, Step::Ready, |_| {
         for runtime in &inventory.active {

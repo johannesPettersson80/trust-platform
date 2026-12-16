@@ -56,10 +56,10 @@ pub fn listen_endpoint(port: u16) -> String {
 
 /// The runtime's first `runtime.toml`: its name; the control endpoint on the network at `port`, with the
 /// certificate that `trust-runtime tls generate` writes into the project's `.trust-runtime/tls/`
-/// (specification 11 §6.8.0b); the control token; discovery announced; and retained values kept
-/// in a file, so that the service's warm restart keeps them.
+/// (specification 11 §6.8.0b); the control token; the web interface at `web_port`; discovery
+/// announced; and retained values kept in a file, so that the service's warm restart keeps them.
 #[must_use]
-pub fn runtime_toml(runtime: &str, token: &str, port: u16) -> String {
+pub fn runtime_toml(runtime: &str, token: &str, port: u16, web_port: u16) -> String {
     let project = project_folder(runtime);
     let endpoint = listen_endpoint(port);
     format!(
@@ -82,6 +82,9 @@ pub fn runtime_toml(runtime: &str, token: &str, port: u16) -> String {
          mode = \"self-managed\"\n\
          cert_path = \"{project}/.trust-runtime/tls/cert.pem\"\n\
          key_path = \"{project}/.trust-runtime/tls/key.pem\"\n\
+         \n\
+         [runtime.web]\n\
+         listen = \"0.0.0.0:{web_port}\"\n\
          \n\
          [runtime.discovery]\n\
          enabled = true\n\
