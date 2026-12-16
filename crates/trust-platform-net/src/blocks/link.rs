@@ -812,6 +812,7 @@ impl Link {
             cycle,
             ends,
             data,
+            datagram: false,
         };
         self.happened.push(Happened::Bytes(bytes, pass.utc_us));
     }

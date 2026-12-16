@@ -1830,8 +1830,8 @@ is specific to boards.
   heartbeat it is `Configured`, and no draft.
 - A socket block of the running program (specification 49 §9; specification
   11 §6.8.1a, "Program socket blocks") is a connection of the type
-  `TCP client` or `TCP server`, named after its instance path, with the role
-  word `CLIENT` or `SERVER`. Its state is its link's, as a `Comm.Link` block
+  `TCP client`, `TCP server` or `UDP socket`, named after its instance path,
+  with the role word `CLIENT`, `SERVER` or `PEER`. Its state is its link's, as a `Comm.Link` block
   reads it: `Connecting` while a client connects or a server waits for a
   client, which the runtime observes, so it is drawn solid in the neutral tone
   and needs no attention; `Connected`; `Error` while the link is `Failed`,
@@ -1844,7 +1844,8 @@ is specific to boards.
   `What to check`, as specification 49 §7 gives them. Then come its link's
   counters (specification 49 §8 item 7): `Connections` and `Failures`;
   `Bytes`, what its connections carried each way, in the units of its
-  `Detail` (`1.2 MB in, 380 kB out`); and `Last in` and `Last out`, when
+  `Detail` (`1.2 MB in, 380 kB out`); for a UDP socket `Dropped`, the
+  datagrams it dropped; and `Last in` and `Last out`, when
   bytes last went each way, in UTC with microseconds
   (`2026-12-13T10:15:42.123456Z`), as the traffic gives a piece's time, once
   bytes went that way, each time under its label on the inspector's whole

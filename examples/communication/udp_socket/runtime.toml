@@ -1,0 +1,90 @@
+## runtime.toml: the runtime's settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/
+## Identifies the file format of this `runtime.toml`.
+[bundle]
+version = 1
+
+## The resource this runtime runs.
+[resource]
+name = "TankRes"
+cycle_interval_ms = 100
+
+## How tools such as `trust-runtime ctl` and the VS Code extension reach this runtime.
+[runtime.control]
+mode = "production"
+debug_enabled = false
+
+# What the program's socket blocks may reach: both sockets receive on this computer's loopback
+# address only, and each sends to the other's port. Anything else is refused.
+## What the program's TCP and UDP blocks may reach.
+[runtime.sockets]
+connect = ["127.0.0.1:4001", "127.0.0.1:4002"]
+listen = ["127.0.0.1:4001", "127.0.0.1:4002"]
+
+## The built-in web server.
+[runtime.web]
+enabled = false
+listen = "127.0.0.1:8080"
+auth = "local"
+tls = false
+
+## The certificate set that the web server and the mesh use for TLS.
+[runtime.tls]
+mode = "disabled"
+require_remote = false
+
+## How this runtime announces itself on the local network with mDNS and finds other runtimes.
+[runtime.discovery]
+enabled = false
+service_name = "truST"
+advertise = false
+interfaces = []
+
+## The runtime-to-runtime mesh, built on Zenoh.
+[runtime.mesh]
+enabled = false
+listen = "0.0.0.0:5200"
+tls = false
+publish = []
+
+## The OPC UA server.
+[runtime.opcua]
+enabled = false
+listen = "0.0.0.0:4840"
+endpoint_path = "/"
+namespace_uri = "urn:trust:runtime"
+publish_interval_ms = 250
+max_nodes = 128
+expose = []
+security_policy = "basic256sha256"
+security_mode = "sign_and_encrypt"
+allow_anonymous = false
+
+## The historian.
+[runtime.observability]
+enabled = false
+sample_interval_ms = 1000
+mode = "all"
+include = []
+history_path = "history/historian.jsonl"
+max_entries = 20000
+prometheus_enabled = true
+prometheus_path = "/metrics"
+
+## How much the runtime writes to its log.
+[runtime.log]
+level = "info"
+
+## How the values of `RETAIN` variables are kept across a restart or a power loss.
+[runtime.retain]
+mode = "none"
+save_interval_ms = 1000
+
+## Supervises the scan time and acts when a scan takes too long or hangs.
+[runtime.watchdog]
+enabled = false
+timeout_ms = 1000
+action = "halt"
+
+## What the runtime does when the program faults.
+[runtime.fault]
+policy = "halt"

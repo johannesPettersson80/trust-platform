@@ -45,10 +45,14 @@ pub struct Bytes {
     pub direction: Direction,
     /// The cycle they belong to.
     pub cycle: u64,
-    /// The connection they went on: its packets in the pcapng file go between these ends.
+    /// The connection they went on: its packets in the pcapng file go between these ends. For a
+    /// UDP datagram, the socket's end and where the datagram came from or went to.
     pub ends: Ends,
     /// The bytes.
     pub data: Vec<u8>,
+    /// They are a UDP datagram, which is a piece also without bytes (§8 item 3), and whose peer
+    /// `comm.traffic` gives.
+    pub datagram: bool,
 }
 
 /// What a piece holds.
@@ -82,7 +86,7 @@ impl Piece {
         }
     }
 
-    /// Whether it holds no bytes: an event.
+    /// Whether it holds no bytes: an event, or a UDP datagram without bytes.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -140,9 +144,10 @@ impl Traffic {
         }
     }
 
-    /// Keeps `bytes`, which went at `time_us`, as piece `seq`. Nothing that went is no piece.
+    /// Keeps `bytes`, which went at `time_us`, as piece `seq`. A UDP datagram without bytes is a
+    /// piece too (§8 item 3); nothing else that went without bytes is one.
     pub fn bytes(&mut self, seq: u64, time_us: u64, bytes: Bytes) {
-        if bytes.data.is_empty() {
+        if bytes.data.is_empty() && !bytes.datagram {
             return;
         }
         self.keep(Piece {

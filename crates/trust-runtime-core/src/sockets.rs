@@ -20,6 +20,7 @@ pub mod link;
 pub mod pcapng;
 pub mod server;
 pub mod traffic;
+pub mod udp;
 
 /// The host of a `connect` entry (§3 item 1).
 #[derive(Debug, Clone, PartialEq, Eq)]

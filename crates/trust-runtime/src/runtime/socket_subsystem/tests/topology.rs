@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use trust_runtime_core::sockets::cause::Cause;
-use trust_runtime_core::sockets::client::LinkState;
+use trust_runtime_core::sockets::client::{BlockKind, LinkState};
 use trust_runtime_core::sockets::history::Counts;
 use trust_runtime_core::sockets::{ConnectEntry, SocketAllowList};
 
@@ -58,8 +58,9 @@ fn client(target: Option<u16>, state: LinkState, detail: &str) -> LinkView {
     LinkView {
         link: "tcp:P1.c".into(),
         path: "P1.c".into(),
-        serves: false,
+        kind: BlockKind::TcpClient,
         target: target.map(|port| ("127.0.0.1".to_string(), port)),
+        remote: None,
         state: Some(state),
         last_error: String::new(),
         cause: Cause::None,
@@ -75,8 +76,9 @@ fn server() -> LinkView {
     LinkView {
         link: "tcp_server:P1.s".into(),
         path: "P1.s".into(),
-        serves: true,
+        kind: BlockKind::TcpServer,
         target: None,
+        remote: None,
         state: Some(LinkState::Disabled),
         last_error: String::new(),
         cause: Cause::None,

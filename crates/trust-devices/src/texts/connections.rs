@@ -28,6 +28,7 @@ pub fn protocol_name(protocol: &str) -> String {
         "service" => "Rust service",
         "tcp" => "TCP client",
         "tcp_server" => "TCP server",
+        "udp" => "UDP socket",
         _ => return protocol.replace('_', " "),
     };
     name.to_owned()
@@ -93,6 +94,8 @@ pub const ROW_CONNECTIONS: &str = "Connections";
 pub const ROW_FAILURES: &str = "Failures";
 /// The row of the bytes a socket block's connections carried each way.
 pub const ROW_BYTES: &str = "Bytes";
+/// The row of the datagrams a UDP socket dropped (specification 49 §6 item 2).
+pub const ROW_DROPPED: &str = "Dropped";
 /// The row of when bytes last went in on a socket block's connections.
 pub const ROW_LAST_IN: &str = "Last in";
 /// The row of when bytes last went out.

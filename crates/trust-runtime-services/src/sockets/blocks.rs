@@ -1,7 +1,9 @@
-//! The TCP socket blocks of a program on a device that has its own network (specification 49 §2,
-//! §4, §5, §8 and §10 item 2). The rules, the events and the traffic are the portable core's, as on
-//! a computer; the device gives the connections, which its network steps between the scans, and
-//! this module runs each block's rules once a scan, after the inputs are read.
+//! The socket blocks of a program on a device that has its own network (specification 49 §2, §4 to
+//! §6, §8 and §10 item 2). The rules, the events and the traffic are the portable core's, as on a
+//! computer; the device gives the connections, which its network steps between the scans, and
+//! this module runs each block's rules once a scan, after the inputs are read. A device runs the
+//! TCP blocks over its network; a `UdpSocket` fails with the reason its connection gives
+//! ([`BlockConnection::open`]).
 
 mod block;
 mod members;
@@ -9,8 +11,10 @@ mod no_network;
 mod program;
 
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::vec::Vec;
 
+use trust_runtime_core::sockets::cause::{self, Failure};
 use trust_runtime_core::sockets::client::Carried;
 use trust_runtime_core::sockets::history::Record;
 use trust_runtime_core::sockets::link::{Happened, Last, Timing};
@@ -31,6 +35,22 @@ pub trait BlockConnection {
     /// Serves one client on `local_host` and `port`, as a `TcpServer` does, closing its client's
     /// connection on another address first. An empty `local_host` is every interface.
     fn listen(&mut self, local_host: &str, port: u16, timing: Timing);
+
+    /// Opens a UDP socket on `local_host`, empty for every interface, and `port`, as a `UdpSocket`
+    /// does, closing the socket on another address first (§6 item 1). A device that cannot open
+    /// the socket at all gives its reason, which the block reports as its failure; a device that
+    /// runs no UDP socket yet says so, which this default does.
+    ///
+    /// # Errors
+    ///
+    /// The failure of a device that cannot open the socket.
+    fn open(&mut self, local_host: &str, port: u16, _timing: Timing) -> Result<(), Failure> {
+        let place = cause::listening_on(local_host, port);
+        Err(Failure::other(
+            &format!("open a socket on {place}"),
+            "this device does not run UDP sockets yet",
+        ))
+    }
 
     /// Gives the times the attempts and the connection follow from now on.
     fn set_timing(&mut self, timing: Timing);
@@ -137,15 +157,8 @@ impl DeviceBlocks {
         let found = self.blocks.get_or_insert_with(|| {
             program::blocks_of(&*program)
                 .into_iter()
-                .map(|(path, at, serves)| {
-                    Block::new(
-                        &*program,
-                        &path,
-                        &at,
-                        serves,
-                        self.limits,
-                        &mut *self.network,
-                    )
+                .map(|(path, at, kind)| {
+                    Block::new(&*program, &path, &at, kind, self.limits, &mut *self.network)
                 })
                 .collect()
         });

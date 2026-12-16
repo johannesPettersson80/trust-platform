@@ -13,7 +13,7 @@ use rustc_hash::FxHashMap;
 use smol_str::SmolStr;
 use tokio::runtime::Runtime;
 use trust_runtime_core::sockets::cause::{Cause, Failure};
-use trust_runtime_core::sockets::client::LinkState;
+use trust_runtime_core::sockets::client::{BlockKind, LinkState};
 use trust_runtime_core::sockets::diagnose::{Probe, Report, Resolution};
 use trust_runtime_core::sockets::history::Counts;
 use trust_runtime_core::sockets::SocketAllowList;
@@ -64,8 +64,9 @@ fn failing_client(port: u16) -> (TrafficStore, Arc<Turn>, SocketAllowList) {
     store.show(vec![LinkView {
         link: SmolStr::new(LINK),
         path: SmolStr::new("P1.c"),
-        serves: false,
+        kind: BlockKind::TcpClient,
         target: Some(("127.0.0.1".to_string(), port)),
+        remote: None,
         state: Some(LinkState::Failed),
         last_error: format!("connection refused by 127.0.0.1:{port}"),
         cause: Cause::Refused,

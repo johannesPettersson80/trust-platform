@@ -9,7 +9,7 @@ use smol_str::SmolStr;
 use trust_runtime_core::native::memory::Place;
 use trust_runtime_core::sockets::buffer::{self, Buffer, OutOfReach, IN_OUT_SIZE};
 use trust_runtime_core::sockets::cause::TEXT_LENGTH;
-use trust_runtime_core::sockets::client::{Inputs, LinkState, Outputs};
+use trust_runtime_core::sockets::client::{BlockKind, Inputs, LinkState, Outputs};
 use trust_runtime_core::sockets::link::Timing;
 use trust_runtime_core::value::{format_user_value, Duration as PlcTime, EnumValue, Value};
 
@@ -28,6 +28,7 @@ pub(super) struct Members {
     host: Option<Located>,
     local_host: Option<Located>,
     port: Option<Located>,
+    local_port: Option<Located>,
     timeout: Option<Located>,
     retry_time: Option<Located>,
     keep_alive: Option<Located>,
@@ -57,6 +58,7 @@ impl Members {
             host: member("Host"),
             local_host: member("LocalHost"),
             port: member("Port"),
+            local_port: member("LocalPort"),
             timeout: member("Timeout"),
             retry_time: member("RetryTime"),
             keep_alive: member("KeepAlive"),
@@ -79,9 +81,13 @@ impl Members {
     }
 
     /// What the program's calls left in the block (§4 item 1); a server's host is its `LocalHost`
-    /// (§5 item 1).
-    pub(super) fn inputs<P: BlockProgram + ?Sized>(&self, program: &P, serves: bool) -> Inputs {
-        let host = if serves { self.local_host } else { self.host };
+    /// (§5 item 1), and a UDP socket's host and port its `LocalHost` and `LocalPort` (§6 item 1).
+    pub(super) fn inputs<P: BlockProgram + ?Sized>(&self, program: &P, kind: BlockKind) -> Inputs {
+        let (host, port) = match kind {
+            BlockKind::TcpClient => (self.host, self.port),
+            BlockKind::TcpServer => (self.local_host, self.port),
+            BlockKind::UdpSocket => (self.local_host, self.local_port),
+        };
         Inputs {
             calls: count(program, self.calls),
             enable: matches!(read(program, self.enable), Some(Value::Bool(true))),
@@ -89,7 +95,7 @@ impl Members {
                 Some(Value::String(host)) => host.trim().to_string(),
                 _ => String::new(),
             },
-            port: match read(program, self.port) {
+            port: match read(program, port) {
                 Some(Value::UInt(port)) => port,
                 _ => 0,
             },
@@ -135,12 +141,12 @@ impl Members {
         &self,
         program: &mut P,
         outputs: &Outputs,
-        serves: bool,
+        kind: BlockKind,
         state_type: Option<&SmolStr>,
         error_type: Option<&SmolStr>,
     ) {
         write(program, self.connected, &Value::Bool(outputs.connected));
-        if serves {
+        if kind == BlockKind::TcpServer {
             let (host, port) = outputs.client.map_or_else(
                 || (SmolStr::default(), 0),
                 |client| (SmolStr::new(client.ip().to_string()), client.port()),

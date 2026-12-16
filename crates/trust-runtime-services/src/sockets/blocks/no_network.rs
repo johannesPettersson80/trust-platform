@@ -51,6 +51,10 @@ impl BlockConnection for Unserved {
         self.fail();
     }
 
+    fn open(&mut self, _local_host: &str, _port: u16, _timing: Timing) -> Result<(), Failure> {
+        Err(Failure::no_network())
+    }
+
     fn set_timing(&mut self, _timing: Timing) {}
 
     fn close(&mut self) -> Last {

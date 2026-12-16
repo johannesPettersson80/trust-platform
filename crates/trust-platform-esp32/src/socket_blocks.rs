@@ -1,7 +1,7 @@
-//! The sockets a program's TCP blocks take from the C6's network when it loads (specification 49
-//! §10 item 2; specification 34 MEM-12 and Appendix D.2): one socket for each block, and one more for
-//! a program with a `TcpServer`, at most the chip file's number, and the memory the blocks' traffic
-//! may take, which the load checks against the memory left.
+//! The sockets a program's socket blocks take from the C6's network when it loads (specification 49
+//! §10 item 2; specification 34 MEM-12 and Appendix D.2): one socket for each block, a `UdpSocket`
+//! too, and one more for a program with a `TcpServer`, at most the chip file's number, and the
+//! memory the blocks' traffic may take, which the load checks against the memory left.
 
 use trust_runtime_services::sockets::blocks::{BlockCount, DeviceBlocks};
 

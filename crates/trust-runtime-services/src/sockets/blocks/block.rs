@@ -1,6 +1,6 @@
-//! One `Comm.TcpClient` or `Comm.TcpServer` of the program: its rules, its connection, and what its
-//! link records and its traffic keeps (specification 49 §4, §5 and §8). The rules are the portable
-//! core's, as on a computer; the connection is the chip network's.
+//! One `Comm.TcpClient`, `Comm.TcpServer` or `Comm.UdpSocket` of the program: its rules, its
+//! connection, and what its link records and its traffic keeps (specification 49 §4 to §6 and §8).
+//! The rules are the portable core's, as on a computer; the connection is the chip network's.
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use smol_str::SmolStr;
 use trust_runtime_core::sockets::buffer::OutOfReach;
 use trust_runtime_core::sockets::cause::{BufferName, Failure};
-use trust_runtime_core::sockets::client::{Client, Event, Inputs, Order, Request};
+use trust_runtime_core::sockets::client::{BlockKind, Client, Event, Inputs, Order, Request};
 use trust_runtime_core::sockets::history::{History, Record};
 use trust_runtime_core::sockets::link::{Happened, Last, Timing};
 use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
@@ -27,8 +27,8 @@ enum Kept {
 
 /// A block of the program: where its members lie, its rules' state and its connection.
 pub(super) struct Block {
-    /// Whether it is a server (§5).
-    serves: bool,
+    /// Which block it is (§2).
+    kind: BlockKind,
     members: Members,
     /// The enumerations its `State` and its `ErrorID` are of, which a written value names.
     state_type: Option<SmolStr>,
@@ -49,32 +49,32 @@ pub(super) struct Block {
 }
 
 impl Block {
-    /// The block at `at`, named `path`, a server when `serves`, keeping the traffic within
-    /// `limits`, with the next connection of `network`.
+    /// The block at `at`, named `path`, of the kind `kind`, keeping the traffic within `limits`,
+    /// with the next connection of `network`.
     pub(super) fn new<P: BlockProgram + ?Sized>(
         program: &P,
         path: &str,
         at: &Located,
-        serves: bool,
+        kind: BlockKind,
         limits: Limits,
         network: &mut dyn BlockNetwork,
     ) -> Self {
         let members = Members::of(program, at);
         let times = members.timing(program);
-        let (client, kind) = if serves {
-            (Client::server(), "tcp_server")
-        } else {
-            (Client::default(), "tcp")
+        let client = match kind {
+            BlockKind::TcpClient => Client::default(),
+            BlockKind::TcpServer => Client::server(),
+            BlockKind::UdpSocket => Client::udp(),
         };
         Self {
-            serves,
+            kind,
             state_type: members.state_type(program),
             error_type: members.error_type(program),
             members,
             client,
             connection: network.connection(times.clone()),
             times,
-            history: History::new(format!("{kind}:{path}")),
+            history: History::new(format!("{}:{path}", kind.link_kind())),
             records: Vec::new(),
             to_keep: Vec::new(),
             traffic: Traffic::new(limits),
@@ -108,31 +108,31 @@ impl Block {
         }
     }
 
-    /// Takes what the link recorded by `now` into the block's records, and into its traffic at
-    /// `time_us` (§8 items 2 and 3).
-    pub(super) fn place_records(&mut self, now: u64, time_us: u64) {
-        for record in self.history.take(now) {
-            self.to_keep.push(Kept::Event(record.clone(), time_us));
-            self.records.push(record);
+    /// Takes what the link recorded by `now` into the block's records, and the events that its
+    /// traffic keeps into the traffic, each at the time the connection did it (§8 items 2 and 3).
+    pub(super) fn place_records(&mut self, now: u64) {
+        self.records.extend(self.history.take(now));
+        for (record, time_us) in self.history.take_traffic(now) {
+            self.to_keep.push(Kept::Event(record, time_us));
         }
     }
 
     /// Notes at `now` what the block's connection did since the scan took it last, in the order it
-    /// happened: its link notes each event and each client its port turned away, whose records the
-    /// traffic keeps at their time, and the traffic keeps each piece of bytes, which the link
-    /// counts (§5 item 1, §8 items 2, 3 and 7). The events, for the block's rules.
+    /// happened: its link notes each event and each client its port turned away at its time, and
+    /// the traffic keeps each piece of bytes, which the link counts (§5 item 1, §8 items 2, 3 and
+    /// 7). The events, for the block's rules.
     fn note_happened(&mut self, happened: Vec<Happened>, now: u64) -> Vec<Event> {
         let mut events = Vec::new();
         for item in happened {
             match item {
                 Happened::Event(event, time_us) => {
-                    self.history.note(&event, now);
-                    self.place_records(now, time_us);
+                    self.history.note(&event, now, time_us);
+                    self.place_records(now);
                     events.push(event);
                 }
                 Happened::TurnedAway(ends, time_us) => {
-                    self.history.turned_away(ends, now);
-                    self.place_records(now, time_us);
+                    self.history.turned_away(ends, now, time_us);
+                    self.place_records(now);
                 }
                 Happened::Bytes(bytes, time_us) => {
                     self.history
@@ -145,14 +145,13 @@ impl Block {
     }
 
     /// Ends the block as the program ends: its connection closes, and its link records its last
-    /// events at `now` (§8 item 2), which the traffic keeps at `utc_us` too.
+    /// events at `now` (§8 item 2), noted at `utc_us`, which the traffic keeps too (§8 item 3).
     pub(super) fn finish(&mut self, now: u64, utc_us: u64) {
         let last = self.connection.close();
         self.note_happened(last.happened, now);
-        for record in self.history.finish(now, last.carried) {
-            self.to_keep.push(Kept::Event(record.clone(), utc_us));
-            self.records.push(record);
-        }
+        let records = self.history.finish(now, utc_us, last.carried);
+        self.records.extend(records);
+        self.place_records(now);
     }
 
     /// Runs the block once, after the inputs are read and before the program runs (§4 item 2):
@@ -161,7 +160,7 @@ impl Block {
     /// the scan's time in milliseconds on the device's clock, `utc_us` the time of day in
     /// microseconds since 1970 that its own orders carry in the traffic.
     pub(super) fn run<P: BlockProgram + ?Sized>(&mut self, program: &mut P, now: u64, utc_us: u64) {
-        let inputs = self.members.inputs(&*program, self.serves);
+        let inputs = self.members.inputs(&*program, self.kind);
         if !self.client.started(&inputs) {
             return;
         }
@@ -181,9 +180,10 @@ impl Block {
             self.connection.close()
         };
         let earlier = self.note_happened(last.happened, now);
-        self.history.order(&order, now, last.carried);
         // A close the order makes is the program's, at the scan's time (§8 item 3).
-        self.place_records(now, utc_us);
+        self.history.order(&order, now, utc_us, last.carried);
+        self.place_records(now);
+        let mut refused = None;
         match order {
             Order::Keep | Order::Close => {
                 // A kept connection goes on with the timing that the inputs give now.
@@ -200,8 +200,18 @@ impl Block {
                 self.connection.listen(&host, port, times.clone());
                 self.times = times;
             }
+            Order::Open { host, port } => {
+                // A device that cannot open the socket says why at once (§6 item 1).
+                refused = self
+                    .connection
+                    .open(&host, port, times.clone())
+                    .err()
+                    .map(|failure| Happened::Event(Event::Failed(failure), utc_us));
+                self.times = times;
+            }
         }
-        let happened = self.connection.take_happened();
+        let mut happened = self.connection.take_happened();
+        happened.extend(refused);
         let later = self.note_happened(happened, now);
         let earlier = if kept { earlier } else { Vec::new() };
         for event in earlier.into_iter().chain(later) {
@@ -214,7 +224,7 @@ impl Block {
             self.members.write(
                 program,
                 &outputs,
-                self.serves,
+                self.kind,
                 self.state_type.as_ref(),
                 self.error_type.as_ref(),
             );

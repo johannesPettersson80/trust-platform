@@ -268,6 +268,10 @@ a computer ([Comm library](../develop/libraries/comm.md); the example
   over more scans, and each block keeps its newest 512 bytes of traffic in at most 8 pieces:
   `trust-runtime ctl traffic <link>` reads them.
 
+A `Comm.UdpSocket` does not run on a chip yet. Its block fails with `Other` and the text `open a
+socket on <where it receives>: this device does not run UDP sockets yet`, and on a chip without a
+network with `NoNetwork`, like every block there. The load counts it among the blocks.
+
 An online change closes the program's connections, and its blocks connect again once the change is
 in. `trust-runtime ctl diagnose` does not test a chip's links yet.
 

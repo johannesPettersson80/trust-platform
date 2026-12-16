@@ -18,6 +18,8 @@ mod composed_overlap;
 mod opcua_example;
 #[path = "communication_examples_cli/tcp_examples.rs"]
 mod tcp_examples;
+#[path = "communication_examples_cli/udp_example.rs"]
+mod udp_example;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

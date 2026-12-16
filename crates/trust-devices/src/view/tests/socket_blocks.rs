@@ -47,10 +47,10 @@ fn block(
         health,
         detail,
     );
-    let (kind, role) = if protocol == "tcp" {
-        ("client", "client")
-    } else {
-        ("service", "server")
+    let (kind, role) = match protocol {
+        "tcp" => ("client", "client"),
+        "udp" => ("peer", "peer"),
+        _ => ("service", "server"),
     };
     endpoint["kind"] = json!(kind);
     endpoint["role"] = json!(role);
@@ -255,6 +255,62 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
         (&[Mark::Disabled][..], Look::Pending)
     );
     assert_eq!(rows(switched_off)[2], ("State", "Disabled · switched off"));
+}
+
+#[test]
+fn a_udp_socket_is_a_peer_that_shows_the_datagrams_it_dropped() {
+    // Specification 25 §5.13: a UDP socket is a connection of the type `UDP socket` with the role
+    // word PEER, whose inspector shows its link's counters (specification 49 §8 item 7) with
+    // `Dropped`, the datagrams it dropped, between `Bytes` and the times. Catches the raw word
+    // `udp`, a role other than PEER, and the dropped datagrams left out or counted as failures.
+    assert_eq!(protocol_name("udp"), "UDP socket");
+    let view = peer_view(
+        topology_of(
+            vec![block(
+                "udp",
+                "Main.Tank.Asker",
+                "connected",
+                "127.0.0.1, port 4001, open 5 s, 120 B in, 40 B out, 3 datagrams dropped",
+                json!({
+                    "connections": 1,
+                    "failures": 0,
+                    "dropped": 3,
+                    "bytes_in": 120,
+                    "bytes_out": 40,
+                    "last_in_us": LAST_IN_US,
+                    "last_out_us": LAST_OUT_US
+                }),
+                None,
+            )],
+            Vec::new(),
+            Vec::new(),
+        ),
+        None,
+        plain(),
+    );
+    let socket = connection(&view, "Main.Tank.Asker");
+    assert_eq!(
+        (socket.protocol_name.as_str(), socket.role_word.as_str()),
+        ("UDP socket", "PEER")
+    );
+    assert_eq!(
+        rows(socket),
+        [
+            ("Protocol", "UDP socket"),
+            ("Role", "PEER"),
+            (
+                "State",
+                "Connected · 127.0.0.1, port 4001, open 5 s, 120 B in, 40 B out, 3 datagrams dropped"
+            ),
+            ("Link", "udp:Main.Tank.Asker"),
+            ("Connections", "1"),
+            ("Failures", "0"),
+            ("Bytes", "120 B in, 40 B out"),
+            ("Dropped", "3"),
+            ("Last in", LAST_IN),
+            ("Last out", LAST_OUT),
+        ]
+    );
 }
 
 #[test]

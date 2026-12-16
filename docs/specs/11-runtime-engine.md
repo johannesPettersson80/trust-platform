@@ -5862,16 +5862,18 @@ topology lists no service clients, since it has no runtime evidence.
 A running computer runtime's topology lists each socket block of its program among its endpoints,
 after its service clients, so that Devices & Connections shows the block like any other link
 (specification 49 §9, specification 42 §2): a `TcpClient` with kind `client`, protocol `tcp` and
-role `client`, and a `TcpServer` with kind `service`, protocol `tcp_server` and role `server`, in
-the order of their links' names. Each is named after the block's instance path
+role `client`, a `TcpServer` with kind `service`, protocol `tcp_server` and role `server`, and a
+`UdpSocket` with kind `peer`, protocol `udp` and role `peer`, in the order of their links' names. Each is named after the block's instance path
 (`Main.Logix.Client`), with the ID `endpoint:<runtime>:<link>`, `<link>` being its link's name
 (`endpoint:plc:tcp:Main.Logix.Client`), which its `params` hold as `link`: the name that a
 `Comm.Link` block and the `comm.traffic` request take. Its `address` is where the block connects,
 its `Host` and `Port` (`10.0.0.5:44818`), or where it listens, its `LocalHost` and `Port`, with
-`0.0.0.0` for every interface (`0.0.0.0:2000`). Its `live` payload holds its link's counters
-(specification 49 §8 item 7): `connections` and `failures`, `bytes_in` and `bytes_out`, and, once
-bytes went that way, `last_in_us` and `last_out_us`, when they last went in and out, in
-microseconds since 1970 (UTC), as `comm.traffic` gives a piece's time. While the block has a latest
+`0.0.0.0` for every interface (`0.0.0.0:2000`), or for a `UdpSocket` where it receives, its
+`LocalHost` and `LocalPort` (`0.0.0.0:5005`). Its `live` payload holds its link's counters
+(specification 49 §8 item 7): `connections` and `failures`, `bytes_in` and `bytes_out`, for a
+`UdpSocket` also `dropped`, the datagrams it dropped, and, once bytes went that way,
+`last_in_us` and `last_out_us`, when they last went in and out, in microseconds since 1970 (UTC),
+as `comm.traffic` gives a piece's time. While the block has a latest
 error, the payload also holds it (specification 49 §7): the block's `LastError` as `last_error`, the
 name its cause has in `Comm.SocketError` as `cause` (`Refused`), and what to check as `check`
 (`nothing listens on that port of the host: …`). For example `{"connections": 3, "failures": 37,

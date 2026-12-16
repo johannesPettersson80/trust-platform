@@ -4,7 +4,7 @@
 
 use alloc::format;
 use alloc::string::String;
-use core::net::Ipv4Addr;
+use core::net::{Ipv4Addr, SocketAddrV4};
 
 /// The longest text a block's `LastError` holds (§7 item 3).
 pub const TEXT_LENGTH: usize = 120;
@@ -223,11 +223,13 @@ pub enum BufferName {
     Tx,
 }
 
-/// A failure of a socket block: its cause and its text, cut to [`TEXT_LENGTH`] characters.
+/// A failure of a socket block: its cause and its text, cut to [`TEXT_LENGTH`] characters, and for
+/// a failed attempt the address it tried last.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
     cause: Cause,
     text: String,
+    address: Option<SocketAddrV4>,
 }
 
 impl Failure {
@@ -237,6 +239,7 @@ impl Failure {
         Self {
             cause,
             text: text.chars().take(TEXT_LENGTH).collect(),
+            address: None,
         }
     }
 
@@ -252,6 +255,22 @@ impl Failure {
         &self.text
     }
 
+    /// The address and port that the failed attempt tried last, whose failure this is; none when
+    /// it tried no address, as when its name did not resolve (§8 item 2).
+    #[must_use]
+    pub const fn address(&self) -> Option<SocketAddrV4> {
+        self.address
+    }
+
+    /// The same failure, of an attempt that tried `address` last.
+    #[must_use]
+    pub fn at(self, address: SocketAddrV4) -> Self {
+        Self {
+            address: Some(address),
+            ..self
+        }
+    }
+
     /// The same failure, its text ending with the operating system's own code, as a computer's
     /// texts of the causes the operating system reported end (§7 item 2). The code stays whole: a
     /// text too long for both is cut before it, with `...` (§7 item 3).
@@ -265,10 +284,7 @@ impl Failure {
             let head: String = self.text.chars().take(room - CUT.len()).collect();
             format!("{head}{CUT}{end}")
         };
-        Self {
-            cause: self.cause,
-            text,
-        }
+        Self { text, ..self }
     }
 
     /// `connect` allows no entry for the host and the port.
@@ -301,10 +317,20 @@ impl Failure {
     /// A server's `LocalHost` `0.0.0.0`, which is no address of the computer (§5 item 1).
     #[must_use]
     pub fn unspecified_local_host() -> Self {
+        Self::not_local("0.0.0.0")
+    }
+
+    /// A `LocalHost` that is no address of the computer: `0.0.0.0`, or for a UDP socket with
+    /// `LocalPort` 0, which needs no entry of `listen`, a text that is no IPv4 address (§5 item 1,
+    /// §6 item 1).
+    #[must_use]
+    pub fn not_local(local_host: &str) -> Self {
         Self::new(
             Cause::NotAllowed,
-            "not allowed: LocalHost 0.0.0.0 is no address of this computer; leave LocalHost empty \
-             for every interface",
+            &format!(
+                "not allowed: LocalHost {local_host} is no address of this computer; leave \
+                 LocalHost empty for every interface"
+            ),
         )
     }
 
@@ -447,6 +473,15 @@ impl Failure {
         )
     }
 
+    /// A UDP socket's `TxLength` of `length` bytes, more than one IPv4 datagram carries (§6 item 3).
+    #[must_use]
+    pub fn datagram_too_large(length: u32) -> Self {
+        Self::new(
+            Cause::DatagramTooLarge,
+            &format!("send refused: {length} bytes exceed a datagram (65,507)"),
+        )
+    }
+
     /// `Enable` went FALSE during a send.
     #[must_use]
     pub fn aborted_by_enable() -> Self {
@@ -463,6 +498,15 @@ impl Failure {
     #[must_use]
     pub fn aborted_by_local_address() -> Self {
         Self::new(Cause::Aborted, "send aborted: LocalHost or Port changed")
+    }
+
+    /// A UDP socket's `LocalHost` or `LocalPort` changed during a send (§6 item 1).
+    #[must_use]
+    pub fn aborted_by_local_port() -> Self {
+        Self::new(
+            Cause::Aborted,
+            "send aborted: LocalHost or LocalPort changed",
+        )
     }
 
     /// A chip has no free socket for the block (§10 item 2): `count` is the sockets its network

@@ -11,11 +11,13 @@ use trust_runtime_core::native::image::Image;
 use trust_runtime_core::native::reflect::{member_of, type_is_a, walk_instances};
 pub use trust_runtime_core::native::reflect::{Located, Walk};
 use trust_runtime_core::native::variables::CompiledVariables;
+use trust_runtime_core::sockets::client::BlockKind;
 use trust_runtime_core::value::Value;
 
-/// The library's names of the two blocks (specification 49 §4 and §5).
+/// The library's names of the three blocks (specification 49 §4 to §6).
 const CLIENT_BLOCK: &str = "Comm.TcpClient";
 const SERVER_BLOCK: &str = "Comm.TcpServer";
+const UDP_BLOCK: &str = "Comm.UdpSocket";
 
 /// The most blocks of a program that the device runs.
 const MAX_BLOCKS: usize = 1_000;
@@ -49,16 +51,26 @@ impl BlockStructure for Image<'_> {
     }
 }
 
-/// Every `Comm.TcpClient` and `Comm.TcpServer` of the program, or of a block derived from either,
-/// at any depth, with its path and whether it serves, in declaration order and at most 1,000.
-pub(super) fn blocks_of<S: BlockStructure + ?Sized>(program: &S) -> Vec<(SmolStr, Located, bool)> {
+/// Every `Comm.TcpClient`, `Comm.TcpServer` and `Comm.UdpSocket` of the program, or of a block
+/// derived from one, at any depth, with its path and its kind, in declaration order and at most
+/// 1,000.
+pub(super) fn blocks_of<S: BlockStructure + ?Sized>(
+    program: &S,
+) -> Vec<(SmolStr, Located, BlockKind)> {
     let mut found = Vec::new();
     program.instances(&mut |path, at| {
-        let serves = program.is_a(&at, SERVER_BLOCK);
-        if !serves && !program.is_a(&at, CLIENT_BLOCK) {
+        let kind = [
+            (SERVER_BLOCK, BlockKind::TcpServer),
+            (CLIENT_BLOCK, BlockKind::TcpClient),
+            (UDP_BLOCK, BlockKind::UdpSocket),
+        ]
+        .into_iter()
+        .find(|(name, _)| program.is_a(&at, name))
+        .map(|(_, kind)| kind);
+        let Some(kind) = kind else {
             return Walk::Descend;
-        }
-        found.push((SmolStr::new(path), at, serves));
+        };
+        found.push((SmolStr::new(path), at, kind));
         if found.len() >= MAX_BLOCKS {
             Walk::Stop
         } else {
@@ -73,7 +85,7 @@ pub(super) fn blocks_of<S: BlockStructure + ?Sized>(program: &S) -> Vec<(SmolStr
 /// 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockCount {
-    /// Every block, the servers' among them.
+    /// Every block, the servers' and the `UdpSocket`s' among them.
     pub blocks: usize,
     /// Whether one of them is a `TcpServer`.
     pub serves: bool,
@@ -85,7 +97,9 @@ pub fn block_count<S: BlockStructure + ?Sized>(program: &S) -> BlockCount {
     let found = blocks_of(program);
     BlockCount {
         blocks: found.len(),
-        serves: found.iter().any(|(_, _, serves)| *serves),
+        serves: found
+            .iter()
+            .any(|(_, _, kind)| *kind == BlockKind::TcpServer),
     }
 }
 

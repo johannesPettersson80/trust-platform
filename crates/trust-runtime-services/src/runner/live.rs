@@ -80,8 +80,8 @@ struct LiveInner {
     copies: bool,
     /// The copy that the last scan published, when it publishes one.
     images: RefCell<snapshot::PublishedImages>,
-    /// The program's TCP socket blocks, which a scan runs after the inputs, when the program has
-    /// any (specification 49 §10 item 2).
+    /// The program's socket blocks, which a scan runs after the inputs, when the program has any
+    /// (specification 49 §10 item 2).
     blocks: RefCell<Option<DeviceBlocks>>,
 }
 
@@ -151,7 +151,7 @@ impl DeviceLiveValues {
         self.with_blocks(DeviceBlocks::finish);
     }
 
-    /// Gives the program's TCP socket blocks, which the scans run after the inputs (specification 49
+    /// Gives the program's socket blocks, which the scans run after the inputs (specification 49
     /// §10 item 2).
     pub fn set_blocks(&self, blocks: DeviceBlocks) {
         *self.inner.blocks.borrow_mut() = Some(blocks);

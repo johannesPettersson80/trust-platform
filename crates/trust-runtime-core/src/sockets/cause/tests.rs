@@ -393,3 +393,32 @@ fn a_chips_failures_name_its_sockets_and_its_network() {
         "the device serves no network: name one in device.toml"
     );
 }
+
+/// §7's texts of a UDP socket's own failures, worked by hand (§6 items 1 and 3). Catches a
+/// datagram's size worded as `TxLength` against `TxBuffer`, a UDP socket's change of address
+/// worded as a server's (`LocalHost or Port changed`), a `LocalHost` that is a name refused with
+/// another text than `0.0.0.0`'s, or a failure of another cause.
+#[test]
+fn a_udp_sockets_failures_are_worded_as_the_table_words_them() {
+    let texts = [
+        (
+            Failure::datagram_too_large(70_000),
+            Cause::DatagramTooLarge,
+            "send refused: 70000 bytes exceed a datagram (65,507)",
+        ),
+        (
+            Failure::aborted_by_local_port(),
+            Cause::Aborted,
+            "send aborted: LocalHost or LocalPort changed",
+        ),
+        (
+            Failure::not_local("plc.local"),
+            Cause::NotAllowed,
+            "not allowed: LocalHost plc.local is no address of this computer; leave LocalHost \
+             empty for every interface",
+        ),
+    ];
+    for (failure, cause, text) in texts {
+        assert_eq!((failure.cause(), failure.text()), (cause, text));
+    }
+}

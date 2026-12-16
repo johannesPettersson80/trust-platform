@@ -1,5 +1,5 @@
 //! The blocks of a program on a device, run against a fake network and a fake program (specification
-//! 49 §4, §5 and §8). The rules of the blocks are the portable core's, which its own tests prove;
+//! 49 §4 to §6 and §8). The rules of the blocks are the portable core's, which its own tests prove;
 //! these tests prove that the device reads the block's inputs, steps its connection, writes its
 //! outputs, and keeps its events and traffic as the specification says.
 
@@ -17,7 +17,7 @@ use trust_plc_abi::{RefValue, AREA_GLOBALS};
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::native::memory::Place;
 use trust_runtime_core::sockets::cause::{Cause, Failure};
-use trust_runtime_core::sockets::client::{Carried, Ends, Event};
+use trust_runtime_core::sockets::client::{BlockKind, Carried, Ends, Event};
 use trust_runtime_core::sockets::history::Kind;
 use trust_runtime_core::sockets::link::{Happened, Last, Timing};
 use trust_runtime_core::sockets::traffic::{Bytes, Content, Direction, Limits};
@@ -28,11 +28,12 @@ use super::program::{BlockProgram, BlockStructure, Located, Walk};
 use super::{BlockConnection, BlockNetwork, DeviceBlocks, NoNetwork};
 
 /// The members a block has, in the order the fake program numbers them.
-const MEMBERS: [&str; 22] = [
+const MEMBERS: [&str; 23] = [
     "Enable",
     "Host",
     "LocalHost",
     "Port",
+    "LocalPort",
     "Timeout",
     "RetryTime",
     "KeepAlive",
@@ -67,7 +68,7 @@ const STATE_TYPE: &str = "Comm.LinkState";
 
 /// A program that holds blocks: their members' values and a byte area of the globals.
 struct Program {
-    serves: bool,
+    kind: BlockKind,
     values: Vec<(u32, Value)>,
     area: Vec<u8>,
 }
@@ -92,10 +93,10 @@ fn offset_of(at: &Located) -> u32 {
 }
 
 impl Program {
-    /// A program of one block that the program has called once, switched off.
-    fn new(serves: bool) -> Self {
+    /// A program of one block of `kind` that the program has called once, switched off.
+    fn new(kind: BlockKind) -> Self {
         let mut program = Self {
-            serves,
+            kind,
             values: Vec::new(),
             area: vec![0; 4_096],
         };
@@ -103,6 +104,7 @@ impl Program {
         program.set("Host", Value::String(SmolStr::default()));
         program.set("LocalHost", Value::String(SmolStr::default()));
         program.set("Port", Value::UInt(0));
+        program.set("LocalPort", Value::UInt(0));
         program.set("Calls", Value::UDInt(1));
         program.set("SendRequests", Value::UDInt(0));
         program.set("SendLength", Value::UDInt(0));
@@ -204,10 +206,10 @@ impl BlockStructure for Program {
 
     fn is_a(&self, at: &Located, name: &str) -> bool {
         at.type_index == 1
-            && name.eq_ignore_ascii_case(if self.serves {
-                "Comm.TcpServer"
-            } else {
-                "Comm.TcpClient"
+            && name.eq_ignore_ascii_case(match self.kind {
+                BlockKind::TcpClient => "Comm.TcpClient",
+                BlockKind::TcpServer => "Comm.TcpServer",
+                BlockKind::UdpSocket => "Comm.UdpSocket",
             })
     }
 
@@ -386,7 +388,7 @@ fn ends() -> Ends {
 
 /// A client program, switched on towards `plc7.plant.local:102` and called a second time.
 fn switched_on_client() -> Program {
-    let mut program = Program::new(false);
+    let mut program = Program::new(BlockKind::TcpClient);
     program.set("Enable", Value::Bool(true));
     program.set("Host", Value::String(SmolStr::new("plc7.plant.local")));
     program.set("Port", Value::UInt(102));
@@ -618,7 +620,7 @@ fn switching_a_block_off_closes_its_connection_and_records_the_close() {
 fn a_server_listens_on_its_local_host_and_shows_the_client_that_connected() {
     // §5 items 1 and 2: the server's host is its `LocalHost`, empty for every interface; a client
     // that connects shows as `ClientHost` and `ClientPort`.
-    let mut program = Program::new(true);
+    let mut program = Program::new(BlockKind::TcpServer);
     program.set("Enable", Value::Bool(true));
     program.set("Port", Value::UInt(502));
     program.call();
@@ -649,6 +651,7 @@ fn the_traffic_keeps_each_blocks_events_and_bytes_in_order_and_answers_by_link()
         cycle: 2,
         ends: ends(),
         data: b"abc".to_vec(),
+        datagram: false,
     };
     bench.wire.borrow_mut().happened.extend([
         Happened::Event(Event::Connected(ends()), 5),
@@ -690,6 +693,7 @@ fn a_chips_smaller_traffic_keeps_only_its_newest_bytes() {
                 cycle,
                 ends: ends(),
                 data: vec![u8::try_from(cycle).unwrap(); 300],
+                datagram: false,
             },
             cycle,
         )
@@ -815,3 +819,72 @@ fn ending_the_program_closes_every_connection_and_records_the_last_events() {
     bench.blocks.finish();
     assert_eq!(bench.wire.borrow().closes - before, 1);
 }
+
+#[test]
+fn each_opening_and_end_of_a_connection_sits_in_the_traffic_while_the_link_counts_them() {
+    // Specification 49 §8 items 2 and 3: a device that opens a connection for each request, three
+    // times within a minute, leaves three `connected` and three `closed` in the traffic, each
+    // connection's bytes between its own, at the times the connection did them, while the event
+    // store records the first of each kind and counts the others. Catches a device that keeps in
+    // the traffic only what the link records, or that gives every piece the scan's time.
+    let mut program = switched_on_client();
+    let mut bench = Bench::new(&mut program, Limits::COMPUTER);
+    let time = |millis: u64| 1_800_000_000_000_000 + millis * 1_000;
+    let mut happened = Vec::new();
+    for request in 0..3u64 {
+        let opened = 10 * request;
+        happened.push(Happened::Event(Event::Connected(ends()), time(opened)));
+        let bytes = Bytes {
+            direction: Direction::In,
+            cycle: 1,
+            ends: ends(),
+            data: vec![1, 2],
+            datagram: false,
+        };
+        happened.push(Happened::Bytes(bytes, time(opened + 1)));
+        let ended = Event::Ended(
+            Failure::closed_by_peer("10.0.1.7", 102),
+            Carried {
+                bytes_in: 2,
+                bytes_out: 0,
+            },
+        );
+        happened.push(Happened::Event(ended, time(opened + 2)));
+    }
+    bench.wire.borrow_mut().happened.extend(happened);
+    program.call();
+    bench.scan(&mut program, 20);
+    let part = bench.blocks.traffic_part("tcp:Main.Block", None).unwrap();
+    let seen: Vec<(&str, u64)> = part
+        .pieces
+        .iter()
+        .map(|piece| {
+            let what = match &piece.content {
+                Content::Event(record) if record.kind == Kind::Connected => "connected",
+                Content::Event(record) if record.kind == Kind::Closed => "closed",
+                Content::Event(_) => "other",
+                Content::Bytes(_) => "bytes",
+            };
+            (what, piece.time_us)
+        })
+        .collect();
+    let expected: Vec<(&str, u64)> = [
+        ("connected", 0),
+        ("bytes", 1),
+        ("closed", 2),
+        ("connected", 10),
+        ("bytes", 11),
+        ("closed", 12),
+        ("connected", 20),
+        ("bytes", 21),
+        ("closed", 22),
+    ]
+    .into_iter()
+    .map(|(what, millis)| (what, time(millis)))
+    .collect();
+    assert_eq!(seen, expected);
+    let recorded: Vec<Kind> = bench.records.iter().map(|record| record.kind).collect();
+    assert_eq!(recorded, vec![Kind::Connected, Kind::Closed]);
+}
+
+mod udp;

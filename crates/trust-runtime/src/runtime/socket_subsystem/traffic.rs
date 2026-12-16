@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rustc_hash::FxHashMap;
 use smol_str::SmolStr;
 use trust_runtime_core::sockets::cause::Cause;
-use trust_runtime_core::sockets::client::{Ends, Event, LinkState};
+use trust_runtime_core::sockets::client::{BlockKind, Ends, Event, LinkState};
 use trust_runtime_core::sockets::diagnose::Block;
 use trust_runtime_core::sockets::history::{Counts, Record};
 use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
@@ -44,6 +44,10 @@ pub(super) enum Happened {
     /// A client that a server's port turned away, which the link of the port's first block
     /// records (§5 item 1); the block's rules do not see it.
     TurnedAway(Ends, u64),
+    /// A datagram that a UDP socket with `LocalPort` 0 dropped, from a host and port that
+    /// `connect` does not allow, which its link counts and records (§6 item 2); the block's rules
+    /// do not see it.
+    Dropped(Ends, u64),
 }
 
 impl Happened {
@@ -51,7 +55,7 @@ impl Happened {
     pub(super) fn byte_count(&self) -> usize {
         match self {
             Self::Bytes(bytes, _) => bytes.data.len(),
-            Self::Event(..) | Self::TurnedAway(..) => 0,
+            Self::Event(..) | Self::TurnedAway(..) | Self::Dropped(..) => 0,
         }
     }
 }
@@ -68,16 +72,20 @@ pub(super) enum Kept {
 /// socket blocks"): as the program's scans last showed it, or as the program's stop left it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkView {
-    /// The link's name: `tcp:` for a client or `tcp_server:` for a server, and the block's
-    /// instance path (specification 42 §2).
+    /// The link's name: `tcp:` for a client, `tcp_server:` for a server or `udp:` for a UDP
+    /// socket, and the block's instance path (specification 42 §2).
     pub link: SmolStr,
     /// The block's instance path.
     pub path: SmolStr,
-    /// Whether the block is a `Comm.TcpServer` (§5).
-    pub serves: bool,
-    /// Where the block connects, its `Host` and `Port`, or where a server listens, its `LocalHost`
-    /// (empty for every interface) and `Port`; none while the block is switched off.
+    /// Which block it is (§2).
+    pub kind: BlockKind,
+    /// Where the block connects, its `Host` and `Port`, or where a server listens or a UDP socket
+    /// receives, its `LocalHost` (empty for every interface) and its port; none while the block is
+    /// switched off.
     pub target: Option<(String, u16)>,
+    /// A UDP socket's `RemoteHost` and `RemotePort` as the program's last scan left them, while it
+    /// has a `RemoteHost`; none for a TCP block (§8 item 4).
+    pub remote: Option<(String, u16)>,
     /// The link's state; none once the program stopped.
     pub state: Option<LinkState>,
     /// The block's `LastError`.
@@ -92,8 +100,9 @@ pub struct LinkView {
     /// The block's `Timeout` and `KeepAlive`, as its connection was last given them; none before
     /// it first connected or listened (§4 item 1, §8 item 6).
     pub times: Option<LinkTimes>,
-    /// Its open connection: the address and port it reached, or a server's client, and since when,
-    /// in microseconds since 1970 (UTC); none once the program stopped.
+    /// Its open connection: the address and port it reached, a server's client, or where a UDP
+    /// socket receives, and since when, in microseconds since 1970 (UTC); none once the program
+    /// stopped.
     pub open: Option<(SocketAddrV4, u64)>,
 }
 
@@ -110,14 +119,16 @@ pub struct LinkTimes {
 
 impl LinkTimes {
     /// A block's `Timeout` as its attempts count it and as the program gave it, and its
-    /// `KeepAlive` as the program gave it, none when it sends no probes, from its `times`.
-    pub(super) fn of(times: Times) -> Self {
+    /// `KeepAlive` as the program gave it, none when it sends no probes, from its `times`. A UDP
+    /// socket has the `Timeout` of its sends' name resolution (§6 item 3) and no `KeepAlive`.
+    pub(super) fn of(times: Times, kind: BlockKind) -> Self {
         let timing = timing(times);
         Self {
             timeout_ms: u64::try_from(timing.timeout.as_millis()).unwrap_or(u64::MAX),
             timeout: timing.timeout_text,
             keep_alive: timing
                 .keep_alive
+                .filter(|_| kind != BlockKind::UdpSocket)
                 .map(|_| format_user_value(&Value::Time(times.keep_alive))),
         }
     }
@@ -129,8 +140,9 @@ impl LinkView {
     pub fn diagnosed(&self) -> Block {
         let times = self.times.clone().unwrap_or_default();
         Block {
-            serves: self.serves,
+            kind: self.kind,
             target: self.target.clone(),
+            remote: self.remote.clone(),
             state: self.state,
             detail: self.detail.clone(),
             last_error: self.last_error.clone(),

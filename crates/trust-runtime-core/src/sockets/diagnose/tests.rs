@@ -136,8 +136,9 @@ fn lists(connect: &[&str], listen: &[&str]) -> SocketAllowList {
 /// `Timeout` of 3 s and a `KeepAlive` of 30 s.
 fn client(host: &str, port: u16) -> Block {
     Block {
-        serves: false,
+        kind: BlockKind::TcpClient,
         target: Some((host.to_string(), port)),
+        remote: None,
         state: Some(LinkState::Failed),
         detail: format!("{host}:{port}, attempt 37, next in 4 s"),
         last_error: Failure::refused(host, port).text().to_string(),
@@ -155,7 +156,7 @@ fn client(host: &str, port: u16) -> Block {
 /// A server on `local_host` and `port` that waits for a client.
 fn server(local_host: &str, port: u16) -> Block {
     Block {
-        serves: true,
+        kind: BlockKind::TcpServer,
         state: Some(LinkState::Connecting),
         detail: String::new(),
         last_error: String::new(),
@@ -613,6 +614,7 @@ fn an_open_connection_is_not_tested_and_the_link_works() {
             bytes_out: 64,
             last_in_us: Some(SINCE_US + 125_000_000),
             last_out_us: Some(SINCE_US + 124_500_000),
+            dropped: 0,
         },
         ..client("10.0.1.7", 102)
     };
@@ -796,3 +798,6 @@ fn a_server_that_cannot_listen_says_why() {
         "The block cannot listen on port 2000: port 2000 is in use."
     );
 }
+
+#[path = "udp_tests.rs"]
+mod udp;
