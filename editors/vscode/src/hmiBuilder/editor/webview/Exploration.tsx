@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { startDisplay, DisplayHost, SocketLike } from "../../display/runtimeDisplay";
+import { startDisplay, DisplayHost, LinkOutcome, SocketLike } from "../../display/runtimeDisplay";
 import * as drawing from "../../drawing/runtimeBundle";
 import type { ExplorationModel } from "../explorationModel";
 
@@ -51,10 +51,21 @@ export function Exploration({
             async fetchJson(path) {
                 const request = new URL(path, "http://preview.invalid");
                 if (request.pathname === "/api/hmi/page") {
-                    const name = request.searchParams.get("name") ?? initial;
+                    // The preview answers from its snapshot, as its own transport: the page the display's
+                    // address names, else the first, and the object its focus names. The runtime's rules for
+                    // links are Rust's (§11.2); there is no runtime here to apply them.
+                    const link = new URL(request.searchParams.get("link") ?? "/hmi", "http://preview.invalid");
+                    const named = decodeURIComponent(link.pathname.replace(/^\/hmi\/?/, "").replace(/\/$/, ""));
+                    const name = request.searchParams.get("name") ?? (named || initial);
+                    const page = model.pages[name];
+                    const outcome: LinkOutcome = {
+                        kind: named ? "page" : "start",
+                        name,
+                        focus: link.searchParams.get("focus") ?? undefined,
+                    };
                     return {
-                        status: model.pages[name] ? 200 : 404,
-                        body: model.pages[name] ?? { error: "Page is outside this preview snapshot" },
+                        status: page ? 200 : 404,
+                        body: page ? { ...page, link: outcome } : { error: "Page is outside this preview snapshot" },
                     };
                 }
                 if (request.pathname === "/api/hmi/popup") {

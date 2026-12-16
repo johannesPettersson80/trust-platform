@@ -25,7 +25,10 @@ export const OPERATE_CSS = `
 .hmi-dialog .hmi-hint { margin: 0; color: var(--hmi-muted); font-size: 13px; }
 .hmi-dialog .hmi-error { margin: 0; color: var(--hmi-alarm); font-size: 13px; }
 .hmi-notice { position: fixed; left: 50%; bottom: 24px; z-index: 30; transform: translateX(-50%); max-width: min(560px, 90vw); padding: 10px 16px; border-radius: 12px; background: var(--hmi-raised); border: 1px solid var(--hmi-alarm); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45); font: 500 14px var(--hmi-font); color: var(--hmi-text); }
-.hmi-reload { display: flex; align-items: center; gap: 14px; top: 72px; bottom: auto; border-color: var(--hmi-accent); }
+.hmi-reload, .hmi-link-message { display: flex; align-items: center; gap: 14px; top: 72px; bottom: auto; border-color: var(--hmi-accent); }
+.hmi-link-message { width: max-content; }
+.hmi-link-message ~ .hmi-reload { top: 136px; }
+.hmi-link-message button { box-sizing: border-box; min-width: 44px; min-height: 44px; font: 600 16px var(--hmi-font); border-radius: 999px; padding: 6px 14px; cursor: pointer; border: 1px solid var(--hmi-border); background: var(--hmi-surface); color: var(--hmi-text); }
 .hmi-choices { display: grid; gap: 8px; }
 .hmi-choices button { text-align: left; font: 600 15px var(--hmi-font); padding: 12px 16px; min-height: 44px; border-radius: 12px; cursor: pointer; border: 1px solid var(--hmi-border); background: var(--hmi-page); color: var(--hmi-text); }
 .hmi-choices button[aria-pressed="true"] { border-color: var(--hmi-accent); color: var(--hmi-accent); box-shadow: inset 3px 0 0 var(--hmi-accent); }
@@ -73,6 +76,21 @@ export class Overlay {
   clearNotice(): void {
     this.noticeTimer += 1;
     this.layer.querySelector('[data-part="notice"]')?.remove();
+  }
+
+  /** A message at the top that stays until it is closed: the link this display was opened with
+   * could not be followed, so the start page is shown (specification 39, §11.2 item 3). */
+  showLinkMessage(text: string): void {
+    this.layer.querySelector('[data-part="link-message"]')?.remove();
+    const note = element(this.layer, "div", "", "hmi-notice hmi-link-message");
+    note.setAttribute("data-part", "link-message");
+    note.setAttribute("role", "status");
+    note.append(element(note, "span", text));
+    const close = button(note, "✕", "close");
+    close.setAttribute("aria-label", say("Close"));
+    close.addEventListener("click", () => note.remove());
+    note.append(close);
+    this.layer.append(note);
   }
 
   /** A newer bundle is active: the page tells its user to reload; its commands would be refused

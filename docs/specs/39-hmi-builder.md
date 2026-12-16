@@ -101,6 +101,9 @@ long-term history storage.
    - **Bindings**: each bindable property with its variable.
    - **Events**: click and other actions.
    - **Animations**: visualization rules (§5.3).
+
+   With nothing selected the inspector holds the page's settings and the page's **Link**; an
+   object that opens a panel for an instance has a **Link** to that equipment (§11.2 item 6).
 5. **Bottom panel**, collapsible, with tabs **Tags** (program variables to drag), **Alarms**,
    **Variables** (live values) and **Runtime diagnostics**.
 6. **First view:** a new user sees Components, the canvas and the inspector. Pages, Layers and
@@ -1531,7 +1534,7 @@ Milestone 1A shows pages read-only in the browser; commands follow in 1B (§12) 
 
 1. **Pages.** When the project has `hmi/screen.toml`, the runtime serves its pages at `/hmi`:
    each page at `/hmi/<page>`, where `<page>` is the page's file name under `hmi/pages/` without
-   `.toml`, and `/hmi` shows the first page by name. Without `hmi/screen.toml`, `/hmi` says that
+   `.toml`, and `/hmi` shows the start page (§11.2 item 1). Without `hmi/screen.toml`, `/hmi` says that
    the project has no HMI. The runtime reads the files when a page is opened, so a saved change
    shows on the next load; a file that does not load shows its errors (file, line and message)
    instead of the page. The files are the active bundle's (§16.4).
@@ -1568,6 +1571,110 @@ Milestone 1A shows pages read-only in the browser; commands follow in 1B (§12) 
    history from §13 on.
 4. **Access:** viewing pages and subscribing to values is a read of the running program and
    needs the Viewer role.
+
+### 11.2 Links to a page or to equipment
+
+Decided with the owner on 12 December 2026: a QR code on a machine opens that machine's page on
+a phone or a panel. A link names a page or a machine and nothing else, never a PLC address, a tag
+or a value, so a swapped sticker can only open what the project's own pages offer and can read or
+write no tag. The devices and tags stay engineered in the project, and a write still needs a login
+and a role (§12).
+
+1. **Forms.** A link is the runtime's web address, such as `http://plc.local:8080` (the
+   *address*), followed by one of three forms:
+   - `/hmi`, or `/hmi/` with the slash the runtime serves it at too: the start page, the page
+     `start_page` in `hmi/screen.toml` names when the project has it, else the first page of the
+     navigation (§4 item 6), else the first page by name (§21.3 item 8);
+   - `/hmi/<page>`: the page `<page>`, its file name under `hmi/pages/` without `.toml`;
+   - `/hmi?instance=<path>`: the panel of the function block instance `<path>` (§8.7), open over
+     the page of the object that opens it.
+
+   Two view parameters may follow, each once and only where it has a meaning: `lang=<tag>` fixes
+   the display's language (§14.5 item 5), and `focus=<object id>` after `/hmi/<page>` outlines
+   that object for five seconds (the outline of Show equipment, §5.9 item 2). A `<page>` and an
+   `<object id>` have letters, digits, `-` and `_` only, at most 64. A `<tag>` is a language tag
+   (§14.5 item 2). A `<path>` is a member path (§7.2): names separated by dots, each followed by
+   array indices in brackets if it has them, such as `Main.P101` or `Plant.Pumps[2]`, at most 256
+   characters. A query's values may be percent-encoded.
+2. **Refusals.** Anything else in a link is refused:
+   - another path (`/hmi/a/b`, or a page with a slash after it);
+   - another parameter (`path`, `value`, `write`, `tag`, whatever it is called), a parameter given
+     twice or without a value, a fragment (`#`), or a link of more than 2,048 characters;
+   - a value that does not fit its form: a path with a direct address (`%IX0.0`), a runtime's
+     identity (`peer:Main.X`), a space or a quotation mark; a `focus` without a page; an
+     `instance` together with a page or with `focus`.
+
+   A refused link is followed in no part: its `lang` is not used either.
+3. **What `/hmi` does.**
+   - A start link or a page link shows that page as §11.1 shows it.
+   - An instance link shows the page of the first object that opens a panel for the instance
+     (§8.7 item 3), the pages taken in the navigation's order (§4 item 6) and the hidden ones
+     after them by name, with the panel open over it as a click on that object opens it,
+     `faceplate:<page>/<object id>` (§8.7 item 4). Instances are compared without regard to case
+     (IEC 61131-3 §6.1.2). A panel opens only for what the project's pages open it for, so a
+     link to an instance that no page's object opens a panel for opens nothing of it.
+   - A `focus` that names no object of the page leaves the page without an outline.
+   - A link that names a page the project lacks, an instance no page opens a panel for, or that
+     is refused shows the start page with a message at the top. The message stays until it is
+     closed, says what the link named and that the start page is shown, and is one of truST's
+     own words (§14.5 item 1) in the display's language:
+     - `This link names the page "{name}", but this project has no such page. The start page is
+       shown.`
+     - `This link names the equipment "{name}", but no page of this project opens a panel for
+       it. The start page is shown.`
+     - `This link cannot be opened here: it is not a link to a page or to equipment. The start
+       page is shown.`
+
+     A refused link's own text is never shown or used. A project with no page to show says so, as
+     the display does without a link.
+   - The runtime serves the display at `/hmi` and at `/hmi/<segment>` for one path segment
+     without a dot, also when no page has that name, so a link written wrongly shows the message
+     and not "not found". A segment with a dot names a file, which the runtime does not have.
+4. **The request.** The browser's display asks `GET /api/hmi/page?link=<path, query and fragment
+   of its address>` (percent-encoded) in place of `name=<page>`; the browser's own language
+   choice goes with it as `lang=<tag>`, as it did before. The answer is the page data of §11.1
+   for the page the link chose, with `link`:
+   `{ "kind", "name"?, "focus"?, "faceplate"?, "pinned"? }`. `kind` is `start`, `page` or
+   `faceplate` for a link that was followed, and `unknown_page`, `unknown_instance` or `refused`
+   for one that was not (the start page is the answer then). `name` is the page or the instance
+   the link named, for an unknown link and for an instance link; a refused link has none.
+   `focus` is the object a followed page link asks to outline, and `faceplate` is
+   `<page>/<object id>` for an instance link. `pinned` is true when the link's `lang` is one of
+   the project's languages and so fixed the language; a `lang` the project lacks fixes nothing,
+   and the language the browser chose, else the first, applies (§14.5 item 5). The display takes
+   all of this from the answer and reads nothing of the link itself. `name` together with `link`
+   is refused with 400. The request needs the Viewer role like every read of a page (§11.1
+   item 4), checked before the link is read, so a client that may not read learns nothing of the
+   project's pages whatever the link names.
+5. **Access.** A link gives no right and opens nothing a click on the page would not open. It
+   starts no session, writes nothing and carries no credential: the display opens as after any
+   other way in, a control stays locked until a named user has logged in (§12.4), and every
+   command is checked against the policy, the active bundle, the session's role and the limits as
+   always (§12.2 item 4).
+6. **In the HMI Builder.** The inspector with nothing selected (§3.2 item 4) has a **Link**
+   section for the page being edited, and the inspector of an object that opens a panel for an
+   instance has one for that equipment. It shows:
+   - **Runtime address**, the address a phone or a panel reaches the runtime at. It starts as the
+     web server of the selected run target (§11 item 6, §16.2 item 8; the simulator has none)
+     until an address is typed, which is remembered for the workspace. The language server
+     accepts `http://` or `https://`, a host (a name, an IPv4 address, or an IPv6 address in
+     brackets) and an optional port, with no user, path, query or fragment, and gives the reason
+     when it refuses one, so no credential is ever part of a link;
+   - **the link** made from the address: `<address>/hmi/<page>`, or
+     `<address>/hmi?instance=<path>` with `[`, `]` and `,` percent-encoded;
+   - **Copy link**, which puts the link on the clipboard;
+   - **QR code**, which shows the link's QR code, and **Save QR code**, which saves it as an SVG
+     file, `<page or instance>-link.svg`, to print; `[`, `]` and `,` of an instance path are
+     written `_` in the file's name (`Plant.Pumps[2]` is saved as `Plant.Pumps_2_-link.svg`). The
+     code holds the link's text and nothing else, at error correction level Q, so a scuffed
+     sticker still scans.
+
+   The language server makes the link and the code (`trust-lsp.hmiPageLink`, §17.3 item 5); the
+   editor only shows them. Without an address, or with one the language server refuses, the
+   section shows no link and no code: it asks for an address, or gives the reason. An object that
+   opens no panel for an instance has no equipment link, and a popup or a panel file has no page
+   link: the language server says so, and the editor shows no section. The address is no file of
+   the project and is never deployed.
 
 ## 12. Authorization and command handling
 
@@ -1634,6 +1741,7 @@ backend change, delivered with its own tests in milestone 1B.
 
    The page locks a control whose needed role (§5.9 item 5) is not in `acts_as`, and a control
    no role may use; it ranks no roles itself.
+5. **Links** (§11.2) carry no session: opening one logs nobody in and gives no role.
 
 ### 12.5 Command lifecycle
 
@@ -2512,8 +2620,9 @@ and tutorials are rebuilt with the builder.
      screen files and the references a rename keeps (§3.3 item 8, §4.10, §8.7), Import Symbol
      (§14.4 item 5), translations (§14.5), a page and its P&ID (§18 phase 4), equipment
      bindings, instances and loop lines (§6 item 5, §8.5), the variable picker (§7.1), copy and
-     paste (§3.3 item 8), the deployment's web server (§16.2 item 8) and the bundled libraries'
-     install, each a `trust-lsp.hmi…` command whose answer the extension applies. The runtime
+     paste (§3.3 item 8), the deployment's web server (§16.2 item 8), a page's or equipment's link
+     with its QR code (§11.2 item 6) and the bundled libraries' install, each a `trust-lsp.hmi…`
+     command whose answer the extension applies. The runtime
      display's own checks are the runtime's: the page looks up the session's facts (§12.4 item 4),
      sends entries as typed (§21.4) and takes the stale limit from the stream (§11.1).
 6. **Plant library**: ST function blocks (specification `trust-plant-library`), panels and
@@ -2859,6 +2968,9 @@ Every behaviour is test-first: the failing test before the code, the same test g
 - **Command lifecycle:** every outcome, duplicates, no replay after reconnect, pulse expiry
   without a browser.
 - **Deployment:** validation, compatibility, atomic activation, rollback, out-of-date browsers.
+- **Links** (§11.2): every form, every refusal, the page or panel a link opens, the start page
+  with its message for an unknown or refused link, no value or address in the answer, the Viewer
+  role before the link is read, and a QR code whose content is the link.
 - **Routing:** route computation.
 - **Generation:** both directions, including repeated runs.
 - **VS Code:** integration tests registered in `editors/vscode/src/test/suite/index.ts`.
@@ -3069,6 +3181,15 @@ Log request names, source counts/bytes, cache hits/misses/waits/invalidation, Op
 semantic analysis, symbol merging, lowering/initialization and isolated settings-probe execution.
 Do not log source text, PLC values, credentials or command arguments. Logging is off by default.
 Timing logs are diagnostic evidence, not a replacement for native behavior or rendered tests.
+
+### Links and QR codes — 12 December 2026
+
+Decided with the owner: a QR code to `/hmi` names only a page or a machine, never PLC addresses, so
+a swapped sticker cannot read or write tags; devices and tags stay engineered in the project, and a
+write still needs a login and a role. §11.2 follows it. Decided while building it, for the owner to
+change: a link that the display cannot follow shows the start page with a message and is followed
+in no part (§11.2 items 2 and 3), the simulator has no address to suggest (§11.2 item 6), and a
+panel placed on a page (§8.9) is reached by the link to its page.
 
 ## 21. Rebuild contract — 7 October 2026
 

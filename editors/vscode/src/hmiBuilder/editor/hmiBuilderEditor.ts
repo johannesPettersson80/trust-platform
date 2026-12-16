@@ -18,6 +18,7 @@ import type { QualityWarning } from "./quality";
 import { isPid, syncLinked } from "./pidSync";
 import type { DeployDeps } from "./deploy";
 import { deployAction, runtimeDeployDeps } from "./deployRuntime";
+import { LINK_ADDRESS_KEY, runTargetAddress, saveQrCode } from "./linkHost";
 import { LiveConnection, LivePoller, runtimeLiveConnection } from "./liveMode";
 import * as path from "path";
 import * as vscode from "vscode";
@@ -298,7 +299,18 @@ export class HmiBuilderEditorProvider implements vscode.CustomTextEditorProvider
     // The zoom this page was last left at (§3.3 item 8), where the workspace keeps state.
     const zoomKey = `${ZOOM_KEY}:${document.uri.toString()}`;
     const workspaceState = this.context.workspaceState as vscode.Memento | undefined;
+    // The file edited and the address a link to it starts with (§11.2 item 6): the one typed for the workspace,
+    // else the selected run target's web server.
+    const linkFile = path.relative(project.fsPath, document.uri.fsPath).split(path.sep).join("/");
+    const sendLink = async (): Promise<void> => {
+      const typed = workspaceState?.get<string>(LINK_ADDRESS_KEY);
+      post({ type: "link", file: linkFile, ...(typed ? { address: typed } : {}) });
+      if (typed) return;
+      const address = await runTargetAddress(this.deploy ?? runtimeDeployDeps);
+      if (open && address) post({ type: "link", file: linkFile, address });
+    };
     const start = async (): Promise<void> => {
+      void sendLink();
       post({ type: "arrangement", arrangement: this.context.globalState.get(ARRANGEMENT_KEY) ?? null });
       const zoom = workspaceState?.get<number>(zoomKey);
       if (typeof zoom === "number") post({ type: "zoom", zoom });
@@ -548,6 +560,15 @@ export class HmiBuilderEditorProvider implements vscode.CustomTextEditorProvider
             void answerRust(message.command, message.argument).then((answer) =>
               post({ type: "rustAnswer", id: message.id, answer }),
             );
+            return;
+          case "linkAddress":
+            void workspaceState?.update(LINK_ADDRESS_KEY, message.address);
+            return;
+          case "linkAsk":
+            void sendLink();
+            return;
+          case "saveQr":
+            void saveQrCode(project, message.fileName, message.svg);
             return;
           case "zoom":
             void workspaceState?.update(zoomKey, message.zoom);

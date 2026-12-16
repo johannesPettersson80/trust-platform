@@ -106,6 +106,7 @@ export function run(): Promise<void> {
   require("./hmi-display-adaptive.test");
   require("./hmi-display-my-symbols.test");
   require("./hmi-display-faceplates.test");
+  require("./hmi-display-links.test");
   require("./hmi-display-alarms.test");
   require("./hmi-drawing-alarms.test");
   require("./hmi-builder-problems.test");
@@ -160,6 +161,9 @@ export function run(): Promise<void> {
   require("./hmi-builder-reliability.test");
   require("./hmi-builder-variables.test");
   require("./hmi-builder-rust-channel.test");
+  require("./hmi-builder-webview-link.test");
+  require("./hmi-builder-link-host.test");
+  require("./hmi-builder-link-rendered.integration.test");
   require("./hmi-builder-popups.test");
   require("./hmi-builder-faceplates.test");
   require("./hmi-builder-templates.test");
