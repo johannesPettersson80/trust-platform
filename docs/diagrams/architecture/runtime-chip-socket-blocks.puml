@@ -7,7 +7,7 @@ skinparam linetype ortho
 skinparam nodesep 55
 skinparam ranksep 40
 
-title truST Chip: TCP socket blocks on the ESP32-C6 (specification 49 §10 item 2, specification 34 Appendix H.4)
+title truST Chip: TCP and UDP socket blocks and their diagnosis on the ESP32-C6\n(specification 49 §6, §8 item 4, §10 items 2 and 3; specification 34 PORT-05, Appendix D.2, Appendix H.4)
 
 package "Authoring Artifacts" as authoring #LightYellow {
     artifact "runtime.toml\n[runtime.sockets] connect / listen" as runtimeToml
@@ -21,26 +21,32 @@ package "Deployment record, version 5 (spec 34 §5.1.1)" as record #LightYellow 
 package "trust-runtime-core::sockets\n(portable, no_std; the rules of a computer)" as core #PaleTurquoise {
     component "client.rs, history.rs, traffic.rs,\ncause.rs, buffer.rs, SocketAllowList\n(§3 to §9)" as rules
     component "link.rs\nTiming (Timeout, RetryTime, KeepAlive),\nHappened: what a connection did,\nLast: what a close gives" as linkTypes
+    component "udp.rs\ncheck_open, Sources:\nwhat a socket of LocalPort 0 takes" as udpRules
+    component "diagnose.rs, diagnose/polled.rs\nthe steps of a diagnosis and the cause, written\nonce: diagnose (blocking) and diagnose_polled\n(a future over a PollProbe, for a device)" as diagnoseCore
 }
 
 package "trust-runtime-services::sockets::blocks" as services #LightCyan {
     component "DeviceBlocks\nfinds the blocks in the image's tables and\nruns each one after the inputs; keeps each\nblock's traffic and the latest capture" as deviceBlocks
-    component "BlockNetwork, BlockConnection\nthe traits the chip's network gives" as traits
+    component "BlockNetwork, BlockConnection\nthe traits the chip's network gives: connect, listen,\nopen, send, send_to, receive, receive_datagram,\ntake_turn, and ask and answer for a diagnosis" as traits
     component "NoNetwork\nevery block reports NoNetwork\n(STM32U5A9, a C6 without Wi-Fi settings)" as noNetwork
+    component "Diagnosing, Question, Answer\nthe diagnosis as a future whose probe asks\nthe network one question (name, route, test\nconnection) per poll and takes the answer\nin a later one; takes a TcpClient's turn" as diagnosing
 }
 
 package "trust-runtime-services::runner" as runner #LightCyan {
     component "DeviceLiveValues, LiveValuesHooks\nhold the blocks and run them at the access\npoint after the inputs; clear() closes them\nat a stop, a fault and a restart" as live
-    component "RunnerHost: ResourcePort\ncomm.traffic reads the traffic" as host
+    component "RunnerHost: ResourcePort\ncomm.traffic reads the traffic;\ncomm.diagnose begins a diagnosis\n(Deferred, NoBlock or Busy)" as host
+    component "diagnosis.rs\nthe reply of a diagnosis is the one reply in flight:\nthe loop reads no request until the steps end;\neach pass, and each pass of a debugger's hold,\ntakes the steps one pass further (at most 5 ms\napart), so that no scan waits for the network" as diagnosisLoop
 }
 
 package "trust-platform-net (smoltcp, no_std)" as net #PaleGreen {
     component "blocks.rs, blocks/link.rs\nBlockSockets: a pool of sockets with 2 KiB\nbuffers each way. BlockLink: one block's\nconnection: the name through the chip's DNS,\nconnect within Timeout, keep-alive, a graceful\nclose, a server's client, and a spare socket\nthat turns away the next client" as blocks
-    component "blocks/icmp.rs\na raw ICMP socket: Unreachable" as icmp
+    component "blocks/icmp.rs\na raw ICMP socket: Unreachable\n(about a TCP segment; about a UDP\ndatagram it changes nothing)" as icmp
+    component "blocks/datagrams.rs\nUdpBlockLink: one UDP socket of the pool,\nLocalPort 0 = a dynamic port from 49,152,\na datagram of at most 1,472 bytes, 8 kept for\nthe block and 8 in the socket's buffers" as datagrams
+    component "blocks/errands.rs, blocks/lookup.rs\nthe questions of a diagnosis: the route (no packet),\nthe name through the shared lookup, and a test\nconnection from one socket of 64-byte buffers" as errands
 }
 
 package "trust-platform-esp32" as esp #LightGreen {
-    component "compiled_loader.rs\nat the load: the pool (a socket for each block,\none more for a server, at most 4), the memory\ncheck and the allow lists" as loader
+    component "compiled_loader.rs, socket_blocks.rs\nat the load: the pool of typed sockets (TCP blocks\nfirst, then UDP, the spare of a server last, at most\n4), the memory check and the allow lists" as loader
     component "hardware: C6Net\nthe Wi-Fi network, polled between the scans" as c6net
 }
 
@@ -57,5 +63,15 @@ blocks ..> traits : implements
 live --> deviceBlocks
 host --> live
 blocks --> icmp
+blocks --> datagrams
+blocks --> errands
+datagrams ..> traits : implements
+errands ..> traits : implements
+deviceBlocks --> udpRules
+deviceBlocks --> diagnosing
+diagnosing --> diagnoseCore
+diagnosing --> traits : asks, one question at a time
+host --> diagnosisLoop : begins
+diagnosisLoop --> live : steps each pass
 c6net --> blocks
 @enduml

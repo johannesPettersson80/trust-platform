@@ -9,9 +9,6 @@
   unreachable report gives `Unreachable`; a name resolves through the chip's name servers. The rules
   are those of a computer's blocks: the `[runtime.sockets]` lists, the error texts, the events, the
   counters and the keep-alive.
-- A `Comm.UdpSocket` does not run on a chip yet: the load counts it among the blocks, and the block
-  fails with `Other` and the text `open a socket on <where it receives>: this device does not run
-  UDP sockets yet`, so that no block of a program stays silent.
 - The STM32U5A9 has no network, so its chip file gives it no socket, and an enabled block there
   reports `NoNetwork`.
 - A chip file gives its sockets in `[sockets]`: how many the network has for the blocks, and the

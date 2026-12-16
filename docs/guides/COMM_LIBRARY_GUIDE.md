@@ -227,11 +227,11 @@ A TCP client on a computer gives none of the other values: `PortInUse` and `Port
 server's ([TCP Server](#tcp-server)), `DatagramTooLarge` is UDP's, and `NoFreeSocket` and
 `NoNetwork` are a chip's, whose client gives them too; specification 49 §7 lists them all.
 
-An ESP32-C6 runs `TcpClient` and `TcpServer` over its Wi-Fi network with the same lists, texts,
-events, counters and keep-alive. It has four sockets for them, moves at most 2 KiB each way between
-two scans and keeps each block's newest 512 bytes of traffic in at most 8 pieces (specification 49
-§10 item 2; section 8 of the ESP32-C6 getting-started page). An STM32U5A9 has no network, so its
-blocks report `NoNetwork`.
+An ESP32-C6 runs `TcpClient`, `TcpServer` and `UdpSocket` over its Wi-Fi network with the same
+lists, texts, events, counters and keep-alive. It has four sockets for them, moves at most 2 KiB
+each way between two scans and keeps each block's newest 512 bytes of traffic in at most 8 pieces
+(specification 49 §10 item 2; section 8 of the ESP32-C6 getting-started page). An STM32U5A9 has no
+network, so its blocks report `NoNetwork`.
 
 An engineer who knows the brands' blocks finds their job in `TcpClient`: Siemens `TCON` (active)
 with `TSEND` and `TRCV`, CODESYS `TCP_Client` with `TCP_Write` and `TCP_Read`, and TwinCAT
@@ -394,6 +394,12 @@ Nothing listens on port 4001 of 127.0.0.1: the host refused the test connection 
 The command ends with 1 when a step failed, so that a script can act on it. For a
 `Comm.TcpServer` it gives the `listen` entry, the port and the client, and tests nothing. Only the
 Engineer role diagnoses (`comm.diagnose`), since the test connection goes out on the network.
+
+A chip gives the same answer, in the same words, from the same rules. It takes the steps between
+its scans and answers when they end, within the client's `Timeout` after the wait for an attempt
+that runs, and `ctl diagnose` waits up to 3 minutes for the answer. No scan waits for a diagnosis.
+While one runs, the chip reads no other request from any link: a second `ctl diagnose`, or any
+other request, waits and is served after the answer.
 
 A cycle trace (the operator's guide *Cycle Traces After A Fault*) keeps what the runtime wrote into
 a client or a UDP socket before each scan: the bytes it received, by the variable its `RxBuffer`
@@ -691,10 +697,17 @@ steps; it sends no datagram, since UDP has no connection to try.
 The example project `examples/communication/udp_socket` runs such a monitor step by step, on one
 computer, with a second `UdpSocket` that plays the level transmitter.
 
-A chip does not run a `UdpSocket` yet. Its block fails with `Other`, and `LastError` says `open a
-socket on every interface, port 4001: this device does not run UDP sockets yet`; on a chip without
-a network it fails with `NoNetwork`, as every block there does. The load counts the block among the
-program's blocks.
+An ESP32-C6 runs a `UdpSocket` over its Wi-Fi network with the rules above and the limits of its
+network. A datagram holds at most 1,472 bytes, the most that fits one Ethernet frame without
+fragmenting, where a computer sends up to 65,507: a longer send fails with `Other` and `send to
+10.0.1.7:4002: Message too long`, and the socket stays open. The chip holds at most 8 datagrams or 2
+KiB that the program has not taken, and its network holds up to 8 more meanwhile; a datagram that
+finds no room is lost, as UDP loses datagrams. With `LocalPort` 0 the chip chooses a port from
+49,152 up, and takes only datagrams from the hosts that `connect` allows, counting the others as
+dropped. The socket takes one of the chip's four sockets for blocks, and a socket keeps its
+protocol from the load: when the blocks need more than four, the TCP blocks take theirs first, then
+the UDP sockets, and the block that finds none of its kind reports `NoFreeSocket`. On a chip
+without a network the block fails with `NoNetwork`, as every block there does.
 
 ## Examples
 

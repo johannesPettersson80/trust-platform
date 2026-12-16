@@ -248,11 +248,11 @@ state=running fault=none rt_profile=disabled rt_active=false
 - The chip reads its USB link and its network connection in turn, and answers each request on the
   link it came from.
 
-## 8. Connect The Program To A Device Over TCP
+## 8. Connect The Program To A Device Over TCP And UDP
 
-A program on the chip talks TCP with `Comm.TcpClient` and `Comm.TcpServer`, written and used as on
-a computer ([Comm library](../develop/libraries/comm.md); the example
-`examples/communication/tcp_client` shows a client). Three things differ on the chip:
+A program on the chip talks TCP with `Comm.TcpClient` and `Comm.TcpServer` and UDP with
+`Comm.UdpSocket`, written and used as on a computer ([Comm library](../develop/libraries/comm.md);
+the example `examples/communication/tcp_client` shows a client). Three things differ on the chip:
 
 - The chip must have joined a Wi-Fi network (step 5). A chip without Wi-Fi settings has no network,
   and an enabled block reports `NoNetwork`.
@@ -261,19 +261,44 @@ a computer ([Comm library](../develop/libraries/comm.md); the example
   and `listen = [2000]` lets a server listen on its port. A block that tries anything else fails
   with `NotAllowed` and names the entry to add. A host name resolves through the name servers of
   the chip's address: the DHCP lease's, or the `dns` of a fixed address in `device.toml`.
-- The chip has four sockets for the blocks. The load takes one for each block and one more for a
-  program with a `TcpServer`, and refuses a program whose blocks leave too little memory, with the
-  numbers. A block that finds no free socket reports `NoFreeSocket` and tries again after
-  `RetryTime`. The chip moves at most 2 KiB each way between two scans, so a large buffer fills
-  over more scans, and each block keeps its newest 512 bytes of traffic in at most 8 pieces:
+- The chip has four sockets for the blocks. The load takes one for each block, a `UdpSocket`'s
+  included, and one more for a program with a `TcpServer`, and refuses a program whose blocks leave
+  too little memory, with the numbers. A socket keeps its protocol from the load: when the blocks
+  need more than four, the TCP blocks take theirs first, then the UDP sockets, and a `TcpServer`'s
+  spare socket comes last, and a TCP block that is switched off does not free a socket for a UDP
+  one. A block that finds no free socket reports `NoFreeSocket` and tries again after `RetryTime`.
+  The chip moves at most 2 KiB each way between two scans, so a large buffer fills over more scans,
+  and each block keeps its newest 512 bytes of traffic in at most 8 pieces:
   `trust-runtime ctl traffic <link>` reads them.
 
-A `Comm.UdpSocket` does not run on a chip yet. Its block fails with `Other` and the text `open a
-socket on <where it receives>: this device does not run UDP sockets yet`, and on a chip without a
-network with `NoNetwork`, like every block there. The load counts it among the blocks.
+A `Comm.UdpSocket` opens a socket on `LocalHost` and `LocalPort` and sends and receives datagrams
+as on a computer, with the limits of the chip's network:
+
+- A datagram holds at most 1,472 bytes, the most that fits one Ethernet frame, because the chip does
+  not fragment. A longer send fails with `Other` and `send to <host>:<port>: Message too long`, and
+  the socket stays open; a computer sends up to 65,507 bytes.
+- The chip keeps at most 8 datagrams or 2 KiB that the program has not taken, and its network holds
+  up to 8 more meanwhile. A datagram that finds no room is lost, as UDP loses datagrams, and the
+  program takes the others one in each call, in the order they arrived.
+- With `LocalPort` 0 the chip chooses a port from 49,152 up, and takes only datagrams from the hosts
+  that `connect` allows, as a computer does.
+- A router's unreachable report about a datagram changes nothing: UDP gives no answer, so the socket
+  stays open and the link records no event.
+
+`trust-runtime ctl diagnose <link>` tests a block's link on the chip with the steps and the words of
+a computer's: the name, the entry of `[runtime.sockets]` that allows it, the route from the chip's
+address, a test connection to a client's port, and the block's own connection. The chip takes the
+steps between its scans, so no scan waits for a diagnosis, and answers when they end; `ctl diagnose`
+waits for the answer for up to 3 minutes. Until the chip has answered it reads no other request,
+from any link: a second `ctl diagnose` waits and runs alone afterwards. The test connection comes
+from a socket that the network keeps for the purpose, and never overlaps the client's own attempt:
+a diagnosis that starts while the client attempts waits for that attempt, which ends within the
+client's `Timeout`. While the client's own connection is open, the diagnosis tests no port, and says
+`not tested`. A `TcpServer` and a `UdpSocket` have no connection to try, so their diagnosis tests
+none.
 
 An online change closes the program's connections, and its blocks connect again once the change is
-in. `trust-runtime ctl diagnose` does not test a chip's links yet.
+in.
 
 ## If Something Does Not Work
 
