@@ -899,9 +899,11 @@ and all targets, on the crates with Windows-only code: `trust-runtime`,
 5 November 2026: a Windows-only `needless_return` in `trust-tcads-native`,
 reported on #254, and three Windows-only lints in `trust-runtime` had reached
 `main`). For the same reason the portable lane runs Clippy with warnings denied
-for each chip's target: on the `no_std` core, and on the chip's board adapter
-with the shared services (G301, 24 November 2026: two lints in the C6
-adapter's Wi-Fi driver had reached `main`, where only `cargo check` ran).
+for each chip's target and for the WebAssembly runtime's, `wasm32-unknown-unknown`
+(specification 44 §8.10): on the `no_std` core, and on the chip's board adapter
+or `trust-platform-wasm` with the shared services (G301, 24 November 2026: two
+lints in the C6 adapter's Wi-Fi driver had reached `main`, where only
+`cargo check` ran).
 
 The mesh TLS stability gate (`runtime_mesh_tls_stability_gate.sh`, four runs on
 Linux and macOS) is the job's last cargo step, after the full suite and its doc

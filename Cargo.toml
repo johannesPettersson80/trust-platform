@@ -28,6 +28,7 @@ members = [
     "crates/trust-platform-esp32",
     "crates/trust-platform-memory",
     "crates/trust-platform-net",
+    "crates/trust-platform-wasm",
     "crates/trust-modbus",
     "crates/trust-chips",
     "crates/trust-runtime",

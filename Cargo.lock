@@ -7935,6 +7935,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "trust-platform-wasm"
+version = "0.45.0"
+dependencies = [
+ "smol_str",
+ "trust-plc-abi",
+ "trust-runtime-core",
+ "trust-runtime-services",
+ "wasmparser",
+]
+
+[[package]]
 name = "trust-plc"
 version = "0.45.0"
 dependencies = [
