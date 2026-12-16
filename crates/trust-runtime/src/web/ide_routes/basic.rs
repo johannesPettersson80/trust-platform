@@ -99,29 +99,15 @@ pub(super) fn handle_basic_route(
                     return IdeRouteOutcome::Handled;
                 }
             };
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return IdeRouteOutcome::Handled;
-        }
-        let payload = if body.trim().is_empty() {
-            IdeSessionRequest { role: None }
-        } else {
-            match serde_json::from_str::<IdeSessionRequest>(&body) {
-                Ok(value) => value,
-                Err(_) => {
-                    let response = Response::from_string(
-                        json!({ "ok": false, "error": "invalid json" }).to_string(),
-                    )
-                    .with_status_code(StatusCode(400));
-                    let _ = request.respond(response);
+        // A request without a body asks for the default role.
+        let payload: IdeSessionRequest =
+            match read_optional_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    let _ = request.respond(json_body_error_response(error));
                     return IdeRouteOutcome::Handled;
                 }
-            }
-        };
+            };
         let role = payload
             .role
             .as_deref()
@@ -298,25 +284,14 @@ pub(super) fn handle_basic_route(
             let _ = request.respond(response);
             return IdeRouteOutcome::Handled;
         };
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return IdeRouteOutcome::Handled;
-        }
-        let payload: IdeProjectCreateRequest = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string(
-                    json!({ "ok": false, "error": "invalid json" }).to_string(),
-                )
-                .with_status_code(StatusCode(400));
-                let _ = request.respond(response);
-                return IdeRouteOutcome::Handled;
-            }
-        };
+        let payload: IdeProjectCreateRequest =
+            match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    let _ = request.respond(json_body_error_response(error));
+                    return IdeRouteOutcome::Handled;
+                }
+            };
         let template = payload.template.as_deref().unwrap_or("empty");
         match ide_state.create_project(
             session_token.as_str(),
@@ -347,25 +322,14 @@ pub(super) fn handle_basic_route(
             let _ = request.respond(response);
             return IdeRouteOutcome::Handled;
         };
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return IdeRouteOutcome::Handled;
-        }
-        let payload: IdeProjectOpenRequest = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string(
-                    json!({ "ok": false, "error": "invalid json" }).to_string(),
-                )
-                .with_status_code(StatusCode(400));
-                let _ = request.respond(response);
-                return IdeRouteOutcome::Handled;
-            }
-        };
+        let payload: IdeProjectOpenRequest =
+            match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    let _ = request.respond(json_body_error_response(error));
+                    return IdeRouteOutcome::Handled;
+                }
+            };
         match ide_state.set_active_project(session_token.as_str(), payload.path.as_str()) {
             Ok(selection) => {
                 let response =

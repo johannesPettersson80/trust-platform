@@ -85,7 +85,7 @@ pub(super) struct IoDriverConfigResponse {
     pub(super) enabled: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub(super) struct IdeSessionRequest {
     pub(super) role: Option<String>,
 }

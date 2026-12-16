@@ -9282,6 +9282,9 @@ before parsing or dispatch:
   /api/io/modbus-test` and `POST /api/io/mqtt-test` read their bodies without
   a limit, and the rollback took a malformed body as the request without a
   restart; checklist G430.)
+  (16 December 2026, checklist G510: the Web IDE's session, project, file,
+  analysis, telemetry and `runtime.toml` key routes and the standalone IDE's
+  `POST /api/io/config` still read their bodies without a limit.)
 
 Every `POST` route of the Web IDE (`/api/ide/...`) carries JSON and takes these
 rules, with JSON required, before its session or authentication check: the

@@ -193,3 +193,67 @@ fn the_ides_own_page_opens_a_session_and_uses_it() {
     assert!(!session.is_empty(), "{answer}");
     assert_eq!(formatted, 200, "{formatting}");
 }
+
+/// A JSON string of exactly `size` bytes: JSON that no route takes as its request.
+fn json_string_of(size: usize) -> String {
+    format!("\"{}\"", "x".repeat(size - 2))
+}
+
+/// Every POST route of the Web IDE reads at most 1 MiB of its body. Worked from section 6.9.7:
+/// "JSON body admission is inclusive at the route's byte limit. The limit is 1 MiB", "a larger
+/// body returns HTTP 413 with `contract_violation`", and malformed JSON returns 400 with
+/// `contract_violation`. Each route, with the IDE's own Editor session, gets a JSON string of
+/// exactly 1,048,576 bytes, which it reads and refuses as a request that is not its own (400,
+/// `contract_violation`, `invalid json`), and one of a byte more, which it refuses unread (413,
+/// `contract_violation`). Nothing else happens, since no route takes a string. Wrong behaviour
+/// caught: a route that reads its body without a limit, as the session, project, file, analysis,
+/// telemetry and `runtime.toml` key routes did before checklist G510; they answered both bodies
+/// 400 without a `denial_code`, after reading all of either.
+#[test]
+fn every_ide_post_reads_at_most_1_mib_of_its_body() {
+    let project = make_project("post-admission-body-limit");
+    let state = control_state(source_fixture(), ControlMode::Debug, None);
+    let base = start_test_server(state, project.clone(), WebAuthMode::Local);
+    let session = editor_session(&base);
+    let headers = [JSON, ("X-Trust-Ide-Session", session.as_str())];
+    let bodies = [json_string_of(1_048_576), json_string_of(1_048_577)];
+    let answers: Vec<_> = ROUTES
+        .iter()
+        .flat_map(|route| {
+            let url = format!("{base}{route}");
+            bodies
+                .iter()
+                .map(|body| {
+                    let (status, answer) = post_with(&url, &headers, body);
+                    (
+                        *route,
+                        status,
+                        answer["denial_code"].clone(),
+                        answer["error"].clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let _ = std::fs::remove_dir_all(&project);
+    let expected: Vec<_> = ROUTES
+        .iter()
+        .flat_map(|route| {
+            [
+                (
+                    *route,
+                    400,
+                    json!("contract_violation"),
+                    json!("invalid json"),
+                ),
+                (
+                    *route,
+                    413,
+                    json!("contract_violation"),
+                    json!("request body exceeds maximum size"),
+                ),
+            ]
+        })
+        .collect();
+    assert_eq!(answers, expected);
+}

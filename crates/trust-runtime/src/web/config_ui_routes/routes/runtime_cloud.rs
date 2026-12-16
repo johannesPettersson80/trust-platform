@@ -237,27 +237,10 @@ pub(in crate::web::config_ui_routes) fn handle_runtime_cloud_routes(
             let _ = request.respond(response);
             return ConfigUiRouteOutcome::Handled;
         }
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let _ = request.respond(structured_error_response(
-                400,
-                "invalid_body",
-                "invalid body",
-                Vec::new(),
-                None,
-            ));
-            return ConfigUiRouteOutcome::Handled;
-        }
-        let payload: IoConfigRequest = match serde_json::from_str(&body) {
+        let payload: IoConfigRequest = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
             Ok(value) => value,
             Err(error) => {
-                let _ = request.respond(structured_error_response(
-                    400,
-                    "invalid_json",
-                    format!("invalid json: {error}").as_str(),
-                    Vec::new(),
-                    None,
-                ));
+                let _ = request.respond(json_body_error_response(error));
                 return ConfigUiRouteOutcome::Handled;
             }
         };

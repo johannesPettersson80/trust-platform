@@ -17,25 +17,14 @@ pub(super) fn handle_language_route(
             let _ = request.respond(response);
             return IdeRouteOutcome::Handled;
         };
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return IdeRouteOutcome::Handled;
-        }
-        let payload: IdeDiagnosticsRequest = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string(
-                    json!({ "ok": false, "error": "invalid json" }).to_string(),
-                )
-                .with_status_code(StatusCode(400));
-                let _ = request.respond(response);
-                return IdeRouteOutcome::Handled;
-            }
-        };
+        let payload: IdeDiagnosticsRequest =
+            match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    let _ = request.respond(json_body_error_response(error));
+                    return IdeRouteOutcome::Handled;
+                }
+            };
         match ide_state.diagnostics(
             session_token.as_str(),
             payload.path.as_str(),
@@ -64,22 +53,10 @@ pub(super) fn handle_language_route(
             let _ = request.respond(response);
             return IdeRouteOutcome::Handled;
         };
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return IdeRouteOutcome::Handled;
-        }
-        let payload: IdeHoverRequest = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string(
-                    json!({ "ok": false, "error": "invalid json" }).to_string(),
-                )
-                .with_status_code(StatusCode(400));
-                let _ = request.respond(response);
+        let payload: IdeHoverRequest = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+            Ok(payload) => payload,
+            Err(error) => {
+                let _ = request.respond(json_body_error_response(error));
                 return IdeRouteOutcome::Handled;
             }
         };
@@ -116,25 +93,14 @@ pub(super) fn handle_language_route(
             let _ = request.respond(response);
             return IdeRouteOutcome::Handled;
         };
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return IdeRouteOutcome::Handled;
-        }
-        let payload: IdeCompletionRequest = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string(
-                    json!({ "ok": false, "error": "invalid json" }).to_string(),
-                )
-                .with_status_code(StatusCode(400));
-                let _ = request.respond(response);
-                return IdeRouteOutcome::Handled;
-            }
-        };
+        let payload: IdeCompletionRequest =
+            match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    let _ = request.respond(json_body_error_response(error));
+                    return IdeRouteOutcome::Handled;
+                }
+            };
         let position = trust_wasm_analysis::Position {
             line: payload.position.line,
             character: payload.position.character,
@@ -172,22 +138,10 @@ pub(super) fn handle_language_route(
             let _ = request.respond(response);
             return IdeRouteOutcome::Handled;
         };
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return IdeRouteOutcome::Handled;
-        }
-        let payload: IdeHoverRequest = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string(
-                    json!({ "ok": false, "error": "invalid json" }).to_string(),
-                )
-                .with_status_code(StatusCode(400));
-                let _ = request.respond(response);
+        let payload: IdeHoverRequest = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+            Ok(payload) => payload,
+            Err(error) => {
+                let _ = request.respond(json_body_error_response(error));
                 return IdeRouteOutcome::Handled;
             }
         };
@@ -224,25 +178,14 @@ pub(super) fn handle_language_route(
             let _ = request.respond(response);
             return IdeRouteOutcome::Handled;
         };
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return IdeRouteOutcome::Handled;
-        }
-        let payload: IdeReferencesRequest = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string(
-                    json!({ "ok": false, "error": "invalid json" }).to_string(),
-                )
-                .with_status_code(StatusCode(400));
-                let _ = request.respond(response);
-                return IdeRouteOutcome::Handled;
-            }
-        };
+        let payload: IdeReferencesRequest =
+            match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    let _ = request.respond(json_body_error_response(error));
+                    return IdeRouteOutcome::Handled;
+                }
+            };
         let position = trust_wasm_analysis::Position {
             line: payload.position.line,
             character: payload.position.character,
@@ -346,22 +289,10 @@ pub(super) fn handle_language_route(
             let _ = request.respond(response);
             return IdeRouteOutcome::Handled;
         };
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return IdeRouteOutcome::Handled;
-        }
-        let payload: IdeFormatRequest = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string(
-                    json!({ "ok": false, "error": "invalid json" }).to_string(),
-                )
-                .with_status_code(StatusCode(400));
-                let _ = request.respond(response);
+        let payload: IdeFormatRequest = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+            Ok(payload) => payload,
+            Err(error) => {
+                let _ = request.respond(json_body_error_response(error));
                 return IdeRouteOutcome::Handled;
             }
         };

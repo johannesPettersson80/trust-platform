@@ -287,3 +287,61 @@ fn the_standalone_ides_own_page_saves_the_configuration() {
     assert_eq!(io_saved, 200, "{io_answer}");
     assert!(io_text.contains("modbus-tcp"), "io.toml:\n{io_text}");
 }
+
+/// Every POST route of the standalone IDE reads at most 1 MiB of its body (§6.9.7: "JSON body
+/// admission is inclusive at the route's byte limit. The limit is 1 MiB", "a larger body returns
+/// HTTP 413 with `contract_violation`", and malformed JSON returns 400 with `contract_violation`).
+/// A program on the same computer sends each route a JSON string of exactly 1,048,576 bytes, which
+/// the route reads and refuses as a request that is not its own (400, `contract_violation`,
+/// `invalid json`), and one of a byte more, which it refuses unread (413, `contract_violation`);
+/// the workspace is unchanged. Catches a route that reads its body without a limit, as
+/// `POST /api/io/config` did before checklist G510: it answered both 400 with `invalid_json`, after
+/// reading all of either.
+#[test]
+fn every_route_of_the_standalone_ide_reads_at_most_1_mib_of_its_body() {
+    let (workspace, base) = served_workspace("config-ui-post-body-limit");
+    let before = workspace_files(&workspace);
+    let string_of = |size: usize| format!("\"{}\"", "x".repeat(size - 2));
+    let bodies = [string_of(1_048_576), string_of(1_048_577)];
+    let routes = routes(&base);
+    let answers: Vec<_> = routes
+        .iter()
+        .flat_map(|(route, _)| {
+            bodies
+                .iter()
+                .map(|body| {
+                    let (status, answer) = post_text(&base, route, &[JSON], body);
+                    (
+                        *route,
+                        status,
+                        answer["denial_code"].clone(),
+                        answer["error"].clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let after = workspace_files(&workspace);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let expected: Vec<_> = routes
+        .iter()
+        .flat_map(|(route, _)| {
+            [
+                (
+                    *route,
+                    400,
+                    json!("contract_violation"),
+                    json!("invalid json"),
+                ),
+                (
+                    *route,
+                    413,
+                    json!("contract_violation"),
+                    json!("request body exceeds maximum size"),
+                ),
+            ]
+        })
+        .collect();
+    assert_eq!(answers, expected);
+    assert_eq!(after, before, "a refused request changed the workspace");
+}
