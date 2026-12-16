@@ -65,6 +65,7 @@ fn bytes(seq: u64, time_us: u64, direction: Direction, ends: Ends, data: &[u8]) 
             cycle: seq,
             ends,
             data: data.to_vec(),
+            datagram: false,
         }),
     }
 }
@@ -735,3 +736,6 @@ fn a_piece_longer_than_a_packet_holds_is_split_into_segments_numbered_on() {
         ]
     );
 }
+
+#[path = "udp_tests.rs"]
+mod udp;

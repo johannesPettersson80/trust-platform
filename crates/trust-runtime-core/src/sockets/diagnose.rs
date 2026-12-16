@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use core::net::{Ipv4Addr, SocketAddrV4};
 
 use super::cause::{peer, port_named, Cause, Failure};
-use super::client::LinkState;
+use super::client::{BlockKind, LinkState};
 use super::history::{bytes, Counts};
 use super::{AddressCheck, NameCheck, SocketAllowList};
 use crate::datetime::civil_from_days;
@@ -18,25 +18,29 @@ use crate::datetime::civil_from_days;
 /// What the scans last showed of a block, which its diagnosis tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
-    /// Whether it is a `Comm.TcpServer` (§5).
-    pub serves: bool,
-    /// A client's `Host` and `Port`, or a server's `LocalHost`, empty for every interface, and
-    /// `Port`; none while it is switched off.
+    /// Which block it is (§2).
+    pub kind: BlockKind,
+    /// A client's `Host` and `Port`, or a server's or a UDP socket's `LocalHost`, empty for every
+    /// interface, and port; none while it is switched off.
     pub target: Option<(String, u16)>,
+    /// A UDP socket's `RemoteHost` and `RemotePort`, where its sends go, while it is enabled; none
+    /// for a TCP block, and for a UDP socket without a `RemoteHost` (§6).
+    pub remote: Option<(String, u16)>,
     /// Its link's state; none once the program stopped.
     pub state: Option<LinkState>,
     /// Its link's `Detail` (§9).
     pub detail: String,
     /// Its latest error; empty without one.
     pub last_error: String,
-    /// Its `Timeout` as an attempt counts it, in milliseconds.
+    /// Its `Timeout` as an attempt counts it, in milliseconds; for a UDP socket the 5 s its sends
+    /// resolve a name within (§6 item 3).
     pub timeout_ms: u64,
-    /// Its `Timeout` as the program gave it, for example `T#3s`.
+    /// Its `Timeout` as the program gave it, for example `T#3s`; for a UDP socket `T#5s`.
     pub timeout: String,
     /// Its `KeepAlive` as the program gave it; none when it sends no probes (§8 item 6).
     pub keep_alive: Option<String>,
-    /// Its open connection: the address and port it reached, or a server's client, and since when,
-    /// in microseconds since 1970 (UTC).
+    /// Its open connection: the address and port it reached, a server's client, or where a UDP
+    /// socket receives, and since when, in microseconds since 1970 (UTC).
     pub open: Option<(SocketAddrV4, u64)>,
     /// Its link's counters (§8 item 7).
     pub counts: Counts,
@@ -148,10 +152,15 @@ pub fn diagnose(block: &Block, allow: &SocketAllowList, probe: &mut impl Probe) 
         steps: Vec::new(),
         cause: None,
     };
-    match &block.target {
-        Some((local_host, port)) if block.serves => diagnosis.server(local_host, *port, allow),
-        Some((host, port)) => diagnosis.client(host, *port, allow),
-        None => {}
+    match (&block.target, block.kind) {
+        (Some((local_host, port)), BlockKind::TcpServer) => {
+            diagnosis.server(local_host, *port, allow);
+        }
+        (Some((local_host, port)), BlockKind::UdpSocket) => {
+            diagnosis.udp(local_host, *port, allow);
+        }
+        (Some((host, port)), BlockKind::TcpClient) => diagnosis.client(host, *port, allow),
+        (None, _) => {}
     }
     diagnosis.connection();
     let cause = diagnosis.cause.unwrap_or_else(|| works(block));
@@ -417,17 +426,10 @@ impl<P: Probe> Diagnosis<'_, P> {
     /// A server's steps, which test nothing on the network: the entry of `listen` that allows its
     /// port, and whether it listens (§5 item 1).
     fn server(&mut self, local_host: &str, port: u16, allow: &SocketAllowList) {
-        match allow.check_listen(local_host, port) {
-            Ok(local) => {
-                let written = match allow.listen_entry(local, port) {
-                    Some(entry) if entry.address.is_some() => format!("\"{entry}\""),
-                    _ => port.to_string(),
-                };
-                self.passed(StepKind::List, format!("allowed by {written}"), 0);
-            }
-            Err(failure) => {
-                let cause = listen_cause(&failure, local_host, port);
-                self.failed(StepKind::List, failure.text().to_string(), 0, cause);
+        match listen_result(allow, local_host, port) {
+            Ok(result) => self.passed(StepKind::List, result, 0),
+            Err((result, cause)) => {
+                self.failed(StepKind::List, result, 0, cause);
                 return;
             }
         }
@@ -459,7 +461,7 @@ impl<P: Probe> Diagnosis<'_, P> {
     /// (§8 item 7).
     fn connection(&mut self) {
         let block = self.block;
-        let counters = counters(&block.counts);
+        let counters = counters(&block.counts, block.kind);
         let error = (!block.last_error.is_empty()).then_some(block.last_error.as_str());
         let not_open = |what: &str| {
             let mut parts = vec![what];
@@ -488,6 +490,9 @@ impl<P: Probe> Diagnosis<'_, P> {
             }
             Some(LinkState::Connected) => {
                 let result = match block.open {
+                    Some((local, since)) if block.kind == BlockKind::UdpSocket => {
+                        format!("{}; {counters}", self.socket_open(local, since))
+                    }
                     Some((reached, since)) => format!("{}; {counters}", self.open(reached, since)),
                     None => format!(
                         "{}; {counters}",
@@ -496,12 +501,20 @@ impl<P: Probe> Diagnosis<'_, P> {
                 };
                 self.passed(StepKind::Connection, result, 0);
             }
-            Some(LinkState::Connecting) if block.serves => {
+            Some(LinkState::Connecting) if block.kind == BlockKind::TcpServer => {
                 self.passed(
                     StepKind::Connection,
                     format!("waiting for a client; {counters}"),
                     0,
                 );
+            }
+            Some(state) if block.kind == BlockKind::UdpSocket => {
+                let result = not_open(&stated(state, &block.detail));
+                let cause = match error {
+                    Some(error) => format!("The socket is not open: {error}."),
+                    None => String::from("The socket is not open yet."),
+                };
+                self.failed(StepKind::Connection, result, 0, cause);
             }
             Some(state) => {
                 let result = not_open(&stated(state, &block.detail));
@@ -529,17 +542,25 @@ impl<P: Probe> Diagnosis<'_, P> {
             utc(since),
             peer(&reached.ip().to_string(), reached.port())
         )];
-        if let Some(at) = block.counts.last_in_us {
-            parts.push(format!("last in {}", utc(at)));
-        }
-        if let Some(at) = block.counts.last_out_us {
-            parts.push(format!("last out {}", utc(at)));
-        }
+        parts.extend(self.last_bytes());
         parts.push(match &block.keep_alive {
             Some(keep_alive) => format!("keep-alive {keep_alive}"),
             None => String::from("no keep-alive"),
         });
         parts.join(", ")
+    }
+
+    /// When bytes last went in and out, once they went that way.
+    fn last_bytes(&self) -> Vec<String> {
+        let counts = &self.block.counts;
+        let mut parts = Vec::new();
+        if let Some(at) = counts.last_in_us {
+            parts.push(format!("last in {}", utc(at)));
+        }
+        if let Some(at) = counts.last_out_us {
+            parts.push(format!("last out {}", utc(at)));
+        }
+        parts
     }
 
     /// The block's latest error, or its `Detail` without one.
@@ -554,15 +575,26 @@ impl<P: Probe> Diagnosis<'_, P> {
 
 /// The cause when no step failed: the link works.
 fn works(block: &Block) -> String {
+    if block.kind == BlockKind::UdpSocket {
+        return match (&block.target, block.open) {
+            (Some((local_host, _)), Some((local, _))) => {
+                format!(
+                    "The socket is open on {}.",
+                    udp::place(local_host, local.port())
+                )
+            }
+            _ => String::from("The socket is open."),
+        };
+    }
     let reached = block
         .open
         .map(|(reached, _)| peer(&reached.ip().to_string(), reached.port()));
     match (&block.target, reached) {
-        (Some((_, port)), Some(client)) if block.serves => format!(
+        (Some((_, port)), Some(client)) if block.kind == BlockKind::TcpServer => format!(
             "The server listens on port {}; it serves {client}.",
             port_named(*port)
         ),
-        (Some((_, port)), None) if block.serves => format!(
+        (Some((_, port)), None) if block.kind == BlockKind::TcpServer => format!(
             "The server listens on port {}; no client is connected.",
             port_named(*port)
         ),
@@ -596,6 +628,32 @@ fn missing_entry(host: &str, port: u16) -> String {
         "[runtime.sockets] connect does not allow {}; add \"{host}:{port}\" to it.",
         peer(host, port)
     )
+}
+
+/// A server's result of the step `list` for its `LocalHost` and `Port` (§8 item 4): the entry of
+/// `listen` that allows them, as `runtime.toml` writes it.
+///
+/// # Errors
+///
+/// The refusal's §7 text, and the cause it gives.
+fn listen_result(
+    allow: &SocketAllowList,
+    local_host: &str,
+    port: u16,
+) -> Result<String, (String, String)> {
+    match allow.check_listen(local_host, port) {
+        Ok(local) => {
+            let written = match allow.listen_entry(local, port) {
+                Some(entry) if entry.address.is_some() => format!("\"{entry}\""),
+                _ => port.to_string(),
+            };
+            Ok(format!("allowed by {written}"))
+        }
+        Err(failure) => {
+            let cause = listen_cause(&failure, local_host, port);
+            Err((failure.text().to_string(), cause))
+        }
+    }
 }
 
 /// The cause for a server's `LocalHost` and `Port` that `listen` does not allow, `failure` being
@@ -642,8 +700,9 @@ fn stated(state: LinkState, detail: &str) -> String {
     }
 }
 
-/// A link's counters, as Devices & Connections words them (§8 item 7).
-fn counters(counts: &Counts) -> String {
+/// A link's counters, as Devices & Connections words them (§8 item 7): a UDP socket's with the
+/// datagrams it dropped.
+fn counters(counts: &Counts, kind: BlockKind) -> String {
     let plural = |count: u64, one: &str| {
         if count == 1 {
             format!("1 {one}")
@@ -651,13 +710,17 @@ fn counters(counts: &Counts) -> String {
             format!("{count} {one}s")
         }
     };
-    format!(
+    let mut words = format!(
         "{}, {}, {} in, {} out",
         plural(counts.connections, "connection"),
         plural(counts.failures, "failure"),
         bytes(counts.bytes_in),
         bytes(counts.bytes_out)
-    )
+    );
+    if kind == BlockKind::UdpSocket {
+        words.push_str(&format!(", {} dropped", plural(counts.dropped, "datagram")));
+    }
+    words
 }
 
 /// `text` as a sentence: its first letter a capital, and a full stop at its end.
@@ -687,3 +750,4 @@ fn utc(us: u64) -> String {
 
 #[cfg(test)]
 mod tests;
+mod udp;

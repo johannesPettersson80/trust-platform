@@ -25,6 +25,7 @@ fn sent(cycle: u64, direction: Direction, data: Vec<u8>) -> Bytes {
         cycle,
         ends: ENDS,
         data,
+        datagram: false,
     }
 }
 
@@ -233,6 +234,33 @@ fn nothing_that_went_is_no_piece() {
     let mut traffic = Traffic::new(Limits::COMPUTER);
     traffic.bytes(1, 1, sent(0, Direction::In, Vec::new()));
     assert!(traffic.part(None).pieces.is_empty());
+}
+
+/// Catches a UDP datagram without bytes dropped from the traffic, as a TCP read of no bytes is
+/// (§8 item 3): a program sees an empty datagram by its sender, so the traffic keeps it, with the
+/// peer it came from, and counts it as a piece but adds no bytes to the limit.
+#[test]
+fn a_datagram_without_bytes_is_a_piece() {
+    let mut traffic = Traffic::new(Limits {
+        bytes: 4,
+        pieces: 3,
+    });
+    let empty = Bytes {
+        datagram: true,
+        ..sent(0, Direction::In, Vec::new())
+    };
+    traffic.bytes(1, 1, empty.clone());
+    traffic.bytes(2, 2, empty);
+    let kept: Vec<(u64, usize)> = traffic
+        .pieces()
+        .map(|piece| (piece.seq, piece.len()))
+        .collect();
+    assert_eq!(kept, [(1, 0), (2, 0)]);
+    // The pieces limit holds for them: a third and a fourth displace the first.
+    traffic.bytes(3, 3, sent(0, Direction::In, vec![9]));
+    traffic.bytes(4, 4, sent(0, Direction::In, vec![9]));
+    let kept: Vec<u64> = traffic.pieces().map(|piece| piece.seq).collect();
+    assert_eq!(kept, [2, 3, 4]);
 }
 
 /// Catches a piece longer than the limit that displaces itself: it stays, alone.
