@@ -102,6 +102,7 @@ fn each_model_shows_only_its_own_dynamics_fields() {
             "gain",
             "time_constant_s",
             "dead_time_s",
+            "dead_time_max_s",
             "input_bias",
             "output_bias",
             "initial_delayed_input",
@@ -168,6 +169,7 @@ fn each_model_shows_only_its_own_dynamics_fields() {
         [
             ("gain", Some(1.0), None),
             ("dead_time_s", Some(0.0), None),
+            ("dead_time_max_s", None, None),
             ("input_bias", Some(0.0), None),
             ("output_bias", Some(0.0), None),
             ("initial_delayed_input", None, Some("input_bias")),
@@ -375,6 +377,30 @@ fn the_dynamics_checks_report_each_domain_at_its_field() {
             ),
         ]
     );
+    // Specification 46 §7.3 (checklist G718): the longest dead time is at least the dead time, 0 s
+    // when the dead time is left empty; equal to it, or left empty itself, is valid. Catches a
+    // maximum below the dead time saved, so that the runtime refused the file at its next start.
+    let delayed = |parameters: Value| issues(parameters, "first_order_dead_time", json!([0]));
+    let below = vec![(
+        "parameters.dead_time_max_s".to_string(),
+        "Longest dead time must be at least the dead time.".to_string(),
+    )];
+    assert_eq!(
+        delayed(json!({"time_constant_s": 5, "dead_time_s": 2, "dead_time_max_s": 1.5})),
+        below
+    );
+    assert_eq!(
+        delayed(json!({"time_constant_s": 5, "dead_time_max_s": -0.5})),
+        below
+    );
+    for parameters in [
+        json!({"time_constant_s": 5, "dead_time_s": 2, "dead_time_max_s": 2}),
+        json!({"time_constant_s": 5, "dead_time_s": 2, "dead_time_max_s": 6}),
+        json!({"time_constant_s": 5, "dead_time_s": 2}),
+        json!({"time_constant_s": 5, "dead_time_max_s": 0}),
+    ] {
+        assert!(delayed(parameters.clone()).is_empty(), "{parameters}");
+    }
     assert_eq!(
         issues(
             json!({"gain": 2, "input_bias": 1, "output_bias": 3, "state_minimum": 5, "state_maximum": 4}),

@@ -38,7 +38,7 @@ the engineering units of the selected PLC signals.
 | --- | --- | --- |
 | Static gain | `gain`, `input_bias`, `output_bias` | gain: output/input; immediate scaling with no stored state |
 | First order | static-gain values, `time_constant_s`, `initial_state` | time constant: seconds; one lagging state |
-| First order with dead time | first-order values, `dead_time_s`, `initial_delayed_input` | delay and time constant: seconds |
+| First order with dead time | first-order values, `dead_time_s`, `dead_time_max_s`, `initial_delayed_input` | delay, longest delay and time constant: seconds |
 | Integrator | `gain`, biases, `state_minimum`, `state_maximum`, `initial_state` | gain: output/(input·second); omitted bounds are unbounded |
 | Second order | `gain`, `natural_frequency_rad_s`, `damping_ratio`, biases, two initial states | natural frequency: rad/s; damping ratio: dimensionless |
 | Piecewise linear | ordered `input_points` and `output_points` | signal engineering units; input points must increase strictly |
@@ -74,9 +74,10 @@ displayed order.
 A delayed model keeps its commands for the longest dead time that the file
 sets, so an event may lengthen `dead_time_s`. An imperfection that lengthens it,
 such as a conveyor's dead time that varies with its speed, needs
-`dead_time_max_s` in the plant's `[plants.parameters]`, set by hand in
-`simulation.toml` to the longest dead time that the imperfection may reach: a
-longer dead time faults the plant.
+`dead_time_max_s`, the longest dead time that the imperfection may reach: a
+longer dead time faults the plant. Plant Properties shows it as **Longest dead
+time (s)** under **Model details** of a first-order plant with dead time; leave
+it empty for the longest dead time that the file sets.
 
 Simulation is not physical-plant evidence. An enabled physical-I/O driver owns
 the process image and blocks simulated plant assignment; there is no mixed-I/O

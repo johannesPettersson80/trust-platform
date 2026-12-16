@@ -163,10 +163,11 @@ const FIRST_ORDER: [DynamicsField; 5] = [
     OUTPUT_BIAS,
     initial_state("Initial state"),
 ];
-const FIRST_ORDER_DEAD_TIME: [DynamicsField; 7] = [
+const FIRST_ORDER_DEAD_TIME: [DynamicsField; 8] = [
     GAIN,
     dynamics("time_constant_s", "Time constant (s)", ValueKind::Number, "Response speed", "Time constant", "s", "A larger value makes the response slower after the delay has elapsed.", false, None, None),
     dynamics("dead_time_s", "Dead time (s)", ValueKind::Number, "Waiting time", "Transport delay", "s", "The output does not react to a new input until this delay has elapsed.", true, Some(0.0), None),
+    dynamics("dead_time_max_s", "Longest dead time (s)", ValueKind::Number, "Longest waiting time", "Maximum transport delay", "s", "The model keeps its commands this long, so that an event or an imperfection may lengthen the dead time up to it while the plant runs; a longer dead time faults the plant. Empty uses the longest dead time that the file sets.", true, None, None),
     INPUT_BIAS,
     OUTPUT_BIAS,
     dynamics("initial_delayed_input", "Initial delayed input", ValueKind::Number, "Input already in transit", "Initial delay-line value", "input units", "This fills the delay before the first new command reaches the model; empty uses the input bias.", true, None, Some("input_bias")),

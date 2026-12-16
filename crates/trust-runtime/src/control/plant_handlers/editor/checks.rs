@@ -331,6 +331,15 @@ pub(super) fn dynamics(draft: &Map<String, Value>) -> Vec<Issue> {
             "Dead time must be 0 s or greater.".into(),
         ));
     }
+    // Specification 46 §7.3: the longest dead time holds the dead time, whose default is 0 s.
+    if scalar("dead_time_max_s")
+        .is_some_and(|maximum| maximum < scalar("dead_time_s").unwrap_or(0.0))
+    {
+        issues.push(issue(
+            "dead_time_max_s",
+            "Longest dead time must be at least the dead time.".into(),
+        ));
+    }
     if scalar("natural_frequency_rad_s").is_some_and(|value| value <= 0.0) {
         issues.push(issue(
             "natural_frequency_rad_s",

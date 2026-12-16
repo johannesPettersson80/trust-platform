@@ -573,13 +573,22 @@ The model-specific fields are:
 | --- | --- |
 | Static gain | gain, input bias, output bias |
 | First order | gain, time constant, input bias, output bias |
-| First order with dead time | first-order fields, dead time, initial delayed input |
+| First order with dead time | first-order fields, dead time, longest dead time, initial delayed input |
 | Integrator | gain, input bias, output bias, optional state minimum and maximum |
 | Second order | gain, natural frequency, damping ratio, input bias, output bias |
 | State space | A, B, C, and D matrices, initial-state vector, and per-input transport delays in seconds |
 | Piecewise linear | ordered input points and output points |
 | Gravity-drained tank | tank area and outlet coefficient |
 | Gravity-loaded robot joint | joint inertia, gravity torque, viscous friction, Coulomb friction and friction smoothing |
+
+The longest dead time is the optional `dead_time_max_s` of specification 46
+§7.3: the dead time that the model's command history holds, so that a scenario
+event or an imperfection may lengthen the dead time up to it while the plant
+runs. It is shown among the model's details, labelled `Longest dead time (s)`;
+empty uses the longest dead time that the file sets, and a value below the dead
+time, 0 s when the dead time is empty, is refused at its field. (16 December
+2026, checklist G718: the editor had no field for the key, which an
+imperfection that lengthens the dead time needs.)
 
 Initial states for first order, first order with dead time, integrator, second
 order, gravity-drained tank and gravity-loaded robot joint belong in the

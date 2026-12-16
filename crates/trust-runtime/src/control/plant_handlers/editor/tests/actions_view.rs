@@ -727,11 +727,13 @@ fn the_view_groups_fields_and_summarizes_the_optional_settings() {
     assert_eq!(
         keys(&view["dynamics"]["details"]),
         [
+            "dead_time_max_s",
             "input_bias",
             "output_bias",
             "initial_delayed_input",
             "initial_state"
-        ]
+        ],
+        "the longest dead time is a model detail (specification 47 §9, checklist G718)"
     );
     assert_eq!(
         view["dynamics"]["fields"][1]["label"],
