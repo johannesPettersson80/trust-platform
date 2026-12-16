@@ -3573,7 +3573,7 @@ that its easier to read them".)
   | Setting | The names that its patterns match |
   | --- | --- |
   | `expose` in `[runtime.opcua]` | the variables that the OPC UA server can publish: each global by its name and each variable of a program instance as `Instance.Variable`, but no instance of a function block or a class, no hidden variable (specification 10 §4.8) and no variable of a type that the server does not publish (specification 11, "OPC UA server surface, security, and cold start") |
-  | `expose` in `[runtime.ads_server]` | the globals that the ADS server can publish, each as `global.Name`, or `<namespace>.global.Name` with a `symbol_namespace`, and by its name alone, but no instance and no global of a type that the server does not publish (specification 11, "ADS server runtime publication and lifecycle") |
+  | `expose` in `[runtime.ads_server]` | the globals that the ADS server can publish, each as `global.Name`, or `<namespace>.global.Name` with a `symbol_namespace`, and by its name alone, but no instance and no global of a type that the server does not publish, a `STRING` declared longer than the file's `max_string_bytes` among them (specification 11, "ADS server runtime publication and lifecycle") |
   | `writable` in `[runtime.ads_server]` | the globals that the patterns of `expose` publish, named as there |
   | `include` in `[runtime.observability]` | the variables that the historian can record: each global by its name and each variable of a program instance as `Instance.Variable`, a structure and an instance of a function block or a class by each of its members (`Main.Recipe.Temp`, `Main.Timer.Q`), and an array by each of its elements, named by its declared subscripts (`Main.Levels[1]`), each of a type that the historian records (specification 11, "Runtime historian recording and export contract"); an entry that equals a name records it, though as a pattern its `[1]` matches only the character `1` |
 
@@ -3606,7 +3606,9 @@ that its easier to read them".)
 
   A text that is no glob pattern, such as `Main.[`, is neither listed nor
   underlined here: the runtime refuses the file (§12.3); nor is a pattern of
-  `writable` while a pattern of `expose` is no glob pattern. A pattern that
+  `writable` while a pattern of `expose` is no glob pattern, nor a pattern of
+  the ADS server while its `max_string_bytes` is no whole number from 1, which
+  the runtime refuses. A pattern that
   the file writes with an escape or as a multi-line string, such as
   `"global.\u0054empA"`, which the runtime reads as `global.TempA`, is neither
   listed nor underlined, as its text in the file is not the pattern, but it

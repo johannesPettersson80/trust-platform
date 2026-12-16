@@ -10,7 +10,8 @@ use trust_runtime_core::native::image::{
     Image, SymbolRecord, NONE, SYMBOL_CONSTANT, SYMBOL_INSTANCE, SYMBOL_PROGRAM, SYMBOL_RETAINED,
 };
 use trust_runtime_core::native::memory::{
-    enum_values, pou_symbol, read_place, symbol_place, type_name, ProgramMemory, StopFrame,
+    enum_values, pou_symbol, read_place, symbol_place, type_name, type_shape, ProgramMemory,
+    StopFrame, TypeShape,
 };
 use trust_runtime_core::native::program::{AdmittedImage, ModuleCode, NativeProgram};
 
@@ -251,6 +252,16 @@ impl CompiledState {
         }
         let (place, type_index) = symbol_place(&image, symbol).ok()?;
         read_place(self, place, type_index).ok()
+    }
+
+    /// The shape of the declared type of the variable whose symbol is `symbol`, as the program's
+    /// type table gives it (specification 44 §5.8): `STRING[255]` as text of 255 characters,
+    /// whatever text the variable holds. None for a symbol that the table does not hold.
+    #[must_use]
+    pub fn shape_of(&self, symbol: u32) -> Option<TypeShape> {
+        let image = self.image();
+        let record = image.table::<SymbolRecord>().ok()?.get(symbol)?;
+        type_shape(&image, record.type_index).ok()
     }
 
     /// The names of the values of the variable's enumeration type, whose symbol is `symbol`, in their

@@ -10,6 +10,7 @@
 use std::ops::Range;
 
 use smol_str::SmolStr;
+use trust_runtime::ads::server::DEFAULT_ADS_SERVER_MAX_STRING_BYTES;
 use trust_runtime::historian::RecordingMode;
 
 use super::key_path::Entries;
@@ -49,6 +50,10 @@ pub(crate) struct ProgramPatterns {
     /// `[runtime.ads_server] symbol_namespace`, as the runtime reads it, without the spaces around
     /// it: the ADS server publishes each global under it.
     pub(crate) symbol_namespace: SmolStr,
+    /// `[runtime.ads_server] max_string_bytes`, as the runtime reads it: 4,096 where the file does
+    /// not set it; none where it is no whole number from 1, which the runtime refuses. The ADS
+    /// server publishes no `STRING` declared longer.
+    pub(crate) ads_max_string_bytes: Option<usize>,
     /// `[runtime.observability] mode`, as the runtime reads it: `all` where the file does not set
     /// it; none where its text names no mode, which the runtime refuses.
     pub(crate) historian_mode: Option<RecordingMode>,
@@ -73,12 +78,23 @@ pub(super) fn none(_entries: &Entries) -> ProgramPatterns {
 
 /// `runtime.toml`: the patterns of `[runtime.opcua] expose`, of `[runtime.ads_server] expose` and
 /// `writable` and of `[runtime.observability] include`, the ADS server's `symbol_namespace` and
-/// the historian's `mode`.
+/// `max_string_bytes` and the historian's `mode`.
 pub(super) fn runtime_toml(entries: &Entries) -> ProgramPatterns {
+    const MAX_STRING_BYTES: [&str; 3] = ["runtime", "ads_server", "max_string_bytes"];
     let mut patterns = ProgramPatterns {
         historian_mode: Some(RecordingMode::All),
+        ads_max_string_bytes: Some(DEFAULT_ADS_SERVER_MAX_STRING_BYTES),
         ..ProgramPatterns::default()
     };
+    if let Some((_, number)) = entries
+        .numbers
+        .iter()
+        .find(|(key, _)| key == &MAX_STRING_BYTES)
+    {
+        patterns.ads_max_string_bytes = number
+            .filter(|bytes| *bytes >= 1)
+            .and_then(|bytes| usize::try_from(bytes).ok());
+    }
     for text in &entries.texts {
         let key: Vec<&str> = text.key.iter().map(String::as_str).collect();
         let list = match key.as_slice() {
@@ -88,6 +104,11 @@ pub(super) fn runtime_toml(entries: &Entries) -> ProgramPatterns {
             ["runtime", "observability", "include"] => PatternList::HistorianInclude,
             ["runtime", "ads_server", "symbol_namespace"] if !text.element => {
                 patterns.symbol_namespace = SmolStr::new(text.text.trim());
+                continue;
+            }
+            // A text is no number of bytes.
+            ["runtime", "ads_server", "max_string_bytes"] if !text.element => {
+                patterns.ads_max_string_bytes = None;
                 continue;
             }
             ["runtime", "observability", "mode"] if !text.element => {
