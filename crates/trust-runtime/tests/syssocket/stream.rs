@@ -300,7 +300,9 @@ fn a_listen_on_a_socket_that_is_connecting_is_refused_and_the_connect_goes_on() 
     assert_eq!(plc.kind_of(2), ("Free".to_string(), 0), "no slot waits");
 
     plc.set("size", Value::DInt(10));
-    plc.call_until("the connect is made", Call::Recv, |code, _| code == err::WOULDBLOCK);
+    plc.call_until("the connect is made", Call::Recv, |code, _| {
+        code == err::WOULDBLOCK
+    });
     let (mut peer, _) = server.accept().expect("the client's connection");
     peer.set_read_timeout(Some(Duration::from_secs(10)))
         .expect("a read timeout");
