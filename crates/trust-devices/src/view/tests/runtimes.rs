@@ -480,8 +480,9 @@ fn auth_failure_makes_credential_recovery_primary() {
 #[test]
 fn keeps_control_runtime_offers_program_start_and_stop() {
     // A runtime that reports `keeps_control` and answers with `stopped` keeps serving the control
-    // connection: its program's Start is offered and sent as `restart` with the mode `cold`, the
-    // mode a new process starts with.
+    // connection: its program's Start is offered and sent as `restart` with the mode `warm`
+    // (specification 25 §5.1). A Start sent `cold` would reset the RETAIN variables at every Stop
+    // and Start, while a power cycle keeps them (specification 34 STATE-08).
     let stopped = remote(
         keeps_control(status("stopped", "admin")),
         host(RunMode::Online, ""),
@@ -502,7 +503,7 @@ fn keeps_control_runtime_offers_program_start_and_stop() {
         Op::Rust {
             action: "runtime.program_start".to_owned(),
             payload: json!({
-                "runtime": cell.id.as_str(), "endpoint": CELL, "params": { "mode": "cold" },
+                "runtime": cell.id.as_str(), "endpoint": CELL, "params": { "mode": "warm" },
             }),
         }
     );
