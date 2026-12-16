@@ -3,6 +3,13 @@ import { Webview } from "./hmiBuilderWebview";
 import type { AlarmRowModel, AlarmSummaryModel, HmiPageModel } from "../../hmiBuilder/drawing/model";
 
 const wait = (): Promise<void> => new Promise((done) => setTimeout(done, 100));
+/** The page this stand-in for the runtime answers a page request with: the one the display's address names, which
+ * the display sends whole as `link=` (§11.2 item 4), else the first. */
+function pageOf(path: string): string {
+  const query = new URL(path, "http://live.invalid").searchParams;
+  const named = new URL(query.get("link") ?? "/hmi", "http://live.invalid").pathname.replace(/^\/hmi\/?/, "");
+  return query.get("name") ?? (named || "overview");
+}
 /** The tank example's alarm page: an alarm list at its catalogue size (§5.7 item 4). */
 const ALARM_PAGE: HmiPageModel = {
   title: "Alarms",
@@ -101,7 +108,7 @@ suite("HMI Builder editor: named Live operation", function () {
             ? {
                 screen: { size: [960, 640], top_bar: { title: "Cell", user: true, logo: "hmi/assets/logo.svg" } },
                 page: {
-                  name: new URL(path, "http://live.invalid").searchParams.get("name") ?? "overview",
+                  name: pageOf(path),
                   model: PAGE,
                 },
                 pages: ["overview", "detail"],
@@ -173,8 +180,8 @@ suite("HMI Builder editor: named Live operation", function () {
       "navigation keeps the same named connection",
     );
     assert.ok(
-      view.posted.some((message) => typeof message.path === "string" && message.path.includes("name=detail")),
-      "navigation loads the selected runtime page inside Live mode",
+      view.posted.some((message) => typeof message.path === "string" && message.path.includes("link=%2Fhmi%2Fdetail")),
+      "navigation loads the selected runtime page inside Live mode, by the link the display's address is",
     );
     assert.match(view.query('[data-part="live-operating"]').textContent, /anna/);
     assert.ok(
@@ -190,8 +197,9 @@ suite("HMI Builder editor: named Live operation", function () {
     });
     await wait();
     const reads = () =>
-      view.posted.filter((message) => message.type === "operateRequest" && String(message.path).includes("name=detail"))
-        .length;
+      view.posted.filter(
+        (message) => message.type === "operateRequest" && String(message.path).includes("link=%2Fhmi%2Fdetail"),
+      ).length;
     const beforeReload = reads();
     view.query('[data-part="live-operating"] [data-action="reload"]').click();
     await answer();
