@@ -41,10 +41,11 @@ margin 6,736 B (the build requires 4,096 B); static HP SRAM grew by 116 B (`.dat
 unchanged); the heap arena is 98,368 B as before. The C6 image is 2,040,544 B (the flash image `espflash
 save-image` writes: 2,040,640 B) against its slot `ota_0` of 2,031,616 B (0x1F0000,
 `firmware/trust-esp32c6/partitions.csv`): 8,928 B over, and `xtask portability inspect` refuses it for that;
-CI's firmware job runs only `build-firmware`, which does not check the slot. Before this lane (`f619e5154`) the
-image was 2,000,000 B, 31,616 B under the slot, so this lane's code is +40,544 B (`.text` +36,548 B, `.rodata`
-+3,880 B): trust-runtime-services +12.7 KB, trust-platform-net +8.5 KB, trust-runtime-core +8.4 KB (the
-diagnosis's steps and texts), the rest in core and alloc generics. A measurement build with `sha2`,
+CI's firmware job runs only `build-firmware`, which does not check the slot, and `trust-runtime firmware
+install` writes an image of any size at 0x10000, so this image would spill 9,024 B into `ota_1`. Before this
+lane (`f619e5154`) the image was 2,000,000 B, 31,616 B under the slot, so this lane's code is +40,544 B (`.text`
++36,548 B, `.rodata` +3,880 B): trust-runtime-services +12.7 KB, trust-platform-net +8.5 KB, trust-runtime-core
++8.4 KB (the diagnosis's steps and texts), the rest in core and alloc generics. A measurement build with `sha2`,
 `curve25519-dalek` and `ed25519-dalek` at `opt-level = "z"` instead of 3 (specification 44 §5.11 builds them at
 3, as measured in checklist G450b) is 2,024,330 B (flash image 2,024,448 B), 7,168 B under the slot, with a
 stack margin of 6,800 B; it is not committed, and its ELF is in
