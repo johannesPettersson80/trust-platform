@@ -119,7 +119,7 @@ pub fn validate_manifest(manifest: &FleetManifest) -> anyhow::Result<()> {
                 )
             })?;
         match endpoint {
-            ControlEndpoint::Tcp(address) => {
+            ControlEndpoint::Tcp(address) | ControlEndpoint::Tls(address) => {
                 validate_manifest_port(address.port(), &mut ports)?;
             }
             #[cfg(unix)]

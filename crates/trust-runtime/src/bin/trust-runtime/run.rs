@@ -24,7 +24,9 @@ use trust_runtime::retain::FileRetainStore;
 use trust_runtime::scheduler::{
     ResourceCommand, ResourceRunner, SimulationSpeed, StartGate, StdClock,
 };
-use trust_runtime::security::{load_tls_materials, pairing::PairingStore};
+use trust_runtime::security::{
+    certificate_sha256, load_tls_materials, pairing::PairingStore, rustls_server_config,
+};
 use trust_runtime::settings::{
     BaseSettings, DiscoverySettings, EndpointFileState, MeshSettings, OpcUaSettings,
     RuntimeSettings, SimulationSettings, WebSettings,

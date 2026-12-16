@@ -99,8 +99,8 @@ Each task needs:
 
 | Key | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `endpoint` | string | no | platform default | `unix://...` or `tcp://...`. Omit it to use the default described below. Must not be empty when set. |
-| `auth_token` | string | no | none | Required for an explicit `tcp://` endpoint. Omit it with the default: on Windows the runtime then generates a token for each start. |
+| `endpoint` | string | no | platform default | `unix://...` or `tcp://...` on a loopback address for this computer, or `tls://...` on any address for other computers (needs `[runtime.tls]` with a certificate and key, and `auth_token`). Omit it to use the default described below. Must not be empty when set. |
+| `auth_token` | string | no | none | Required for an explicit `tcp://` or `tls://` endpoint. Omit it with the default: on Windows the runtime then generates a token for each start. |
 | `mode` | string | no | `production` | `production` or `debug`. |
 | `debug_enabled` | bool | no | derived | Defaults to `true` in `debug` mode and `false` in `production`. |
 
@@ -120,7 +120,9 @@ with another project:
   generated for that start.
 
 After it binds the endpoint, the runtime writes `<project>/.trust-runtime/control.json` with the bound
-endpoint and its process ID. On Unix-like systems the file has mode 0600 and also holds a token that
+endpoint and its process ID. For a `tls://` endpoint the file also holds `cert_sha256`, the SHA-256 of
+the runtime's certificate, which a client on the same computer pins, so that it trusts exactly that
+certificate (`trust-runtime ctl endpoint --json` prints it). On Unix-like systems the file has mode 0600 and also holds a token that
 the runtime generated. On Windows a generated token never goes into the project folder: it is kept
 in `%LOCALAPPDATA%\trust\runtimes\<hash>.json`, which only your Windows user can read. The runtime
 removes its files when its process ends cleanly, on Unix-like systems its control socket too: after

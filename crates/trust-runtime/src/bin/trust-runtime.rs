@@ -76,6 +76,8 @@ mod setup;
 mod style;
 #[path = "trust-runtime/test.rs"]
 mod test;
+#[path = "trust-runtime/tls.rs"]
+mod tls;
 #[path = "trust-runtime/toolchain.rs"]
 mod toolchain;
 #[path = "trust-runtime/wizard.rs"]
@@ -256,8 +258,9 @@ fn run() -> anyhow::Result<()> {
             project,
             endpoint,
             token,
+            cert_sha256,
             action,
-        }) => ctl::run_control(project, endpoint, token, action),
+        }) => ctl::run_control(project, endpoint, token, cert_sha256, action),
         Some(Command::Validate { project, ci }) => run::run_validate(project, ci),
         Some(Command::Check {
             project,
@@ -381,6 +384,7 @@ fn run() -> anyhow::Result<()> {
                     Some(result.current_bundle),
                     None,
                     None,
+                    None,
                     cli::ControlAction::Restart { mode },
                 )?;
             }
@@ -392,6 +396,7 @@ fn run() -> anyhow::Result<()> {
         Some(Command::Conformance(args)) => conformance::run_conformance(args),
         Some(Command::Toolchain { action }) => toolchain::run_toolchain(action),
         Some(Command::Firmware { action }) => firmware::run_firmware(action),
+        Some(Command::Tls { action }) => tls::run_tls(action),
     }
 }
 

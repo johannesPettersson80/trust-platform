@@ -64,6 +64,7 @@ dialoguer = { workspace = true, optional = true }
 indicatif = { workspace = true, optional = true }
 owo-colors = { workspace = true, optional = true }
 time = { workspace = true, optional = true }
+rcgen = { workspace = true, optional = true }
 rapier3d = { workspace = true, optional = true }
 # The USB and serial sources of the one search list devices without opening them.
 nusb = { workspace = true, optional = true }
@@ -267,6 +268,7 @@ full = [
     "dep:rustls",
     "dep:russh",
     "dep:rustls-native-certs",
+    "dep:rcgen",
     "dep:tiverse-mmap",
     "dep:region",
     "dep:open-ot-definition",

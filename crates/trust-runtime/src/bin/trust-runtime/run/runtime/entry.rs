@@ -163,6 +163,20 @@ pub fn run_runtime(
         None
     };
     ensure_control_auth_requirements(&control_binding, ide_shell_mode)?;
+    // A `tls://` control endpoint is served with the certificate and key of `[runtime.tls]`, and
+    // its endpoint file names the certificate's sum (specification 11, 6.8.0b).
+    let (control_tls, certificate_sum) = match (&control_endpoint, tls_materials.as_deref()) {
+        (ControlEndpoint::Tls(_), Some(materials)) => (
+            Some(rustls_server_config(materials)?),
+            Some(certificate_sha256(materials)?),
+        ),
+        (ControlEndpoint::Tls(_), None) => {
+            anyhow::bail!(
+                "a tls:// control endpoint needs [runtime.tls] with a certificate and a key"
+            )
+        }
+        _ => (None, None),
+    };
 
     let default_watchdog = runtime.watchdog_policy();
     let default_fault = runtime.fault_policy();
@@ -348,7 +362,10 @@ pub fn run_runtime(
         deployment_hold: Default::default(),
         pending_restart,
         auth_token: auth_token.clone(),
-        control_requires_auth: matches!(control_endpoint, ControlEndpoint::Tcp(_)),
+        control_requires_auth: matches!(
+            control_endpoint,
+            ControlEndpoint::Tcp(_) | ControlEndpoint::Tls(_)
+        ),
         control_mode: Arc::new(Mutex::new(
             bundle
                 .as_ref()
@@ -420,7 +437,8 @@ pub fn run_runtime(
         opcua_server_bound.store(opcua_server.is_some(), std::sync::atomic::Ordering::Relaxed);
     }
 
-    let _server = ControlServer::start(control_endpoint.clone(), state.clone())?;
+    let _server =
+        ControlServer::start_with_tls(control_endpoint.clone(), state.clone(), control_tls)?;
     // From here on the endpoint is the bound one: a TCP port of 0 now has its real port.
     let control_endpoint = _server.endpoint().clone();
     // Clients find the bound endpoint in the endpoint file. It is removed again on a clean stop. A
@@ -430,6 +448,7 @@ pub fn run_runtime(
             &bundle.root,
             &control_endpoint,
             generated_token.as_deref(),
+            certificate_sum.as_deref(),
             &debug,
             &state.settings,
         )
