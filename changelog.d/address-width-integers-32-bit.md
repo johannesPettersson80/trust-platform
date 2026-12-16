@@ -1,7 +1,7 @@
 ### Added
 
 - A 32-bit target, a chip or a Linux ARMv7 computer, now keeps `__XINT`, `__UXINT` and `__XWORD`,
-  CODESYS's integers as wide as an address, within 32 bits, as CODESYS does (specification 02 §1,
+  CODESYS's integers as wide as an address, within 32 bits, the width CODESYS gives them there (specification 02 §1,
   "Address-Width Integers"; specification 07 §2.11; specification 44 §6.2). They held 64 bits on
   every target before.
   - An `__XINT` or a `__UXINT` that would leave 32 bits ends the cycle with the runtime error
