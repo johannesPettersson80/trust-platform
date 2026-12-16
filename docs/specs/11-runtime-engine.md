@@ -8916,7 +8916,10 @@ session is unknown or expired is refused with `unauthorized` before the IDE
 looks at a project file, so that its answer says nothing about the project's
 files. (7 December 2026, checklist G482: opening and writing a file read it
 before they checked the session, so a request with any session token learned
-whether the file existed and whether it was over the limit.)
+whether the file existed and whether it was over the limit.) (16 December
+2026, checklist G517: creating, renaming, moving and deleting a file still
+looked at it first, and a rename made its destination's folders before it
+checked the session and its Editor role.)
 
 The routes that read the project's sources and configuration outside the Web
 IDE's own file routes read a project file by the IDE's rules (section 6.8.1e):

@@ -8,7 +8,7 @@ impl WebIdeState {
     /// Refuses a request whose session is unknown or expired before the request looks at a project
     /// file, so that its answer says nothing about the project's files (specification 11, 6.9.7).
     /// The request checks the session again when it takes the state's lock.
-    fn check_session_before_files(&self, session_token: &str) -> Result<(), IdeError> {
+    pub(super) fn check_session_before_files(&self, session_token: &str) -> Result<(), IdeError> {
         let now = (self.now)();
         let mut guard = self
             .inner

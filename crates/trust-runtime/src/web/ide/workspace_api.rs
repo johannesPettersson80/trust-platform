@@ -55,6 +55,9 @@ impl WebIdeState {
                 "web IDE authoring is disabled in current runtime mode",
             ));
         }
+        // The session first, so that the answer to another caller says nothing about the
+        // project's files (specification 11, 6.9.7).
+        self.check_session_before_files(session_token)?;
 
         let normalized = if is_directory {
             normalize_workspace_path(path, false)?
@@ -171,6 +174,7 @@ impl WebIdeState {
                 "web IDE authoring is disabled in current runtime mode",
             ));
         }
+        self.check_session_before_files(session_token)?;
 
         let old_norm = normalize_workspace_path(path, false)?;
         let new_norm = normalize_workspace_path(new_path, false)?;
@@ -197,14 +201,6 @@ impl WebIdeState {
                 "target path already exists",
             ));
         }
-        if let Some(parent) = new_resolved.parent() {
-            std::fs::create_dir_all(parent).map_err(|err| {
-                IdeError::new(
-                    IdeErrorKind::Internal,
-                    format!("create parent directory failed: {err}"),
-                )
-            })?;
-        }
 
         let now = (self.now)();
         let mut guard = self
@@ -213,6 +209,15 @@ impl WebIdeState {
             .map_err(|_| IdeError::new(IdeErrorKind::Internal, "session state lock poisoned"))?;
         self.ensure_editor_session(&mut guard, session_token, now)?;
 
+        // The destination's folders are made only for an Editor.
+        if let Some(parent) = new_resolved.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| {
+                IdeError::new(
+                    IdeErrorKind::Internal,
+                    format!("create parent directory failed: {err}"),
+                )
+            })?;
+        }
         std::fs::rename(&old_resolved, &new_resolved).map_err(|err| {
             IdeError::new(IdeErrorKind::Internal, format!("rename failed: {err}"))
         })?;
@@ -286,6 +291,7 @@ impl WebIdeState {
                 "web IDE authoring is disabled in current runtime mode",
             ));
         }
+        self.check_session_before_files(session_token)?;
         let normalized = normalize_workspace_path(path, false)?;
         let resolved = self.resolve_workspace_path(&normalized)?;
         if !resolved.exists() {

@@ -1,6 +1,7 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod file_entries;
 mod save_contract;
 
 fn project_dir(name: &str) -> PathBuf {
