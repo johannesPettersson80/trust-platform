@@ -292,7 +292,7 @@ fn write_handed_over(
         let point: &S7Point = &connection.points[index];
         match result {
             Ok(()) => state.written(now, index, handed[&index].0, &connection.points),
-            Err(failure) => state.point_failed(now, index, point, failure),
+            Err(failure) => state.refused(now, index, handed[&index].0, point, failure),
         }
     }
     Ok(())

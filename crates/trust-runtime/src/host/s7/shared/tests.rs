@@ -85,6 +85,51 @@ fn a_newer_value_stays_to_be_written() {
     assert_eq!(state.points[1].quality, Quality::Good);
 }
 
+/// What the worker takes to write next: the place, the version and the bytes of each dirty write
+/// point, as `write_handed_over` reads them.
+fn to_write(state: &State) -> Vec<(usize, u64, Vec<u8>)> {
+    state
+        .points
+        .iter()
+        .enumerate()
+        .filter(|(_, point)| point.dirty)
+        .filter_map(|(index, point)| Some((index, point.version, point.latest.clone()?)))
+        .collect()
+}
+
+/// A value handed over while an older one is being written is not lost when the CPU refuses the
+/// older one: the refusal clears `dirty` only for the version it carried, as a success does, so the
+/// newer value is written next (§5 item 4, the latest value wins). Catches a refusal that clears
+/// `dirty` whatever version it carried: the scan hands a value over once and never again until the
+/// global changes, so the newer value would not be tried until then or until the connection opens
+/// anew, and the CPU would keep the value before it. The worker takes A, version 1; the program
+/// hands over B, version 2; the CPU refuses A: the point is `Error` and stays `dirty` with B, and the
+/// next write carries version 2 and B. The CPU refuses B too, and nothing newer came: `dirty` clears,
+/// as it does for a refusal of the latest value, so that B is not tried again.
+#[test]
+fn older_write_refusal_keeps_newer_value_pending() {
+    let connection = connection();
+    let shared = Shared::new(&connection);
+    let mut state = shared.lock();
+    state.hand_over(1, vec![1, 0, 0, 0]);
+    assert_eq!(
+        to_write(&state),
+        [(1, 1, vec![1, 0, 0, 0])],
+        "value A, version 1"
+    );
+    state.hand_over(1, vec![2, 0, 0, 0]);
+    let refusal = Failure::item(0x03, "DB10.DBD8", Some("setpoint"));
+    state.refused(20, 1, 1, &connection.points[1], refusal.clone());
+    assert_eq!(state.points[1].quality, Quality::Error, "the CPU refused A");
+    assert_eq!(
+        to_write(&state),
+        [(1, 2, vec![2, 0, 0, 0])],
+        "value B, version 2, is still to be written"
+    );
+    state.refused(30, 1, 2, &connection.points[1], refusal);
+    assert!(to_write(&state).is_empty(), "B is not tried again");
+}
+
 /// §5 item 5: a read point is `Good` while its last good answer is no older than `cycle_ms` plus
 /// `timeout_ms`, here 100 + 5,000 ms, and `Stale` after; it shows its bytes only while `Good`. The
 /// limit itself is still `Good`, so that an answer that comes just in time is not lost.
@@ -162,8 +207,9 @@ fn a_refused_point_is_error_until_the_cpu_answers_it_again() {
         Cause::AddressOutOfRange
     );
     state.hand_over(1, vec![0; 4]);
-    state.point_failed(
+    state.refused(
         20,
+        1,
         1,
         &connection.points[1],
         Failure::item(0x03, "DB10.DBD8", Some("setpoint")),

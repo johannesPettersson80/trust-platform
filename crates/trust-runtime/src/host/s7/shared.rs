@@ -14,7 +14,7 @@ use trust_runtime_core::sockets::traffic::Direction;
 use trust_runtime_services::events::S7Record;
 
 use super::blocks::Queue;
-use super::config::{Access, S7Connection, S7Point};
+use super::config::{S7Connection, S7Point};
 use super::failure::Failure;
 use super::history::{Counts, Event, History};
 use super::session::Piece;
@@ -322,24 +322,35 @@ impl State {
             .note(&Event::PointGood(points[index].var.to_string()), now);
     }
 
-    /// The CPU refused point `index` with `failure` at `now`.
-    pub(crate) fn point_failed(
+    /// The CPU refused the write of point `index` that carried version `version`, with `failure` at
+    /// `now`. The CPU would only refuse the same value again, so the write is not tried again until
+    /// the program hands over another value or the connection opens anew: `dirty` clears. It stays
+    /// when the program handed over a newer value meanwhile, which is written next (§5 item 4), as
+    /// `written` leaves it.
+    pub(crate) fn refused(
         &mut self,
         now: u64,
         index: usize,
+        version: u64,
         point: &S7Point,
         failure: Failure,
     ) {
+        if let Some(state) = self.points.get_mut(index)
+            && state.version == version
+        {
+            state.dirty = false;
+        }
+        self.point_failed(now, index, point, failure);
+    }
+
+    /// The CPU refused point `index` with `failure` at `now`: its quality is `Error`, recorded when
+    /// it turns `Error` or its cause changes (§8 item 2).
+    fn point_failed(&mut self, now: u64, index: usize, point: &S7Point, failure: Failure) {
         let Some(state) = self.points.get_mut(index) else {
             return;
         };
         state.quality = Quality::Error;
         state.failure = Some(failure.clone());
-        if point.access == Access::Write {
-            // A refused write is not tried again until the program hands over another value or
-            // the connection opens anew: the CPU would only refuse it again.
-            state.dirty = false;
-        }
         self.history.note(
             &Event::PointFailed {
                 point: point.var.to_string(),
