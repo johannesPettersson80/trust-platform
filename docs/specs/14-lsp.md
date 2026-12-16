@@ -1013,7 +1013,7 @@ makes easy to read and to edit. The language server describes their settings
 | Linked Editing | `textDocument/linkedEditingRange` | ✅ | Identifier-linked ranges in document (IEC 61131-3 Ed.3, 6.1 identifiers) |
 | Document Link | `textDocument/documentLink` | ✅ | Links for `USING` directives and `trust-lsp.toml` path entries (IEC 61131-3 Ed.3, 6.6.4; Tables 64-66) |
 | Inlay Hints | `textDocument/inlayHint` | ✅ | Parameter-name hints for positional calls (IEC 61131-3 Ed.3, 6.6.1.2.2; Table 71) |
-| Inline Values | `textDocument/inlineValue` | ✅ | Constant/enum references show initializer text; runtime values surfaced via debug control for locals/globals/retain when configured (IEC 61131-3 Ed.3, 6.5.1–6.5.2; Tables 13–14) |
+| Inline Values | `textDocument/inlineValue` | ✅ | Constant/enum references show initializer text; runtime values surfaced via debug control for locals/globals/retain when configured (IEC 61131-3 Ed.3, 6.5.1–6.5.2; Tables 13–14); without a debug session, the running values of the window's connection (§7.1.3) |
 | Code Lens | `textDocument/codeLens` | ✅ | Reference count lenses for POU declarations |
 | Call Hierarchy | `textDocument/prepareCallHierarchy` | ✅ | Incoming/outgoing call graph for POU declarations |
 | Type Hierarchy | `textDocument/prepareTypeHierarchy` | ✅ | Class/FB/interface supertypes + subtypes (IEC 61131-3 Ed.3, 6.6.5) |
@@ -1098,6 +1098,61 @@ Selected instance variables supplement locals, while explicit locals win on
 duplicate names. Instance or optional-scope absence is not itself an error.
 Authentication tokens and returned variable values are never written to
 diagnostic or debug logs.
+
+##### 7.1.3 Running Values Without a Debug Session
+
+While the window is connected to the runtime that the runtime settings name
+online (specification 25 §6.1, Connect) and no debug session runs, the editor
+shows beside each variable that the visible part of a Structured Text source
+names the value that the running program holds, as CODESYS and TwinCAT monitor
+the values of the source after Login without a debugger. The editor asks
+`trust-lsp.runTargets` `{ action: "runningValues", uri, range, runtimeMode,
+endpoint, projectEndpoint }` for its visible lines while the source's editor is
+the active one and the setting `trust.runtime.showInlineValues` is not false: one
+request at a time, the next 250 ms after an answer, as Live Values reads
+(specification 25 §4.1). It draws each answer's texts after their names, and
+draws none while a debug session runs, whose inline values (§7.1.2) are the
+stopped frame's, or while the window is not connected.
+
+The language server chooses the variables and the paths by which the runtime
+names them (specification 10 §11.1.2 and §11.1.3):
+
+1. a global, a program's `VAR_GLOBAL` among them, and the global that a
+   `VAR_EXTERNAL` names: the global's name, after the namespaces that hold its
+   declaration;
+2. a variable of a program that one program instance runs: `<instance>.<name>`,
+   the instance that the configuration names or, in a project without a
+   configuration, the program's own name;
+3. nothing else: not a variable of a program that several instances run, nor
+   one of a function block, a class, a function or a method, whose instance or
+   call the source does not tell; not a temporary; not a constant, whose
+   initial value the static inline values show (§7.1); not a variable that
+   holds no single value, such as a structure, an array, a reference or an
+   instance.
+
+It reads them with one `variables.read` of at most 256 paths (specification 11
+§6.8.1, "Reading variables") over the window's connection, with the token that
+Connect authenticated with: the Viewer's request, which needs no debugging. A
+path that the running program does not hold as an elementary variable, as when
+the source was changed after the program was downloaded, refuses the whole
+request with the path's name: the language server reads again without that
+path, at most eight times for one request, so the values of the variables that
+the running program holds stay shown. The answer is `{ ok: true, connected:
+false }` when the window is not connected to the target; else `{ ok: true,
+connected: true, values }`, each value a `range` and its `text`, ` = ` and the
+value; or `{ ok: true, connected: true, failure }`, the failed read's kind and
+message as Live Values reports one (specification 25 §4.4), when the read got
+no answer or was refused otherwise.
+
+A value is shown as an IEC 61131-3 literal of the type that the source declares
+(§6.3.3, Tables 5 to 9): `TRUE` or `FALSE`; an integer or a bit string in
+decimal; a real number with its decimal point, or `NaN`, `Infinity` or
+`-Infinity`; `T#1500ms` or `LT#…`; `D#2026-12-16`, `TOD#08:30:00.000`,
+`DT#2026-12-16-08:30:00.000` or their long forms; a text in single quotes, a
+double-byte text in double quotes, with their `$` combinations; and an
+enumeration's value by its enumerator's name. A value whose JSON form does not
+fit that type, because the running program declares the variable otherwise, is
+not shown.
 
 #### 7.2 Document Synchronization
 

@@ -90,6 +90,8 @@ mod run_targets;
 mod runtime_controller;
 // Live Values over the window's connection, without a debug session (specification 25 §4.1).
 mod live_io;
+// The running values of a source in the editor, without a debug session (specification 14 §7.1.3).
+mod running_values;
 pub use run_targets::RUN_TARGET_COMMANDS;
 // The HMI Builder's project rules (specification 39): what the editor writes into a project and
 // checks before it writes.

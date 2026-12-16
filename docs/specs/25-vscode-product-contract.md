@@ -2703,7 +2703,9 @@ the runtime lifecycle show of a runtime; the extension shows its answers.
   (`selection`); the Live Values status with the row operations of §4.1 and
   whether a Force must be armed (`liveValues`); the I/O state of the runtime
   that the window is connected to, and Write, Force and Release on it, without
-  a debug session (`liveIo`, `liveIoAct`, §4.1); the simulator's speed and its
+  a debug session (`liveIo`, `liveIoAct`, §4.1); the running values of the
+  visible part of a source, without a debug session (`runningValues`,
+  specification 14 §7.1.3); the simulator's speed and its
   words (`speed`); the Connect check of §5.1 (`connect`); the kind of a
   failure from its text, or of a simulator Start whose session ended
   (`failure`, §5.10); what Live Values says when it has no session to read

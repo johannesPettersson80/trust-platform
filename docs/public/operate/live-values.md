@@ -29,6 +29,20 @@ token's role: a viewer token reads, an engineer token also writes and forces. A 
 runtime's debugging on, as a debug session does. If the runtime refuses an operation, Live Values shows
 its reason.
 
+## Values in the source
+
+While the controller bar is **Connected** and no debug session runs, the Structured Text editor shows
+the running value after each variable on the lines you see, such as `Running = TRUE` or
+`Wait = T#1500ms`, refreshed four times a second. These are the values the running program holds, read
+with the same connection and token as Live Values; a viewer token is enough. A global and a variable of
+a program that one program instance runs are shown. A variable of a function block, a class, a function
+or a method is not, since the source does not say which instance or call is meant, and neither is a
+structure, an array or a function block instance. When you edit the source, the values return at their
+new places with the next read; a variable that you added after the last download shows no value until
+an Online Change or a Download brings it to the runtime. A debug session shows its own inline values
+instead, those of the stopped program. The setting **Show Inline Values**
+(`trust.runtime.showInlineValues`) turns both off.
+
 ## Live I/O while it runs
 
 Once the simulator is running, the **I/O** tree fills in, grouped into **Inputs**, **Outputs**, and

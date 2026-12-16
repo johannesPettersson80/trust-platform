@@ -10,6 +10,7 @@ import { registerAttachedRuntimeForwarding } from "./attachedRuntime";
 import { registerDebugAdapter } from "./debug";
 import { getBinaryPath } from "./binary";
 import { registerIoPanel } from "./ioPanel";
+import { registerRunningValues } from "./runningValues";
 import { registerNetworkCanvasPanel } from "./networkCanvas/networkCanvasPanel";
 import { registerControlStudioPanel } from "./controlStudio/panel";
 import { registerRuntimeLifecycle } from "./runtimeLifecycle";
@@ -216,6 +217,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(registerSimulationSpeedCommand(context));
   registerTrustHome(context);
   registerIoPanel(context);
+  registerRunningValues(context);
   registerNetworkCanvasPanel(context, { getClient: () => client });
   registerControlStudioPanel(context);
   try {

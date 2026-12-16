@@ -57,16 +57,19 @@ export async function actOverConnection(
   }
 }
 
-/** Reads the window's connection while the panel is visible and the runtime status says the window is connected. */
-export class ConnectionReader {
+/**
+ * Reads the window's connection while its view is visible and the runtime status says the window is connected: the
+ * Live Values panel's I/O state (`R` the panel's read), and a source's running values (specification 14 §7.1.3).
+ */
+export class ConnectionReader<R = ConnectionRead> {
   private timer: NodeJS.Timeout | undefined;
   private following: ConnectionTarget | undefined;
   /** Counts the stops, so that a request that ran across one neither shows its answer nor reads again. */
   private generation = 0;
 
   constructor(
-    private readonly read: (status: ConnectionTarget) => Promise<ConnectionRead>,
-    private readonly onRead: (read: ConnectionRead) => void,
+    private readonly read: (status: ConnectionTarget) => Promise<R>,
+    private readonly onRead: (read: R) => void,
     private readonly interval = CONNECTION_READ_INTERVAL_MS
   ) {}
 
