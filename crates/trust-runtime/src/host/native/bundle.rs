@@ -14,6 +14,7 @@ use trust_runtime_core::native::image::Target;
 mod install;
 mod pack;
 
+pub(crate) use install::{fetch_file, fetch_text, listed_sha256};
 pub use install::{install, install_from, Installer, Progress};
 pub use pack::write_bundle;
 
