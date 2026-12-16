@@ -459,6 +459,33 @@ pub(crate) fn target_port(params: &Map<String, Value>) -> Option<u16> {
         .filter(|port| *port >= 1)
 }
 
+/// The target that a canvas browse pane of `protocol` sends for the target `target` that it opened
+/// with (specification 25 §5.4 and §5.15; checklist G575): for an OPC UA or ADS client connection,
+/// the fields of its one connection that the runtime reads, as the panel's browse sends them, with
+/// the pane's own trust flag and ADS port (851 when it names none). So the connection's other
+/// settings and the facts that the pane shows, such as an ADS connection's imported tags, never
+/// reach the runtime, which refuses a field that it does not read. `None` for any other protocol,
+/// whose pane sends its target as it opened.
+pub(crate) fn pane_target(
+    protocol: &str,
+    target: &Map<String, Value>,
+) -> Option<Map<String, Value>> {
+    match protocol {
+        "opcua_client" => {
+            let trust = target
+                .get("trust_server_certificate")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Some(opcua_target(target, trust))
+        }
+        "ads" => Some(ads_target(
+            target,
+            target_port(target).unwrap_or(DEFAULT_ADS_PORT),
+        )),
+        _ => None,
+    }
+}
+
 /// The known fields of an ADS `comm.browse_symbols` target (`BrowseTarget`,
 /// `control/comm_handlers/browse_symbols.rs:32-52`): the device's host and ADS net id, and the
 /// port this browse reads. Only the fields the origin reads are sent, so the target's unrelated

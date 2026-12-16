@@ -136,6 +136,19 @@ fn load_project_ads_config(
         .map_err(|error| format!("failed to parse {}: {error}", path.display()))
 }
 
+/// The OPC UA client that the project at `project_root` stores: the file that its `runtime.toml`
+/// names, `None` while the client is off.
+///
+/// # Errors
+/// `runtime.toml` or the client's file does not load, or the file lies outside the project.
+pub(in crate::control) fn project_opcua_client_config(
+    project_root: &Path,
+) -> Result<Option<crate::opcua::OpcUaClientConfig>, String> {
+    let runtime = RuntimeConfig::load(project_root.join("runtime.toml"))
+        .map_err(|error| format!("failed to load runtime.toml: {error}"))?;
+    load_project_opcua_client_config(project_root, &runtime)
+}
+
 fn load_project_opcua_client_config(
     project_root: &Path,
     runtime: &RuntimeConfig,

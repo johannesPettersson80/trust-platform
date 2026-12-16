@@ -425,6 +425,100 @@ params = { adapter = "mock", modules = [{ model = "EK1100", slot = 0, channels =
     );
 }
 
+/// A project whose OPC UA client stores `plant` at a loopback port where no server listens, without
+/// security, signing in as `operator` with the password `stored-secret`.
+fn project_with_a_stored_login() -> PathBuf {
+    let root = temp_dir("opcua-stored-login");
+    write_file(
+        &root.join("runtime.toml"),
+        "[bundle]\nversion = 1\n\n[resource]\nname = \"main\"\ncycle_interval_ms = 100\n\n\
+         [runtime.control]\nmode = \"production\"\n\n[runtime.log]\nlevel = \"info\"\n\n\
+         [runtime.retain]\nmode = \"none\"\nsave_interval_ms = 1000\n\n[runtime.watchdog]\n\
+         enabled = false\ntimeout_ms = 5000\naction = \"halt\"\n\n[runtime.fault]\npolicy = \"halt\"\n\n\
+         [runtime.opcua_client]\nenabled = true\nconfig_path = \"opcua_client.toml\"\n",
+    );
+    write_file(
+        &root.join("opcua_client.toml"),
+        "[[connections]]\nname = \"plant\"\nendpoint_url = \"opc.tcp://127.0.0.1:1\"\n\
+         security_policy = \"none\"\nsecurity_mode = \"none\"\nauth = \"username\"\n\
+         username = \"operator\"\npassword = \"stored-secret\"\npoll_interval_ms = 250\n\
+         timeout_ms = 1000\n\n[[connections.points]]\nvar = \"Level\"\n\
+         node_id = \"ns=2;s=Level\"\ntype = \"REAL\"\naccess = \"read\"\n",
+    );
+    root
+}
+
+#[test]
+fn an_opcua_browse_without_a_login_takes_a_stored_connections_login_only_at_its_endpoint() {
+    // Specification 11, "Communication discovery scope and symbol browsing" (checklist G575): an
+    // OPC UA client browse that signs in with a user name and carries no login takes the login
+    // that the project's client file stores for the connection that it names, only at that
+    // connection's stored endpoint. The project stores `plant` at opc.tcp://127.0.0.1:1, where no
+    // server listens: a browse of that endpoint signs in and reaches it (`endpoint_unreachable`);
+    // a browse of port 2 under the name `plant` is refused before it connects, naming both
+    // endpoints; an unknown name, no name, and no open project are refused, each saying why. No
+    // answer holds the stored password. A wrong implementation refuses the stored connection
+    // (`OPC UA username auth needs username`, so its browse lists nothing), or sends the stored
+    // login to whatever endpoint the request names.
+    let root = project_with_a_stored_login();
+    let browse = |endpoint: &str, name: Option<&str>, project: Option<&std::path::Path>| {
+        let mut target = json!({ "endpoint_url": endpoint, "auth": "username" });
+        if let Some(name) = name {
+            target["name"] = json!(name);
+        }
+        browse_symbols_value(
+            json!({ "protocol": "opcua_client", "kind": "nodes", "target": target }),
+            None,
+            project,
+        )
+    };
+
+    let reached = browse("opc.tcp://127.0.0.1:1", Some("plant"), Some(&root))
+        .expect("the stored connection's browse answers");
+    let elsewhere = browse("opc.tcp://127.0.0.1:2", Some("plant"), Some(&root));
+    let unknown = browse("opc.tcp://127.0.0.1:1", Some("press"), Some(&root));
+    let unnamed = browse("opc.tcp://127.0.0.1:1", None, Some(&root));
+    let no_project = browse("opc.tcp://127.0.0.1:1", Some("plant"), None);
+
+    assert_eq!(
+        reached["error"]["code"],
+        json!("endpoint_unreachable"),
+        "{reached}"
+    );
+    assert_eq!(
+        elsewhere,
+        Err(
+            "OPC UA connection 'plant' stores its login for opc.tcp://127.0.0.1:1, not for \
+             opc.tcp://127.0.0.1:2"
+                .to_string()
+        )
+    );
+    assert_eq!(
+        unknown,
+        Err(
+            "the project's OPC UA client stores no connection 'press', so its login is unknown"
+                .to_string()
+        )
+    );
+    assert_eq!(
+        unnamed,
+        Err(
+            "OPC UA username auth needs username and password, or the name of a stored connection"
+                .to_string()
+        )
+    );
+    assert_eq!(
+        no_project,
+        Err(
+            "the login of OPC UA connection 'plant' is stored in the project's files, and no \
+             project is open"
+                .to_string()
+        )
+    );
+    assert!(!reached.to_string().contains("stored-secret"), "{reached}");
+    fs::remove_dir_all(&root).ok();
+}
+
 fn temp_dir(name: &str) -> PathBuf {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)

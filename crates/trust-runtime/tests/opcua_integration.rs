@@ -309,6 +309,91 @@ fn opcua_security_enforces_user_auth_and_certificate_trust() {
 }
 
 #[test]
+fn a_browse_of_a_stored_connection_signs_in_with_its_stored_login_and_security() {
+    // Specification 11, "Communication discovery scope and symbol browsing" (checklist G575): a
+    // browse that signs in with a user name and carries no login takes the login that the
+    // project's OPC UA client file stores for the connection that it names, with that
+    // connection's stored security policy and mode. The fixture server refuses an anonymous
+    // session and offers only Basic256Sha256 with signing and encryption; the project stores
+    // `plant` at its endpoint with that security and the login operator/secret. The browse
+    // request, as a canvas pane sends it, names `plant`, its endpoint and no login, and says no
+    // security. It lists the server's nodes, which only a session signed in with the stored login
+    // over the stored security can do. A wrong implementation refuses the request for its missing
+    // login, signs in anonymously, or opens the session without security, each of which the
+    // server refuses. Once the stored connection verifies the server's certificate
+    // (`trust_server_certificate = false`), the same request, which asks to trust it unverified,
+    // opens nothing: the login does not go to a server that the stored connection would not trust.
+    // A wrong implementation takes the request's trust flag and lists the nodes again.
+    let mut server = start_fixture_server("security");
+    let endpoint_url = server.endpoint_url().to_string();
+    let root = temp_runtime_root("browse-stored-login");
+    let runtime = include_str!("fixtures/opcua/security/runtime.toml").replace("__PORT__", "4840");
+    std::fs::write(
+        root.join("runtime.toml"),
+        format!(
+            "{runtime}\n[runtime.opcua_client]\nenabled = true\nconfig_path = \"opcua_client.toml\"\n"
+        ),
+    )
+    .expect("write runtime.toml");
+    let store = |trust: bool| {
+        std::fs::write(
+            root.join("opcua_client.toml"),
+            format!(
+                "[[connections]]\nname = \"plant\"\nendpoint_url = \"{endpoint_url}\"\n\
+                 security_policy = \"basic256sha256\"\nsecurity_mode = \"sign_and_encrypt\"\n\
+                 auth = \"username\"\nusername = \"operator\"\npassword = \"secret\"\n\
+                 trust_server_certificate = {trust}\npoll_interval_ms = 250\ntimeout_ms = 2000\n\n\
+                 [[connections.points]]\nvar = \"Counter\"\nnode_id = \"ns=2;s=counter\"\n\
+                 type = \"DINT\"\naccess = \"read\"\n"
+            ),
+        )
+        .expect("write opcua_client.toml");
+    };
+    let browse = || {
+        trust_runtime::control::offline_comm_browse_symbols_project_json(
+            &root,
+            serde_json::json!({
+                "protocol": "opcua_client",
+                "kind": "nodes",
+                "target": {
+                    "name": "plant",
+                    "endpoint_url": endpoint_url,
+                    "security_policy": "none",
+                    "security_mode": "none",
+                    "auth": "username",
+                    "trust_server_certificate": true,
+                },
+                "connection_name": "plant",
+            }),
+        )
+        .expect("the browse answers")
+    };
+
+    store(true);
+    let answer = browse();
+    store(false);
+    let unverified = browse();
+    server.stop();
+
+    assert!(
+        answer.get("error").is_none_or(serde_json::Value::is_null),
+        "{answer}"
+    );
+    let listed = answer.to_string();
+    assert!(listed.contains("counter"), "{answer}");
+    assert!(!listed.contains("secret"), "{answer}");
+    assert!(
+        unverified
+            .get("error")
+            .is_some_and(|error| !error.is_null()),
+        "{unverified}"
+    );
+    let listed = unverified.to_string();
+    assert!(!listed.contains("counter"), "{unverified}");
+    assert!(!listed.contains("secret"), "{unverified}");
+}
+
+#[test]
 fn opcua_load_fixture_rejects_writes_to_snapshot_backed_variables() {
     let mut server = start_fixture_server("perf");
     let node_name = preferred_node_name(&server);

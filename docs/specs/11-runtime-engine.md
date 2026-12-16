@@ -1621,6 +1621,23 @@ the owning source:
 - OPC UA leaf browsing retains the raw node ID and maps a supported scalar data
   type into the exact apply-facing type name. Browse failure retains the
   classified protocol error instead of returning an empty successful tree.
+- An OPC UA client browse whose target signs in with a user name (`auth =
+  "username"`) and carries neither `username` nor `password` takes the login
+  that the project's OPC UA client file stores for the connection that the
+  request's `connection_name`, else the target's `name`, names: the canvas and
+  the panel never hold a stored secret (specification 25 §5.4). The login goes
+  only where the file sends it. The target's endpoint must be that
+  connection's stored endpoint, compared as the browse normalizes both, and
+  the browse signs in with the connection's stored security policy and mode,
+  not the target's, and trusts the server's certificate unverified only where
+  the target asks for it and the stored connection trusts it so
+  (`trust_server_certificate`), so that a request can send the login neither
+  to another server nor over a weaker channel. A request that names no
+  connection, while no project is open, for a connection that the files do not
+  store, or for another endpoint is refused before anything connects, and the
+  refusal says which. (16 December 2026, checklist G575: the browse of a
+  configured connection that signs in with a user name was refused for its
+  missing login.)
 - OPC UA browsing follows every `BrowseNext` continuation point until the server
   has no more references for a node, within the configured depth and node bounds.
   A depth or node bound that limits the tree adds a warning naming that bound;

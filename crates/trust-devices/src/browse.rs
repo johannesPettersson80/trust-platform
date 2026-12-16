@@ -21,7 +21,7 @@ mod run;
 pub(crate) use cache::BrowseCache;
 pub(crate) use plan::add;
 pub(crate) use port::typed_port;
-pub(crate) use run::{target_port, Browsed, BrowsedError, BrowsedNode};
+pub(crate) use run::{pane_target, target_port, Browsed, BrowsedError, BrowsedNode};
 
 use crate::panes::browse::{self, CachedPort};
 use crate::request::BrowseRequest;

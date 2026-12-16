@@ -1106,7 +1106,15 @@ README that passes fails the check until it is taken off the list.
 - OPC UA authentication failures offer `Edit credentials` and reopen the form
   with the failed target prefilled.
 - ADS and OPC UA browse each receive one configured client connection, not the
-  whole connection array.
+  whole connection array, and of it only what a browse reads: an OPC UA
+  connection's endpoint, security, login kind and name with the pane's trust
+  flag, and an ADS connection's host, AMS net id, name and ADS port, 851 when
+  it names none. A configured OPC UA connection that signs in with a user name
+  is browsed with the login that the project's files store for it, which the
+  runtime takes itself (specification 11, "Communication discovery scope and
+  symbol browsing"). (16 December 2026, checklist G575: the canvas sent the
+  whole pane target, which the runtime refused, so a configured client
+  connection's browse listed nothing.)
 - ADS tag import works for a stopped project through deterministic offline
   symbol import, refreshes the canvas, and opens generated Structured Text so
   diagnostics can refresh.
@@ -2117,9 +2125,10 @@ notices:
   (a runtime node's `Identify`, §5.12, through the node's control endpoint or,
   for the simulator, the simulator's own), `browse_request` (the
   `comm.browse_symbols` request that a browse pane sends: its protocol and kind,
-  then the target that the pane opened with, when it has one, and the name of
-  the connection that the target names, or for an EtherCAT pane the bus's
-  `io.toml` instance; or why it sends none, §5.8), `browse_error` (the recovery of a failed browse, §5.4 and §11.2), and `discover_label` and `discover_failure`
+  then, when the pane opened with a target, for an OPC UA or ADS client
+  connection what a browse reads of it (§5.4) and for any other pane the
+  target itself, and the name of the connection that the target names, or for
+  an EtherCAT pane the bus's `io.toml` instance; or why it sends none, §5.8), `browse_error` (the recovery of a failed browse, §5.4 and §11.2), and `discover_label` and `discover_failure`
   (a search's progress label and the text of a search that failed at the
   selected runtime, §2). Its reply says whether the action changed anything,
   the notice to show (its tone, detail, whether it waits for the user, and the

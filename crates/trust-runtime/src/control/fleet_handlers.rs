@@ -26,6 +26,8 @@ use super::{ControlResponse, ControlState};
 
 mod offline;
 
+pub(super) use offline::project_opcua_client_config;
+
 const DISCOVERY_STALE_AFTER_MS: u64 = 120_000;
 const ADS_STATUS_TIMEOUT: Duration = Duration::from_millis(250);
 const OPCUA_CLIENT_STATUS_TIMEOUT: Duration = Duration::from_millis(250);

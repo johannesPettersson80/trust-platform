@@ -1,15 +1,17 @@
 //! The canvas's browse panes send the browse that Rust names (specification 25 §5.8 and §5.15;
 //! checklist G566): an `EtherCAT` bus's pane names the bus's `io.toml` instance and no target, the
 //! pane of a `SubDevice` that a search found names the bus of the project's files on its adapter,
-//! and every other pane sends the target that it opened with and the connection that the target
-//! names. Every expected value is written out from the project's files below, and each `EtherCAT`
-//! request is run through the runtime's own browse.
+//! the pane of an OPC UA or ADS client connection sends only what a browse reads of its one
+//! connection (checklist G575), and every other pane sends the target that it opened with, each
+//! with the connection that the target names. Every expected value is written out from the
+//! project's files below, and each `EtherCAT` and OPC UA request is run through the runtime's own
+//! browse.
 
 use serde_json::{json, Value};
 
 use super::plans_tests::{configured_params, drawn, project_of, reported, source_of, stopped};
 use super::tests::{act_json, answered, fleet_of, report};
-use crate::test_project::TempFolder;
+use crate::test_project::{runtime_toml, TempFolder};
 use crate::texts::forms as form_texts;
 
 /// A loopback driver, then the packing line's bus on `eth0` with an 8-channel EL1008 in slot 1,
@@ -285,47 +287,74 @@ fn a_bus_of_another_runtime_lists_nothing_and_says_why() {
 }
 
 #[test]
-fn every_other_pane_sends_its_target_and_the_connection_that_it_names() {
-    // Specification 25 §5.15: every pane but an EtherCAT pane sends the target that it opened
-    // with, when it has one, and the name of the connection that the target names. A wrong
-    // implementation drops or rewrites the target, sends an empty one, names a connection for a
-    // target without a name, or loses the name of the connection that the target names.
+fn every_other_pane_sends_what_its_browse_reads_and_the_connection_that_it_names() {
+    // Specification 25 §5.4 and §5.15: every pane but an EtherCAT pane sends, when it opened with
+    // a target, the fields of it that a browse reads: for an OPC UA client its endpoint, security
+    // and name with the pane's trust flag, here set, and without its poll interval; for an ADS
+    // client its host as `ip`, its AMS net id, its name and its ADS port, here 301 and 851 for a
+    // target that names none, and not the ports that the pane shows; for a local picker the target
+    // as it is. Each names the connection that the target names. A wrong implementation drops or
+    // rewrites what a browse reads (the trust flag, the port), sends a field that the runtime
+    // refuses, sends an empty target, names a connection for a target without a name, or loses
+    // the name of the connection.
     let project = project_of("canvas-browse-others", TWO_BUSES);
     let client = json!({
         "endpoint_url": "opc.tcp://10.0.0.7:4840",
         "security_policy": "none",
         "name": "Filler",
+        "trust_server_certificate": true,
+        "poll_interval_ms": 250,
     });
-    let plc = json!({ "host": "10.0.0.8", "ams_net_id": "5.23.91.12.1.1", "name": "Press" });
+    let plc = json!({
+        "host": "10.0.0.8",
+        "ams_net_id": "5.23.91.12.1.1",
+        "name": "Press",
+        "ams_port": 301,
+        "responding_ads_ports": [301, 851],
+    });
     let unnamed = json!({ "host": "10.0.0.8", "name": "" });
     for (protocol, kind, target, expected) in [
         (
             "opcua_client",
             "nodes",
-            client.clone(),
+            client,
             json!({
                 "protocol": "opcua_client",
                 "kind": "nodes",
-                "target": client,
+                "target": {
+                    "endpoint_url": "opc.tcp://10.0.0.7:4840",
+                    "security_policy": "none",
+                    "name": "Filler",
+                    "trust_server_certificate": true,
+                },
                 "connection_name": "Filler",
             }),
         ),
         (
             "ads",
             "symbols",
-            plc.clone(),
+            plc,
             json!({
                 "protocol": "ads",
                 "kind": "symbols",
-                "target": plc,
+                "target": {
+                    "ip": "10.0.0.8",
+                    "ams_net_id": "5.23.91.12.1.1",
+                    "name": "Press",
+                    "ams_port": 301,
+                },
                 "connection_name": "Press",
             }),
         ),
         (
             "ads",
             "symbols",
-            unnamed.clone(),
-            json!({ "protocol": "ads", "kind": "symbols", "target": unnamed }),
+            unnamed,
+            json!({
+                "protocol": "ads",
+                "kind": "symbols",
+                "target": { "ip": "10.0.0.8", "ams_port": 851 },
+            }),
         ),
         (
             "opcua",
@@ -348,6 +377,114 @@ fn every_other_pane_sends_its_target_and_the_connection_that_it_names() {
             "{protocol} {expected}"
         );
     }
+}
+
+/// The client sections of `runtime.toml`: the OPC UA client's connections in `opcua_client.toml`
+/// and the ADS client's in `ads.toml`.
+const CLIENT_SECTIONS: &str = "[runtime.opcua_client]\nenabled = true\n\
+    config_path = \"opcua_client.toml\"\n\n[runtime.ads]\nenabled = true\nconfig_path = \"ads.toml\"\n";
+
+/// The OPC UA client's file: `Filler`, at a loopback port where no server listens, reads a level
+/// every 250 ms.
+const OPCUA_CLIENT_FILE: &str = "[[connections]]\nname = \"Filler\"\n\
+    endpoint_url = \"opc.tcp://127.0.0.1:1\"\nsecurity_policy = \"none\"\n\
+    security_mode = \"none\"\nauth = \"anonymous\"\ntrust_server_certificate = false\n\
+    poll_interval_ms = 250\ntimeout_ms = 1000\n\n\
+    [[connections.points]]\nvar = \"Level\"\nnode_id = \"ns=2;s=Level\"\ntype = \"REAL\"\n\
+    access = \"read\"\n";
+
+/// The ADS client's file: `Press`, the PLC at 10.0.0.8 on port 851, with one imported tag.
+const ADS_CLIENT_FILE: &str = "[[connections]]\nname = \"Press\"\n\
+    target_net_id = \"5.23.91.12.1.1\"\nhost = \"10.0.0.8\"\nams_port = 851\n\n\
+    [[connections.points]]\nvar = \"press_count\"\nsymbol = \"MAIN.nCount\"\ntype = \"DINT\"\n";
+
+#[test]
+fn a_configured_client_connection_is_browsed_with_only_what_its_browse_reads() {
+    // Specification 25 §5.4 ("ADS and OPC UA browse each receive one configured client
+    // connection") and §5.15; specification 11 ("Unknown request or target keys reject"). The
+    // canvas opens the pane of a configured client connection with the connection as the topology
+    // reports it, and for ADS with the device's imported tags, ports and connections, which the
+    // pane shows. Its browse sends only what the runtime reads: for `Filler` its endpoint,
+    // security, login kind and name, with its trust flag; for `Press` its host as `ip`, its AMS
+    // net id, its name and its port 851. Run through the runtime's own browse, Filler's request
+    // reaches the endpoint, where no server listens (`endpoint_unreachable`). A wrong
+    // implementation sends the pane's target as it is, which the runtime refuses as a payload
+    // (``unknown field `username_set` ``, ``unknown field `local_net_id_set` ``), so the browse
+    // lists nothing (checklist G575).
+    let project = TempFolder::new("canvas-browse-clients");
+    project.write("io.toml", "[[io.drivers]]\nname = \"loopback\"\n");
+    project.write(
+        "runtime.toml",
+        &format!(
+            "{}\n{CLIENT_SECTIONS}",
+            runtime_toml("line", "unix:///tmp/trust-canvas-browse-clients.sock", None)
+        ),
+    );
+    project.write("opcua_client.toml", OPCUA_CLIENT_FILE);
+    project.write("ads.toml", ADS_CLIENT_FILE);
+    let canvas = stopped(&project);
+    let filler = &drawn(&canvas, "line", "opcua_client")[0];
+    let press = &drawn(&canvas, "line", "ads")[0];
+
+    let filler_browse = browse_request(
+        Some(&project),
+        pane(
+            "opcua_client",
+            "nodes",
+            filler["browseTarget"].clone(),
+            source_of(filler),
+        ),
+    );
+    let press_browse = browse_request(
+        Some(&project),
+        pane(
+            "ads",
+            "symbols",
+            press["browseTarget"].clone(),
+            source_of(press),
+        ),
+    );
+
+    assert_eq!(
+        filler_browse,
+        json!({ "request": {
+            "protocol": "opcua_client",
+            "kind": "nodes",
+            "target": {
+                "endpoint_url": "opc.tcp://127.0.0.1:1",
+                "security_policy": "none",
+                "security_mode": "none",
+                "auth": "anonymous",
+                "name": "Filler",
+                "trust_server_certificate": false,
+            },
+            "connection_name": "Filler",
+        } })
+    );
+    assert_eq!(
+        press_browse,
+        json!({ "request": {
+            "protocol": "ads",
+            "kind": "symbols",
+            "target": {
+                "ip": "10.0.0.8",
+                "ams_net_id": "5.23.91.12.1.1",
+                "name": "Press",
+                "ams_port": 851,
+            },
+            "connection_name": "Press",
+        } })
+    );
+    let answer = trust_runtime::control::offline_comm_browse_symbols_project_json(
+        &project.path,
+        filler_browse["request"].clone(),
+    )
+    .expect("the runtime takes the request");
+    assert_eq!(
+        answer["error"]["code"],
+        json!("endpoint_unreachable"),
+        "{answer}"
+    );
 }
 
 #[test]

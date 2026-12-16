@@ -28,7 +28,9 @@ use crate::ads::onboarding::{build_symbol_import_response, SymbolImportRequest};
 use crate::ads::onboarding::{OnboardingWireError, OnboardingWireErrorKind};
 use crate::bundle_builder::collect_project_source_files;
 use crate::harness::CompileSession;
+use crate::opcua::OPCUA_CLIENT_USERNAME_AUTH;
 
+use super::super::fleet_handlers::project_opcua_client_config;
 use super::super::{ControlResponse, ControlState};
 
 #[derive(Debug, Deserialize)]
@@ -133,7 +135,7 @@ pub(super) fn browse_symbols_value(
         return browse_ads_symbols(request, state);
     }
     if request.protocol == "opcua_client" && request.kind == "nodes" {
-        return browse_opcua_client_nodes(request);
+        return browse_opcua_client_nodes(request, project_root);
     }
     Err(format!(
         "comm.browse_symbols does not support protocol '{}' with kind '{}'",
@@ -141,14 +143,35 @@ pub(super) fn browse_symbols_value(
     ))
 }
 
-fn browse_opcua_client_nodes(mut request: BrowseSymbolsRequest) -> Result<Value, String> {
+fn browse_opcua_client_nodes(
+    mut request: BrowseSymbolsRequest,
+    project_root: Option<&Path>,
+) -> Result<Value, String> {
     let Some(target) = request.target.take() else {
         return Err("OPC UA client browse requires target endpoint settings".to_string());
     };
     let endpoint_url = target.opcua_endpoint_url()?;
-    let security = target.opcua_security_profile()?;
-    let auth = target.opcua_auth()?;
-    let trust_server_certificate = target.trust_server_certificate.unwrap_or(false);
+    let requested_trust = target.trust_server_certificate.unwrap_or(false);
+    let (security, auth, trust_server_certificate) = if target.wants_stored_login() {
+        let name = request
+            .connection_name
+            .as_deref()
+            .or(target.name.as_deref());
+        let stored = stored_opcua_login(project_root, name, &endpoint_url)?;
+        // The stored login goes to a server whose certificate is not verified only where the
+        // stored connection trusts it so.
+        (
+            stored.security,
+            stored.auth,
+            requested_trust && stored.trust_server_certificate,
+        )
+    } else {
+        (
+            target.opcua_security_profile()?,
+            target.opcua_auth()?,
+            requested_trust,
+        )
+    };
     let result = match crate::opcua::browse_opcua_client_nodes(
         endpoint_url.as_str(),
         security,
@@ -169,6 +192,54 @@ fn browse_opcua_client_nodes(mut request: BrowseSymbolsRequest) -> Result<Value,
     };
     let tree = result.nodes.into_iter().map(opcua_node_to_symbol).collect();
     response_tree_value(request.protocol, request.kind, tree, result.warnings)
+}
+
+/// The connection `name` that the project's OPC UA client file stores, for a browse of
+/// `endpoint_url` that signs in with a user name and carries no login, since the canvas and the
+/// panel never hold a stored secret (specification 11, "Communication discovery scope and symbol
+/// browsing"; checklist G575). The login goes only where the file sends it: `endpoint_url` must be
+/// the connection's stored endpoint, and the browse uses the connection's stored security policy
+/// and mode and trusts an unverified server certificate only where the connection does, so a
+/// request can send the login neither to another server nor over a weaker channel.
+///
+/// # Errors
+/// The browse names no connection, no project is open, the project's files do not load, they store
+/// no connection of that name, or its stored endpoint is another.
+fn stored_opcua_login(
+    project_root: Option<&Path>,
+    name: Option<&str>,
+    endpoint_url: &str,
+) -> Result<crate::opcua::OpcUaClientConnectionConfig, String> {
+    let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
+        return Err(
+            "OPC UA username auth needs username and password, or the name of a stored connection"
+                .to_string(),
+        );
+    };
+    let Some(project_root) = project_root else {
+        return Err(format!(
+            "the login of OPC UA connection '{name}' is stored in the project's files, and no \
+             project is open"
+        ));
+    };
+    let config = project_opcua_client_config(project_root)?;
+    let Some(connection) = config
+        .into_iter()
+        .flat_map(|config| config.connections)
+        .find(|connection| connection.name == name)
+    else {
+        return Err(format!(
+            "the project's OPC UA client stores no connection '{name}', so its login is unknown"
+        ));
+    };
+    let stored_endpoint = normalize_opcua_endpoint(&connection.endpoint_url)?;
+    if stored_endpoint != endpoint_url {
+        return Err(format!(
+            "OPC UA connection '{name}' stores its login for {stored_endpoint}, not for \
+             {endpoint_url}"
+        ));
+    }
+    Ok(connection)
 }
 
 fn browse_ads_symbols(
@@ -449,6 +520,16 @@ impl BrowseTarget {
                 .trim()
                 .eq_ignore_ascii_case("anonymous"),
         })
+    }
+
+    /// Whether the target signs in with a user name and carries neither the name nor the
+    /// password, so that the browse takes the login of the stored connection that it names.
+    fn wants_stored_login(&self) -> bool {
+        let blank = |value: Option<&str>| value.is_none_or(|value| value.trim().is_empty());
+        self.auth.as_deref().is_some_and(|auth| {
+            OPCUA_CLIENT_USERNAME_AUTH.contains(&auth.trim().to_ascii_lowercase().as_str())
+        }) && blank(self.username.as_deref())
+            && blank(self.password.as_deref())
     }
 
     fn opcua_auth(&self) -> Result<crate::opcua::OpcUaClientAuthConfig, String> {
