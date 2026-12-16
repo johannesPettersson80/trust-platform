@@ -2,6 +2,8 @@
 
 #![allow(missing_docs)]
 
+use hmac::{Hmac, Mac};
+
 use super::*;
 
 pub(super) fn default_bundle_root(bundle_root: &Option<PathBuf>) -> PathBuf {
@@ -186,13 +188,52 @@ pub(super) fn load_io_config(
     })
 }
 
-/// The revision of a configuration text: its lowercase hexadecimal SHA-256 (specification 11, I/O
-/// configuration routes).
+/// The key of this run's configuration revisions, drawn once and kept only in memory.
+static REVISION_KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+
+/// Draws this run's revision key from the operating system's secure random source, once. A web
+/// server draws it as it starts, so that a source that fails refuses the start and no revision is
+/// ever keyed with a value that a client could know (specification 11, configuration revisions).
+///
+/// # Errors
+///
+/// Returns an error when the random source fails.
+pub(super) fn draw_revision_key() -> Result<(), RuntimeError> {
+    if REVISION_KEY.get().is_none() {
+        let key = revision_key_from(&mut rand::rngs::SysRng)?;
+        let _ = REVISION_KEY.set(key);
+    }
+    Ok(())
+}
+
+/// A revision key: 32 bytes from `rng`. A source that fails is an error, never a fallback key.
+fn revision_key_from<R: rand::TryRng>(rng: &mut R) -> Result<[u8; 32], RuntimeError> {
+    let mut key = [0_u8; 32];
+    rng.try_fill_bytes(&mut key).map_err(|error| {
+        RuntimeError::ControlError(
+            format!("operating-system secure random source failed: {error}").into(),
+        )
+    })?;
+    Ok(key)
+}
+
+/// The revision of a configuration text: the lowercase hexadecimal HMAC-SHA-256 of its bytes under
+/// this run's revision key (specification 11, configuration revisions). It names one text while
+/// the runtime runs, and tells nothing of a secret that an answer redacts beside it.
 pub(super) fn text_revision(text: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(text.as_bytes());
-    let digest = hasher.finalize();
-    hex::encode(digest)
+    let key = REVISION_KEY.get_or_init(|| {
+        revision_key_from(&mut rand::rngs::SysRng)
+            .expect("the operating system's secure random source gives the revision key")
+    });
+    keyed_revision(key, text)
+}
+
+/// The lowercase hexadecimal HMAC-SHA-256 (RFC 2104) of `text` under `key`.
+fn keyed_revision(key: &[u8], text: &str) -> String {
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(key)
+        .expect("HMAC takes a key of any length");
+    mac.update(text.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
 }
 
 /// The revision of the I/O configuration of the project at `bundle_root`: the revision of its
@@ -707,6 +748,10 @@ mod contract_tests;
 #[cfg(all(test, unix))]
 #[path = "setup_support/apply_file_tests.rs"]
 mod apply_file_tests;
+
+#[cfg(test)]
+#[path = "setup_support/revision_tests.rs"]
+mod revision_tests;
 
 #[cfg(test)]
 #[path = "setup_support/driver_enabled_tests.rs"]

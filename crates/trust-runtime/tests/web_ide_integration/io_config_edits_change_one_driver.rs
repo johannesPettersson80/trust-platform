@@ -5,7 +5,6 @@
 
 use super::io_config_saves_name_the_revision::{editor, read_io_config};
 use super::*;
-use sha2::{Digest, Sha256};
 
 /// Two Modbus/TCP couplers of one name, the second out of service, with comments.
 const TWO_COUPLERS: &str = r#"# Line A field devices
@@ -30,13 +29,8 @@ address = "%QX0.0"
 value = "FALSE"
 "#;
 
-/// The revision that specification 11 defines for `text`: its SHA-256 in lowercase hexadecimal.
-fn revision_of(text: &str) -> String {
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
+/// A revision that no text of a test has: a client's revision of a text that is no longer stored.
+const STALE_REVISION: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 fn edit(base: &str, session: &str, body: Value) -> (u16, Value) {
     request_json(
@@ -70,9 +64,11 @@ fn an_edit_through_the_ides_route_changes_one_parameter_in_place() {
     assert_eq!(status, 200, "{answer}");
     let written = std::fs::read_to_string(project.join("io.toml")).expect("io.toml");
     assert_eq!(written, TWO_COUPLERS.replace("unit_id = 2", "unit_id = 5"));
-    assert_eq!(answer["result"]["revision"], json!(revision_of(&written)));
-    // The configuration that a read now gives, which the canvas holds in place of what it read.
+    assert_ne!(answer["result"]["revision"], read["result"]["revision"]);
+    // The configuration that a read now gives, which the canvas holds in place of what it read,
+    // with the revision of the text that the edit wrote.
     let (_, read) = read_io_config(&base, &session);
+    assert_eq!(answer["result"]["revision"], read["result"]["revision"]);
     let mut config = read["result"].clone();
     config
         .as_object_mut()
@@ -104,13 +100,14 @@ fn session(base: &str, role: &str) -> String {
 /// without a session, or from a viewer's session.
 #[test]
 fn an_edit_through_the_ides_route_is_admitted_as_its_other_writes_are() {
-    let body = json!({
-        "expected_revision": revision_of(TWO_COUPLERS),
-        "edit": { "set": { "driver": 0, "name": "modbus-tcp", "params": { "unit_id": 9 } } },
-    });
     let project = make_project("io-edit-admission");
     std::fs::write(project.join("io.toml"), TWO_COUPLERS).expect("io.toml");
-    let (base, _) = editor(&project);
+    let (base, editor_session) = editor(&project);
+    let (_, read) = read_io_config(&base, &editor_session);
+    let body = json!({
+        "expected_revision": read["result"]["revision"],
+        "edit": { "set": { "driver": 0, "name": "modbus-tcp", "params": { "unit_id": 9 } } },
+    });
     let (status, answer) = request_json(
         "POST",
         &format!("{base}/api/ide/io/edit"),
@@ -142,6 +139,8 @@ fn an_edit_through_the_ides_route_needs_the_revision_it_read() {
     std::fs::write(project.join("io.toml"), TWO_COUPLERS).expect("io.toml");
     let (base, session) = editor(&project);
     let set = json!({ "set": { "driver": 0, "name": "modbus-tcp", "params": { "unit_id": 9 } } });
+    let (_, read) = read_io_config(&base, &session);
+    let current = read["result"]["revision"].clone();
 
     let (status, answer) = edit(&base, &session, json!({ "edit": set }));
     assert_eq!(status, 400, "{answer}");
@@ -153,15 +152,15 @@ fn an_edit_through_the_ides_route_needs_the_revision_it_read() {
     let (status, answer) = edit(
         &base,
         &session,
-        json!({ "expected_revision": revision_of("an older text"), "edit": set }),
+        json!({ "expected_revision": STALE_REVISION, "edit": set }),
     );
     assert_eq!(status, 409, "{answer}");
-    assert_eq!(answer["current_revision"], json!(revision_of(TWO_COUPLERS)));
+    assert_eq!(answer["current_revision"], current);
 
     let (status, answer) = edit(
         &base,
         &session,
-        json!({ "expected_revision": revision_of(TWO_COUPLERS), "runtime_id": "runtime-a", "edit": set }),
+        json!({ "expected_revision": current, "runtime_id": "runtime-a", "edit": set }),
     );
     assert_eq!(status, 400, "{answer}");
 

@@ -44,6 +44,10 @@ pub fn start_web_server_with_mode(
     if !config.enabled {
         return Err(RuntimeError::ControlError("web disabled".into()));
     }
+    // The revisions of the configuration files that the web interface gives are keyed with this
+    // run's key, drawn now, so that a random source that fails refuses the start (specification
+    // 11, configuration revisions).
+    draw_revision_key()?;
     let listen = config.listen.to_string();
     let server = if config.tls {
         let materials = tls_materials.as_ref().ok_or_else(|| {

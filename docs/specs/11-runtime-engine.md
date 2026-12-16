@@ -7964,8 +7964,17 @@ supplied and binds its resource, service, Unix control socket, local web
 listener, local discovery, peer mesh, and Dev Runtime Cloud identity to the
 normalized runtime.
 
-Configuration revisions are lowercase SHA-256 over the exact UTF-8 file text.
-An expected revision is checked before validation or replacement. A mismatch
+Configuration revisions are the lowercase hexadecimal HMAC-SHA-256 (RFC 2104)
+of the exact UTF-8 file text under a 32-byte key that the runtime draws from
+the operating system's secure random source when its web server starts and
+keeps only in memory; a source that fails refuses the start. A revision so
+names one text while the runtime runs, and a revision given beside a text whose
+secrets are redacted (section 6.9.7) lets no client test a guess of a secret.
+A revision read before the runtime started again is stale. (16 December 2026,
+checklist G526: a revision was the plain SHA-256 of the text, so a client that
+had the redacted text and its revision could test guesses of a redacted
+password offline.) An expected revision is checked before validation or
+replacement. A mismatch
 returns the current revision as a conflict and leaves the file unchanged.
 Accepted writes validate the complete candidate and replace the destination
 through a sibling temporary file. Structured Text paths are relative to
@@ -9031,8 +9040,9 @@ I/O responses and must not forward arbitrary remote error text.
 A save through the Web IDE's I/O configuration routes names the revision of
 `io.toml` that its caller read, as the hardware and settings interaction
 contract requires. `GET /api/ide/io/config` gives it as `revision`, as `GET
-/api/config-ui/io/config` does: the lowercase hexadecimal SHA-256 of the stored
-text, or of the empty text where the project has no `io.toml`. `POST
+/api/config-ui/io/config` does: the configuration revision of the stored text
+(standalone configuration UI workspace contract), or of the empty text where
+the project has no `io.toml`. `POST
 /api/ide/io/config` and `POST /api/config-ui/io/config` require
 `expected_revision` and write only while the stored text still has that
 revision. A request that names no revision is refused as malformed (400), and

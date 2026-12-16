@@ -5,7 +5,7 @@
 //! the project. A refusal names the file and the reason.
 
 #[cfg(unix)]
-use super::config_ui_io_saves_name_the_revision::{revision_of, EMPTY_TEXT_REVISION};
+use super::config_ui_io_saves_name_the_revision::{empty_text_revision, revision_of};
 use super::web_io_config_integration_part_21::{create_runtime_project, io_toml, runtime_toml};
 use super::web_io_config_integration_part_27::{post, JSON};
 use super::*;
@@ -267,7 +267,7 @@ fn every_project_file_route_answers_at_once_when_its_file_is_a_named_pipe() {
             json!({
                 "runtime_id": "runtime-a",
                 "text": io_toml("loopback", "{}"),
-                "expected_revision": EMPTY_TEXT_REVISION,
+                "expected_revision": empty_text_revision(),
             }),
             "io.toml is not a regular file",
         ),
@@ -275,7 +275,7 @@ fn every_project_file_route_answers_at_once_when_its_file_is_a_named_pipe() {
             "/api/config-ui/io/edit",
             json!({
                 "runtime_id": "runtime-a",
-                "expected_revision": EMPTY_TEXT_REVISION,
+                "expected_revision": empty_text_revision(),
                 "edit": { "set": { "driver": 0, "name": "loopback", "params": { "note": "line A" } } },
             }),
             "io.toml is not a regular file",
@@ -439,7 +439,7 @@ fn the_project_file_routes_refuse_a_file_that_is_a_symbolic_link() {
         &json!({
             "runtime_id": "runtime-a",
             "text": io_toml("loopback", "{}"),
-            "expected_revision": EMPTY_TEXT_REVISION,
+            "expected_revision": empty_text_revision(),
         }),
     );
     // An edit of a module's field takes the same rules (checklist G524), at the linked file's own

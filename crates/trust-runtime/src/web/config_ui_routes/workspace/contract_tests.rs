@@ -240,14 +240,6 @@ fn runtime_resolution_is_exact() {
 }
 
 #[test]
-fn text_revision_is_exact_lowercase_sha256() {
-    assert_eq!(
-        text_revision("abc"),
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    );
-}
-
-#[test]
 fn text_revision_changes_for_whitespace_and_line_endings() {
     assert_ne!(text_revision("abc"), text_revision("abc "));
     assert_ne!(text_revision("a\nb\n"), text_revision("a\r\nb\r\n"));

@@ -144,6 +144,15 @@ use setup_support::*;
 use ui_routes::{handle_ui_route, UiRouteOutcome};
 use web_helpers::*;
 
+/// The revision that this process's web interface gives the configuration text `text`: the
+/// lowercase hexadecimal HMAC-SHA-256 of the text under the key of this run (specification 11,
+/// configuration revisions). It names one text while the process runs, and tells nothing of a
+/// secret that an answer redacts beside it.
+#[must_use]
+pub fn configuration_revision(text: &str) -> String {
+    text_revision(text)
+}
+
 const CYTOSCAPE_JS: &str = include_str!("web/ui/modules/cytoscape.min.js");
 const IDE_HTML: &str = include_str!("web/ui/ide.html");
 const ADS_SETUP_HTML: &str = include_str!("web/ui/ads_setup.html");

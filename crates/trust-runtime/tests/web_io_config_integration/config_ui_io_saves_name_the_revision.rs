@@ -1,6 +1,6 @@
 //! Specification 11, I/O configuration routes: `POST /api/config-ui/io/config` requires the revision
-//! of `io.toml` that its caller read, the lowercase hexadecimal SHA-256 of the stored text, and
-//! writes only while the stored text still has it. Until checklist G519 (8 December 2026) a save
+//! of `io.toml` that its caller read, the configuration revision of the stored text, and writes only
+//! while the stored text still has it. Until checklist G519 (8 December 2026) a save
 //! that named no revision was written whatever the file held.
 
 use super::*;
@@ -24,18 +24,26 @@ value = "FALSE"
 /// The text that a client sends in place of the stored one.
 const REPLACEMENT: &str = "[io]\ndriver = \"simulated\"\nparams = {}\n";
 
-/// The revision that specification 11 defines for `text`: its SHA-256 in lowercase hexadecimal.
+/// The revision that specification 11 defines for `text`, as this process's web interface gives
+/// it: keyed with the key of this run, which the test's server shares, so that the routes are held
+/// to the revision of the exact text that they read or wrote. The revision itself is proven by
+/// `web::setup_support::revision_tests`.
 pub(super) fn revision_of(text: &str) -> String {
+    trust_runtime::web::configuration_revision(text)
+}
+
+/// The revision of the empty text, which a runtime without `io.toml` has.
+pub(super) fn empty_text_revision() -> String {
+    revision_of("")
+}
+
+/// The plain SHA-256 of `text` in lowercase hexadecimal, which no revision is (checklist G526).
+fn plain_sha256(text: &str) -> String {
     Sha256::digest(text.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
-
-/// The revision of the empty text, which a runtime without `io.toml` has: the SHA-256 of no bytes
-/// (FIPS 180-4), as specification 11 defines a revision.
-pub(super) const EMPTY_TEXT_REVISION: &str =
-    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /// A standalone IDE over a project of one runtime, `runtime-a`, whose `io.toml` is `io` (none where
 /// `io` is `None`), and the project's folder.
@@ -116,6 +124,7 @@ fn the_configuration_routes_io_save_needs_the_revision_it_read() {
     let (status, read) = read(&base);
     assert_eq!(status, 200, "{read}");
     assert_eq!(read["revision"], json!(revision_of(STORED)));
+    assert_ne!(read["revision"], json!(plain_sha256(STORED)));
     let (status, saved) = save(
         &base,
         json!({ "runtime_id": "runtime-a", "text": REPLACEMENT, "expected_revision": read["revision"] }),
@@ -170,11 +179,12 @@ fn a_runtime_without_io_toml_is_saved_at_the_empty_texts_revision() {
     let (status, read) = read(&base);
     assert_eq!(status, 200, "{read}");
     assert_eq!(read["text"], json!(""));
-    assert_eq!(read["revision"], json!(EMPTY_TEXT_REVISION));
+    assert_eq!(read["revision"], json!(empty_text_revision()));
+    assert_ne!(read["revision"], json!(plain_sha256("")));
 
     let (status, saved) = save(
         &base,
-        json!({ "runtime_id": "runtime-a", "text": REPLACEMENT, "expected_revision": EMPTY_TEXT_REVISION }),
+        json!({ "runtime_id": "runtime-a", "text": REPLACEMENT, "expected_revision": empty_text_revision() }),
     );
     assert_eq!(status, 200, "{saved}");
     assert_eq!(saved["revision"], json!(revision_of(REPLACEMENT)));
@@ -201,7 +211,7 @@ fn an_io_toml_that_cannot_be_read_has_no_revision_and_is_never_replaced() {
 
     let (status, answer) = save(
         &base,
-        json!({ "runtime_id": "runtime-a", "text": REPLACEMENT, "expected_revision": EMPTY_TEXT_REVISION }),
+        json!({ "runtime_id": "runtime-a", "text": REPLACEMENT, "expected_revision": empty_text_revision() }),
     );
     assert_eq!(status, 400, "{answer}");
     assert_eq!(answer["error_code"], json!("io_write_failed"), "{answer}");
