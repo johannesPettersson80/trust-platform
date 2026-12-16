@@ -3,12 +3,12 @@
 //! same words.
 //!
 //! The check reads syntax, and what trust-hir resolved of it, and nothing else: it computes no
-//! expression and resolves no name. For each call of a `Comm.TcpClient` or a `Comm.TcpServer`, or
-//! of a block that extends one of them, an input comes from the call, else from the initial value
-//! of the instance's declaration, else from the input's declaration in the block. The address that
-//! those literals give is checked with the words of the diagnosis's cause (`connect_warning` and
-//! `listen_warning` of the core), so that the warning, the refusal and `ctl diagnose` name one
-//! entry to add.
+//! expression and resolves no name. For each call of a `Comm.TcpClient`, a `Comm.TcpServer` or a
+//! `Comm.UdpSocket`, or of a block that extends one of them, an input comes from the call, else
+//! from the initial value of the instance's declaration, else from the input's declaration in the
+//! block. The address that those literals give is checked with the words of the diagnosis's cause
+//! (`connect_warning` and `listen_warning` of the core), so that the warning, the refusal and `ctl
+//! diagnose` name one entry to add.
 //!
 //! A call is not checked, so that no warning names an address the program may not use, when
 //!
@@ -24,7 +24,11 @@
 //! Port := 4001)`. The arguments that CODESYS writes after the type go to the instance's `FB_init`
 //! (specification 10 §4.8), not to its inputs, so they are not read. An input that the call leaves
 //! out is read from declarations alone, as §8 item 5 says: what code assigns to it is not followed.
-//! The addresses of the UDP sockets (§8 item 5) are left out until the UDP blocks exist.
+//!
+//! A UDP socket has two addresses, each checked on its own: its `LocalHost` and `LocalPort` as a
+//! server's, unless `LocalPort` is 0, which needs no entry, and its `RemoteHost` and `RemotePort`
+//! as a client's. When the lists refuse both, the warning is the refusal of the local address,
+//! which the diagnosis gives as the cause.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -45,6 +49,8 @@ pub const CODE: &str = "sockets";
 const CLIENT_BLOCK: &str = "Comm.TcpClient";
 /// The server block the runtime runs (specification 49 §5).
 const SERVER_BLOCK: &str = "Comm.TcpServer";
+/// The UDP socket block the runtime runs (specification 49 §6).
+const UDP_BLOCK: &str = "Comm.UdpSocket";
 
 /// A file of the program, as the check reads it.
 pub struct SocketFile<'a> {
@@ -128,6 +134,7 @@ pub fn warnings(allow: &SocketAllowList, files: &[SocketFile<'_>]) -> Vec<Socket
 enum Kind {
     Client,
     Server,
+    Udp,
 }
 
 /// Where an input's value is written.
@@ -203,20 +210,17 @@ impl Reader<'_> {
                     .map_or_else(|| self.declared(block, name), Given::Written),
             }
         };
-        // A port outside 1 to 65,535 is no address.
-        let port = u16::try_from(input("Port").number()?)
-            .ok()
-            .filter(|port| *port != 0)?;
+        let local = |host: &str, port: &str| {
+            let port = port_of(&input(port))?;
+            listen_warning(allow, input(host).text()?.trim(), port)
+        };
         match kind {
-            Kind::Client => {
-                let host = input("Host").text()?;
-                let host = host.trim();
-                if host.is_empty() {
-                    return None;
-                }
-                connect_warning(allow, host, port)
-            }
-            Kind::Server => listen_warning(allow, input("LocalHost").text()?.trim(), port),
+            Kind::Client => remote_warning(allow, &input("Host"), &input("Port")),
+            Kind::Server => local("LocalHost", "Port"),
+            // Each address on its own, the local one first: its refusal is the cause that the
+            // diagnosis gives (§8 item 4). `LocalPort` 0 needs no entry (§6 item 1).
+            Kind::Udp => local("LocalHost", "LocalPort")
+                .or_else(|| remote_warning(allow, &input("RemoteHost"), &input("RemotePort"))),
         }
     }
 
@@ -305,9 +309,33 @@ fn kind(symbols: &SymbolTable, block: &Symbol) -> Option<Kind> {
         if name.eq_ignore_ascii_case(SERVER_BLOCK) {
             return Some(Kind::Server);
         }
+        if name.eq_ignore_ascii_case(UDP_BLOCK) {
+            return Some(Kind::Udp);
+        }
         pending.extend(symbols.base_symbols(id));
     }
     None
+}
+
+/// A port of 1 to 65,535 written as a literal; none for 0 and any other number, which are no
+/// port to check, and for a value that is no literal.
+fn port_of(given: &Given) -> Option<u16> {
+    u16::try_from(given.number()?)
+        .ok()
+        .filter(|port| *port != 0)
+}
+
+/// The warning for the address a block connects or sends to, `host` and `port` as literals: a
+/// client's `Host` and `Port`, a UDP socket's `RemoteHost` and `RemotePort`. None when either is no
+/// literal, and for an empty host, which is no address.
+fn remote_warning(allow: &SocketAllowList, host: &Given, port: &Given) -> Option<String> {
+    let port = port_of(port)?;
+    let host = host.text()?;
+    let host = host.trim();
+    if host.is_empty() {
+        return None;
+    }
+    connect_warning(allow, host, port)
 }
 
 /// `symbol`'s name with the namespaces that hold it, `Comm.TcpClient`.

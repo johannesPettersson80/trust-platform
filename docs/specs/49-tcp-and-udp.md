@@ -898,6 +898,11 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - A call is checked when each part of the address is a literal there. A client's `Host` and
      `Port` must both be written, since the declared `''` and `0` are no address. A server's
      `Port` must be written; its `LocalHost` may be left empty, which means every interface (§5).
+   - A UDP socket's two addresses are checked each on its own: its `LocalHost` and `LocalPort` as
+     a server's `LocalHost` and `Port`, where a `LocalPort` of 0 needs no entry (§6 item 1), and
+     its `RemoteHost` and `RemotePort` as a client's `Host` and `Port`. When the lists refuse
+     both, the warning is the refusal of `LocalHost` and `LocalPort`, which `ctl diagnose` gives
+     as the cause (item 4).
    - They do not resolve names. So they give no warning for a host name when an address or a
      network entry names the same port.
    - A project without `runtime.toml` gets none of these warnings: no file names its lists.
@@ -1164,8 +1169,9 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        block has is refused;
    - **Build:** the build and the language server warn about a literal address that
      `[runtime.sockets]` does not allow, and not about one it allows, a host name that an address
-     entry's port might allow, or an address the program computes; the language server checks
-     again when `runtime.toml` changes (§8 item 5);
+     entry's port might allow, or an address the program computes; a UDP socket's two addresses
+     each on its own, its local one first; the language server checks again when `runtime.toml`
+     changes (§8 item 5);
    - **Keep-alive:**
      - on Linux, the options the operating system reports back are those of §8 item 6 for
        `KeepAlive` values `T#30s`, `T#1500ms` (rounded up to 2 s) and `T#0s`;

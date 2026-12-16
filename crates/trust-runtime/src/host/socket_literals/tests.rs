@@ -807,3 +807,6 @@ END_PROGRAM
         )]
     );
 }
+
+#[path = "udp_tests.rs"]
+mod udp;
