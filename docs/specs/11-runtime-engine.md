@@ -4447,7 +4447,14 @@ and its source, `fault.policy`, `retain.mode`, `retain.save_interval_ms` and the
 TARGET-07). It runs none of a computer's own services, so it has none of their
 keys (`web.*`, `discovery.*`, `mesh.*`, `runtime_cloud.*`, `realtime.*`,
 `opcua.*`, `simulation.*`, `observability.*` and `hmi.*`), and `config.set`
-rejects one as an unknown key. It has no log output beside its event store,
+rejects one as an unknown key. A runtime on the shared resource loop whose
+platform runs the program on simulation time (specification 46 §6.1) also has
+the `simulation.*` keys, as trust-runtime reports them with simulation enabled:
+`simulation.enabled` true, `simulation.time_scale` the speed in force,
+`simulation.mode` `simulation` and `simulation.warning` the warning for that
+speed. `config.set` takes `simulation.time_scale` in every state of the program,
+with trust-runtime's checks and refusals, and the next scan takes the new speed
+(specification 46 §6.1 item 5). It has no log output beside its event store,
 which keeps every event whatever the level, as a computer's store does. It
 commits a request that passes every check before it writes the reply, and the
 program takes the watchdog, the fault policy and the retain save interval at

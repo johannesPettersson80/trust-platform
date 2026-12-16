@@ -71,6 +71,7 @@ mod reload;
 mod retain;
 mod rust_report;
 mod shell;
+mod simulation;
 mod stack;
 mod state;
 mod stepping;
@@ -206,6 +207,9 @@ pub struct Runner<L, W, Y, P, C> {
     /// How long the last step of the work on an upload's signature took ([`Runner::step_hash`]),
     /// which the loop keeps free before the next boundary for the next step.
     hash_block: TimeSpan,
+    /// The simulation of a platform that runs the program on simulation time
+    /// ([`Runner::enable_simulation`]); none on every other.
+    simulation: Option<Box<simulation::Simulation>>,
     /// Whether a pass may take one step of the work on an upload's signature that the time before
     /// the next boundary leaves no room for: set at each boundary, and taken by the next pass with
     /// that work, which spends it only when no step fits in that pass and the work holds the
@@ -351,6 +355,7 @@ where
             hash_block: FIRST_HASH_BLOCK,
             hash_grant: false,
             last_step: Cell::new(None),
+            simulation: None,
         }
     }
 
@@ -403,6 +408,7 @@ where
             hash_block: FIRST_HASH_BLOCK,
             hash_grant: false,
             last_step: Cell::new(None),
+            simulation: None,
         }
     }
 
@@ -688,8 +694,12 @@ where
 
     /// The logical time of monotonic reading `instant`: the time since the program started
     /// (spec 34 §7.1), taken in whole nanoseconds, without a `Duration` between, whose seconds a
-    /// 32-bit chip divides out in software (checklist P1-6).
+    /// 32-bit chip divides out in software (checklist P1-6). On simulation time it is the time the
+    /// next scan sees, which the wall clock does not move (specification 46 §6.1).
     fn logical(&self, instant: MonotonicInstant) -> value::Duration {
+        if let Some(time) = self.simulation_time() {
+            return time;
+        }
         let since_start = instant.saturating_since(self.program_start).as_nanos();
         value::Duration::from_nanos(i64::try_from(since_start).unwrap_or(i64::MAX))
     }
@@ -747,6 +757,9 @@ mod reset_contract_tests;
 
 #[cfg(test)]
 mod scan_contract_tests;
+
+#[cfg(test)]
+mod simulation_contract_tests;
 
 #[cfg(test)]
 mod signature_work_contract_tests;

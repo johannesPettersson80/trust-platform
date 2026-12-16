@@ -74,6 +74,7 @@ package "Simulation time (spec 46 §6.1)" as simTime {
   component "SimulationSpeed\nshared time_scale 1..100\nnew speed applies from the next cycle" as sim_speed
   component "AchievedSpeedWindow\nsimulation span / wall span over the\nlast 5 s, reported after 1 s of wall time" as sim_achieved
   component "VS Code simulator\ntrust-debug SimulatorClock\nsame pacing and achieved-speed rules" as vscode_sim
+  component "Shared resource loop\ntrust-runtime-services runner/simulation.rs:\na device's or a browser's program on\nsimulation time; status and config.set\nas trust-runtime" as shared_sim
   component "SteppedClock\nstepped_clock.rs: a machine test's\nlogical time; each cycle waits until\nsimulator.advance allows it (spec 11 §6.8.1)" as sim_stepped
 }
 
@@ -147,6 +148,7 @@ sim_loop --> simulation : pre-cycle and post-cycle hooks
 sim_timing --> sim_schedule : begin, finish, restart
 sim_timing --> simulation : process time of the executed cycle
 sim_schedule --> sim_achieved : simulation time per wall time
+shared_sim --> sim_schedule : begin, finish, restart\n(pause, resume, restart in place)
 sim_achieved --> metrics_speed : achieved speed published
 metrics_speed --> status_speed : read by control status
 live_transport --> status_speed : status request

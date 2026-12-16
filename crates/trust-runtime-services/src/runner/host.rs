@@ -547,8 +547,18 @@ impl<P: RunnerPlatform, C> StatusPort for RunnerHost<'_, P, C> {
         self.platform.signature()
     }
 
+    /// The platform's settings, and while the program runs on simulation time the simulation's,
+    /// as trust-runtime reports them (specification 46 §6.1 item 6).
     fn status_settings(&self) -> Option<StatusSettings> {
-        self.platform.status_settings()
+        let mut settings = self.platform.status_settings()?;
+        if let Some(speed) = self.config.speed() {
+            settings.simulation_enabled = true;
+            settings.simulation_time_scale = speed;
+            settings.simulation_mode = SmolStr::new_static("simulation");
+            settings.simulation_warning =
+                SmolStr::new(crate::simulation::simulation_warning(speed));
+        }
+        Some(settings)
     }
 
     /// The installed program's I/O drivers, then those the platform runs itself.

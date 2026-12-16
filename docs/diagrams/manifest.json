@@ -23,7 +23,7 @@
   "docs/diagrams/architecture/runtime-native-execution.puml": "3638ba317f8cdc4e889dc26c85993fca2ff900c0fd5cb9d688b0b10bcefb202b",
   "docs/diagrams/architecture/runtime-tcp-client.puml": "9d217f047675955ff39323d29956f0722db757394fc243794e1a5952bbc4a141",
   "docs/diagrams/architecture/runtime-tcp-server.puml": "ddd463cba4d0a86dc1157d7999dc7cd284f3b2fb347d98f5a537506f87794756",
-  "docs/diagrams/architecture/simulation-plant-system.puml": "ca75fad63bc5ce35e1605848b6e6b5c0cf6462d49eafe87136865528e91a5346",
+  "docs/diagrams/architecture/simulation-plant-system.puml": "c69d14cc662c804fb9d49624ebb95225e279438d7a4efc28568292d5b7cf0d57",
   "docs/diagrams/architecture/st-test-source-selection.puml": "1cc3a7be343a6af0dc54325867e3635ca374f01dd94c085914dfa809d5952179",
   "docs/diagrams/architecture/system-architecture.puml": "f1149453e8749e996e3e7686ad23b1219fae79201bce90d3796626690e37e846",
   "docs/diagrams/architecture/verification-mutation-execution.puml": "3d8d835891f95dce7a36281a3ba1ed7b1c05860d7bb22be44bdad46a80e89d12",

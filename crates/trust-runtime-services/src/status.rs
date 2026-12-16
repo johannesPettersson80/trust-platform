@@ -94,7 +94,8 @@ where
 }
 
 /// The bytes of `status`'s text, for which the heap is asked before it is written: a chip's text is
-/// about 2,130 bytes (the C6 bench, 25 November 2026), so the heap is asked for a block of 4,096 and
+/// about 2,280 bytes (2,130 on the C6 bench, 25 November 2026, and about 145 for the speed facts of
+/// specification 46 §6.1 item 6), so the heap is asked for a block of 4,096 and
 /// one of 2,560, and a heap without them refuses the reply rather than aborting (specification 34
 /// §7.4, "Reply refusals"); a longer text grows as it is written.
 const STATUS_TEXT_BYTES: usize = 2_560;
@@ -137,6 +138,18 @@ where
     let Some(openot_persistence) = host.openot_persistence() else {
         return unavailable(id, "OpenOT persistence status");
     };
+    // The target's kind and the speed words, by the rule every runtime shares (specification 46
+    // §6.1 item 6; specification 35, A2.4 and B9.2).
+    let only_io = io_drivers
+        .iter()
+        .all(|driver| crate::simulation::is_nonphysical_driver(&driver.name));
+    let achieved = metrics.simulation_achieved_time_scale;
+    let speed = crate::simulation::speed_facts(
+        settings.simulation_enabled,
+        only_io,
+        settings.simulation_time_scale,
+        achieved,
+    );
     ControlResponse::ok_serialized_within(
         id,
         &Status {
@@ -159,8 +172,13 @@ where
             resource: host.resource_name(),
             runtime_id: host.runtime_id(),
             signature: host.signature(),
+            simulated: speed.simulated,
+            simulation_achieved_time_scale: achieved,
             simulation_enabled: settings.simulation_enabled,
             simulation_mode: settings.simulation_mode.as_str(),
+            simulation_only_io: only_io,
+            simulation_speed_behind: speed.speed_behind(),
+            simulation_speed_text: speed.speed_text(),
             simulation_time_scale: settings.simulation_time_scale,
             simulation_warning: settings.simulation_warning.as_str(),
             state: state_label,

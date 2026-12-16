@@ -614,6 +614,13 @@ duration do not enter plant equations.
 Without simulation, process time follows the wall clock, and a cycle that
 starts late counts as an overrun.
 
+Every runtime runs simulation time by these rules with one schedule: trust-runtime's
+resource loop, and the shared resource loop of a device or a browser when its platform
+runs the program on simulation time. There a start of the program, after power-on, a
+`shutdown` or the install of a program, begins simulation time at zero at the speed the
+platform configured, and `status` reports the speed facts of item 6 as trust-runtime
+does.
+
 ### 6.2 Fixed internal step
 
 Every plant advances on its configured positive fixed step `h`. PLC scan time
