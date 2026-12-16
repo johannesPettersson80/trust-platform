@@ -163,3 +163,85 @@ fn a_type_that_no_program_lays_out_has_no_shape() {
     assert_eq!(declared_shape(&registry, empty), None, "ARRAY[2..1] OF INT");
     assert_eq!(declared_shape(&registry, first), None, "an alias of itself");
 }
+
+/// A chain of aliases, however long, has the shape of the type at its end, since the compiler lays
+/// each alias out as the type that it names and the type table holds none (`Types::make`): `INT`
+/// through nine aliases, an enumeration and a subrange whose base is that chain, and an array of
+/// it. The nesting that the table's reader limits is that of arrays alone: arrays one in another,
+/// each the target of an alias, have a shape up to seven deep, and none at eight, which the reader
+/// refuses. Catches an alias counted toward the reader's eight levels, under which the editor
+/// matched no ADS pattern to a global eight aliases deep that the runtime publishes.
+#[test]
+fn aliases_count_toward_no_nesting_and_arrays_do() {
+    fn alias(registry: &mut TypeRegistry, name: &str, target: TypeId) -> TypeId {
+        registry.register(
+            name,
+            Type::Alias {
+                name: SmolStr::new(name),
+                target,
+            },
+        )
+    }
+    let mut registry = TypeRegistry::new();
+    let mut deep = TypeId::INT;
+    for level in 1..=9 {
+        deep = alias(&mut registry, &format!("Level{level}"), deep);
+    }
+    let mode = registry.register_enum(
+        "Mode",
+        deep,
+        vec![(SmolStr::new("Off"), 0), (SmolStr::new("On"), 1)],
+    );
+    let percent = registry.register(
+        "Percent",
+        Type::Subrange {
+            base: deep,
+            lower: 0,
+            upper: 100,
+        },
+    );
+    let levels = registry.register_array(deep, vec![(1, 4)]);
+    let int = TypeShape::Elementary(type_kind::INT);
+    assert_eq!(
+        declared_shape(&registry, deep),
+        Some(int.clone()),
+        "INT through nine aliases"
+    );
+    assert_eq!(
+        declared_shape(&registry, mode),
+        Some(TypeShape::Enumeration {
+            name: SmolStr::new("Mode"),
+            size: 2,
+        }),
+        "an enumeration of INT through nine aliases"
+    );
+    assert_eq!(
+        declared_shape(&registry, percent),
+        Some(TypeShape::Subrange(type_kind::INT)),
+        "a subrange of INT through nine aliases"
+    );
+    assert_eq!(
+        declared_shape(&registry, levels),
+        Some(TypeShape::Array {
+            element: Box::new(int.clone()),
+            dimensions: vec![(1, 4)],
+        }),
+        "an array of INT through nine aliases"
+    );
+
+    let mut nested = TypeId::INT;
+    let mut expected = int;
+    for count in 1..=8 {
+        let array = registry.register_array(nested, vec![(0, 1)]);
+        nested = alias(&mut registry, &format!("Nest{count}"), array);
+        expected = TypeShape::Array {
+            element: Box::new(expected),
+            dimensions: vec![(0, 1)],
+        };
+        assert_eq!(
+            declared_shape(&registry, nested),
+            (count < 8).then(|| expected.clone()),
+            "{count} arrays one in another"
+        );
+    }
+}

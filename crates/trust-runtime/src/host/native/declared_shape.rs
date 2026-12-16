@@ -4,14 +4,17 @@
 //! by the shape that the program's type table gives (specification 11, "ADS server runtime
 //! publication and lifecycle"; specification 44 §5.8).
 
+use std::collections::HashSet;
+
 use trust_hir::types::{TypeRegistry, DEFAULT_STRING_LENGTH};
 use trust_hir::{Type, TypeId};
 use trust_runtime_core::native::memory::TypeShape;
 
 use super::types::Elem;
 
-/// The deepest nesting of aliases and arrays that a shape follows, as the type table's reader
-/// follows it (trust-runtime-core `native::memory::type_shape`).
+/// The deepest nesting of arrays that a shape follows, as the type table's reader follows it
+/// (trust-runtime-core `native::memory::type_shape`). The table holds no alias, since the compiler
+/// lays an alias out as the type that it names (`Types::make`), so an alias counts toward none.
 const DEPTH: u8 = 8;
 
 /// The shape of the type `type_id` of `registry` as the compiled program's type table gives it
@@ -29,7 +32,7 @@ fn shape(registry: &TypeRegistry, type_id: TypeId, depth: u8) -> Option<TypeShap
     if depth >= DEPTH {
         return None;
     }
-    let ty = registry.get(type_id)?;
+    let ty = unaliased(registry, type_id)?;
     if let Some(elem) = Elem::of(ty) {
         return Some(TypeShape::Elementary(elem.kind()));
     }
@@ -42,16 +45,13 @@ fn shape(registry: &TypeRegistry, type_id: TypeId, depth: u8) -> Option<TypeShap
             wide: true,
             capacity: max_len.unwrap_or(DEFAULT_STRING_LENGTH),
         },
-        Type::Alias { target, .. } => shape(registry, *target, depth + 1)?,
         Type::Enum { name, base, .. } => TypeShape::Enumeration {
             name: name.clone(),
-            size: scalar(registry, *base, depth + 1)
+            size: scalar(registry, *base)
                 .filter(|elem| elem.is_integer())?
                 .size(),
         },
-        Type::Subrange { base, .. } => {
-            TypeShape::Subrange(scalar(registry, *base, depth + 1)?.kind())
-        }
+        Type::Subrange { base, .. } => TypeShape::Subrange(scalar(registry, *base)?.kind()),
         // `ARRAY[*]`, whose bounds a caller supplies: no variable holds one itself.
         Type::Array { dimensions, .. }
             if dimensions
@@ -76,22 +76,40 @@ fn shape(registry: &TypeRegistry, type_id: TypeId, depth: u8) -> Option<TypeShap
     })
 }
 
+/// The type that `type_id` of `registry` names through its aliases, however many: the compiler
+/// follows each to its target (`Types::make`). `None` for a type that `registry` does not hold and
+/// for aliases that lead back to one of themselves, which a program being written can declare.
+fn unaliased(registry: &TypeRegistry, type_id: TypeId) -> Option<&Type> {
+    let mut followed = HashSet::new();
+    let mut current = type_id;
+    while followed.insert(current) {
+        match registry.get(current)? {
+            Type::Alias { target, .. } => current = *target,
+            ty => return Some(ty),
+        }
+    }
+    None
+}
+
 /// The elementary type of the values of the type `type_id` of `registry`: its own, an alias's
-/// target's, an enumeration's or a subrange's base's, as the compiler takes a base type.
-fn scalar(registry: &TypeRegistry, type_id: TypeId, depth: u8) -> Option<Elem> {
-    if depth >= DEPTH {
-        return None;
+/// target's, an enumeration's or a subrange's base's, as the compiler takes a base type, through
+/// any number of them; `None` where they lead back to one of themselves.
+fn scalar(registry: &TypeRegistry, type_id: TypeId) -> Option<Elem> {
+    let mut followed = HashSet::new();
+    let mut current = type_id;
+    while followed.insert(current) {
+        let ty = registry.get(current)?;
+        if let Some(elem) = Elem::of(ty) {
+            return Some(elem);
+        }
+        match ty {
+            Type::Alias { target: base, .. }
+            | Type::Enum { base, .. }
+            | Type::Subrange { base, .. } => current = *base,
+            _ => return None,
+        }
     }
-    let ty = registry.get(type_id)?;
-    if let Some(elem) = Elem::of(ty) {
-        return Some(elem);
-    }
-    match ty {
-        Type::Alias { target: base, .. }
-        | Type::Enum { base, .. }
-        | Type::Subrange { base, .. } => scalar(registry, *base, depth + 1),
-        _ => None,
-    }
+    None
 }
 
 #[cfg(test)]
