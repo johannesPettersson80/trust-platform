@@ -14,6 +14,7 @@
 
 mod snapshot;
 
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::ToString;
 use alloc::vec::Vec;
@@ -28,6 +29,8 @@ use trust_runtime_core::memory::{Generation, InstanceId, IoArea};
 use trust_runtime_core::native::program::RustPouReport;
 use trust_runtime_core::native::variables::{CompiledAccessPoint, CompiledVariables};
 use trust_runtime_core::ports::MonotonicClock;
+use trust_runtime_core::sockets::history::Record;
+use trust_runtime_core::sockets::traffic::{Part, Piece};
 use trust_runtime_core::trace::ChangeSource;
 use trust_runtime_core::value::{Duration, Value};
 
@@ -44,6 +47,7 @@ use crate::live_values::queues::{
 };
 use crate::live_values::var_requests::VariableQueuePort;
 use crate::live_values::RequestQueueFull;
+use crate::sockets::blocks::DeviceBlocks;
 
 /// The Live Values of one device: the pending writes and active forces the platform queues, and
 /// the I/O snapshot the runner publishes.
@@ -76,6 +80,9 @@ struct LiveInner {
     copies: bool,
     /// The copy that the last scan published, when it publishes one.
     images: RefCell<snapshot::PublishedImages>,
+    /// The program's TCP socket blocks, which a scan runs after the inputs, when the program has
+    /// any (specification 49 §10 item 2).
+    blocks: RefCell<Option<DeviceBlocks>>,
 }
 
 /// What the forces in effect are lent to: the variables' and the addresses'.
@@ -130,6 +137,7 @@ impl DeviceLiveValues {
                 published: RefCell::new(None),
                 copies,
                 images: RefCell::default(),
+                blocks: RefCell::new(None),
             }),
         }
     }
@@ -139,6 +147,87 @@ impl DeviceLiveValues {
     /// keeps it.
     pub fn clear(&self) {
         self.inner.queues.borrow_mut().clear();
+        // The program's end closes its socket blocks' connections (specification 49 §8 item 2).
+        self.with_blocks(DeviceBlocks::finish);
+    }
+
+    /// Gives the program's TCP socket blocks, which the scans run after the inputs (specification 49
+    /// §10 item 2).
+    pub fn set_blocks(&self, blocks: DeviceBlocks) {
+        *self.inner.blocks.borrow_mut() = Some(blocks);
+    }
+
+    /// Takes the program's socket blocks out of the Live Values, for an online change that gives
+    /// them to the changed program's.
+    #[must_use]
+    pub fn take_blocks(&self) -> Option<DeviceBlocks> {
+        self.inner.blocks.try_borrow_mut().ok()?.take()
+    }
+
+    /// Lends the program's socket blocks to `with`; none when the program has none or they are in
+    /// use.
+    fn with_blocks<R>(&self, with: impl FnOnce(&mut DeviceBlocks) -> R) -> Option<R> {
+        let mut blocks = self.inner.blocks.try_borrow_mut().ok()?;
+        blocks.as_mut().map(with)
+    }
+
+    /// Runs the program's socket blocks once, `now` at scan `scan`, after the inputs are read
+    /// (specification 49 §4 item 2); `record` takes what their links recorded (§8 item 2). The
+    /// scan's hook calls it from RAM, so the blocks' rules stay here, in flash, and never inline
+    /// into the hook (specification 34 Appendix D.2: the RAM holds the scan path and no more).
+    #[inline(never)]
+    pub(super) fn run_blocks(
+        &self,
+        now: Duration,
+        scan: u64,
+        variables: &mut dyn CompiledVariables,
+        record: &mut dyn FnMut(Record),
+    ) {
+        let millis = u64::try_from(now.as_nanos() / 1_000_000).unwrap_or(0);
+        let _ = self.with_blocks(|blocks| blocks.run(variables, millis, scan, record));
+    }
+
+    /// What the socket blocks' links recorded last as the program ended, once (§8 item 2). Never
+    /// inlined, so that the supervision's RAM code keeps a call and no more.
+    #[inline(never)]
+    pub(super) fn take_block_records(&self) -> Vec<Record> {
+        self.with_blocks(DeviceBlocks::take_last_records)
+            .unwrap_or_default()
+    }
+
+    /// The part of the traffic of the block whose link is `link` that follows piece `after`
+    /// (`comm.traffic`, §8 item 3).
+    pub(super) fn block_traffic_part(&self, link: &str, after: Option<u64>) -> Option<Part> {
+        self.with_blocks(|blocks| blocks.traffic_part(link, after))
+            .flatten()
+    }
+
+    /// Every piece of the traffic of the block whose link is `link`, oldest first.
+    pub(super) fn block_traffic_pieces(&self, link: &str) -> Option<Vec<Piece>> {
+        self.with_blocks(|blocks| blocks.traffic_pieces(link))
+            .flatten()
+    }
+
+    /// Keeps `file` as the latest capture of a block's traffic and gives its id.
+    pub(super) fn keep_block_capture(&self, file: Vec<u8>) -> Option<u64> {
+        self.with_blocks(|blocks| blocks.keep_capture(file))
+    }
+
+    /// The length of the file of the capture `capture`, while it is the latest.
+    pub(super) fn block_capture_bytes(&self, capture: u64) -> Option<usize> {
+        self.with_blocks(|blocks| blocks.capture_bytes(capture))
+            .flatten()
+    }
+
+    /// Copies the bytes of the capture `capture` from `offset` into `out`; how many.
+    pub(super) fn block_capture_part(
+        &self,
+        capture: u64,
+        offset: usize,
+        out: &mut [u8],
+    ) -> Option<usize> {
+        self.with_blocks(|blocks| blocks.capture_part(capture, offset, out))
+            .flatten()
     }
 
     /// Records the installation generation of the program these Live Values belong to. A request that
@@ -378,6 +467,19 @@ impl<'a, 'o, C: MonotonicClock> LiveValuesHooks<'a, 'o, C> {
             observer,
         }
     }
+
+    /// Runs the program's socket blocks once, after the inputs are read (specification 49 §4 item
+    /// 2); what their links record goes to the event store (§8 item 2).
+    fn run_blocks(&self, now: Duration, variables: &mut dyn CompiledVariables) {
+        let records = self.records;
+        self.live
+            .run_blocks(now, self.scan, variables, &mut |record| {
+                records.push_event(RuntimeEvent::Socket {
+                    record: Box::new(record),
+                    time: now,
+                });
+            });
+    }
 }
 
 impl<C: MonotonicClock> CycleHooks for LiveValuesHooks<'_, '_, C> {
@@ -451,6 +553,9 @@ impl<C: MonotonicClock> CycleHooks for LiveValuesHooks<'_, '_, C> {
                     CompiledAccessPoint::TaskStart(_) | CompiledAccessPoint::TaskEnd(_) => {}
                 }
             }
+        }
+        if point == CompiledAccessPoint::AfterInputs {
+            self.run_blocks(now, variables);
         }
         match point {
             _ if !records => {}

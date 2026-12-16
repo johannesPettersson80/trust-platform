@@ -17,6 +17,7 @@ use trust_runtime_core::ports::{HardwareWatchdog, MonotonicClock, MonotonicInsta
 use trust_runtime_core::retain::checkpoint::Slot;
 use trust_runtime_core::retain::RestartMode;
 use trust_runtime_core::scheduler::ResourceState;
+use trust_runtime_core::sockets::traffic::{Part, Piece};
 use trust_runtime_core::value::{Duration, Value};
 
 use super::config::ConfigState;
@@ -345,6 +346,30 @@ impl<P: RunnerPlatform, C> WallClock for RunnerHost<'_, P, C> {
 impl<P: RunnerPlatform, C> ResourcePort for RunnerHost<'_, P, C> {
     fn resource_state(&self) -> ResourceState {
         self.resource.state()
+    }
+
+    /// The traffic of the program's socket blocks, which its Live Values keep (specification 49
+    /// §8 item 3).
+    fn traffic_part(&self, link: &str, after: Option<u64>) -> Option<Part> {
+        self.platform.live_values().block_traffic_part(link, after)
+    }
+
+    fn traffic_pieces(&self, link: &str) -> Option<Vec<Piece>> {
+        self.platform.live_values().block_traffic_pieces(link)
+    }
+
+    fn keep_capture(&self, file: Vec<u8>) -> Option<u64> {
+        self.platform.live_values().keep_block_capture(file)
+    }
+
+    fn capture_bytes(&self, capture: u64) -> Option<usize> {
+        self.platform.live_values().block_capture_bytes(capture)
+    }
+
+    fn capture_part(&self, capture: u64, offset: usize, out: &mut [u8]) -> Option<usize> {
+        self.platform
+            .live_values()
+            .block_capture_part(capture, offset, out)
     }
 
     fn read_variables(&self, paths: &[String]) -> Result<ReadSet, ReadRefusal> {

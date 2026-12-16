@@ -241,6 +241,7 @@ where
     fn unload(&mut self) {
         self.cycle = Program::Missing(SmolStr::new_static(LOADING));
         self.live.clear();
+        self.record_block_ends();
         self.live = DeviceLiveValues::empty();
         self.tasks = Vec::new();
         self.programs = Vec::new();

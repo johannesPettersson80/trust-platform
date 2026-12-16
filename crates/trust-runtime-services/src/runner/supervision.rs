@@ -3,6 +3,7 @@
 //! scheduler follows (`scheduler/runner_loop.rs`, `scheduler/faulted.rs` and the fault handling of
 //! `runtime/installed_cycle.rs`).
 
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -183,6 +184,7 @@ where
         // state (specification 11 §6.13.1); a failed one keeps them, as a failed host restart
         // keeps them.
         self.live.clear();
+        self.record_block_ends();
         self.follow_generation();
         self.shell.debug.restarted();
         self.record_retain_events(events);
@@ -415,6 +417,7 @@ where
         // A fault clears the queued writes and active forces, as trust-runtime's `apply_fault`
         // does (specification 11 §6.9.2).
         self.live.clear();
+        self.record_block_ends();
         let time = self.program_time;
         let root = error.to_string();
         // The fixed record and the hosted message the fault log renders, built while the error
@@ -587,6 +590,7 @@ where
         // A stop's safe state clears the queued writes and active forces, as trust-runtime's
         // `apply_io_safe_state` does (specification 11 §6.9.2).
         self.live.clear();
+        self.record_block_ends();
         let time = self.program_time;
         let safe_state = self
             .cycle
@@ -626,6 +630,18 @@ where
             self.shell
                 .records
                 .push_event(RuntimeEvent::fault(&error, self.program_time));
+        }
+    }
+
+    /// Records what the program's socket blocks recorded last as the program ended, at its current
+    /// time (specification 49 §8 item 2).
+    #[inline(never)]
+    pub(super) fn record_block_ends(&self) {
+        for record in self.live.take_block_records() {
+            self.shell.records.push_event(RuntimeEvent::Socket {
+                record: Box::new(record),
+                time: self.program_time,
+            });
         }
     }
 
