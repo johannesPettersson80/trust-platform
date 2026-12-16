@@ -811,7 +811,7 @@ impl<P: RunnerPlatform, C: MonotonicClock> RunnerHost<'_, P, C> {
             return no_installed_program(id, reason);
         }
         match self.change.begin(change.program) {
-            Ok(()) => reload::reloaded(id, &change.broken),
+            Ok(()) => reload::reloaded(id, &change.broken, &reload::Kept::InMemory),
             Err(refusal) => ControlResponse::error(id, refusal),
         }
     }

@@ -9,7 +9,7 @@ use serde_json::json;
 use trust_runtime_core::scheduler::ResourceState;
 
 use super::*;
-use crate::ports::{BrokenBinding, RecordsPort};
+use crate::ports::{BrokenBinding, ProgramIdentity, RecordsPort};
 use crate::tests::fake_host::FakeHost;
 use crate::transfer::TransferSession;
 
@@ -76,6 +76,40 @@ fn each_reload_refusal_keeps_its_text() {
     assert_refusal(&hung_first, HUNG, Some("resource_not_running"));
 }
 
+/// Specification 34 §11.2, "The deployment hold", and §11.3: an online change changes the program
+/// that runs, and a computer installs it, so while a client holds the runtime another client's
+/// change is refused with `deployment_held`, before the resource is checked, and the holder's
+/// change, which names the hold, is admitted with it; a `hold` that is not a string is refused as
+/// the other requests refuse it. Catches an online change that slips into the middle of another
+/// client's deployment, and a holder that cannot change its own program.
+#[test]
+fn another_clients_deployment_hold_refuses_an_online_change() {
+    let host = FakeHost::running();
+    let given = crate::loading::deployment_hold::hold(1, &host);
+    assert_eq!(given.result, Some(json!({ "hold": "1" })));
+
+    let refused = admit(2, Some(json!({"bytes": "eA=="})), &host)
+        .expect_err("another client's change is refused");
+    assert_refusal(
+        &refused,
+        "another client is deploying to this runtime: try again when its deployment has ended",
+        Some("deployment_held"),
+    );
+    let stopped = FakeHost::running();
+    let _ = crate::loading::deployment_hold::hold(1, &stopped);
+    stopped.state.set(ResourceState::Stopped);
+    let hold_first = admit(3, Some(json!({"bytes": "eA=="})), &stopped)
+        .expect_err("the hold is checked before the resource");
+    assert_eq!(hold_first.error_code.as_deref(), Some("deployment_held"));
+
+    let holders = admit(4, Some(json!({"bytes": "eA==", "hold": "1"})), &host)
+        .expect("the holder's change is admitted");
+    assert_eq!(holders.hold.as_deref(), Some("1"));
+    let not_text = admit(5, Some(json!({"bytes": "eA==", "hold": 1})), &host)
+        .expect_err("a hold that is not a string is refused");
+    assert_refusal(&not_text, "invalid params: hold must be a string", None);
+}
+
 #[test]
 fn admitted_reload_queues_the_decoded_bytes_and_a_faulted_resource_takes_it() {
     let running = FakeHost::running();
@@ -114,7 +148,7 @@ fn each_reload_outcome_gives_its_reply() {
     let published = Cell::new(None);
     let applied = reply(1, ReloadOutcome::Applied(7_u32), &[], |metadata| {
         published.set(Some(metadata));
-        Ok(())
+        Ok(Kept::InMemory)
     });
     assert_eq!(published.get(), Some(7), "the metadata is published once");
     assert!(applied.ok, "an applied reload is ok: {applied:?}");
@@ -135,7 +169,7 @@ fn each_reload_outcome_gives_its_reply() {
         &[],
         |_| {
             failed_published.set(true);
-            Ok(())
+            Ok(Kept::InMemory)
         },
     );
     assert_refusal(&failed, "program is not valid", None);
@@ -148,7 +182,7 @@ fn each_reload_outcome_gives_its_reply() {
     let withdrawn_published = Cell::new(false);
     let withdrawn = reply(4, ReloadOutcome::<u32>::Withdrawn, &[], |_| {
         withdrawn_published.set(true);
-        Ok(())
+        Ok(Kept::InMemory)
     });
     assert_refusal(&withdrawn, "reload timeout", None);
     assert!(
@@ -157,7 +191,8 @@ fn each_reload_outcome_gives_its_reply() {
     );
 
     // Wrong behaviour: a reload whose scan thread stopped loses the stable code `resource_not_running`.
-    let stopped = reply(5, ReloadOutcome::<u32>::Stopped, &[], |_| Ok(()));
+    let in_memory = |_: u32| Ok(Kept::InMemory);
+    let stopped = reply(5, ReloadOutcome::<u32>::Stopped, &[], in_memory);
     assert_refusal(
         &stopped,
         "resource stopped before the reload was applied",
@@ -166,8 +201,39 @@ fn each_reload_outcome_gives_its_reply() {
 
     // Wrong behaviour: a commit with no result is reported as withdrawn, so a caller retries a
     // reload that may already be applied.
-    let unknown = reply(6, ReloadOutcome::<u32>::Unknown, &[], |_| Ok(()));
+    let unknown = reply(6, ReloadOutcome::<u32>::Unknown, &[], in_memory);
     assert_refusal(&unknown, "reload commit outcome is unknown", None);
+}
+
+/// Specification 34 §11.3: a change that commits on a runtime with a program store becomes the
+/// installed program, and the reply names the identity the store gave it, as `program.install`'s
+/// reply names one; a store that refuses it leaves the change running and says why; a runtime that
+/// holds it in memory adds neither. Catches an installed change reported without the identity that
+/// `program.active` then reports, a refused store write reported as a failed change (the change
+/// runs), and a change held in memory reported as installed.
+#[test]
+fn an_applied_change_says_what_became_of_its_program() {
+    let installed = Kept::Installed(ProgramIdentity {
+        sequence: 12,
+        program_sha256: [0xab; 32],
+        bytes: 4_096,
+    });
+    let reply_installed = reply(1, ReloadOutcome::Applied(()), &[], |()| Ok(installed));
+    assert!(reply_installed.ok, "{reply_installed:?}");
+    let identity = json!({"sequence": 12, "program_sha256": "ab".repeat(32), "bytes": 4_096});
+    let expected = json!({"status": "reloaded", "installed": identity});
+    assert_eq!(reply_installed.result, Some(expected));
+    let full = String::from("write program.image: disk full");
+    let refused = reply(2, ReloadOutcome::Applied(()), &[], |()| {
+        Ok(Kept::NotInstalled(full))
+    });
+    assert!(refused.ok, "the change runs: {refused:?}");
+    let expected = json!({"status": "reloaded", "install_error": "write program.image: disk full"});
+    assert_eq!(refused.result, Some(expected));
+    assert_eq!(
+        reloaded(3, &[], &Kept::InMemory).result,
+        Some(json!({ "status": "reloaded" }))
+    );
 }
 
 /// The first transfer id of the session of these tests: boot 7, then sequence 1 (specification 34,
@@ -308,19 +374,21 @@ fn an_online_change_that_accepts_broken_bindings_is_queued_and_its_reply_lists_t
     assert_eq!(change.program.bytes, vec![0x78]);
     assert_eq!(change.broken, vec![broken_level()]);
 
-    let applied = reply(3, ReloadOutcome::Applied(()), &change.broken, |()| Ok(()));
+    let applied = reply(3, ReloadOutcome::Applied(()), &change.broken, |()| {
+        Ok(Kept::InMemory)
+    });
     assert!(applied.ok, "{applied:?}");
     assert_eq!(
         applied.result,
         Some(json!({ "status": "reloaded", "broken": broken_level_listed() }))
     );
     assert_eq!(
-        reloaded(4, &change.broken).result,
+        reloaded(4, &change.broken, &Kept::InMemory).result,
         applied.result,
         "the reply a chip holds is the computer's"
     );
     assert_eq!(
-        reloaded(5, &[]).result,
+        reloaded(5, &[], &Kept::InMemory).result,
         Some(json!({ "status": "reloaded" })),
         "a change that breaks nothing lists nothing"
     );
@@ -328,7 +396,7 @@ fn an_online_change_that_accepts_broken_bindings_is_queued_and_its_reply_lists_t
         6,
         ReloadOutcome::<()>::Failed(String::from("program is not valid")),
         &change.broken,
-        |()| Ok(()),
+        |()| Ok(Kept::InMemory),
     );
     assert_refusal(&failed, "program is not valid", None);
     assert_eq!(

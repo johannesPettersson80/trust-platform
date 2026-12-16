@@ -3090,7 +3090,9 @@ runtime waits at most 60 seconds more for that result; a request that the
 resource took and whose result has not come by then is answered `reload commit
 outcome is unknown`, because it may still commit. The reply to a reload
 therefore comes within 65 seconds, and a client waits up to 70 seconds for it
-(section 6.8.1).
+(section 6.8.1); on a computer with a program store, the runtime then installs
+the committed change before it replies (specification 34 §11.3), which a client
+waits up to 120 seconds more for, as long as it waits for `program.install`.
 
 If preparation fails, the request returns an error and leaves the prior
 executable module, task schedule, variable storage, process image and bindings,
@@ -3768,9 +3770,11 @@ the endpoint as it was given (`tcp://127.0.0.1:5500`), and on a chip's serial
 port as `no response from serial port <name> within <n> ms`, on every system:
 the operating system's own words differ, and Unix gives such a read as
 `Resource temporarily unavailable`. A client that sends
-`bytecode.reload` waits at most 70 seconds for its reply: the runtime answers a
-reload within 65 seconds (section 6.7.1), and a client that gave up sooner would
-leave its user without the outcome of a change that may still apply. trust-dev's
+`bytecode.reload` waits at most 190 seconds for its reply: the runtime answers a
+reload within 65 seconds and then installs the committed change on a computer
+with a program store, which may take as long as `program.install` (section
+6.7.1), and a client that gave up sooner would leave its user without the
+outcome of a change that may still apply. trust-dev's
 requests to a runtime's socket, those of the agent methods `runtime.reload` and
 `runtime.compile_reload` (specification 20), go through the same shared client
 as `ctl`'s, with these waits and checks, and so do those of the `trust-runtime

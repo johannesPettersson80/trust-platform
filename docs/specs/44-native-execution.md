@@ -2140,9 +2140,9 @@ written through the type tables.
 
 ### 12.3 Applying the change
 
-An online change writes no flash (specification 34 §11.3, decision Q10), and a device writes no
-flash while a program runs (specification 34 §5.1: "an upload begun while the resource runs is held
-in the heap"). The new image therefore stays where its upload lies, in the device's memory, for as
+A device writes no flash while a program runs (specification 34 §5.1: "an upload begun while the
+resource runs is held in the heap"), so it holds an online change in memory (specification 34
+§11.3). The new image therefore stays where its upload lies, in the device's memory, for as
 long as the changed program runs, and a stop and a `restart`, or a reset, start the installed
 program in its place. At the boundary the device:
 

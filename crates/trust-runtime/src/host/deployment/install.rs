@@ -43,6 +43,24 @@ pub struct Installed {
     pub broken: Vec<String>,
 }
 
+/// What became of the program of an Online Change, as the reply to `bytecode.reload` says
+/// (specification 34 §11.3).
+#[derive(Debug, PartialEq, Eq)]
+pub enum ChangeKept {
+    /// The runtime installed it: it is the installed program, which a start after a stop runs.
+    Installed {
+        /// The install sequence that the runtime gave the program.
+        sequence: u64,
+        /// The SHA-256 of the installed program, as 64 lowercase hexadecimal digits.
+        program_sha256: String,
+    },
+    /// The runtime's program store refused it, for this reason: the change runs, and a start
+    /// after a stop runs the program installed before it.
+    NotInstalled(String),
+    /// The runtime holds it in memory only: a start after a stop runs the installed program.
+    InMemory,
+}
+
 /// An upload that the runtime has opened.
 pub struct Upload {
     /// The id of the upload: 16 hexadecimal digits.
@@ -80,10 +98,10 @@ pub fn program(
 
 /// Uploads the program image `image` and changes the running program to it between two cycles
 /// (`bytecode.reload`, specification 34 §11.3), waiting `change_wait` for the change's reply and
-/// `reply_wait` for every other reply. The change is held in memory: the program store keeps the
-/// installed program, which a start after a stop runs. A program that breaks bindings of the
-/// runtime's HMI is refused. When a step after `transfer.begin` fails, the upload is freed on the
-/// runtime and the first failure is the result.
+/// `reply_wait` for every other reply. A runtime with a program store installs the changed
+/// program, which a start after a stop then runs; the result says what became of it. A program
+/// that breaks bindings of the runtime's HMI is refused. When a step after `transfer.begin`
+/// fails, the upload is freed on the runtime and the first failure is the result.
 ///
 /// # Errors
 ///
@@ -93,7 +111,7 @@ pub fn online_change(
     image: &[u8],
     reply_wait: Duration,
     change_wait: Duration,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<ChangeKept> {
     uploaded(client, image, reply_wait, |client, transfer| {
         client.set_timeout(change_wait)?;
         let reply = client
@@ -104,7 +122,32 @@ pub fn online_change(
             reply.get("status").and_then(Value::as_str) == Some("reloaded"),
             "bytecode.reload: the reply does not say that the program changed: {reply}"
         );
-        Ok(())
+        change_kept(&reply)
+    })
+}
+
+/// What the reply to an applied `bytecode.reload` says became of its program: `installed` with
+/// its identity, `install_error` with the store's reason, or neither for a program held in memory.
+fn change_kept(reply: &Value) -> anyhow::Result<ChangeKept> {
+    if let Some(installed) = reply.get("installed") {
+        let sequence = installed
+            .get("sequence")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| anyhow!("bytecode.reload: the installed program has no sequence"))?;
+        let program_sha256 = installed
+            .get("program_sha256")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                anyhow!("bytecode.reload: the installed program has no program_sha256")
+            })?;
+        return Ok(ChangeKept::Installed {
+            sequence,
+            program_sha256: program_sha256.to_owned(),
+        });
+    }
+    Ok(match reply.get("install_error").and_then(Value::as_str) {
+        Some(reason) => ChangeKept::NotInstalled(reason.to_owned()),
+        None => ChangeKept::InMemory,
     })
 }
 

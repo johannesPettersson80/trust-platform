@@ -31,23 +31,35 @@ const FOLDER: &str = "/projects/bottling";
 /// is for an Online Change.
 type Asked = Cell<Option<(PathBuf, &'static str, bool)>>;
 
+/// What a runtime answers to an Online Change (specification 34 §11.3).
+#[derive(Clone, Copy)]
+enum Change {
+    /// It changes its program and holds the change in memory, having no program store.
+    InMemory,
+    /// It changes its program and installs it as #5.
+    Installed,
+    /// Its store refuses the changed program, with this reason, which keeps running.
+    NotInstalled(&'static str),
+    /// It refuses the change with this text as `hmi_bindings_broken`.
+    Refused(&'static str),
+}
+
 /// A runtime on `platform` whose program is in `state`, or running once `started` is set, as
 /// another client's Start would make it. Its store holds program #3, until it installs `PROGRAM`
 /// as #4; one that `keeps_program` reports #3 still. It takes an upload of `PROGRAM` in one part,
-/// and changes its program to it, unless it refuses the change with `refused_change` as
-/// `hmi_bindings_broken`.
+/// and answers an Online Change as `change` says.
 fn runtime(
     state: &'static str,
     platform: &'static str,
     started: &Arc<AtomicBool>,
     keeps_program: bool,
-    refused_change: Option<&'static str>,
+    change: Change,
 ) -> FakeRuntime {
     let started = Arc::clone(started);
     let installed = AtomicBool::new(false);
     FakeRuntime::start(move |request| {
         let kind = request["type"].as_str().unwrap_or_default();
-        if let (Some(error), "bytecode.reload") = (refused_change, kind) {
+        if let (Change::Refused(error), "bytecode.reload") = (change, kind) {
             let refusal = json!({
                 "id": request["id"],
                 "ok": false,
@@ -87,7 +99,20 @@ fn runtime(
                     "bytes": PROGRAM.len(),
                 })
             }
-            "bytecode.reload" => json!({ "status": "reloaded" }),
+            "bytecode.reload" => match change {
+                Change::Installed => json!({
+                    "status": "reloaded",
+                    "installed": {
+                        "sequence": 5,
+                        "program_sha256": PROGRAM_SHA256,
+                        "bytes": PROGRAM.len(),
+                    },
+                }),
+                Change::NotInstalled(reason) => {
+                    json!({ "status": "reloaded", "install_error": reason })
+                }
+                Change::InMemory | Change::Refused(_) => json!({ "status": "reloaded" }),
+            },
             _ => json!({}),
         };
         Some(json!({ "id": request["id"], "ok": true, "result": result }).to_string())
@@ -96,7 +121,13 @@ fn runtime(
 
 /// A runtime on Linux x86-64 that nobody else starts and that installs what it is sent.
 fn plain(state: &'static str) -> FakeRuntime {
-    runtime(state, "linux-x86_64", &Arc::default(), false, None)
+    runtime(
+        state,
+        "linux-x86_64",
+        &Arc::default(),
+        false,
+        Change::InMemory,
+    )
 }
 
 /// The arguments of a `controllerDeploy` of `control` on `runtime`, connected, as the bar was
@@ -195,7 +226,13 @@ fn online_change_sends_the_image_with_bytecode_reload_and_never_installs() {
     // Catches an Online Change sent as an install, which would replace the stored program under a
     // running machine, and one built as the install container in place of the image.
     let state = ServerState::new();
-    let runtime = runtime("running", "linux-aarch64", &Arc::default(), false, None);
+    let runtime = runtime(
+        "running",
+        "linux-aarch64",
+        &Arc::default(),
+        false,
+        Change::InMemory,
+    );
     let asked = Asked::default();
     let reply = transfer(
         &state,
@@ -226,6 +263,55 @@ fn online_change_sends_the_image_with_bytecode_reload_and_never_installs() {
 }
 
 #[test]
+fn an_online_change_says_whether_it_became_the_installed_program() {
+    // Specification 34 §11.3: a runtime with a program store installs a committed change, and the
+    // message names the program as a Download's does; a store that refused it says so, with the
+    // change still running. Catches an installed change reported as held in memory, which tells
+    // the user that a Start after a Stop loses it, and a refused store write hidden or reported as
+    // a failed change.
+    let state = ServerState::new();
+    let installing = runtime(
+        "running",
+        "linux-x86_64",
+        &Arc::default(),
+        false,
+        Change::Installed,
+    );
+    let asked = Asked::default();
+    let reply = transfer(
+        &state,
+        &args(&state, &installing, "onlineChange", true),
+        recorded(&asked),
+    )
+    .expect("changed");
+    assert_eq!(
+        reply["message"],
+        "Online Change applied: installed program #5 (2a6cc7a8b387). A Start after a Stop runs it."
+    );
+
+    let state = ServerState::new();
+    let refusing = runtime(
+        "running",
+        "linux-x86_64",
+        &Arc::default(),
+        false,
+        Change::NotInstalled("write program.image: disk full"),
+    );
+    let reply = transfer(
+        &state,
+        &args(&state, &refusing, "onlineChange", true),
+        recorded(&asked),
+    )
+    .expect("changed");
+    assert_eq!(
+        reply["message"],
+        "Online Change applied, but the runtime could not install it: write program.image: disk \
+         full. The changed program runs until the program stops; Start then runs the program \
+         installed before."
+    );
+}
+
+#[test]
 fn a_refused_online_change_frees_its_upload_and_falls_back_to_nothing() {
     // Catches a refusal that is hidden or reworded, an upload left open on the runtime, which would
     // block the next transfer, and a fallback to Stop and Download (specification 25 §6.1).
@@ -235,7 +321,7 @@ fn a_refused_online_change_frees_its_upload_and_falls_back_to_nothing() {
         "linux-x86_64",
         &Arc::default(),
         false,
-        Some("the program breaks the binding Main.level of page Tank"),
+        Change::Refused("the program breaks the binding Main.level of page Tank"),
     );
     let asked = Asked::default();
     let refused = transfer(
@@ -307,7 +393,13 @@ fn a_failed_build_sends_nothing() {
 fn a_platform_without_a_build_target_is_refused_before_the_build() {
     // Catches a program built for this computer's CPU and sent to a runtime that cannot run it.
     let state = ServerState::new();
-    let runtime = runtime("stopped", "vax-vms", &Arc::default(), false, None);
+    let runtime = runtime(
+        "stopped",
+        "vax-vms",
+        &Arc::default(),
+        false,
+        Change::InMemory,
+    );
     let asked = Asked::default();
     let refused = transfer(
         &state,
@@ -344,7 +436,7 @@ fn a_target_that_changed_during_the_build_gets_nothing() {
     // built: the user confirmed a stopped program.
     let state = ServerState::new();
     let started = Arc::new(AtomicBool::new(false));
-    let runtime = runtime("stopped", "linux-x86_64", &started, false, None);
+    let runtime = runtime("stopped", "linux-x86_64", &started, false, Change::InMemory);
     let args = args(&state, &runtime, "download", true);
     let refused = transfer(&state, &args, |_, _, _| {
         started.store(true, Ordering::SeqCst);
@@ -362,7 +454,13 @@ fn a_target_that_changed_during_the_build_gets_nothing() {
 fn a_download_that_the_runtime_does_not_report_installed_fails() {
     // Catches a Download reported done while the runtime still names its earlier program.
     let state = ServerState::new();
-    let runtime = runtime("stopped", "linux-x86_64", &Arc::default(), true, None);
+    let runtime = runtime(
+        "stopped",
+        "linux-x86_64",
+        &Arc::default(),
+        true,
+        Change::InMemory,
+    );
     let asked = Asked::default();
     let refused = transfer(
         &state,

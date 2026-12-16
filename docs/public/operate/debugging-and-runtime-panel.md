@@ -44,9 +44,11 @@ red when it faulted or cannot be reached. The controls below act on that target,
   variables, and a **Cold restart**, which gives every variable its initial value.
 - **Download** — while the program is stopped, builds the saved project and installs it on the
   runtime; the program stays stopped until you Start it.
-- **Online Change** — changes the running program between two cycles, without a stop. The change runs
-  until the program stops, and Start then runs the installed program, so Download the project to keep
-  it. On the simulator it updates the running simulation.
+- **Online Change** — changes the running program between two cycles, without a stop. A runtime on a
+  computer also installs the changed program, so it keeps running after a Stop and Start or a restart
+  of the runtime; the message names the installed program, as a Download's does. A chip keeps the
+  change until the program stops, and Start then runs the installed program, so Download the project
+  there to keep it. On the simulator it updates the running simulation.
 - **Compile** and **Debug** — Debug runs the program with breakpoints and stepping, and **End Debug**
   ends the session; see [Debugging In VS Code](debugging-in-vscode.md).
 

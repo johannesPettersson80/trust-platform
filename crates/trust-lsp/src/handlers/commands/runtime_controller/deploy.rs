@@ -93,9 +93,19 @@ fn transfer(
     let failed = |error: String| texts::transfer_failed(control.label, &error);
     let mut client = connect(&endpoint, token.as_deref()).map_err(failed)?;
     if online {
-        install::online_change(&mut client, &program, REPLY_WAIT, RELOAD_REPLY_WAIT)
+        let kept = install::online_change(&mut client, &program, REPLY_WAIT, RELOAD_REPLY_WAIT)
             .map_err(|error| failed(format!("{error:#}")))?;
-        return Ok(json!({ "ok": true, "message": texts::CHANGED_ONLINE }));
+        let message = match kept {
+            install::ChangeKept::Installed {
+                sequence,
+                program_sha256,
+            } => texts::changed_online_installed(sequence, &program_sha256),
+            install::ChangeKept::NotInstalled(reason) => {
+                texts::changed_online_not_installed(&reason)
+            }
+            install::ChangeKept::InMemory => texts::CHANGED_ONLINE.to_owned(),
+        };
+        return Ok(json!({ "ok": true, "message": message }));
     }
     let installed = install::program(
         &mut client,

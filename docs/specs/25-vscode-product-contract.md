@@ -2378,9 +2378,15 @@ stopped (§5.1; specification 34 STATE-08).
   reports (the rule of the web IDE's deployment, specification 11), reads the target again, and
   sends the build once; a cancelled confirmation, a failed build, which names its first error,
   and a target that changed during the build send nothing. A Download is verified with
-  `program.active` and leaves the program stopped. An Online Change is held in memory
-  (specification 34 §11.3), and its message says so: `Online Change applied. The changed program
-  runs until the program stops; Start then runs the installed program.` A failed Download or
+  `program.active` and leaves the program stopped. A runtime with a program store installs an
+  applied Online Change (specification 34 §11.3), and its message names the program as a
+  Download's does: `Online Change applied: installed program #<n> (<the first 12 hexadecimal
+  digits of its SHA-256>). A Start after a Stop runs it.` A runtime that holds the change in
+  memory, such as a chip, says so: `Online Change applied. The changed program runs until the
+  program stops; Start then runs the installed program.`; and one whose store refused the program
+  names its reason: `Online Change applied, but the runtime could not install it: <reason>. The
+  changed program runs until the program stops; Start then runs the program installed before.`
+  A failed Download or
   Online Change names the runtime's refusal (`Online Change failed: <reason>`) and frees its
   upload; a failed Online Change keeps the program that runs, and the extension never falls back
   to Stop and Download.

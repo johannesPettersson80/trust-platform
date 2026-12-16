@@ -267,10 +267,33 @@ pub const INSTALLED_ANOTHER: &str =
 /// A Download after which the runtime does not report the program stopped.
 pub const NOT_STOPPED_AFTER_DOWNLOAD: &str =
     "The program was installed, but the runtime does not report it stopped.";
-/// An Online Change that the runtime applied. The change is held in memory: a Start after a Stop
-/// runs the installed program (specification 34 §11.3).
+/// An Online Change that the runtime applied and holds in memory only: a Start after a Stop runs
+/// the installed program (specification 34 §11.3).
 pub const CHANGED_ONLINE: &str = "Online Change applied. The changed program runs until the \
      program stops; Start then runs the installed program.";
+
+/// An Online Change that the runtime applied and installed: it is the installed program, by its
+/// install sequence and the first 12 hexadecimal digits of its SHA-256, as a Download names it
+/// (specification 34 §11.3).
+#[must_use]
+pub fn changed_online_installed(sequence: u64, sha256: &str) -> String {
+    let short = sha256.get(..12).unwrap_or(sha256);
+    format!(
+        "Online Change applied: installed program #{sequence} ({short}). A Start after a Stop runs \
+         it."
+    )
+}
+
+/// An Online Change that the runtime applied but whose program its store refused, for `reason`:
+/// the change runs, and a Start after a Stop runs the program installed before it (specification
+/// 34 §11.3).
+#[must_use]
+pub fn changed_online_not_installed(reason: &str) -> String {
+    format!(
+        "Online Change applied, but the runtime could not install it: {reason}. The changed \
+         program runs until the program stops; Start then runs the program installed before."
+    )
+}
 
 /// A platform for which truST builds no program.
 #[must_use]
