@@ -42,9 +42,9 @@ values only while the service's heartbeat says it runs, and falls back to a safe
     It prints `id=service-price role=engineer token_file=secrets/price.token`: the token goes into the
     file, never to the screen. The role Engineer lets the service write.
 
-3. In the side panel, open **Target**, choose **This project's runtime**, and press **Connect**. The
-   example allows debugging, so Connect attaches: the status bar says `truST: This project's runtime
-   connected`, the debug toolbar appears, and **Live Values** opens. Under **Memory**, `Heater.target`
+3. In the side panel, open **Target**, choose **This project's runtime**, and press **Connect**: the
+   status bar says `truST: This project's runtime running`. Press **Live Values** in the side panel; it
+   reads the runtime over that connection, without a debug session. Under **Memory**, `Heater.target`
    (`%MD4`) is 55.0, the safe setpoint, and `Heater.service_ok` (`%MX8.0`) is FALSE, as no service
    runs; under **Outputs**, `Heater.heater` (`%QX0.0`) is TRUE, as the simulated tank reads 0.0.
    Under **Inputs**, type 60.0 in the row of `Heater.temperature` (`%ID0`), the tank's temperature,

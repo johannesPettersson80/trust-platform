@@ -25,8 +25,8 @@ high-level alarm that it brings. It teaches an operator screen with alarms over 
    build needs the truST toolchain: if `build` says it is not installed, run `trust-runtime toolchain install`
    once (pressing **Start** in VS Code installs it too).
 2. In the side panel, open **Target**, choose **This project's runtime**, and press **Connect**. The status bar
-   says `truST: This project's runtime · debugging disabled`: this example keeps debugging off, so Live Values
-   has nothing to show, and the screens show the values instead.
+   says `truST: This project's runtime running`. This example keeps debugging off, so **Debug** in the side panel
+   stays disabled; Live Values reads the runtime over the connection all the same.
 3. Open `hmi/pages/overview.toml`: it opens in the HMI Builder. Press **Live** in its top bar. The bar says
    **Live · This project's runtime**, and the runtime display shows the Overview with **SIMULATION** and **No
    alarms**. In the run the **Level** read 1.51 m and the **Setpoint** 1.50 m, the controller was in **Auto**,

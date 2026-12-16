@@ -11,7 +11,7 @@ import * as vscode from "vscode";
 
 import * as cdp from "../cdp";
 import { connectProjectRuntime, until } from "../hmi";
-import { assertNoFailedStep, expect, open, Session, step } from "../session";
+import { assertNoFailedStep, expect, open, pressHome, Session, step } from "../session";
 
 /** The heater's values as Live Values shows them, read by their addresses. */
 type Heater = { setpoint: number; target: number; ok: string; temperature: number; heater: string; names: string[] };
@@ -78,8 +78,10 @@ suite("Rust service: a price service beside the runtime, and the program's heart
           ["ctl", "--project", ".", "service-token", "price", "--out", "secrets/price.token", "--role", "engineer"],
           { cwd: folder, encoding: "utf8" });
         expect(token.status === 0, `the service's token is created: ${token.stdout}${token.stderr}`);
-        // The runtime allows debugging, so Connect attaches, and the attach opens Live Values.
-        const connected = await connectProjectRuntime(s, true);
+        // Connect connects without a debug session (specification 25, section 6.1), and Live Values, which the side
+        // panel opens, reads the runtime over the window's connection (section 4.1).
+        const connected = await connectProjectRuntime(s);
+        const opened = await pressHome(s, "Live Values");
         live = await cdp.attachWebview(s.wb, "Live Values", "d.body&&/Force policy/.test(d.body.innerText)", 60_000);
         const before = await until(() => read(s, live), (shown) => shown !== null, 30_000);
         expect(before?.target === 55 && /false/i.test(before.ok) && /true/i.test(before.heater),
@@ -89,7 +91,7 @@ suite("Rust service: a price service beside the runtime, and the program's heart
         const after = await until(() => read(s, live), (shown) => shown?.temperature === 60, 10_000);
         expect(after?.temperature === 60 && after.target === 55 && /false/i.test(after.ok) && /false/i.test(after.heater),
           `without the service: the safe 55.0, not fresh, the heater off at 60: ${JSON.stringify(after)}`);
-        return { token: token.stdout.trim(), status: connected.status, before, after };
+        return { token: token.stdout.trim(), status: connected.status, opened, before, after };
       });
       await step(s, "service-cheap", async () => {
         source = start(standIn, ["38.2"], folder);
