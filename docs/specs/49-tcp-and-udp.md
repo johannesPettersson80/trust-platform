@@ -1020,10 +1020,15 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      for its weight, a reading that comes in two parts, and that loses the scale and finds it
      again: the causes, the retries, the link's alarm and the events (§4, §7, §8 item 2, §9).
      `udp_socket` is a tank whose level transmitter answers a request datagram with its reading:
-     a `UdpSocket` with `LocalPort` 0 asks every second, a second `UdpSocket` of the project plays
-     the transmitter on its own port, and the program shows the reading and where it came from:
-     the datagrams, the traffic with each datagram's peer, the events and the diagnosis (§6, §8
-     items 2 to 4, §9).
+     a `UdpSocket` on port 4001 asks every second, a second `UdpSocket` of the project plays the
+     transmitter on port 4002 and answers to the address and port the request came from, and the
+     program shows the reading and where it came from, and says that the level is unknown after 3 s
+     without a reply, which the link does not (§6 item 3): the datagrams, the traffic with each
+     datagram's peer, the events and the diagnosis (§6, §8 items 2 to 4, §9).
+     - The asking socket has a port of its own, not `LocalPort` 0: the transmitter's answer is a
+       send, which `connect` must allow (§3 item 1), and an entry names one port, so no list
+       allows the port that the network chooses for `LocalPort` 0. With `LocalPort` 0 the
+       transmitter's answer fails with `NotAllowed`, which the README shows.
 2. **Native tests of the runtime.** Each takes its expected values from this specification and
    names the rule it holds. None needs the rights of an administrator.
    - **Exchange:**

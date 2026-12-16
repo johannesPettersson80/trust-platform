@@ -8,10 +8,11 @@ equipment safely when a link fails, and the operator opens the link faceplate to
 failed, since when and why. The contract is specification 42,
 `docs/specs/42-communication-links.md`.
 
-The library also gives the program TCP connections of its own: `TcpClient` connects to a device or
-a server and exchanges bytes with it, and `TcpServer` serves the devices and computers that connect
-to the program (see [TCP Client](#tcp-client) and [TCP Server](#tcp-server); specification 49,
-`docs/specs/49-tcp-and-udp.md`).
+The library also gives the program TCP and UDP sockets of its own: `TcpClient` connects to a device
+or a server and exchanges bytes with it, `TcpServer` serves the devices and computers that connect
+to the program, and `UdpSocket` exchanges datagrams with the hosts on a network (see
+[TCP Client](#tcp-client), [TCP Server](#tcp-server) and [UDP Socket](#udp-socket); specification
+49, `docs/specs/49-tcp-and-udp.md`).
 
 ## Package Setup
 
@@ -48,6 +49,7 @@ A link's name is the identity Devices & Connections uses:
 | an OPC UA client connection | `opcua_client:<connection>`, for example `opcua_client:plant` |
 | a `TcpClient` of the program | `tcp:<instance path>`, for example `tcp:P1.Scale` ([TCP Client](#tcp-client)) |
 | a `TcpServer` of the program | `tcp_server:<instance path>`, for example `tcp_server:P2.Scanner` ([TCP Server](#tcp-server)) |
+| a `UdpSocket` of the program | `udp:<instance path>`, for example `udp:P1.Transmitter` ([UDP Socket](#udp-socket)) |
 
 ## Blocks
 
@@ -56,6 +58,7 @@ A link's name is the identity Devices & Connections uses:
 | `Link` | the state of one link, filled by the runtime, with its alarm | link | network-link |
 | `TcpClient` | a TCP connection of the program's own, to a host and a port | none | none |
 | `TcpServer` | serves one client at a time on a local port | none | none |
+| `UdpSocket` | sends and receives UDP datagrams on a local port | none | none |
 
 ## Common Types
 
@@ -510,6 +513,176 @@ A `Link` that names the server raises its alarm when no client is connected for 
 a scanner that stays connected is watched like any link. A server whose client comes only now and
 then is left out of `Comm.Link`, or given a longer delay.
 
+## UDP Socket
+
+`UdpSocket` sends and receives UDP datagrams: whole messages, each sent and received on its own,
+with no connection between the two ends. The program uses it to ask a device that answers a request
+datagram, to send to a broadcast address, or to exchange cyclic datagrams with a peer. The runtime
+opens the socket, sends and receives on its network thread, so a scan never waits for the network.
+
+The runtime opens a socket only on a port that `runtime.toml` allows, and sends only to a host and
+a port that it allows. `[runtime.sockets]` lists both:
+
+```toml
+[runtime.sockets]
+connect = ["10.0.1.7:4002", "10.0.1.255:2222"]
+listen = [4001, "192.168.10.5:4003"]
+```
+
+`listen` allows the port a socket receives on: on every interface as a port, on one interface as an
+address and a port. A socket with `LocalPort` 0, which receives on a port that the network
+chooses, needs no entry. `connect` allows where a send goes, as for `TcpClient`, and a broadcast
+address goes only to an address entry that names it (`10.0.1.255:2222`). A socket whose
+`LocalHost` and `LocalPort` `listen` does not allow fails with `NotAllowed`, a send whose
+`RemoteHost` and `RemotePort` `connect` does not allow ends with `NotAllowed`, and each
+`LastError` names the entry to add.
+
+| Member | Kind | Meaning |
+| --- | --- | --- |
+| `Enable` | input | holds the socket open while TRUE; FALSE closes it |
+| `LocalHost` | input | the IPv4 address of this computer to receive on; empty for every interface |
+| `LocalPort` | input | the local port to receive on; 0 for a port that the network chooses |
+| `RetryTime` | input | how long the block waits after the socket could not open, `T#5s` by default |
+| `RemoteHost` | input | where a send goes: an IPv4 address, a broadcast address or a name |
+| `RemotePort` | input | the port a send goes to |
+| `TxLength`, `Send` | input | as for `TcpClient`: a rising edge of `Send` sends the first `TxLength` bytes of `TxBuffer` |
+| `RxBuffer`, `TxBuffer` | in-out | as for `TcpClient` |
+| `Ready` | output | the socket is open |
+| `Received` | output | how many bytes of the datagram the latest write put into `RxBuffer`, from its first element; 0 when none arrived |
+| `Truncated` | output | that datagram was longer than `RxBuffer`, and its end is lost |
+| `FromHost`, `FromPort` | output | where that datagram came from; empty and 0 when none arrived |
+| `Busy`, `Done`, `Error`, `ErrorID`, `LastError` | output | as for `TcpClient` |
+| `State` | output | `Connecting` until the socket is open, `Connected` while it is, `Failed` while it cannot open, and `Disabled` |
+
+How the block works:
+
+- The runtime acts on the inputs as the block's last call left them, and writes the outputs and
+  `RxBuffer` only once the program has called the block since the last write, as for `TcpClient`.
+- A write puts the oldest datagram that has not been written, whole, into `RxBuffer`, from its
+  first element: one datagram per write, never two together and never a part of one across two
+  writes. `Received` is its length, and `FromHost` and `FromPort` say where it came from. A
+  datagram longer than `RxBuffer` is cut to it and `Truncated` is TRUE. A write that finds no
+  datagram sets `Received` to 0, `Truncated` to FALSE, `FromHost` to empty and `FromPort` to 0,
+  so a program sees each datagram by its `FromPort`, an empty one too. A datagram needs no
+  line's end or length to find where it stops, as the bytes of a TCP connection do.
+- The datagrams wait for the block in the order they arrived: the runtime keeps up to 64 KiB or
+  4,096 of them that the block has not taken, and the operating system's buffer holds what comes
+  meanwhile. UDP loses a datagram that nothing can hold.
+- A socket with `LocalPort` 0 takes only datagrams from a host and a port that `connect` allows,
+  and drops the others. The link counts each one it drops, and its events record it as
+  `turned_away`. A socket on a port that `listen` allows takes datagrams from any host.
+- A rising edge of `Send` sends the first `TxLength` bytes of `TxBuffer` as one datagram to
+  `RemoteHost` and `RemotePort` as the runtime reads them when it takes the request, so a program
+  may set them in the same scan as it sets `Send`. A `TxLength` of 0 sends a datagram without
+  bytes, as UDP allows. More than 65,507 bytes, the most that one IPv4 datagram carries, fail with
+  `DatagramTooLarge`. `Busy` and `Done` follow `TcpClient`'s.
+- A send that is refused or that the network refuses ends with `Error`, `ErrorID` and `LastError`
+  at the next write, and leaves the socket open: its link stays `Connected`, records no event and
+  counts no failure.
+- UDP gives the sender no answer of its own. A datagram that is lost on its way, or sent to a host
+  that is off, shows only in the program's protocol, as a reply that does not come. The link says
+  that the socket is open, not that the other end answers: a program that needs the reply watches
+  for it, as the example below does.
+- A socket that cannot open fails with `PortInUse` when another socket holds the port, another
+  `UdpSocket` of the program included, with `PortDenied` when the operating system refuses it (on
+  Linux a port below 1024 needs that right), with `NotAllowed`, and with `Other` for any other
+  reason, which `LastError` gives with where the socket opens: `open a socket on every interface,
+  port 4001: <the operating system's reason>`. The runtime tries again after `RetryTime`.
+- A changed `LocalHost` or `LocalPort` closes the socket and opens it on the new address, a send in
+  progress ending with `Aborted`. A changed `RemoteHost` or `RemotePort` changes only where the
+  next send goes. `Enable` FALSE closes the socket.
+- A `listen` changed over the control protocol applies at once: a socket on a port it no longer
+  allows closes with `NotAllowed` and opens again when the port is allowed. A changed `connect`
+  applies to the next send and the next datagram.
+- An online change keeps the socket of a block at the same path with the same `LocalHost` and
+  `LocalPort`, and its datagrams wait until the program calls the block again. Stopping the
+  program closes every socket, and starting it opens them anew.
+
+The causes that a `UdpSocket` gives besides `TcpClient`'s and `TcpServer`'s:
+
+| Cause | Value | What to check |
+| --- | --- | --- |
+| `DatagramTooLarge` | 14 | the message's size: UDP carries at most 65,507 bytes in one datagram |
+
+`NotAllowed`, `CannotResolve`, `Unreachable`, `PortInUse`, `PortDenied`, `SendBusy`,
+`NotConnected` (the socket is not `Ready`), `TxLengthTooLarge`, `Aborted`, `NoBuffer` and `Other`
+mean what the tables of the TCP client and the TCP server give them. A UDP socket has no
+connection to refuse, so it never gives `Refused`, `NoAnswer`, `ClosedByPeer`, `ConnectionLost` or
+`PeerSilent`.
+A send's name resolves within 5 s, `cannot resolve plc7.plant.local within T#5s`, as a `UdpSocket`
+has no `Timeout`.
+
+An engineer who knows the brands' blocks finds their job in `UdpSocket`: Siemens `TUSEND` and
+`TURCV`, CODESYS `UDP_Peer` with `UDP_Send` and `UDP_Receive`, and TwinCAT `FB_SocketUdpCreate`
+with `FB_SocketUdpSendTo` and `FB_SocketUdpReceiveFrom`. One block holds the socket, sends and
+receives.
+
+A tank's monitor asks its level transmitter for the level once a second. A request is a datagram
+that holds the letter `L`, and the transmitter answers with a datagram that holds the level in
+millimetres as decimal digits. `runtime.toml` allows the socket's port and the request's
+destination with `listen = [4001]` and `connect = ["10.0.1.7:4002"]`:
+
+```iecst
+USING Comm;
+
+PROGRAM LevelAsking
+VAR
+    Transmitter : UdpSocket;
+    TransmitterLink : Link;
+    AskTimer : TON;
+    Request : ARRAY[0..0] OF BYTE := [16#4C];
+    Reply : ARRAY[0..15] OF BYTE;
+    Millimetres : UDINT;
+    Digits : UDINT;
+    i : UDINT;
+END_VAR
+    AskTimer(IN := Transmitter.Ready AND NOT AskTimer.Q, PT := T#1s);
+    Transmitter(Enable := TRUE, LocalPort := 4001, RemoteHost := '10.0.1.7', RemotePort := 4002,
+                TxLength := 1, Send := AskTimer.Q, RxBuffer := Reply, TxBuffer := Request);
+    IF Transmitter.Received > 0 THEN
+        Digits := 0;
+        FOR i := 0 TO Transmitter.Received - 1 DO
+            IF Reply[i] >= 16#30 AND Reply[i] <= 16#39 THEN
+                Digits := Digits * 10 + (BYTE_TO_UDINT(Reply[i]) - 16#30);
+            END_IF;
+        END_FOR;
+        Millimetres := Digits;
+    END_IF;
+    TransmitterLink(Name := 'udp:P1.Transmitter', AlarmDelay := T#30s);
+END_PROGRAM
+```
+
+A program that answers a request sends to the address and port the request came from, which the
+block gives in `FromHost` and `FromPort`, and that send is checked against `connect` like any
+other. The entries name one port each, so a program answers only the ports they name: the asking
+socket above takes `LocalPort := 4001`, which the answering side's `connect` names. A request from
+any other port gets its answer refused with `NotAllowed`, and `LastError` names the entry that
+would allow it. The example project below shows both.
+
+Each socket is a link named `udp:` and its instance path: `udp:P1.Transmitter` when the
+configuration runs `LevelAsking` as `P1`. Its history holds:
+
+- `connected`: the socket opened, with `local` the address and port it receives on, and `peer` the
+  same in words, such as `every interface, port 4001`; with `LocalPort` 0, the port the network
+  chose;
+- `closed`: the socket closed, with its cause when an error closed it, and without one when the
+  block or the runtime did;
+- `failed`: the socket could not open, where it opens being the peer;
+- `turned_away`: a socket with `LocalPort` 0 dropped a datagram from a host and port that `connect`
+  does not allow, with both ends.
+
+A refused send, and a send that the network refuses, leave no event: they show in `ErrorID` and
+`LastError` only. `Detail` says where the socket receives and, once it is open, how long it has
+been open, the bytes of its datagrams each way and the datagrams it dropped: `every interface,
+port 4001, open 5 s, 120 B in, 40 B out, 3 datagrams dropped`. `ctl traffic udp:P1.Transmitter`
+lists each datagram with the address and port it came from or went to, and `--pcapng` takes the
+datagrams as UDP packets that a protocol analyzer opens, with the events as comments. `ctl
+diagnose udp:P1.Transmitter` tests the route to `RemoteHost` and gives the socket's state in
+steps; it sends no datagram, since UDP has no connection to try.
+
+The example project `examples/communication/udp_socket` runs such a monitor step by step, on one
+computer, with a second `UdpSocket` that plays the level transmitter.
+
 ## Examples
 
 A transfer pump stops when the link to its remote I/O fails:
@@ -576,6 +749,7 @@ cargo test -p trust-runtime --test comm_faceplates
 cargo test -p trust-runtime --test comm_guide
 cargo test -p trust-runtime --test tcp_client
 cargo test -p trust-runtime --test tcp_server
+cargo test -p trust-runtime --test udp_socket
 cargo test -p trust-runtime --lib link_subsystem
 ```
 
@@ -586,5 +760,8 @@ compiles and runs every example of this guide; `tcp_client` runs the TCP client 
 the test starts (the exchange, the sends and their refusals, each cause, the retry, `ctl
 diagnose`, and this guide's weighing example); `tcp_server` runs the TCP server against clients the test connects
 (blocks sharing a port, a client turned away, each end of a client's connection, a port in use or
-not allowed, a changed address, an online change, and this guide's scanning example); the unit
-tests map every state of ADS and OPC UA client connections.
+not allowed, a changed address, an online change, and this guide's scanning example); `udp_socket`
+runs the UDP socket against sockets the test opens (the exchange, truncation, the refusals of a
+send, `LocalPort` 0 and the datagrams it drops, each cause, a changed port, an online change, the
+traffic, `ctl diagnose`, and this guide's level example); the unit tests map every state of ADS
+and OPC UA client connections.

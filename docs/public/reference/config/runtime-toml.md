@@ -974,8 +974,10 @@ Validation constraints:
 ### `[runtime.sockets]`
 
 This optional section lists what the program's socket blocks may reach, such as the Comm
-library's `TcpClient` and `TcpServer`. Anything else is refused, and an absent or empty list allows
-nothing. The TCP client needs only `connect`, and the TCP server only `listen`.
+library's `TcpClient`, `TcpServer` and `UdpSocket`. Anything else is refused, and an absent or empty
+list allows nothing. The TCP client needs only `connect`, and the TCP server only `listen`. A UDP
+socket needs `listen` for its `LocalPort` and `connect` for each host and port it sends to; with
+`LocalPort` 0 it needs no `listen` entry.
 
 ```toml
 [runtime.sockets]
@@ -1001,6 +1003,9 @@ What the entries allow:
   neither `255.255.255.255` nor its own broadcast address.
 - A final dot, as in `plc7.plant.local.`, names the same host, in an entry and in a block's
   `Host`.
+- A UDP socket with `LocalPort` 0 takes a datagram only from an address and port that an entry of
+  `connect` allows, and drops and counts the others; a host-name entry also allows the addresses
+  its name resolved to for the socket's own sends.
 - A block whose host and port no entry allows fails with `NotAllowed`, and its `LastError` names
   the entry to add.
 
