@@ -94,6 +94,9 @@ struct Block {
     /// What its traffic is to keep, in order, since the subsystem last gave it to the store (§8
     /// item 3).
     to_keep: Vec<Kept>,
+    /// How many times the runtime has written its outputs, which a block of the SysSocket layer
+    /// shows as `SockWrites` (§14 item 2); it goes back to 0 past its largest value.
+    writes: u32,
 }
 
 /// A block's `Timeout`, `RetryTime` and `KeepAlive` (§4 item 1, §8 item 6).
@@ -384,7 +387,7 @@ impl Block {
         let turn = kept
             .as_ref()
             .map_or_else(Arc::default, |kept| Arc::clone(&kept.turn));
-        let (client, connection, listens_on, times, history) = match kept {
+        let (client, connection, listens_on, times, history, writes) = match kept {
             Some(block) => {
                 let mut client = block.client;
                 client.program_changed(count(program, members.calls));
@@ -394,6 +397,7 @@ impl Block {
                     block.listens_on,
                     block.times,
                     block.history,
+                    block.writes,
                 )
             }
             None => (
@@ -406,6 +410,7 @@ impl Block {
                 None,
                 None,
                 History::new(format!("{}:{path}", kind.link_kind())),
+                0,
             ),
         };
         Self {
@@ -424,6 +429,7 @@ impl Block {
             buffer_named: None,
             records: Vec::new(),
             to_keep: Vec::new(),
+            writes,
         }
     }
 
@@ -625,6 +631,7 @@ impl Block {
                 .then(|| self.members.outputs().map(|(_, at)| read(&*program, at)));
             let (received, delivery) = self.receive(program, written.as_deref_mut());
             let outputs = self.client.write(&inputs, received);
+            self.writes = self.writes.wrapping_add(1);
             self.write(program, &outputs, &delivery);
             if let (Some(written), Some(before)) = (written, before) {
                 for ((name, at), old) in self.members.outputs().into_iter().zip(before) {

@@ -8,6 +8,7 @@ use smol_str::SmolStr;
 use trust_runtime_core::sockets::buffer::{Buffer, OutOfReach};
 use trust_runtime_core::sockets::cause::{BufferName, Failure, TEXT_LENGTH};
 use trust_runtime_core::sockets::client::{BlockKind, Event, Inputs, Outputs, Request};
+use trust_runtime_core::sockets::codesys;
 use trust_runtime_core::sockets::udp::Delivery;
 
 use super::super::program_access::{ProgramRead, ProgramWrite};
@@ -206,6 +207,14 @@ impl Block {
             let (name, value) = state_of(outputs.state);
             write(program, members.state, enumerated(type_name, name, value));
         }
+        // A block of the SysSocket layer says what its write means as a CODESYS result, and which
+        // write it was (§14 item 2); the Comm library's own blocks have neither output.
+        write(
+            program,
+            members.sock_result,
+            Value::UDInt(codesys::result(outputs)),
+        );
+        write(program, members.sock_writes, Value::UDInt(self.writes));
     }
 
     /// The variable `buffer` names, by its path and its type's name, found again only when the

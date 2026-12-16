@@ -52,6 +52,10 @@ pub(super) struct Members {
     pub(super) error_id: Option<Located>,
     pub(super) last_error: Option<Located>,
     pub(super) state: Option<Located>,
+    /// The SysSocket layer's two outputs, which only the layer's derived blocks have (specification
+    /// 49 §14 item 2).
+    pub(super) sock_result: Option<Located>,
+    pub(super) sock_writes: Option<Located>,
     pub(super) calls: Option<Located>,
     pub(super) send_requests: Option<Located>,
     pub(super) send_length: Option<Located>,
@@ -88,15 +92,17 @@ impl Members {
             error_id: member("ErrorID"),
             last_error: member("LastError"),
             state: member("State"),
+            sock_result: member("SockResult"),
+            sock_writes: member("SockWrites"),
             calls: member("Calls"),
             send_requests: member("SendRequests"),
             send_length: member("SendLength"),
         }
     }
 
-    /// The outputs the runtime writes, each by its declared name (§4 item 2, §5, §6): those that
-    /// the block's type lacks are none, and a trace records no write of them (§11).
-    pub(super) fn outputs(&self) -> [(&'static str, Option<Located>); 14] {
+    /// The outputs the runtime writes, each by its declared name (§4 item 2, §5, §6, §14 item 2):
+    /// those that the block's type lacks are none, and a trace records no write of them (§11).
+    pub(super) fn outputs(&self) -> [(&'static str, Option<Located>); 16] {
         [
             ("Connected", self.connected),
             ("Ready", self.ready),
@@ -112,6 +118,8 @@ impl Members {
             ("ErrorID", self.error_id),
             ("LastError", self.last_error),
             ("State", self.state),
+            ("SockResult", self.sock_result),
+            ("SockWrites", self.sock_writes),
         ]
     }
 

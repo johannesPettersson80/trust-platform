@@ -14,6 +14,7 @@ use self::cause::Failure;
 pub mod buffer;
 pub mod cause;
 pub mod client;
+pub mod codesys;
 pub mod diagnose;
 pub mod history;
 pub mod pcapng;
