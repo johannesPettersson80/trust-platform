@@ -8934,8 +8934,10 @@ checked the session and its Editor role.)
 
 The routes that read the project's sources and configuration outside the Web
 IDE's own file routes read a project file by the IDE's rules (section 6.8.1e):
-`GET /api/source`, `GET /api/setup/defaults`, the reads of the I/O
-configuration (`/api/io/config`, `/api/ide/io/config` and
+`GET /api/source`, `GET /api/setup/defaults`, a deployment and its check
+(`POST /api/deploy` and `/api/deploy/check`), which read the installed
+`runtime.toml` and, when the deployment brings none, `io.toml`, the reads of
+the I/O configuration (`/api/io/config`, `/api/ide/io/config` and
 `/api/runtime-cloud/io/config`), and the standalone IDE's workspace routes,
 `/api/config-ui/project/state`, `runtime/config`, `io/config`, `st/files`,
 `st/file` and `st/validate`, which load every runtime's `runtime.toml` of the
@@ -8967,7 +8969,10 @@ with a null `revision` and `bytes` and an `error` that gives the reason, and
 G489: these routes read a file whole with no limit, a named pipe held such a
 request until a writer came, `runtime/config` and `io/config` read their files
 through a symbolic link, the runtime's I/O save wrote through one, and a source
-save through a folder link under `src` wrote outside the project.)
+save through a folder link under `src` wrote outside the project. Until 16
+December 2026, checklist G513, a deployment read the installed `runtime.toml`,
+whose signature policy is in force, and `io.toml` whole and through a symbolic
+link, and took a named pipe for no file.)
 
 The I/O configuration routes follow the same contract in every web server mode.
 `GET /api/io/config` requires Viewer and is an observation projection, not a

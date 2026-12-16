@@ -15,6 +15,7 @@ use trust_runtime_services::loading::deployment_hold::{self, ChangeHold};
 use trust_runtime_services::ports::{RecordsPort, ResourcePort};
 use trust_runtime_services::resource::replies::{hung_refusal, resource_not_running};
 
+use super::project_files::read_project_text;
 use crate::config::{validate_io_toml_text, validate_runtime_toml_text};
 use crate::deployment::program_store::{self, Payload, PayloadFile};
 use crate::error::RuntimeError;
@@ -255,16 +256,12 @@ fn payload_file(path: &str, bytes: Vec<u8>) -> PayloadFile {
     }
 }
 
+/// Checks the configuration of `request` and the signature policy in force. The installed
+/// `runtime.toml` and `io.toml` are read as the web interface reads a project file (specification
+/// 11, 6.9.7): a regular file within the file limit, at a path that is no symbolic link, without
+/// waiting in a named pipe; a refused one refuses the deployment with its name and the reason.
 fn preflight_deploy(bundle_root: &Path, request: &DeployRequest) -> Result<(), RuntimeError> {
-    let existing = bundle_root.join("runtime.toml");
-    let installed_text =
-        if existing.is_file() {
-            Some(fs::read_to_string(&existing).map_err(|err| {
-                RuntimeError::InvalidConfig(format!("runtime.toml: {err}").into())
-            })?)
-        } else {
-            None
-        };
+    let installed_text = read_project_text(bundle_root, "runtime.toml")?;
     let runtime_text = request
         .runtime_toml
         .clone()
@@ -279,18 +276,9 @@ fn preflight_deploy(bundle_root: &Path, request: &DeployRequest) -> Result<(), R
     let policy_text = installed_text.as_deref().unwrap_or(&runtime_text);
     verify_signature_policy(bundle_root, policy_text, request)?;
 
-    let io_text = if let Some(text) = request.io_toml.as_deref() {
-        Some(text.to_string())
-    } else {
-        let existing = bundle_root.join("io.toml");
-        if existing.is_file() {
-            Some(
-                fs::read_to_string(&existing)
-                    .map_err(|err| RuntimeError::InvalidConfig(format!("io.toml: {err}").into()))?,
-            )
-        } else {
-            None
-        }
+    let io_text = match request.io_toml.as_deref() {
+        Some(text) => Some(text.to_string()),
+        None => read_project_text(bundle_root, "io.toml")?,
     };
     if let Some(io_text) = io_text {
         validate_io_toml_text(&io_text)?;
@@ -467,3 +455,6 @@ fn normalize_source_path_for_bundle(path: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod installed_file_tests;
