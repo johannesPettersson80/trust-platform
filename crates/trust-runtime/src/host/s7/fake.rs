@@ -4,6 +4,9 @@
 //! request left unanswered. It reads the requests with a parser of its own, byte by byte as §10
 //! gives them, so that the driver's frames are checked against a second reading of the
 //! specification and not against the driver's own.
+//! It is also included by the driver's integration tests, so it uses nothing of this crate.
+
+#![allow(dead_code, missing_docs)]
 
 use std::collections::HashMap;
 use std::io::{Read, Write};

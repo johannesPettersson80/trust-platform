@@ -247,3 +247,15 @@ impl CompiledRuntime {
         }
     }
 }
+
+impl Drop for CompiledRuntime {
+    /// The runtime shuts down: each cyclic connection of the drivers ends its session or closes its
+    /// connection, and what its link counted and the end of its session or connection reach the
+    /// event store before the connection goes, so that nothing is lost (specification 50 §5 item 7
+    /// and §8 item 2, specification 51 §5 item 7 and §8 item 2).
+    fn drop(&mut self) {
+        let records = self.enip.shutdown();
+        self.push_enip_records(records);
+        self.close_s7();
+    }
+}
