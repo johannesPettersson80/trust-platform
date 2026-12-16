@@ -335,13 +335,15 @@ fn an_address_the_list_does_not_allow_is_not_connected_to() {
     assert_eq!(cpu.connections(), 0);
 }
 
-/// A port where nothing listens is `Refused` (§7).
+/// A port where nothing listens is `Refused` (§7). Windows reports a refusal only after it has tried
+/// the connection again, about 2 s, so the attempt has 10 s; a refusal ends it as soon as the system
+/// reports it.
 #[test]
 fn a_port_nothing_listens_on_is_refused() {
     // Nothing listens on this port, which the test holds to its end.
     let refused = trust_test_support::refused_loopback_port();
     let port = refused.port();
-    let failure = failure(open(&connection(port, "")));
+    let failure = failure(open(&connection(port, "timeout_ms = 10000\n")));
     assert_eq!(failure.cause(), Cause::Refused);
     assert!(
         failure
