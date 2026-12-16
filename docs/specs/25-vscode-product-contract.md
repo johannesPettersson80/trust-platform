@@ -1500,8 +1500,10 @@ README that passes fails the check until it is taken off the list.
   Devices & Connections panel's form, which keeps this section (§5.14), does the
   same with the parameters of the store that it writes, and after its own `Apply
   to running runtime`, Enable or Disable it shows the connection again as the
-  answer's `params` say that the runtime stored it, so that its next action
-  names what it wrote. (9 December 2026, checklist G549: such a form's Remove
+  runtime stored it: with the answer's `params`, so that its next action names
+  what it wrote, and on or off as that action left it, so that after an Apply
+  the form of a disabled connection still offers Enable and no Disable.
+  (9 December 2026, checklist G549: such a form's Remove
   removed the next connection of the protocol, and its Save wrote over it.)
 - The inspector's form of a connection that the project's files configure shows
   and edits the parameters that the files hold, as CODESYS and TwinCAT edit the

@@ -196,12 +196,18 @@ pub(super) fn script(topology: Value) -> Script {
 
 /// The report of the project's own runtime, answered at `runtime.endpoint` (online mode).
 pub(super) fn project_target(runtime: &FakeRuntime) -> TargetReport {
+    project_target_with(runtime, topology_of("host:line-pc", "line", "line"))
+}
+
+/// The report of the project's own runtime, answered at `runtime.endpoint` with `topology`
+/// (online mode).
+pub(super) fn project_target_with(runtime: &FakeRuntime, topology: Value) -> TargetReport {
     fx::answered(
         TargetOrigin::Project,
         &runtime.endpoint,
         None,
         fx::status("running", "admin"),
-        topology_of("host:line-pc", "line", "line"),
+        topology,
     )
 }
 

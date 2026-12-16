@@ -296,10 +296,10 @@ pub(crate) fn test(session: &Session, request: &ActRequest) -> ActReply {
 /// which leaves the connection on or off as it is, or the add form's action ([`add_form_action`]),
 /// answering the runtime's own message and refreshing now (design §4.3 B7, R2; specification 25
 /// §5.9 and §5.14). An edited connection whose instance is unknown is refused, as by Save. The
-/// form of a connection being edited opens again on what the runtime stored ([`reopened`]); the
-/// add form closes and selects the connection that it added, as its Save does (§5.4). A runtime
-/// that does not answer is refused with the reason of the form's disabled `Apply to running
-/// runtime` button.
+/// form of a connection being edited opens again on what the runtime stored ([`reopened`]), on or
+/// off as it was; the add form closes and selects the connection that it added, as its Save does
+/// (§5.4). A runtime that does not answer is refused with the reason of the form's disabled
+/// `Apply to running runtime` button.
 #[must_use]
 pub(crate) fn apply_live(session: &Session, request: &ActRequest) -> ActReply {
     let pane = super::pane(request);
@@ -352,6 +352,11 @@ pub(crate) fn apply_live(session: &Session, request: &ActRequest) -> ActReply {
             )
         }
         Sent::Answered(answer) => {
+            // The edit left the connection on or off as it was, so its form opens again so.
+            let disabled = edited
+                .as_deref()
+                .and_then(|id| runtime.connection(id))
+                .is_some_and(|connection| connection.disabled);
             let mut reply = super::reply(
                 true,
                 Some(super::notice(Tone::Ok, &pane, reply_message(&answer))),
@@ -359,7 +364,7 @@ pub(crate) fn apply_live(session: &Session, request: &ActRequest) -> ActReply {
                 false,
                 Refresh::Now,
             );
-            reply.form = reopened(session, request, &answer, false);
+            reply.form = reopened(session, request, &answer, disabled);
             reply
         }
         Sent::Fields(errors) => field_errors(&pane, errors),
