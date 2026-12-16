@@ -57,8 +57,9 @@ interface FakeRuntime {
  * reply per request (control.rs). It requires TOKEN: a request without it gets `missing_auth_token`, a wrong one
  * `invalid_auth_token` (spec 11, section 6.9.6). `status` returns the runtime's state, the fields of the status annex
  * (control-studio-runtime-protocol.md E1.3), `debug_enabled = false` as the example configures it unless `debugEnabled`
- * is set, and the `access` of the primary token (Admin, control.rs); `shutdown` is accepted and changes nothing; any
- * other request is unsupported.
+ * is set, and the `access` of the primary token (Admin, control.rs); `io.read` answers one published scan, as the shared
+ * request pipeline does (`trust_runtime_services::live_values::io_requests`); `shutdown` is accepted and changes
+ * nothing; any other request is unsupported.
  */
 async function startFakeRuntime(options: { debugEnabled?: boolean } = {}): Promise<FakeRuntime> {
   const sockets = new Set<net.Socket>();
@@ -73,6 +74,21 @@ async function startFakeRuntime(options: { debugEnabled?: boolean } = {}): Promi
     requests.push(request.type ?? "");
     if (request.type === "shutdown") {
       return { id, ok: true, result: {} };
+    }
+    if (request.type === "io.read") {
+      // Each value in the runtime's own text, which the language server shows as IEC text (specification 25 §4.3).
+      return {
+        id,
+        ok: true,
+        result: {
+          snapshot: {
+            inputs: [{ address: "%IX0.0", forced: false, name: "StartButton", value: "Bool(true)", valueType: "BOOL" }],
+            memory: [],
+            outputs: [{ address: "%QX0.0", forced: false, name: "Pump", value: "Bool(false)", valueType: "BOOL" }],
+            scan: 7,
+          },
+        },
+      };
     }
     if (request.type !== "status") {
       return { id, ok: false, error: "unsupported request" };
@@ -501,6 +517,18 @@ function lastStatus(panel: CapturedPanel): string | undefined {
   return typeof last?.payload === "string" ? last.payload : undefined;
 }
 
+interface ShownRow {
+  readonly address: string;
+  readonly value: string;
+}
+
+/** The rows of the I/O state that the panel was sent last. */
+function lastRows(panel: CapturedPanel): ShownRow[] {
+  const states = panel.posted.filter((message) => (message as { type?: string }).type === "ioState");
+  const last = states[states.length - 1] as { payload?: { inputs?: ShownRow[]; outputs?: ShownRow[] } } | undefined;
+  return [...(last?.payload?.inputs ?? []), ...(last?.payload?.outputs ?? [])];
+}
+
 suite("Connect and the run target (spec 25 section 5.1)", function () {
   this.timeout(120_000);
 
@@ -903,9 +931,12 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     assert.notStrictEqual(rendered.state, "Debugging disabled", "no Connect has found debugging disabled");
   });
 
-  test("live values names disabled debugging on a connected runtime", async () => {
-    // Catches Live Values asking to "Connect to the selected runtime" on a runtime that answered but keeps debugging
-    // disabled, and a canvas issue that tells the user to open Devices & Connections from inside it (F21).
+  test("live values reads a connected runtime that keeps debugging disabled", async () => {
+    // Specification 25, sections 4.1, 4.4 and 5.1: a runtime that answered Connect is the window's connection, and Live
+    // Values reads it over that connection without a debug session, also when it keeps debugging disabled. Catches Live
+    // Values asking to Connect to, or to debug, a runtime the window is connected to (F21), a read that waits for a
+    // session the runtime never gives, and a canvas issue that tells the user to open Devices & Connections from
+    // inside it.
     await setControlAuthToken(fake.endpoint, TOKEN);
     const capture = captureWebviewPanels();
     cleanups.push(() => capture.restore());
@@ -913,35 +944,32 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     canvas.receive({ type: "runtimeConnect", endpoint: fake.endpoint, label: "Cpu" });
     await waitFor("the runtime selected by Connect", () => getSelectedRuntimeId() === fake.endpoint);
 
-    // Live Values says why the connected runtime shows no values, and which setting enables them.
+    // Live Values shows the runtime's own scan, which it reads with io.read over the window's connection.
     await vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
     const live = await waitFor("Live Values", () => capture.panels.find((panel) => panel.viewType === "trust-io-panel"));
-    const reason = await waitFor("the reason in Live Values", () => {
-      const status = lastStatus(live);
-      return status && /debugging is disabled/i.test(status) ? status : undefined;
-    });
-    for (const part of ["debug_enabled", "[runtime.control]", "runtime.toml"]) {
-      assert.ok(reason.includes(part), `Live Values names ${part}: ${reason}`);
-    }
-    // Live Values republishes its unavailable state at 100 and 500 ms; the reason must survive all of it.
+    const shown = () => lastRows(live).map((row) => [row.address, row.value]);
+    const scan = [["%IX0.0", "TRUE"], ["%QX0.0", "FALSE"]];
+    await waitFor("the runtime's values in Live Values", () => JSON.stringify(shown()) === JSON.stringify(scan));
+    assert.ok(fake.requests.includes("io.read"), `Live Values asks the runtime: ${fake.requests.join(", ")}`);
+    // Live Values republishes its state without values at 100 and 500 ms; the values must survive all of it.
     await new Promise((resolve) => setTimeout(resolve, 700));
-    assert.strictEqual(lastStatus(live), reason, "no later message replaces the reason with a request to connect");
+    await waitFor("the runtime's values after the republishing", () => JSON.stringify(shown()) === JSON.stringify(scan));
     const rendered = renderLiveValues(live.posted);
-    assert.strictEqual(rendered.status, reason, "the panel shows the reason");
-    // The project's own runtime has one name: Live Values gives it the side panel's and the status bar's, not the name
-    // the canvas gave its Connect nor "Runtime at <endpoint>" (specification 25, section 6.9; G14).
+    // The header names the connection and the runtime it reads (sections 4.4 and 6.9; G14), and no message asks for a
+    // session, Connect or debugging: the wait for values ended when they arrived.
+    assert.strictEqual(rendered.state, "Connected", "the window is connected to the runtime it reads");
     assert.strictEqual(rendered.target, PROJECT_LABEL, "beside the runtime it is about");
-    // The re-run of 26 October: the status bar said "connected" while Live Values said "Not connected". Both name the
-    // state instead (specification 25, section 4.4).
-    assert.strictEqual(rendered.state, "Debugging disabled");
+    assert.strictEqual(rendered.status, "", "no guidance once the values arrived");
     // The window is connected to the runtime that runs: the status bar shows its state, as the side panel's bar does.
     const statusBar = await statusBarText();
     assert.strictEqual(statusBar, `$(circle-filled) truST: ${PROJECT_LABEL} running`, "the status bar names the state");
-    assert.ok(statusBar.includes(rendered.target), `the status bar names the runtime as Live Values does: ${statusBar}`);
 
-    // Devices & Connections gives the same reason without sending the user to itself.
+    // Devices & Connections says why the runtime gives no debug session, without sending the user to itself.
     const issue = await waitFor("the reason in Devices & Connections", () =>
-      postedGraphs(canvas).flatMap((graph) => graph.faults).find((fault) => fault.label === reason));
+      postedGraphs(canvas).flatMap((graph) => graph.faults).find((fault) => /debugging is disabled/i.test(fault.label)));
+    for (const part of ["debug_enabled", "[runtime.control]", "runtime.toml"]) {
+      assert.ok(issue.label.includes(part), `the issue names ${part}: ${issue.label}`);
+    }
     assert.ok(!issue.label.includes("Devices & Connections"), `the issue does not point at its own view: ${issue.label}`);
   });
 

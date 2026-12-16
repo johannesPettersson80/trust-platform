@@ -876,10 +876,10 @@ README that passes fails the check until it is taken off the list.
 - An attached session is `Connected`; its endpoint comes from the debug
   session. A reachable online target without an attached session is
   `Not connected`, not `Running`, unless the window is connected to it, when
-  it is `Connected` (§4.1). When that runtime answered Connect but keeps
-  debugging disabled, Live Values' state is `Debugging disabled` and the status
-  bar reads `<runtime> · debugging disabled`, so neither says `connected` while
-  the other says it is not.
+  it is `Connected` (§4.1), also when that runtime keeps debugging disabled,
+  since Live Values reads it without debugging. An online runtime that the
+  window is not connected to, which answered Connect but keeps debugging
+  disabled, is `Debugging disabled` in Live Values, not `Not connected`.
 - The lifecycle pill contains only lifecycle state and MUST NOT append ADS or
   other protocol commentary.
 - Debug termination or active-session loss immediately clears stale rows,
@@ -1043,11 +1043,11 @@ README that passes fails the check until it is taken off the list.
   selected target without an attach session. The sidebar's controller bar
   shows its state with Disconnect, and Debug disabled with the reason
   `Debugging is disabled on this runtime.`, which its next-step line repeats
-  (§6.1); the status bar shows its state (§6.9). Live Values
-  then says that
-  debugging is disabled on that runtime and names `debug_enabled` under
-  `[runtime.control]` in its `runtime.toml`; the graph's issue gives the same
-  reason and does not direct the user to Devices & Connections.
+  (§6.1); the status bar shows its state (§6.9). Live Values reads it over the
+  window's connection, which needs no debugging, and shows its values with the
+  state `Connected` (§4.1). The graph's issue says that debugging is disabled
+  on that runtime and names `debug_enabled` under `[runtime.control]` in its
+  `runtime.toml`, and it does not direct the user to Devices & Connections.
 - Selecting a run target, in the sidebar Target or with `Set as run target`,
   makes it the target that Start, the status bar, Live Values and HMI Live act
   on. A session with another target ends first, as Disconnect or Stop ends it,
