@@ -153,6 +153,14 @@ max_bytes = 1073741824
 ca_cert_path = "certs/openot-influx-ca.pem"
 ```
 
+The selected backend table MUST give every key that its table above shows, and
+SQLite's table its `path`. A table without one is refused when `runtime.toml`
+is read, by `trust-runtime validate` and `check` as by the start, with the
+message `<key> is required` naming the key in full. A table of a backend that is
+not selected is refused as unselected before any table's keys are read, whatever
+keys it gives (16 December 2026, checklist G591: a table without `ca_cert_path`
+passed `validate` and was refused only at the start).
+
 SQLite `path`, InfluxDB `spool_path`, and remote `ca_cert_path` values are
 resolved with native platform path semantics unless absolute. A relative
 `path` or `spool_path`, a file the runtime writes, lies in the folder of the

@@ -177,7 +177,7 @@ pub(super) fn choices(root: &Value, property: &Value) -> Vec<Choice> {
 }
 
 /// The values of `choices` as a reader says them: `"a"`, `"b"` or `"c"`.
-fn either(choices: &[Choice]) -> String {
+pub(super) fn either(choices: &[Choice]) -> String {
     let values: Vec<String> = choices
         .iter()
         .map(|choice| format!("`{}`", choice.value))
@@ -191,7 +191,7 @@ fn either(choices: &[Choice]) -> String {
 /// The default as the hover shows it. A default that is one value in a code span is that value as
 /// TOML writes it, in quotes for one of the setting's texts; any other default is shown as its
 /// description says it.
-fn default_text(default: &str, choices: &[Choice]) -> String {
+pub(super) fn default_text(default: &str, choices: &[Choice]) -> String {
     let value = default
         .strip_suffix('.')
         .unwrap_or(default)
@@ -273,7 +273,7 @@ fn settings_list(label: &str, root: &Value, table: &Value) -> Option<String> {
 }
 
 /// `text` on one line, as an entry of a list shows it: its lines joined with a space.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())

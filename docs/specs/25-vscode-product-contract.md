@@ -1589,6 +1589,12 @@ README that passes fails the check until it is taken off the list.
   `CLOUD`. Their purpose copy respectively explains peer networking, OpenOT
   evidence, deterministic exchange, and federation without backend-review
   language.
+- The OpenOT form's **Ring size (bytes)** is `[runtime.openot] capacity`, the
+  size of the shared-memory ring in bytes, and takes every size from 1 to
+  4,294,967,295 bytes, the most that the ring's header records; its help says
+  that the newest records take the place of the oldest when the ring is full.
+  (16 December 2026, checklist G591: the form named it a count of records and
+  refused rings above 1,000,000 bytes, which the runtime runs with.)
 - Canvas protocol names spell out `ADS client` and `ADS server`. Equivalent
   benign ADS and OPC UA server endpoints share a non-alarm accent.
 
@@ -3617,3 +3623,40 @@ that its easier to read them".)
 - The program is what the editor analyses for the project, its sources and
   libraries, with the text of each open source as it is typed. A name that
   names nothing of the program shows no variable's hover and goes nowhere.
+
+### 12.7 Settings tables of the reference pages
+
+- The reference pages of `runtime.toml` list every setting of the file in
+  tables written from the descriptions that the hover shows (§12.2), so that a
+  page and the hover cannot disagree (16 December 2026, checklist G591: the
+  page had fallen behind the runtime, with settings that it did not list, such
+  as all of `[runtime.realtime]`, and paths, defaults and rules that the
+  runtime does not have). The pages are its reference page and Runtime Cloud
+  Profiles (`docs/public/reference/config/runtime-cloud.md`), which holds the
+  sections of `[runtime.cloud]`.
+- Each section of the file has one table, below its heading on one of the
+  pages: every table below the file's top level, such as `[runtime.tls]`, and
+  the entries of a list of tables, such as `[[resource.tasks]]`, named
+  `resource.tasks[]`. Sections that have the same settings, such as the
+  `postgresql`, `timescaledb` and `sqlserver` sections of
+  `[runtime.openot.persistence]`, may share one table. A table of names, such
+  as the mesh's `subscribe`, is a setting, not a section.
+- A table has the columns Setting, Kind, Default and Description, and a row
+  for each setting of the section, in the order of their names, as the hover's
+  **Settings** list them: the setting's name; its kind, as the hover names it;
+  `required` where the section must give the setting, else its default as the
+  hover's **Default** line gives it, without the closing full stop of a default
+  of one sentence, or `—` where the description gives none; and its
+  description without its default, followed for a setting of fixed choices by
+  **Values**, each value as the file writes it with what it means and its
+  other spellings. A section within the section is a row too, and has a table
+  of its own.
+- A table stands between the lines `<!-- settings: <section> -->` and
+  `<!-- /settings -->`, which the page does not show; the first names each
+  section that shares the table. Everything else on the pages is written by
+  hand: what a section is for, rules between settings, and examples.
+- A test of the language server keeps the tables: it fails while a table
+  differs from what the descriptions give, while a section of the file has no
+  table or more than one, while a table names a section that the file does
+  not have, and while sections that share a table have different settings.
+  The same code writes the tables when `TRUST_WRITE_REFERENCE_TABLES` is set.
