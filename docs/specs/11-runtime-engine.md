@@ -6005,6 +6005,13 @@ were lists of `{topic, target}` and `{plugin, version}` objects, which the
 mesh's form, whose fields are objects, refused on Save with `Enter a JSON
 object.`)
 
+An EtherCAT endpoint lists the modules that its parameters configure as its
+children (`field_slave`, with each module's slot, model and channels). When its
+parameters do not parse, as with an unknown key or an unsupported model, it
+lists no module and its detail ends with `Its modules are not listed:` and the
+refusal, so that the topology says why the bus shows none. (16 December 2026,
+checklist G597: such an endpoint showed no module and no reason.)
+
 ADS and OPC UA client endpoint projections retain the configured connection
 denominator and order. ADS parameters expose route name, target identity,
 host, AMS port, whether a local identity is set, transport class, automatic

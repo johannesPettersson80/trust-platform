@@ -737,3 +737,48 @@ fn fleet_io_contract_format_value_distinguishes_value_error_and_unresolved() {
     assert_eq!(format_io_value(&error), json!({"error": "bad read"}));
     assert_eq!(format_io_value(&unresolved), json!("unresolved"));
 }
+
+/// Specification 11, fleet endpoint parameters: an EtherCAT endpoint lists the modules that its
+/// parameters configure as its children, and when its parameters do not parse it lists none and
+/// its detail says why. A project not running, whose `io.toml` gives the EtherCAT driver the
+/// misspelt key `adaptr`, shows the bus with no module and the detail "Configured in io.toml;
+/// runtime is not running. Its modules are not listed: " and the refusal, which names the key and
+/// the keys that the driver takes; the same driver with `adapter` lists its modules. Wrong behaviour
+/// caught: an endpoint with no module and no reason, as before checklist G597.
+#[test]
+fn an_ethercat_endpoint_whose_parameters_do_not_parse_says_why_it_lists_no_module() {
+    let misspelt = driver_config("ethercat", true, params(r#"adaptr = "eth0""#));
+    let endpoint = endpoint_from_driver_config(
+        "runtime",
+        0,
+        &misspelt,
+        None,
+        None,
+        0,
+        OFFLINE_CONFIGURED_DRIVER_DETAILS,
+    );
+    assert!(endpoint.children.is_empty(), "{:?}", endpoint.children);
+    assert_eq!(
+        endpoint.detail,
+        "Configured in io.toml; runtime is not running. Its modules are not listed: invalid \
+         config 'io.params.adaptr: unknown key; the ethercat driver takes adapter, \
+         cycle_warn_ms, mock_fail_read, mock_fail_write, mock_inputs, mock_latency_ms, modules, \
+         on_error, selected_channels and timeout_ms'"
+    );
+
+    let spelt = driver_config("ethercat", true, params(r#"adapter = "eth0""#));
+    let endpoint = endpoint_from_driver_config(
+        "runtime",
+        0,
+        &spelt,
+        None,
+        None,
+        0,
+        OFFLINE_CONFIGURED_DRIVER_DETAILS,
+    );
+    assert!(!endpoint.children.is_empty(), "{endpoint:?}");
+    assert_eq!(
+        endpoint.detail,
+        "Configured in io.toml; runtime is not running."
+    );
+}

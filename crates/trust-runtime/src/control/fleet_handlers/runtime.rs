@@ -154,6 +154,11 @@ pub(super) fn endpoint_from_driver_config(
     configured_details: ConfiguredDriverDetails<'_>,
 ) -> FleetEndpoint {
     let protocol = protocol_from_driver_name(driver.name.as_str());
+    let modules = ethercat_endpoint_children(
+        protocol.as_str(),
+        &driver.params,
+        configured_details.ethercat_child,
+    );
     let (health_value, detail) = if driver.enabled {
         health.map(driver_health).unwrap_or_else(|| {
             (
@@ -166,6 +171,14 @@ pub(super) fn endpoint_from_driver_config(
             "disabled".to_string(),
             "Disabled in io.toml; it will not run until enabled again.".to_string(),
         )
+    };
+    // Parameters that list no module say why, so that the bus does not show an empty list alone.
+    let (children, detail) = match modules {
+        Ok(children) => (children, detail),
+        Err(refusal) => (
+            Vec::new(),
+            format!("{detail} Its modules are not listed: {refusal}"),
+        ),
     };
     FleetEndpoint {
         id: endpoint_instance_id(runtime_id, protocol.as_str(), index),
@@ -181,11 +194,7 @@ pub(super) fn endpoint_from_driver_config(
             .then(|| io_snapshot_live(io_snapshot, io_snapshot_seen_ms))
             .flatten(),
         params: Some(redacted_toml_params(&driver.params)),
-        children: ethercat_endpoint_children(
-            protocol.as_str(),
-            &driver.params,
-            configured_details.ethercat_child,
-        ),
+        children,
         owned: true,
         supports_test: driver.enabled && matches!(protocol.as_str(), "modbus_tcp" | "mqtt"),
         source: Some("self".to_string()),

@@ -118,13 +118,15 @@ pub(in crate::control) fn redacted_toml_params(params: &toml::Value) -> serde_js
     toml_to_json_redacted(params, "")
 }
 
+/// The modules that an EtherCAT endpoint's parameters configure, as its children, or why its
+/// parameters list none (specification 11, fleet endpoint parameters).
 pub(super) fn ethercat_endpoint_children(
     protocol: &str,
     params: &toml::Value,
     configured_child_detail: &str,
-) -> Vec<FleetEndpointChild> {
+) -> Result<Vec<FleetEndpointChild>, String> {
     if protocol != "ethercat" {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     crate::io::configured_ethercat_modules(params)
         .map(|modules| {
@@ -143,7 +145,7 @@ pub(super) fn ethercat_endpoint_children(
                 })
                 .collect()
         })
-        .unwrap_or_default()
+        .map_err(|error| error.to_string())
 }
 
 pub(super) fn toml_to_json_redacted(value: &toml::Value, key: &str) -> serde_json::Value {
