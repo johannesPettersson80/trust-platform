@@ -20,3 +20,6 @@
 - `trust-runtime validate` and `check`, and VS Code's check of an open `runtime.toml`, accepted an
   OpenOT database table without `ca_cert_path`, which the runtime then refused to start. Reading
   the file now refuses it (specification 33).
+- The runtime took an OpenOT ring larger than 4,294,967,295 bytes, the most that the ring's header
+  records, and created a ring that every reader refused. Reading `runtime.toml` now refuses such a
+  size, as `trust-runtime validate` and `check` show (specification 27 §12.4).

@@ -529,7 +529,8 @@ struct OpenOtSection {
     /// collectors open the same file. Needed when `enabled` is `true`. A relative path is in the
     /// project folder.
     path: Option<String>,
-    /// The size of the ring, in bytes. At least 1. Absent: `4096`.
+    /// The size of the ring, in bytes. 1 to 4294967295, the most that the ring's header records.
+    /// Absent: `4096`.
     capacity: Option<usize>,
     /// The fence mode of the telemetry. Absent: `fenced`.
     #[schemars(extend("oneOf" = choices::one_of(&values::OPENOT_FENCE)))]

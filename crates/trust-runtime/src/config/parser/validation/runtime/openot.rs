@@ -27,6 +27,12 @@ fn parse_openot_section(section: Option<OpenOtSection>) -> Result<ParsedOpenOt, 
             "runtime.openot.capacity must be >= 1".into(),
         ));
     }
+    // The ring's header records its size in four bytes (specification 27 §12.4).
+    if u32::try_from(capacity).is_err() {
+        return Err(RuntimeError::InvalidConfig(
+            "runtime.openot.capacity must be <= 4294967295".into(),
+        ));
+    }
 
     let fence_mode = match section.fence_mode.as_deref() {
         Some(value) => OpenOtTelemetryFenceMode::parse(value)?,

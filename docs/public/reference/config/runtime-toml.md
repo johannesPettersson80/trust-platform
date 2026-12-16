@@ -834,7 +834,7 @@ with `source = "st-fb"`.
 | Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
 | `allow_unfenced_for_proof` | `true` or `false` | `false` | Confirms that `fence_mode = "unfenced"` is meant for a proof run. |
-| `capacity` | whole number | `4096` | The size of the ring, in bytes. At least 1. |
+| `capacity` | whole number | `4096` | The size of the ring, in bytes. 1 to 4294967295, the most that the ring's header records. |
 | `enabled` | `true` or `false` | `false` | Whether the runtime publishes OpenOT telemetry to the shared-memory ring, which needs Linux or macOS. A failed append fails the scan. |
 | `fence_mode` | text | `"fenced"` | The fence mode of the telemetry. Values: **`"fenced"`**: For product use. **`"unfenced"`**: For controlled proof runs only. Needs `allow_unfenced_for_proof = true`. |
 | `path` | text | — | The shared-memory file that holds the ring; the runtime creates it at start and OpenOT collectors open the same file. Needed when `enabled` is `true`. A relative path is in the project folder. |

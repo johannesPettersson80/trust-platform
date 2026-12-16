@@ -78,4 +78,6 @@ mod cloud_site_tests;
 mod persistence_tls_tests;
 
 #[cfg(test)]
+mod openot_ring_tests;
+#[cfg(test)]
 mod persistence_ca_tests;

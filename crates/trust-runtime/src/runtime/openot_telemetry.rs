@@ -215,6 +215,12 @@ mod imp {
                 "runtime.openot.capacity must be >= 1".into(),
             ));
         }
+        // A ring whose header cannot record its size is never created (specification 27 §12.4).
+        if u32::try_from(config.capacity).is_err() {
+            return Err(RuntimeError::InvalidConfig(
+                "runtime.openot.capacity must be <= 4294967295".into(),
+            ));
+        }
         if config.fence_mode == OpenOtTelemetryFenceMode::Unfenced
             && !config.allow_unfenced_for_proof
         {
@@ -727,6 +733,40 @@ mod imp {
                     .contains("field 'PublishedRecordCount' was not found"),
                 "{missing}"
             );
+        }
+    }
+
+    /// A ring whose header cannot record its size is never created (specification 27 §12.4): a size
+    /// of 4,294,967,296 bytes, one more than the header's four bytes hold, is refused before the
+    /// ring's file is made, also when the configuration comes from a caller of the runtime's library
+    /// rather than from `runtime.toml`. Catches a ring made larger than its header records, which
+    /// every reader refuses because the header's size differs from the ring's.
+    #[cfg(all(test, target_pointer_width = "64"))]
+    mod ring_size_tests {
+        use super::*;
+
+        #[test]
+        fn a_ring_larger_than_its_header_records_is_never_created() {
+            let path = trust_test_support::unique_temp_path("openot-ring-size.shm");
+            let config = OpenOtTelemetryConfig {
+                enabled: true,
+                path: path.clone(),
+                capacity: 4_294_967_296,
+                ..OpenOtTelemetryConfig::default()
+            };
+
+            let result = OpenOtTelemetrySubsystem::new().configure(&config, None);
+            let made = path.exists();
+            let _ = std::fs::remove_file(&path);
+
+            let error = result.expect_err("a ring larger than its header records");
+            assert!(
+                error
+                    .to_string()
+                    .contains("runtime.openot.capacity must be <= 4294967295"),
+                "{error}"
+            );
+            assert!(!made, "the ring's file was made");
         }
     }
 }

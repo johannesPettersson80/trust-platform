@@ -445,6 +445,20 @@ monotonic sequence and source-high-water progression for each `(run_id,
 source_id)` pair. Definition or epoch transition records MUST remain ordered
 with the producer events that establish the transition.
 
+### 12.4 Ring size
+
+`[runtime.openot] capacity` is the size of the shared-memory ring in bytes,
+`4096` when absent. The ring's header records the size in four bytes, so the
+size is 1 to 4,294,967,295 bytes. Reading `runtime.toml` MUST refuse any other
+size, with `runtime.openot.capacity must be >= 1` or
+`runtime.openot.capacity must be <= 4294967295`, so that `trust-runtime
+validate` and `check` and the editor's check of the file refuse it as the start
+does. The runtime MUST NOT create a ring whose header cannot record its size,
+also when the configuration comes from a caller of its library. (16 December
+2026, checklist G728: the runtime took a larger size and created the ring with
+4,294,967,295 bytes in its header, and every reader of the ring refused it
+because the header's size differed from the ring's.)
+
 ## 13. Event materialization and definition resolution
 
 ### 13.1 Value, state, alarm, and message events
