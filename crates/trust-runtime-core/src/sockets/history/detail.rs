@@ -72,7 +72,8 @@ impl History {
 
 /// `ms` in its two largest units, rounded down, without the smaller of the two when that is 0:
 /// `0 s`, `45 s`, `12 min 5 s`, `2 h 13 min`, `3 d`.
-fn time(ms: u64) -> String {
+#[must_use]
+pub fn time(ms: u64) -> String {
     let mut units = TIME_UNITS.iter().skip_while(|(unit, _)| ms < *unit);
     let Some(&(unit, name)) = units.next() else {
         return String::from("0 s");

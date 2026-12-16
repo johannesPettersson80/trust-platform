@@ -23,6 +23,11 @@ use trust_runtime_core::retain::RetainApplyEvent;
 use trust_runtime_core::sockets::history::Record as SocketRecord;
 use trust_runtime_core::value::{Duration, Value};
 
+mod s7;
+
+use s7::s7_json;
+pub use s7::{s7_members, S7Record};
+
 /// Runtime scheduling and diagnostic events.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeEvent {
@@ -194,6 +199,14 @@ pub enum RuntimeEvent {
         /// Why the endpoint file could not be written.
         error: String,
         /// Time when the failure was observed.
+        time: Duration,
+    },
+    /// What an S7 connection's link recorded: a connection that opened or ended, a failed attempt,
+    /// a point the CPU refused or a block's request that failed (specification 51 §8 item 2).
+    S7 {
+        /// The event and its members, boxed for the reason `Socket`'s is.
+        record: Box<S7Record>,
+        /// Logical time of the scan at whose start the runtime recorded it.
         time: Duration,
     },
     /// What a socket block's link recorded: a connection that opened or ended, or a failed attempt
@@ -544,6 +557,7 @@ pub fn runtime_event_to_json_placed(
             "error": error,
             "time_ns": time.as_nanos(),
         }),
+        RuntimeEvent::S7 { record, time } => s7_json(&record, time),
         RuntimeEvent::Socket { record, time } => socket_json(&record, time),
     }
 }
