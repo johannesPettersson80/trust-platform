@@ -1582,9 +1582,9 @@ and a role (§12).
 
 1. **Forms.** A link is the runtime's web address, such as `http://plc.local:8080` (the
    *address*), followed by one of three forms:
-   - `/hmi`: the start page, the page `start_page` in `hmi/screen.toml` names when the project has
-     it, else the first page of the navigation (§4 item 6), else the first page by name (§21.3
-     item 8);
+   - `/hmi`, or `/hmi/` with the slash the runtime serves it at too: the start page, the page
+     `start_page` in `hmi/screen.toml` names when the project has it, else the first page of the
+     navigation (§4 item 6), else the first page by name (§21.3 item 8);
    - `/hmi/<page>`: the page `<page>`, its file name under `hmi/pages/` without `.toml`;
    - `/hmi?instance=<path>`: the panel of the function block instance `<path>` (§8.7), open over
      the page of the object that opens it.
@@ -1633,13 +1633,18 @@ and a role (§12).
 4. **The request.** The browser's display asks `GET /api/hmi/page?link=<path and query of its
    address>` (percent-encoded) in place of `name=<page>`. The answer is the page data of §11.1
    for the page the link chose, with `link`:
-   `{ "kind", "name"?, "faceplate"?, "pinned"? }`. `kind` is `start`, `page` or `faceplate` for a
-   link that was followed, and `unknown_page`, `unknown_instance` or `refused` for one that was not
-   (the start page is the answer then). `faceplate` is `<page>/<object id>` for an instance link,
-   `name` is what an unknown link named, and `pinned` is true when the link's `lang` fixed the
-   language. `name` together with `link` is refused with 400. The request needs the Viewer role
-   like every read of a page (§11.1 item 4), checked before the link is read, so a client that
-   may not read learns nothing of the project's pages whatever the link names.
+   `{ "kind", "name"?, "focus"?, "faceplate"?, "pinned"? }`. `kind` is `start`, `page` or
+   `faceplate` for a link that was followed, and `unknown_page`, `unknown_instance` or `refused`
+   for one that was not (the start page is the answer then). `name` is the page or the instance
+   the link named, for an unknown link and for an instance link; a refused link has none.
+   `focus` is the object a followed page link asks to outline, and `faceplate` is
+   `<page>/<object id>` for an instance link. `pinned` is true when the link's `lang` is one of
+   the project's languages and so fixed the language; a `lang` the project lacks fixes nothing,
+   and the language the browser chose, else the first, applies (§14.5 item 5). The display takes
+   all of this from the answer and reads nothing of the link itself. `name` together with `link`
+   is refused with 400. The request needs the Viewer role like every read of a page (§11.1
+   item 4), checked before the link is read, so a client that may not read learns nothing of the
+   project's pages whatever the link names.
 5. **Access.** A link gives no right and opens nothing a click on the page would not open. It
    starts no session, writes nothing and carries no credential: the display opens as after any
    other way in, a control stays locked until a named user has logged in (§12.4), and every
@@ -1658,13 +1663,17 @@ and a role (§12).
      `<address>/hmi?instance=<path>` with `[`, `]` and `,` percent-encoded;
    - **Copy link**, which puts the link on the clipboard;
    - **QR code**, which shows the link's QR code, and **Save QR code**, which saves it as an SVG
-     file, `<page or instance>-link.svg`, to print. The code holds the link's text and nothing
-     else, at error correction level Q, so a scuffed sticker still scans.
+     file, `<page or instance>-link.svg`, to print; `[`, `]` and `,` of an instance path are
+     written `_` in the file's name (`Plant.Pumps[2]` is saved as `Plant.Pumps_2_-link.svg`). The
+     code holds the link's text and nothing else, at error correction level Q, so a scuffed
+     sticker still scans.
 
    The language server makes the link and the code (`trust-lsp.hmiPageLink`, §17.3 item 5); the
-   editor only shows them. An object that opens no panel for an instance has no equipment link,
-   and a popup or a panel file has no page link. The address is no file of the project and is
-   never deployed.
+   editor only shows them. Without an address, or with one the language server refuses, the
+   section shows no link and no code: it asks for an address, or gives the reason. An object that
+   opens no panel for an instance has no equipment link, and a popup or a panel file has no page
+   link: the language server says so, and the editor shows no section. The address is no file of
+   the project and is never deployed.
 
 ## 12. Authorization and command handling
 
