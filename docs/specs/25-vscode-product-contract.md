@@ -2269,9 +2269,11 @@ The bar, from top to bottom:
 7. **Next step**: one line that says what to do next, or why the main action of the state is not
    available (below).
 
-Every control shows its label and its Codicon at the sidebar's usual widths; at 245 px or less the
-labels hide, the controls keep a height of at least 32 px and do not wrap, and the status line and
-the next-step line keep their words. A control keeps its place in every state: one that is not
+Every control shows its label and its Codicon at the sidebar's usual widths, and Restart its menu
+mark where it fits beside the label, which comes first; at 245 px or less the labels hide, the
+controls keep a height of at least 32 px and do not wrap, and the status line and the next-step
+line keep their words: the state stays on one line, and Connect or Disconnect moves under it when
+both do not fit. A control keeps its place in every state: one that is not
 available is shown disabled, with its reason as its tooltip and accessible description. The
 language server decides, for the selected target and its state, each control's label, whether it
 is available, its reason, the confirmation it asks, the request it sends, the status words and the

@@ -670,23 +670,32 @@ ${CONTROLLER_BAR_SCRIPT}
       return width;
     }
     // A label that does not fit hides; the control's tooltip, which drawControl writes, still names it.
+    // A label that does not fit hides; a control's menu mark hides first, so that a control with room for its label
+    // keeps it. The control's tooltip, which drawControl writes, still names it.
     function fitActionLabels() {
       document.querySelectorAll(".control-row .control").forEach((btn) => {
         const label = btn.querySelector(".label");
         if (!label) { return; }
-        btn.classList.remove("label-clipped");
-        const buttonStyle = getComputedStyle(btn);
-        const available = btn.clientWidth -
-          parseFloat(buttonStyle.paddingLeft || "0") -
-          parseFloat(buttonStyle.paddingRight || "0");
-        const measuredText = measureLabelTextWidth(label);
-        // Chromium can still apply text-overflow ellipsis when measured text is only fractionally below the content
-        // box: the Codicon, the gap and a small reserve are kept free.
-        const icons = btn.querySelectorAll(".codicon").length * 20;
-        if (measuredText > Math.max(0, available - icons - 4)) {
-          btn.classList.add("label-clipped");
-        }
+        btn.classList.remove("label-clipped", "mark-clipped");
+        if (!labelFits(btn, label)) { btn.classList.add("mark-clipped"); }
+        if (!labelFits(btn, label)) { btn.classList.add("label-clipped"); }
       });
+    }
+    // Whether the label's text fits beside the icons that the control shows now.
+    function labelFits(btn, label) {
+      const style = getComputedStyle(btn);
+      const available = btn.clientWidth -
+        parseFloat(style.paddingLeft || "0") -
+        parseFloat(style.paddingRight || "0");
+      const gap = parseFloat(style.columnGap || "0") || 0;
+      let icons = 0;
+      btn.querySelectorAll(".codicon").forEach((icon) => {
+        const width = icon.getBoundingClientRect().width;
+        if (width > 0) { icons += width + gap; }
+      });
+      // Chromium can still apply text-overflow ellipsis when the text is only fractionally below the content box: a
+      // small reserve stays free.
+      return measureLabelTextWidth(label) <= Math.max(0, available - icons - 2);
     }
     window.addEventListener("resize", fitActionLabels);
     targetButton.addEventListener("click", post("chooseTarget"));

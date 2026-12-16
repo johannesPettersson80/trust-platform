@@ -34,10 +34,12 @@ export const CONTROLLER_BAR_STYLE = `
       white-space: nowrap;
     }
     .target-button .location:empty { display: none; }
+    /* The state never breaks: without room for both, Connect or Disconnect moves under it. */
     .status-line {
       align-items: center;
       display: flex;
-      gap: 7px;
+      flex-wrap: wrap;
+      gap: 4px 7px;
       margin-top: 8px;
       min-height: 26px;
     }
@@ -57,6 +59,9 @@ export const CONTROLLER_BAR_STYLE = `
       font-size: 12px;
       font-weight: 600;
       min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .control-row {
       display: grid;
@@ -86,6 +91,7 @@ export const CONTROLLER_BAR_STYLE = `
     }
     .session-button {
       flex: none;
+      margin-left: auto;
       min-height: 26px;
       padding: 3px 8px;
     }
@@ -99,6 +105,7 @@ export const CONTROLLER_BAR_STYLE = `
       text-overflow: ellipsis;
     }
     .control .menu-mark { flex: none; font-size: 12px; opacity: 0.8; }
+    .control.mark-clipped .menu-mark,
     .control.label-clipped .label,
     .control.label-clipped .menu-mark { display: none; }
     .control[data-primary="true"],
