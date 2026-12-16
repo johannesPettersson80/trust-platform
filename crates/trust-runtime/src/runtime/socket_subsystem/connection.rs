@@ -30,7 +30,7 @@ use trust_runtime_core::sockets::{AddressCheck, NameCheck, SocketAllowList};
 use super::os_errors::{self, Doing};
 use super::tcp_options;
 use super::traffic::{utc_us, Happened};
-use super::turn::{Attempt, Turn};
+use super::turn::{Attempt, Open, Turn};
 
 mod datagrams;
 mod listener;
@@ -546,16 +546,10 @@ async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>
         let next = match reached {
             Ok((stream, reached)) => {
                 let silence = tcp_options::silence(timing.keep_alive);
-                match exchange(
-                    &shared,
-                    stream,
-                    reached,
-                    (&host, port),
-                    silence,
-                    Some(attempt),
-                )
-                .await
-                {
+                let Some(begun) = begin(&shared, stream, reached, Some(attempt)) else {
+                    return;
+                };
+                match exchange(&shared, begun, (&host, port), silence).await {
                     Some(next) => next,
                     None => return,
                 }
@@ -707,19 +701,26 @@ struct Sending {
     sent: usize,
 }
 
-/// Runs an open connection to `host` and `port`, which reached `peer`, until it ends: its reads
-/// and its sends, side by side, counting the bytes each way (§8 item 2). A peer that answered
-/// nothing for `silence` lost it (§8 item 6). A client's connection comes with the `attempt` that
-/// opened it, which its block's turn counts open until it closes (§8 item 4). None when the scan
-/// closed it; when it ended otherwise, the time of the next attempt.
-async fn exchange(
+/// A connection that has begun for its block, which shows it open: [`exchange`] runs it. A
+/// client's connection holds the turn of the attempt that opened it, which its block's turn counts
+/// open until it closes (§8 item 4).
+struct Begun<'a> {
+    ends: Ends,
+    opened: Option<Open<'a>>,
+    reader: OwnedReadHalf,
+    writer: OwnedWriteHalf,
+}
+
+/// Begins the connection `stream`, which reached `peer`, for the block of `shared`: the block shows
+/// it open at once, and the bytes of its last connection that the program has not taken are
+/// dropped (§4 item 3). A client's connection comes with the `attempt` that opened it. None when
+/// the scan closed the block.
+fn begin<'a>(
     shared: &Shared,
     stream: TcpStream,
     peer: SocketAddrV4,
-    (host, port): (&str, u16),
-    silence: Duration,
-    attempt: Option<Attempt<'_>>,
-) -> Option<std::time::Instant> {
+    attempt: Option<Attempt<'a>>,
+) -> Option<Begun<'a>> {
     let local = match stream.local_addr() {
         Ok(SocketAddr::V4(local)) => Some(local),
         _ => None,
@@ -728,19 +729,42 @@ async fn exchange(
     // A client's diagnosis sees the connection open, and tests no port beside it, until it
     // closes (§8 item 4).
     let opened = attempt.map(|attempt| attempt.opened(peer));
-    let (mut reader, mut writer) = stream.into_split();
-    {
-        let mut state = shared.lock();
-        if state.closing {
-            return None;
-        }
-        state.open = true;
-        // A write never gives the bytes of two connections: those of the last one that the block
-        // has not taken are dropped (§4 item 3).
-        state.incoming.clear();
-        state.carried = Carried::default();
-        state.event(Event::Connected(ends));
+    let (reader, writer) = stream.into_split();
+    let mut state = shared.lock();
+    if state.closing {
+        return None;
     }
+    state.open = true;
+    // A write never gives the bytes of two connections: those of the last one that the block has
+    // not taken are dropped (§4 item 3).
+    state.incoming.clear();
+    state.carried = Carried::default();
+    state.event(Event::Connected(ends));
+    drop(state);
+    Some(Begun {
+        ends,
+        opened,
+        reader,
+        writer,
+    })
+}
+
+/// Runs the connection that `begun` began to `host` and `port` until it ends: its reads and its
+/// sends, side by side, counting the bytes each way (§8 item 2). A peer that answered nothing for
+/// `silence` lost it (§8 item 6). None when the scan closed it; when it ended otherwise, the time
+/// of the next attempt.
+async fn exchange(
+    shared: &Shared,
+    begun: Begun<'_>,
+    (host, port): (&str, u16),
+    silence: Duration,
+) -> Option<std::time::Instant> {
+    let Begun {
+        ends,
+        opened,
+        mut reader,
+        mut writer,
+    } = begun;
     let mut buffer = vec![0u8; CHUNK];
     let mut sending: Option<Sending> = None;
     let ended = loop {
