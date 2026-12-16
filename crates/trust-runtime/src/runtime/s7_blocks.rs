@@ -15,6 +15,7 @@ use trust_s7::address::{Address, Invalid, Width};
 use trust_s7::Cause;
 
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
+use super::socket_subsystem::{buffer_variable, Written};
 use crate::s7::{Failure, Order, Outcome, Shared};
 use crate::value::{EnumValue, Value};
 
@@ -67,6 +68,19 @@ impl Members {
             requests: member("Requests"),
         }
     }
+
+    /// The outputs the runtime writes, each by its declared name, in the order that a cycle trace
+    /// keeps them (§12 item 1).
+    fn outputs(&self) -> [(&'static str, Option<Located>); 6] {
+        [
+            ("Busy", self.busy),
+            ("Done", self.done),
+            ("Error", self.error),
+            ("ErrorID", self.error_id),
+            ("LastError", self.last_error),
+            ("Received", self.received),
+        ]
+    }
 }
 
 /// Where a block's request is (§6 items 4 and 5).
@@ -110,19 +124,33 @@ pub(super) struct S7Blocks {
     /// The program the blocks were found in, and whether it declares either block.
     program: Option<(Header, bool)>,
     blocks: Vec<Block>,
+    /// What the runtime wrote into the blocks since it last took it, for a cycle trace (§12).
+    written: Vec<Written>,
 }
 
 impl S7Blocks {
     /// Before a scan, after the inputs: takes each block's new request, hands it to its
     /// connection in `connections`, and writes the outputs of the requests that ended (§6 items 2
-    /// to 5).
-    pub(super) fn apply(&mut self, program: &mut dyn ProgramWrite, connections: &Connections<'_>) {
+    /// to 5). With `record`, what it writes into the blocks is kept for [`Self::take_written`]
+    /// (§12).
+    pub(super) fn apply(
+        &mut self,
+        program: &mut dyn ProgramWrite,
+        connections: &Connections<'_>,
+        record: bool,
+    ) {
         if !self.find_blocks(&*program, connections) {
             return;
         }
         for block in &mut self.blocks {
-            block.apply(program, connections);
+            block.apply(program, connections, record.then_some(&mut self.written));
         }
+    }
+
+    /// What the runtime wrote into the blocks since the last call, oldest first: for each block,
+    /// the bytes it put into `Data`, then each output whose value it changed (§12 items 1 and 2).
+    pub(super) fn take_written(&mut self) -> Vec<Written> {
+        std::mem::take(&mut self.written)
     }
 
     /// The program stops: the requests are forgotten, as the connections close (§6 item 8). A
@@ -213,9 +241,36 @@ impl Block {
         }
     }
 
+    /// One scan of the block (see [`Self::scan`]). `written`, when given, takes what the runtime
+    /// wrote: the bytes into `Data`, then each output whose value changed (§12 items 1 and 2).
+    fn apply(
+        &mut self,
+        program: &mut dyn ProgramWrite,
+        connections: &Connections<'_>,
+        mut written: Option<&mut Vec<Written>>,
+    ) {
+        let before = written
+            .is_some()
+            .then(|| self.members.outputs().map(|(_, at)| read(&*program, at)));
+        self.scan(program, connections, written.as_deref_mut());
+        if let (Some(written), Some(before)) = (written, before) {
+            for ((name, at), old) in self.members.outputs().into_iter().zip(before) {
+                if read(&*program, at) != old {
+                    let path = format!("{}.{name}", self.path);
+                    written.push(Written::Output(SmolStr::new(path)));
+                }
+            }
+        }
+    }
+
     /// One scan of the block: the answer that shows is cleared once the program has called the
     /// block, a request that ended is shown, and a request that the calls noted is taken.
-    fn apply(&mut self, program: &mut dyn ProgramWrite, connections: &Connections<'_>) {
+    fn scan(
+        &mut self,
+        program: &mut dyn ProgramWrite,
+        connections: &Connections<'_>,
+        mut written: Option<&mut Vec<Written>>,
+    ) {
         let calls = count(&*program, self.members.calls);
         let requests = count(&*program, self.members.requests);
         let Some(seen) = self.requests_seen else {
@@ -235,14 +290,21 @@ impl Block {
             self.phase = Phase::Idle;
         }
         if let Phase::Running { connection, id } = self.phase.clone() {
-            self.take_outcome(program, connections, &connection, id, calls);
+            self.take_outcome(
+                program,
+                connections,
+                &connection,
+                id,
+                calls,
+                written.as_deref_mut(),
+            );
         }
         if requests != seen {
             self.requests_seen = Some(requests);
             // The body starts a request only while `Busy` is FALSE, so an edge that comes while
             // one runs is the program's own doing and starts nothing (§6 item 1).
             if !matches!(self.phase, Phase::Running { .. }) {
-                self.start(program, connections, calls);
+                self.start(program, connections, calls, written);
             }
         }
     }
@@ -255,6 +317,7 @@ impl Block {
         connection: &str,
         id: u64,
         calls: u32,
+        written: Option<&mut Vec<Written>>,
     ) {
         let Some((_, shared)) = connections.iter().find(|(name, _)| *name == connection) else {
             // The connection is gone: nothing will answer.
@@ -264,13 +327,19 @@ impl Block {
         };
         let outcome = shared.lock().blocks.outcome(id);
         if let Some(outcome) = outcome {
-            self.show(program, outcome, calls);
+            self.show(program, outcome, calls, written);
         }
     }
 
     /// Takes the request that the block's calls noted: refused at once, with its cause, or handed
     /// to the connection's worker (§6 items 2 and 3).
-    fn start(&mut self, program: &mut dyn ProgramWrite, connections: &Connections<'_>, calls: u32) {
+    fn start(
+        &mut self,
+        program: &mut dyn ProgramWrite,
+        connections: &Connections<'_>,
+        calls: u32,
+        written: Option<&mut Vec<Written>>,
+    ) {
         match self.asked(&*program, connections) {
             Ok(Asked {
                 connection,
@@ -285,7 +354,7 @@ impl Block {
                     id,
                 };
             }
-            Err(failure) => self.show(program, Err(failure), calls),
+            Err(failure) => self.show(program, Err(failure), calls, written),
         }
     }
 
@@ -362,9 +431,16 @@ impl Block {
     /// Shows how the request ended (§6 item 5): `Busy` is FALSE, and `Done` is TRUE, with a get's
     /// bytes in `Data` and their number in `Received`; or `Error` is TRUE with the cause and its
     /// words. They show until the program has called the block, whose count of calls is `calls`.
-    fn show(&mut self, program: &mut dyn ProgramWrite, outcome: Outcome, calls: u32) {
+    /// `written`, when given, takes a get's bytes, by the variable that `Data` names (§12 item 2).
+    fn show(
+        &mut self,
+        program: &mut dyn ProgramWrite,
+        outcome: Outcome,
+        calls: u32,
+        written: Option<&mut Vec<Written>>,
+    ) {
         let outcome = match outcome {
-            Ok(bytes) if !self.puts => self.deliver(program, &bytes),
+            Ok(bytes) if !self.puts => self.deliver(program, &bytes, written),
             Ok(_) => Ok(()),
             Err(failure) => Err(failure),
         };
@@ -395,8 +471,15 @@ impl Block {
     }
 
     /// Writes a get's `bytes` into `Data`, from its first element, and their number into
-    /// `Received`; `Data` out of reach, or shorter than the bytes now, fails the request.
-    fn deliver(&self, program: &mut dyn ProgramWrite, bytes: &[u8]) -> Result<(), Failure> {
+    /// `Received`; `Data` out of reach, or shorter than the bytes now, fails the request. `written`,
+    /// when given, takes the bytes as a write of part of the variable that `Data` names, from its
+    /// first element (§12 item 2).
+    fn deliver(
+        &self,
+        program: &mut dyn ProgramWrite,
+        bytes: &[u8],
+        written: Option<&mut Vec<Written>>,
+    ) -> Result<(), Failure> {
         let data = buffer_at(&*program, self.members.data).map_err(|why| no_data(why.why()))?;
         if bytes.len() > data.len {
             return Err(bad_length(&format!(
@@ -407,6 +490,17 @@ impl Block {
         }
         if !program.write_bytes(data.area, data.offset, bytes) {
             return Err(no_data(OutOfReach::OutsideArea.why()));
+        }
+        // A checked reference names the whole of a declared array of bytes, as truST's pointers are
+        // typed and have no arithmetic (specification 02 §4.2), so its variable is found.
+        if let Some(written) = written
+            && let Some((path, type_name)) = buffer_variable(&*program, data)
+        {
+            written.push(Written::Bytes {
+                path,
+                type_name,
+                bytes: bytes.to_vec(),
+            });
         }
         let received = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
         write(program, self.members.received, Value::UDInt(received));

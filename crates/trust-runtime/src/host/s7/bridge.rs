@@ -66,7 +66,14 @@ impl Bridge {
 
     /// Before a scan, after the inputs: the points' qualities and the read points' values reach
     /// the program (§5 items 3 and 5).
-    pub(crate) fn apply_inputs(&self, variables: &mut dyn CompiledVariables) {
+    ///
+    /// `changed`, when given, takes the name of each global whose value the runtime changed, a
+    /// point's quality before its value, for a cycle trace (§12 item 3).
+    pub(crate) fn apply_inputs(
+        &self,
+        variables: &mut dyn CompiledVariables,
+        mut changed: Option<&mut Vec<SmolStr>>,
+    ) {
         let now = self.shared.now_ms();
         let readings: Vec<_> = {
             let state = self.shared.lock();
@@ -83,9 +90,7 @@ impl Bridge {
                     SmolStr::new(name),
                     value,
                 )));
-                // A global that the program no longer declares, after an online change, is left
-                // as it is: the binding was checked when the program started.
-                let _ = variables.write_named(target.name(), &quality);
+                put(variables, target.name(), &quality, changed.as_deref_mut());
             }
             if binding.access == Access::Read
                 && reading.quality == Quality::Good
@@ -93,7 +98,12 @@ impl Bridge {
                     .bytes
                     .and_then(|bytes| values::decode(binding.ty, &bytes))
             {
-                let _ = variables.write_named(binding.target.name(), &value);
+                put(
+                    variables,
+                    binding.target.name(),
+                    &value,
+                    changed.as_deref_mut(),
+                );
             }
         }
     }
@@ -124,6 +134,40 @@ impl Bridge {
         if changed {
             self.shared.notify();
         }
+    }
+}
+
+/// Writes `value` into the global `name`. A global that the program no longer declares, after an
+/// online change, is left as it is: the binding was checked when the program started. `changed`,
+/// when given, takes `name` when the write changed what the global holds (§12 item 3).
+fn put(
+    variables: &mut dyn CompiledVariables,
+    name: &str,
+    value: &Value,
+    changed: Option<&mut Vec<SmolStr>>,
+) {
+    let held = changed
+        .is_some()
+        .then(|| variables.read_named(name).ok())
+        .flatten();
+    if variables.write_named(name, value).is_err() {
+        return;
+    }
+    if let (Some(changed), Some(held)) = (changed, held)
+        && !same(&held, value)
+    {
+        changed.push(SmolStr::new(name));
+    }
+}
+
+/// Whether `held` and `written` are the same value of the global: for a quality, the same member
+/// of its enumeration, whatever name the type is given.
+fn same(held: &Value, written: &Value) -> bool {
+    match (held, written) {
+        (Value::Enum(held), Value::Enum(written)) => {
+            held.numeric_value() == written.numeric_value()
+        }
+        _ => held == written,
     }
 }
 

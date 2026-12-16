@@ -12,6 +12,7 @@ use trust_runtime_services::events::S7Record;
 
 use super::program_access::ProgramWrite;
 use super::s7_blocks::S7Blocks;
+use super::socket_subsystem::Written;
 use crate::error::RuntimeError;
 use crate::s7::{self, AllowList, Binding, Bridge, S7Connection, S7LinkStatus, Shared};
 
@@ -67,7 +68,8 @@ impl S7Subsystem {
 
     /// Before a scan, after the inputs: starts the workers of connections that do not run,
     /// replaces a worker that stopped (§7 item 6), and gives the program the points' qualities and
-    /// the read points' values (§5 items 3 and 5).
+    /// the read points' values (§5 items 3 and 5). With `record`, the globals whose value it
+    /// changed, a point's quality before its value, for a cycle trace (§12 item 3).
     ///
     /// # Errors
     ///
@@ -75,22 +77,27 @@ impl S7Subsystem {
     pub(super) fn apply_inputs(
         &mut self,
         variables: &mut dyn CompiledVariables,
-    ) -> Result<(), RuntimeError> {
+        record: bool,
+    ) -> Result<Vec<Written>, RuntimeError> {
+        let mut changed = Vec::new();
         for connection in &mut self.connections {
             if connection.running.is_none() {
                 connection.running = Some(Running::start(connection, &self.allow)?);
             }
             if let Some(running) = &mut connection.running {
                 running.replace_a_stopped_worker(&connection.config, &self.allow)?;
-                running.bridge.apply_inputs(variables);
+                running
+                    .bridge
+                    .apply_inputs(variables, record.then_some(&mut changed));
             }
         }
-        Ok(())
+        Ok(changed.into_iter().map(Written::Output).collect())
     }
 
     /// Before a scan, after the connections' workers started: takes the requests that the program's
-    /// blocks noted, hands them to their connections, and shows the answers that came (§6).
-    pub(super) fn apply_blocks(&mut self, program: &mut dyn ProgramWrite) {
+    /// blocks noted, hands them to their connections, and shows the answers that came (§6). With
+    /// `record`, what it writes into the blocks is kept for [`Self::take_written`] (§12).
+    pub(super) fn apply_blocks(&mut self, program: &mut dyn ProgramWrite, record: bool) {
         let connections: Vec<(&str, &Arc<Shared>)> = self
             .connections
             .iter()
@@ -99,7 +106,13 @@ impl S7Subsystem {
                 Some((connection.config.name.as_str(), running.bridge.shared()))
             })
             .collect();
-        self.blocks.apply(program, &connections);
+        self.blocks.apply(program, &connections, record);
+    }
+
+    /// What the runtime wrote into the blocks since the last call, oldest first: for each block,
+    /// the bytes it put into `Data`, then each output whose value it changed (§12 items 1 and 2).
+    pub(super) fn take_written(&mut self) -> Vec<Written> {
+        self.blocks.take_written()
     }
 
     /// After a scan, before the outputs: hands the worker the write points' new values (§5 item 4).
@@ -246,5 +259,7 @@ impl Running {
     }
 }
 
+#[cfg(test)]
+mod replay_tests;
 #[cfg(test)]
 mod tests;
