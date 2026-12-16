@@ -496,14 +496,26 @@ fn resolve_git_dependency(
                         });
                     }
                 }
-            } else if let Some(super::DependencyLockEntry::Git { url, rev }) = lock_entry {
-                if url.trim() == git.url.trim() {
-                    super::RevisionSelector::Rev(rev.clone())
-                } else {
-                    super::RevisionSelector::DefaultHead
-                }
             } else {
-                super::RevisionSelector::DefaultHead
+                match lock_entry {
+                    Some(super::DependencyLockEntry::Git { url, rev })
+                        if url.trim() == git.url.trim() =>
+                    {
+                        super::RevisionSelector::Rev(rev.clone())
+                    }
+                    // Offline resolution takes only a pinned or locked commit (specification 14):
+                    // the default branch as the cache last fetched it is no commit to build.
+                    _ if build.dependencies_offline => {
+                        return Err(super::DependencyResolutionIssue {
+                            code: "L007",
+                            dependency: dependency_name.to_string(),
+                            message: format!(
+                                "Dependency '{dependency_name}' names no `rev`, `tag` or `branch`, and the lock file records no commit for it: offline mode takes only a pinned or locked commit"
+                            ),
+                        });
+                    }
+                    _ => super::RevisionSelector::DefaultHead,
+                }
             }
         }
         _ => {

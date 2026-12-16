@@ -215,3 +215,55 @@ fn a_new_lock_replaces_the_previous_one_whole() {
 
     fs::remove_dir_all(root).ok();
 }
+
+/// Specification 14: offline mode "requires the named cache plus a matching full commit from the
+/// lock or explicit revision and reports `L007` when the source or revision is unavailable". An
+/// entry with no `rev`, `tag` or `branch` resolves online to the repository's default branch, its
+/// second commit (version 2.0.0), and the lock records it. Offline, it resolves to that commit
+/// while the lock records it, and leaves the lock byte for byte; without the lock it is `L007`
+/// naming the dependency, and nothing is written. Catches an offline resolution that takes the
+/// default branch as the cache last fetched it (before checklist G708).
+#[test]
+fn offline_resolution_of_an_unpinned_dependency_takes_only_its_locked_commit() {
+    let root = temp_dir("trust-runtime-deps-unpinned");
+    let (_first, second) = package_repository(&root.join("repos/lib"));
+    fs::write(
+        root.join("trust-lsp.toml"),
+        format!(
+            "[dependencies]\nLib = {{ git = '{}' }}\n",
+            git_source(&root.join("repos/lib"))
+        ),
+    )
+    .expect("write the settings");
+
+    let (online, issues) = resolve(&root, false);
+    assert!(issues.is_empty(), "online: {issues:?}");
+    assert_eq!(online[0].version.as_deref(), Some("2.0.0"));
+    let lock = root.join("trust-lsp.lock");
+    let locked = fs::read(&lock).expect("an online resolution writes the lock");
+
+    let (offline, issues) = resolve(&root, true);
+    assert!(issues.is_empty(), "offline with the lock: {issues:?}");
+    assert_eq!(offline[0].version.as_deref(), Some("2.0.0"));
+    assert_eq!(git(&offline[0].path, &["rev-parse", "HEAD"]), second);
+    assert_eq!(fs::read(&lock).expect("read the lock"), locked);
+
+    fs::remove_file(&lock).expect("remove the lock");
+    let (offline, issues) = resolve(&root, true);
+    assert!(offline.is_empty(), "nothing resolves: {offline:?}");
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(
+        (issues[0].code, issues[0].dependency.as_str()),
+        ("L007", "Lib")
+    );
+    assert!(
+        issues[0]
+            .message
+            .contains("names no `rev`, `tag` or `branch`, and the lock file records no commit"),
+        "{}",
+        issues[0].message
+    );
+    assert!(!lock.exists(), "an offline resolution writes no lock");
+
+    fs::remove_dir_all(root).ok();
+}

@@ -1305,8 +1305,12 @@ Offline mode performs no clone, fetch, checkout that changes the cached
 worktree, or other network access. It requires the named cache plus a matching
 full commit from the lock or explicit revision and reports `L007` when the
 source or revision is unavailable, or when the cache's checkout is at another
-commit. (16 December 2026, checklist G627: offline resolution checked out the
-commit and, unlocked, rewrote the lock.) Normal online mode may populate or refresh
+commit. An explicit revision is the entry's `rev`, `tag` or `branch`, which
+offline mode takes from the cache as it was last fetched; an entry without one
+takes its commit from the lock, and without a lock entry it is `L007`. (16
+December 2026, checklist G627: offline resolution checked out the commit and,
+unlocked, rewrote the lock; checklist G708: an entry without a revision or lock
+entry took the default branch as the cache last fetched it.) Normal online mode may populate or refresh
 the deterministic `.trust-lsp/deps/git/<sanitized-name>-<url-hash>` cache.
 Cache directory names are stable across processes and do not contain path
 separators or credentials.
