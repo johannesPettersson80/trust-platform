@@ -559,6 +559,26 @@ fn a_saved_actuator_keeps_what_the_editor_does_not_manage() {
 }
 
 #[test]
+fn a_saved_per_command_actuator_list_is_kept_as_saved() {
+    // Specification 47 §13.2 (checklist G619): a saved `[[plants.actuators]]` list, one actuator
+    // per command source (specification 46 §3.4), is a field the editor does not manage. Save keeps
+    // it as saved and writes no `actuator` beside it while the Actuator section is empty; a value
+    // entered in the section is saved as `actuator` beside the list, which the runtime's check of
+    // the candidate then refuses (`declare plants.actuator or plants.actuators, not both`). Catches
+    // the list dropped, emptied or rewritten by a Save.
+    let list = json!([{"minimum": 0, "maximum": 100, "rate_up_per_s": 5, "lag_s": 2}]);
+    let mut value = first_order();
+    value["preservedConfiguration"] = json!({"actuators": list, "validity": 1});
+    let saved = candidate::candidate(&draft(value.clone()));
+    assert_eq!(saved["actuators"], list);
+    assert_eq!(saved.get("actuator"), None, "an empty section writes none");
+    value["actuator"] = json!({"maximum": 80});
+    let saved = candidate::candidate(&draft(value));
+    assert_eq!(saved["actuators"], list, "the list stays as saved");
+    assert_eq!(saved["actuator"], json!({"maximum": 80}));
+}
+
+#[test]
 fn fields_the_editor_does_not_manage_survive_saving() {
     // Specification 47 §13.2: fields outside the editor (model validity) survive projection and
     // serialization unchanged, and an editable field is never restored from the saved extras.

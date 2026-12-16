@@ -752,9 +752,15 @@ includes the keys of the saved actuator that the Actuator section does not
 manage, such as its `kind` and minimum on and off times: Save keeps them and
 takes the section's fields from the draft (2 November 2026: saving a reopened
 on-off actuator deleted it).
-This does not add support for new runtime configuration fields. In particular,
-the current runtime accepts one scalar actuator configuration, not a serialized
-per-channel `actuators` array.
+This does not add support for new runtime configuration fields. The Actuator
+section edits the one actuator of a plant with one command source
+(`[plants.actuator]`, specification 46 §3.4). A saved per-command list,
+`[[plants.actuators]]`, is a field that the editor does not manage: Save keeps
+it as saved, and the section shows none of its values. A value entered in the
+section beside such a list is saved as `[plants.actuator]`, and the runtime's
+check of the candidate refuses the two forms together, so nothing is written.
+(16 December 2026, checklist G619: this section said that the runtime takes no
+per-command list; it takes one, specification 46 §3.4.)
 
 When the runtime is stopped, a successful result shall read `Saved` and the
 configured node shall replace the draft. When a runtime is active, a
