@@ -657,7 +657,9 @@ fn slow_points(access: Access) -> (Controller, Vec<Point>) {
 fn a_stop_while_the_types_are_learned_ends_after_the_request_in_flight() {
     let (controller, points) = slow_points(Access::Read);
     let mut rig = Rig::new(controller, NORMAL, &points);
-    wait_until("the first type", || rig.controller.count("read_tag P1") == 1);
+    wait_until("the first type", || {
+        rig.controller.count("read_tag P1") == 1
+    });
     let started = Instant::now();
     assert!(rig.worker.shutdown(), "the worker ended");
     let took = started.elapsed();
@@ -677,7 +679,9 @@ fn a_stop_while_the_types_are_learned_ends_after_the_request_in_flight() {
 fn a_stop_while_values_are_written_sends_no_further_write() {
     let (controller, points) = slow_points(Access::Write);
     let mut rig = Rig::new(controller, NORMAL, &points);
-    rig.until("the first write", |rig| rig.controller.count("write_tag P1") == 1);
+    rig.until("the first write", |rig| {
+        rig.controller.count("write_tag P1") == 1
+    });
     let started = Instant::now();
     assert!(rig.worker.shutdown(), "the worker ended");
     let took = started.elapsed();

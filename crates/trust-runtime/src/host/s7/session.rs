@@ -474,7 +474,9 @@ fn connect(
             Ok(stream) => {
                 return match stream.set_nodelay(true).and_then(|()| keep_alive(&stream)) {
                     Ok(()) => Ok((stream, to)),
-                    Err(error) => Err(Failure::other("set the connection's options", &error).into()),
+                    Err(error) => {
+                        Err(Failure::other("set the connection's options", &error).into())
+                    }
                 };
             }
             Err(Opening::Closing) => return Err(Interrupt::Closing),

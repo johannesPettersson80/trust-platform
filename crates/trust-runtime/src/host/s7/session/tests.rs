@@ -416,8 +416,7 @@ fn closing_ends_a_wait_for_an_answer() {
 #[cfg(target_os = "linux")]
 fn full_listener() -> (socket2::Socket, SocketAddrV4, [TcpStream; 2]) {
     use socket2::{Domain, Protocol, Socket, Type};
-    let listener =
-        Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).expect("a socket");
+    let listener = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).expect("a socket");
     listener
         .bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())
         .expect("an address");
@@ -483,7 +482,13 @@ fn an_opening_whose_handshake_waits_past_a_slice_connects() {
     let took = started.elapsed();
     let (listener, _queued) = freeing.join().expect("the queue has room");
     let (_taken, from) = listener.accept().expect("this connection");
-    assert_eq!(from.as_socket(), Some(opened.local_addr().expect("its address")));
-    assert!(took >= Duration::from_millis(800), "the first SYN's attempt: {took:?}");
+    assert_eq!(
+        from.as_socket(),
+        Some(opened.local_addr().expect("its address"))
+    );
+    assert!(
+        took >= Duration::from_millis(800),
+        "the first SYN's attempt: {took:?}"
+    );
     drop(fillers);
 }
