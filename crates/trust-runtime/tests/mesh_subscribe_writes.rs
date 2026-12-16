@@ -72,7 +72,7 @@ fn a_sample_writes_the_variable_member_or_element_that_its_subscription_names() 
 }
 
 /// Specification 11, "Data sharing": a sample for a constant is refused, and the constant keeps
-/// its value (IEC 61131-3 §6.5.6, `CONSTANT`). Worked by hand: a sample of 9 for `Main.Limit`,
+/// its value (IEC 61131-3 §6.5.4, `CONSTANT`). Worked by hand: a sample of 9 for `Main.Limit`,
 /// declared `Limit : INT := 5` in `VAR CONSTANT`, leaves 5, and the sample beside it for
 /// `Main.Speed` is still written. Catches a sample that overwrites a constant, as until 12
 /// December 2026, and a refusal that drops the other samples of the same update.

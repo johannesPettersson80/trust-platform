@@ -1,7 +1,6 @@
 use super::const_utils::*;
 use super::*;
 use crate::symbols::EnumValueResolution;
-use crate::types::POINTER_REFERENCE_HANDLE_SIZE_BYTES;
 
 impl SymbolCollector<'_> {
     pub(super) fn evaluate_constants(&mut self) {
@@ -303,153 +302,10 @@ impl SymbolCollector<'_> {
         }
     }
 
+    /// The bytes that `SIZEOF` gives for a value of type `type_id` (specification 29 §1), by the
+    /// layout that the symbol table keeps for the editor too.
     pub(super) fn sizeof_type_bytes(&self, type_id: TypeId) -> Option<u64> {
-        let mut stack = Vec::new();
-        self.sizeof_type_bytes_inner(type_id, &mut stack)
-    }
-
-    fn sizeof_type_bytes_inner(&self, type_id: TypeId, stack: &mut Vec<TypeId>) -> Option<u64> {
-        if stack.contains(&type_id) {
-            return None;
-        }
-        stack.push(type_id);
-
-        let ty = self.table.type_by_id(type_id)?;
-        let result = match ty {
-            Type::Alias { target, .. } => self.sizeof_type_bytes_inner(*target, stack),
-            Type::Subrange { base, .. } => self.sizeof_type_bytes_inner(*base, stack),
-            Type::Enum { base, .. } => self.sizeof_type_bytes_inner(*base, stack),
-            Type::Array {
-                element,
-                dimensions,
-            } => {
-                if dimensions
-                    .iter()
-                    .any(|(lower, upper)| *lower == 0 && *upper == i64::MAX)
-                {
-                    None
-                } else {
-                    let element_size = self.sizeof_type_bytes_inner(*element, stack)?;
-                    let len = dimensions.iter().try_fold(1u64, |total, (lower, upper)| {
-                        let len = upper.checked_sub(*lower)?.checked_add(1)?;
-                        let len = u64::try_from(len).ok()?;
-                        total.checked_mul(len)
-                    })?;
-                    element_size.checked_mul(len)
-                }
-            }
-            Type::Struct { fields, .. } => {
-                if fields.iter().any(|field| field.address.is_some()) {
-                    let mut end = 0u128;
-                    for field in fields {
-                        let address = field.address.as_deref()?;
-                        let resolved = self.table.resolve_alias_type(field.type_id);
-                        let width = if matches!(self.table.type_by_id(resolved), Some(Type::Bool)) {
-                            1
-                        } else {
-                            u128::from(self.sizeof_type_bytes_inner(field.type_id, stack)?)
-                                .checked_mul(8)?
-                        };
-                        let (_, field_end) =
-                            super::types::relative_address_bit_interval(address, width)?;
-                        end = end.max(field_end);
-                    }
-                    u64::try_from(end.div_ceil(8)).ok()
-                } else {
-                    // A packed structure is laid out by its pack mode (specification 02 §3.5.2),
-                    // and any other at natural alignment, its padding included (specification 29
-                    // §1).
-                    let mode = self
-                        .table
-                        .struct_pack(type_id)
-                        .unwrap_or(crate::types::NATURAL_PACK_MODE);
-                    let mut members = Vec::with_capacity(fields.len());
-                    for field in fields {
-                        members.push((
-                            self.sizeof_type_bytes_inner(field.type_id, stack)?,
-                            self.sizeof_alignment(field.type_id)?,
-                        ));
-                    }
-                    crate::types::packed_layout(&members, mode).map(|layout| layout.size)
-                }
-            }
-            Type::Union { variants, .. } => {
-                let mut max = 0u64;
-                for variant in variants {
-                    max = max.max(self.sizeof_type_bytes_inner(variant.type_id, stack)?);
-                }
-                Some(max)
-            }
-            Type::String {
-                max_len: Some(max_len),
-            } => Some(u64::from(*max_len)),
-            Type::WString {
-                max_len: Some(max_len),
-            } => u64::from(*max_len).checked_mul(2),
-            Type::Pointer { .. } | Type::Reference { .. } => {
-                Some(POINTER_REFERENCE_HANDLE_SIZE_BYTES)
-            }
-            Type::FunctionBlock { .. }
-            | Type::Class { .. }
-            | Type::Interface { .. }
-            | Type::String { max_len: None }
-            | Type::WString { max_len: None } => None,
-            _ => ty.bit_size().map(|bits| u64::from(bits.div_ceil(8))),
-        };
-
-        let _ = stack.pop();
-        result
-    }
-
-    /// The alignment a member of type `type_id` keeps in a structure (specification 02 §3.5.2,
-    /// specification 29 §1): an elementary value's size, 1 for a `STRING`, 2 for a `WSTRING`, the
-    /// address width for a reference or a pointer, an array's element's, a structure's largest
-    /// member alignment, at most its own pack mode's, and 1 for a `STRUCT OVERLAP`.
-    fn sizeof_alignment(&self, type_id: TypeId) -> Option<u64> {
-        let mut stack = Vec::new();
-        self.sizeof_alignment_inner(type_id, &mut stack)
-    }
-
-    fn sizeof_alignment_inner(&self, type_id: TypeId, stack: &mut Vec<TypeId>) -> Option<u64> {
-        if stack.contains(&type_id) {
-            return None;
-        }
-        stack.push(type_id);
-
-        let result = match self.table.type_by_id(type_id)? {
-            Type::Alias { target, .. } => self.sizeof_alignment_inner(*target, stack),
-            Type::Subrange { base, .. } | Type::Enum { base, .. } => {
-                self.sizeof_alignment_inner(*base, stack)
-            }
-            Type::Array { element, .. } => self.sizeof_alignment_inner(*element, stack),
-            // An overlap is held as the bytes of its backing, where its members' relative
-            // addresses place them, so it lies at the next byte wherever it is held
-            // (specification 29 §1; specification 34 MEM-12).
-            Type::Struct { .. } if self.table.is_overlapping_struct_type(type_id) => Some(1),
-            Type::Struct { fields, .. } => {
-                let mut align = 1;
-                for field in fields {
-                    align = align.max(self.sizeof_alignment_inner(field.type_id, stack)?);
-                }
-                Some(match self.table.struct_pack(type_id) {
-                    Some(mode) => align.min(crate::types::pack_alignment(mode)),
-                    None => align,
-                })
-            }
-            Type::Union { variants, .. } => {
-                let mut align = 1;
-                for variant in variants {
-                    align = align.max(self.sizeof_alignment_inner(variant.type_id, stack)?);
-                }
-                Some(align)
-            }
-            Type::String { .. } => Some(1),
-            Type::WString { .. } => Some(2),
-            _ => self.sizeof_type_bytes(type_id),
-        };
-
-        let _ = stack.pop();
-        result
+        self.table.size_in_bytes(type_id)
     }
 
     pub(super) fn try_resolve_const_value(
