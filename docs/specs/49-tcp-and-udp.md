@@ -800,7 +800,10 @@ to trace a block's communication in the runtime, always, for every block, on eve
        <Host> within <Timeout>.`
      - `list`: `[runtime.sockets] connect does not allow <Host>:<Port>; add "<Host>:<Port>" to
        it.`, `<address> is a broadcast address; name it in [runtime.sockets] connect.`, or
-       `<address> is no address to reach.`, as the §7 text that the step gives.
+       `<address> is no address to reach.`, as the §7 text that the step gives. A `Host` that is
+       no IPv4 address and no host name, such as the mistyped `10.0.0.256`, has no entry to add,
+       since `runtime.toml` would refuse it (§3 item 4): `<Host> is no IPv4 address or host name,
+       so no entry of [runtime.sockets] connect can allow it; correct the block's Host.`
      - `route`: `No network of this computer reaches <address>: check its cable or Wi-Fi, its
        address and network mask, and its gateway.`
      - `port`: `Nothing listens on port <port> <protocol> of <address>: the host refused the test
@@ -877,12 +880,37 @@ to trace a block's communication in the runtime, always, for every block, on eve
      Nothing listens on port 4001 of 10.0.1.7: the host refused the test connection in 1 ms.
      ```
 5. **Before the program runs:** the language server and `trust-runtime build` warn when the
-   project's `runtime.toml` does not allow a block's address, naming the entry to add.
+   project's `runtime.toml` does not allow a block's address, naming the entry to add. The
+   warning is the sentence `ctl diagnose` gives as the cause of that refusal (item 4), with the
+   code `sockets`.
    - They check an address written as literals, in the block's call or in its instance's initial
      values: a client's `Host` and `Port`; a server's `LocalHost` and `Port`; and a UDP socket's
-     `LocalHost`, `LocalPort`, `RemoteHost` and `RemotePort`.
+     `LocalHost`, `LocalPort`, `RemoteHost` and `RemotePort`. A block that extends one of these
+     blocks is checked as the block it extends.
+   - Each call of a block is checked with the inputs it gives. For an input it does not give,
+     they take the instance's initial value, or else the input's declared initial value.
+   - They read those initial values only for an instance that a variable holds itself, in a
+     program, a function, a method or a global list. Elsewhere the initial value may come from
+     another declaration, so a call is checked only with the inputs it gives: for an array
+     element, a member of a function block or a class, a parameter, an external variable, and a
+     variable whose name the path of a `VAR_CONFIG` entry holds (specification 02 §3.5).
+   - A call that gives an input by its position, without the input's name, is not checked.
+   - A call is checked when each part of the address is a literal there. A client's `Host` and
+     `Port` must both be written, since the declared `''` and `0` are no address. A server's
+     `Port` must be written; its `LocalHost` may be left empty, which means every interface (§5).
    - They do not resolve names. So they give no warning for a host name when an address or a
      network entry names the same port.
+   - A project without `runtime.toml` gets none of these warnings: no file names its lists.
+   - The language server shows each warning at the call. It reads the `runtime.toml` of the
+     nearest folder above the source that holds one, as the file is saved, which is the file the
+     build and the runtime read, and checks the sources again when that file changes on disk
+     (`workspace/didChangeWatchedFiles`, specification 14 §7.6.4). It checks each source as it
+     is open, with the declarations of its project's other files.
+   - `trust-runtime build` prints each on a line of its own as it prints an error of the
+     sources, `<file>:<line>:<column>: warning[sockets]: <message>`, and lists it among its issues
+     in JSON (`--json`), from the call's first token to its last (specification 11 §6.8.1d).
+   - They are warnings. The build goes on and the program runs; the block is refused until the
+     list allows its address (§7).
    - An address the program computes is checked when the block uses it (§3).
 6. **A dead connection shows within 45 seconds:**
    - A TCP connection that has carried nothing for `KeepAlive` is probed. `KeepAlive` is 30 s
@@ -1134,8 +1162,10 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      - a server's steps give its entry, its port and its client, and test nothing;
      - `ctl diagnose` prints the steps and the cause and ends with 0 or 1, and a link that no
        block has is refused;
-   - **Build:** the build warns about a literal host that `[runtime.sockets]` does not allow, and
-     not about one it allows (§8 item 5);
+   - **Build:** the build and the language server warn about a literal address that
+     `[runtime.sockets]` does not allow, and not about one it allows, a host name that an address
+     entry's port might allow, or an address the program computes; the language server checks
+     again when `runtime.toml` changes (§8 item 5);
    - **Keep-alive:**
      - on Linux, the options the operating system reports back are those of §8 item 6 for
        `KeepAlive` values `T#30s`, `T#1500ms` (rounded up to 2 s) and `T#0s`;

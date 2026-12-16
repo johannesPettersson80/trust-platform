@@ -94,7 +94,7 @@ fn analyze_source_files(
             let label = label_errors.then(|| source_label(source, idx));
             for diagnostic in syntax_diagnostics(&source.text, parse.errors()) {
                 let placed = source_diagnostic(source, &diagnostic);
-                parse_errors.push(error_line(label.as_deref(), &placed));
+                parse_errors.push(placed.report_line(label.as_deref()));
                 located.push(placed);
             }
         }
@@ -126,7 +126,7 @@ fn analyze_source_files(
         let label = label_errors.then(|| source_label(&sources[idx], idx));
         for diag in diagnostics.iter().filter(|diag| diag.is_error()) {
             let placed = source_diagnostic(&sources[idx], diag);
-            diagnostics_errors.push(error_line(label.as_deref(), &placed));
+            diagnostics_errors.push(placed.report_line(label.as_deref()));
             located.push(placed);
         }
     }
@@ -814,21 +814,6 @@ fn position(text: &str, offset: usize) -> (u32, u32) {
     (
         u32::try_from(line).unwrap_or(u32::MAX),
         u32::try_from(column).unwrap_or(u32::MAX),
-    )
-}
-
-/// A diagnostic as the compile error's text gives it, a line of its own:
-/// `<label>:<line>:<column>: <severity>[<code>]: <message>` at its start, without the label when
-/// the errors are not labelled (specification 11 §6.8.1d).
-fn error_line(label: Option<&str>, diagnostic: &SourceDiagnostic) -> String {
-    let place = format!("{}:{}", diagnostic.line, diagnostic.column);
-    let place = match label {
-        Some(label) => format!("{label}:{place}"),
-        None => place,
-    };
-    format!(
-        "{place}: {}[{}]: {}",
-        diagnostic.severity, diagnostic.code, diagnostic.message
     )
 }
 

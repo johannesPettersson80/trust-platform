@@ -800,5 +800,89 @@ fn a_server_that_cannot_listen_says_why() {
     );
 }
 
+/// §8 item 5: the build's warning for a client's `Host` and `Port` written as literals is the cause
+/// that the list step gives (item 4), and there is none for an address an entry allows or a name
+/// that only resolving could tell. Catches a warning about an allowed address, a name refused at
+/// build time while an address entry names its port, and an entry advised that `runtime.toml`
+/// would refuse.
+#[test]
+fn a_literal_client_address_is_warned_as_the_list_step_words_it() {
+    // §3's example lists, with a network entry for port 4001.
+    let allow = lists(
+        &[
+            "10.0.0.5:44818",
+            "10.0.1.0/24:4001",
+            "plc7.plant.local:48898",
+            "10.0.1.255:2222",
+        ],
+        &[],
+    );
+    assert_eq!(connect_warning(&allow, "10.0.0.5", 44818), None);
+    assert_eq!(connect_warning(&allow, "10.0.1.9", 4001), None);
+    assert_eq!(connect_warning(&allow, "PLC7.Plant.Local.", 48898), None);
+    assert_eq!(
+        connect_warning(&allow, "scale.plant.local", 4001),
+        None,
+        "an address entry names port 4001, so only resolving the name could tell"
+    );
+    assert_eq!(
+        connect_warning(&allow, "10.0.0.7", 4001).as_deref(),
+        Some(
+            "[runtime.sockets] connect does not allow 10.0.0.7:4001; add \"10.0.0.7:4001\" to it."
+        )
+    );
+    assert_eq!(
+        connect_warning(&allow, "scale.plant.local", 4002).as_deref(),
+        Some(
+            "[runtime.sockets] connect does not allow scale.plant.local:4002; add \
+             \"scale.plant.local:4002\" to it."
+        )
+    );
+    assert_eq!(
+        connect_warning(&allow, "10.0.1.255", 4001).as_deref(),
+        Some("10.0.1.255 is a broadcast address; name it in [runtime.sockets] connect.")
+    );
+    assert_eq!(
+        connect_warning(&allow, "0.0.0.0", 4001).as_deref(),
+        Some("0.0.0.0 is no address to reach.")
+    );
+    assert_eq!(
+        connect_warning(&allow, "10.0.0.256", 4001).as_deref(),
+        Some(
+            "10.0.0.256 is no IPv4 address or host name, so no entry of [runtime.sockets] connect \
+             can allow it; correct the block's Host."
+        )
+    );
+}
+
+/// §8 item 5: the build's warning for a server's `LocalHost` and `Port` written as literals is the
+/// cause that the list step gives (item 4). Catches a warning about a port that a port entry
+/// allows on every interface, and an empty `LocalHost` taken for an address.
+#[test]
+fn a_literal_server_address_is_warned_as_the_list_step_words_it() {
+    let allow = lists(&[], &["2000", "192.168.10.5:2010"]);
+    assert_eq!(listen_warning(&allow, "", 2000), None);
+    assert_eq!(listen_warning(&allow, "192.168.10.5", 2000), None);
+    assert_eq!(listen_warning(&allow, "192.168.10.5", 2010), None);
+    assert_eq!(
+        listen_warning(&allow, "", 2010).as_deref(),
+        Some("[runtime.sockets] listen does not allow port 2010; add 2010 to it.")
+    );
+    assert_eq!(
+        listen_warning(&allow, "192.168.10.6", 2010).as_deref(),
+        Some(
+            "[runtime.sockets] listen does not allow 192.168.10.6:2010; add \
+             \"192.168.10.6:2010\" to it."
+        )
+    );
+    assert_eq!(
+        listen_warning(&allow, "0.0.0.0", 2000).as_deref(),
+        Some(
+            "Not allowed: LocalHost 0.0.0.0 is no address of this computer; leave LocalHost empty \
+             for every interface."
+        )
+    );
+}
+
 #[path = "udp_tests.rs"]
 mod udp;

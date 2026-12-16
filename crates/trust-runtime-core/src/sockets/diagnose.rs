@@ -12,7 +12,7 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 use super::cause::{peer, port_named, Cause, Failure};
 use super::client::{BlockKind, LinkState};
 use super::history::{bytes, Counts};
-use super::{AddressCheck, NameCheck, SocketAllowList};
+use super::{AddressCheck, ConnectEntry, NameCheck, SocketAllowList};
 use crate::datetime::civil_from_days;
 
 /// What the scans last showed of a block, which its diagnosis tests.
@@ -632,8 +632,16 @@ fn address_refusal(refusal: AddressCheck, address: Ipv4Addr, port: u16) -> (Stri
     }
 }
 
-/// The cause for a `Host` and `Port` that no entry of `connect` allows: the entry to add.
+/// The cause for a `Host` and `Port` that no entry of `connect` allows: the entry to add, or, for a
+/// `Host` that is no IPv4 address and no host name, whose entry `runtime.toml` would refuse, that
+/// the block's `Host` is to be corrected.
 fn missing_entry(host: &str, port: u16) -> String {
+    if format!("{host}:{port}").parse::<ConnectEntry>().is_err() {
+        return format!(
+            "{host} is no IPv4 address or host name, so no entry of [runtime.sockets] connect \
+             can allow it; correct the block's Host."
+        );
+    }
     format!(
         "[runtime.sockets] connect does not allow {}; add \"{host}:{port}\" to it.",
         peer(host, port)
@@ -682,6 +690,30 @@ fn listen_cause(failure: &Failure, local_host: &str, port: u16) -> String {
         ),
         _ => sentence(failure.text()),
     }
+}
+
+/// The warning that `trust-runtime build` and the language server give for a client's `Host` and
+/// `Port` written as literals (specification 49 §8 item 5): the cause that the diagnosis's list
+/// step gives for them, or none when the lists allow them or only resolving the name could tell,
+/// as the build resolves no name. `host` is the block's `Host` without the spaces around it.
+pub fn connect_warning(allow: &SocketAllowList, host: &str, port: u16) -> Option<String> {
+    if let Ok(address) = host.parse::<Ipv4Addr>() {
+        return allow
+            .address_entry(address, port)
+            .err()
+            .map(|refusal| address_refusal(refusal, address, port).1);
+    }
+    (allow.check_name(host, port) == NameCheck::Refused).then(|| missing_entry(host, port))
+}
+
+/// The warning for a server's `LocalHost` and `Port` written as literals (specification 49 §8 item
+/// 5): the cause that the diagnosis's list step gives when `listen` does not allow them, or none.
+/// `local_host` is the block's `LocalHost` without the spaces around it, empty for every interface.
+pub fn listen_warning(allow: &SocketAllowList, local_host: &str, port: u16) -> Option<String> {
+    allow
+        .check_listen(local_host, port)
+        .err()
+        .map(|failure| listen_cause(&failure, local_host, port))
 }
 
 /// The cause for the test connection to `address` at `port` that failed with `failure` after

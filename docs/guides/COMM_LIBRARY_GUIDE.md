@@ -169,6 +169,23 @@ A block whose `Host` and `Port` the list does not allow fails with `NotAllowed`,
 `ctl config-set sockets.connect` and the whole list, as the `runtime.toml` reference shows under
 `[runtime.sockets]`; the block's next attempt reads it.
 
+The build checks an address that the program writes as literals before the program runs. When the
+list does not allow the address that a call's `Host` and `Port` give, `trust-runtime build` warns
+at the call with the sentence `ctl diagnose` gives for that refusal, and the entry to add:
+
+```text
+src/main.st:10:5: warning[sockets]: [runtime.sockets] connect does not allow 10.0.0.7:4001; add "10.0.0.7:4001" to it.
+```
+
+The build goes on, and the block fails with `NotAllowed` until the list allows the address. An
+input that the call leaves out is taken from the instance's initial value, else from the block's
+declaration, where the build can read them. An address that the program computes is checked when
+the block uses it.
+
+The editor shows the same warning at the call while the program is written. It reads
+`runtime.toml` as the file is saved, and checks the open sources again when that file changes on
+disk.
+
 | Member | Kind | Meaning |
 | --- | --- | --- |
 | `Enable` | input | holds the connection while TRUE; FALSE closes it |
@@ -426,6 +443,10 @@ listen = [2000, "192.168.10.5:2222"]
 
 A block whose `LocalHost` and `Port` the list does not allow fails with `NotAllowed`, and its
 `LastError` names the entry to add.
+
+The build warns at the call, as for a client, when the list does not allow the port and the
+interface that the program writes as literals:
+`[runtime.sockets] listen does not allow port 2010; add 2010 to it.`
 
 | Member | Kind | Meaning |
 | --- | --- | --- |

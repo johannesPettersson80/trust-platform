@@ -43,6 +43,24 @@ pub struct SourceDiagnostic {
     pub message: String,
 }
 
+impl SourceDiagnostic {
+    /// The diagnostic as a line of its own, as the build writes an error of the sources and a
+    /// warning at a place in them: `<label>:<line>:<column>: <severity>[<code>]: <message>` at its
+    /// start, without the label when the lines are not labelled (specification 11 §6.8.1d).
+    #[must_use]
+    pub fn report_line(&self, label: Option<&str>) -> String {
+        let place = format!("{}:{}", self.line, self.column);
+        let place = match label {
+            Some(label) => format!("{label}:{place}"),
+            None => place,
+        };
+        format!(
+            "{place}: {}[{}]: {}",
+            self.severity, self.code, self.message
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CompileError {
     message: String,
