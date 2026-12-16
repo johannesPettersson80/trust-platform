@@ -311,6 +311,9 @@ fn launch_root(args: &LaunchArguments, program: &str) -> PathBuf {
 fn remote_endpoint(endpoint: &ControlEndpoint) -> RemoteEndpoint {
     match endpoint {
         ControlEndpoint::Tcp(address) => RemoteEndpoint::Tcp(*address),
+        ControlEndpoint::Tls(address) => {
+            unreachable!("the simulator's control server is never a tls:// endpoint ({address})")
+        }
         #[cfg(unix)]
         ControlEndpoint::Unix(path) => RemoteEndpoint::Unix(path.clone()),
     }

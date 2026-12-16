@@ -68,6 +68,12 @@ pub struct EndpointFile {
     /// generated one and keeps it in this file (Unix-like systems).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_token: Option<String>,
+    /// The SHA-256 sum of the certificate that a runtime at a `tls://` endpoint presents, 64
+    /// lowercase hexadecimal digits (specification 11, 6.8.0b). A client that takes its endpoint
+    /// from this file pins it. Absent for every other endpoint; readers of schema version 1 pass
+    /// over a field they do not know, so the file keeps its version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert_sha256: Option<String>,
 }
 
 impl fmt::Debug for EndpointFile {
@@ -81,6 +87,7 @@ impl fmt::Debug for EndpointFile {
                 "auth_token",
                 &self.auth_token.as_ref().map(|_| "<redacted>"),
             )
+            .field("cert_sha256", &self.cert_sha256)
             .finish()
     }
 }

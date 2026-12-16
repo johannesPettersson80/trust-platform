@@ -151,6 +151,9 @@ owo-colors = "4.4.0"
 rumqttc = { version = "0.25.1", default-features = false, features = ["use-native-tls"] }
 native-tls = { version = "0.2.18", features = ["alpn", "vendored"] }
 time = "0.3.55"
+# The self-signed certificate of `trust-runtime tls generate` (specification 11, 6.8.0b): aws-lc-rs
+# makes the key, as it does for the runtime's rustls, and the default crypto provider (ring) stays out.
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 rapier3d = { version = "0.36.1", default-features = false, features = ["dim3", "f32", "enhanced-determinism"] }
 # The USB and serial listings of the one search (specification 11): they read what the operating
 # system lists and never open a device. No libudev: Linux reads sysfs.

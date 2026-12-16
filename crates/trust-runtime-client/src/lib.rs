@@ -36,10 +36,12 @@ use serde_json::Value;
 mod long_reply;
 mod serial_port;
 mod target_status;
+mod tls;
 mod transport;
 
 pub use serial_port::{SerialLine, SerialStream, SERIAL_FRAME_BYTES};
 pub use target_status::{probe, ProbeTimeouts, TargetProbe};
+pub use tls::{certificate_sha256, parse_certificate_sha256};
 pub use transport::ByteStream;
 
 pub mod project_files;
@@ -64,6 +66,8 @@ mod replay_tests;
 #[cfg(test)]
 mod serial_port_tests;
 #[cfg(test)]
+mod tls_tests;
+#[cfg(test)]
 mod trace_tests;
 #[cfg(test)]
 mod traffic_tests;
@@ -80,12 +84,15 @@ const SKIPPED_TEXT_LIMIT: usize = 64 * 1024;
 /// The start of every reply line, which the runtime writes with its `id` first.
 const REPLY_START: &[u8] = br#"{"id":"#;
 
-/// Where a runtime listens for control requests: `tcp://host:port`, `unix:///absolute/path`, or,
-/// for a chip on a cable, `serial:///dev/ttyACM0` (`serial://COM5` on Windows).
+/// Where a runtime listens for control requests: `tcp://host:port`, `tls://host:port` for a
+/// runtime on another computer, `unix:///absolute/path`, or, for a chip on a cable,
+/// `serial:///dev/ttyACM0` (`serial://COM5` on Windows).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ControlEndpoint {
     /// A TCP address.
     Tcp(String),
+    /// A host name or an address and a port, reached over TLS (specification 11, 6.8.0b).
+    Tls(String),
     /// A Unix socket.
     #[cfg(unix)]
     Unix(std::path::PathBuf),
@@ -102,6 +109,10 @@ impl ControlEndpoint {
         if let Some(rest) = text.strip_prefix("tcp://") {
             let rest = rest.trim();
             return (!rest.is_empty()).then(|| Self::Tcp(rest.to_string()));
+        }
+        if let Some(rest) = text.strip_prefix("tls://") {
+            let rest = rest.trim();
+            return (!rest.is_empty()).then(|| Self::Tls(rest.to_string()));
         }
         #[cfg(unix)]
         if let Some(rest) = text.strip_prefix("unix://") {
@@ -122,11 +133,12 @@ impl ControlEndpoint {
 }
 
 impl fmt::Display for ControlEndpoint {
-    /// The endpoint as [`ControlEndpoint::parse`] reads it: `tcp://<address>`, `unix://<path>` or
-    /// `serial://<port>`.
+    /// The endpoint as [`ControlEndpoint::parse`] reads it: `tcp://<address>`,
+    /// `tls://<address>`, `unix://<path>` or `serial://<port>`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Tcp(address) => write!(f, "tcp://{address}"),
+            Self::Tls(address) => write!(f, "tls://{address}"),
             #[cfg(unix)]
             Self::Unix(path) => write!(f, "unix://{}", path.display()),
             Self::Serial(name) => write!(f, "serial://{name}"),
@@ -226,6 +238,10 @@ pub struct ControlClient {
     /// answers the first request that another client holds its connection; none for a stream that
     /// the caller connected.
     endpoint: Option<(ControlEndpoint, Duration)>,
+    /// The SHA-256 sum of the one certificate that a `tls://` endpoint is trusted to present: 64
+    /// lowercase hexadecimal digits; none for a client that verifies the certificate against the
+    /// computer's roots, and for every other endpoint.
+    pinned_certificate: Option<String>,
     /// The endpoint as the client's errors name it: the one it connected to, or the one that the
     /// caller who connected the stream gave ([`Self::with_endpoint_name`]).
     endpoint_name: Option<String>,
@@ -268,6 +284,10 @@ impl ControlClient {
     /// A serial endpoint opens the port without resetting the chip (specification 34, PORT-05,
     /// "The client: opening the port").
     ///
+    /// A `tls://` endpoint is reached over TLS, and its certificate is verified against the
+    /// computer's root certificates and the host name, as HTTPS does (specification 11, 6.8.0b);
+    /// [`Self::connect_pinned`] trusts one certificate by its sum instead.
+    ///
     /// # Errors
     /// The endpoint cannot be reached, or the connection failed.
     pub fn connect(
@@ -275,8 +295,46 @@ impl ControlClient {
         auth: Option<&str>,
         timeout: Duration,
     ) -> Result<Self, ControlError> {
-        let mut client = Self::with_stream(open_stream(endpoint, timeout)?, auth);
+        Self::connect_trusting(endpoint, auth, timeout, None)
+    }
+
+    /// Connects to a `tls://` endpoint and trusts exactly the certificate whose DER bytes have the
+    /// SHA-256 sum `cert_sha256`, 64 hexadecimal digits compared without case, and checks nothing
+    /// else of it, as a self-signed certificate needs. The handshake signature is still verified
+    /// against that certificate's key. Any other certificate is refused with `the runtime's
+    /// certificate is <sum>, not the expected <sum>; check the computer before you trust it`
+    /// (specification 11, 6.8.0b). The sum is kept for the connections that the client makes again.
+    ///
+    /// # Errors
+    /// `cert_sha256` is not 64 hexadecimal digits, `endpoint` is not a `tls://` endpoint (a sum
+    /// pins nothing on another one, and a connection without TLS that looked pinned would deceive
+    /// its caller), or as [`Self::connect`].
+    pub fn connect_pinned(
+        endpoint: &ControlEndpoint,
+        auth: Option<&str>,
+        timeout: Duration,
+        cert_sha256: &str,
+    ) -> Result<Self, ControlError> {
+        let sum = parse_certificate_sha256(cert_sha256)
+            .ok_or_else(|| ControlError::transport("a certificate sum is 64 hexadecimal digits"))?;
+        if !matches!(endpoint, ControlEndpoint::Tls(_)) {
+            return Err(ControlError::transport(format!(
+                "a certificate sum pins the certificate of a tls:// endpoint, and {endpoint} has none"
+            )));
+        }
+        Self::connect_trusting(endpoint, auth, timeout, Some(sum))
+    }
+
+    fn connect_trusting(
+        endpoint: &ControlEndpoint,
+        auth: Option<&str>,
+        timeout: Duration,
+        pinned_certificate: Option<String>,
+    ) -> Result<Self, ControlError> {
+        let stream = open_stream(endpoint, timeout, pinned_certificate.as_deref())?;
+        let mut client = Self::with_stream(stream, auth);
         client.endpoint = Some((endpoint.clone(), timeout));
+        client.pinned_certificate = pinned_certificate;
         client.endpoint_name = Some(endpoint.to_string());
         client.timeout.set(Some(timeout));
         Ok(client)
@@ -300,6 +358,7 @@ impl ControlClient {
                 .map(str::to_string),
             response_limit: None,
             endpoint: None,
+            pinned_certificate: None,
             endpoint_name: None,
             sent: false,
             checking_version: false,
@@ -421,7 +480,8 @@ impl ControlClient {
                     break;
                 }
                 std::thread::sleep(wait);
-                self.reader = BufReader::new(open_stream(&endpoint, timeout)?);
+                let pin = self.pinned_certificate.as_deref();
+                self.reader = BufReader::new(open_stream(&endpoint, timeout, pin)?);
                 response = self.send_line(&line, kind)?;
             }
         }
@@ -599,9 +659,12 @@ fn response_in(line: &[u8]) -> Option<Value> {
 }
 
 /// The stream of a new connection to `endpoint`, whose reads and writes wait at most `timeout`.
+/// `pinned_certificate` is the sum that a `tls://` endpoint's certificate must have, when the
+/// caller pinned one.
 fn open_stream(
     endpoint: &ControlEndpoint,
     timeout: Duration,
+    pinned_certificate: Option<&str>,
 ) -> Result<Box<dyn ByteStream>, ControlError> {
     let transport = |error: std::io::Error| ControlError::io(&error);
     Ok(match endpoint {
@@ -613,6 +676,7 @@ fn open_stream(
             stream.set_timeout(timeout).map_err(transport)?;
             Box::new(stream)
         }
+        ControlEndpoint::Tls(address) => tls::open(address, timeout, pinned_certificate)?,
         #[cfg(unix)]
         ControlEndpoint::Unix(path) => {
             let stream = UnixStream::connect(path).map_err(transport)?;
@@ -709,7 +773,7 @@ mod tests {
             ControlEndpoint::Unix(path) => {
                 assert_eq!(path, std::path::PathBuf::from("/tmp/trust-runtime.sock"));
             }
-            ControlEndpoint::Tcp(_) | ControlEndpoint::Serial(_) => {
+            ControlEndpoint::Tcp(_) | ControlEndpoint::Tls(_) | ControlEndpoint::Serial(_) => {
                 panic!("expected Unix endpoint")
             }
         }

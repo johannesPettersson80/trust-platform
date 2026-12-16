@@ -555,11 +555,11 @@ fn control_property(endpoint: &ControlEndpoint) -> Option<String> {
     }
 }
 
-/// The `auth` field: `token` while the control endpoint needs a token (a TCP endpoint does), and
+/// The `auth` field: `token` while the control endpoint needs a token (a TCP or TLS endpoint does), and
 /// `none` otherwise (specification 11, runtime discovery).
 fn auth_property(endpoint: &ControlEndpoint) -> &'static str {
     match endpoint {
-        ControlEndpoint::Tcp(_) => "token",
+        ControlEndpoint::Tcp(_) | ControlEndpoint::Tls(_) => "token",
         #[cfg(unix)]
         ControlEndpoint::Unix(_) => "none",
     }

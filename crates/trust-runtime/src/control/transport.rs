@@ -1,13 +1,13 @@
-//! Control server transport (TCP/Unix).
+//! Control server transport (TCP, TLS and Unix).
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::thread;
 
 use crate::error::RuntimeError;
 
-use super::{prepare_request_line, ControlEndpoint, ControlState};
+use super::{prepare_request_line, tls_transport, ControlEndpoint, ControlState};
 
 /// A served endpoint: the endpoint that is bound and, on Unix-like systems, the socket file of a Unix
 /// endpoint, which the control server removes when it is dropped.
@@ -18,10 +18,12 @@ pub(crate) struct Served {
 }
 
 /// Binds `endpoint` and starts serving it. The returned endpoint is the one that is bound: a TCP
-/// endpoint with port 0 comes back with the port that the operating system chose.
+/// or TLS endpoint with port 0 comes back with the port that the operating system chose. `tls` is
+/// the TLS of a `tls://` endpoint, which no other endpoint uses (specification 11, 6.8.0b).
 pub(crate) fn spawn_control_server(
     endpoint: &ControlEndpoint,
     state: Arc<ControlState>,
+    tls: Option<Arc<rustls::ServerConfig>>,
 ) -> Result<Served, RuntimeError> {
     match endpoint {
         ControlEndpoint::Tcp(addr) => {
@@ -35,11 +37,19 @@ pub(crate) fn spawn_control_server(
                 for stream in listener.incoming().map_while(Result::ok) {
                     let client = stream.peer_addr().map(|addr| addr.to_string()).ok();
                     let state = state.clone();
-                    thread::spawn(move || handle_client(stream, state, client));
+                    thread::spawn(move || serve_connection(stream, &state, client.as_deref()));
                 }
             });
             Ok(Served {
                 endpoint: ControlEndpoint::Tcp(bound),
+                #[cfg(unix)]
+                socket_file: None,
+            })
+        }
+        ControlEndpoint::Tls(addr) => {
+            let bound = tls_transport::spawn(addr, tls, state)?;
+            Ok(Served {
+                endpoint: ControlEndpoint::Tls(bound),
                 #[cfg(unix)]
                 socket_file: None,
             })
@@ -51,7 +61,7 @@ pub(crate) fn spawn_control_server(
             thread::spawn(move || {
                 for stream in listener.incoming().map_while(Result::ok) {
                     let state = state.clone();
-                    thread::spawn(move || handle_unix_client(stream, state));
+                    thread::spawn(move || serve_connection(stream, &state, Some("unix")));
                 }
             });
             Ok(Served {
@@ -70,31 +80,37 @@ pub(crate) fn write_line(writer: &mut impl Write, line: &str) -> std::io::Result
     writer.write_all(format!("{line}\n").as_bytes())
 }
 
-fn handle_client(stream: std::net::TcpStream, state: Arc<ControlState>, client: Option<String>) {
-    let reader = match stream.try_clone() {
-        Ok(clone) => BufReader::new(clone),
-        Err(_) => return,
-    };
-    let mut writer = stream;
-    for line in reader.lines().map_while(Result::ok) {
-        if let Some(response) = prepare_request_line(&line, &state, client.as_deref()) {
-            let _ = write_line(&mut writer, response.response());
-            response.complete(&state);
+/// Serves the control protocol on one connection: each line the peer sends is a request, and each
+/// answer is one line, until the peer closes the connection or sends what is not text. `client`
+/// names the peer to the credential decision: the peer's socket address on a network connection,
+/// `unix` on a Unix socket (specification 11, 6.9.6). The connections of every endpoint run this
+/// one loop: a TLS connection runs it only after its handshake has completed.
+pub(super) fn serve_connection<S: Read + Write>(
+    stream: S,
+    state: &ControlState,
+    client: Option<&str>,
+) {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if !matches!(reader.read_line(&mut line), Ok(read) if read > 0) {
+            return;
         }
-    }
-}
-
-#[cfg(unix)]
-fn handle_unix_client(stream: std::os::unix::net::UnixStream, state: Arc<ControlState>) {
-    let reader = match stream.try_clone() {
-        Ok(clone) => BufReader::new(clone),
-        Err(_) => return,
-    };
-    let mut writer = stream;
-    for line in reader.lines().map_while(Result::ok) {
-        if let Some(response) = prepare_request_line(&line, &state, Some("unix")) {
-            let _ = write_line(&mut writer, response.response());
-            response.complete(&state);
+        let request = match line.strip_suffix('\n') {
+            Some(rest) => rest.strip_suffix('\r').unwrap_or(rest),
+            None => line.as_str(),
+        };
+        if let Some(response) = prepare_request_line(request, state, client) {
+            let stream = reader.get_mut();
+            // A TLS stream holds what it could not write at once until it is flushed. A peer that
+            // has gone is not written to again: the request is completed as it always was, and the
+            // connection ends.
+            let sent = write_line(stream, response.response()).and_then(|()| stream.flush());
+            response.complete(state);
+            if sent.is_err() {
+                return;
+            }
         }
     }
 }

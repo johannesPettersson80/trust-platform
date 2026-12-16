@@ -9,7 +9,9 @@ use trust_runtime::config::RuntimeConfig;
 use trust_runtime::control::endpoint::socket_client::{self, ConnectFailed};
 use trust_runtime::control::endpoint::{control_token_from_env, ControlTarget};
 use trust_runtime::control::ControlEndpoint;
-use trust_runtime_client::{ControlClient, ControlEndpoint as ClientEndpoint, VersionAdvice};
+use trust_runtime_client::{
+    parse_certificate_sha256, ControlClient, ControlEndpoint as ClientEndpoint, VersionAdvice,
+};
 
 use crate::cli::ControlAction;
 use config_value::parse_config_value;
@@ -46,6 +48,9 @@ const SERIAL_IO_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a chip on the network may take to accept the connection and to answer one request: as
 /// long as its serial port (specification 11, 6.8.1).
 const NETWORK_IO_TIMEOUT: Duration = SERIAL_IO_TIMEOUT;
+/// The environment variable that holds the SHA-256 sum of the certificate of a `tls://` endpoint,
+/// which `--cert-sha256` overrides (specification 11, 6.8.0b).
+const CERT_SHA256_ENV: &str = "TRUST_CTL_CERT_SHA256";
 const MAX_CONTROL_RESPONSE_BYTES: usize = socket_client::MAX_RESPONSE_BYTES;
 
 /// Where `ctl` sends its requests (specification 11, 6.8.1).
@@ -59,12 +64,30 @@ pub(crate) enum CtlEndpoint {
     /// A runtime on another host, a chip's control connection over its network, reached through
     /// the shared control client as the serial port is (specification 34 ARCH-12).
     Network(ClientEndpoint),
+    /// A runtime at a `tls://` endpoint, on this computer or another, reached through the shared
+    /// control client over TLS (specification 11, 6.8.0b). `cert_sha256` is the SHA-256 sum of the
+    /// certificate to trust, 64 lowercase hexadecimal digits; without it the certificate is
+    /// verified against the computer's trusted roots and the host name.
+    Tls {
+        endpoint: ClientEndpoint,
+        cert_sha256: Option<String>,
+    },
 }
 
 impl CtlEndpoint {
-    /// Reads `--endpoint`. A `serial://` endpoint and a `tcp://` endpoint on another host are read
-    /// by the shared client; the others are a runtime's own endpoints on this computer.
+    /// Reads `--endpoint`. A `serial://` endpoint, a `tls://` endpoint and a `tcp://` endpoint on
+    /// another host are read by the shared client; the others are a runtime's own endpoints on
+    /// this computer.
     fn parse(text: &str) -> anyhow::Result<Self> {
+        if text.starts_with("tls://") {
+            let tls = ClientEndpoint::parse(text).with_context(|| {
+                format!("'{text}' is not a tls endpoint (tls://host:port, or tls://[::1]:port)")
+            })?;
+            return Ok(Self::Tls {
+                endpoint: tls,
+                cert_sha256: None,
+            });
+        }
         if text.starts_with("serial://") {
             let serial = ClientEndpoint::parse(text).with_context(|| {
                 format!(
@@ -112,6 +135,7 @@ pub fn run_control(
     bundle: Option<PathBuf>,
     endpoint: Option<String>,
     token: Option<String>,
+    cert_sha256: Option<String>,
     action: ControlAction,
 ) -> anyhow::Result<()> {
     if let ControlAction::Endpoint { json } = &action {
@@ -124,7 +148,7 @@ pub fn run_control(
         config_value::check_config_value(key, value)?;
     }
     let project = bundle.clone();
-    let target = resolve_control_target(bundle, endpoint, token)?;
+    let target = resolve_pinned_control_target(bundle, endpoint, token, cert_sha256)?;
     match action {
         ControlAction::Install {
             container,
@@ -167,19 +191,49 @@ pub fn run_control(
     }
 }
 
-/// Resolves the endpoint and token a request uses (specification 11, sections 6.8.0a and 6.8.1).
-/// The explicit or environment token is merged first, so that an explicit token needs no project.
-/// A `serial://` endpoint and a `tcp://` endpoint on another host reach a chip: the project then
-/// supplies only a token the caller did not give, its configured `auth_token`, because its
-/// endpoint file names the project's own runtime on this computer. Every other target is resolved
-/// by the runtime's resolver: the explicit endpoint, else the endpoint file, the configured
-/// endpoint and the platform default.
+/// Resolves the endpoint and token a request uses (specification 11, sections 6.8.0a and 6.8.1),
+/// for a certificate that `TRUST_CTL_CERT_SHA256` may pin.
 pub(crate) fn resolve_control_target(
     bundle: Option<PathBuf>,
     endpoint: Option<String>,
     token: Option<String>,
 ) -> anyhow::Result<ResolvedControlTarget> {
+    resolve_pinned_control_target(bundle, endpoint, token, None)
+}
+
+/// The certificate sum that pins a `tls://` endpoint: `--cert-sha256`, else
+/// `TRUST_CTL_CERT_SHA256`, as 64 lowercase hexadecimal digits. A sum of any other shape is
+/// refused here, before any connection is made (specification 11, 6.8.0b).
+fn pinned_certificate(flag: Option<String>) -> anyhow::Result<Option<String>> {
+    let (text, name) = match flag {
+        Some(text) => (text, "--cert-sha256"),
+        None => match std::env::var(CERT_SHA256_ENV) {
+            Ok(text) => (text, CERT_SHA256_ENV),
+            Err(_) => return Ok(None),
+        },
+    };
+    parse_certificate_sha256(&text).map(Some).with_context(|| {
+        format!("{name} must be 64 hexadecimal digits, the SHA-256 sum of the certificate")
+    })
+}
+
+/// Resolves the endpoint and token a request uses (specification 11, sections 6.8.0a and 6.8.1).
+/// The explicit or environment token is merged first, so that an explicit token needs no project.
+/// A `serial://` endpoint, a `tls://` endpoint and a `tcp://` endpoint on another host reach a chip
+/// or another computer: the project then supplies only a token the caller did not give, its
+/// configured `auth_token`, because its endpoint file names the project's own runtime on this
+/// computer. Every other target is resolved by the runtime's resolver: the explicit endpoint, else
+/// the endpoint file, the configured endpoint and the platform default. A project's runtime at a
+/// `tls://` endpoint is reached with the certificate sum that its endpoint file names, unless
+/// `cert_sha256` or `TRUST_CTL_CERT_SHA256` names another (specification 11, 6.8.0b).
+pub(crate) fn resolve_pinned_control_target(
+    bundle: Option<PathBuf>,
+    endpoint: Option<String>,
+    token: Option<String>,
+    cert_sha256: Option<String>,
+) -> anyhow::Result<ResolvedControlTarget> {
     let token = token.or_else(control_token_from_env);
+    let pin = pinned_certificate(cert_sha256)?;
     let explicit_socket = match endpoint.as_deref().map(CtlEndpoint::parse).transpose()? {
         Some(CtlEndpoint::Socket(socket)) => Some(socket),
         Some(chip) => {
@@ -187,8 +241,15 @@ pub(crate) fn resolve_control_target(
                 Some(token) => Some(token),
                 None => configured_token(bundle.as_deref())?,
             };
+            let endpoint = match chip {
+                CtlEndpoint::Tls { endpoint, .. } => CtlEndpoint::Tls {
+                    endpoint,
+                    cert_sha256: pin,
+                },
+                other => other,
+            };
             return Ok(ResolvedControlTarget {
-                endpoint: chip,
+                endpoint,
                 auth_token,
                 local: None,
             });
@@ -200,8 +261,15 @@ pub(crate) fn resolve_control_target(
         explicit_socket,
         token.as_deref(),
     )?;
+    let endpoint = match &local.endpoint {
+        ControlEndpoint::Tls(address) => CtlEndpoint::Tls {
+            endpoint: ClientEndpoint::Tls(address.to_string()),
+            cert_sha256: pin.or_else(|| local.cert_sha256.clone()),
+        },
+        socket => CtlEndpoint::Socket(socket.clone()),
+    };
     Ok(ResolvedControlTarget {
-        endpoint: CtlEndpoint::Socket(local.endpoint.clone()),
+        endpoint,
         auth_token: local.auth_token.clone(),
         local: Some(local),
     })
@@ -234,11 +302,23 @@ fn send_control_request(
             send_control_request_value(socket, &request).map_err(|error| target.reported(error))?
         }
         CtlEndpoint::Serial(endpoint) => checked_exchange(
-            &mut connect_client(endpoint, &request, SERIAL_IO_TIMEOUT)?,
+            &mut connect_client(endpoint, &request, SERIAL_IO_TIMEOUT, None)?,
             &request,
         )?,
         CtlEndpoint::Network(endpoint) => checked_exchange(
-            &mut connect_client(endpoint, &request, NETWORK_IO_TIMEOUT)?,
+            &mut connect_client(endpoint, &request, NETWORK_IO_TIMEOUT, None)?,
+            &request,
+        )?,
+        CtlEndpoint::Tls {
+            endpoint,
+            cert_sha256,
+        } => checked_exchange(
+            &mut connect_client(
+                endpoint,
+                &request,
+                NETWORK_IO_TIMEOUT,
+                cert_sha256.as_deref(),
+            )?,
             &request,
         )?,
     };
@@ -284,33 +364,64 @@ pub(crate) fn send_request(
 ) -> anyhow::Result<JsonValue> {
     match endpoint {
         CtlEndpoint::Socket(socket) => send_control_request_value(socket, request),
-        CtlEndpoint::Serial(serial) => send_client_request(serial, request, SERIAL_IO_TIMEOUT),
-        CtlEndpoint::Network(host) => send_client_request(host, request, NETWORK_IO_TIMEOUT),
+        CtlEndpoint::Serial(serial) => {
+            send_client_request(serial, request, SERIAL_IO_TIMEOUT, None)
+        }
+        CtlEndpoint::Network(host) => send_client_request(host, request, NETWORK_IO_TIMEOUT, None),
+        CtlEndpoint::Tls {
+            endpoint,
+            cert_sha256,
+        } => send_client_request(
+            endpoint,
+            request,
+            NETWORK_IO_TIMEOUT,
+            cert_sha256.as_deref(),
+        ),
     }
 }
 
-/// Sends one request to a chip, over its serial port or its network, through the shared control
-/// client, which waits at most `wait` for the connection and for the reply: it opens a port without
-/// resetting the chip, keeps the request within the link's frame, and reads a reply that is longer
-/// than the frame whole (specification 34, PORT-05).
+/// Sends one request to a chip, over its serial port or its network, or to a runtime at a `tls://`
+/// endpoint, through the shared control client, which waits at most `wait` for the connection and
+/// for the reply: it opens a port without resetting the chip, keeps the request within the link's
+/// frame, and reads a reply that is longer than the frame whole (specification 34, PORT-05).
 fn send_client_request(
     endpoint: &ClientEndpoint,
     request: &JsonValue,
     wait: Duration,
+    cert_sha256: Option<&str>,
 ) -> anyhow::Result<JsonValue> {
-    exchange_with(&mut connect_client(endpoint, request, wait)?, request)
+    exchange_with(
+        &mut connect_client(endpoint, request, wait, cert_sha256)?,
+        request,
+    )
 }
 
-/// The shared client connected to a chip at `endpoint` with the token of `request`, waiting at
-/// most `wait` for the connection and for each reply.
+/// The shared client connected to a chip or a runtime at `endpoint` with the token of `request`,
+/// waiting at most `wait` for the connection and for each reply. A `tls://` endpoint trusts the
+/// certificate whose SHA-256 sum is `cert_sha256`, when there is one.
 fn connect_client(
     endpoint: &ClientEndpoint,
     request: &JsonValue,
     wait: Duration,
+    cert_sha256: Option<&str>,
 ) -> anyhow::Result<ControlClient> {
     let auth = request.get("auth").and_then(JsonValue::as_str);
-    Ok(ControlClient::connect(endpoint, auth, wait)?
+    Ok(connect_shared(endpoint, auth, wait, cert_sha256)?
         .with_response_limit(MAX_CONTROL_RESPONSE_BYTES))
+}
+
+/// The shared client connected to `endpoint`: pinned to the certificate with the SHA-256 sum
+/// `cert_sha256` when there is one (specification 11, 6.8.0b), else as the endpoint says.
+fn connect_shared(
+    endpoint: &ClientEndpoint,
+    auth: Option<&str>,
+    wait: Duration,
+    cert_sha256: Option<&str>,
+) -> Result<ControlClient, trust_runtime_client::ControlError> {
+    match cert_sha256 {
+        Some(sum) => ControlClient::connect_pinned(endpoint, auth, wait, sum),
+        None => ControlClient::connect(endpoint, auth, wait),
+    }
 }
 
 /// Sends `request`, a request of the command's shape (`type`, and `params` when the action has
@@ -1130,6 +1241,7 @@ mod tests {
             endpoint_text: format!("tcp://{addr}"),
             source: EndpointSource::EndpointFile,
             auth_token: None,
+            cert_sha256: None,
             endpoint_file_skipped: None,
         };
 
@@ -1151,6 +1263,7 @@ mod tests {
             endpoint_text: format!("tcp://{addr}"),
             source: EndpointSource::Configured,
             auth_token: None,
+            cert_sha256: None,
             endpoint_file_skipped: None,
         };
 

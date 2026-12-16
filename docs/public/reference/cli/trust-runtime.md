@@ -48,6 +48,7 @@ them before `new` was added; the table below lists `new`.
 | [`completions`](#completions) | generate shell completions |
 | [`toolchain`](#toolchain) | the compiler toolchain that builds programs: `status`, `install`, `bundle` |
 | [`firmware`](#firmware) | install truST's firmware on a chip through the chip's own boot loader: `install` |
+| [`tls`](#tls) | make the certificate of a runtime's `tls://` control endpoint: `generate` |
 
 ## Entry-point and Error Contract
 
@@ -521,6 +522,42 @@ Chip](../../hardware/chip-install-and-update.md) walks through both.
 trust-runtime firmware install --chip esp32c6 ./trust-firmware-esp32c6
 ```
 
+### TLS
+
+```text
+Usage: trust-runtime tls generate [OPTIONS] --project <PROJECT>
+```
+
+`tls generate` makes the certificate of a runtime that another computer reaches at a `tls://`
+control endpoint ([Control](#control)). It makes a new ECDSA P-256 key and a self-signed certificate
+for it, valid for ten years from the day before it is made, that names the computer's host name,
+`localhost` and each address that `--address` gives, once for each address; an address is an IPv4 or
+IPv6 address. It writes `.trust-runtime/tls/cert.pem` and `.trust-runtime/tls/key.pem` in the
+project, the key readable by its owner alone on Unix-like systems, and it makes the project's
+`.gitignore` list the `.trust-runtime` folder, as the commands that make a project do. It refuses to
+replace either file that exists unless `--force` is given. It prints the certificate's SHA-256 sum,
+64 lowercase hexadecimal digits, on a line of its own, and says everything else on the error output:
+a client pins that sum with `ctl --cert-sha256`, and the sum lets it trust this certificate and no
+other.
+
+```text
+trust-runtime tls generate --project ./my-plc --address 192.168.7.2
+```
+
+`runtime.toml` names the files, and the endpoint and the control token that every request on it
+needs:
+
+```toml
+[runtime.control]
+endpoint = "tls://0.0.0.0:4850"
+auth_token = "a token of your own"
+
+[runtime.tls]
+mode = "self-managed"
+cert_path = ".trust-runtime/tls/cert.pem"
+key_path = ".trust-runtime/tls/key.pem"
+```
+
 ### Simulate
 
 ```text
@@ -925,10 +962,27 @@ missing, and prints `id=service-<name> role=<role> token_file=<file>`, never the
 token. The role is `viewer` unless `--role operator` or `--role engineer` asks
 for another. The token does not expire; running the command again replaces it.
 
+`ctl --endpoint tls://<host>:<port>` reaches a runtime on another computer at its `tls://` control
+endpoint ([TLS](#tls)); `<host>` is an address or a host name, and the token is sent as on a `tcp://`
+endpoint on another computer: `--token`, then `TRUST_CTL_TOKEN`, then `[runtime.control] auth_token`
+of `--project`. With `--cert-sha256 <64 hexadecimal digits>`, or the environment variable
+`TRUST_CTL_CERT_SHA256`, the client trusts exactly the certificate whose DER bytes have that SHA-256
+sum, in either case, and checks nothing else of it, and any other certificate is refused with `the
+runtime's certificate is <sum>, not the expected <sum>; check the computer before you trust it`. A
+sum of another shape is refused before the client connects. Without a sum the client verifies the
+certificate against the computer's trusted root certificates and the host name, as HTTPS does.
+
+```text
+trust-runtime ctl --endpoint tls://192.168.7.2:4850 --token <token> --cert-sha256 <sum> status
+```
+
 `ctl --project <dir> endpoint` prints the endpoint that a client of the project
 uses, and sends nothing to the runtime. With `--json` it prints
-`{"endpoint","auth_token","source","endpoint_file_skipped"}`, where `source` is
-`endpoint_file`, `configured` or `default`. Every failure prints
+`{"endpoint","auth_token","cert_sha256","source","endpoint_file_skipped"}`, where `source` is
+`endpoint_file`, `configured` or `default`, and `cert_sha256` is the certificate sum that the
+endpoint file of a runtime at a `tls://` endpoint names, and `null` for every other endpoint. A
+client of the project's own runtime at a `tls://` endpoint pins that sum, and connects to
+`127.0.0.1` where the endpoint is `0.0.0.0`, and to `[::1]` where it is `[::]`. Every failure prints
 `{"error":{"code":"<code>","message":"<text>"}}` and exits 1. The codes are
 `no_project`, `invalid_argument`, `invalid_config`, `endpoint_file_invalid`,
 `endpoint_file_unreadable`, `not_running` and `default_unavailable`; see
