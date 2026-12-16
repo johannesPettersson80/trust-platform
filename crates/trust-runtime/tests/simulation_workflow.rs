@@ -191,6 +191,9 @@ target = "%IW0"
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Specification 11 §6.9.4: physics queues the encoder of a post-cycle boundary, which the next
+/// pre-cycle boundary writes. The post-cycle boundary at 10 ms takes one 10 ms step from the start:
+/// 0.01 rad at 1 rad/s, 10 counts at 1000 counts per radian.
 #[test]
 fn physics_revolute_joint_queues_encoder_feedback_through_io_boundary() {
     let enable = IoAddress::parse("%QX0.0").expect("enable address");
@@ -225,7 +228,7 @@ fn physics_revolute_joint_queues_encoder_feedback_through_io_boundary() {
         .write_io(&enable, Value::Bool(true))
         .expect("write enable");
     simulation
-        .apply_post_cycle(Duration::from_millis(0), &runtime)
+        .apply_post_cycle(Duration::from_millis(10), &runtime)
         .expect("physics post cycle");
     assert_eq!(
         runtime
@@ -236,7 +239,7 @@ fn physics_revolute_joint_queues_encoder_feedback_through_io_boundary() {
     );
 
     simulation
-        .apply_pre_cycle(Duration::from_millis(10), &mut runtime)
+        .apply_pre_cycle(Duration::from_millis(20), &mut runtime)
         .expect("physics pre cycle applies pending encoder");
     assert_eq!(
         runtime
@@ -246,21 +249,153 @@ fn physics_revolute_joint_queues_encoder_feedback_through_io_boundary() {
     );
 }
 
+/// Specification 11 §6.9.4: two runs of one model give one trace. Scan k runs at 10·k ms, so its
+/// post-cycle boundary takes the 10 ms steps of the time since the previous one: none at 0 ms, then
+/// one, 0.01 rad at 1 rad/s, 10 counts, until the joint stops at its quarter turn, which gives
+/// round(1000 × π/2) = 1571 counts from scan 158 on. Wrong behaviour caught (checklist G608): a step
+/// at every scan whatever the time between scans, which gave 10 counts at the scan of 0 ms.
 #[test]
 fn physics_revolute_trace_is_deterministic_for_same_seed() {
     let trace_a = run_physics_trace();
     let trace_b = run_physics_trace();
     assert_eq!(trace_a, trace_b);
-    assert_eq!(trace_a.len(), 1000);
-    assert_eq!(trace_a[0], 10);
-    assert_eq!(trace_a[999], 1571);
+    let expected: Vec<u16> = (0..1000_u16).map(|scan| (10 * scan).min(1571)).collect();
+    assert_eq!(trace_a, expected);
     let trace_hash = hash_u16_trace(&trace_a);
-    assert_eq!(
-        trace_hash,
-        "a9ef39925272a3c450aae99624c072ed2ad5799210ecb6c0166d818b92461c5c"
-    );
     write_simulation_physics_artifact(&trace_hash, trace_a[0], trace_a[999])
         .expect("write simulation physics gate artifact");
+}
+
+/// A simulation whose one joint turns at 1 rad/s in physics steps of 125 ms, 0.125 rad and so 125
+/// counts a step, up to 1.5 rad, enabled by %QX0.0 and read at %IW0, with at most `max_steps` steps
+/// after one cycle. Every angle below is a multiple of 0.125 rad, exact in binary floating point, and
+/// stays within the quarter turn that the other physics tests reach.
+fn turning_joint(max_steps: usize) -> SimulationController {
+    let mut plant_system = trust_runtime::simulation::PlantSystemConfig::default();
+    plant_system.max_substeps_per_cycle = max_steps;
+    SimulationController::new(SimulationConfig {
+        enabled: true,
+        seed: 1,
+        time_scale: 1,
+        couplings: Vec::new(),
+        disturbances: Vec::new(),
+        physics: Some(PhysicsConfig {
+            enabled: true,
+            backend: PhysicsBackend::InTreeRapier,
+            step: Duration::from_millis(125),
+            encoder_counts_per_radian: 1000.0,
+            joints: vec![PhysicsJointConfig {
+                id: "axis-1".into(),
+                kind: PhysicsJointKind::Revolute,
+                enable_source: IoAddress::parse("%QX0.0").expect("enable address"),
+                feedback_target: IoAddress::parse("%IW0").expect("feedback address"),
+                velocity_rad_per_s: 1.0,
+                lower_rad: 0.0,
+                upper_rad: 1.5,
+                encoder_counts_per_radian: 1000.0,
+            }],
+        }),
+        plant_system,
+    })
+}
+
+/// One scan at `at_ms`: the post-cycle boundary with the joint enabled or not, then the pre-cycle
+/// boundary that writes what it queued. Gives the encoder at %IW0.
+fn scan_joint(
+    simulation: &mut SimulationController,
+    runtime: &mut CompiledRuntime,
+    at_ms: i64,
+    enabled: bool,
+) -> Result<Value, RuntimeError> {
+    let enable = IoAddress::parse("%QX0.0").expect("enable address");
+    runtime
+        .write_io(&enable, Value::Bool(enabled))
+        .expect("write enable");
+    let now = Duration::from_millis(at_ms);
+    simulation.apply_post_cycle(now, runtime)?;
+    simulation.apply_pre_cycle(now, runtime)?;
+    Ok(runtime
+        .read_io(&IoAddress::parse("%IW0").expect("feedback address"))
+        .expect("read feedback"))
+}
+
+/// Specification 11 §6.9.4: physics takes the whole 125 ms steps of the simulation time since the
+/// previous boundary and keeps the rest. Scans every 300 ms take 2 steps (50 ms left), 2 (100 ms
+/// left), 3 (25 ms left), 2 (75 ms left) and 3 (none left): 0.25 rad, 0.5 rad and 0.875 rad; then,
+/// with the joint disabled at 1200 ms, no turn and no new encoder; and 1.25 rad at 1500 ms, since
+/// the steps of 1200 ms passed while it was disabled. Wrong behaviour caught (checklist G608): one
+/// step at each scan, 125, 250, 375, 375 and 500 counts, which turned the joint at 0.125 rad per
+/// 300 ms instead of 1 rad/s; the rest of a scan dropped, 250, 500, 750, 750 and 1000; and the
+/// steps of a disabled joint kept and turned once it is enabled again, 1500 counts at 1500 ms.
+#[test]
+fn physics_turns_a_joint_by_the_simulation_time_between_scans() {
+    let mut runtime = simulation_runtime();
+    let mut simulation = turning_joint(10_000);
+    let mut encoders = Vec::new();
+    let scans = [
+        (300, true),
+        (600, true),
+        (900, true),
+        (1200, false),
+        (1500, true),
+    ];
+    for (at_ms, enabled) in scans {
+        encoders.push(
+            scan_joint(&mut simulation, &mut runtime, at_ms, enabled).expect("scan the joint"),
+        );
+    }
+    assert_eq!(
+        encoders,
+        [
+            Value::Word(250),
+            Value::Word(500),
+            Value::Word(875),
+            Value::Word(875),
+            Value::Word(1250)
+        ]
+    );
+}
+
+/// Specification 11 §6.9.4 and specification 46 §6.3: more physics steps after one cycle than
+/// `max_plant_substeps_per_cycle` are a simulation fault. With at most 4, the scan at 500 ms takes
+/// 4 steps, 0.5 rad, and the scan at 1125 ms, 625 ms later, would take 5. Wrong behaviour caught: a
+/// joint that took any number of steps after a long scan, or none, without a fault.
+#[test]
+fn physics_steps_after_one_cycle_are_bounded_by_the_substep_limit() {
+    let mut runtime = simulation_runtime();
+    let mut simulation = turning_joint(4);
+    assert_eq!(
+        scan_joint(&mut simulation, &mut runtime, 500, true).expect("4 steps"),
+        Value::Word(500)
+    );
+    let refused = scan_joint(&mut simulation, &mut runtime, 1125, true)
+        .expect_err("5 steps exceed the limit of 4");
+    assert!(
+        matches!(&refused, RuntimeError::SimulationFault(message)
+            if message.as_str() == "physics exceeded substep limit"),
+        "{refused:?}"
+    );
+}
+
+/// Specification 11 §6.9.4 and specification 46 §5.3: a restarted runtime's physics counts from
+/// the time that it continues from, with its joints at angle zero. Before the restart, the scan at
+/// 1200 ms takes 9 steps, 1.125 rad; recreated at 10 s, the scan at 10.3 s takes 2 steps, 0.25 rad,
+/// 250 counts. Wrong behaviour caught: physics that counted from 0 s, which turned the joint for
+/// 10.3 s to its limit of 1.5 rad, 1500 counts, at its first scan, or a joint that kept its angle
+/// from before the restart, 1375 counts.
+#[test]
+fn a_restarted_simulation_turns_its_joints_from_the_time_it_continues_from() {
+    let mut runtime = simulation_runtime();
+    let mut simulation = turning_joint(10_000);
+    assert_eq!(
+        scan_joint(&mut simulation, &mut runtime, 1200, true).expect("scan before the restart"),
+        Value::Word(1125)
+    );
+    let mut restarted = simulation.recreated_at(Duration::from_millis(10_000));
+    assert_eq!(
+        scan_joint(&mut restarted, &mut runtime, 10_300, true).expect("scan after the restart"),
+        Value::Word(250)
+    );
 }
 
 #[test]

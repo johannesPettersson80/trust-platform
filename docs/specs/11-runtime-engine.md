@@ -8478,11 +8478,26 @@ execution overruns remain governed by the separate watchdog contract.
 The in-tree physics backend accepts revolute joints with output-bit enable
 sources and input-word feedback targets. A physics feedback target that
 duplicates a coupling target or an earlier physics target is rejected before
-activation. Each enabled joint advances by its fixed step, clamps to its
-configured limits, and publishes the rounded product of clamped angle and
-counts-per-radian, bounded to the unsigned 16-bit range, through the queued
-scan-boundary rule. A newly accepted joint starts at angle zero before its first
-fixed step. Replaying the same accepted model and inputs produces the same
+activation. Physics advances with simulation time, as the plants do
+(specification 46 §6.2): each post-cycle boundary adds the simulation time
+elapsed since the previous boundary to an accumulator, takes as many whole fixed
+steps as the accumulator holds, and keeps the remainder for the next boundary.
+A joint therefore turns by its velocity times the elapsed simulation time,
+whatever the scan interval, and an accelerated time scale speeds it up. The
+first boundary counts from the start of the simulation, and a restarted runtime
+counts from the time that it continues from, as a plant does (specification 46
+§5.3). More steps than `max_plant_substeps_per_cycle` after one cycle are a
+simulation fault, as for a plant (specification 46 §6.3). A joint whose enable
+source reads `TRUE` after the cycle turns in each of the cycle's steps and
+clamps to its configured limits; a joint whose enable reads `FALSE` does not
+turn. Each enabled joint then publishes the rounded product of its clamped angle
+and counts-per-radian, bounded to the unsigned 16-bit range, through the queued
+scan-boundary rule, also after a boundary that took no step. A newly accepted
+joint starts at angle zero, and so does every joint after a restart. (Until 16
+December 2026, checklist G608, each post-cycle boundary took exactly one fixed
+step, whatever the time since the previous one, so a joint turned at its
+velocity times `step_ms` divided by the scan interval, and the time scale did
+not speed it up.) Replaying the same accepted model and inputs produces the same
 coupling and physics traces. Helper-selected trace length and a serialized
 trace hash are not part of product compatibility. This contract does not yet
 define different-seed behavior, programmatic disturbance reordering, or
@@ -8514,7 +8529,8 @@ Disturbances are stably sorted by due time: declarations with equal due times
 retain file order.
 
 Physics configuration defaults to the in-tree Rapier backend, a 10 ms fixed
-step, and 1000 encoder counts per radian. The step is within
+step of simulation time (section 6.9.4), and 1000 encoder counts per radian.
+The step is within
 `1..=floor(i64::MAX / 1_000_000)` milliseconds, the largest millisecond value
 representable by the signed nanosecond runtime duration. Global and per-joint
 counts-per-radian are finite and positive. Revolute joint velocity and bounds

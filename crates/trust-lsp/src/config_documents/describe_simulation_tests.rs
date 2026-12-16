@@ -107,9 +107,9 @@ fn each_table_says_what_it_is_for_and_that_it_may_be_left_out() {
             "- **`upper_rad`** · number: The largest angle that the joint reaches, in radians: a \
              finite number. Default: a quarter turn, about `1.5708`.",
             "- **`velocity_rad_per_s`** · number: How fast the joint turns while it is enabled, in \
-             radians per second: on each scan in which `enable_source` is `TRUE`, the joint turns \
-             by this speed times `step_ms` of `[physics]`, whatever the time between scans. \
-             Default: `0.0`.",
+             radians per second of simulation time: in each physics step of a scan in which \
+             `enable_source` is `TRUE`, the joint turns by this speed times `step_ms` of \
+             `[physics]`. Default: `0.0`.",
             "**Default:** none.",
         ])
     );

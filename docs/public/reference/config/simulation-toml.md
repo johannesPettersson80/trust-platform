@@ -334,13 +334,18 @@ Disturbances schedule explicit events on the simulated plant.
 ### `[physics]`
 
 Physics runs deterministic virtual plant motion behind `SimulationController`.
-Only the in-tree Rapier backend is supported.
+Only the in-tree Rapier backend is supported. The joints advance with simulation
+time in fixed steps of `step_ms`, as the plants do: each scan takes every whole
+step of the simulation time since the previous scan and keeps the rest for the
+next one, so a joint turns at its velocity whatever the scan interval, and a
+`time_scale` above 1 speeds it up. More steps after one scan than
+`max_plant_substeps_per_cycle` are a simulation fault.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` when `[physics]` exists | Enables physics stepping. |
 | `backend` | string | `in_tree_rapier` | Only `in_tree_rapier` is supported. |
-| `step_ms` | integer | `10` | How far the joints advance on each scan, whatever the time between scans; at least `1`. |
+| `step_ms` | integer | `10` | Simulation time of one physics step; at least `1`. |
 | `encoder_counts_per_radian` | float | `1000.0` | Default encoder scale for joints. |
 
 ### `[[physics.joints]]`
@@ -355,7 +360,7 @@ pre-cycle input write. Encoder feedback must use a word input such as `%IW0`;
 | `kind` | string | yes | Only `revolute` is supported. |
 | `enable_source` | IEC address | yes | PLC output bit, for example `%QX0.0`. |
 | `feedback_target` | IEC address | yes | PLC input word, for example `%IW0`, written on each scan in which the joint is enabled. |
-| `velocity_rad_per_s` | float | no | Joint velocity while enabled: each scan turns the joint by this times `step_ms`; default `0.0`. |
+| `velocity_rad_per_s` | float | no | Joint velocity while enabled, in radians per second of simulation time; default `0.0`. |
 | `lower_rad` | float | no | Lower angle clamp; default `0.0`. |
 | `upper_rad` | float | no | Upper angle clamp; default a quarter turn, π/2 ≈ `1.5708`. |
 | `encoder_counts_per_radian` | float | no | Per-joint encoder scale override; default the `[physics]` value. |
