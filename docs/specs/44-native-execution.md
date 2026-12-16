@@ -958,7 +958,7 @@ the kernel interface.
 | `SINT`, `INT`, `DINT`, `LINT` | `i8`, `i16`, `i32`, `i64` | 1, 2, 4, 8 | |
 | `USINT`, `UINT`, `UDINT`, `ULINT` | `u8`, `u16`, `u32`, `u64` | 1, 2, 4, 8 | |
 | `BYTE`, `WORD`, `DWORD`, `LWORD` | `u8`, `u16`, `u32`, `u64` | 1, 2, 4, 8 | bit strings |
-| `__XINT`, `__UXINT`, `__XWORD` (extension, specification 02 §1) | `i64`, `u64`, `u64` | 8 | as wide as an address: a 32-bit target keeps the value in 32 bits by the library's checks (`lib::address_int`, `lib::address_uint`, `lib::address_bits`), so that the layout and the code are the same for every target; the type table gives them the kinds of `LINT`, `ULINT` and `LWORD` and their own names |
+| `__XINT`, `__UXINT`, `__XWORD` (extension, specification 02 §1) | `i64`, `u64`, `u64` | 8 | as wide as an address: a 32-bit target keeps the value in 32 bits by the library's checks (`lib::address_int`, `lib::address_uint`, `lib::address_bits`; not built yet), so that the layout and the code are the same for every target; the type table gives them the kinds of `LINT`, `ULINT` and `LWORD` and their own names |
 | `REAL`, `LREAL` | `f32`, `f64` | 4, 8 | IEEE 754 binary32/64 |
 | `TIME`, `LTIME` | `i64` nanoseconds | 8 | specification 10's temporal storage, kept |
 | `DATE`, `LDATE`, `TOD`, `LTOD`, `DT`, `LDT` | `i64` as specification 10 encodes them | 8 | |
@@ -2055,9 +2055,11 @@ The rules are those of specification 11 §6.7.1, applied to the areas:
   - a reference, a pointer or an interface value names the same variable or instance in the new
     program when the new program has it with the type the reference names (an element of an array
     at the same index, a character of a text at the same index when the new text has it), and is
-    `NULL` otherwise. A pointer that reaches past its target to the end of an array (§7.3) reaches
-    to the end of the new program's array from the same element; one that reaches past its target
-    otherwise is `NULL`.
+    `NULL` otherwise. A pointer that reaches past its target to the end of an array (§7.3), and
+    whose target is the array's element type, reaches to the end of the new program's array from the
+    same element; one that reaches past its target otherwise is `NULL`, among them a
+    `POINTER TO BYTE` that holds the address of an array of another element type (specification 02
+    §4.4), which names no element of the new array.
 - **Anything else** keeps the new program's starting value: a new variable, a value the new type
   does not hold.
 
@@ -2534,6 +2536,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.67 | 11 December 2026 | §10.3: a failed `cacheflush` fails the module's load with Linux's error, as a failed mapping does. |
 | 0.68 | 12 December 2026 | §4.6: linux-armhf's bundle is built on a linux-x64 runner, not in an ARMv7 container, whose emulated 32-bit programs could not read ext4's folders: the runner's compiler builds its libraries, rustup's ARMv7 compiler, which the bundle carries, its procedural macro library in `cross`'s ARMv7 image, and the release's own ARMv7 `trust-runtime` writes it, the ARMv7 programs under QEMU's user emulation. The bundle's sizes with linux-armhf's, measured: the bundle file about 185 to 285 MB and the installed bundle about 605 to 835 MB (linux-armhf 282 MB and 831 MB). `trust-runtime toolchain bundle` refuses a folder whose compiler is one for another platform's computers. |
 | 0.69 | 14 December 2026 | CODESYS's pointer and type forms (the owner's decisions of 11 December 2026): §7.3, a pointer names its object from where it points to the object's end, `p[i]` takes the element `i` places on through `lib::pointer_index`, and an index outside the object is `IndexOutOfBounds`; under the CODESYS profile `ADR` of an array bound to a `POINTER TO BYTE` reaches the array's bytes (DEV-039); §6.2, `__XINT`, `__UXINT` and `__XWORD` are stored in 8 bytes on every target and kept in 32 bits on a 32-bit target by the library's checks; §12.2, a pointer into an array reaches the new array's end after an online change. |
+| 0.70 | 16 December 2026 | §12.2 made exact for the pointer forms of 0.69: a pointer reaches from an element to the new array's end only when its target is the array's element type; a `POINTER TO BYTE` that holds the address of an array of another element type is `NULL` after an online change. §6.2: the 32-bit checks of `__XINT`, `__UXINT` and `__XWORD` are not built yet; `SIZEOF` gives the address width. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

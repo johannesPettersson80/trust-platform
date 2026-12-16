@@ -107,7 +107,10 @@ latter, and `SIZEOF` gives 4 or 8, as it does for a pointer (specification 29 §
   runtime error of an integer that leaves its type (specification 05 §3); an explicit conversion
   into the type converts as one into `DINT` or `UDINT` does under the project's conversion rules
   (specification 07 §2.10, §2.11). A `__XWORD` keeps the low-order 32 bits of a value, as a bit
-  string cut to its width does, and `NOT`, `SHL`, `ROL` and `ROR` work in 32 bits.
+  string cut to its width does, and `NOT`, `SHL`, `ROL` and `ROR` work in 32 bits. *Not built yet:*
+  the native compiler holds the three as `LINT`, `ULINT` and `LWORD` on every target, so a 32-bit
+  target does not yet narrow them, and `SIZEOF` is where the address width shows (specification 44
+  §6.2).
 - **Storage.** 8 bytes on every target, the value extended by its sign (`__XINT`) or by zeros, so
   that a program's layout is the same for every target (specification 44 §6.2).
 - **Conversions.** The typed conversions name them as CODESYS does, `__XINT_TO_DINT`,
