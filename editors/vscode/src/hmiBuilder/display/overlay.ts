@@ -26,6 +26,7 @@ export const OPERATE_CSS = `
 .hmi-dialog .hmi-error { margin: 0; color: var(--hmi-alarm); font-size: 13px; }
 .hmi-notice { position: fixed; left: 50%; bottom: 24px; z-index: 30; transform: translateX(-50%); max-width: min(560px, 90vw); padding: 10px 16px; border-radius: 12px; background: var(--hmi-raised); border: 1px solid var(--hmi-alarm); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45); font: 500 14px var(--hmi-font); color: var(--hmi-text); }
 .hmi-reload, .hmi-link-message { display: flex; align-items: center; gap: 14px; top: 72px; bottom: auto; border-color: var(--hmi-accent); }
+.hmi-link-message { width: max-content; }
 .hmi-link-message ~ .hmi-reload { top: 136px; }
 .hmi-link-message button { box-sizing: border-box; min-width: 44px; min-height: 44px; font: 600 16px var(--hmi-font); border-radius: 999px; padding: 6px 14px; cursor: pointer; border: 1px solid var(--hmi-border); background: var(--hmi-surface); color: var(--hmi-text); }
 .hmi-choices { display: grid; gap: 8px; }
