@@ -34,6 +34,7 @@ pub(super) fn extract(
     let file =
         object::File::parse(elf).map_err(|error| refuse(format!("not an ELF module: {error}")))?;
     let architecture = match target {
+        Target::Wasm => return Err(refuse("WebAssembly code cannot be mapped as ELF")),
         Target::Rv32imac => object::Architecture::Riscv32,
         Target::ThumbV8mMainHf | Target::Armv7 => object::Architecture::Arm,
         Target::X86_64 => object::Architecture::X86_64,
