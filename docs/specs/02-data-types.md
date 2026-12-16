@@ -107,10 +107,44 @@ latter, and `SIZEOF` gives 4 or 8, as it does for a pointer (specification 29 §
   runtime error of an integer that leaves its type (specification 05 §3); an explicit conversion
   into the type converts as one into `DINT` or `UDINT` does under the project's conversion rules
   (specification 07 §2.10, §2.11). A `__XWORD` keeps the low-order 32 bits of a value, as a bit
-  string cut to its width does, and `NOT`, `SHL`, `ROL` and `ROR` work in 32 bits. *Not built yet:*
-  the native compiler holds the three as `LINT`, `ULINT` and `LWORD` on every target, so a 32-bit
-  target does not yet narrow them, and `SIZEOF` is where the address width shows (specification 44
-  §6.2).
+  string cut to its width does, and `NOT`, `SHL`, `SHR`, `ROL` and `ROR` work in 32 bits:
+  `ROL(16#8000_0001, 1)` is `16#0000_0003` there and `16#1_0000_0002` on a 64-bit target. The
+  native compiler holds the three as `LINT`, `ULINT` and `LWORD` and writes the same code for every
+  target; the library's checks `lib::address_int`, `lib::address_uint` and `lib::address_bits`
+  decide by the width of the target the code is compiled for, and on a 64-bit target they leave the
+  value as it is (specification 44 §6.2).
+- **Where a value is checked.** The compiler checks a value of the type where the program makes it:
+  - the result of `+`, `-`, `*`, `/`, `MOD` and the unary minus, and of `ADD`, `SUB`, `MUL`, `DIV`,
+    `MOD` and `ABS`, when the operands are of the type, an untyped literal and an operand of a
+    type of at most 32 bits that the type holds (`DINT` with an `__XINT`) joining them. An
+    operation with a 64-bit type, `__XINT` with `LINT`, is a plain 64-bit operation, checked where
+    its result is stored into a variable of the type. The result of `+ - * /` on `__XWORD` operands,
+    which the CODESYS profile admits (specification 05, "CODESYS-parity exceptions"), wraps in 32
+    bits as a bit string's does, where an `__XINT`'s or a `__UXINT`'s is an overflow;
+  - an assignment, and the result of a function that returns the type, given by its name or by
+    `RETURN`;
+  - an argument for an input of the type, and an output copied into a variable of it, which are
+    assignments like any other;
+  - a literal outside the type's 32 bits, where it takes the type of a variable, a parameter or an
+    operand: `a < 4294967296` is an overflow on a 32-bit target, not a comparison that is always
+    true;
+  - the bounds and the step of a `FOR` loop whose control variable is of the type, and its
+    increment, an overflow past the type's last value (specification 10 §5.3);
+  - an explicit conversion into the type: the conversion of the 64-bit type, then the cut into 32
+    bits that is the range check of `DINT` or `UDINT` under the IEC rules and their low-order bits
+    under the CODESYS rules. A bit string converts by its bits under both rules (specification 07
+    §2.3): `LWORD_TO___XINT(16#1_8000_0000)` is -2^31 in 32 bits;
+  - `NOT`, `SHL`, `SHR`, `ROL` and `ROR` of a `__XWORD`.
+
+  A value that cannot leave 32 bits has no check: a value of the type itself, a value of `BOOL`,
+  `SINT`, `INT`, `DINT`, `USINT` or `UINT` stored into an `__XINT`, of `BOOL`, `USINT`, `UINT` or
+  `UDINT` stored into a `__UXINT`, of `BOOL`, `BYTE`, `WORD` or `DWORD` stored into a `__XWORD`,
+  and a literal within 32 bits, so that a program that stays within them is compiled to the code
+  that it had. An initial value and a `VAR_CONFIG` value are literals of their declarations and
+  follow the rule of a literal, but the build works them out once for every target as 64-bit values
+  and does not check them against 32 bits yet. Nor are checked yet a connection between a program's
+  input or output and a global of a wider type in a configuration, a partial access past bit 31 of
+  a `__XWORD`, and a value that a debugger or a protocol client writes.
 - **Storage.** 8 bytes on every target, the value extended by its sign (`__XINT`) or by zeros, so
   that a program's layout is the same for every target (specification 44 §6.2).
 - **Conversions.** The typed conversions name them as CODESYS does, `__XINT_TO_DINT`,
