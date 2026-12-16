@@ -159,8 +159,13 @@ documentation explains.
 
 The runtime records each connection's and each block's history as events of type `enip`, which
 `trust-runtime ctl events` shows: `connected`, `failed`, `closed`, `point_failed` and
-`point_recovered`. A failure is recorded once for each cause, and the attempts are counted, so a
-controller that is switched off does not fill the history. For example:
+`point_recovered`. A link records an event of a kind at once. For a minute after it, the link
+counts further events of that kind, then records the last of them with how many came as `repeats`
+and waits twice as long, up to an hour, so a controller that is switched off, or a point that fails
+and recovers all night, does not fill the history. A stop, a restart or an online change records
+what a block's link counted at once. The kinds count apart, each for the whole link: the
+`point_failed` of one point counts with those of the link's other points, whose names the link's
+detail and their quality texts keep. For example:
 
 ```json
 {"type": "enip", "link": "enip:line1", "event": "failed", "peer": "192.168.1.10:44818",
@@ -175,9 +180,19 @@ controller that is switched off does not fill the history. For example:
   tag is read and written in parts.
 - The runtime reads and writes tags by name. Implicit I/O, a controller's whole structures and
   Micro800 controllers are later steps.
-- The simulated controller that the tests run answers as a Logix controller does, and the codec is
-  checked frame by frame against the specification. A run against a real ControlLogix or
-  CompactLogix is still to be done before a release claims hardware validation.
+
+## Tested With
+
+The driver was tested against truST's simulated Logix controller, `enip_simulator`, an example of
+`trust-runtime` that the example project `examples/communication/ethernet_ip` runs against
+(`cargo run -p trust-runtime --example enip_simulator`). The driver's tests use the same simulated
+controller, which answers as a Logix controller does, its error replies included: an unknown tag, a
+wrong type, an empty slot, a refused session, a reply that never comes and a closed connection. The
+codec is checked frame by frame against the specification.
+
+A test against a real ControlLogix or CompactLogix follows. It runs the same journeys on the
+controller, the example project's reads and writes in both ways, cyclic points and the message
+block, and the failures above, before a release claims them on hardware.
 
 ## Related
 

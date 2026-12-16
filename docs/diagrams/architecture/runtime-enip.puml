@@ -36,7 +36,11 @@ package "trust-runtime::host::enip" as driver #LightCyan {
     component "message.rs\nMachine: one thread per block, one message\nat a time, a session kept for 60 s" as machine
     component "session.rs\nTCP session: allow list, name resolution,\nconnect, register, every wait has a deadline" as session
     component "tags.rs\nread (in parts), write (in parts),\nread_many in one packet" as tags
-    component "failure.rs, record.rs\ncause and words of a failure;\nevents, at most 30 a minute (§8)" as failure
+    component "failure.rs, record.rs\ncause and words of a failure;\nthe events, one throttle for each kind (§8)" as failure
+}
+
+package "trust-runtime-core" as core #PaleGreen {
+    component "throttle.rs\nThrottle, for any record: an event at once, then a\nminute of counting and the last with repeats; the\nwait doubles up to an hour (spec 49 §8 item 2);\nthe sockets' history uses it too" as throttle
 }
 
 package "trust-runtime::runtime" as runtime #LightCyan {
@@ -55,6 +59,10 @@ package "Resource Lifecycle" as lifecycle #MistyRose {
 
 package "Event Store" as store #Lavender {
     component "DebugControl::push_runtime_event\nRuntimeEvent::Enip: connected, failed,\nclosed, point_failed, point_recovered" as eventStore
+}
+
+package "Record and Replay" as recording #Lavender {
+    component "compiled/observer.rs\nAfterInputs: record_link_writes keeps what the\ndrivers wrote as changes from a link (§10):\nkind 1 the outputs and the points' globals that\nchanged, kind 8 the bytes put into Data;\nno driver runs in a replay" as recorder
 }
 
 cloud "Logix controller\nTCP 44818, slot in its chassis" as controller #LightGray
@@ -83,6 +91,7 @@ session --> encap
 session --> cip
 tags --> logix
 failure --> causes
+failure --> throttle : one for each kind
 cyclic --> failure
 machine --> failure
 linkSubsystem --> enipSubsystem : readings()
@@ -90,6 +99,8 @@ linkSubsystem --> messageSubsystem : readings()
 linkSubsystem --> linkInstance : writes outputs
 cyclic --> eventStore : take_records, each scan
 machine --> eventStore : take_records, each scan
+enipSubsystem --> recorder : the globals it changed
+messageSubsystem --> recorder : take_written: the bytes of Data,\nthe outputs that changed
 restart --> messageSubsystem : reset
 onlineChange --> messageSubsystem : program_changed
 shutdown --> cyclic
