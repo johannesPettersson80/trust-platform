@@ -23,6 +23,9 @@ use trust_runtime_core::retain::RetainApplyEvent;
 use trust_runtime_core::sockets::history::Record as SocketRecord;
 use trust_runtime_core::value::{Duration, Value};
 
+mod enip;
+pub use enip::{members_of as enip_members, EnipEvent, EnipRecord};
+
 /// Runtime scheduling and diagnostic events.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeEvent {
@@ -202,6 +205,14 @@ pub enum RuntimeEvent {
         /// The event and its members, boxed: inline, its strings and options made every event of
         /// the 1,000-event store 168 bytes instead of 96 on a 64-bit target.
         record: Box<SocketRecord>,
+        /// Logical time of the scan at whose start the runtime recorded it.
+        time: Duration,
+    },
+    /// What an EtherNet/IP link recorded: a session that opened or ended, a failure, or a cyclic
+    /// point whose quality changed (specification 50 §8 item 2).
+    Enip {
+        /// The event and its members, boxed like a socket event's.
+        record: Box<EnipRecord>,
         /// Logical time of the scan at whose start the runtime recorded it.
         time: Duration,
     },
@@ -545,6 +556,7 @@ pub fn runtime_event_to_json_placed(
             "time_ns": time.as_nanos(),
         }),
         RuntimeEvent::Socket { record, time } => socket_json(&record, time),
+        RuntimeEvent::Enip { record, time } => enip::json(&record, time),
     }
 }
 
@@ -735,3 +747,6 @@ mod contract_tests;
 
 #[cfg(test)]
 mod socket_tests;
+
+#[cfg(test)]
+mod enip_tests;
