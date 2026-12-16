@@ -1146,6 +1146,8 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      - a change of `LocalPort` closes the socket with `closed` and opens it on the new port with
        `connected`, and `Enable` FALSE closes it (§6 item 1, §8 item 2);
      - an online change keeps the socket of a block at the same path (§6 item 4);
+     - the socket the runtime opens has the operating system's broadcast option set, which a send
+       to a broadcast address needs (§6 item 1);
      - a cycle trace of a program whose `UdpSocket` takes three datagrams, the first of 6 bytes for
        a buffer of 4, the second of 2 bytes and the third without bytes, holds the bytes of the
        first, cut to 4, and of the second as changes of kind 8, and the outputs that change as
