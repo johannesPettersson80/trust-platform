@@ -11,20 +11,24 @@ pub struct RefValue {
     /// [`RefValue::INSTANCE`], [`RefValue::CHARACTER`], [`RefValue::POINTER`],
     /// [`RefValue::TEXT_BYTES`] or [`RefValue::TEXT_UNITS`].
     pub kind: u8,
-    /// The 1-based index of a character reference's character; the 0-based index among a string's
-    /// bytes of the first byte that a reference of kind [`RefValue::TEXT_BYTES`] names, or among a
-    /// `WSTRING`'s code units of the unit that one of kind [`RefValue::TEXT_UNITS`] names; 0
-    /// otherwise.
-    pub char_index: u16,
+    /// The generation the reference was taken in: [`crate::module::GENERATION`] for every reference
+    /// a compiled program takes. A dereference refuses a reference of another generation.
+    pub generation: u16,
     /// The target's first byte in its area; a string's first byte, its length's, for a reference
     /// of kind [`RefValue::TEXT_BYTES`] or [`RefValue::TEXT_UNITS`].
     pub offset: u32,
-    /// The bytes the target spans; for a reference of kind [`RefValue::TEXT_BYTES`], the string's
-    /// length and its bytes, 2 + its capacity, and for one of kind [`RefValue::TEXT_UNITS`] its
-    /// length and its code units, 2 + 2 × its capacity.
+    /// The bytes the target spans; for a reference of kind [`RefValue::POINTER`], the bytes from
+    /// the target to the end of the pointer's object; for a reference of kind
+    /// [`RefValue::TEXT_BYTES`], the string's length and its bytes, 2 + its capacity, and for one
+    /// of kind [`RefValue::TEXT_UNITS`] its length and its code units, 2 + 2 × its capacity.
     pub extent: u32,
-    /// The installation generation the reference was taken in (specification 34 UPDATE-04).
-    pub generation: u32,
+    /// Where the target lies in what the reference names: the 1-based index of a character
+    /// reference's character; the 0-based index among a string's bytes of the first byte that a
+    /// reference of kind [`RefValue::TEXT_BYTES`] names, or among a `WSTRING`'s code units of the
+    /// unit that one of kind [`RefValue::TEXT_UNITS`] names; for a reference of kind
+    /// [`RefValue::POINTER`], the bytes from the first byte of the pointer's object to the target;
+    /// 0 otherwise.
+    pub position: u32,
 }
 
 impl RefValue {
@@ -32,10 +36,10 @@ impl RefValue {
     pub const NULL_REF: Self = Self {
         area: 0,
         kind: Self::NULL,
-        char_index: 0,
+        generation: 0,
         offset: 0,
         extent: 0,
-        generation: 0,
+        position: 0,
     };
 
     /// The kind of `NULL`.
@@ -49,13 +53,45 @@ impl RefValue {
     /// The kind of a `POINTER TO` value.
     pub const POINTER: u8 = 4;
     /// The kind of a reference to bytes of a string, a byte or an array of bytes from the byte
-    /// `char_index` (from 0), as the CODESYS profile takes a string as its bytes
+    /// `position` (from 0), as the CODESYS profile takes a string as its bytes
     /// (`docs/IEC_DEVIATIONS.md` DEV-039). It names the whole string, so that a write through it
     /// can set the length the written bytes give the text (`module::Areas::bytes_written`).
     pub const TEXT_BYTES: u8 = 5;
-    /// The kind of a reference to a code unit of a `WSTRING`, a `WORD` from the unit `char_index`
+    /// The kind of a reference to a code unit of a `WSTRING`, a `WORD` from the unit `position`
     /// (from 0), as the CODESYS profile takes `ws[i]` (`docs/IEC_DEVIATIONS.md` DEV-046). Like
     /// [`RefValue::TEXT_BYTES`] it names the whole string, so that a write through it sets the
     /// length the written units give the text.
     pub const TEXT_UNITS: u8 = 6;
+
+    /// The bytes of a reference as it lies in an area.
+    pub const SIZE: usize = 16;
+
+    /// The reference as its [`RefValue::SIZE`] bytes lie in an area (specification 44 §7.3): the
+    /// area id, the kind, the generation from byte 2, the offset from 4, the extent from 8 and the
+    /// position from 12, each number little-endian.
+    #[must_use]
+    pub fn to_bytes(self) -> [u8; Self::SIZE] {
+        let mut bytes = [0u8; Self::SIZE];
+        bytes[0] = self.area;
+        bytes[1] = self.kind;
+        bytes[2..4].copy_from_slice(&self.generation.to_le_bytes());
+        bytes[4..8].copy_from_slice(&self.offset.to_le_bytes());
+        bytes[8..12].copy_from_slice(&self.extent.to_le_bytes());
+        bytes[12..16].copy_from_slice(&self.position.to_le_bytes());
+        bytes
+    }
+
+    /// The reference that `bytes` hold, laid out as [`RefValue::to_bytes`] writes them.
+    #[must_use]
+    pub fn from_bytes(bytes: &[u8; Self::SIZE]) -> Self {
+        let [area, kind, g0, g1, o0, o1, o2, o3, e0, e1, e2, e3, p0, p1, p2, p3] = *bytes;
+        Self {
+            area,
+            kind,
+            generation: u16::from_le_bytes([g0, g1]),
+            offset: u32::from_le_bytes([o0, o1, o2, o3]),
+            extent: u32::from_le_bytes([e0, e1, e2, e3]),
+            position: u32::from_le_bytes([p0, p1, p2, p3]),
+        }
+    }
 }
