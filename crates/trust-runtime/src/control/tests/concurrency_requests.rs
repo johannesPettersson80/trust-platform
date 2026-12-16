@@ -1,6 +1,7 @@
 // Concurrency through the control request boundary (specification 11 sections 6.6, 6.8.1 and 6.9).
 // Real clients send control requests while a real scan thread runs. Each request gets exactly one
-// stable reply, and restarts accepted before the scan takes them coalesce, keeping a cold one.
+// stable reply, a restart refused while an online change holds the runtime among them (specification
+// 34 §11.2), and restarts accepted before the scan takes them coalesce, keeping a cold one.
 
 const CONCURRENT_CONTROL_SOURCE: &str = r#"
 VAR_GLOBAL
@@ -141,9 +142,21 @@ fn concurrent_control_requests_each_get_one_stable_reply_while_the_scan_runs() {
                     &state,
                     None,
                 );
+                // An online change on a computer installs its program, so it holds the runtime
+                // until it has been answered, and a restart that names no hold meanwhile is refused
+                // with the hold's stable code and text (specification 34 §11.2, "The deployment
+                // hold"). Any other refusal is a fault.
+                let held = response.error_code.as_deref() == Some("deployment_held")
+                    && response.error.as_deref()
+                        == Some(
+                            "another client is deploying to this runtime: try again when its \
+                             deployment has ended",
+                        );
                 assert!(
-                    response.ok,
-                    "a warm restart is queued while the scan runs: {:?}",
+                    response.ok || held,
+                    "a warm restart is queued while the scan runs, or refused while an online \
+                     change holds the runtime: {:?} {:?}",
+                    response.error_code,
                     response.error
                 );
             }
