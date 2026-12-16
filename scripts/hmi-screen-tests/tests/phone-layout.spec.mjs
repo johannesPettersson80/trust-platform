@@ -1,121 +1,29 @@
-// The runtime display on a phone (specification 39, §4 item 11; §3.5 items 2 and 4; §19.2 "Phone
-// display"), in a real browser against the equipment, tank-level and room-heating examples, which
-// the screen tests serve. Below 600 px wide the side bar and the tabs fold into a menu button that
-// opens a drawer, the top bar keeps its title, alarm counter and simulation badge in view, and
-// nothing reaches past the screen's edge. At 600 px and wider the display is as it was.
-// The display's frame is fixed, so the document never scrolls sideways whatever the frame holds:
-// these tests measure the frame's own boxes as well as `document.documentElement.scrollWidth`.
+// The runtime display on a phone display (specification 39, §4 item 11; §3.5 items 2 and 4; §19.2 "Phone
+// display"), in a real browser against the equipment, tank-level and room-heating examples, which the screen
+// tests serve. A window below 600 px wide or 480 px high (so a phone held sideways too) is a phone display: the
+// side bar and the tabs fold into a menu button that opens a drawer, the top bar keeps its title, alarm counter
+// and simulation badge in view, and nothing reaches past the screen's edge or scrolls sideways. From 600 px wide
+// and 480 px high the display is as it was. The pages' own layout is proved in phone-pages.spec.mjs.
+// The display's frame is fixed, so the document never scrolls sideways whatever the frame holds: these tests
+// measure the frame's own boxes as well as `document.documentElement.scrollWidth`.
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-
-const port = (name, fallback) => Number(process.env[name] || fallback);
-const EQUIPMENT = `http://127.0.0.1:${port("HMI_SCREEN_EQUIPMENT_PORT", 18481)}`;
-const TANK = `http://127.0.0.1:${port("HMI_SCREEN_WEB_PORT", 18480)}`;
-const HEATING = `http://127.0.0.1:${port("HMI_SCREEN_ROOM_HEATING_PORT", 18486)}`;
-const EXAMPLES = [
-  ["equipment", EQUIPMENT],
-  ["tank level", TANK],
-  ["room heating", HEATING],
-];
-const PHONES = [
-  [360, 800],
-  [390, 844],
-];
-const phone = (width, height) => ({
-  viewport: { width, height },
-  deviceScaleFactor: 2,
-  isMobile: true,
-  hasTouch: true,
-});
-// The faceplate of the equipment example's first pump, opened by a link (§11.2).
-const PANEL = `${EQUIPMENT}/hmi?instance=Main.P101`;
-// How measureShell words a surface that scrolls sideways: the width of its content and of the surface.
-const SIDEWAYS = / scrolls sideways \((\d+) > (\d+)\)$/;
-// §4 item 5's last resort: a block holding a control scales no further than keeps the control 44 px high, and a page
-// whose blocks are still too wide scrolls sideways inside its page area, the shell staying in the screen. The pages
-// below come to it; each width is worked out from the page file and the rule, not read from a run:
-//  - room heating / Settings: the panel at 40 px from the left is 440 px wide and holds a numeric input 392 × 56 px.
-//    The least scale that keeps the input 44 px high is 44 / 56, so the panel is round(440 × 44 / 56) = 346 px wide;
-//    the margin of 40 px lies on both sides of the blocks: 40 + 346 + 40 = 426, at 360 px and at 390 px alike.
-//  - room heating / Simulation: the slider at 40 px from the left is 520 × 56 px, so it keeps round(520 × 44 / 56) =
-//    409 px, and 40 + 409 + 40 = 489. (The switches, 320 × 56 px, keep 251 px and fit.)
-const LAST_RESORT = { "room heating / settings": 426, "room heating / simulation": 489 };
-
-async function ready(page) {
-  await expect(page.locator(".hmi-surface [data-object]").first()).toBeAttached({ timeout: 30_000 });
-}
-
-/** Everything of the shell that reaches past the screen's edge, and every surface that scrolls sideways.
- * Runs in the page. Drawn content scrolls inside its own surface, so it is measured by the surface. */
-function measureShell() {
-  const problems = [];
-  const width = window.innerWidth;
-  const root = document.documentElement;
-  if (root.scrollWidth > width) problems.push(`the document scrolls sideways (${root.scrollWidth} > ${width})`);
-  const name = (element) =>
-    `${element.tagName.toLowerCase()}.${String(element.className).split(" ")[0]}` +
-    (element.getAttribute("data-part") ? `[${element.getAttribute("data-part")}]` : "");
-  for (const element of document.querySelectorAll("#hmi *")) {
-    if (element.closest(".hmi-surface, .hmi-popup-surface, svg")) continue;
-    const style = getComputedStyle(element);
-    if (style.display === "none" || style.display === "contents" || style.visibility === "hidden") continue;
-    const box = element.getBoundingClientRect();
-    if (box.width === 0 && box.height === 0) continue;
-    if (box.left < -0.5 || box.right > width + 0.5)
-      problems.push(`${name(element)} lies at ${Math.round(box.left)}..${Math.round(box.right)} of ${width}`);
-  }
-  for (const surface of document.querySelectorAll(".hmi-surface, .hmi-popup-surface")) {
-    if (surface.scrollWidth > surface.clientWidth + 1)
-      problems.push(`${name(surface)} scrolls sideways (${surface.scrollWidth} > ${surface.clientWidth})`);
-  }
-  const bar = document.querySelector(".hmi-topbar");
-  if (bar && bar.scrollWidth > bar.clientWidth + 1)
-    problems.push(`the top bar's content is wider than it is (${bar.scrollWidth} > ${bar.clientWidth})`);
-  return problems;
-}
-
-/** The boxes of an open popup's parts, as numbers, in the page, and whether its surface is laid out to scroll. */
-function popupBoxes() {
-  const rect = (selector) => {
-    const element = document.querySelector(selector);
-    if (!element) return null;
-    const box = element.getBoundingClientRect();
-    return [box.x, box.y, box.width, box.height].map((value) => Math.round(value * 100) / 100);
-  };
-  return {
-    popup: rect('[data-part="popup"]'),
-    header: rect(".hmi-popup-header"),
-    surface: rect(".hmi-popup-surface"),
-    close: rect('[data-action="close"]'),
-    scrolls: document.querySelector(".hmi-popup-surface")?.classList.contains("hmi-scroll") ?? null,
-  };
-}
-
-/** The boxes of the shell's parts, as numbers, in the page. */
-function shellBoxes() {
-  const rect = (selector) => {
-    const element = document.querySelector(selector);
-    if (!element) return null;
-    const style = getComputedStyle(element);
-    if (style.display === "none" || style.visibility === "hidden") return null;
-    const box = element.getBoundingClientRect();
-    return [box.x, box.y, box.width, box.height].map((value) => Math.round(value * 100) / 100);
-  };
-  // What does not depend on the live values: the bars and the page area, and what stands at the ends of the top
-  // bar. The alarm counter and the clock change their words as the plant runs.
-  return {
-    topBar: rect(".hmi-topbar"),
-    navigation: rect('[data-part="navigation"]'),
-    main: rect(".hmi-main"),
-    surface: rect(".hmi-surface"),
-    brand: rect(".hmi-brand"),
-    simulation: rect('[data-part="simulation"]'),
-    language: rect(".hmi-language-button"),
-    theme: rect('[data-action="theme"]'),
-    session: rect('[data-part="session"]'),
-  };
-}
+import {
+  EQUIPMENT,
+  EXAMPLES,
+  HEATING,
+  PANEL,
+  PHONES,
+  TANK,
+  measureShell,
+  pageFacts,
+  pagesOf,
+  phone,
+  popupBoxes,
+  ready,
+  shellBoxes,
+} from "./phone-measure.mjs";
 
 for (const [width, height] of PHONES) {
   test.describe(`on a phone, ${width} × ${height}`, () => {
@@ -138,18 +46,9 @@ for (const [width, height] of PHONES) {
           const label = `${example} / ${name}`;
           await page.goto(`${base}/hmi/${name}`);
           await ready(page);
+          // Nothing scrolls sideways on a phone display: not the document, not the page area, not a block (§4 item 5).
           const found = await page.evaluate(measureShell);
-          // Only the last resort scrolls, and by the width that rule gives; a page that fits is not in the table, so
-          // a page that scrolls without being in it, or one in it that no longer scrolls, is a deviation.
-          const expected = label in LAST_RESORT ? [`div.hmi-surface scrolls sideways (${LAST_RESORT[label]} > ${width})`] : [];
-          const unexpected = [
-            ...found.filter((problem) => !SIDEWAYS.test(problem)),
-            ...found.filter((problem) => SIDEWAYS.test(problem) && !expected.includes(problem)),
-            ...expected.filter((problem) => !found.includes(problem)).map((problem) => `missing: ${problem}`),
-          ];
-          if (unexpected.length > 0) deviations.push({ page: label, unexpected });
-          if (label in LAST_RESORT)
-            await page.screenshot({ path: test.info().outputPath(`last-resort-${name}-${width}.png`) });
+          if (found.length > 0) deviations.push({ page: label, found });
           for (const button of await page.locator(".hmi-topbar button:visible").all()) {
             const box = await button.boundingBox();
             const font = await button.evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
@@ -376,16 +275,20 @@ for (const [width, height] of PHONES) {
         expect(controlBox.height, `${id} is a touch target`).toBeGreaterThanOrEqual(44);
         expect(controlBox.width).toBeGreaterThanOrEqual(44);
       }
-      // The panel is the Plant library's 608 px design: its mode selector is 560 × 48 px, so the least scale that keeps it
-      // 44 px high is 44 / 48 and it stays round(560 × 44 / 48) = 513 px wide, wider than the room (the surface less 2 × 24 px of
-      // margin: 294 px at 360 px wide, 324 px at 390; §4 item 5's last resort). The panel scrolls sideways inside its own surface, 24 + 513 + 24 = 561 px of content, and nothing
-      // else of the screen is past the edge.
-      const found = await page.evaluate(measureShell);
-      expect(found.filter((problem) => !SIDEWAYS.test(problem))).toEqual([]);
-      const room = await popup.locator(".hmi-popup-surface").evaluate((element) => element.clientWidth);
-      expect(found.filter((problem) => SIDEWAYS.test(problem))).toEqual([
-        `div.hmi-popup-surface scrolls sideways (561 > ${room})`,
-      ]);
+      // The panel is the Plant library's 608 px design, wider than the popup's surface at 360 and 390 px, and is laid
+      // out again for the surface's width like a page (§4 item 5): nothing of it scrolls sideways or reaches past the
+      // edge, every control keeps its 44 px, and its texts keep their size.
+      expect(await page.evaluate(measureShell)).toEqual([]);
+      const facts = await page.evaluate(pageFacts, ".hmi-popup-surface");
+      expect(facts.size[0], "the panel is laid out for the width of its surface").toBeLessThanOrEqual(facts.width);
+      const outside = Object.entries(facts.objects)
+        .filter(([, drawn]) => drawn.box && (drawn.box[0] < -0.5 || drawn.box[0] + drawn.box[2] > facts.width + 0.5))
+        .map(([id]) => id);
+      expect(outside, "the objects of the panel that lie past its surface's edge").toEqual([]);
+      const small = Object.entries(facts.objects)
+        .filter(([, drawn]) => drawn.hit?.touch && (drawn.hit.box[2] < 43.99 || drawn.hit.box[3] < 43.99))
+        .map(([id]) => id);
+      expect(small, "touch areas below 44 px").toEqual([]);
       await page.screenshot({ path: test.info().outputPath(`panel-${width}.png`) });
       await popup.locator('[data-action="close"]').click();
       await expect(popup).toBeHidden();
@@ -394,7 +297,7 @@ for (const [width, height] of PHONES) {
   });
 }
 
-test.describe("a phone turned sideways, 844 × 390, is no phone display and keeps the full display", () => {
+test.describe("a phone turned sideways, 844 × 390, is a phone display too: a faceplate scrolls under its header", () => {
   test.use(phone(844, 390));
 
   test("a faceplate taller than the screen keeps its header in view and scrolls under it, its controls at 44 px", async ({
@@ -464,14 +367,41 @@ test.describe("on a phone, in the language of the project", () => {
   });
 });
 
-test.describe("at 600 px and wider the display is as it was", () => {
-  for (const [width, height] of [
-    [1280, 800],
-    [1024, 768],
-    [844, 390],
-    [768, 1024],
-    [600, 900],
-  ]) {
+/** The sizes of a window that is no phone display (600 px wide and 480 px high or more): a small laptop and a
+ * desktop, the tablet sizes of the editor's previews, a window of 600 px and one that is only just tall enough. */
+/** The equipment example's tank drains below LT-101's limits, and its two alarms sound within a minute of the runtime's
+ * start: the top bar has the rows it keeps from then on, which a comparison of two displays measures. */
+async function alarmsSound(page) {
+  await page.goto(`${EQUIPMENT}/hmi/alarms`);
+  await ready(page);
+  await expect(page.locator('[data-part="alarm-count"]')).toHaveAttribute("data-count", /^[2-9]\d*$/, { timeout: 120_000 });
+}
+
+/** Serves the bundles in `folder` in place of the runtime's own, for the pages loaded from now on. The result counts the
+ * bundle files the page has asked for, so that a comparison that never got the old bundles does not pass for nothing. */
+async function serveBundles(page, folder) {
+  const served = { files: 0 };
+  for (const name of ["hmi-display.js", "hmi-drawing.js"]) {
+    await page.route(`**/hmi/modules/${name}`, (route) => {
+      served.files += 1;
+      return route.fulfill({ contentType: "text/javascript", body: fs.readFileSync(path.join(folder, name)) });
+    });
+  }
+  return served;
+}
+
+const NO_PHONE = [
+  [1280, 800],
+  [1024, 768],
+  [1180, 820],
+  [820, 1180],
+  [768, 1024],
+  [600, 900],
+  [900, 480],
+];
+
+test.describe("from 600 px wide and 480 px high the display is as it was", () => {
+  for (const [width, height] of NO_PHONE) {
     test(`${width} × ${height}: the side bar and the page area stand where §4 item 7 puts them`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.goto(`${EQUIPMENT}/hmi/overview`);
@@ -500,40 +430,118 @@ test.describe("at 600 px and wider the display is as it was", () => {
     });
   }
 
-  // The same page with the bundles of the commit before the phone display, served in place of the new ones: the boxes of
-  // the shell must be those of that display. HMI_BASE_MODULES names a folder with that commit's hmi-display.js and
-  // hmi-drawing.js; without it, this comparison does not run, and the numbers above stand alone.
-  const base = process.env.HMI_BASE_MODULES;
+  // Every page of the three examples, at the sizes of the brief and the shortest window that is no phone display.
   for (const [width, height] of [
     [1280, 800],
     [1024, 768],
-    [844, 390],
-    [768, 1024],
-    [600, 900],
+    [820, 1180],
+    [900, 480],
   ]) {
-    test(`${width} × ${height}: the shell's boxes equal those of the display before the phone display`, async ({
+    test(`${width} × ${height}: the document does not scroll sideways, and no page is laid out as for a phone`, async ({
       page,
+      request,
     }) => {
-      test.skip(!base, "HMI_BASE_MODULES names the bundles of the commit before the phone display");
       await page.setViewportSize({ width, height });
-      await page.goto(`${EQUIPMENT}/hmi/overview`);
-      await ready(page);
-      const now = await page.evaluate(shellBoxes);
-      await page.screenshot({ path: test.info().outputPath(`desktop-${width}x${height}-now.png`) });
-      await page.route("**/hmi/modules/hmi-display.js", (route) =>
-        route.fulfill({ contentType: "text/javascript", body: fs.readFileSync(path.join(base, "hmi-display.js")) }),
-      );
-      await page.route("**/hmi/modules/hmi-drawing.js", (route) =>
-        route.fulfill({ contentType: "text/javascript", body: fs.readFileSync(path.join(base, "hmi-drawing.js")) }),
-      );
-      await page.goto(`${EQUIPMENT}/hmi/overview`);
-      await ready(page);
-      // The old display has no menu button: its DOM is the one of the base commit.
-      expect(await page.locator(".hmi-menu-button").count()).toBe(0);
-      const before = await page.evaluate(shellBoxes);
-      await page.screenshot({ path: test.info().outputPath(`desktop-${width}x${height}-before.png`) });
-      expect(now).toEqual(before);
+      const deviations = [];
+      const sideways = [];
+      for (const [example, base] of EXAMPLES) {
+        for (const name of await pagesOf(request, base)) {
+          await page.goto(`${base}/hmi/${name}`);
+          await ready(page);
+          const found = await page.evaluate(measureShell);
+          // The page area may scroll sideways here, as it did: only a phone display never does (§4 item 5). The
+          // document and the shell may not.
+          const [own, surface] = [
+            found.filter((problem) => !/^div\.hmi-surface scrolls sideways/.test(problem)),
+            found.filter((problem) => /^div\.hmi-surface scrolls sideways/.test(problem)),
+          ];
+          if (own.length > 0) deviations.push({ page: `${example} / ${name}`, own });
+          if (surface.length > 0) sideways.push(`${example} / ${name}: ${surface[0]}`);
+          const facts = await page.evaluate(pageFacts, ".hmi-surface");
+          const touch = Object.entries(facts.objects).filter(([, drawn]) => drawn.hit?.touch);
+          if (touch.length > 0) deviations.push({ page: `${example} / ${name}`, touch: touch.map(([id]) => id) });
+          const narrow = await page.locator('.hmi-alarm-list[data-narrow="true"]').count();
+          if (narrow > 0) deviations.push({ page: `${example} / ${name}`, narrowAlarmLists: narrow });
+        }
+      }
+      for (const description of sideways) test.info().annotations.push({ type: "page area scrolls sideways", description });
+      expect(deviations).toEqual([]);
     });
+  }
+
+  // The same pages with the bundles of an older commit, served in place of the new ones: the boxes of the shell and the
+  // places and sizes of the page's objects must be those of that display. The commit before the phone display is the
+  // measure of §4 item 5 ("the boxes they had before the phone rules"), at every size that is no phone display; this
+  // branch's base, which has the drawer, is the one the work was asked to leave unchanged, at 1280 × 800 and 1024 × 768.
+  // HMI_BASE_MODULES and HMI_BRANCH_BASE_MODULES name a folder with that commit's hmi-display.js and hmi-drawing.js;
+  // without one, its comparison does not run, and the numbers above stand alone.
+  const BASES = [
+    { what: "the display before the phone display", folder: process.env.HMI_BASE_MODULES, sizes: NO_PHONE },
+    {
+      what: "the display at this branch's base",
+      folder: process.env.HMI_BRANCH_BASE_MODULES,
+      sizes: [
+        [1280, 800],
+        [1024, 768],
+      ],
+    },
+  ];
+  const PAGES = [
+    [EQUIPMENT, "overview"],
+    [EQUIPMENT, "alarms"],
+    [EQUIPMENT, "cards"],
+    [TANK, "overview"],
+    [TANK, "alarms"],
+    [HEATING, "overview"],
+    [HEATING, "settings"],
+    [HEATING, "simulation"],
+    [HEATING, "trends"],
+  ];
+  /** What a window shows that does not depend on the live values: the shell's boxes and, of each object, where it is
+   * and, of those that draw a frame, how large. */
+  const FRAMED = /hmi-(panel|group|table|trend|alarm-list|event-log|value|status|text)\b/;
+  async function shown(page) {
+    const result = [];
+    for (const [origin, name] of PAGES) {
+      await page.goto(`${origin}/hmi/${name}`);
+      await ready(page);
+      await page.waitForTimeout(1000); // the live values come with the first polls
+      const facts = await page.evaluate(pageFacts, ".hmi-surface");
+      result.push({
+        page: `${origin}/${name}`,
+        shell: await page.evaluate(shellBoxes),
+        scale: facts.scale,
+        size: facts.size,
+        scrolls: facts.scrolls,
+        objects: Object.fromEntries(
+          Object.entries(facts.objects).map(([id, drawn]) => [
+            id,
+            {
+              transform: drawn.transform,
+              touch: drawn.hit?.touch === true,
+              hit: drawn.hit !== null,
+              box: FRAMED.test(drawn.kind) ? (drawn.box?.map(Math.round) ?? null) : null,
+            },
+          ]),
+        ),
+      });
+    }
+    return result;
+  }
+  for (const { what, folder, sizes } of BASES) {
+    for (const [width, height] of sizes) {
+      test(`${width} × ${height}: the shell's and the pages' boxes equal those of ${what}`, async ({ page }) => {
+        test.skip(!folder, `the bundles of ${what} are not named`);
+        test.setTimeout(300_000);
+        await page.setViewportSize({ width, height });
+        await alarmsSound(page);
+        const now = await shown(page);
+        const served = await serveBundles(page, folder);
+        const before = await shown(page);
+        expect(served.files, "the old bundles were loaded").toBeGreaterThan(0);
+        expect(now).toEqual(before);
+      });
+    }
   }
 });
 
@@ -545,6 +553,7 @@ test.describe("a popup that the window holds is as it was", () => {
   for (const [width, height] of [
     [1280, 800],
     [1024, 768],
+    [820, 1180],
     [768, 1024],
     [600, 900],
   ]) {
@@ -557,15 +566,10 @@ test.describe("a popup that the window holds is as it was", () => {
       await expect(page.locator('[data-part="popup"] [data-object="start"]')).toBeVisible({ timeout: 30_000 });
       const now = await page.evaluate(popupBoxes);
       expect(now.scrolls).toBe(false);
-      await page.route("**/hmi/modules/hmi-display.js", (route) =>
-        route.fulfill({ contentType: "text/javascript", body: fs.readFileSync(path.join(base, "hmi-display.js")) }),
-      );
-      await page.route("**/hmi/modules/hmi-drawing.js", (route) =>
-        route.fulfill({ contentType: "text/javascript", body: fs.readFileSync(path.join(base, "hmi-drawing.js")) }),
-      );
+      const served = await serveBundles(page, base);
       await page.goto(PANEL);
       await expect(page.locator('[data-part="popup"] [data-object="start"]')).toBeVisible({ timeout: 30_000 });
-      expect(await page.locator(".hmi-menu-button").count()).toBe(0);
+      expect(served.files, "the old bundles were loaded").toBeGreaterThan(0);
       expect(now).toEqual(await page.evaluate(popupBoxes));
     });
   }
@@ -577,7 +581,7 @@ test.describe("what the phone display looks like, for the eye", () => {
     [360, 800],
     [390, 844],
     [844, 390],
-    [768, 1024],
+    [820, 1180],
     [1024, 768],
     [1280, 800],
   ];
@@ -634,22 +638,23 @@ test.describe("what the phone display looks like, for the eye", () => {
     await context.close();
   });
 
-  test("every page of the three examples at 390 px wide, on a screen tall enough to show all of it", async ({
-    browser,
-    request,
-  }) => {
-    // The page area scrolls inside the display's fixed frame, so a tall screen is how a whole page is seen at once.
-    const context = await browser.newContext({ ...phone(390, 2400), deviceScaleFactor: 1 });
-    const page = await context.newPage();
-    for (const [example, base] of EXAMPLES) {
-      const answer = await request.get(`${base}/api/hmi/page`);
-      for (const entry of (await answer.json()).navigation) {
-        await page.goto(`${base}/hmi/${entry.name}`);
-        await ready(page);
-        await page.waitForTimeout(2500);
-        await page.screenshot({ path: test.info().outputPath(`page-${example.replace(" ", "-")}-${entry.name}.png`) });
+  for (const width of [360, 390]) {
+    test(`every page of the three examples at ${width} px wide, on a screen tall enough to show all of it`, async ({
+      browser,
+      request,
+    }) => {
+      // The page area scrolls inside the display's fixed frame, so a tall screen is how a whole page is seen at once.
+      const context = await browser.newContext({ ...phone(width, 2400), deviceScaleFactor: 1 });
+      const page = await context.newPage();
+      for (const [example, base] of EXAMPLES) {
+        for (const name of await pagesOf(request, base)) {
+          await page.goto(`${base}/hmi/${name}`);
+          await ready(page);
+          await page.waitForTimeout(2500);
+          await page.screenshot({ path: test.info().outputPath(`page-${example.replace(" ", "-")}-${name}-${width}.png`) });
+        }
       }
-    }
-    await context.close();
-  });
+      await context.close();
+    });
+  }
 });
