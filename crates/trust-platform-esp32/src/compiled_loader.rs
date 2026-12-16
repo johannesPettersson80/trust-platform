@@ -56,16 +56,18 @@ use trust_runtime_services::ports::StatusPort;
 use trust_runtime_services::runner::{
     check_image_retained_values, debug_reserve_bytes, unwired_binding, Candidate, ChangeMemory,
     CheckpointBuffer, CompiledCycle, DeviceLiveValues, Loaded, ProcessIo, ProgramLoader,
-    ResourceCycle, RetainSource,
+    ResourceCycle, RetainSource, RunnerPlatform,
 };
 use trust_runtime_services::settings::RuntimeSettings;
+use trust_runtime_services::sockets::blocks::{block_count, DeviceBlocks, NoNetwork};
 
 use crate::loader::{
     event_capacity, program_memory_bytes, retain_config, settings, start_failure, ProgramHardware,
     ONLINE_CHANGE_WORKING_MEMORY_BYTES,
 };
 use crate::platform::Platform;
-use crate::profile::NATIVE_TARGET;
+use crate::profile::{BLOCK_SOCKETS, BLOCK_TRAFFIC, NATIVE_TARGET};
+use crate::socket_blocks::plan;
 
 mod changed_image;
 pub use changed_image::ChangedImage;
@@ -272,6 +274,21 @@ where
         // numbers rather than run into a heap that runs out (specification 34 MEM-12).
         let before = (self.room)();
         let io = self.hardware.claim_lines(&config)?;
+        // The program's socket blocks take their sockets from the chip's network beside the drivers
+        // (specification 49 §10 item 2); a chip that serves no network gives them none, and its blocks
+        // report `NoNetwork`.
+        let claim = plan(block_count(&program.image()));
+        if let Some(claim) = &claim {
+            let network = self
+                .hardware
+                .block_network(
+                    claim.pool,
+                    BLOCK_SOCKETS,
+                    (BLOCK_TRAFFIC.bytes, BLOCK_TRAFFIC.pieces),
+                )
+                .unwrap_or_else(|| Box::new(NoNetwork));
+            live.set_blocks(DeviceBlocks::new(network, BLOCK_TRAFFIC, &config.sockets));
+        }
         let after = (self.room)();
         let needed = ONLINE_CHANGE_WORKING_MEMORY_BYTES
             .saturating_add(if retains {
@@ -280,7 +297,8 @@ where
                 0
             })
             .saturating_add(usize::try_from(debug).unwrap_or(usize::MAX))
-            .saturating_add(io.reserved_bytes(program.outputs.len()));
+            .saturating_add(io.reserved_bytes(program.outputs.len()))
+            .saturating_add(claim.map_or(0, |claim| claim.traffic_bytes));
         if after < needed {
             return Err(format!(
                 "insufficient memory: the I/O drivers took {} bytes, and {after} remain where the \
@@ -406,6 +424,12 @@ where
         candidate: &mut Candidate<CompiledProgramCycle<C, H::Io, M::Code>>,
     ) {
         running.hand_over_to(&mut candidate.cycle);
+        // The program's socket blocks go on in the changed program: their connections close, and the
+        // blocks find their members in the changed program's tables at its next scan.
+        if let Some(mut blocks) = platform.live_values().take_blocks() {
+            blocks.finish();
+            candidate.live.set_blocks(blocks);
+        }
         // The record stays the running one, with the settings `config.set` gave it, as a computer's
         // online change keeps them; only the Live Values are the changed program's.
         platform.set_live_values(candidate.live.clone());

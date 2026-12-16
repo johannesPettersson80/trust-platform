@@ -29,6 +29,7 @@ use trust_runtime_core::retain::checkpoint::{CheckpointError, CheckpointFlash, S
 use trust_runtime_services::chip::process_io::{record_drivers, record_lines};
 use trust_runtime_services::device_settings::SettingsFlash;
 use trust_runtime_services::flash_record::SectorFlash;
+use trust_runtime_services::sockets::blocks::BlockNetwork;
 
 pub(crate) mod calendar;
 mod checkpoint_flash;
@@ -399,6 +400,21 @@ impl ProgramHardware for BoardHardware {
             )?);
         }
         Ok(bind_lines(inputs, outputs).with_drivers(drivers))
+    }
+
+    /// The sockets of a program's TCP blocks, from the chip's network (specification 49 §10 item 2);
+    /// none for a chip that serves no network, whose blocks report `NoNetwork`.
+    fn block_network(
+        &mut self,
+        pool: usize,
+        device_sockets: usize,
+        traffic: (usize, usize),
+    ) -> Option<Box<dyn BlockNetwork>> {
+        let network = self.network.as_ref()?;
+        let sockets = network
+            .borrow_mut()
+            .block_sockets(pool, device_sockets, traffic);
+        Some(Box::new(sockets))
     }
 
     /// The chip's checkpoint flash (specification 34 §10.1), for one program at a time: it is free again

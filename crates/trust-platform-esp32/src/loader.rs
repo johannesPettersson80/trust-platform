@@ -15,6 +15,7 @@ use trust_runtime_core::retain::checkpoint::{CheckpointFlash, CheckpointIdentity
 use trust_runtime_core::value::Duration;
 use trust_runtime_core::watchdog::RetainMode;
 use trust_runtime_services::runner::{CheckpointBuffer, CycleSettings, ProcessIo, RetainConfig};
+use trust_runtime_services::sockets::blocks::BlockNetwork;
 
 use crate::profile::{CHECKPOINT_STEP_BYTES, DEVICE_DESCRIPTOR};
 
@@ -40,6 +41,20 @@ pub trait ProgramHardware {
     ///
     /// The reason the checkpoint flash is not available.
     fn checkpoint_flash(&mut self) -> Result<Box<dyn CheckpointFlash>, String>;
+
+    /// The network a program's TCP socket blocks run on: `pool` sockets of the `device_sockets` that
+    /// the chip has for blocks, whose blocks keep `traffic` bytes and pieces of traffic at most
+    /// (specification 49 §10 item 2). `None` for a chip that serves no network, whose blocks report
+    /// `NoNetwork`, which is the default.
+    fn block_network(
+        &mut self,
+        pool: usize,
+        device_sockets: usize,
+        traffic: (usize, usize),
+    ) -> Option<Box<dyn BlockNetwork>> {
+        let _ = (pool, device_sockets, traffic);
+        None
+    }
 }
 
 /// The bytes of the heap that an online change keeps free for its working memory, beyond the running

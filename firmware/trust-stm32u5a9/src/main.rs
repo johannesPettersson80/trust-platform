@@ -32,6 +32,7 @@ use alloc::string::{String, ToString};
 use cortex_m_rt::{entry, exception};
 use smol_str::SmolStr;
 use stm32u5::stm32u5a9 as pac;
+use trust_platform_stm32u5::chip::BLOCK_TRAFFIC;
 use trust_platform_stm32u5::clock::{self, ClockError};
 use trust_platform_stm32u5::gpio::{DigitalIo, Ports};
 use trust_platform_stm32u5::reset::ResetControl;
@@ -51,6 +52,7 @@ use trust_runtime_services::chip::watchdog::cycle_timeout_ms;
 use trust_runtime_services::link::DeviceLineLink;
 use trust_runtime_services::runner::{CompiledCycle, CycleSettings, DeviceLiveValues, Runner};
 use trust_runtime_services::settings::RuntimeSettings;
+use trust_runtime_services::sockets::blocks::{block_count, DeviceBlocks, NoNetwork};
 
 use crate::platform::Platform;
 use crate::process_io::{claim, GpioIo};
@@ -222,6 +224,16 @@ fn main() -> ! {
             format!("the installed application's Live Values cannot be bound: {error}"),
         ),
     };
+
+    // A program's TCP socket blocks: the chip has no network, so each block that is switched on
+    // reports `NoNetwork` (specification 49 §10 item 2).
+    if block_count(&program.image()).blocks > 0 {
+        live.set_blocks(DeviceBlocks::new(
+            Box::new(NoNetwork),
+            BLOCK_TRAFFIC,
+            &config.sockets,
+        ));
+    }
 
     let settings = CycleSettings {
         cycle_interval: Duration::from_nanos(

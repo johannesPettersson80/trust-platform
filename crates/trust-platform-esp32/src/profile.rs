@@ -6,11 +6,23 @@ use trust_runtime_core::deployment::{
     SchedulingProfile, TimingEvidence,
 };
 use trust_runtime_core::native::image::Target;
+use trust_runtime_core::sockets::traffic::Limits;
 use trust_runtime_services::runner::DeviceStack;
 use trust_runtime_services::transfer::{Reserve, TransferSession};
 
 /// CPU clock from `CpuClock::max()` on ESP32-C6 (160 MHz); the PCCR rate matches it.
 pub const CPU_HZ: u32 = 160_000_000;
+
+/// The sockets of the network for a program's TCP and UDP blocks, each with 2 KiB buffers each way
+/// (`chips/esp32c6.toml`, `[sockets] count`; specification 34 Appendix H.4).
+pub const BLOCK_SOCKETS: usize = 4;
+
+/// What each block keeps of its traffic: its newest 512 bytes in at most 8 pieces
+/// (`[sockets] traffic_bytes` and `traffic_pieces`).
+pub const BLOCK_TRAFFIC: Limits = Limits {
+    bytes: 512,
+    pieces: 8,
+};
 /// Fixture sampling period in microseconds; the resource loop schedules the program's tasks.
 pub const SCAN_PERIOD_US: u64 = 10_000;
 /// CPU cycles in one scan period at [`CPU_HZ`] (10 ms).

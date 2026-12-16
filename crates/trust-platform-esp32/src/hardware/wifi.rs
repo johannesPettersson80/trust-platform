@@ -39,7 +39,7 @@ use trust_platform_memory::memory::MeasuredHeap;
 use trust_platform_net::smoltcp::phy::{self, DeviceCapabilities, Medium};
 use trust_platform_net::smoltcp::time::Instant;
 use trust_platform_net::{
-    retry, ClientLink, Identity, Network, NetworkSettings, Server, TimeResult,
+    retry, BlockSockets, ClientLink, Identity, Network, NetworkSettings, Server, TimeResult,
 };
 use trust_runtime_core::ports::{
     ControlLink, LinkFrame, MonotonicInstant, PortError, WakeSignal, WallClock,
@@ -276,6 +276,19 @@ impl C6Net {
     /// scans and while a driver waits for its exchange.
     pub(crate) fn client(&mut self, server: Server, port: u16, queue_bytes: usize) -> ClientLink {
         self.network.client(server, port, queue_bytes)
+    }
+
+    /// The sockets of a program's TCP blocks: `pool` sockets of the `device_sockets` that the chip has
+    /// for them, whose blocks keep `traffic` bytes and pieces of traffic at most (specification 49
+    /// §10 item 2). The network steps the blocks' connections between the scans and gives the sockets
+    /// back once the program drops them.
+    pub(crate) fn block_sockets(
+        &mut self,
+        pool: usize,
+        device_sockets: usize,
+        traffic: (usize, usize),
+    ) -> BlockSockets {
+        self.network.block_sockets(pool, device_sockets, traffic)
     }
 
     /// Gives the socket of a dropped driver's `link` back at once (`Network::release_client`).

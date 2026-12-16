@@ -36,6 +36,7 @@ pub mod process_io;
 pub mod profile;
 pub mod program_flash;
 mod record;
+pub mod socket_blocks;
 pub use record::{fail_record, FAIL_RECORD_MAX};
 pub mod usb_service;
 pub mod watchdog_rule;

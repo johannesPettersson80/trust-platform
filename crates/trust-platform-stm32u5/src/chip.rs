@@ -5,6 +5,19 @@
 
 use trust_platform_stm32::pins::{at, Pin, PinError, Port, Reserved};
 use trust_platform_stm32::table::{pin_in, PortSpec, RamRegion, Reservation, SectorRun};
+use trust_runtime_core::sockets::traffic::Limits;
+
+/// The sockets of the chip's network for a program's TCP and UDP blocks: none, since the chip has no
+/// network, so that its blocks report `NoNetwork` (`chips/stm32u5a9.toml`, `[sockets] count`;
+/// specification 34 Appendix H.4).
+pub const BLOCK_SOCKETS: usize = 0;
+
+/// What each block keeps of its traffic, its events among it: its newest 512 bytes in at most 8 pieces
+/// (`[sockets] traffic_bytes` and `traffic_pieces`).
+pub const BLOCK_TRAFFIC: Limits = Limits {
+    bytes: 512,
+    pieces: 8,
+};
 
 /// What differs between the chips of the STM32 family this adapter drives: its identity, its flash,
 /// its RAM, its clock and its pins.

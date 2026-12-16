@@ -5,7 +5,7 @@
 
 use trust_chips::{ChipFile, Family, PinReason};
 use trust_platform_stm32::pins::{Pin, PinError, Port, Reserved};
-use trust_platform_stm32u5::chip::{CHIP, STM32U5A9};
+use trust_platform_stm32u5::chip::{BLOCK_SOCKETS, BLOCK_TRAFFIC, CHIP, STM32U5A9};
 use trust_platform_stm32u5::clock::{FLASH_WAIT_STATES, HSE_HZ, SYSCLK_HZ};
 
 fn chip_file() -> ChipFile {
@@ -33,6 +33,24 @@ const KEPT: [(&str, Reserved); 5] = [
     ("PA14", Reserved::Debug),
     ("PH0", Reserved::Oscillator),
 ];
+
+#[test]
+fn the_u5_has_no_socket_and_keeps_the_chip_files_traffic() {
+    // Specification 34 Appendix H.4: the chip has no network, so its file gives no socket and its
+    // blocks report `NoNetwork`; each block keeps its newest 512 bytes of traffic in at most 8
+    // pieces.
+    let sockets = chip_file().sockets;
+    assert_eq!(usize::try_from(sockets.count), Ok(BLOCK_SOCKETS));
+    assert_eq!(BLOCK_SOCKETS, 0);
+    assert_eq!(
+        usize::try_from(sockets.traffic_bytes),
+        Ok(BLOCK_TRAFFIC.bytes)
+    );
+    assert_eq!(
+        usize::try_from(sockets.traffic_pieces),
+        Ok(BLOCK_TRAFFIC.pieces)
+    );
+}
 
 #[test]
 fn the_u5_chip_table_has_the_identity_and_memory_of_the_chip_file() {

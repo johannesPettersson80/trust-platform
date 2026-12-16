@@ -14,8 +14,8 @@ use trust_platform_esp32::firmware_slots::{
     FIRMWARE_A_OFFSET, FIRMWARE_B_OFFSET, FIRMWARE_SLOT_BYTES, SELECT_OFFSET,
 };
 use trust_platform_esp32::profile::{
-    numeric_profile_ok, CHIP_ID, CPU_HZ, DEVICE_DESCRIPTOR, FLASH_KIB, RESET_POWER_ON, RESET_USB,
-    RESET_WATCHDOG, STBC_BYTES, STBC_OFFSET,
+    numeric_profile_ok, BLOCK_SOCKETS, BLOCK_TRAFFIC, CHIP_ID, CPU_HZ, DEVICE_DESCRIPTOR,
+    FLASH_KIB, RESET_POWER_ON, RESET_USB, RESET_WATCHDOG, STBC_BYTES, STBC_OFFSET,
 };
 use trust_platform_esp32::program_flash::{SLOT_A_OFFSET, SLOT_BYTES, SLOT_B_OFFSET};
 use trust_platform_esp32::{Platform, ResetCause, ResetRecord};
@@ -38,6 +38,22 @@ fn misa(isa: &str) -> u32 {
     extensions
         .bytes()
         .fold(1 << 30, |misa, letter| misa | (1 << (letter - b'A')))
+}
+
+#[test]
+fn the_c6_sockets_and_their_traffic_are_those_of_the_chip_file() {
+    // Specification 34 Appendix H.4: the C6's network has 4 sockets for the blocks, and each block
+    // keeps its newest 512 bytes of traffic in at most 8 pieces.
+    let sockets = chip_file().sockets;
+    assert_eq!(usize::try_from(sockets.count), Ok(BLOCK_SOCKETS));
+    assert_eq!(
+        usize::try_from(sockets.traffic_bytes),
+        Ok(BLOCK_TRAFFIC.bytes)
+    );
+    assert_eq!(
+        usize::try_from(sockets.traffic_pieces),
+        Ok(BLOCK_TRAFFIC.pieces)
+    );
 }
 
 #[test]
