@@ -674,3 +674,45 @@ fn stop_without_a_session() {
         );
     }
 }
+
+/// The controller bar reads each target from who owns its process, its endpoint and its process's
+/// state (specification 25 §6.1). Catches a managed runtime or the Simulator sent as a runtime
+/// whose session alone is the extension's (which the bar would Connect instead of Start), a
+/// managed runtime read at no endpoint, and the project's runtime read at the settings' endpoint
+/// instead of the one trust-runtime reports for it.
+#[test]
+fn the_selected_target_names_what_the_controller_bar_reads() {
+    let managed = json!([{ "name": "cell1", "controlEndpoint": " tcp://127.0.0.1:9910 ", "state": "running" }]);
+    let controller = |snapshot: Value, selected: &str| {
+        select(json!({
+            "action": "selection",
+            "snapshot": snapshot,
+            "fleetEndpoints": ["tcp://10.0.0.2:9901"],
+            "managed": managed.clone(),
+            "selectedId": selected,
+        }))["selected"]["controller"]
+            .clone()
+    };
+    assert_eq!(
+        controller(snapshot("simulate", "running", ""), "simulator"),
+        json!({ "owner": "simulator", "endpoint": null, "process": "running" })
+    );
+    assert_eq!(
+        controller(snapshot("simulate", "stopped", ""), "cell1"),
+        json!({ "owner": "managed", "endpoint": "tcp://127.0.0.1:9910", "process": "running" })
+    );
+    assert_eq!(
+        controller(
+            snapshot("online", "stopped", "tcp://10.0.0.2:9901"),
+            "tcp://10.0.0.2:9901"
+        ),
+        json!({ "owner": "session", "endpoint": "tcp://10.0.0.2:9901", "process": null })
+    );
+    let mut project = snapshot("online", "stopped", "tcp://10.0.0.2:9901");
+    project["projectEndpoint"] = json!("tcp://127.0.0.1:43110");
+    project["projectReachable"] = json!(true);
+    assert_eq!(
+        controller(project, "project"),
+        json!({ "owner": "session", "endpoint": "tcp://127.0.0.1:43110", "process": null })
+    );
+}

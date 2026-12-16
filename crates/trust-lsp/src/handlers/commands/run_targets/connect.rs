@@ -77,7 +77,7 @@ pub(in crate::handlers::commands) struct ConnectArgs {
     #[serde(default)]
     pub(super) endpoint: Option<String>,
     #[serde(default)]
-    pub(super) auth_token: Option<String>,
+    pub(in crate::handlers::commands) auth_token: Option<String>,
     #[serde(default)]
     problem: Option<String>,
     #[serde(default)]

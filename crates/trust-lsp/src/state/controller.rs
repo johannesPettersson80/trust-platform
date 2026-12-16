@@ -16,6 +16,9 @@ pub(crate) struct Connection {
     /// The `runtime_id` that its `status` reported at Connect: a runtime that answers with
     /// another one is another runtime, and the connection is lost.
     pub(crate) runtime_id: String,
+    /// The token that Connect authenticated with, for the connection's later requests; it is
+    /// never sent back to the extension.
+    pub(crate) auth_token: Option<String>,
 }
 
 /// The window's connection, and the lock that lets one control request run at a time.

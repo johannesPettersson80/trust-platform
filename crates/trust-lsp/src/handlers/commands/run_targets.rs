@@ -91,7 +91,7 @@ fn run_targets(state: &ServerState, argument: Value) -> Result<Value, String> {
         "controllerDisconnect" => Ok(runtime_controller::disconnect(state)),
         "controllerAct" => runtime_controller::act(state, argument),
         "controllerDeploy" => runtime_controller::deploy(state, argument),
-        "unavailable" => unavailable::answer(argument),
+        "unavailable" => unavailable::answer(state, argument),
         "" => Err("trust-lsp.runTargets needs an action.".to_owned()),
         other => Err(format!("trust-lsp.runTargets has no action {other}.")),
     }

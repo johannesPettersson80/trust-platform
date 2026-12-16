@@ -12,7 +12,8 @@
 //! connected to by the name the extension gave it), kind, the control endpoint that selecting it
 //! points the runtime settings at and whether it is the project's own runtime; the
 //! configured runtimes; the selected target (the Simulator when `selectedId` names none) with its
-//! status, its status label and its primary action; whether `selectedId` names an option; and,
+//! status, its status label, its primary action and what the controller bar reads it from
+//! (`controller`: owner, endpoint, process); whether `selectedId` names an option; and,
 //! while the extension is connected to a runtime (its session is attached, or the runtime answered
 //! Connect but keeps debugging disabled), the name the status bar gives that runtime
 //! (`connectedLabel`, `null` when it is connected to none, see [`runtime_name`]) and whether it
@@ -198,6 +199,7 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
         Kind::Local => managed(chosen, &args.managed),
         Kind::Simulator => simulator(&args.snapshot),
     };
+    let controller = controller(chosen, &args.managed, &args.snapshot, status);
     Ok(json!({
         "ok": true,
         "options": options.iter().map(option_json).collect::<Vec<_>>(),
@@ -220,6 +222,7 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
                 // The compile gate blocks only an enabled Start (specification 25 §6.6).
                 "gateable": primary.action == "start" && primary.enabled,
             },
+            "controller": controller,
         },
         "selectionValid": valid,
         "connectedLabel": connected(&args.snapshot).then(|| {
@@ -227,6 +230,33 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
         }),
         "connectedDebuggingDisabled": connected(&args.snapshot) && debugging_disabled(&args.snapshot),
     }))
+}
+
+/// What the controller bar reads the selected target from (specification 25 §6.1, `controller`):
+/// who owns its process, its control endpoint, and the state of the process that the extension
+/// owns, by `status` (`simulator`, `managed` or `session`; `null` for a runtime that the extension
+/// does not launch). The Simulator's endpoint is the one that the language server named for its
+/// folder (§6.8), which the bar finds itself; the project's own runtime is at the endpoint that
+/// trust-runtime reports for it.
+fn controller(chosen: &Target, managed: &[Managed], snapshot: &Snapshot, status: &str) -> Value {
+    match chosen.kind {
+        Kind::Simulator => json!({ "owner": "simulator", "endpoint": null, "process": status }),
+        Kind::Local => {
+            let endpoint = managed
+                .iter()
+                .find(|local| local.name == chosen.id)
+                .and_then(|local| non_blank(Some(local.control_endpoint.as_str())));
+            json!({ "owner": "managed", "endpoint": endpoint, "process": status })
+        }
+        Kind::Remote => {
+            let endpoint = if chosen.project {
+                non_blank(Some(snapshot.project_endpoint.as_str()))
+            } else {
+                Some(chosen.id.clone())
+            };
+            json!({ "owner": "session", "endpoint": endpoint, "process": null })
+        }
+    }
 }
 
 /// `{ ok: true, changesTarget, settings, endpoint }` for selecting the target in `argument`.

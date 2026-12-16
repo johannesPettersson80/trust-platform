@@ -17,7 +17,7 @@ use trust_runtime::native;
 use trust_runtime_client::{ControlClient, ControlEndpoint};
 
 use super::super::run_targets::{decode, non_blank};
-use super::{enabled_control, endpoint, observe, Target};
+use super::{enabled_control, observe, Target};
 use crate::state::ServerState;
 
 /// The wait for the connection to the target, and for each reply but the install's and the
@@ -35,9 +35,6 @@ struct DeployArgs {
     expected: Value,
     #[serde(default)]
     confirmed: bool,
-    /// The project's folder, whose saved files are built.
-    #[serde(default)]
-    folder: Option<String>,
     /// The `trust-runtime` that builds the project: the extension's.
     #[serde(default)]
     runtime: Option<String>,
@@ -84,14 +81,14 @@ fn transfer(
     let target = native::target_of_platform(&platform)
         .and_then(native::target_named)
         .ok_or_else(|| texts::unknown_platform(&platform))?;
-    let folder = non_blank(args.folder.as_deref()).ok_or(texts::NO_PROJECT)?;
+    let folder = non_blank(args.target.folder.as_deref()).ok_or(texts::NO_PROJECT)?;
     let program = build(Path::new(&folder), target, online)?;
     // A build takes its time: the program goes only to the target as the user confirmed it.
     if observe(state, &args.target)?.expected() != args.expected {
         return Err(texts::CHANGED.to_owned());
     }
-    let endpoint = endpoint(&args.target).ok_or(texts::CHANGED)?;
-    let token = non_blank(args.target.auth_token.as_deref());
+    let super::Reach { endpoint, token } = super::reach(state, &args.target);
+    let endpoint = endpoint.ok_or(texts::CHANGED)?;
     let failed = |error: String| texts::transfer_failed(control.label, &error);
     let mut client = connect(&endpoint, token.as_deref()).map_err(failed)?;
     if online {

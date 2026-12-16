@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use super::{bar, Bar, Control, Facts, Installed, Owner, Process, Request, Tone};
+use super::{bar, Bar, Control, Facts, Gate, Installed, Owner, Process, Request, Tone};
 
 const NAME: &str = "Line 3";
 const PROJECT: &str = "Bottling";
@@ -37,6 +37,7 @@ fn session(status: &Value, installed: Installed) -> Facts<'_> {
         saved_change: false,
         project: PROJECT,
         unsaved: 0,
+        gate: Gate::default(),
     }
 }
 
@@ -337,6 +338,7 @@ fn the_simulator_launches_and_has_no_download() {
         saved_change: true,
         project: PROJECT,
         unsaved: 0,
+        gate: Gate::default(),
     };
     let bar = bar(&facts);
     assert_eq!(bar.state, "Stopped");
@@ -364,6 +366,11 @@ fn the_simulator_launches_and_has_no_download() {
     assert_eq!(bar.stop.confirm, None, "the Simulator's Stop asks nothing");
     assert!(bar.online_change.enabled);
     assert_eq!(bar.online_change.request, None, "§6.3's update runs it");
+    assert_eq!(
+        reason(&bar.debug),
+        "The Simulator runs under the debugger.",
+        "a running Simulator is a debug session: Debug cannot attach another"
+    );
     let unchanged = Facts {
         saved_change: false,
         ..running
@@ -502,5 +509,62 @@ fn the_location_names_this_computer_the_host_and_port_or_the_serial_port() {
     assert_eq!(
         super::bar(&simulator).location.as_deref(),
         Some("on this computer")
+    );
+}
+
+#[test]
+fn the_compile_gate_holds_back_what_builds_or_debugs_the_saved_project_here() {
+    // Catches a Simulator started, updated or debugged with errors in Problems, a gated Start
+    // still filled-primary or without its reason in the next-step line, and a connected runtime's
+    // Start, which builds nothing, held back by local errors (specification 25 §6.6).
+    let gate = Gate {
+        start: Some("Fix 2 errors to start."),
+        update: Some("Fix 2 errors to update."),
+        debug: Some("Fix 2 errors to debug."),
+    };
+    let simulator = |process: Process| Facts {
+        owner: Owner::Simulator,
+        name: "Simulator",
+        endpoint: None,
+        process,
+        connected: false,
+        status: None,
+        installed: Installed::Unknown,
+        debugging: false,
+        saved_change: true,
+        project: PROJECT,
+        unsaved: 0,
+        gate,
+    };
+    let stopped = bar(&simulator(Process::Stopped));
+    assert_eq!(reason(&stopped.start), "Fix 2 errors to start.");
+    assert!(!stopped.start.primary);
+    assert_eq!(stopped.next.as_deref(), Some("Fix 2 errors to start."));
+    assert_eq!(reason(&stopped.debug), "Fix 2 errors to debug.");
+    let read = status("running", "admin");
+    let running = bar(&Facts {
+        status: Some(&read),
+        ..simulator(Process::Running)
+    });
+    assert_eq!(reason(&running.online_change), "Fix 2 errors to update.");
+    assert!(running.stop.enabled, "Stop runs no build");
+    assert!(
+        running.restart.enabled,
+        "Restart runs the program that runs"
+    );
+
+    let status = status("stopped", "admin");
+    let connected = bar(&Facts {
+        gate,
+        ..session(&status, installed())
+    });
+    assert!(connected.start.enabled && connected.start.primary);
+    assert_eq!(
+        connected.next.as_deref(),
+        Some("Start runs installed program #3 (0123456789ab).")
+    );
+    assert!(
+        connected.download.enabled,
+        "its own build names its first error"
     );
 }

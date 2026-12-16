@@ -91,6 +91,86 @@ fn connect_reads_status_and_changes_nothing() {
 }
 
 #[test]
+fn the_connection_keeps_the_token_it_was_made_with() {
+    // Catches a bar whose reads and requests after Connect go without the token that Connect
+    // authenticated with, which a runtime that requires one refuses, and a token kept for one
+    // endpoint and sent to another.
+    let state = ServerState::new();
+    let runtime = runtime("stopped", Arc::default(), &[]);
+    let reply = connect(
+        &state,
+        json!({ "endpoint": runtime.endpoint, "authToken": "line-3-token" }),
+    )
+    .expect("an answer");
+    assert_eq!(reply["outcome"], "connected", "{reply}");
+    let bar = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    assert_eq!(bar["bar"]["state"], "Stopped");
+    let reply = act(
+        &state,
+        json!({
+            "owner": "session",
+            "name": "Line 3",
+            "endpoint": runtime.endpoint,
+            "control": "start",
+            "expected": bar["expected"],
+        }),
+    )
+    .expect("Start is sent");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let sent = runtime.requests();
+    assert_eq!(sent.len(), 6, "{sent:?}");
+    assert!(
+        sent.iter().all(|request| request["auth"] == "line-3-token"),
+        "{sent:?}"
+    );
+    let kept = |target: Value| {
+        let target: super::Target = serde_json::from_value(target).expect("a target");
+        super::reach(&state, &target).token
+    };
+    assert_eq!(
+        kept(json!({ "owner": "session", "endpoint": "tcp://10.0.0.9:9000" })),
+        None
+    );
+    assert_eq!(
+        kept(json!({ "owner": "managed", "endpoint": runtime.endpoint })),
+        None
+    );
+    assert_eq!(
+        kept(json!({ "owner": "session", "endpoint": runtime.endpoint, "authToken": "given" }))
+            .as_deref(),
+        Some("given")
+    );
+}
+
+#[test]
+fn the_simulator_is_reached_at_the_control_named_for_its_folder() {
+    // Catches a running Simulator whose bar reads nothing and whose Restart goes nowhere: the
+    // extension names no endpoint for it, and the language server named its control endpoint
+    // and token for the project folder (specification 25 §6.8). Another folder's Simulator is not
+    // that one.
+    let state = ServerState::new();
+    let runtime = runtime("running", Arc::default(), &[]);
+    state.simulator_controls().name_and_record(
+        Some(std::path::PathBuf::from("/projects/bottling")),
+        |_| crate::state::simulator_controls::SimulatorControl {
+            endpoint: runtime.endpoint.clone(),
+            auth_token: "simulator-token".to_owned(),
+        },
+    );
+    let simulator = |folder: &str| json!({ "owner": "simulator", "name": "Simulator", "process": "running", "folder": folder });
+    let bar = answer(&state, simulator("/projects/bottling")).expect("the bar");
+    assert_eq!(bar["bar"]["state"], "Running", "{bar}");
+    assert_eq!(kinds(&runtime), ["status"]);
+    assert_eq!(runtime.requests()[0]["auth"], "simulator-token");
+    answer(&state, simulator("/projects/mixing")).expect("the other folder's bar");
+    assert_eq!(
+        kinds(&runtime),
+        ["status"],
+        "another folder's Simulator is not read here"
+    );
+}
+
+#[test]
 fn a_runtime_that_answers_with_another_identity_loses_the_connection() {
     // Catches a bar that keeps controlling a runtime replaced at the same endpoint.
     let state = ServerState::new();

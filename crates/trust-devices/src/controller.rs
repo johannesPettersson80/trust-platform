@@ -104,6 +104,22 @@ pub struct Facts<'a> {
     pub project: &'a str,
     /// How many of the project's files have unsaved changes, which the saved project leaves out.
     pub unsaved: usize,
+    /// The compile gate's reasons, for the controls that run the saved project here.
+    pub gate: Gate<'a>,
+}
+
+/// The compile gate's answer (specification 25 §6.6, `trust-lsp.compileGate`): why Start, the
+/// Simulator's update and Debug may not run, for the errors in Problems or the last Compile. It
+/// disables the Start of the Simulator and of a managed runtime, which build the saved project, the
+/// Simulator's Online Change and every target's Debug, whose source must match the program.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Gate<'a> {
+    /// Why Start may not run.
+    pub start: Option<&'a str>,
+    /// Why the Simulator's update may not run.
+    pub update: Option<&'a str>,
+    /// Why Debug may not run.
+    pub debug: Option<&'a str>,
 }
 
 /// The colour of the state's dot.
@@ -368,22 +384,46 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
         || status
             .as_ref()
             .is_some_and(|status| status.simulation_enabled);
+    let launches = facts.owner != Owner::Session;
+    let simulator = facts.owner == Owner::Simulator;
     let mut bar = Bar {
         location: location(facts),
         state,
         tone: phase.tone(),
         session: (facts.owner == Owner::Session).then(|| session(facts)),
-        start: start(facts, phase, status.as_ref()),
+        start: gated(
+            start(facts, phase, status.as_ref()),
+            facts.gate.start.filter(|_| launches),
+        ),
         stop: stop(facts, phase, status.as_ref()),
         restart: restart(facts, phase, status.as_ref()),
         download: download(facts, phase, status.as_ref()),
-        online_change: online_change(facts, phase, status.as_ref()),
-        debug: debug(facts, phase, status.as_ref()),
+        online_change: gated(
+            online_change(facts, phase, status.as_ref()),
+            facts.gate.update.filter(|_| simulator),
+        ),
+        debug: gated(debug(facts, phase, status.as_ref()), facts.gate.debug),
         speed,
         next: next(facts, phase, status.as_ref()),
     };
     mark_primary(&mut bar, phase);
+    // A main action that the compile gate holds back says why in the next-step line.
+    if let Some(reason) = main_control(&mut bar, phase)
+        .filter(|control| !control.enabled && control.id == "start")
+        .and_then(|control| control.reason.clone())
+        .filter(|reason| facts.gate.start == Some(reason.as_str()))
+    {
+        bar.next = Some(reason);
+    }
     bar
+}
+
+/// `control`, disabled with the compile gate's `reason` when it would run.
+fn gated(control: Control, reason: Option<&str>) -> Control {
+    match reason {
+        Some(reason) if control.enabled => control.off(reason),
+        _ => control,
+    }
 }
 
 /// Where the target runs, in words (specification 25 §6.1 item 1): `on this computer` for the
@@ -605,7 +645,8 @@ fn debug(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Con
         return debug.off(reason);
     }
     match facts.owner {
-        // Debug launches the Simulator under the debugger, or attaches to it while it runs.
+        // The Simulator always runs under the debugger: Debug launches it as Start does.
+        Owner::Simulator if phase.live() => debug.off(texts::SIMULATOR_DEBUGS),
         Owner::Simulator => debug,
         Owner::Managed if !phase.live() => debug.off(texts::NOT_RUNNING),
         Owner::Session if !phase.live() => debug.off(texts::DEBUG_NEEDS_PROGRAM),
@@ -644,13 +685,17 @@ fn next(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Opti
 
 /// Fills the one control that the next step names: Connect, Download, Start or Resume.
 fn mark_primary(bar: &mut Bar, phase: Phase) {
-    let control = match phase {
+    if let Some(control) = main_control(bar, phase) {
+        control.primary = control.enabled;
+    }
+}
+
+/// The main action of the state, which the next step names.
+fn main_control(bar: &mut Bar, phase: Phase) -> Option<&mut Control> {
+    match phase {
         Phase::NotConnected => bar.session.as_mut(),
         Phase::NoProgram => Some(&mut bar.download),
         Phase::Stopped | Phase::Paused => Some(&mut bar.start),
         _ => None,
-    };
-    if let Some(control) = control {
-        control.primary = control.enabled;
     }
 }

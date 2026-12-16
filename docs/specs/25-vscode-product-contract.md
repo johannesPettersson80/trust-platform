@@ -831,8 +831,10 @@ README that passes fails the check until it is taken off the list.
   snapshot: an online runtime that the lifecycle does not name connected gets
   `Connect to the selected runtime to see live values.`, or, when that runtime
   answered Connect but keeps debugging disabled (§5.1), that reason and the
-  state `Debugging disabled`; every other target, the Simulator among them,
-  gets `Start the runtime to see live values.`
+  state `Debugging disabled`; a runtime that the controller bar is connected
+  to (§6.1), whose connection is not a debug session, gets `Debug the
+  connected runtime to see live values.`; every other target, the Simulator
+  among them, gets `Start the runtime to see live values.`
 - The language server reads a failed I/O state request of Live Values
   (`trust-lsp.runTargets`, action `failure` with `request: "ioState"`, §6.9)
   as one of three kinds, and the panel acts on the kind:
@@ -2280,8 +2282,9 @@ stopped (§5.1; specification 34 STATE-08).
 
 - `Connect` checks the endpoint, authenticates with the endpoint's credential (§6.4) and reads
   the runtime's `status` and `program.active`. It starts, stops, changes and attaches nothing: a
-  connection is not a debug session, and the program keeps running or stays stopped as it was. A
-  failed Connect shows its reason and remedy (§5.1). `Disconnect` ends the session, and the debug
+  connection is not a debug session, and the program keeps running or stays stopped as it was. The
+  connection keeps the credential that Connect authenticated with for its later requests, and
+  never gives it back to the extension. A failed Connect shows its reason and remedy (§5.1). `Disconnect` ends the session, and the debug
   session attached through it, and changes nothing on the runtime. A connection is lost when the
   runtime stops answering or answers with another `runtime_id`; the bar then clears what it showed
   and offers `Connect` again.
@@ -2349,7 +2352,9 @@ and `Stop` ends the process. `Restart` sends its request to the running process'
 (§6.8). `Download` is disabled with `Start runs the saved project.`, since every Start runs the
 newest build. The Simulator's `Online Change` is the update of §6.3; a managed runtime's is the
 Online Change above. Their Stop asks no confirmation: it ends a process that the extension
-started on this computer.
+started on this computer. The Simulator always runs under the debugger: its `Debug` launches it as
+`Start` does, and while it runs `Debug` is disabled with `The Simulator runs under the debugger.`
+A managed runtime's `Debug` attaches a debug session to it, as a connected runtime's does.
 
 **Next step.** `Not connected`: `Connect to see the program's state and control it.`
 `No program`: `No program is installed. Download installs the saved project.` `Stopped`:
@@ -2507,7 +2512,13 @@ next action or refresh.
 The language server decides whether Start, the Simulator's Online Change and Debug
 may run (`trust-lsp.compileGate`). The extension sends the error count of every
 file VS Code shows in Problems, the last Compile and the selected target's
-status, and shows the answer.
+status, and shows the answer. The controller bar (§6.1) takes the answer into
+its own rules: a reason disables the Start of the Simulator and of a managed
+runtime, which build the saved project, the Simulator's Online Change and every
+target's Debug, and a Start held back so names its reason in the next-step
+line. A connected runtime's Start runs the installed program and is not held
+back; its Download and Online Change build the project and name a failed
+build's first error (§6.1).
 
 - An error in a Structured Text source (`.st`, `.pou`) blocks a verb with
   `Fix N error(s) to <verb>.`. An error in `runtime.toml` or `trust-lsp.toml`

@@ -212,6 +212,9 @@ pub fn refused(error: &str) -> String {
     format!("The runtime refused: {error}")
 }
 
+/// Why Debug is not available while the Simulator runs: its process is a debug session.
+pub const SIMULATOR_DEBUGS: &str = "The Simulator runs under the debugger.";
+
 /// Where a target on this computer runs, under its name (specification 25 §6.1 item 1).
 pub const ON_THIS_COMPUTER: &str = "on this computer";
 

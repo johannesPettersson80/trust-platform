@@ -8,21 +8,26 @@
 //!   else changes on it. The answer is `{ ok: true, outcome: "connected" }` or a failed Connect's.
 //! - `controllerDisconnect` `{}`: ends the connection; nothing changes on the runtime.
 //! - `controller` `{ owner, name, endpoint?, authToken?, process?, debugging?, savedChange?,
-//!   project?, unsaved? }`:
+//!   project?, unsaved?, folder?, gate? }`:
 //!   the bar of the selected target, `{ ok: true, bar, expected }`; `expected` names what the bar
 //!   was drawn from, for `controllerAct`.
 //! - `controllerAct` `{ …the same, control, expected, confirmed? }`: reads the target again and
 //!   sends the control's request when the control is still available, the target is the one the
 //!   bar was drawn for and a confirmation it asks was given. A request is sent once: a lost answer
 //!   is never followed by the same request.
-//! - `controllerDeploy` `{ …the same, control, expected, confirmed?, folder, runtime }`: a
-//!   Download or an Online Change (`deploy`), which builds the saved project for the target first.
+//! - `controllerDeploy` `{ …the same, control, expected, confirmed?, runtime }`: a Download or an
+//!   Online Change (`deploy`), which builds the saved project in `folder` for the target first.
+//!
+//! A request goes to the target's `endpoint` with its `authToken`; the Simulator without an
+//! endpoint is reached at the control that the language server named for `folder` (§6.8), and a
+//! runtime that the extension does not launch with the token that Connect authenticated with.
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use trust_devices::controller::{bar, Control, Facts, Installed, Owner, Process};
+use trust_devices::controller::{bar, Control, Facts, Gate, Installed, Owner, Process};
 use trust_devices::texts::controller as texts;
 
 use super::run_targets::connect::{authenticate, ConnectArgs, Network};
@@ -69,6 +74,24 @@ struct Target {
     /// How many of the project's files have unsaved changes.
     #[serde(default)]
     unsaved: usize,
+    /// The project's folder: the Simulator's control endpoint is the one named for it (§6.8), and
+    /// a Download or an Online Change builds its saved files.
+    #[serde(default)]
+    folder: Option<String>,
+    /// The compile gate's reasons, as `trust-lsp.compileGate` answered them (§6.6).
+    #[serde(default)]
+    gate: GateArgs,
+}
+
+/// The compile gate's reasons, `{ start, update, debug }`, each a reason or `null`.
+#[derive(Debug, Default, Deserialize)]
+struct GateArgs {
+    #[serde(default)]
+    start: Option<String>,
+    #[serde(default)]
+    update: Option<String>,
+    #[serde(default)]
+    debug: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -144,6 +167,7 @@ pub(super) fn connect(state: &ServerState, argument: Value) -> Result<Value, Str
         id: state.controller.next_id(),
         endpoint,
         runtime_id,
+        auth_token: non_blank(args.auth_token.as_deref()),
     });
     Ok(json!({ "ok": true, "outcome": "connected" }))
 }
@@ -176,8 +200,8 @@ pub(super) fn act(state: &ServerState, argument: Value) -> Result<Value, String>
     if control.confirm.is_some() && !args.confirmed {
         return Err(texts::CONFIRM_FIRST.to_owned());
     }
-    let endpoint = endpoint(&args.target).ok_or(texts::CHANGED)?;
-    let token = non_blank(args.target.auth_token.as_deref());
+    let Reach { endpoint, token } = reach(state, &args.target);
+    let endpoint = endpoint.ok_or(texts::CHANGED)?;
     match send(
         &endpoint,
         token.as_deref(),
@@ -215,8 +239,46 @@ fn enabled_control(
     Ok(control.clone())
 }
 
-fn endpoint(target: &Target) -> Option<String> {
-    non_blank(target.endpoint.as_deref())
+/// Where a target's requests go, and the token they carry.
+struct Reach {
+    endpoint: Option<String>,
+    token: Option<String>,
+}
+
+/// The endpoint and token of the target's requests: those that the extension gives; for the
+/// Simulator without an endpoint, those that the language server named for its project folder
+/// (§6.8); for a runtime that the extension does not launch, the token of the window's connection
+/// to that endpoint, which Connect authenticated with.
+fn reach(state: &ServerState, target: &Target) -> Reach {
+    let endpoint = non_blank(target.endpoint.as_deref());
+    let token = non_blank(target.auth_token.as_deref());
+    match target.owner.trim() {
+        "simulator" if endpoint.is_none() => {
+            let named = non_blank(target.folder.as_deref())
+                .and_then(|folder| state.simulator_controls().for_document(Path::new(&folder)));
+            match named {
+                Some(control) => Reach {
+                    endpoint: Some(control.endpoint),
+                    token: token.or(Some(control.auth_token)),
+                },
+                None => Reach { endpoint, token },
+            }
+        }
+        "session" => {
+            let kept = endpoint.as_ref().and_then(|endpoint| {
+                let connection = state.controller.connection.read();
+                connection
+                    .as_ref()
+                    .filter(|connection| connection.endpoint == *endpoint)
+                    .and_then(|connection| connection.auth_token.clone())
+            });
+            Reach {
+                endpoint,
+                token: token.or(kept),
+            }
+        }
+        _ => Reach { endpoint, token },
+    }
 }
 
 fn facts<'a>(target: &'a Target, observed: &'a Observed) -> Facts<'a> {
@@ -232,6 +294,23 @@ fn facts<'a>(target: &'a Target, observed: &'a Observed) -> Facts<'a> {
         saved_change: target.saved_change,
         project: target.project.trim(),
         unsaved: target.unsaved,
+        gate: Gate {
+            start: target
+                .gate
+                .start
+                .as_deref()
+                .filter(|reason| !reason.trim().is_empty()),
+            update: target
+                .gate
+                .update
+                .as_deref()
+                .filter(|reason| !reason.trim().is_empty()),
+            debug: target
+                .gate
+                .debug
+                .as_deref()
+                .filter(|reason| !reason.trim().is_empty()),
+        },
     }
 }
 
@@ -240,8 +319,7 @@ fn facts<'a>(target: &'a Target, observed: &'a Observed) -> Facts<'a> {
 /// connection: the bar then offers Connect again.
 fn observe(state: &ServerState, target: &Target) -> Result<Observed, String> {
     let owner = owner(target.owner.trim())?;
-    let endpoint = endpoint(target);
-    let token = non_blank(target.auth_token.as_deref());
+    let Reach { endpoint, token } = reach(state, target);
     let read = |kind: &str| match &endpoint {
         Some(endpoint) => match send(endpoint, token.as_deref(), kind, None, READ_TIMEOUT) {
             Outcome::Result(result) => Some(result),

@@ -3,11 +3,21 @@
 use serde_json::{json, Value};
 
 use super::answer;
+use crate::state::controller::Connection;
+use crate::state::ServerState;
 
 const ENDPOINT: &str = "tcp://127.0.0.1:5000";
 
 fn unavailable(snapshot: Value) -> Value {
-    answer(json!({ "action": "unavailable", "snapshot": snapshot })).expect("an answer")
+    unavailable_in(&ServerState::new(), snapshot)
+}
+
+fn unavailable_in(state: &ServerState, snapshot: Value) -> Value {
+    answer(
+        state,
+        json!({ "action": "unavailable", "snapshot": snapshot }),
+    )
+    .expect("an answer")
 }
 
 /// The lifecycle's failure of a runtime that answered Connect at `endpoint` but keeps debugging
@@ -78,4 +88,36 @@ fn every_other_target_is_told_to_start() {
     ] {
         assert_eq!(unavailable(snapshot.clone()), start, "{snapshot}");
     }
+}
+
+/// Catches: a runtime that the controller bar is connected to told to Connect again, which it is,
+/// instead of that Live Values reads a debug session (specification 25 §6.1: a connection is not a
+/// debug session); also for the project's own runtime, whose settings name no endpoint.
+#[test]
+fn a_runtime_the_bar_is_connected_to_is_told_to_debug() {
+    let state = ServerState::new();
+    *state.controller.connection.write() = Some(Connection {
+        id: 1,
+        endpoint: ENDPOINT.to_owned(),
+        runtime_id: "runtime-1".to_owned(),
+        auth_token: None,
+    });
+    let told = |snapshot: Value| unavailable_in(&state, snapshot)["message"].clone();
+    assert_eq!(
+        told(json!({ "runtimeMode": "online", "runtimeState": "stopped", "endpoint": ENDPOINT })),
+        "Debug the connected runtime to see live values."
+    );
+    assert_eq!(
+        told(json!({
+            "runtimeMode": "online", "runtimeState": "stopped", "endpoint": "",
+            "projectEndpoint": ENDPOINT,
+        })),
+        "Debug the connected runtime to see live values."
+    );
+    assert_eq!(
+        told(json!({
+            "runtimeMode": "online", "runtimeState": "stopped", "endpoint": "tcp://10.0.0.9:9000",
+        })),
+        "Connect to the selected runtime to see live values."
+    );
 }
