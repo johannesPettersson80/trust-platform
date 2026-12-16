@@ -262,6 +262,10 @@ file order, each on the result of the one before.
 | `backlash` | `width` (> 0); `process_output` with `replace` only | the output with play of `width` |
 | `dropout` | `rate_per_s` (≥ 0), `duration_s` or `duration_min_s` and `duration_max_s`, `dropout_policy`, `replacement_value`; `measurement` with `replace` only | during a dropout, `hold_last` keeps the last measurement, `replace` gives `replacement_value` and `fault` faults the plant |
 
+An entry takes the keys of its generator's row and no key of another generator:
+`standard_deviation` on `uniform_white`, or `amplitude` on `constant`, refuses
+the file and names the plant, the entry, the key and the generator.
+
 #### `[plants.validity]`
 
 The ranges in which the plant's model holds, in model units. A value outside

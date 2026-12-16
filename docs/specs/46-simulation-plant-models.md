@@ -1133,6 +1133,18 @@ The first version supports these generators:
 | `backlash` | positive `width` | Rate-independent kinematic play applied to the incoming process output; valid only for `process_output` with `replace`. |
 | `dropout` | nonnegative `rate_per_s`, duration fields, `dropout_policy`, and policy-dependent `replacement_value` | Stochastic sensor dropout. |
 
+Each generator takes the keys of its row besides `id`, `target`, `mode`,
+`generator`, `channel`, `parameter`, `start_s` and `end_s`: the duration fields
+of `dropout` are `duration_s`, or `duration_min_s` with `duration_max_s`, and
+the optional bounds of `random_walk` are `minimum` and `maximum`. A key of
+another generator, such as `standard_deviation` on `uniform_white` or
+`amplitude` on `constant`, shall reject configuration before activation, naming
+the plant, the uncertainty, the key and the generator, as a parameter of
+another model does (Section 3.3). (16 December 2026, checklist G622: such a key
+was ignored, so a file could describe another uncertainty than the one that
+ran, as when its generator was changed and the old generator's values were
+kept.)
+
 For `quantise`, `clip`, and `backlash`, the generator consumes the incoming
 value instead of producing an independent value. For all other generators,
 `mode` combines the generated value with the incoming value.

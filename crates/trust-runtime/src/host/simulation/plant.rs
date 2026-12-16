@@ -785,7 +785,7 @@ impl PlantSection {
         let uncertainties = self
             .uncertainties
             .into_iter()
-            .map(UncertaintySection::into_config)
+            .map(|section| section.into_config(&self.id))
             .collect::<Result<Vec<_>, _>>()?;
         for uncertainty in &uncertainties {
             uncertainty.validate_channel(command_count, state.len(), feedback_count)?;

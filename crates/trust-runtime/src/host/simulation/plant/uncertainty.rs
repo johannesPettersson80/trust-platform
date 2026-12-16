@@ -102,7 +102,7 @@ pub(super) struct UncertaintyConfig {
 /// `[[plants.uncertainties]]`: one deliberate deviation from the plant's ideal model, such as
 /// noise, drift, quantisation, a dropout or a changing parameter (specification 46 §3.5 and §10).
 /// Each draws from its own random stream, which the simulation's `seed`, the plant's `id` and its
-/// own `id` fix, so a run replays exactly. A key that its generator does not use is ignored.
+/// own `id` fix, so a run replays exactly. A key of another generator is refused.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UncertaintySection {
@@ -193,10 +193,74 @@ pub(super) struct UncertaintySection {
     width: Option<f64>,
 }
 
+/// The keys that `generator` takes beside those of every uncertainty (specification 46 §10.1), in
+/// the order of its row; `None` for a generator that the runtime does not support.
+fn generator_keys(generator: &str) -> Option<&'static [&'static str]> {
+    Some(match generator {
+        "constant" => &["value"],
+        "pulse" => &["value", "duration_s"],
+        "sine" => &["amplitude", "frequency_hz", "phase_rad", "bias"],
+        "uniform_white" => &["minimum", "maximum"],
+        "normal_approx_white" => &["standard_deviation", "mean"],
+        "colored_noise" => &["standard_deviation", "correlation_time_s"],
+        "random_walk" => &["diffusion_per_sqrt_s", "minimum", "maximum"],
+        "quantise" => &["quantum"],
+        "clip" => &["minimum", "maximum"],
+        "backlash" => &["width"],
+        "dropout" => &[
+            "rate_per_s",
+            "duration_s",
+            "duration_min_s",
+            "duration_max_s",
+            "dropout_policy",
+            "replacement_value",
+        ],
+        _ => return None,
+    })
+}
+
 impl UncertaintySection {
-    pub(super) fn into_config(self) -> Result<UncertaintyConfig, RuntimeError> {
+    /// The first key of the section, in the section's order, that belongs to a generator other
+    /// than its own; `None` when every key belongs to it or its generator is unsupported.
+    fn key_of_another_generator(&self) -> Option<&'static str> {
+        let own = generator_keys(&self.generator)?;
+        [
+            ("minimum", self.minimum.is_some()),
+            ("maximum", self.maximum.is_some()),
+            ("value", self.value.is_some()),
+            ("quantum", self.quantum.is_some()),
+            ("mean", self.mean.is_some()),
+            ("standard_deviation", self.standard_deviation.is_some()),
+            ("correlation_time_s", self.correlation_time_s.is_some()),
+            ("diffusion_per_sqrt_s", self.diffusion_per_sqrt_s.is_some()),
+            ("rate_per_s", self.rate_per_s.is_some()),
+            ("duration_s", self.duration_s.is_some()),
+            ("duration_min_s", self.duration_min_s.is_some()),
+            ("duration_max_s", self.duration_max_s.is_some()),
+            ("dropout_policy", self.dropout_policy.is_some()),
+            ("replacement_value", self.replacement_value.is_some()),
+            ("amplitude", self.amplitude.is_some()),
+            ("frequency_hz", self.frequency_hz.is_some()),
+            ("phase_rad", self.phase_rad.is_some()),
+            ("bias", self.bias.is_some()),
+            ("width", self.width.is_some()),
+        ]
+        .into_iter()
+        .find(|(key, given)| *given && !own.contains(key))
+        .map(|(key, _)| key)
+    }
+
+    /// The uncertainty that the section describes, an uncertainty of the plant `plant`.
+    pub(super) fn into_config(self, plant: &str) -> Result<UncertaintyConfig, RuntimeError> {
         if !valid_id(&self.id) {
             return invalid("plant uncertainty id must match [A-Za-z][A-Za-z0-9_-]*");
+        }
+        if let Some(key) = self.key_of_another_generator() {
+            return invalid(format!(
+                "plant '{plant}' uncertainty '{}': plants.uncertainties.{key} does not belong to \
+                 generator '{}'",
+                self.id, self.generator
+            ));
         }
         let target = match self.target.as_str() {
             "command" => Target::Command,
