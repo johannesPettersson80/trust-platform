@@ -347,6 +347,14 @@
       "rationale": "the language server's runtime commands use the shared runtime protocol client"
     },
     {
+      "from": "trust-runtime",
+      "to": "trust-s7",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "Siemens S7 communication (specification 51)",
+      "rationale": "The S7 driver's connections and the Comm library's S7 blocks build and check every frame with the one S7 protocol crate (specification 51 \u00a710); trust-s7 has no dependencies and no heap, so a chip can build it alike."
+    },
+    {
       "from": "trust-runtime-services",
       "to": "trust-modbus",
       "kind": "normal",

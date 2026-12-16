@@ -8090,6 +8090,7 @@ dependencies = [
  "trust-runtime-client",
  "trust-runtime-core",
  "trust-runtime-services",
+ "trust-s7",
  "trust-signer",
  "trust-sim",
  "trust-syntax",
@@ -8154,6 +8155,10 @@ dependencies = [
  "trust-plc-abi",
  "trust-runtime-core",
 ]
+
+[[package]]
+name = "trust-s7"
+version = "0.45.0"
 
 [[package]]
 name = "trust-service"
