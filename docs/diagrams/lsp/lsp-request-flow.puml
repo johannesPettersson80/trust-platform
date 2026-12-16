@@ -269,7 +269,7 @@ deactivate ide
 state --> handlers
 deactivate state
 handlers -> handlers : the HMI files' bindings (spec 39 §7.8)
-handlers -> state : config_name_renames: config_documents.open_texts()\nthe project's runtime.toml, io.toml, opcua_client.toml,\nads.toml, simulation.toml as the editor holds them, else from disk (spec 25 §12.6)
+handlers -> state : config_name_renames: config_documents.open_texts()\nthe project's runtime.toml, io.toml, opcua_client.toml,\nads.toml, simulation.toml, trust.toml as the editor holds them,\nelse from disk (spec 25 §12.6)
 handlers -> state : with_database: goto_definition(offset) = the target;\nProgramPaths::resolve(name) for each name
 handlers -> handlers : a TextEdit for each name's part\nwhose declaration is the target's
 handlers --> lsp : WorkspaceEdit
@@ -473,7 +473,7 @@ server --> client
 
 == Hover / Go to Definition on a variable's name in a configuration file ==
 
-client -> server : hover / goto definition\n(runtime.toml, io.toml, ads.toml, opcua_client.toml,\nsimulation.toml)
+client -> server : hover / goto definition\n(runtime.toml, io.toml, ads.toml, opcua_client.toml,\nsimulation.toml, trust.toml)
 server -> lsp : hover(params) / goto_definition(params)
 activate lsp
 lsp -> state : config_documents.program_name_at(uri, position)\nthe document's TOML texts with their bytes;\nthe file's settings that name a variable
@@ -511,7 +511,7 @@ client -> server : didOpen / didChange\n(a configuration file, or a source)
 server -> lsp : did_open(params) / did_change(params)
 activate lsp
 lsp -> handlers : did_open / did_change (a source)
-lsp -> handlers : publish_open_naming_documents(client, state)\neach open runtime.toml, io.toml, ads.toml,\nopcua_client.toml, simulation.toml that names a variable
+lsp -> handlers : publish_open_naming_documents(client, state)\neach open runtime.toml, io.toml, ads.toml,\nopcua_client.toml, simulation.toml, trust.toml\nthat names a variable
 activate handlers
 handlers -> handlers : checked_document_diagnostics(state, uri)\nwaits for the index's first pass;\nthe runtime's refusal of the text
 handlers -> handlers : config_name_diagnostics(state, uri, text, names)
@@ -527,10 +527,13 @@ end
 opt a plant's signal (simulation.toml) that names a variable, or after pid: what it names
 state -> ide : ProgramPaths::type_of(steps), declaration_types();\nis_instance_of(steps, block), resolve(steps + member)
 end
+opt a service's write (trust.toml) that names a variable
+state -> ide : ProgramPaths::type_of(steps), declaration_types()\n(each part's constant and declaration)
+end
 state --> handlers
 deactivate state
-handlers -> handlers : trust_runtime::openot_authoring::generates_producer\n(a program's OotProducer, spec 27 §10.3);\ntrust_runtime::historian::recordable_values / included_names\n(what the historian records, and as a number; spec 11);\ntrust_runtime::simulation::plant_converts (starting_value) /\nis_plant_controller (what a plant takes; spec 46 §13.1-13.2)
-handlers -> handlers : the setting's rule and message;\nerror (tag, var, producer, plant's signal) or warning\n(mesh, write rule, alert)
+handlers -> handlers : trust_runtime::openot_authoring::generates_producer\n(a program's OotProducer, spec 27 §10.3);\ntrust_runtime::historian::recordable_values / included_names\n(what the historian records, and as a number; spec 11);\ntrust_runtime::simulation::plant_converts (starting_value) /\nis_plant_controller (what a plant takes; spec 46 §13.1-13.2);\ntrust_runtime::native::rust_pous::not_elementary and\nruntime_core reflect::is_variable_path (what a service writes;\nspec 48 RU-63), the services in the order of the file
+handlers -> handlers : the setting's rule and message;\nerror (tag, var, producer, plant's signal, service's write)\nor warning (mesh, write rule, alert)
 handlers -> client : textDocument/publishDiagnostics\n(code config.variable)
 handlers --> lsp
 deactivate handlers
