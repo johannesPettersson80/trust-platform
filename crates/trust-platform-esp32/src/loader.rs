@@ -8,6 +8,7 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 
+use trust_platform_net::Pool;
 use trust_runtime_core::deployment::Configuration;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::ports::CheckpointStore;
@@ -42,13 +43,13 @@ pub trait ProgramHardware {
     /// The reason the checkpoint flash is not available.
     fn checkpoint_flash(&mut self) -> Result<Box<dyn CheckpointFlash>, String>;
 
-    /// The network a program's TCP socket blocks run on: `pool` sockets of the `device_sockets` that
-    /// the chip has for blocks, whose blocks keep `traffic` bytes and pieces of traffic at most
-    /// (specification 49 §10 item 2). `None` for a chip that serves no network, whose blocks report
-    /// `NoNetwork`, which is the default.
+    /// The network a program's socket blocks run on: the `pool` of TCP and UDP sockets, of the
+    /// `device_sockets` that the chip has for blocks, whose blocks keep `traffic` bytes and pieces of
+    /// traffic at most (specification 49 §10 item 2). `None` for a chip that serves no network, whose
+    /// blocks report `NoNetwork`, which is the default.
     fn block_network(
         &mut self,
-        pool: usize,
+        pool: Pool,
         device_sockets: usize,
         traffic: (usize, usize),
     ) -> Option<Box<dyn BlockNetwork>> {

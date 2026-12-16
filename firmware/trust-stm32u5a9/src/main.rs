@@ -225,11 +225,11 @@ fn main() -> ! {
         ),
     };
 
-    // A program's TCP socket blocks: the chip has no network, so each block that is switched on
-    // reports `NoNetwork` (specification 49 §10 item 2).
+    // A program's socket blocks: the chip has no network, so each block that is switched on reports
+    // `NoNetwork` (specification 49 §10 item 2), and the diagnosis of a block says so.
     if block_count(&program.image()).blocks > 0 {
         live.set_blocks(DeviceBlocks::new(
-            Box::new(NoNetwork),
+            Box::new(NoNetwork::default()),
             BLOCK_TRAFFIC,
             &config.sockets,
         ));

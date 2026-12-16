@@ -23,6 +23,7 @@ use esp_hal::{
 };
 use esp_storage::FlashStorage;
 use trust_platform_memory::reset::{ResetCause, ResetStore};
+use trust_platform_net::Pool;
 use trust_runtime_core::deployment::Configuration;
 use trust_runtime_core::ports::ProgramFlash;
 use trust_runtime_core::retain::checkpoint::{CheckpointError, CheckpointFlash, Slot};
@@ -402,11 +403,11 @@ impl ProgramHardware for BoardHardware {
         Ok(bind_lines(inputs, outputs).with_drivers(drivers))
     }
 
-    /// The sockets of a program's TCP blocks, from the chip's network (specification 49 §10 item 2);
-    /// none for a chip that serves no network, whose blocks report `NoNetwork`.
+    /// The sockets of a program's socket blocks, from the chip's network (specification 49 §10 item
+    /// 2); none for a chip that serves no network, whose blocks report `NoNetwork`.
     fn block_network(
         &mut self,
-        pool: usize,
+        pool: Pool,
         device_sockets: usize,
         traffic: (usize, usize),
     ) -> Option<Box<dyn BlockNetwork>> {

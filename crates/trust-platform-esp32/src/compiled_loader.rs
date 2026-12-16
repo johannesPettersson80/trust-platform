@@ -286,7 +286,7 @@ where
                     BLOCK_SOCKETS,
                     (BLOCK_TRAFFIC.bytes, BLOCK_TRAFFIC.pieces),
                 )
-                .unwrap_or_else(|| Box::new(NoNetwork));
+                .unwrap_or_else(|| Box::new(NoNetwork::default()));
             live.set_blocks(DeviceBlocks::new(network, BLOCK_TRAFFIC, &config.sockets));
         }
         let after = (self.room)();
