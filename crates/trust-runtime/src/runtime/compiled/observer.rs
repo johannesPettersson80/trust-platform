@@ -377,11 +377,17 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 apply_input_tags(self.tags, self.extra, variables)?;
                 self.ads.apply_inputs_compiled(variables, now_ms)?;
                 self.opcua.apply_inputs_compiled(variables, now_ms)?;
-                // The S7 points' values and qualities reach the program, and what the connections
-                // recorded goes into the event store (specification 51 §5 item 3, §8 item 2).
+                // The S7 points' values and qualities reach the program, its `Comm.S7Get` and
+                // `Comm.S7Put` blocks take their requests and show what ended, and what the
+                // connections recorded goes into the event store (specification 51 §5 item 3, §6,
+                // §8 item 2). A recording keeps what the runtime wrote into the globals and the
+                // blocks as changes of this cycle (§12).
                 if let Some(s7) = self.s7.as_deref_mut() {
-                    s7.apply_inputs(variables)?;
-                    s7.apply_blocks(&mut Access(variables));
+                    let mut recordings = recordings(&mut self.trace, &mut self.flight);
+                    let written = s7.apply_inputs(variables, !recordings.is_empty())?;
+                    record_link_writes(&mut recordings, &written, &*variables);
+                    s7.apply_blocks(&mut Access(variables), !recordings.is_empty());
+                    record_link_writes(&mut recordings, &s7.take_written(), &*variables);
                     let records = s7.take_records();
                     if let Some(debug) = &self.debug {
                         for record in records {

@@ -98,7 +98,7 @@ fn a_good_read_point_writes_its_value_and_its_quality() {
         BTreeMap::from([(0, Ok(vec![0x42, 0xC8, 0, 0]))]),
     );
     let mut globals = globals(0.0, 5.0);
-    bridge.apply_inputs(&mut globals);
+    bridge.apply_inputs(&mut globals, None);
     assert_eq!(globals.0["press1_speed"], Value::Real(100.0));
     assert_eq!(
         quality_of(&globals, "press1_speed_quality"),
@@ -120,7 +120,7 @@ fn a_point_that_is_not_good_leaves_its_global_alone() {
     let connection = connection();
     let bridge = bridge(&connection, true);
     let mut globals = globals(7.5, 0.0);
-    bridge.apply_inputs(&mut globals);
+    bridge.apply_inputs(&mut globals, None);
     assert_eq!(globals.0["press1_speed"], Value::Real(7.5));
     assert_eq!(quality_of(&globals, "press1_speed_quality").0, "Stale");
     open(&bridge);
@@ -133,12 +133,54 @@ fn a_point_that_is_not_good_leaves_its_global_alone() {
             Err(Failure::item(0x05, "DB10.DBD4", Some("press1_speed"))),
         )]),
     );
-    bridge.apply_inputs(&mut globals);
+    bridge.apply_inputs(&mut globals, None);
     assert_eq!(globals.0["press1_speed"], Value::Real(7.5));
     assert_eq!(
         quality_of(&globals, "press1_speed_quality"),
         ("Error".into(), 2, QUALITY.into())
     );
+}
+
+/// §12 item 3, worked by hand: the first scan changes three globals, in this order, a point's
+/// quality before its value: `press1_speed_quality` (from nothing to `Good`), `press1_speed` (0.0
+/// to 100.0, `42 C8 00 00`) and `press1_setpoint_quality` (to `Stale`; a write point's value is not
+/// the CPU's to give). A second scan with the same answers changes nothing, so it names nothing: a
+/// quality written again with its number is no change. A new answer of 50.0 (`42 48 00 00`) names
+/// `press1_speed` alone. Catches a global named at every scan, which fills a trace with writes
+/// that changed nothing, a quality named after its value, and a changed value that is not named.
+#[test]
+fn the_globals_a_scan_changed_are_named_in_the_order_written() {
+    let connection = connection();
+    let bridge = bridge(&connection, true);
+    open(&bridge);
+    let answer = |bytes: [u8; 4]| {
+        let now = bridge.shared().now_ms();
+        bridge.shared().lock().read_answers(
+            now,
+            &connection.points,
+            BTreeMap::from([(0, Ok(bytes.to_vec()))]),
+        );
+    };
+    let mut globals = globals(0.0, 5.0);
+    let scan = |globals: &mut NamedGlobals| {
+        let mut changed = Vec::new();
+        bridge.apply_inputs(globals, Some(&mut changed));
+        changed
+    };
+
+    answer([0x42, 0xC8, 0, 0]);
+    assert_eq!(
+        scan(&mut globals),
+        [
+            "press1_speed_quality",
+            "press1_speed",
+            "press1_setpoint_quality"
+        ]
+    );
+    assert_eq!(scan(&mut globals), Vec::<SmolStr>::new());
+    answer([0x42, 0x48, 0, 0]);
+    assert_eq!(scan(&mut globals), ["press1_speed"]);
+    assert_eq!(globals.0["press1_speed"], Value::Real(50.0));
 }
 
 /// A program that declares no `<var>_quality` gets the values alone.
@@ -154,7 +196,7 @@ fn a_point_without_a_quality_global_still_reads() {
         BTreeMap::from([(0, Ok(vec![0x3F, 0x80, 0, 0]))]),
     );
     let mut globals = globals(0.0, 0.0);
-    bridge.apply_inputs(&mut globals);
+    bridge.apply_inputs(&mut globals, None);
     assert_eq!(globals.0["press1_speed"], Value::Real(1.0));
     assert_eq!(globals.0["press1_speed_quality"], Value::Null);
 }
