@@ -1,0 +1,281 @@
+import * as vscode from "vscode";
+
+import { getBinaryPath } from "./binary";
+import {
+  controllerModel,
+  debugSessionAt,
+  type ControllerBar,
+  type ControllerControl,
+  type ControllerView,
+} from "./controllerBar";
+import { startManagedRuntime, stopManagedRuntime } from "./localRuntime";
+import { attachManagedRuntimeAfterStart, disconnectManagedRuntimeAfterStop } from "./managedRuntimeSession";
+import { projectRequest } from "./projectRequest";
+import { getControlAuthToken } from "./runtimeAuth";
+import { resolveProjectConnection } from "./runtimeConnection";
+import { runtimeLifecycleService, type RuntimeLifecycleResult } from "./runtimeLifecycle";
+import { ensureToolchain } from "./toolchain";
+
+// What a control of the controller bar does (specification 25 §6.1). The language server decides whether it is
+// available, the question it asks and the request it sends; this module asks the question, forwards the request
+// (`controllerConnect`, `controllerDisconnect`, `controllerAct`, `controllerDeploy`) and runs what the extension owns
+// itself: the processes of the Simulator and of a managed runtime, and the debug sessions.
+
+const CONTROLLER = "trust-lsp.runTargets";
+const SET_AUTH_TOKEN = "Set auth token";
+const OPEN_DEVICES = "Open Devices & Connections";
+
+/** The outcome of a control: the words to show under the bar, and whether they report a failure. */
+export interface ControlOutcome {
+  readonly message: string;
+  readonly failed: boolean;
+}
+
+/** What the sidebar lends a control: the user's answers, and the Simulator's launch and update, which keep its
+ * Compile state. */
+export interface ControlHooks {
+  /** Asks `question`; whether the user chose `action`. */
+  confirm(question: string, action: string): Promise<boolean>;
+  /** Lets the user choose one item of `control`'s menu. */
+  pick(control: ControllerControl): Promise<ControllerControl | undefined>;
+  /** Shows a failed Connect with the actions of its remedy; gives the action chosen. */
+  offer(message: string, actions: readonly string[]): Promise<string | undefined>;
+  startSimulator(): Promise<ControlOutcome | undefined>;
+  updateSimulator(): Promise<ControlOutcome | undefined>;
+}
+
+/** A failed Connect's answer (`trust-lsp.runTargets`, `controllerConnect`). */
+type ConnectAnswer =
+  | { readonly outcome: "connected" }
+  | { readonly outcome: "failed"; readonly failure: { readonly message: string; readonly remedy?: string } };
+
+/** Every control of `bar`, the items of the Restart menu included. */
+function controls(bar: ControllerBar): ControllerControl[] {
+  const shown = [bar.session, bar.start, bar.stop, bar.restart, bar.download, bar.onlineChange, bar.debug];
+  return shown.flatMap((control) => (control ? [control, ...(control.items ?? [])] : []));
+}
+
+/** Performs the control `id` of the selected target's bar as the user chose it. */
+export async function performControl(
+  context: vscode.ExtensionContext,
+  id: string,
+  hooks: ControlHooks
+): Promise<ControlOutcome | undefined> {
+  // A control acts on the target as it is now: the bar is read again first (§6.1).
+  await controllerModel.refresh();
+  const view = controllerModel.current();
+  if (!view?.bar) {
+    return view?.error ? { message: view.error, failed: true } : undefined;
+  }
+  let control = controls(view.bar).find((candidate) => candidate.id === id);
+  if (!control) {
+    return undefined;
+  }
+  if (control.enabled && control.items?.length) {
+    const item = await hooks.pick(control);
+    if (!item) {
+      return undefined;
+    }
+    control = item;
+  }
+  if (!control.enabled) {
+    return { message: control.reason ?? "", failed: true };
+  }
+  if (control.confirm && !(await hooks.confirm(control.confirm, control.label))) {
+    return undefined;
+  }
+  const outcome = await perform(context, view, control, control.confirm !== undefined, hooks);
+  await controllerModel.refresh();
+  return outcome;
+}
+
+function perform(
+  context: vscode.ExtensionContext,
+  view: ControllerView,
+  control: ControllerControl,
+  confirmed: boolean,
+  hooks: ControlHooks
+): Promise<ControlOutcome | undefined> {
+  switch (control.id) {
+    case "connect":
+      return connect(view, hooks);
+    case "disconnect":
+      return disconnect(view);
+    case "debug":
+      return debug(view);
+    case "endDebug":
+      return endDebug(view);
+    case "download":
+    case "onlineChange":
+      // The Simulator's Online Change is the update of the running simulation (§6.3).
+      return control.request ? deploy(context, view, control, confirmed) : hooks.updateSimulator();
+    default:
+      return control.request ? act(view, control, confirmed) : own(context, view, control, hooks);
+  }
+}
+
+/** A control whose request the language server sends after it reads the target again. */
+async function act(view: ControllerView, control: ControllerControl, confirmed: boolean): Promise<ControlOutcome> {
+  const answer = await projectRequest<{ message: string }>(CONTROLLER, {
+    action: "controllerAct",
+    ...view.target,
+    control: control.id,
+    expected: view.expected,
+    confirmed,
+  });
+  return answer.ok ? { message: answer.message, failed: false } : { message: answer.error, failed: true };
+}
+
+/** A Download or an Online Change: the language server builds the saved project with the extension's trust-runtime and
+ * sends the build once. */
+async function deploy(
+  context: vscode.ExtensionContext,
+  view: ControllerView,
+  control: ControllerControl,
+  confirmed: boolean
+): Promise<ControlOutcome | undefined> {
+  // The build needs the toolchain, as a Start does; its check says why when it is missing.
+  if (!(await ensureToolchain(context))) {
+    return undefined;
+  }
+  const answer = await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: `${control.label}…` },
+    () =>
+      projectRequest<{ message: string }>(CONTROLLER, {
+        action: "controllerDeploy",
+        ...view.target,
+        control: control.id,
+        expected: view.expected,
+        confirmed,
+        runtime: getBinaryPath(context, "trust-runtime", "runtime.cli.path"),
+      })
+  );
+  return answer.ok ? { message: answer.message, failed: false } : { message: answer.error, failed: true };
+}
+
+/** Whether the selected target is the workspace project's own runtime, whose endpoint and token trust-runtime reports
+ * at each Connect (§5.1). */
+function isProjectRuntime(view: ControllerView): boolean {
+  return view.targets.options.some((option) => option.id === view.targets.selected.id && option.project === true);
+}
+
+async function connect(view: ControllerView, hooks: ControlHooks): Promise<ControlOutcome | undefined> {
+  const { target } = view;
+  let endpoint = target.endpoint;
+  let authToken: string | undefined;
+  let problem: string | undefined;
+  if (isProjectRuntime(view)) {
+    const folder = target.folder ? vscode.Uri.file(target.folder) : undefined;
+    const connection = await resolveProjectConnection(folder);
+    endpoint = connection.endpoint ?? endpoint;
+    authToken = connection.authToken;
+    problem = connection.problem?.message;
+  } else if (endpoint) {
+    authToken = await getControlAuthToken(endpoint);
+  }
+  const answer = await projectRequest<ConnectAnswer>(CONTROLLER, {
+    action: "controllerConnect",
+    endpoint: endpoint ?? null,
+    authToken: authToken ?? null,
+    problem: problem ?? null,
+    targetLabel: target.name,
+  });
+  if (!answer.ok) {
+    return { message: answer.error, failed: true };
+  }
+  if (answer.outcome === "connected") {
+    return undefined;
+  }
+  const { message, remedy } = answer.failure;
+  // The language server names the remedy (§5.1); the notice offers its action.
+  const actions = remedy === "setAuthToken" ? [SET_AUTH_TOKEN] : remedy === "openDevices" ? [OPEN_DEVICES] : [];
+  void hooks.offer(message, actions).then(async (chosen) => {
+    if (chosen === SET_AUTH_TOKEN) {
+      await vscode.commands.executeCommand("trust-lsp.runtime.setAuthToken", { endpoint });
+    } else if (chosen === OPEN_DEVICES) {
+      await vscode.commands.executeCommand("trust-lsp.networkCanvas.open");
+    }
+  });
+  return { message, failed: true };
+}
+
+/** Ends the connection, and the debug session attached through it; nothing changes on the runtime. */
+async function disconnect(view: ControllerView): Promise<ControlOutcome | undefined> {
+  const session = debugSessionAt(view.target.endpoint);
+  if (session) {
+    await vscode.debug.stopDebugging(session);
+  }
+  const answer = await projectRequest<object>(CONTROLLER, { action: "controllerDisconnect" });
+  return answer.ok ? undefined : { message: answer.error, failed: true };
+}
+
+/** Debug: launches the Simulator under the debugger, or attaches a debug session to a runtime that runs. */
+async function debug(view: ControllerView): Promise<ControlOutcome | undefined> {
+  const { target } = view;
+  if (target.owner === "simulator") {
+    await vscode.commands.executeCommand("trust-lsp.debug.start");
+    return undefined;
+  }
+  const result: RuntimeLifecycleResult = isProjectRuntime(view)
+    ? await runtimeLifecycleService.connectProjectRuntime(target.name)
+    : await runtimeLifecycleService.connectRemote(
+        target.endpoint ?? "",
+        target.name,
+        target.folder ? vscode.Uri.file(target.folder) : undefined
+      );
+  if (!result.ok) {
+    return { message: result.failure.message, failed: true };
+  }
+  void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+  return undefined;
+}
+
+/** End Debug: ends the debug session attached to the target; the connection and the program stay as they are. */
+async function endDebug(view: ControllerView): Promise<ControlOutcome | undefined> {
+  const session = debugSessionAt(view.target.endpoint);
+  if (session) {
+    await vscode.debug.stopDebugging(session);
+  }
+  return undefined;
+}
+
+/** Start and Stop of a process that the extension owns: the Simulator, or a managed runtime. */
+async function own(
+  context: vscode.ExtensionContext,
+  view: ControllerView,
+  control: ControllerControl,
+  hooks: ControlHooks
+): Promise<ControlOutcome | undefined> {
+  const { target } = view;
+  const id = view.targets.selected.id;
+  if (target.owner === "simulator") {
+    if (control.id === "start") {
+      return hooks.startSimulator();
+    }
+    if (control.id === "stop") {
+      const result = await runtimeLifecycleService.stopRuntime();
+      return result.ok ? undefined : { message: result.failure.message, failed: true };
+    }
+    return undefined;
+  }
+  if (target.owner !== "managed") {
+    return undefined;
+  }
+  if (control.id === "start") {
+    const result = await startManagedRuntime(context, id);
+    const attached = await attachManagedRuntimeAfterStart(id, result);
+    if (!attached.ok) {
+      return { message: attached.message ?? "", failed: true };
+    }
+    void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+    return undefined;
+  }
+  if (control.id === "stop") {
+    const result = await stopManagedRuntime(context, id);
+    if (!result.ok) {
+      return { message: result.message ?? "", failed: true };
+    }
+    await disconnectManagedRuntimeAfterStop(id, result);
+  }
+  return undefined;
+}

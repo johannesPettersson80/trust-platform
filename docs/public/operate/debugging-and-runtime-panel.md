@@ -24,10 +24,34 @@ clickable and jump to the source.
 ## Choose where it runs
 
 **Target** selects where the program runs. For a new project this is the **Simulator**, the built-in
-simulator on this computer, no hardware required. **Speed ×1** beside it is the simulation speed, which
-**Change…** sets. The list shows the simulator and the runtimes you've added in
+simulator on this computer, no hardware required. **Speed ×1** below the controls is the simulation
+speed, which **Change…** sets. The list shows the simulator and the runtimes you've added in
 [Devices & Connections](../connect/communication-panel.md); you add or connect targets there, not from
 this list.
+
+## The controller bar
+
+Under the target, the truST view says where it runs, **on this computer** or its address, and its
+state beside a dot: grey while it does not run, green while it runs, orange while it is paused, and
+red when it faulted or cannot be reached. The controls below act on that target, whichever it is:
+
+- **Connect** and **Disconnect** — for a runtime that VS Code does not start, such as one on a PLC.
+  Connect checks the runtime and its token and reads its state; it attaches no debugger, so no
+  breakpoint stops a machine. The other controls wait for it.
+- **Start**, **Stop** and **Restart** — Restart offers a **Warm restart**, which keeps the RETAIN
+  variables, and a **Cold restart**, which gives every variable its initial value.
+- **Download** — while the program is stopped, builds the saved project and installs it on the
+  runtime; the program stays stopped until you Start it.
+- **Online Change** — changes the running program between two cycles, without a stop. The change runs
+  until the program stops, and Start then runs the installed program, so Download the project to keep
+  it. On the simulator it updates the running simulation.
+- **Compile** and **Debug** — Debug runs the program with breakpoints and stepping, and **End Debug**
+  ends the session; see [Debugging In VS Code](debugging-in-vscode.md).
+
+A control that cannot act now is greyed out: hover it to see why, for example *"Connect to the target
+first."* On a runtime, Stop, Restart, Download and Online Change name the target and ask first. The
+line under the controls says what to do next. The status bar names the target and its state the same
+way, for example `truST: Line 3 running`.
 
 ## Run on the simulator
 
@@ -43,11 +67,11 @@ Click **Start**. truST runs the program on the simulator in a debug session:
 *Start on `examples/memory_marker_counter`: its tasks run, and Live Values shows `P1.Counter` and
 `P1.CounterLatched` counting with the scan.*
 
-- **Start** — run the program on the selected target.
-- **Debug** — run it with breakpoints and stepping; see [Debugging In VS Code](debugging-in-vscode.md).
-- **Stop** — the debug toolbar's stop button ends the simulation.
-- **Update running simulation** — appears in the truST view when you've edited the source while the
-  simulator runs, to load the change without a restart (simulator only).
+- **Stop** — the bar's Stop, or the debug toolbar's stop button, ends the simulation.
+- **Online Change** — when you've saved a change while the simulator runs, loads it without a restart.
+
+If a start fails, the simulator stays stopped, its dot turns red, and the line under the controls says
+why until the next Start.
 
 In [Live Values](live-values.md) you watch and drive the I/O while it runs; set a breakpoint and use
 [Debugging In VS Code](debugging-in-vscode.md) to step through the logic.

@@ -49,10 +49,6 @@ export interface PrimaryAction {
   readonly gateable?: boolean;
 }
 
-export interface PrimaryActionGate {
-  readonly reason: string;
-}
-
 export interface SelectedRuntime {
   readonly id: string;
   readonly label: string;
@@ -61,6 +57,19 @@ export interface SelectedRuntime {
   readonly statusLabel: string;
   readonly primary: PrimaryAction;
   readonly runEndpoint?: string;
+  /** What the controller bar reads the target from (specification 25 §6.1): who owns its process, the endpoint the bar
+   * reads and the process's state. */
+  readonly controller?: SelectedController;
+}
+
+export interface SelectedController {
+  readonly owner: "simulator" | "managed" | "session";
+  readonly endpoint?: string | null;
+  readonly process?: string | null;
+  /** A runtime known not to answer: the state in words and why Connect waits (§5.1). */
+  readonly absent?: { readonly state: string; readonly reason: string };
+  /** Why the Simulator's last start failed, while it stays stopped. */
+  readonly failure?: string;
 }
 
 export interface RemoteRuntime {
@@ -154,18 +163,6 @@ export async function resolveRunTargets(input: RunTargetsInput): Promise<RunTarg
     },
     selectionValid: input.selectedId === SIMULATOR_RUNTIME_ID,
   };
-}
-
-/** The selected target with the compile gate's verdict on its primary action: the language server says which action the
- * gate can block (`gateable`) and the gate gives the reason. */
-export function withPrimaryActionGate(
-  selected: SelectedRuntime,
-  gate: PrimaryActionGate | undefined
-): SelectedRuntime {
-  if (!gate?.reason || !selected.primary.gateable) {
-    return selected;
-  }
-  return { ...selected, primary: { ...selected.primary, enabled: false, hint: gate.reason } };
 }
 
 /** `value` without the members the language server sent as `null`. */

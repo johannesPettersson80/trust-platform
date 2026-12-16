@@ -120,7 +120,7 @@ export function NodeInspector({ node, schema, params, reachable, applyResult, on
         });
         return;
       case "runtimeDisconnect":
-        post({ type: "runtimeDisconnect" });
+        post({ type: "runtimeDisconnect", endpoint: str(node.data.controlEndpoint) });
         return;
       case "setAuthToken":
         post({ type: "setRuntimeAuthToken", endpoint: str(node.data.controlEndpoint) });

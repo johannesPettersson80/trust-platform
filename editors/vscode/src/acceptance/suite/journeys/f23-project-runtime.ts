@@ -1,9 +1,10 @@
 // The workspace project's runtime runs on this computer, started from the command line as its README says (`trust-runtime
 // build`, `trust-runtime run`), and VS Code opens the project folder it runs in. The side panel's Target picker offers it as
 // "This project's runtime" while it answers (specification 25, section 5.1); choosing it and pressing Connect connects to it
-// with the endpoint and token that trust-runtime reports for the project, the side panel's Target and the status bar name it,
-// and when the runtime stops its status says it is not running. Choosing the Simulator puts every surface back on the
-// Simulator. E2E_RUNTIME_PID is the runtime's process, which the journey stops as the user would stop it outside VS Code.
+// with the endpoint and token that trust-runtime reports for the project, and the side panel's controller bar and the status
+// bar show it running (sections 6.1 and 6.9); when the runtime stops the bar says it is not running. Choosing the Simulator puts
+// every surface back on the Simulator. E2E_RUNTIME_PID is the runtime's process, which the journey stops as the user would
+// stop it outside VS Code.
 import * as vscode from "vscode";
 
 import * as cdp from "../cdp";
@@ -61,10 +62,10 @@ suite("F23: the project's own runtime in the Target picker", () => {
     });
     await step(s, "connected", async () => {
       const clicked = await pressHome(s, "^Connect$");
-      // The tank example keeps debugging disabled (`debug_enabled = false`), so Connect reaches the runtime and the status bar
-      // says so instead of attaching (specification 25, section 4.4); a runtime that allows debugging attaches and the side
-      // panel offers Disconnect.
-      const answered = (p: Panel) => names(p.status, `${PROJECT} · debugging disabled`) || /Disconnect/.test(p.panel);
+      // Connect connects without a debug session (specification 25, section 6.1): the bar offers Disconnect, and the status
+      // bar names the runtime and its state (section 6.9). The tank example keeps debugging disabled (`debug_enabled =
+      // false`), which the bar's Debug says.
+      const answered = (p: Panel) => names(p.status, `${PROJECT} running`) && /Disconnect/.test(p.panel);
       const shown = await until(() => panel(s), answered, 20_000);
       const notes = await cdp.notifications(s.wb).catch(() => [] as string[]);
       expect(!notes.some((note) => /Could not connect/.test(note)), `Connect reached the runtime: ${JSON.stringify(notes)}`);

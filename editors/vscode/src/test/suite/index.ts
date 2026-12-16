@@ -231,6 +231,7 @@ export function run(): Promise<void> {
   require("./control-studio-process-dynamics.integration.test");
   require("./runtime-lifecycle-observation.test");
   require("./runtime-connect-target.test");
+  require("./controller-bar-render.test");
   require("./control-studio-stage-availability.test");
   require("./runtime-target.test");
   require("./network-canvas.test");
