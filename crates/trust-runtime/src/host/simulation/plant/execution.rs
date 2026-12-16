@@ -48,7 +48,7 @@ impl PlantInstance {
         let trace = TraceBuffer::new(
             trace_capacity,
             &config.id,
-            config.model.kind(),
+            config.model_name(),
             config.command_sources.len(),
             state.len(),
             output_count,
@@ -124,7 +124,7 @@ impl PlantInstance {
                 format!(
                     "plant '{}' model '{}' at {} ns substep {} plant advance failed: {error}",
                     self.config.id,
-                    self.config.model.kind(),
+                    self.config.model_name(),
                     self.model_time_nanos,
                     self.last_substeps
                 )

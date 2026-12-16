@@ -170,6 +170,17 @@ impl PlantSystemConfig {
 }
 
 impl PlantConfig {
+    /// The plant's model as `simulation.toml` names it: `discrete_state_space` for a discrete
+    /// plant, which keeps the matrices of a `state_space` model but makes one update in each step
+    /// (specification 46 §7.6.2, §16).
+    fn model_name(&self) -> &'static str {
+        if self.discrete_state_space {
+            "discrete_state_space"
+        } else {
+            self.model.kind()
+        }
+    }
+
     /// Every signal this plant writes: its feedback targets and applied-actuator feedback.
     fn published_targets(&self) -> Vec<signal::PlantSignal> {
         self.feedback_targets
