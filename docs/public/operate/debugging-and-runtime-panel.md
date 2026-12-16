@@ -24,38 +24,58 @@ clickable and jump to the source.
 ## Choose where it runs
 
 **Target** selects where the program runs. For a new project this is the **Simulator**, the built-in
-simulator on this computer, no hardware required. **Speed ×1** below the controls is the simulation
-speed, which **Change…** sets. The list shows the simulator and the runtimes you've added in
-[Devices & Connections](../connect/communication-panel.md); you add or connect targets there, not from
-this list. A runtime has the name it has in Devices & Connections, where each name is used once. When
-two runtimes report the same name, each is followed by where it runs, for example
-**Line 3 (192.168.0.10:18080)**. The project's own runtime is **This project's runtime**.
+simulator on this computer, no hardware required. The list shows the simulator, the project's own
+runtime and the runtimes you've added in [Devices & Connections](../connect/communication-panel.md);
+you add or connect targets there, not from this list. A project can have several runtimes, so each
+one has its own name: the name you gave it in Devices & Connections (**Runtime name (optional)** in
+**Connect existing runtime**, kept for this workspace), else the name it has there, where each name is
+used once, and for the project's own runtime otherwise the resource name of its `runtime.toml`, else
+its folder's name.
+When two runtimes have the same name, each is followed by where it runs, for example
+**Line 3 (192.168.0.10:18080)**. Hover the Target to see where the selected one runs.
 
 ## The controller bar
 
-Under the target, the truST view says where it runs, **on this computer** or its address, after the
-name of its resource for the project's own runtime, and its state beside a dot: grey while it does not run, green while it runs, orange while it is paused, and
-red when it faulted or cannot be reached. The controls below act on that target, whichever it is:
+The controller bar acts on the selected target, whichever it is, and looks like VS Code's own debug
+toolbar:
 
-- **Connect** and **Disconnect** — for a runtime that VS Code does not start, such as one on a PLC.
-  Connect checks the runtime and its token and reads its state; it attaches no debugger, so no
-  breakpoint stops a machine. The other controls wait for it.
-- **Start**, **Stop** and **Restart** — Restart offers a **Warm restart**, which keeps the RETAIN
-  variables, and a **Cold restart**, which gives every variable its initial value.
-- **Download** — while the program is stopped, builds the saved project and installs it on the
-  runtime; the program stays stopped until you Start it.
-- **Online Change** — changes the running program between two cycles, without a stop. A runtime on a
-  computer also installs the changed program, so it keeps running after a Stop and Start or a restart
-  of the runtime; the message names the installed program, as a Download's does. A chip keeps the
-  change until the program stops, and Start then runs the installed program, so Download the project
-  there to keep it. On the simulator it updates the running simulation.
-- **Compile** and **Debug** — Debug runs the program with breakpoints and stepping, and **End Debug**
-  ends the session; see [Debugging In VS Code](debugging-in-vscode.md).
+- **Connect** and **Disconnect** — the plug button to the right of the Target, for a runtime that VS
+  Code does not start, such as one on a PLC. Connect checks the runtime and its token and reads its
+  state; it attaches no debugger, so no breakpoint stops a machine. The other controls wait for it.
+  The simulator needs no connection, so its Target has no plug button.
+- The status line under the Target: a dot and the state. For a runtime that VS Code does not start
+  it says **Disconnected** with a grey dot until you connect, then for example
+  **Connected · Running**, or **Connected · Empty** while no program is installed, with a green dot
+  while VS Code is connected and a red one when the program faulted or the runtime cannot be
+  reached. For the simulator the dot is grey while the program does not run, green while it runs,
+  orange while it is paused and red when it faulted.
+  **Debugger attached** at its end says that a debug session is attached, and **Breakpoint** that a
+  breakpoint holds the program.
+- The toolbar, from left to right:
+  - **Compile** checks and builds the project (see above).
+  - **Start** and **Stop** share one place: Start while the program does not run, Stop while it runs.
+  - **Debug** runs the program with breakpoints and stepping; while a session runs, the same place
+    is **End Debug**, which ends it. See [Debugging In VS Code](debugging-in-vscode.md).
+  - **Download** and **Online Change** share the labelled place at the right. While the program is
+    stopped, **Download** builds the saved project and installs it on the runtime; the program stays
+    stopped until you Start it. While it runs, **Online Change** changes the running program between
+    two cycles, without a stop. A runtime on a computer also installs the changed program, so it
+    keeps running after a Stop and Start or a restart of the runtime; the message names the installed
+    program, as a Download's does. A chip keeps the change until the program stops, and Start then
+    runs the installed program, so Download the project there to keep it. On the simulator it updates
+    the running simulation.
+- **Simulation speed** — under the toolbar: the speed the simulation runs at, for example **1×** for
+  real time or **5×**. Click the value to change it. On a runtime that VS Code does not start, the row
+  says what to do first while the speed cannot change: **Connect first**, **Download first** or
+  **Start first**; **Real time only** for a runtime with a real clock or real I/O; and the speed with
+  the reason while the program is paused, for example **1× · Paused**. The new speed applies at once
+  and is saved in the project's `simulation.toml`.
 
 A control that cannot act now is greyed out: hover it to see why, for example *"Connect to the target
-first."* On a runtime, Stop, Restart, Download and Online Change name the target and ask first. The
-line under the controls says what to do next. The status bar names the target and its state the same
-way, for example `truST: Line 3 running`.
+first."* On a runtime, Stop, Download and Online Change name the target and ask first. A line under
+the bar appears only when the target needs attention, for example when it cannot be reached or its
+program faulted. The status bar names the target and its state the same way, for example
+`truST: Line 3 running`.
 
 ## Run on the simulator
 

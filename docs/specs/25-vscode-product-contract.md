@@ -818,8 +818,8 @@ README that passes fails the check until it is taken off the list.
   sends nothing and asks for a value.
 - The header identifies the selected target, current scan, and DEC/HEX/BIN
   format. The table identifies `Name`, `Value`, `Type`, `State`, and `Actions`.
-- Standard target labels are `Simulator`, `This project's runtime` (§6.9),
-  `Connected runtime`, `Runtime at <endpoint>`, and
+- The target label is the runtime's name of §5.1, `Simulator` for the built-in
+  simulator; without a name, `Connected runtime`, `Runtime at <endpoint>`, and
   `Local runtime (control socket)`. Scan labels
   use `scan #N`, and accessible context states
   `Rows are from runtime scan #N`.
@@ -961,15 +961,30 @@ README that passes fails the check until it is taken off the list.
 - Names are unique in Devices & Connections, as device names are in TIA Portal
   and CODESYS. `Add a runtime` refuses a name that a runtime of the panel has,
   whatever the case of its letters, at the field: `A runtime named "<name>" is
-  already in Devices & Connections. Choose another name.` A runtime that the
-  extension does not launch has the name that Devices & Connections gives it, in
-  the Target picker and on the bar, else the name that the extension gave it at
-  Connect, else its host and port. Two runtimes that report one name, on
+  already in Devices & Connections. Choose another name.` `Connect existing
+  runtime` has the field `Runtime name (optional)`, with the help `This name
+  appears in the Target list for this workspace.`; a name typed there, trimmed,
+  is saved for the workspace by the runtime's normalized control endpoint and
+  replaces only that endpoint's earlier name, and a blank name saves nothing and
+  removes nothing (owner, 14 December 2026: the names come from Devices &
+  Connections). A runtime that the extension does not launch has that saved
+  name, in the Target picker and on the bar, while Devices & Connections is
+  closed and after VS Code restarts, else the name that Devices & Connections
+  gives it, else the name that the extension gave it at Connect, else its host
+  and port. A configured runtime at the endpoint of the project's own runtime is
+  that runtime's one entry. Two runtimes that report one name, on
   different computers, are each followed by where they run, in the panel and in
   the picker: `Line 3 (192.168.0.10:18080)`, the host and port of a TCP
-  endpoint, else `this computer`; a socket path is never shown. The project's
-  own runtime keeps the name `This project's runtime`, and the bar names its
-  resource (§6.1).
+  endpoint, else `this computer`; a socket path is never shown. A project can
+  have several runtimes, so every runtime is listed by its own name, never by
+  its relation to the project (owner, 14 December 2026). The project's own
+  runtime has the name that Devices & Connections gives its endpoint, else the
+  resource name of the project's `runtime.toml` (`[resource] name`), else the
+  project folder's name; a resource called `Simulator`, the built-in target's
+  name, is named by its folder. Live Values reports that name with its status
+  (`liveValues`' `projectLabel`), and two targets of one name, the project's
+  runtime among them, are each followed by where they run, the project's by
+  its own endpoint.
 - An invalid saved selection falls back to Simulator. Remote labels retain the
   endpoint port so same-host targets remain distinguishable. Lifecycle success
   requires the requested terminal state (`running` after Start, `stopped` after
@@ -1007,8 +1022,8 @@ README that passes fails the check until it is taken off the list.
   `runtime.controlEndpoint` empty, so the next attempt asks again and follows a
   runtime that restarted on another port. A runtime that this command reports as
   not running fails the Connect with the command's message.
-- The Target picker offers the workspace project's own runtime as `This project's
-  runtime` while it runs outside VS Code, for example started from the command
+- The Target picker offers the workspace project's own runtime, by its own name
+  (above), while it runs outside VS Code, for example started from the command
   line: `trust-runtime ctl --project <dir> endpoint --json` reports its endpoint
   (specification 11 §6.8.0a), and it answers there. Selecting it puts the runtime
   settings online with an empty `runtime.controlEndpoint`, so that each connection
@@ -1019,8 +1034,9 @@ README that passes fails the check until it is taken off the list.
   is not running and Connect is disabled with that reason. It is that runtime's
   only entry: being online with the project's endpoint adds no second one, and a
   Connect to that endpoint, also from Devices & Connections, selects this entry,
-  so the sidebar Target, its Target picker and the status bar name it `This
-  project's runtime` (the owner, 29 October 2026).
+  so the sidebar Target, its Target picker and the status bar give it one name
+  (the owner, 29 October 2026): its own (owner, 14 December 2026). While it does
+  not answer, Connect's reason reads `The selected runtime is not running.`
 - After a successful Connect the sidebar Target, its Target picker and the
   status bar name that runtime, also when it is not a configured additional
   endpoint. Its node in the graph offers Disconnect and `Set as run target`
@@ -1042,7 +1058,7 @@ README that passes fails the check until it is taken off the list.
 - A runtime that answers Connect but reports debugging disabled becomes the
   selected target without an attach session. The sidebar's controller bar
   shows its state with Disconnect, and Debug disabled with the reason
-  `Debugging is disabled on this runtime.`, which its next-step line repeats
+  `Debugging is disabled on this runtime.`, which its attention line repeats
   (§6.1); the status bar shows its state (§6.9). Live Values reads it over the
   window's connection, which needs no debugging, and shows its values with the
   state `Connected` (§4.1). The graph's issue says that debugging is disabled
@@ -2297,35 +2313,72 @@ the "Go online" command in the "Online" menu." and "The "Select device for openi
 connection" dialog opens with a table of all available devices."
 (https://docs.tia.siemens.cloud/r/en-us/v20/using-online-and-diagnostics-functions/connecting-devices-online/connecting-online-with-several-devices).
 
-The bar, from top to bottom:
+The bar, from top to bottom, in the layout that the owner approved on 13 and 14 December 2026:
+one toolbar drawn like VS Code's own debug toolbar ("vscodes built in debug buttons looks much
+nicer"), and the connection beside the target ("is it not more logical that you select in your
+drop down and then you connect to the right of it with a small button (square button?)"):
 
-1. **Target**: the picker of §5.1 with the selected target's name; below the name, its location
-   in words: `on this computer` for the Simulator, a managed runtime and a runtime at a loopback
-   or local socket endpoint; the host and port of any other TCP endpoint; `on serial port <port>`
-   for a chip on a serial port. A socket path is never shown. For the project's own runtime the
-   resource that its `status` names comes first: `RESOURCE · on this computer`.
-2. **Status line**: the target's state in words, with a dot of the state's colour (green running,
-   amber paused, red faulted or not answering, neutral otherwise), and at its end `Connect` or
-   `Disconnect` for a runtime that the extension does not launch. The words are those of the table
-   below; `· Debugging` follows them while a debug session is attached to the target.
-3. **Program**: `Start`, `Stop` and `Restart`.
-4. **Transfer**: `Download` and `Online Change`.
-5. **Project and debugger**: `Compile` (§6.2) and `Debug`.
-6. **Simulation speed** (§6.7), only for a target that simulates: the Simulator, or a runtime
-   whose `status` reports `simulation_enabled` (specification 46 §6.1). A target without a
-   simulated clock shows no speed row.
-7. **Next step**: one line that says what to do next, or why the main action of the state is not
-   available (below).
+1. **Target**: the picker of §5.1, one line with the selected target's name, and to its right a
+   square connection button for a runtime that the extension does not launch: `Connect`, with
+   the Codicon `debug-disconnect` (separated plugs, blue), or `Disconnect`, with
+   `debug-connected` (joined plugs, green). These Codicons mean the connection and nothing else.
+   The Simulator and a managed runtime have no connection button, and the picker takes the width.
+   The picker's tooltip says where the target runs, in words: `on this computer` for the
+   Simulator, a managed runtime and a runtime at a loopback or local socket endpoint; the host and
+   port of any other TCP endpoint; `on serial port <port>` for a chip on a serial port. A socket
+   path is never shown. For the project's own runtime the resource that its `status` names comes
+   first: `RESOURCE · on this computer`.
+2. **Status line**: a dot and the state in words, those of the table below. For a runtime that
+   the extension does not launch it says whether the window is connected: `Disconnected` before
+   Connect, and `Connected · <state>` after it, such as `Connected · Running`, with
+   `Connected · Empty` for a runtime without a program; a runtime known not to answer keeps its
+   own words (`Not reachable`). Its dot is grey before Connect, green while the window is
+   connected, whatever its program does, and red while its program faulted or it does not answer
+   (owner, 14 December 2026: the approved bar). Any other target shows the state alone, with a dot
+   of the state's colour: green running, amber paused, red faulted, neutral otherwise. The status
+   bar keeps the state's own words and colour (§6.9). At its end, `Debugger attached` while a debug
+   session of the extension is attached to the target, or the Codicon `debug-pause` and
+   `Breakpoint`, in amber, while the runtime reports that a breakpoint holds the program
+   (`debug_hold` `breakpoint`); the state then reads `Paused`. A pause or a step of the debugger
+   also holds the program and is no breakpoint: it keeps `Debugger attached`.
+3. **Toolbar**: one bordered row of transparent icon buttons, with a click area of at least 32 px
+   square, a hover highlight and a visible keyboard focus, in the theme's debug colours; no
+   control is a filled button. From left to right:
+   - `Compile` (§6.2): the Codicon `tools` before the first compile, `check` (green) when it
+     passed, `warning` when the source changed since and `error` when it failed;
+   - the run place: `Start` (`debug-start`, green) while the program does not run, `Resume`
+     (`debug-continue`) while it is paused, and `Stop` (`debug-stop`, red) while it runs, is
+     held by the debugger, starts, stops or faulted;
+   - `Debug` (`debug-alt`, blue), and while the extension's debug session runs, `End Debug` in the
+     same place (`bug`, highlighted);
+   - after a separator, the transfer place with its label: `Download` (`cloud-download`) while
+     the program does not run, and `Online Change` (`edit-code`) while it runs, is paused, held
+     or faulted. Where the label would be cut, the place shows its Codicon alone.
 
-Every control shows its label and its Codicon at the sidebar's usual widths, and Restart its menu
-mark where it fits beside the label, which comes first; at 245 px or less the labels hide, the
-controls keep a height of at least 32 px and do not wrap, and the status line and the next-step
-line keep their words: the state stays on one line, and Connect or Disconnect moves under it when
-both do not fit. A control keeps its place in every state: one that is not
-available is shown disabled, with its reason as its tooltip and accessible description. The
+   The language server names the control that each place shows (`run`, `transfer`).
+4. **Simulation speed** (§6.7): `Simulation speed` and the speed, such as `1×`, `5×`, or
+   `3.2× of 5×` while the runtime falls behind, as a button that changes it, or the speed and why
+   it cannot change now (`1× · Paused`). A runtime that the extension does not launch shows the
+   row in every state (owner, 14 December 2026: the speed control is there for external
+   runtimes), with the step that makes its speed changeable: `Connect first` before Connect,
+   `Download first` without a program, `Start first` while the program is stopped, `Paused`,
+   `Faulted` or `Not running` while it does not run, `Real time only` while its clock or its I/O
+   is real (`simulation_enabled` or `simulated` false), `Speed unavailable` while it reports no
+   speed from 1 to 100, and `Engineer access required` while the connection's role may not set
+   it. The Simulator always shows the row, and a runtime that the extension launches while its
+   `status` reports `simulation_enabled` (specification 46 §6.1); either's speed changes at any
+   time, and while it does not run the row shows the speed that the project saves.
+5. **Attention line**: one line, only while the target needs attention (below). The usual next
+   step is not repeated there: the speed row says what to do first, and every disabled control
+   says why in its tooltip, as in the approved bar.
+
+Every control has its label as its tooltip and accessible name. A place keeps its position in
+every state: a control that is not available is shown disabled, with its reason in its tooltip
+(`<label> — <reason>`) and as its accessible description. At 245 px or less the toolbar keeps its
+places and their height, and the status line and the attention line keep their words. The
 language server decides, for the selected target and its state, each control's label, whether it
 is available, its reason, the confirmation it asks, the request it sends, the status words and the
-next-step line (`trust-lsp.runTargets`, `controller`); the extension draws its answer and
+attention line (`trust-lsp.runTargets`, `controller`); the extension draws its answer and
 forwards the user's choice. Devices & Connections' runtime inspector (§5.12) names the actions it
 offers with the same words.
 
@@ -2357,8 +2410,10 @@ stopped (§5.1; specification 34 STATE-08).
 - `Stop` stops the program (`shutdown`): its outputs take their stop state (specification 34
   STATE-02), the retained values are saved, and the runtime stays connected. Stop asks for
   confirmation, naming the target and that its outputs take their stop state.
-- `Restart` opens a menu of `Warm restart` and `Cold restart` (`restart`, mode `warm` or `cold`),
-  each confirmed with what it resets: a warm restart gives every variable but RETAIN its initial
+- `Restart`, in the language server's answer, offers `Warm restart` and `Cold restart`
+  (`restart`, mode `warm` or `cold`); the approved toolbar has no place for it, so the sidebar
+  does not draw it. Its restarts are
+  confirmed with what they reset: a warm restart gives every variable but RETAIN its initial
   value, a cold restart every variable, RETAIN included. They are the restarts of IEC 61131-3 Ed.3
   §6.5.6.1 and correspond to CODESYS's "Reset Warm: All variables are reset, except RETAIN and
   PERSISTENT variables. Reset Cold: All variables are reset, except PERSISTENT variables."
@@ -2407,12 +2462,12 @@ stopped (§5.1; specification 34 STATE-08).
 A runtime that the extension knows does not answer, because its probe in this refresh failed or
 because it is the project's own runtime and trust-runtime reports it not running (§5.1), shows
 `Not reachable` or `Not running` with a red dot instead of `Not connected`; its `Connect` is
-disabled with the reason of §5.1, and the next-step line repeats it. A runtime that is connected is
+disabled with the reason of §5.1, and the attention line repeats it. A runtime that is connected is
 read, whatever an earlier probe said.
 
 A Simulator whose last start failed, from any surface, stays `Stopped` with a red dot, and the
-next-step line says `Could not start: <reason>`, with the lifecycle's reason, until the next
-`Start` clears it. A red state's next-step line is drawn in red.
+attention line says `Could not start: <reason>`, with the lifecycle's reason, until the next
+`Start` clears it. A red state's attention line is drawn in red.
 
 A control that the table makes available is still disabled when the connection's role does not
 allow its request, as the runtime's operation registry states (specification 11 §6.9): its reason
@@ -2434,14 +2489,14 @@ started on this computer. The Simulator always runs under the debugger: its `Deb
 `Start` does, and while it runs `Debug` is disabled with `The Simulator runs under the debugger.`
 A managed runtime's `Debug` attaches a debug session to it, as a connected runtime's does.
 
-**Next step.** `Not connected`: `Connect to see the program's state and control it.`
-`No program`: `No program is installed. Download installs the saved project.` `Stopped`:
-`Start runs installed program #<sequence> (<first 12 hexadecimal digits of its SHA-256>).`
-`Faulted`: `The program faulted: <fault>. Stop it, or restart it.`, with the `fault` that `status`
-reports. A connected runtime that keeps debugging disabled adds `Debugging is disabled on this
-runtime.` Otherwise the line is empty. A request that the runtime refuses, such as one refused
-for a hung scan thread (specification 11 §6.6), shows the runtime's reason in this line until the
-next action or refresh.
+**Attention line.** A runtime known not to answer: its reason, such as `Not reachable — open
+Devices & Connections to start or diagnose this runtime.`; a Simulator whose last start failed:
+`Could not start: <reason>`; `Faulted`: `The program faulted: <fault>. Stop it, or restart it.`,
+with the `fault` that `status` reports; a main action that a compile error holds back: its reason.
+A connected runtime that keeps debugging disabled adds `Debugging is disabled on this runtime.`
+Otherwise the line is empty. The outcome of an action, such as a request that the runtime
+refuses for a hung scan thread (specification 11 §6.6), takes its place until the next action or
+refresh.
 
 - The status bar is passive, follows the shared target selection, reveals the sidebar, and shows a
   neutral no-project state. It MUST NOT provide a second lifecycle action, and editor-title menus
@@ -2449,8 +2504,9 @@ next action or refresh.
 - Compile state uses icon plus semantic tone: clean is check/neutral/outline, dirty is warning, and
   failure is error/danger. Clean diagnostics MUST NOT claim `Build OK`, `Build succeeded`, or
   equivalent.
-- Only the enabled control that the next step names is filled-primary; every other control is
-  neutral-outline. All controls use Codicons rather than emoji or text glyphs.
+- No control of the bar is filled (owner, 16 December 2026: no big blue buttons):
+  every control is a transparent Codicon button in the toolbar's border, as item 3 says. All
+  controls use Codicons rather than emoji or text glyphs.
 - Live Values MUST NOT retain a compile-diagnostics card or synthetic `No compile run yet` state.
   It has no compile card at all: Compile is the sidebar's action, and its result goes to Problems
   and the sidebar.
@@ -2593,7 +2649,7 @@ file VS Code shows in Problems, the last Compile and the selected target's
 status, and shows the answer. The controller bar (§6.1) takes the answer into
 its own rules: a reason disables the Start of the Simulator and of a managed
 runtime, which build the saved project, the Simulator's Online Change and every
-target's Debug, and a Start held back so names its reason in the next-step
+target's Debug, and a Start held back so names its reason in the attention
 line. A connected runtime's Start runs the installed program and is not held
 back; its Download and Online Change build the project and name a failed
 build's first error (§6.1).
@@ -2632,15 +2688,22 @@ build's first error (§6.1).
 
 ### 6.7 Simulation speed
 
-The `Simulation Speed…` chooser offers 1×, 2×, 5×, 10×, 20×, 50× and 100×
-and saves the choice in the project's `simulation.toml`
+The `Simulation Speed…` chooser offers 1×, 2×, 5×, 10×, 20×, 50× and 100×,
+with the speed of the selected target marked, and saves the choice in the project's
+`simulation.toml`
 (`[simulation] time_scale`, specification 46 §6.1 item 5), changing only
 that line, or adding the key after the `[simulation]` header, or the table
 before the first table; the file lies beside `runtime.toml` (the workspace
 folder, else its `bundle` folder). The selected simulator takes the speed at
-once with `config.set` only while it runs and has a control endpoint; any
-other target only saves it. The language server saves the file and names
-that request (`trust-lsp.simulationSpeed`).
+once with `config.set` only while it runs and has a control endpoint; a
+managed runtime only saves it. A runtime that the window connects to takes the
+speed at once while the bar's speed row offers a change: the language server
+reads the target again, sends `config.set` with `simulation.time_scale` when
+the target is still the one the bar was drawn for and the row still offers the
+change, and saves the speed in the project's `simulation.toml` once the runtime
+took it (`trust-lsp.runTargets`, `controllerSpeed`); otherwise it sends and
+saves nothing and says why. The language server saves the file and names the
+Simulator's request (`trust-lsp.simulationSpeed`).
 
 ### 6.8 Simulator control endpoint
 
@@ -2726,16 +2789,19 @@ the runtime lifecycle show of a runtime; the extension shows its answers.
   runtime right after it is selected, is `not connected` until Connect, from
   the bar or from any other surface, connects it (§6.1). The language server
   names the runtime the extension is connected to (`selection`'s entry of that
-  runtime): the project's own runtime by that name; else the name the
+  runtime): the project's own runtime by its own name (§5.1); else the name the
   extension gave the runtime, which is the debug session's target name or, for
   a runtime that answered Connect but keeps debugging disabled, the name
   Connect was given; else `runtime` for a local control socket, else the
   endpoint without its scheme. The side panel's list, the status bar and HMI
   Live name it the same way (specification 39 §11 item 6). Live Values' header names the runtime it shows the same way
   (`liveValues`' `targetLabel`, §4.3): online with or connected to the
-  project's own runtime, by that name, whichever action connected it (the side
+  project's own runtime, by its own name (§5.1), whichever action connected it (the side
   panel's Connect, Live Values' Start or the canvas's) and whatever name that
-  action gave the debug session; else the debug session's target name.
+  action gave the debug session; online with or connected to another runtime,
+  with or without a debug session, by the name saved for its endpoint, else the
+  name Devices & Connections gives it (§5.1), as the Target list names it; else
+  the debug session's target name. The Simulator keeps its own name.
 
 ### 6.10 The Rust crate's build diagnostics
 

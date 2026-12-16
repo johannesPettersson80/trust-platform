@@ -24,11 +24,12 @@ high-level alarm that it brings. It teaches an operator screen with alarms over 
    `trust-runtime build --project .` and then `trust-runtime run --project .`, and leave it running. The first
    build needs the truST toolchain: if `build` says it is not installed, run `trust-runtime toolchain install`
    once (pressing **Start** in VS Code installs it too).
-2. In the side panel, open **Target**, choose **This project's runtime**, and press **Connect**. The status bar
-   says `truST: This project's runtime running`. This example keeps debugging off, so **Debug** in the side panel
-   stays disabled; Live Values reads the runtime over the connection all the same.
+2. In the side panel, open **Target** and choose **Cpu**: the list names the project's runtime by the resource name
+   of its `runtime.toml`. Press **Connect**, the plug button to its right. The status bar says `truST: Cpu running`.
+   This example keeps debugging off, so **Debug** in the side panel stays disabled; Live Values reads the runtime
+   over the connection all the same.
 3. Open `hmi/pages/overview.toml`: it opens in the HMI Builder. Press **Live** in its top bar. The bar says
-   **Live · This project's runtime**, and the runtime display shows the Overview with **SIMULATION** and **No
+   **Live · Cpu**, and the runtime display shows the Overview with **SIMULATION** and **No
    alarms**. In the run the **Level** read 1.51 m and the **Setpoint** 1.50 m, the controller was in **Auto**,
    and the inlet pump P-101 was **Running**.
 4. Press **Log in** at the top right, and log in as `operator` with the password `operator`. The bar shows
