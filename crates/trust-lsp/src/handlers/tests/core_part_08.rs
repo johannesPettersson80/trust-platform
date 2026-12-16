@@ -468,6 +468,40 @@ pub(super) fn lsp_inline_values_editor_token_goes_to_the_editor_endpoint() {
     assert_eq!(request["auth"], json!("editor-token"));
 }
 
+#[test]
+pub(super) fn lsp_inline_values_editor_endpoint_never_receives_the_repository_token() {
+    // Specification 14 §7.6: a token belongs to the endpoint written next to it, so the editor's
+    // endpoint is contacted with the editor's token and never with the token of a trust-lsp.toml
+    // that names no endpoint of its own. Without an editor token the request carries none; with
+    // one it carries `editor-token`. A wrong implementation sends `repository-token`, a
+    // credential written for another runtime, to whatever endpoint the editor names (G626).
+    for (editor_token, expected) in [(None, None), (Some("editor-token"), Some("editor-token"))] {
+        let (endpoint, requests) = spawn_recording_control_stub();
+        let mut editor = json!({
+            "control_endpoint_enabled": true,
+            "control_endpoint": endpoint,
+        });
+        if let Some(token) = editor_token {
+            editor["control_auth_token"] = json!(token);
+        }
+        let state = inline_value_state(
+            RuntimeConfig {
+                control_endpoint: None,
+                control_auth_token: Some("repository-token".to_string()),
+            },
+            editor,
+        );
+
+        let request = runtime_inline_request_sent(&state, &requests);
+
+        assert_eq!(
+            request.get("auth").and_then(Value::as_str),
+            expected,
+            "{request}"
+        );
+    }
+}
+
 /// A workspace folder's path on this platform, for a document URI that maps to a file path.
 #[cfg(windows)]
 const SIMULATOR_WORKSPACE: &str = r"C:\workspace";
