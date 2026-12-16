@@ -8,6 +8,8 @@ use std::rc::Rc;
 use trust_platform_net::smoltcp::phy::{self, Device, DeviceCapabilities, Medium};
 use trust_platform_net::smoltcp::time::Instant;
 
+pub mod bench;
+
 type Queue = Rc<RefCell<VecDeque<Vec<u8>>>>;
 
 /// One end of the cable: the frames that arrive at it, and the other end's.

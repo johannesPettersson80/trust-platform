@@ -1,36 +1,46 @@
-//! The sockets of a program's TCP blocks (specification 49 §10 item 2; specification 34 MEM-12 and
-//! Appendix D.2). A program that holds `Comm.TcpClient` and `Comm.TcpServer` blocks takes a pool of
-//! sockets from the network when it loads, as its I/O drivers take theirs: one for each block and
-//! one more for a program with a server, at most what the chip file gives, each with 2 KiB buffers
-//! each way. A block takes a socket of the pool when it is switched on and gives it back when it is
-//! switched off.
+//! The sockets of a program's socket blocks (specification 49 §10 item 2; specification 34 MEM-12
+//! and Appendix D.2). A program that holds `Comm.TcpClient`, `Comm.TcpServer` and `Comm.UdpSocket`
+//! blocks takes a pool of sockets from the network when it loads, as its I/O drivers take theirs:
+//! one for each block and one more for a program with a server, at most what the chip file gives,
+//! each with 2 KiB buffers each way. A socket keeps its protocol from the load, so the pool is
+//! made of TCP sockets and UDP sockets. A block takes a socket of its protocol when it is switched
+//! on and gives it back when it is switched off.
 //!
 //! The network steps the blocks' connections in its poll, between the scans, as it steps the
-//! drivers' links: the scan asks a [`BlockLink`] for a connection and takes what the connection did
-//! since the scan before, and the network does the attempts, the lookups, the listening and the
-//! moving of bytes. The rules of the block, its events, its traffic and its failures are the
-//! portable core's, so a chip's block does what a computer's does, but for the speed, the memory and
-//! the operating system's codes (§10 item 3).
+//! drivers' links: the scan asks a [`BlockLink`] or a [`UdpBlockLink`] for a connection and takes
+//! what the connection did since the scan before, and the network does the attempts, the lookups,
+//! the listening and the moving of bytes and datagrams. The rules of the block, its events, its
+//! traffic and its failures are the portable core's, so a chip's block does what a computer's
+//! does, but for the speed, the memory and the operating system's codes (§10 item 3). The same
+//! poll answers the questions of a diagnosis (specification 49 §8 item 4), one at a time.
 
 mod adapter;
+mod datagrams;
+mod errands;
 mod icmp;
 mod link;
+mod lookup;
 
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::net::{Ipv4Addr, SocketAddrV4};
 
 use smoltcp::iface::{Context, SocketHandle, SocketSet};
-use smoltcp::socket::{dns, raw, tcp};
+use smoltcp::socket::{dns, raw, tcp, udp};
 use smoltcp::wire::{
     IpAddress, IpEndpoint, IpListenEndpoint, IpProtocol, IpVersion, Ipv4Address, Ipv4Cidr,
 };
 use trust_runtime_core::sockets::client::{Carried, Ends};
 use trust_runtime_core::sockets::link::{Happened, Last, Timing};
 use trust_runtime_core::sockets::SocketAllowList;
+use trust_runtime_services::sockets::blocks::{Answer, Question};
 
+use self::datagrams::UdpLink;
+pub use self::datagrams::DATAGRAM_LIMIT;
+use self::errands::Errands;
 use self::icmp::Unreachable;
 use self::link::Link;
 pub use self::link::Target;
@@ -48,6 +58,10 @@ const ICMP_BYTES: usize = ICMP_PACKETS * 128;
 
 /// How long a socket that turned a client away may take to close in order before it is reset.
 const TURN_AWAY_US: u64 = 2_000_000;
+
+/// The bytes of each of the test socket's buffers (specification 34 Appendix D.2): the socket opens
+/// a connection and closes it, and carries none.
+const TEST_BYTES: usize = 64;
 
 /// What the network has done when it steps the blocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +92,8 @@ struct Pass<'a> {
     sockets: &'a mut SocketSet<'static>,
     /// The socket that looks the blocks' names up, which holds one query at a time.
     resolver: SocketHandle,
+    /// The socket that opens the test connections of a diagnosis, one at a time.
+    tester: SocketHandle,
     /// What the routers reported since the last pump.
     unreachable: &'a [Unreachable],
     name_servers: &'a [Ipv4Address],
@@ -102,6 +118,32 @@ fn v4(endpoint: IpEndpoint) -> Option<SocketAddrV4> {
     }
 }
 
+/// The protocol of a socket of the pool, which it keeps from the load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SocketKind {
+    Tcp,
+    Udp,
+}
+
+/// How many sockets of each protocol a program's pool holds (specification 34 Appendix D.2): a TCP
+/// socket for each `TcpClient` and `TcpServer` and one more for a program with a server, a UDP
+/// socket for each `UdpSocket`, at most what the device has for blocks in all.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Pool {
+    /// The TCP sockets.
+    pub tcp: usize,
+    /// The UDP sockets.
+    pub udp: usize,
+}
+
+impl Pool {
+    /// The sockets of both protocols.
+    #[must_use]
+    pub const fn total(self) -> usize {
+        self.tcp + self.udp
+    }
+}
+
 /// Who holds a socket of the pool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Owner {
@@ -115,6 +157,7 @@ enum Owner {
 struct Slot {
     handle: SocketHandle,
     owner: Owner,
+    kind: SocketKind,
 }
 
 /// The sockets of the pool, as a link finds them.
@@ -127,16 +170,17 @@ struct SetView<'a> {
 }
 
 impl SetView<'_> {
-    /// Gives a link a socket that no block holds, one that turns clients away included.
-    fn acquire(&mut self) -> Option<usize> {
+    /// Gives a link a socket of `kind` that no block holds, one that turns clients away included.
+    fn acquire(&mut self, kind: SocketKind) -> Option<usize> {
+        let of_kind = |slot: &Slot| slot.kind == kind;
         let slot = self
             .slots
             .iter()
-            .position(|slot| slot.owner == Owner::Free)
+            .position(|slot| of_kind(slot) && slot.owner == Owner::Free)
             .or_else(|| {
                 self.slots
                     .iter()
-                    .position(|slot| slot.owner == Owner::Spare)
+                    .position(|slot| of_kind(slot) && slot.owner == Owner::Spare)
             })?;
         self.slots[slot].owner = Owner::Link;
         Some(slot)
@@ -160,11 +204,19 @@ struct Spare {
 struct Set {
     slots: Vec<Slot>,
     links: Vec<Rc<RefCell<Link>>>,
+    /// The sockets of the program's `UdpSocket` blocks.
+    udp_links: Vec<Rc<RefCell<UdpLink>>>,
     allow: SocketAllowList,
     device_sockets: usize,
     cycle: u64,
     /// The time of day in microseconds since 1970 at the last pump, which the services read.
     utc_us: u64,
+    /// The chip's address and whether a gateway leads out of its network, as the last pump had
+    /// them, which a diagnosis's route question reads.
+    address: Option<Ipv4Cidr>,
+    gateway: bool,
+    /// The question of a diagnosis that the network holds.
+    errands: Errands,
     /// What waits for the scan holds at most these bytes and pieces for each block (§8 item 3).
     limits: (usize, usize),
     spares: Vec<Spare>,
@@ -178,9 +230,12 @@ impl Set {
         // A link whose block is gone is stepped until it gave its socket back, and then dropped.
         self.links
             .retain(|link| Rc::strong_count(link) > 1 || link.borrow().holds_socket());
+        self.udp_links
+            .retain(|link| Rc::strong_count(link) > 1 || link.borrow().holds_socket());
         let Self {
             slots,
             links,
+            udp_links,
             allow,
             device_sockets,
             cycle,
@@ -195,6 +250,10 @@ impl Set {
         for link in links.iter() {
             link.borrow_mut().step(&mut view, pass);
         }
+        for link in udp_links.iter() {
+            link.borrow_mut().step(&mut view, pass);
+        }
+        self.errands.step(pass);
         self.turn_away(pass);
     }
 
@@ -252,7 +311,10 @@ impl Set {
             {
                 index
             } else {
-                let Some(slot) = self.slots.iter().position(|slot| slot.owner == Owner::Free)
+                let Some(slot) = self
+                    .slots
+                    .iter()
+                    .position(|slot| slot.kind == SocketKind::Tcp && slot.owner == Owner::Free)
                 else {
                     continue;
                 };
@@ -314,11 +376,21 @@ impl Set {
 
     /// The sockets of the pool are reset and given back when the program ended: `true` once they
     /// are gone.
-    fn retire(&mut self, sockets: &mut SocketSet<'static>) -> bool {
+    fn retire(
+        &mut self,
+        sockets: &mut SocketSet<'static>,
+        shared: Option<(SocketHandle, SocketHandle)>,
+    ) -> bool {
         if !self.retiring {
             self.retiring = true;
+            if let Some((resolver, tester)) = shared {
+                self.errands.abandon(sockets, resolver, tester);
+            }
             for slot in &self.slots {
-                sockets.get_mut::<tcp::Socket>(slot.handle).abort();
+                match slot.kind {
+                    SocketKind::Tcp => sockets.get_mut::<tcp::Socket>(slot.handle).abort(),
+                    SocketKind::Udp => sockets.get_mut::<udp::Socket>(slot.handle).close(),
+                }
             }
             return false;
         }
@@ -345,9 +417,33 @@ impl BlockSockets {
         BlockLink(link)
     }
 
+    /// A socket for the next `UdpSocket` block of the program, in the order of the walk, whose
+    /// sends follow `timing`. It is closed until the block opens it.
+    #[must_use]
+    pub fn udp_link(&self, timing: Timing) -> UdpBlockLink {
+        let mut set = self.0.borrow_mut();
+        let link = Rc::new(RefCell::new(UdpLink::new(timing, set.limits)));
+        set.udp_links.push(Rc::clone(&link));
+        UdpBlockLink(link)
+    }
+
     /// Sets the lists of what the blocks may reach and serve (§3), which each attempt reads.
     pub fn set_allow(&self, allow: SocketAllowList) {
         self.0.borrow_mut().allow = allow;
+    }
+
+    /// Puts a question of a diagnosis to the network (§8 item 4), which replaces the one before:
+    /// the network answers it over the next pumps, except a route, which it answers at once.
+    pub fn ask(&self, question: Question) {
+        let mut set = self.0.borrow_mut();
+        let (address, gateway) = (set.address, set.gateway);
+        set.errands.ask(question, address, gateway);
+    }
+
+    /// The answer to the question, once it is in.
+    #[must_use]
+    pub fn answer(&self) -> Option<Answer> {
+        self.0.borrow_mut().errands.answer()
     }
 
     /// Sets the number of the scan the traffic's pieces belong to (§8 item 3).
@@ -431,6 +527,33 @@ impl BlockLink {
         self.0.borrow().is_open()
     }
 
+    /// Takes the block's turn for a diagnosis (§8 item 4), once no attempt of the block is under
+    /// way: the block starts no attempt until the turn is given back. False while an attempt runs,
+    /// which ends within the block's `Timeout`.
+    #[must_use]
+    pub fn take_turn(&self) -> bool {
+        self.0.borrow_mut().take_turn()
+    }
+
+    /// Gives the turn back: the block's next attempt may start.
+    pub fn give_turn(&self) {
+        self.0.borrow_mut().give_turn();
+    }
+
+    /// The address and port the open connection reached, and since when, in microseconds since
+    /// 1970, or since the chip started while its clock is not set; none without one.
+    #[must_use]
+    pub fn opened_since(&self) -> Option<(SocketAddrV4, u64)> {
+        self.0.borrow().opened_since()
+    }
+
+    /// The microseconds until the next attempt, from the network's last pump, while the block's
+    /// connection waits to make one.
+    #[must_use]
+    pub fn next_attempt_us(&self) -> Option<u64> {
+        self.0.borrow().next_attempt_us()
+    }
+
     /// What the connection did since the last call, in order: its events, its bytes and, for a
     /// server's first block, the clients its port turned away (§8 items 2 and 3).
     #[must_use]
@@ -451,12 +574,84 @@ impl BlockLink {
     }
 }
 
-/// The pools of the programs' sockets, with the sockets they share: the one that looks names up and
-/// the one that learns of a router's unreachable reports.
+/// One `UdpSocket` block's socket, which the block's scan orders and reads. Dropping it closes the
+/// socket, and its place in the pool goes back once it is closed.
+pub struct UdpBlockLink(Rc<RefCell<UdpLink>>);
+
+impl Drop for UdpBlockLink {
+    fn drop(&mut self) {
+        if let Ok(mut link) = self.0.try_borrow_mut() {
+            let _ = link.close();
+        }
+    }
+}
+
+impl UdpBlockLink {
+    /// Opens a socket on `local_host`, empty for every interface, and `port`, which is 0 for one
+    /// that the network chooses, from now on (§6 item 1): one that fails to open opens again
+    /// `RetryTime` later. Another address closes the socket first.
+    pub fn open(&self, local_host: &str, port: u16, timing: Timing) {
+        self.0.borrow_mut().order(local_host, port, timing);
+    }
+
+    /// The timing of the block's sends, when only that changed.
+    pub fn set_timing(&self, timing: Timing) {
+        self.0.borrow_mut().set_timing(timing);
+    }
+
+    /// Closes the socket and gives what it did since the scan last took it (§8 items 2 and 3).
+    #[must_use]
+    pub fn close(&self) -> Last {
+        self.0.borrow_mut().close()
+    }
+
+    /// Takes the send `id` of `bytes`, one datagram to `host` and `port`, which go to the network
+    /// over the next pumps; nothing happens without an open socket (§6 item 3).
+    pub fn send_to(&self, id: u32, bytes: Vec<u8>, host: String, port: u16) {
+        self.0.borrow_mut().send_to(id, bytes, host, port);
+    }
+
+    /// The bytes of the datagrams the socket carried each way so far.
+    #[must_use]
+    pub fn carried(&self) -> Carried {
+        self.0.borrow().carried()
+    }
+
+    /// Whether the socket is open.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.0.borrow().is_open()
+    }
+
+    /// What the socket did since the last call, in order: its events, its datagrams and the
+    /// datagrams it dropped (§8 items 2 and 3).
+    #[must_use]
+    pub fn take_happened(&self) -> Vec<Happened> {
+        self.0.borrow_mut().take_happened()
+    }
+
+    /// The microseconds until the next opening, from the network's last pump, while the socket
+    /// waits to open.
+    #[must_use]
+    pub fn next_attempt_us(&self) -> Option<u64> {
+        self.0.borrow().next_attempt_us()
+    }
+
+    /// Offers the oldest datagram that arrived, the address it came from and its bytes, to
+    /// `deliver`, and drops it when that gives true: whether it did (§6 item 2).
+    pub fn receive_datagram(&self, deliver: impl FnOnce(SocketAddrV4, &[u8]) -> bool) -> bool {
+        self.0.borrow_mut().receive_datagram(deliver)
+    }
+}
+
+/// The pools of the programs' sockets, with the sockets they share: the one that looks names up, the
+/// one that learns of a router's unreachable reports and the one that makes a diagnosis's test
+/// connections.
 pub(crate) struct Blocks {
     sets: Vec<Rc<RefCell<Set>>>,
     resolver: Option<SocketHandle>,
     icmp: Option<SocketHandle>,
+    tester: Option<SocketHandle>,
     next_port: u16,
 }
 
@@ -469,6 +664,7 @@ impl Blocks {
             sets: Vec::new(),
             resolver: None,
             icmp: None,
+            tester: None,
             next_port: FIRST_PORT + u16::try_from(random_seed.rotate_left(17) % span).unwrap_or(0),
         }
     }
@@ -478,7 +674,7 @@ impl Blocks {
     pub(crate) fn add(
         &mut self,
         sockets: &mut SocketSet<'static>,
-        pool: usize,
+        pool: Pool,
         device_sockets: usize,
         limits: (usize, usize),
     ) -> BlockSockets {
@@ -498,27 +694,60 @@ impl Blocks {
                 nothing,
             )));
         }
-        let slots = (0..pool)
+        if self.tester.is_none() {
+            let mut socket = tcp::Socket::new(
+                tcp::SocketBuffer::new(vec![0; TEST_BYTES]),
+                tcp::SocketBuffer::new(vec![0; TEST_BYTES]),
+            );
+            socket.set_nagle_enabled(false);
+            socket.set_ack_delay(None);
+            self.tester = Some(sockets.add(socket));
+        }
+        let tcp_slots = (0..pool.tcp).map(|_| {
+            let mut socket = tcp::Socket::new(
+                tcp::SocketBuffer::new(vec![0; BLOCK_BYTES]),
+                tcp::SocketBuffer::new(vec![0; BLOCK_BYTES]),
+            );
+            socket.set_nagle_enabled(false);
+            socket.set_ack_delay(None);
+            (sockets.add(socket), SocketKind::Tcp)
+        });
+        let tcp_slots: Vec<_> = tcp_slots.collect();
+        let udp_slots: Vec<_> = (0..pool.udp)
             .map(|_| {
-                let mut socket = tcp::Socket::new(
-                    tcp::SocketBuffer::new(vec![0; BLOCK_BYTES]),
-                    tcp::SocketBuffer::new(vec![0; BLOCK_BYTES]),
+                let socket = udp::Socket::new(
+                    udp::PacketBuffer::new(
+                        vec![udp::PacketMetadata::EMPTY; datagrams::RECEIVED_PACKETS],
+                        vec![0; BLOCK_BYTES],
+                    ),
+                    udp::PacketBuffer::new(
+                        vec![udp::PacketMetadata::EMPTY; datagrams::SENT_PACKETS],
+                        vec![0; BLOCK_BYTES],
+                    ),
                 );
-                socket.set_nagle_enabled(false);
-                socket.set_ack_delay(None);
-                Slot {
-                    handle: sockets.add(socket),
-                    owner: Owner::Free,
-                }
+                (sockets.add(socket), SocketKind::Udp)
+            })
+            .collect();
+        let slots = tcp_slots
+            .into_iter()
+            .chain(udp_slots)
+            .map(|(handle, kind)| Slot {
+                handle,
+                owner: Owner::Free,
+                kind,
             })
             .collect();
         let set = Rc::new(RefCell::new(Set {
             slots,
             links: Vec::new(),
+            udp_links: Vec::new(),
             allow: SocketAllowList::default(),
             device_sockets,
             cycle: 0,
             utc_us: 0,
+            address: None,
+            gateway: false,
+            errands: Errands::default(),
             limits,
             spares: Vec::new(),
             retiring: false,
@@ -536,9 +765,11 @@ impl Blocks {
         env: &Env<'_>,
         stage: Stage,
     ) {
+        let shared = self.resolver.zip(self.tester);
         self.sets
-            .retain(|set| Rc::strong_count(set) > 1 || !set.borrow_mut().retire(sockets));
-        let (Some(resolver), Some(icmp)) = (self.resolver, self.icmp) else {
+            .retain(|set| Rc::strong_count(set) > 1 || !set.borrow_mut().retire(sockets, shared));
+        let (Some(resolver), Some(icmp), Some(tester)) = (self.resolver, self.icmp, self.tester)
+        else {
             return;
         };
         let mut reports = Vec::new();
@@ -550,6 +781,7 @@ impl Blocks {
             context,
             sockets,
             resolver,
+            tester,
             unreachable: &reports,
             name_servers: env.name_servers,
             address: env.address,
@@ -562,6 +794,8 @@ impl Blocks {
         for set in &self.sets {
             let mut set = set.borrow_mut();
             set.utc_us = env.utc_us;
+            set.address = env.address;
+            set.gateway = env.gateway;
             if !set.retiring {
                 set.pump(&mut pass);
             }
@@ -574,10 +808,14 @@ impl Blocks {
         self.sets
             .iter()
             .flat_map(|set| {
-                set.borrow()
-                    .links
+                let set = set.borrow();
+                let tcp = set.links.iter().filter_map(|link| link.borrow().due_us());
+                let udp = set
+                    .udp_links
                     .iter()
-                    .filter_map(|link| link.borrow().due_us())
+                    .filter_map(|link| link.borrow().due_us());
+                tcp.chain(udp)
+                    .chain(set.errands.due_us())
                     .collect::<Vec<_>>()
             })
             .min()

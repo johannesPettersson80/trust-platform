@@ -12,16 +12,17 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 use core::time::Duration;
 
 use smoltcp::iface::SocketHandle;
-use smoltcp::socket::{dns, tcp};
+use smoltcp::socket::tcp;
 use smoltcp::time::Duration as StackDuration;
-use smoltcp::wire::{DnsQueryType, IpAddress, IpListenEndpoint};
+use smoltcp::wire::{IpAddress, IpListenEndpoint};
 use trust_runtime_core::sockets::cause::Failure;
 use trust_runtime_core::sockets::client::{Carried, Ends, Event};
 use trust_runtime_core::sockets::link::{Happened, Last, Timing};
 use trust_runtime_core::sockets::traffic::{Bytes, Direction};
 use trust_runtime_core::sockets::{AddressCheck, NameCheck};
 
-use super::{v4, Pass, SetView, Stage, BLOCK_BYTES, FIRST_PORT};
+use super::lookup::{Looked, Lookup};
+use super::{v4, Pass, SetView, SocketKind, Stage, BLOCK_BYTES, FIRST_PORT};
 
 /// How long a connection that its block switched off closes, so that the bytes already handed to
 /// the network go before its end, and what arrives meanwhile is dropped until the peer closes too:
@@ -51,11 +52,9 @@ pub enum Target {
 enum Phase {
     /// Nothing is under way: the next attempt, or the next listening, is due at `due_us`.
     Idle { due_us: u64 },
-    /// The host's name is being looked up; `query` is none until the network's one query is free.
-    Resolving {
-        query: Option<dns::QueryHandle>,
-        check: NameCheck,
-    },
+    /// The host's name is being looked up, which waits for the network's one query while another
+    /// block's runs.
+    Resolving { lookup: Lookup, check: NameCheck },
     /// The connection to `to` is being made from `local_port`; `rest` are the addresses to try
     /// when it fails.
     Connecting {
@@ -77,6 +76,10 @@ struct Sending {
 }
 
 /// A block's connection.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one independent fact of the connection, which the phase does not give"
+)]
 pub(super) struct Link {
     pub(super) target: Option<Target>,
     timing: Timing,
@@ -100,6 +103,14 @@ pub(super) struct Link {
     carried: Carried,
     happened: Vec<Happened>,
     open: bool,
+    /// When the open connection opened, in microseconds since 1970, or since the chip started
+    /// while its clock is not set (§8 item 4).
+    opened_us: u64,
+    /// A diagnosis holds the block's turn: no attempt starts until it gives the turn back (§8
+    /// item 4).
+    turned: bool,
+    /// The chip's clock at the last step, which the time until the next attempt counts from.
+    stepped_us: u64,
 }
 
 /// A length of time in microseconds.
@@ -135,6 +146,9 @@ impl Link {
             carried: Carried::default(),
             happened: Vec::new(),
             open: false,
+            opened_us: 0,
+            turned: false,
+            stepped_us: 0,
         }
     }
 
@@ -199,6 +213,44 @@ impl Link {
         self.open
     }
 
+    /// Takes the block's turn for a diagnosis, once no attempt is under way (§8 item 4).
+    pub(super) fn take_turn(&mut self) -> bool {
+        let attempting = self.target.is_some()
+            && matches!(
+                self.phase,
+                Phase::Resolving { .. } | Phase::Connecting { .. }
+            );
+        if attempting {
+            return false;
+        }
+        self.turned = true;
+        true
+    }
+
+    /// Gives the turn back: the next attempt may start.
+    pub(super) fn give_turn(&mut self) {
+        self.turned = false;
+    }
+
+    /// The address and port the open connection reached, and since when (§8 item 4).
+    pub(super) fn opened_since(&self) -> Option<(SocketAddrV4, u64)> {
+        match self.phase {
+            Phase::Open { ends } if self.open => Some((ends.peer, self.opened_us)),
+            _ => None,
+        }
+    }
+
+    /// The microseconds until the next attempt, from the last step, while the link waits to make
+    /// it.
+    pub(super) fn next_attempt_us(&self) -> Option<u64> {
+        match self.phase {
+            Phase::Idle { due_us } if self.target.is_some() => {
+                Some(due_us.saturating_sub(self.stepped_us))
+            }
+            _ => None,
+        }
+    }
+
     /// What the connection did since the last call, in order.
     pub(super) fn take_happened(&mut self) -> Vec<Happened> {
         core::mem::take(&mut self.happened)
@@ -242,7 +294,7 @@ impl Link {
         }
         self.target.as_ref()?;
         match self.phase {
-            Phase::Idle { due_us } => (!self.waiting_full()).then_some(due_us),
+            Phase::Idle { due_us } => (!self.waiting_full() && !self.turned).then_some(due_us),
             Phase::Resolving { .. } | Phase::Connecting { .. } => Some(self.deadline_us),
             Phase::Listening | Phase::Open { .. } => None,
         }
@@ -263,13 +315,8 @@ impl Link {
 
     /// Ends the lookup of a name that is under way, which frees the network's one query.
     fn cancel_lookup(&mut self, pass: &mut Pass<'_>) {
-        if let Phase::Resolving {
-            query: Some(query), ..
-        } = self.phase
-        {
-            pass.sockets
-                .get_mut::<dns::Socket>(pass.resolver)
-                .cancel_query(query);
+        if let Phase::Resolving { lookup, .. } = &mut self.phase {
+            lookup.cancel(pass.sockets, pass.resolver);
         }
         self.phase = Phase::Idle { due_us: 0 };
     }
@@ -312,6 +359,7 @@ impl Link {
 
     /// Steps the connection once: what it does between two scans.
     pub(super) fn step(&mut self, set: &mut SetView<'_>, pass: &mut Pass<'_>) {
+        self.stepped_us = pass.now_us;
         if self.ending {
             self.cancel_lookup(pass);
             if !self.settle(set, pass) {
@@ -329,11 +377,11 @@ impl Link {
         match core::mem::replace(&mut self.phase, Phase::Idle { due_us: 0 }) {
             Phase::Idle { due_us } => {
                 self.phase = Phase::Idle { due_us };
-                if pass.now_us >= due_us && !self.waiting_full() {
+                if pass.now_us >= due_us && !self.waiting_full() && !self.turned {
                     self.begin(&target, set, pass);
                 }
             }
-            Phase::Resolving { query, check } => self.resolving(query, check, &target, set, pass),
+            Phase::Resolving { lookup, check } => self.resolving(lookup, check, &target, set, pass),
             Phase::Connecting {
                 to,
                 local_port,
@@ -347,7 +395,7 @@ impl Link {
     /// Starts an attempt, or the listening, with a socket of the pool.
     fn begin(&mut self, target: &Target, set: &mut SetView<'_>, pass: &mut Pass<'_>) {
         self.deadline_us = pass.now_us.saturating_add(micros(self.timing.timeout));
-        let Some(slot) = self.slot.or_else(|| set.acquire()) else {
+        let Some(slot) = self.slot.or_else(|| set.acquire(SocketKind::Tcp)) else {
             return self.fail(Failure::no_free_socket(set.device_sockets), pass);
         };
         self.slot = Some(slot);
@@ -416,7 +464,12 @@ impl Link {
         }
         match set.allow.check_name(host, port) {
             NameCheck::Refused => self.fail(Failure::not_in_connect(host, port), pass),
-            check => self.phase = Phase::Resolving { query: None, check },
+            check => {
+                self.phase = Phase::Resolving {
+                    lookup: Lookup::default(),
+                    check,
+                };
+            }
         }
     }
 
@@ -486,7 +539,7 @@ impl Link {
     /// Goes on with the lookup of the host's name.
     fn resolving(
         &mut self,
-        query: Option<dns::QueryHandle>,
+        mut lookup: Lookup,
         check: NameCheck,
         target: &Target,
         set: &mut SetView<'_>,
@@ -495,61 +548,15 @@ impl Link {
         let Target::Connect { host, port } = target else {
             return;
         };
-        let resolver = pass.sockets.get_mut::<dns::Socket>(pass.resolver);
         if pass.now_us >= self.deadline_us {
-            if let Some(query) = query {
-                resolver.cancel_query(query);
-            }
+            lookup.cancel(pass.sockets, pass.resolver);
             let failure = Failure::cannot_resolve_within(host, &self.timing.timeout_text);
             return self.fail(failure, pass);
         }
-        let query = if let Some(query) = query {
-            query
-        } else {
-            if pass.name_servers.is_empty() {
-                return self.fail(Failure::cannot_resolve(host), pass);
-            }
-            let servers: Vec<IpAddress> = pass
-                .name_servers
-                .iter()
-                .map(|server| IpAddress::Ipv4(*server))
-                .collect();
-            resolver.update_servers(&servers);
-            match resolver.start_query(&mut *pass.context, host, DnsQueryType::A) {
-                Ok(query) => query,
-                Err(dns::StartQueryError::NoFreeSlot) => {
-                    // Another block's query is under way: one query at a time (§10 item 2).
-                    self.phase = Phase::Resolving { query: None, check };
-                    return;
-                }
-                Err(_) => return self.fail(Failure::cannot_resolve(host), pass),
-            }
-        };
-        match resolver.get_query_result(query) {
-            Err(dns::GetQueryResultError::Pending) => {
-                self.phase = Phase::Resolving {
-                    query: Some(query),
-                    check,
-                };
-            }
-            Err(dns::GetQueryResultError::Failed) => {
-                self.fail(Failure::cannot_resolve(host), pass);
-            }
-            Ok(found) => {
-                let addresses: Vec<Ipv4Addr> = found
-                    .iter()
-                    .filter_map(|address| match address {
-                        IpAddress::Ipv4(address) => Some(*address),
-                        #[allow(
-                            unreachable_patterns,
-                            reason = "another crate of a build may enable smoltcp's IPv6"
-                        )]
-                        _ => None,
-                    })
-                    .collect();
-                if addresses.is_empty() {
-                    return self.fail(Failure::cannot_resolve(host), pass);
-                }
+        match lookup.poll(host, pass) {
+            Looked::Pending => self.phase = Phase::Resolving { lookup, check },
+            Looked::Failed(_) => self.fail(Failure::cannot_resolve(host), pass),
+            Looked::Found(addresses) => {
                 let mut allowed: Vec<Ipv4Addr> = addresses
                     .into_iter()
                     .filter(|address| set.allow.allows_resolved(check, *address, *port))
@@ -648,6 +655,7 @@ impl Link {
         let socket = pass.sockets.get_mut::<tcp::Socket>(handle);
         self.configure(socket, true);
         self.open = true;
+        self.opened_us = pass.utc_us;
         self.incoming.clear();
         self.carried = Carried::default();
         self.note(Event::Connected(ends), pass);

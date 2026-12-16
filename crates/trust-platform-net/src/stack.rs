@@ -11,7 +11,7 @@ use smoltcp::wire::{DhcpOption, EthernetAddress, HardwareAddress, IpCidr, Ipv4Ad
 use trust_runtime_core::ports::{LinkFrame, MonotonicInstant, WallClock};
 use trust_runtime_services::link::ReplyRefused;
 
-use crate::blocks::{BlockSockets, Blocks, Env, Stage};
+use crate::blocks::{BlockSockets, Blocks, Env, Pool, Stage};
 use crate::client::{ClientLink, Clients, Server};
 use crate::control::ControlServer;
 use crate::discovery::Discovery;
@@ -35,7 +35,7 @@ pub struct Network {
     control: Option<ControlServer>,
     /// The connections the I/O drivers keep to their servers.
     clients: Clients,
-    /// The sockets of a program's TCP blocks.
+    /// The sockets of a program's TCP and UDP blocks.
     blocks: Blocks,
     discovery: Option<Discovery>,
     time: Option<TimeService>,
@@ -248,8 +248,8 @@ impl Network {
         self.pump_blocks(now_us, Stage::Egress);
     }
 
-    /// Steps the connections of a program's TCP blocks, which `stage` of the poll has left in the
-    /// state it says.
+    /// Steps the connections of a program's socket blocks, which `stage` of the poll has left in
+    /// the state it says.
     fn pump_blocks(&mut self, now_us: u64, stage: Stage) {
         let utc_us = self
             .clock
@@ -267,13 +267,14 @@ impl Network {
             .pump(self.iface.context(), &mut self.sockets, &env, stage);
     }
 
-    /// The sockets of a program's TCP blocks (specification 49 §10 item 2): `pool` sockets with
-    /// 2 KiB buffers each way, of the `device_sockets` that the device has for them, whose blocks
-    /// keep at most `traffic` bytes and pieces of traffic. The program holds the pool as long as
-    /// it runs; once it drops the pool and its links, the sockets go back to the network.
+    /// The sockets of a program's socket blocks (specification 49 §10 item 2): `pool` sockets, TCP
+    /// and UDP, with 2 KiB buffers each way, of the `device_sockets` that the device has for them,
+    /// whose blocks keep at most `traffic` bytes and pieces of traffic. The program holds the pool
+    /// as long as it runs; once it drops the pool and its links, the sockets go back to the
+    /// network.
     pub fn block_sockets(
         &mut self,
-        pool: usize,
+        pool: Pool,
         device_sockets: usize,
         traffic: (usize, usize),
     ) -> BlockSockets {
