@@ -126,6 +126,12 @@ impl Host {
             store,
             instance,
         };
+        // A host reads the interface's version before anything else (NX-20).
+        let version = host.call::<i32>("trust_interface_version");
+        assert_eq!(
+            version, 1,
+            "the instance implements host interface version {version}; this host implements 1"
+        );
         let booted = host
             .instance
             .get_typed_func::<(u64, u32, u32, u32, u32), i32>(&host.store, "trust_boot")

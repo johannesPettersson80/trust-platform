@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.73 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.76 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -1768,7 +1768,8 @@ does not compile yet too (NX-15), ends the launch with its diagnostic in the deb
 `trust-platform-wasm` built for `wasm32-unknown-unknown`, is the runtime a chip runs: the shared
 resource loop, its services and the kernel (specification 34 §7), with a platform adapter whose ports
 are the imports of NX-19. Any host that supplies those imports runs it: a browser, Node.js, an
-application that embeds a WebAssembly engine, or a simulator. truST holds no code of any one host.
+application that embeds a WebAssembly engine, or a simulator. truST holds the code of no host
+product; its own host for JavaScript engines (NX-21) implements this interface and nothing else.
 One instance is one device, with one resource, its control link, its storage and its installed
 program; several instances in one host are several devices, each in its own memory (specification
 34 ARCH-15). In everything else it is a chip: it installs, checks and starts programs (§10), keeps
@@ -1838,6 +1839,64 @@ and never calls an instance from inside one of its imports.
 | `bind(code, len, data, stack, slots, alignment, count) -> u32`, `unbind(first: u32)` | `bind` instantiates the module of `len` bytes at `code` (NX-18) with `__memory_base` at `data`, `__stack_pointer` at `stack`, and `__table_base` at `slots` free table slots aligned to `alignment` for the module's own table entries. It installs the module's exports `trust_entry_0` to `trust_entry_<count-1>` in the `count` slots after those, in order, and returns the first of them, or 0 when it cannot. `unbind(first)` releases that module and all its slots. |
 | `reset()` | After the reply to a `device.reset` (specification 34 TARGET-02): the host lets the current `trust_poll` return, ends the instance and boots a new one from the same storage. |
 | `diagnostic(ptr, len)` | UTF-8 text for the host's log: why a boot or an export failed. |
+
+**NX-20. Versions and limits of the host interface.** An instance implements exactly one version of
+the interface. A change of an export's or an import's signature or contract, or an import added or
+removed, is a new version; a change that keeps every signature and contract is none. A host reads
+`trust_interface_version` before anything else and does not boot an instance whose version it does
+not implement: it reports both versions, as `the instance implements host interface version <n>;
+this host implements <m>`, so that a host and a runtime from different releases never run on a
+contract that one of them does not keep. A program's module is checked by NX-18, not by this
+number.
+
+The instance's memory and function table have no maximum. The instance grows its memory for itself
+and for each program's data and task stack, and holds two programs during an online change (NX-18);
+the host grows the table by the slots of each module it binds. A host that limits either sets the
+limit above the instance's memory after a boot plus twice the largest program's data and stack. A
+program whose memory the instance cannot take is refused with `the instance has no <n> bytes for the
+module's data and stack`, and one that the host cannot bind with `the host did not bind the
+program's module`, each as the image check refuses an image (§10.2); the running program stays.
+
+A host that blocks in `wait_until_ns` and debugs programs runs each instance where a call can wait
+while the host goes on receiving requests: a thread of its own, or in a browser a dedicated worker.
+A browser waits with `Atomics.wait` on a `SharedArrayBuffer`, which a page has only when it is
+cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy:
+require-corp`), and passes each control request to the worker through that shared memory, so that
+`receive` sees a request that arrives while `trust_poll` waits, such as the request that ends a
+debugger's hold. A host that cannot block returns 0 from `wait_until_ns` at once (NX-19); it runs
+programs as any host does, but a debugger's hold (§13.2) then keeps the call in `trust_poll`
+without a request ever reaching it, so such a host does not offer debugging. A host ends an instance
+for `watchdog` and `reset` by ending its thread or worker.
+
+**NX-21. The JavaScript host.** truST ships a host for JavaScript engines in
+`crates/trust-platform-wasm/js`, which implements NX-19 and NX-20 in any engine with WebAssembly
+and BigInt, and SharedArrayBuffer and Atomics for a worker:
+
+1. `trust-host.mjs` holds the host. A `TrustInstance` is one device: it instantiates the runtime's
+   module, reads `trust_interface_version` before anything else and refuses another version with
+   NX-20's text, and supplies the imports over a storage, a clock and a link that its embedder
+   chooses. `MemoryStorage` keeps the eight areas in memory with a flash's rules. A `QueueLink`
+   passes requests within one thread and does not block, so an instance on it does not debug; a
+   `SharedLink` passes them from the thread that receives them to the instance's worker through a
+   ring in a SharedArrayBuffer and wakes it with `Atomics.notify`, and the instance's waits block
+   in `Atomics.wait`, so its debugger holds a scan as a chip's does. A request names the 19 bytes
+   of its peer, which the access rules read, and the host's own number for its connection, which
+   the reply goes to. A request longer than a frame passes by its length alone, and the instance
+   refuses it. `runFor` runs an instance on a clock that its host moves from deadline to deadline
+   (NX-19, `monotonic_ns`); `runBlocking` runs it in a worker until it asks to be reset.
+2. `trust-node.mjs` runs one device on the computer under Node.js 20 or later: its instance in a
+   worker thread on a `SharedLink`, its storage in eight files of a folder, created erased, each
+   write on the disk before the call returns, a folder whose files have other sizes refused. Its
+   identity is `--id`, or else the one the folder keeps, made at random at its first start. It
+   serves a local client on its standard input and output with `--stdio`, local clients on
+   `--listen unix://<path>` (Linux and macOS, a socket that only its user may open), and network
+   clients on `--listen tcp://<address>:<port>`, port 0 taking a free one; each listener's first
+   line on the standard error names its endpoint, `listening on <endpoint>`. A reset (cause 3), a
+   trap (cause 1) or an interval of the instance's watchdog without a feed (cause 2) ends the
+   instance; the host boots a new one on the same storage with that cause and the next boot count,
+   and hands it every request that the ended one had not taken. An instance that fails its first
+   boot ends the process with status 1 and the reason, since every boot after it would fail alike.
+   The end of the standard input that `--stdio` serves ends the device.
 
 ## 9. Determinism and numerics
 
@@ -2607,6 +2666,9 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.71 | 16 December 2026 | §5.6.1, the copy of directly represented values by a WebAssembly guest, is removed with the module `trust_plc_abi::guest` that carried it: it served one simulator's exchange, and no truST runtime or tool used it. |
 | 0.72 | 16 December 2026 | §8.10, NX-17 to NX-19: the runtime in a WebAssembly host, the crate `trust-platform-wasm`, which any host runs through the host interface of NX-19, version 1; a program's module checked before the host instantiates it in the instance's memory and table, the build's other exports left unbound and a module that needs a dynamic loader's relocations or constructors refused (owner, 16 December 2026: the WebAssembly runtime is generic, and a host adopts it). |
 | 0.73 | 16 December 2026 | §4.4: the build checks the WebAssembly module it links by NX-18's rules with the runtime's own code, so that the build and a WebAssembly host's runtime cannot disagree on a module. |
+| 0.74 | 16 December 2026 | §12.3: a device holds an online change in memory because it writes no flash while a program runs; a computer installs the change as its installed program (specification 34 §11.3, which no longer keeps every online change in memory). |
+| 0.75 | 16 December 2026 | §8.10, NX-20: what changes the host interface's version and the host's refusal of an instance of another version; no maximum on the instance's memory and table, and the refusals of a program that does not fit; where a host that debugs runs an instance, a browser in a dedicated worker of a cross-origin isolated page. |
+| 0.76 | 16 December 2026 | §8.10, NX-21: the host for JavaScript engines that truST ships, with its links within a thread and between threads, and a device on the computer under Node.js with its clients, storage and reboots; NX-17 says that truST holds no host product's code. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

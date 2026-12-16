@@ -5,12 +5,15 @@
 //! values across a boot.
 //!
 //! The host advances its clock to each deadline the instance waits for, as a co-simulation does
-//! (NX-19, `monotonic_ns`), so every count below is exact.
+//! (NX-19, `monotonic_ns`), so every count below is exact. The JavaScript host that truST ships runs
+//! the same module under Node.js (NX-21, `wasm_runtime/node.rs`).
 
 #[path = "wasm_runtime/host.rs"]
 mod host;
 #[path = "wasm_runtime/link.rs"]
 mod link;
+#[path = "wasm_runtime/node.rs"]
+mod node;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -72,8 +75,8 @@ END_CONFIGURATION
 
 /// The release module of the WebAssembly runtime, built once per test program for
 /// `wasm32-unknown-unknown` in a target folder of its own, as CI's and a host's build makes it.
-fn runtime_module() -> &'static [u8] {
-    static MODULE: OnceLock<Vec<u8>> = OnceLock::new();
+fn runtime_module_path() -> &'static Path {
+    static MODULE: OnceLock<PathBuf> = OnceLock::new();
     MODULE.get_or_init(|| {
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wasm-runtime");
@@ -100,9 +103,13 @@ fn runtime_module() -> &'static [u8] {
             "the runtime's module did not build:\n{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        std::fs::read(target.join("wasm32-unknown-unknown/wasm-release/trust_platform_wasm.wasm"))
-            .expect("the runtime's module")
+        target.join("wasm32-unknown-unknown/wasm-release/trust_platform_wasm.wasm")
     })
+}
+
+fn runtime_module() -> &'static [u8] {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    BYTES.get_or_init(|| std::fs::read(runtime_module_path()).expect("the runtime's module"))
 }
 
 fn compiled() -> Module {
@@ -131,6 +138,20 @@ impl Project {
         std::fs::write(folder.join("io.toml"), render_io_toml(&io)).expect("io.toml");
         std::fs::write(folder.join("src/main.st"), program).expect("the program");
         Self { folder }
+    }
+
+    /// Runs the program under the debugger's control, `runtime.control.mode = "debug"`, so that a
+    /// `pause` holds its scan at a statement (specification 11 §6.13; specification 44 §13.2).
+    fn debug_control(self) -> Self {
+        let path = self.folder.join("runtime.toml");
+        let text = std::fs::read_to_string(&path).expect("runtime.toml");
+        let debug = text.replace(
+            "mode = \"production\"\ndebug_enabled = false",
+            "mode = \"debug\"\ndebug_enabled = true",
+        );
+        assert_ne!(debug, text, "the settings name the control mode");
+        std::fs::write(&path, debug).expect("runtime.toml");
+        self
     }
 
     /// Builds the project for WebAssembly with `trust-runtime build --target wasm32v1-none`
@@ -209,32 +230,8 @@ impl Device {
             .to_string()
     }
 
-    /// Uploads `bytes` in the parts `transfer.begin` asks for and returns the transfer
-    /// (specification 34 §11.2).
     fn upload(&mut self, bytes: &[u8]) -> Value {
-        let digest: String = trust_runtime_core::deployment::sha256(bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        let begun = self.request(
-            "transfer.begin",
-            Some(json!({"bytes": bytes.len(), "sha256": digest})),
-        );
-        let transfer = begun["transfer"].clone();
-        let part = usize::try_from(begun["part_bytes"].as_u64().expect("part_bytes"))
-            .expect("a part's bytes");
-        for (index, chunk) in bytes.chunks(part).enumerate() {
-            self.request(
-                "transfer.part",
-                Some(json!({
-                    "transfer": transfer,
-                    "offset": index * part,
-                    "data": base64::engine::general_purpose::STANDARD.encode(chunk),
-                    "crc32": format!("{:08x}", trust_runtime_core::crc32::checksum(chunk)),
-                })),
-            );
-        }
-        transfer
+        upload(|kind, params| self.request(kind, params), bytes)
     }
 
     /// Installs `container`, which leaves the resource stopped, and starts it cold.
@@ -265,6 +262,34 @@ impl Device {
             .expect("the instance wrote its outputs")
             .0
     }
+}
+
+/// Uploads `bytes` through `request` in the parts `transfer.begin` asks for and returns the
+/// transfer (specification 34 §11.2).
+fn upload(mut request: impl FnMut(&str, Option<Value>) -> Value, bytes: &[u8]) -> Value {
+    let digest: String = trust_runtime_core::deployment::sha256(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let begun = request(
+        "transfer.begin",
+        Some(json!({"bytes": bytes.len(), "sha256": digest})),
+    );
+    let transfer = begun["transfer"].clone();
+    let part =
+        usize::try_from(begun["part_bytes"].as_u64().expect("part_bytes")).expect("a part's bytes");
+    for (index, chunk) in bytes.chunks(part).enumerate() {
+        request(
+            "transfer.part",
+            Some(json!({
+                "transfer": transfer,
+                "offset": index * part,
+                "data": base64::engine::general_purpose::STANDARD.encode(chunk),
+                "crc32": format!("{:08x}", trust_runtime_core::crc32::checksum(chunk)),
+            })),
+        );
+    }
+    transfer
 }
 
 fn word(image: &[u8], offset: usize) -> i16 {
