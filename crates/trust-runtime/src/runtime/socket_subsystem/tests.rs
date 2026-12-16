@@ -3,6 +3,7 @@
 //! item 4).
 
 mod recording;
+mod recording_udp;
 mod topology;
 
 use std::net::TcpListener;

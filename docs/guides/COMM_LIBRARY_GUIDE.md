@@ -390,11 +390,13 @@ The command ends with 1 when a step failed, so that a script can act on it. For 
 Engineer role diagnoses (`comm.diagnose`), since the test connection goes out on the network.
 
 A cycle trace (the operator's guide *Cycle Traces After A Fault*) keeps what the runtime wrote into
-a client before each scan: the bytes it received, by the variable its `RxBuffer` names, such as
-`P1.Rx` or `P1.Frame.Data`, and each output whose value changed. A replay on the engineering
-computer writes them back in the same cycles, so the program gets the same bytes in the same scans,
-and the client connects to nothing. The trace keeps the outputs of the `Comm.Link` blocks the same
-way, so a replayed program sees each link as it was on the machine.
+a client or a UDP socket before each scan: the bytes it received, by the variable its `RxBuffer`
+names, such as `P1.Rx` or `P1.Frame.Data`, and each output whose value changed. For a socket, those
+are the bytes of the datagram it took, cut to the buffer, and `Received`, `Truncated`, `FromHost`
+and `FromPort`. A replay on the engineering computer writes them back in the same cycles, so the
+program gets the same bytes in the same scans, and the block connects to nothing and sends
+nothing. The trace keeps the outputs of the `Comm.Link` blocks the same way, so a replayed program
+sees each link as it was on the machine.
 
 The example project `examples/communication/tcp_client` runs such a station step by step, on one
 computer with `trust-runtime` alone: a second program plays the scale with a `TcpServer`. Its README
