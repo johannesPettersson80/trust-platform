@@ -462,7 +462,10 @@ fn a_block_whose_worker_stopped_fails_in_the_next_scan_and_is_not_busy() {
     rig.scan();
     let deadline = Instant::now() + WAIT;
     while !rig.harness.runtime().s7_connections().workers_ended() {
-        assert!(Instant::now() < deadline, "the worker panics on the request");
+        assert!(
+            Instant::now() < deadline,
+            "the worker panics on the request"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(

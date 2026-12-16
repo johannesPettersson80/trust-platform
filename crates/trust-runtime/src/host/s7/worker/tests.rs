@@ -168,10 +168,12 @@ fn a_worker_that_stopped_fails_what_it_held_and_its_successor_waits_the_retry() 
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(worker.join().is_err(), "the worker ended by a panic");
-    assert!(!shared.stopping(), "the runtime did not close the connection");
-    assert_eq!(
-        shared.lock().blocks.outcome(id),
-        None,
+    assert!(
+        !shared.stopping(),
+        "the runtime did not close the connection"
+    );
+    assert!(
+        shared.lock().blocks.outcome(id).is_none(),
         "the stopped worker answered nothing"
     );
 
