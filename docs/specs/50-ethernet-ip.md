@@ -132,9 +132,10 @@ Controllers Data Access", for the Logix tag services.
 ## 4. Tag names and types
 
 1. **A tag name** is written as in the Logix program: names joined by dots, each name of letters,
-   digits and underscores, not starting with a digit, at most 40 characters; an index after a
-   name in brackets, with up to three numbers separated by commas. A program's tag is
-   `Program:<program>.<tag>`. Examples: `Line_Speed`, `Recipe[3].Temp`, `Matrix[1,2]`,
+   digits, underscores and colons, starting with a letter or an underscore, at most 255
+   characters; an index after a name in brackets, with up to three numbers from 0 to 4,294,967,295
+   separated by commas. A program's tag is `Program:<program>.<tag>`, and a module's tag such as
+   `Local:1:I.Data` is written as the controller names it. Examples: `Line_Speed`, `Recipe[3].Temp`, `Matrix[1,2]`,
    `Program:MainProgram.Count`, `Motor.Status.Running`. A name that breaks the rules is refused
    before anything is sent (`BadTag`, §7). The tag may name a member of a structure or an element
    of an array; the controller resolves it.
@@ -160,9 +161,11 @@ Controllers Data Access", for the Logix tag services.
      example `tag Line_Speed is DINT in the controller, Speed is UDINT: declare Speed as DINT`.
    - The elements of an array are in the order of their indices, the last index changing
      fastest, in the program as in the controller.
-   - A string longer than the global's capacity is cut to it; the runtime writes a string with
-     its length and pads the rest of the controller's characters with zeros. A string's
-     characters are bytes; a character above 127 passes as its byte (`ISO 8859-1`).
+   - A string longer than the global's capacity is cut to it, and one longer than the
+     controller's string holds (82 characters in a Logix `STRING`) is cut to that when written;
+     the runtime writes a string with its length and pads the rest of the controller's
+     characters with zeros. A string's characters are bytes; a character above 127 passes as its
+     byte (`ISO 8859-1`).
    - A `WSTRING`, a structure, an enumeration and an instance have no Logix type a point can take,
      so the configuration is refused at start, naming the point. A structure's members are bound
      each by its own point, for example `Motor.Status.Running`.
@@ -219,8 +222,9 @@ Controllers Data Access", for the Logix tag services.
    | `tag` | required | the tag (§4 item 1) |
    | `access` | `read` | `read` (from the controller into the global), `write` (from the global to the controller) or `read_write` |
 
-   Any other key, a duplicate name or `var`, a malformed tag and a value out of range are refused
-   when the file is read, naming the connection, the point and the key.
+   Any other key, a duplicate name or `var`, a malformed tag, a value out of range, a file with no
+   connection and a connection with no point are refused when the file is read, naming the
+   connection, the point and the key.
 3. **Binding at start.** Each `var` names a global of the program, of a type of §4 item 2;
    otherwise the start fails, naming the point. A global `<var>_quality` of type
    `Comm.PointQuality` (`Stale` 0, `Good` 1, `Error` 2), when the program declares one, takes the
@@ -238,21 +242,27 @@ Controllers Data Access", for the Logix tag services.
    - a `write` point is written when its global changed since the runtime last took it, and once
      after each connection, so that the controller has the program's value; the newest value
      wins over one that waits;
-   - a `read_write` point is written when the program changed its global; until that write is
-     done, the point's reads do not overwrite the global, so the program's value does not flicker
-     back;
+   - a `read_write` point is written when the program changed its global, and not at the start of
+     a connection: its global takes the controller's value first. Until that write is done, the
+     point's reads do not overwrite the global, so the program's value does not flicker back;
    - a `REAL` or `LREAL` that is not a finite number is not written: the point's quality is
-     `Error`, with the text `<var> is not a finite number`, until a finite value is written.
-5. **Quality.** `Good`: the point's latest read or write succeeded within `timeout_ms` plus two
-   cycles. `Stale`: no value yet, the connection is down, or the latest value is older than that;
-   the global keeps its last value. `Error`: the point itself failed, for example its tag does
-   not exist or its type does not match; the connection carries on with the other points and
+     `Error`, with the cause `BadInput` and the text `<var> is not a finite number`, until a
+     finite value is written.
+   - a point whose tag the controller reads in more than one reply (a long array or a string
+     array) is read alone, never packed with other points.
+5. **Quality.** `Good`: the point's latest read succeeded within `timeout_ms` plus two cycles;
+   for a `write` point, which has no value to age, the connection is open, its type was learned
+   and its latest write did not fail. `Stale`: no value yet, the connection is down, or the
+   latest value is older than that; the global keeps its last value. `Error`: the point itself
+   failed, for example its tag does not exist or its type does not match, or its global holds a
+   value that cannot be written (item 4); the connection carries on with the other points and
    tries the point again at each connection.
 6. **Failures.** A connection that fails closes, waits `retry_ms` and connects again; its points
    are `Stale` meanwhile. A reply that does not come within `timeout_ms` closes the connection
    (`NoReply`), since a later reply could otherwise be taken for the next request's.
-7. **Stopping.** When the runtime stops, each worker ends its session (`UnRegisterSession`) and
-   closes its connection.
+7. **Stopping.** When the runtime shuts down, each worker ends its session (`UnRegisterSession`)
+   and closes its connection. A resource that stops and starts again keeps its connections, as
+   the ADS and OPC UA clients do; the program sees their values again at its first scan.
 
 ## 6. `Comm.EnipMessage`
 
@@ -422,7 +432,7 @@ one named `enip_msg:<path>`, `<path>` its instance path:
 |---|---|---|
 | `Unknown` | | before its first message |
 | `Connecting` | connecting or registering its session | its message is connecting |
-| `Connected` | the session is open and every point is `Good` | its session is open |
+| `Connected` | the session is open and no point is in `Error` | its session is open |
 | `Degraded` | the session is open and a point is in `Error` | |
 | `Failed` | after a failure, until it connects again | after a failed message, until one succeeds |
 | `Disabled` | | its session closed after its idle time |
