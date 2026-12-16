@@ -7,19 +7,22 @@
 //!   Connect (§5.1); a runtime that passes them becomes the window's connection, which nothing
 //!   else changes on it. The answer is `{ ok: true, outcome: "connected" }` or a failed Connect's.
 //! - `controllerDisconnect` `{}`: ends the connection; nothing changes on the runtime.
-//! - `controller` `{ owner, name, endpoint?, authToken?, process?, debugging?, savedChange? }`:
+//! - `controller` `{ owner, name, endpoint?, authToken?, process?, debugging?, savedChange?,
+//!   project?, unsaved? }`:
 //!   the bar of the selected target, `{ ok: true, bar, expected }`; `expected` names what the bar
 //!   was drawn from, for `controllerAct`.
 //! - `controllerAct` `{ …the same, control, expected, confirmed? }`: reads the target again and
 //!   sends the control's request when the control is still available, the target is the one the
 //!   bar was drawn for and a confirmation it asks was given. A request is sent once: a lost answer
 //!   is never followed by the same request.
+//! - `controllerDeploy` `{ …the same, control, expected, confirmed?, folder, runtime }`: a
+//!   Download or an Online Change (`deploy`), which builds the saved project for the target first.
 
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use trust_devices::controller::{bar, Facts, Installed, Owner, Process};
+use trust_devices::controller::{bar, Control, Facts, Installed, Owner, Process};
 use trust_devices::texts::controller as texts;
 
 use super::run_targets::connect::{authenticate, ConnectArgs, Network};
@@ -28,8 +31,11 @@ use super::run_targets::{decode, non_blank};
 use crate::state::controller::Connection;
 use crate::state::ServerState;
 
+mod deploy;
 #[cfg(test)]
 mod tests;
+
+pub(super) use deploy::deploy;
 
 /// The controls whose control request `controllerAct` sends as the bar gives it. Download and
 /// Online Change send a program, which their own command builds and confirms.
@@ -57,6 +63,12 @@ struct Target {
     debugging: bool,
     #[serde(default)]
     saved_change: bool,
+    /// The project's name, as a Download's and an Online Change's confirmations name it.
+    #[serde(default)]
+    project: String,
+    /// How many of the project's files have unsaved changes.
+    #[serde(default)]
+    unsaved: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -155,19 +167,7 @@ pub(super) fn act(state: &ServerState, argument: Value) -> Result<Value, String>
     let args: ActArgs = decode(argument)?;
     let _one = state.controller.command.try_lock().ok_or(texts::BUSY)?;
     let observed = observe(state, &args.target)?;
-    if observed.expected() != args.expected {
-        return Err(texts::CHANGED.to_owned());
-    }
-    let bar = bar(&facts(&args.target, &observed));
-    let control = bar
-        .control(&args.control)
-        .ok_or_else(|| format!("The controller bar has no control {}.", args.control))?;
-    if !control.enabled {
-        return Err(control
-            .reason
-            .clone()
-            .unwrap_or_else(|| texts::CHANGED.to_owned()));
-    }
+    let control = enabled_control(&args.target, &observed, &args.control, &args.expected)?;
     let request = control
         .request
         .as_ref()
@@ -191,6 +191,30 @@ pub(super) fn act(state: &ServerState, argument: Value) -> Result<Value, String>
     }
 }
 
+/// The control `id` of the bar drawn from `observed`, when the target is still the one that the
+/// bar was shown for (`expected`) and the control is enabled.
+fn enabled_control(
+    target: &Target,
+    observed: &Observed,
+    id: &str,
+    expected: &Value,
+) -> Result<Control, String> {
+    if observed.expected() != *expected {
+        return Err(texts::CHANGED.to_owned());
+    }
+    let bar = bar(&facts(target, observed));
+    let control = bar
+        .control(id)
+        .ok_or_else(|| format!("The controller bar has no control {id}."))?;
+    if !control.enabled {
+        return Err(control
+            .reason
+            .clone()
+            .unwrap_or_else(|| texts::CHANGED.to_owned()));
+    }
+    Ok(control.clone())
+}
+
 fn endpoint(target: &Target) -> Option<String> {
     non_blank(target.endpoint.as_deref())
 }
@@ -205,6 +229,8 @@ fn facts<'a>(target: &'a Target, observed: &'a Observed) -> Facts<'a> {
         installed: observed.installed.clone(),
         debugging: target.debugging,
         saved_change: target.saved_change,
+        project: target.project.trim(),
+        unsaved: target.unsaved,
     }
 }
 

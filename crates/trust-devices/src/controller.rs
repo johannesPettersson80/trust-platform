@@ -96,6 +96,10 @@ pub struct Facts<'a> {
     pub debugging: bool,
     /// Whether a saved Structured Text change waits for the Simulator's Online Change.
     pub saved_change: bool,
+    /// The project's name, as a Download's and an Online Change's confirmations name it.
+    pub project: &'a str,
+    /// How many of the project's files have unsaved changes, which the saved project leaves out.
+    pub unsaved: usize,
 }
 
 /// The colour of the state's dot.
@@ -510,6 +514,11 @@ fn download(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> 
     match phase {
         Phase::NoProgram | Phase::Stopped => download
             .sends("program.install", None)
+            .asks(texts::confirm_download(
+                facts.name,
+                facts.project,
+                facts.unsaved,
+            ))
             .within(status, texts::INSTALLING_A_PROGRAM),
         _ => download.off(texts::DOWNLOAD_STOP_FIRST),
     }
@@ -534,6 +543,12 @@ fn online_change(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>
         Phase::Running | Phase::Paused | Phase::Faulted => match status {
             Some(status) => change
                 .sends("bytecode.reload", None)
+                .asks(texts::confirm_online_change(
+                    facts.name,
+                    facts.project,
+                    phase == Phase::Faulted,
+                    facts.unsaved,
+                ))
                 .within(status, texts::CHANGING_THE_PROGRAM),
             None => change.off(texts::WAIT_FOR_STATE),
         },

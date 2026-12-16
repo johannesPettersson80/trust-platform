@@ -1,11 +1,12 @@
-//! Uploading a program container to a stopped runtime and installing it, over any control endpoint
-//! (specification 11, 6.8.1; specification 34, section 11.2 and PORT-05).
+//! Uploading a program container to a stopped runtime and installing it, or a program image to a
+//! running one and changing its program to it, over any control endpoint (specification 11, 6.8.1;
+//! specification 34, sections 11.2, 11.3 and PORT-05).
 //!
-//! The upload is `transfer.begin`, one `transfer.part` for each part of the container, and
-//! `program.install`. Every request goes through the shared control client, so the same code
-//! installs through a chip's serial port, a Unix socket and loopback TCP, for `trust-runtime ctl
-//! install` and for every other tool that installs a program. Starting the installed program is
-//! the caller's.
+//! The upload is `transfer.begin` and one `transfer.part` for each part of the program; then
+//! `program.install` installs a container, or `bytecode.reload` changes the running program to an
+//! image. Every request goes through the shared control client, so the same code installs through
+//! a chip's serial port, a Unix socket and loopback TCP, for `trust-runtime ctl install` and for
+//! every other tool that installs a program. Starting the installed program is the caller's.
 
 use std::time::Duration;
 
@@ -66,24 +67,64 @@ pub fn program(
     reply_wait: Duration,
     install_wait: Duration,
 ) -> anyhow::Result<Installed> {
-    let upload = begin(client, container, false)?;
-    match send_parts(client, &upload, container).and_then(|()| {
+    uploaded(client, container, reply_wait, |client, transfer| {
         commit(
             client,
-            &upload.transfer,
+            transfer,
             accept_broken_bindings,
             reply_wait,
             install_wait,
         )
-    }) {
-        Ok(installed) => Ok(installed),
-        Err(error) => {
-            // A client that cannot take its wait back cannot reach the runtime either.
-            let _ = client.set_timeout(reply_wait);
-            free_upload(client, &upload.transfer);
-            Err(error)
-        }
+    })
+}
+
+/// Uploads the program image `image` and changes the running program to it between two cycles
+/// (`bytecode.reload`, specification 34 §11.3), waiting `change_wait` for the change's reply and
+/// `reply_wait` for every other reply. The change is held in memory: the program store keeps the
+/// installed program, which a start after a stop runs. A program that breaks bindings of the
+/// runtime's HMI is refused. When a step after `transfer.begin` fails, the upload is freed on the
+/// runtime and the first failure is the result.
+///
+/// # Errors
+///
+/// The link fails, the runtime refuses a step, or its reply does not say that the program changed.
+pub fn online_change(
+    client: &mut ControlClient,
+    image: &[u8],
+    reply_wait: Duration,
+    change_wait: Duration,
+) -> anyhow::Result<()> {
+    uploaded(client, image, reply_wait, |client, transfer| {
+        client.set_timeout(change_wait)?;
+        let reply = client
+            .request("bytecode.reload", Some(json!({ "transfer": transfer })))
+            .map_err(|error| step_failed("bytecode.reload", &error))?;
+        client.set_timeout(reply_wait)?;
+        ensure!(
+            reply.get("status").and_then(Value::as_str) == Some("reloaded"),
+            "bytecode.reload: the reply does not say that the program changed: {reply}"
+        );
+        Ok(())
+    })
+}
+
+/// Uploads `bytes` and gives the finished upload to `step`, the request that takes it. When a
+/// step after `transfer.begin` fails, the upload is freed on the runtime, with the wait
+/// `reply_wait` again, and the first failure is the result.
+fn uploaded<T>(
+    client: &mut ControlClient,
+    bytes: &[u8],
+    reply_wait: Duration,
+    step: impl FnOnce(&mut ControlClient, &str) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let upload = begin(client, bytes, false)?;
+    let result = send_parts(client, &upload, bytes).and_then(|()| step(client, &upload.transfer));
+    if result.is_err() {
+        // A client that cannot take its wait back cannot reach the runtime either.
+        let _ = client.set_timeout(reply_wait);
+        free_upload(client, &upload.transfer);
     }
+    result
 }
 
 /// Opens the upload with the length and the SHA-256 of the container (`transfer.begin`), or of a

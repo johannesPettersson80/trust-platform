@@ -2294,12 +2294,23 @@ stopped (§5.1; specification 34 STATE-08).
   Origin: no runtime request removes the installed program.
 - `Download` installs the saved project's program while the program is stopped, and
   `Online Change` changes the running program at a cycle boundary without stopping it
-  (specification 34 §11.2 and §11.3). Both build the saved project for the target's platform and
-  confirm the target and the project first; a cancelled build or confirmation sends nothing. A
-  Download is verified with `program.active` and leaves the program stopped. The confirmation of
-  an Online Change of a faulted program says that the change also clears the fault and runs the
-  changed program (specification 34 §11.3). A failed Online Change keeps the program that runs,
-  and the extension never falls back to Stop and Download.
+  (specification 34 §11.2 and §11.3). Both confirm the target and the project first, with
+  `Download project <project> to <target>? It replaces the installed program, and the program
+  stays stopped.` and `Change the running program on <target> to project <project>? The change
+  takes effect between two cycles, without a stop.`; the Online Change of a faulted program adds
+  `The change also clears the fault and runs the changed program.` (specification 34 §11.3).
+  While editors of the project hold unsaved changes, both add `<n> files have unsaved changes;
+  the saved files are built.` (`1 file has …` for one). Then the language server builds the saved
+  project with the extension's `trust-runtime` for the platform that the target's `status`
+  reports (the rule of the web IDE's deployment, specification 11), reads the target again, and
+  sends the build once; a cancelled confirmation, a failed build, which names its first error,
+  and a target that changed during the build send nothing. A Download is verified with
+  `program.active` and leaves the program stopped. An Online Change is held in memory
+  (specification 34 §11.3), and its message says so: `Online Change applied. The changed program
+  runs until the program stops; Start then runs the installed program.` A failed Download or
+  Online Change names the runtime's refusal (`Online Change failed: <reason>`) and frees its
+  upload; a failed Online Change keeps the program that runs, and the extension never falls back
+  to Stop and Download.
 - `Debug` attaches a debug session to the running, paused or faulted program, through the
   connection; `End Debug` ends that session and keeps the connection and the program's state.
 
@@ -2589,7 +2600,8 @@ the runtime lifecycle show of a runtime; the extension shows its answers.
   and the managed logs (`managed`, `managedOutcome`, `managedLogs`); and the
   controller bar of the selected target (`controller`), the window's connection
   (`controllerConnect`, `controllerDisconnect`) and the bar's control requests,
-  each sent once after the target is read again (`controllerAct`, §6.1).
+  each sent once after the target is read again (`controllerAct`), and its
+  Download and Online Change (`controllerDeploy`, §6.1).
 - The status bar names a runtime connected while a debug session is attached
   to it, or while a runtime that answered Connect keeps debugging disabled. A
   runtime that answers without a session, such as one started outside the

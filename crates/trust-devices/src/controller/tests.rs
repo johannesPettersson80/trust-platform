@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use super::{bar, Bar, Control, Facts, Installed, Owner, Process, Request, Tone};
 
 const NAME: &str = "Line 3";
+const PROJECT: &str = "Bottling";
 
 /// A `status` answer of a truST runtime that keeps control after Stop.
 fn status(state: &str, role: &str) -> Value {
@@ -31,6 +32,8 @@ fn session(status: &Value, installed: Installed) -> Facts<'_> {
         installed,
         debugging: false,
         saved_change: false,
+        project: PROJECT,
+        unsaved: 0,
     }
 }
 
@@ -328,6 +331,8 @@ fn the_simulator_launches_and_has_no_download() {
         installed: Installed::Unknown,
         debugging: false,
         saved_change: true,
+        project: PROJECT,
+        unsaved: 0,
     };
     let bar = bar(&facts);
     assert_eq!(bar.state, "Stopped");
@@ -391,5 +396,57 @@ fn program_active_names_an_empty_store_apart_from_an_unknown_one() {
             sequence: 3,
             sha256: "ab".to_owned()
         }
+    );
+}
+
+#[test]
+fn a_transfer_confirms_the_target_and_the_project() {
+    // Catches a Download or an Online Change sent without the question that names where the saved
+    // project goes, a faulted program's change that does not say that it clears the fault, and
+    // unsaved editors that the build leaves out without a word.
+    let stopped = status("stopped", "admin");
+    let bar = bar(&session(&stopped, installed()));
+    assert_eq!(
+        bar.download.confirm.as_deref(),
+        Some(
+            "Download project Bottling to Line 3? It replaces the installed program, and the \
+             program stays stopped."
+        )
+    );
+
+    let running = status("running", "admin");
+    let bar = super::bar(&session(&running, installed()));
+    assert_eq!(
+        bar.online_change.confirm.as_deref(),
+        Some(
+            "Change the running program on Line 3 to project Bottling? The change takes effect \
+             between two cycles, without a stop."
+        )
+    );
+
+    let mut faulted = status("faulted", "admin");
+    faulted["fault"] = json!("division by zero");
+    let facts = Facts {
+        unsaved: 2,
+        ..session(&faulted, installed())
+    };
+    assert_eq!(
+        super::bar(&facts).online_change.confirm.as_deref(),
+        Some(
+            "Change the running program on Line 3 to project Bottling? The change takes effect \
+             between two cycles, without a stop. The change also clears the fault and runs the \
+             changed program. 2 files have unsaved changes; the saved files are built."
+        )
+    );
+    let one = Facts {
+        unsaved: 1,
+        ..session(&stopped, installed())
+    };
+    assert_eq!(
+        super::bar(&one).download.confirm.as_deref(),
+        Some(
+            "Download project Bottling to Line 3? It replaces the installed program, and the \
+             program stays stopped. 1 file has unsaved changes; the saved files are built."
+        )
     );
 }

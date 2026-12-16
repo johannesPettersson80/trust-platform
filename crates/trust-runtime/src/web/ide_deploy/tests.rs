@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 
 use super::*;
+use crate::native::target_of_platform;
 
 mod hmi;
 mod hold;
@@ -548,14 +549,14 @@ fn the_target_is_a_computers_arch_or_a_devices_board() {
     // CPU on every operating system (specification 44 §4.4), and a device its board name. Wrong
     // behaviour: the operating system taken for the CPU, a Windows or macOS runtime refused, a
     // board refused, or `host`, the IDE server's own CPU, taken for the runtime's.
-    assert_eq!(target_of("linux-x86_64"), Some("x86_64"));
-    assert_eq!(target_of("windows-x86_64"), Some("x86_64"));
-    assert_eq!(target_of("macos-aarch64"), Some("aarch64"));
-    assert_eq!(target_of("linux-aarch64"), Some("aarch64"));
-    assert_eq!(target_of("esp32c6"), Some("esp32c6"));
-    assert_eq!(target_of("stm32u5a9"), Some("stm32u5a9"));
-    assert_eq!(target_of("host"), None);
-    assert_eq!(target_of("linux-host"), None);
+    assert_eq!(target_of_platform("linux-x86_64"), Some("x86_64"));
+    assert_eq!(target_of_platform("windows-x86_64"), Some("x86_64"));
+    assert_eq!(target_of_platform("macos-aarch64"), Some("aarch64"));
+    assert_eq!(target_of_platform("linux-aarch64"), Some("aarch64"));
+    assert_eq!(target_of_platform("esp32c6"), Some("esp32c6"));
+    assert_eq!(target_of_platform("stm32u5a9"), Some("stm32u5a9"));
+    assert_eq!(target_of_platform("host"), None);
+    assert_eq!(target_of_platform("linux-host"), None);
 }
 
 #[test]
@@ -564,8 +565,8 @@ fn a_runtime_on_linux_armv7_gets_a_program_built_for_armv7() {
     // name of its CPU, and `arm` names the ARMv7 target (specification 44 §4.4). Wrong behaviour:
     // the runtime refused as one whose programs the IDE does not build, since no target is named
     // `arm`, or its program built for another CPU.
-    assert_eq!(target_of("linux-arm"), Some("armv7"));
-    assert_eq!(target_of("arm"), None);
+    assert_eq!(target_of_platform("linux-arm"), Some("armv7"));
+    assert_eq!(target_of_platform("arm"), None);
     let runtime = FakeRuntime::new("linux-arm", &["stopped", "running"], json!({ "ok": true }));
     let run = run(&runtime, false);
     assert_eq!(run.outcome, Ok(()));

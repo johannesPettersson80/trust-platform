@@ -141,6 +141,44 @@ pub fn confirm_cold_restart(target: &str) -> String {
     )
 }
 
+/// The confirmation of a Download: the saved project, built for the target, replaces the
+/// installed program, and the program stays stopped (specification 25 §6.1).
+#[must_use]
+pub fn confirm_download(target: &str, project: &str, unsaved: usize) -> String {
+    format!(
+        "Download project {project} to {target}? It replaces the installed program, and the \
+         program stays stopped.{}",
+        unsaved_note(unsaved)
+    )
+}
+
+/// The confirmation of an Online Change: the saved project, built for the target, replaces the
+/// running program between two cycles. A faulted program's says that the change also clears the
+/// fault and runs the changed program (specification 34 §11.3).
+#[must_use]
+pub fn confirm_online_change(target: &str, project: &str, faulted: bool, unsaved: usize) -> String {
+    let fault = if faulted {
+        " The change also clears the fault and runs the changed program."
+    } else {
+        ""
+    };
+    format!(
+        "Change the running program on {target} to project {project}? The change takes effect \
+         between two cycles, without a stop.{fault}{}",
+        unsaved_note(unsaved)
+    )
+}
+
+/// The files with unsaved changes, which a Download or an Online Change leaves out: the saved
+/// project is built.
+fn unsaved_note(unsaved: usize) -> String {
+    match unsaved {
+        0 => String::new(),
+        1 => " 1 file has unsaved changes; the saved files are built.".to_owned(),
+        files => format!(" {files} files have unsaved changes; the saved files are built."),
+    }
+}
+
 /// A control request that another one is still waiting for.
 pub const BUSY: &str = "Another controller request is still running.";
 /// A control whose target, runtime or program changed since the bar was drawn.
@@ -172,4 +210,75 @@ pub fn done(control: &str) -> &'static str {
 #[must_use]
 pub fn refused(error: &str) -> String {
     format!("The runtime refused: {error}")
+}
+
+/// A Download or an Online Change of a runtime that did not report its platform.
+pub const NO_PLATFORM: &str =
+    "The runtime did not report its platform, so no program can be built for it.";
+/// A Download or an Online Change without a project folder.
+pub const NO_PROJECT: &str = "Open a truST project first.";
+/// A Download or an Online Change without the tools that build the project.
+pub const NO_RUNTIME: &str =
+    "The trust-runtime tools are unavailable. Set the runtime path, or reinstall truST.";
+/// A build whose report names no program for the target.
+pub const BUILD_UNREPORTED: &str = "The build did not report a program for this target.";
+/// A Download whose runtime reports another installed program than the one it accepted.
+pub const INSTALLED_ANOTHER: &str =
+    "The runtime reports another installed program than the one it \
+     accepted. Check the runtime before you start the program.";
+/// A Download after which the runtime does not report the program stopped.
+pub const NOT_STOPPED_AFTER_DOWNLOAD: &str =
+    "The program was installed, but the runtime does not report it stopped.";
+/// An Online Change that the runtime applied. The change is held in memory: a Start after a Stop
+/// runs the installed program (specification 34 §11.3).
+pub const CHANGED_ONLINE: &str = "Online Change applied. The changed program runs until the \
+     program stops; Start then runs the installed program.";
+
+/// A platform for which truST builds no program.
+#[must_use]
+pub fn unknown_platform(platform: &str) -> String {
+    format!("truST builds no program for the platform {platform}.")
+}
+
+/// A build that could not be started.
+#[must_use]
+pub fn build_not_started(error: &str) -> String {
+    format!("The build could not start: {error}")
+}
+
+/// A build that failed, with its first error.
+#[must_use]
+pub fn build_failed(error: &str) -> String {
+    if error.is_empty() {
+        "The build failed.".to_owned()
+    } else {
+        format!("The build failed: {error}")
+    }
+}
+
+/// A built program that could not be read.
+#[must_use]
+pub fn build_unreadable(path: &str, error: &str) -> String {
+    format!("The built program {path} could not be read: {error}")
+}
+
+/// A Download or an Online Change, named by its control's label, that the link or the runtime
+/// refused, with the runtime's own text.
+#[must_use]
+pub fn transfer_failed(action: &str, error: &str) -> String {
+    format!("{action} failed: {error}")
+}
+
+/// A Download that the runtime accepted, whose result could not be read back.
+#[must_use]
+pub fn unverified(error: &str) -> String {
+    format!("The runtime accepted the program, but it could not be checked: {error}")
+}
+
+/// A Download that installed the program, by its install sequence and the first 12 hexadecimal
+/// digits of its SHA-256.
+#[must_use]
+pub fn downloaded(sequence: u64, sha256: &str) -> String {
+    let short = sha256.get(..12).unwrap_or(sha256);
+    format!("Downloaded: installed program #{sequence} ({short}). Start runs it.")
 }

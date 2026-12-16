@@ -16,8 +16,8 @@
 //!   (§4.4) and the run target that the HMI Builder's Live mode and Deploy talk to (specification
 //!   39 §11 item 6).
 //! - `trust-lsp.runTargets` `{ action: "controller" | "controllerConnect" | "controllerDisconnect" |
-//!   "controllerAct", … }`: the controller bar of the selected target, the window's connection and
-//!   the bar's checked control requests (§6.1).
+//!   "controllerAct" | "controllerDeploy", … }`: the controller bar of the selected target, the
+//!   window's connection, the bar's checked control requests, and Download and Online Change (§6.1).
 //!
 //! Each answer is an object with `ok`; a refused request answers `ok: false` and an `error` text.
 
@@ -90,6 +90,7 @@ fn run_targets(state: &ServerState, argument: Value) -> Result<Value, String> {
         "controllerConnect" => runtime_controller::connect(state, argument),
         "controllerDisconnect" => Ok(runtime_controller::disconnect(state)),
         "controllerAct" => runtime_controller::act(state, argument),
+        "controllerDeploy" => runtime_controller::deploy(state, argument),
         "unavailable" => unavailable::answer(argument),
         "" => Err("trust-lsp.runTargets needs an action.".to_owned()),
         other => Err(format!("trust-lsp.runTargets has no action {other}.")),
