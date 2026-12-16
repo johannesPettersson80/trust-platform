@@ -13,6 +13,8 @@ mod mqtt;
 
 #[path = "communication_examples_cli/composed_overlap.rs"]
 mod composed_overlap;
+#[path = "communication_examples_cli/enip_example.rs"]
+mod enip_example;
 #[cfg(feature = "opcua-wire")]
 #[path = "communication_examples_cli/opcua_example.rs"]
 mod opcua_example;

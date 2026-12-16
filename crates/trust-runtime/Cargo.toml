@@ -180,6 +180,11 @@ name = "trust-bundle-gen"
 path = "src/bin/trust-bundle-gen.rs"
 required-features = ["full"]
 
+[[example]]
+name = "enip_simulator"
+path = "examples/enip_simulator.rs"
+required-features = ["full"]
+
 [features]
 default = [
     "development",
