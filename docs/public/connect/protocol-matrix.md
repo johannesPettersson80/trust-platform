@@ -8,7 +8,7 @@ flowchart LR
     A[Need connectivity] --> B[truST runtime on the other side?]
     B -->|Yes| C[Runtime-to-runtime<br/>discovery / mesh / realtime T0 / runtime-cloud]
     B -->|No| D[External software or plant system?]
-    D -->|Yes| E[External systems<br/>Modbus TCP / MQTT / OPC UA / ADS / S7]
+    D -->|Yes| E[External systems<br/>Modbus TCP / MQTT / OPC UA / ADS / EtherNet/IP / S7]
     D -->|No| F[Local hardware or fieldbus<br/>EtherCAT / GPIO / simulated / loopback / multi-driver]
 ```
 
@@ -19,7 +19,7 @@ flowchart LR
 | Question | Start here | Typical surfaces |
 | --- | --- | --- |
 | How do I connect two truST runtimes? | [Runtime-to-runtime](runtime-to-runtime/index.md) | discovery, mesh/Zenoh, realtime T0, runtime-cloud federation |
-| How do I connect truST to another system? | [External systems](external-systems/index.md) | Modbus TCP, MQTT, OPC UA, Beckhoff ADS, Siemens S7 |
+| How do I connect truST to another system? | [External systems](external-systems/index.md) | Modbus TCP, MQTT, OPC UA, Beckhoff ADS, EtherNet/IP, Siemens S7 |
 | How do I connect to local hardware or fieldbus? | [Devices and fieldbus](devices-and-fieldbus/index.md) | EtherCAT, GPIO, simulated, loopback, multi-driver |
 
 ## Runtime-to-runtime
@@ -39,6 +39,7 @@ flowchart LR
 | MQTT | brokered raw bytes, typed scalar topics, or bounded Sparkplug B outbound node metrics | [MQTT](external-systems/mqtt.md) |
 | OPC UA | runtime variable exposure to OPC UA clients | [OPC UA](external-systems/opc-ua.md) |
 | Beckhoff ADS | TwinCAT symbol import into truST globals, or exposing truST globals to ADS clients | [Beckhoff ADS](external-systems/ads.md) |
+| EtherNet/IP | reading and writing the tags of Logix controllers, cyclically or by message | [EtherNet/IP](external-systems/ethernet-ip.md) |
 | Siemens S7 | reading and writing the data blocks, flags, inputs and outputs of Siemens CPUs with S7 communication (PUT/GET) | [Siemens S7](external-systems/s7.md) |
 
 Runtime-to-runtime discovery and ADS target discovery are separate surfaces.
@@ -75,6 +76,7 @@ topology, establishes physical-hardware qualification.
 | Modbus TCP | protocol-response probes, safe-read fallback, TCP-only negative tests, and mock integration | optional device-in-loop gate only | TCP reachability is never Modbus confirmation |
 | MQTT | CONNECT/CONNACK probes, clean-session DISCONNECT, typed mapping, and mock broker tests | optional broker interop gate only | loopback/mock success does not prove a production broker, credentials, or TLS policy |
 | OPC UA | server/client loopback and persistent-client lifecycle traces | no general physical-device claim | endpoint configuration or a mock transport is not a live plant session |
+| EtherNet/IP | byte-exact frame tests of the codec and a simulated Logix controller on loopback, with its error replies | device-in-loop run not done | a simulated controller does not prove a real controller's firmware, routes or limits |
 | Siemens S7 | the codec's byte-exact tests, and the driver against a CPU stand-in on the loopback address, with error answers | none yet: no S7 CPU was reachable | a stand-in's success does not prove a CPU's PUT/GET permission, its data blocks' access settings or its protection level |
 | EtherCAT | deterministic mock process image and unavailable-adapter lifecycle tests | optional device-in-loop topology gate only | mock operation is not physical bus proof; missing hardware must remain visibly faulted |
 

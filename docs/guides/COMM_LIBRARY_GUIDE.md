@@ -11,7 +11,9 @@ failed, since when and why. The contract is specification 42,
 The library also gives the program TCP connections of its own: `TcpClient` connects to a device or
 a server and exchanges bytes with it, and `TcpServer` serves the devices and computers that connect
 to the program (see [TCP Client](#tcp-client) and [TCP Server](#tcp-server); specification 49,
-`docs/specs/49-tcp-and-udp.md`).
+`docs/specs/49-tcp-and-udp.md`). `EnipMessage` reads and writes the tags of a Logix controller with
+an explicit EtherNet/IP message (see [EtherNet/IP Message](#ethernetip-message); specification 50,
+`docs/specs/50-ethernet-ip.md`).
 
 ## Package Setup
 
@@ -56,6 +58,7 @@ A link's name is the identity Devices & Connections uses:
 | `Link` | the state of one link, filled by the runtime, with its alarm | link | network-link |
 | `TcpClient` | a TCP connection of the program's own, to a host and a port | none | none |
 | `TcpServer` | serves one client at a time on a local port | none | none |
+| `EnipMessage` | reads or writes one tag of a Logix controller with an EtherNet/IP message | none | none |
 | `S7Get` | reads an address range of a Siemens CPU on demand | none | none |
 | `S7Put` | writes an address range of a Siemens CPU on demand | none | none |
 
@@ -482,6 +485,106 @@ A `Link` that names the server raises its alarm when no client is connected for 
 a scanner that stays connected is watched like any link. A server whose client comes only now and
 then is left out of `Comm.Link`, or given a longer delay.
 
+## EtherNet/IP Message
+
+`EnipMessage` reads or writes one tag of a Logix controller, a ControlLogix or a CompactLogix, with
+an explicit message over EtherNet/IP on TCP port 44818, as the `MSG` instruction of a Logix program
+does. The runtime runs the message and its session on a thread of its own, so a scan never waits
+for the network. The same driver also exchanges, cyclically and without a block in the program, the
+points that `enip.toml` lists; the EtherNet/IP page of the connections section describes both.
+
+The runtime reaches only where `runtime.toml` allows it. A block's `Host` and `Port` must be in
+`[runtime.sockets] connect`, as for a `TcpClient`:
+
+```toml
+[runtime.sockets]
+connect = ["192.168.1.10:44818"]
+```
+
+A block whose host the list does not allow fails with `NotAllowed`, and its `LastError` names the
+entry to add.
+
+| Member | Kind | Meaning |
+| --- | --- | --- |
+| `Execute` | input | a rising edge starts a message while `Busy` is FALSE |
+| `Host` | input | the controller's address, or its Ethernet module's |
+| `Port` | input | the TCP port, 44818 by default |
+| `Slot` | input | the controller's slot in the chassis, 0 on a CompactLogix |
+| `Service` | input | an `EnipService`: `ReadTag` or `WriteTag` |
+| `Tag` | input | the tag as the controller names it, such as `Line_Speed`, `Recipe[3].Temp` or `Program:MainProgram.Count` |
+| `Elements` | input | how many elements the message reads or writes, 1 by default |
+| `Timeout` | input | how long the whole message may take, `T#5s` by default |
+| `Data` | in-out | the `ARRAY[*] OF BYTE` a read puts the tag's bytes into and a write takes them from |
+| `Busy` | output | a message is in progress, from the call that saw the rising edge of `Execute` |
+| `Done` | output | the message succeeded, for one write |
+| `Error` | output | the message failed |
+| `ErrorID` | output | why, as an `EnipError` |
+| `LastError` | output | why, in words, with the controller's status |
+| `Status` | output | the reply's CIP general status, 0 without a reply |
+| `ExtStatus` | output | the first word of the reply's extended status, 0 without one |
+| `Received` | output | how many bytes a read put into `Data` |
+| `DataType` | output | the tag's type code from the reply: 16#00C4 for a `DINT`, 16#00CA for a `REAL`, 16#0FCE for a Logix `STRING` |
+| `State` | output | `Unknown` before the first message, `Connecting`, `Connected` while the session is open, `Failed` after a failed message, `Disabled` after the session closed when idle |
+
+How the block works:
+
+- A rising edge of `Execute` while `Busy` is FALSE starts a message; one while `Busy` is TRUE is
+  ignored. The runtime takes the inputs as they are before the next scan, and for a write the
+  bytes of `Data`, so `Data` keeps them while `Busy`.
+- The runtime writes the outputs before each scan in which the program called the block, so a
+  block called only now and then misses no result. `Done` is TRUE for one write. `Error` and
+  `ErrorID` stay until the next message starts, and `LastError` keeps its text until a later
+  message fails.
+- A read puts the tag's bytes into `Data` from its first element, in the controller's own layout:
+  a `DINT` is four bytes, the least significant first. A `Data` that holds fewer bytes than came
+  fails with `NoRoom` and keeps its bytes.
+- A write needs the tag's type, so the runtime reads one element of the tag first, once per
+  session. It then sends the first `Elements` times the element's size bytes of `Data`; a shorter
+  `Data` fails with `NoRoom` before anything is sent.
+- The block keeps its session, so the next message does not connect again. The runtime closes it
+  60 s after the last message, when the next message names another `Host`, `Port` or `Slot`, when
+  the connection fails, and when the program stops or an online change removes the block.
+- `Timeout` bounds the whole message: connecting, the session and every reply. A message that is
+  not done within it fails with `NoAnswer` while connecting and `NoReply` after, and its
+  connection closes.
+- `ErrorID` is an `EnipError`, one of 21 causes such as `RouteFailed`, `TagNotFound` or
+  `TypeMismatch`; the EtherNet/IP page gives each cause's text and what to check. `Status` and
+  `ExtStatus` carry the controller's own CIP statuses, for its documentation.
+- The block's link is `enip_msg:` and the block's path, for example `enip_msg:ReadSpeed.Ask`,
+  which a `Link` shows. The runtime records the session's start, its end and a failure as events
+  of type `enip` (`trust-runtime ctl events`).
+
+`EnipService` is `ReadTag` (0) or `WriteTag` (1). `PointQuality` is the quality of a cyclic point,
+`Stale` (0), `Good` (1) or `Error` (2), which a global named `<var>_quality` takes.
+
+A program that reads the line speed, a `DINT`, once a second:
+
+```iecst
+USING Comm;
+
+PROGRAM ReadSpeed
+VAR
+    Ask : EnipMessage;
+    Tick : TON;
+    Reply : ARRAY[0..3] OF BYTE;
+    Raw : DWORD;
+    Speed : DINT;
+END_VAR
+    Tick(IN := NOT Tick.Q, PT := T#1s);
+    Ask(Execute := Tick.Q, Host := '192.168.1.10', Slot := 0, Tag := 'Line_Speed',
+        Elements := 1, Data := Reply);
+    IF Ask.Done THEN
+        Raw := SHL(BYTE_TO_DWORD(Reply[3]), INT#24) OR SHL(BYTE_TO_DWORD(Reply[2]), INT#16)
+            OR SHL(BYTE_TO_DWORD(Reply[1]), INT#8) OR BYTE_TO_DWORD(Reply[0]);
+        Speed := DWORD_TO_DINT(Raw);
+    END_IF;
+END_PROGRAM
+```
+
+The example project `examples/communication/ethernet_ip` runs such a station step by step, on one
+computer, against a simulated Logix controller: its points, its message and the events of its
+links.
+
 ## S7 Types
 
 The runtime's S7 driver (the page "Siemens S7" under External Systems) reads and writes the
@@ -677,6 +780,8 @@ cargo test -p trust-runtime --test comm_faceplates
 cargo test -p trust-runtime --test comm_guide
 cargo test -p trust-runtime --test tcp_client
 cargo test -p trust-runtime --test tcp_server
+cargo test -p trust-runtime --test enip_message
+cargo test -p trust-runtime --test enip_cyclic
 cargo test -p trust-runtime --lib link_subsystem
 cargo test -p trust-runtime --lib s7
 ```
@@ -688,5 +793,7 @@ compiles and runs every example of this guide; `tcp_client` runs the TCP client 
 the test starts (the exchange, the sends and their refusals, each cause, the retry, and this
 guide's weighing example); `tcp_server` runs the TCP server against clients the test connects
 (blocks sharing a port, a client turned away, each end of a client's connection, a port in use or
-not allowed, a changed address, an online change, and this guide's scanning example); the unit
-tests map every state of ADS and OPC UA client connections.
+not allowed, a changed address, an online change, and this guide's scanning example);
+`enip_message` runs `EnipMessage` against a simulated Logix controller (a read and a write, each
+cause, the session kept and closed, and this guide's example); `enip_cyclic` runs the points of
+`enip.toml` against it; the unit tests map every state of ADS and OPC UA client connections.

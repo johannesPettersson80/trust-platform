@@ -59,6 +59,8 @@ pub mod scheduler;
 pub mod sockets;
 /// Portable task configuration records.
 pub mod task;
+/// How often a link records the events of one kind (specification 49 §8 item 2).
+pub mod throttle;
 /// Cycle traces, the `.trusttrace` file (specification 48 RU-59, Appendix C).
 pub mod trace;
 /// Portable runtime value model pieces.

@@ -19,6 +19,8 @@ use crate::s7::{LinkKind as S7LinkKind, S7LinkStatus};
 use crate::value::{Duration, EnumValue, Value};
 
 use super::ads_subsystem::AdsSubsystem;
+use super::enip_message_subsystem::EnipMessageSubsystem;
+use super::enip_subsystem::EnipSubsystem;
 use super::io_subsystem::{set_link_enabled, test_link, IoDriverEntry, LinkIo};
 use super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
@@ -381,6 +383,10 @@ pub(super) struct LinkSources<'a> {
     pub(super) sockets: Option<&'a SocketSubsystem>,
     /// The program's S7 connections, whose links the blocks show (specification 51 §9).
     pub(super) s7: Option<&'a S7Subsystem>,
+    /// The EtherNet/IP connections and the program's `Comm.EnipMessage` blocks (specification 50
+    /// §9), whose links the blocks show but neither switch nor test.
+    pub(super) enip: Option<&'a EnipSubsystem>,
+    pub(super) enip_messages: Option<&'a EnipMessageSubsystem>,
     /// The size of the input image the drivers read, for a link test's spare image.
     pub(super) input_len: usize,
 }
@@ -416,6 +422,8 @@ impl LinkSubsystem {
             opcua,
             sockets,
             s7,
+            enip,
+            enip_messages,
             input_len,
         } = links;
         if !self.find_blocks(&*program, now_ms) {
@@ -442,7 +450,9 @@ impl LinkSubsystem {
                 Some(Err(error)) => error,
                 None if request.name.starts_with("ads:")
                     || request.name.starts_with("opcua_client:")
-                    || request.name.starts_with("s7:") =>
+                    || request.name.starts_with("s7:")
+                    || request.name.starts_with("enip:")
+                    || request.name.starts_with("enip_msg:") =>
                 {
                     "a client connection is not tested this way".to_string()
                 }
@@ -473,6 +483,12 @@ impl LinkSubsystem {
         }
         if let Some(s7) = s7.filter(|s7| s7.connection_count() > 0) {
             readings.extend(s7.status().iter().map(s7_reading));
+        }
+        if let Some(enip) = enip {
+            readings.extend(enip.readings());
+        }
+        if let Some(messages) = enip_messages {
+            readings.extend(messages.readings());
         }
         self.apply(program, readings, tests, &resets, now_ms, record);
     }

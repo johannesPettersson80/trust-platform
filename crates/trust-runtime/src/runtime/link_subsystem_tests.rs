@@ -163,6 +163,8 @@ fn apply(
                 opcua: &opcua,
                 sockets: None,
                 s7: None,
+                enip: None,
+                enip_messages: None,
                 input_len: 0,
             },
             now_ms,

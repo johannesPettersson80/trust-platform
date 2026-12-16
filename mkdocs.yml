@@ -161,6 +161,7 @@ nav:
           - MQTT: connect/external-systems/mqtt.md
           - OPC UA: connect/external-systems/opc-ua.md
           - Beckhoff ADS: connect/external-systems/ads.md
+          - EtherNet/IP: connect/external-systems/ethernet-ip.md
           - Siemens S7: connect/external-systems/s7.md
           - Devices And Fieldbus: connect/devices-and-fieldbus/index.md
           - Enterprise Integration: connect/enterprise/index.md
@@ -261,6 +262,7 @@ nav:
           - device.toml: hardware/device-toml.md
           - ads.toml: reference/config/ads-toml.md
           - opcua_client.toml: reference/config/opcua-client-toml.md
+          - enip.toml: reference/config/enip-toml.md
           - simulation.toml: reference/config/simulation-toml.md
           - trust-lsp.toml: reference/config/trust-lsp-toml.md
           - fleet.toml: reference/config/fleet-toml.md

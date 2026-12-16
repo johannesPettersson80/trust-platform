@@ -9,6 +9,8 @@ mod builder;
 mod compiled;
 #[cfg(test)]
 mod critical_section_tests;
+mod enip_message_subsystem;
+mod enip_subsystem;
 mod hmi_methods;
 pub(crate) mod hmi_stale;
 mod hmi_subsystem;
