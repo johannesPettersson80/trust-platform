@@ -11,13 +11,9 @@ use core::net::SocketAddrV4;
 
 use super::cause::{Cause, Failure};
 use super::client::{Carried, Ends, Event, Order};
-
-/// How long a link counts the events of a kind after it recorded one, at first: a minute, in
-/// milliseconds.
-const MINUTE: u64 = 60_000;
-
-/// The longest it counts them: an hour.
-const HOUR: u64 = 60 * MINUTE;
+use crate::throttle::{Repeats, Throttle};
+#[cfg(test)]
+use crate::throttle::{HOUR, MINUTE};
 
 /// A kind of event a link records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +84,12 @@ pub struct Record {
     pub repeats: Option<u32>,
 }
 
+impl Repeats for Record {
+    fn set_repeats(&mut self, count: u32) {
+        self.repeats = Some(count);
+    }
+}
+
 /// The events of one block's link, between the scans: what it records, at the times the runtime
 /// gives in milliseconds from a clock of its own that only goes forward.
 #[derive(Debug, Clone)]
@@ -109,7 +111,7 @@ pub struct History {
     down_since: u64,
     /// The cause of the latest failed attempt since then.
     failed: Option<Cause>,
-    throttles: [Throttle; 5],
+    throttles: [Throttle<Record>; 5],
     /// What the link recorded since the runtime last took it.
     due: Vec<Record>,
     /// The link's counters (§8 item 7).
@@ -355,86 +357,6 @@ impl History {
 
     fn offer(&mut self, record: Record, now: u64) {
         self.throttles[record.kind.index()].offer(record, now, &mut self.due);
-    }
-}
-
-/// How often a link records the events of one kind: one at once, then, for a wait of a minute,
-/// it counts those that follow, and when the wait ends records the last of them with how many
-/// came, and waits twice as long, up to an hour. A minute without one ends the doubling: when
-/// the last of them came a minute or more before the wait ended, or none came, the next is
-/// recorded at once again.
-#[derive(Debug, Clone)]
-struct Throttle {
-    /// How long the current or the next wait is.
-    wait: u64,
-    /// When the current wait ends; none while the next event is recorded at once.
-    until: Option<u64>,
-    /// The last event counted in the current wait, and how many came.
-    counted: Option<(Record, u32)>,
-    /// When the last event came.
-    last: u64,
-}
-
-impl Default for Throttle {
-    fn default() -> Self {
-        Self {
-            wait: MINUTE,
-            until: None,
-            counted: None,
-            last: 0,
-        }
-    }
-}
-
-impl Throttle {
-    /// Takes `record`, which came at `now`: recorded into `due` at once, or counted.
-    fn offer(&mut self, record: Record, now: u64, due: &mut Vec<Record>) {
-        self.flush(now, due);
-        self.last = now;
-        if self.until.is_some() {
-            let count = self.counted.as_ref().map_or(0, |(_, count)| *count);
-            self.counted = Some((record, count.saturating_add(1)));
-        } else {
-            due.push(record);
-            self.until = Some(now.saturating_add(self.wait));
-        }
-    }
-
-    /// Ends each wait that has ended by `now`, recording the last event it counted into `due`.
-    fn flush(&mut self, now: u64, due: &mut Vec<Record>) {
-        while let Some(until) = self.until
-            && now >= until
-        {
-            match self.counted.take() {
-                Some((mut record, count)) => {
-                    record.repeats = Some(count);
-                    due.push(record);
-                    if until.saturating_sub(self.last) >= MINUTE {
-                        self.end();
-                    } else {
-                        self.wait = self.wait.saturating_mul(2).min(HOUR);
-                        self.until = Some(until.saturating_add(self.wait));
-                    }
-                }
-                None => self.end(),
-            }
-        }
-    }
-
-    /// Records the last event counted in the current wait into `due` before the wait ends, with
-    /// how many came: the link records nothing after it.
-    fn finish(&mut self, due: &mut Vec<Record>) {
-        if let Some((mut record, count)) = self.counted.take() {
-            record.repeats = Some(count);
-            due.push(record);
-        }
-        self.end();
-    }
-
-    /// Ends the doubling: the next event is recorded at once.
-    fn end(&mut self) {
-        self.wait = MINUTE;
-        self.until = None;
     }
 }
 
