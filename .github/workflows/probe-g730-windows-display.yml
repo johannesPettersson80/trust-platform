@@ -1,0 +1,27 @@
+# Probe for checklist G730: whether the hosted Windows runner's desktop can be set to 1920x1080, Xvfb's screen on Linux,
+# before the acceptance journeys, so that VS Code opens its window at the size it has on Linux. A probe branch only: it
+# runs on a push to probe/g730-windows-display and on no other event.
+name: Probe G730 Windows display
+
+on:
+  push:
+    branches: [probe/g730-windows-display]
+
+permissions:
+  contents: read
+
+jobs:
+  display:
+    name: Windows desktop resolution
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: The desktop before and after Set-DisplayResolution
+        shell: pwsh
+        run: |
+          $screen = 'Add-Type -AssemblyName System.Windows.Forms; $s = [System.Windows.Forms.Screen]::PrimaryScreen; "bounds $($s.Bounds) work area $($s.WorkingArea)"'
+          "image: $env:ImageOS $env:ImageVersion"
+          "before: $(pwsh -NoProfile -Command $screen)"
+          Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue | Format-List Name, Source, Version
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          "after: $(pwsh -NoProfile -Command $screen)"
