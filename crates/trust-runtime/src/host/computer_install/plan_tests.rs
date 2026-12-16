@@ -14,6 +14,7 @@ fn inventory(releases: &[&str], runtimes: &[(&str, Option<u16>)]) -> Inventory {
             .map(|(name, port)| (name.to_string(), *port))
             .collect(),
         active: runtimes.iter().map(|(name, _)| name.to_string()).collect(),
+        web: Vec::new(),
     }
 }
 
@@ -28,7 +29,8 @@ fn the_inventory_reads_the_releases_the_link_and_each_runtimes_port() {
                   @runtimes\nplc endpoint = \"tls://0.0.0.0:9901\"\n\
                   line2 endpoint='tls://0.0.0.0:9902'\nold \nbad;name x\n\
                   @active\ntrust-runtime@plc.service loaded active running truST runtime plc\n\
-                  trust-runtime@bad;name.service loaded active running x\n@end\n";
+                  trust-runtime@bad;name.service loaded active running x\n\
+                  @web\nplc listen = \"0.0.0.0:8080\"\nline2   listen='0.0.0.0:8085'\nold\n@end\n";
     let read = Inventory::parse(output);
     assert_eq!(read.releases, ["0.45.0", "0.46.0"]);
     assert_eq!(read.current.as_deref(), Some("0.46.0"));
@@ -44,6 +46,45 @@ fn the_inventory_reads_the_releases_the_link_and_each_runtimes_port() {
     assert!(!read.has_runtime("line3"));
     // An update stops and starts only the runtimes whose service runs.
     assert_eq!(read.active, ["plc"]);
+    assert_eq!(
+        read.web,
+        [
+            (String::from("plc"), Some(8080)),
+            (String::from("line2"), Some(8085)),
+            (String::from("old"), None),
+        ]
+    );
+}
+
+#[test]
+fn a_new_runtimes_web_interface_takes_8080_first_then_the_lowest_port_no_runtime_names() {
+    // TARGET-11, "Reaching the runtime": 8080 for the computer's first runtime, then the lowest
+    // port above it that no runtime names in `[runtime.web] listen`; a runtime that names none
+    // listens on 8080, the default. Catches two runtimes on one web port, the second of which
+    // never starts (review of #1243).
+    let with_web = |runtimes: &[(&str, Option<u16>)]| Inventory {
+        runtimes: runtimes
+            .iter()
+            .map(|(name, _)| (name.to_string(), None))
+            .collect(),
+        web: runtimes
+            .iter()
+            .map(|(name, port)| (name.to_string(), *port))
+            .collect(),
+        ..Inventory::default()
+    };
+    assert_eq!(with_web(&[]).next_web_port(), 8080);
+    assert_eq!(with_web(&[("plc", None)]).next_web_port(), 8081);
+    assert_eq!(with_web(&[("plc", Some(8080))]).next_web_port(), 8081);
+    assert_eq!(
+        with_web(&[("plc", Some(8080)), ("line3", Some(8082))]).next_web_port(),
+        8081
+    );
+    assert_eq!(with_web(&[("plc", Some(9000))]).next_web_port(), 8080);
+    // A runtime of the inventory without a line of its own in `@web` listens on 8080 as well.
+    let mut older = with_web(&[("plc", Some(8081))]);
+    older.runtimes.push((String::from("line2"), None));
+    assert_eq!(older.next_web_port(), 8082);
 }
 
 #[test]
@@ -268,14 +309,7 @@ fn every_script_is_valid_shell() {
 /// A new folder of the test's own under the temporary folder.
 #[cfg(target_os = "linux")]
 fn test_folder(name: &str) -> std::path::PathBuf {
-    let folder = std::env::temp_dir().join(format!(
-        "trust-plan-{name}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let folder = trust_test_support::unique_temp_path(&format!("trust-plan-{name}"));
     std::fs::create_dir_all(&folder).unwrap();
     folder
 }

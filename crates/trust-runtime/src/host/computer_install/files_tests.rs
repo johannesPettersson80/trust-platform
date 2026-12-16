@@ -26,7 +26,7 @@ fn the_first_runtime_toml_reaches_the_network_over_tls_with_the_token() {
     // the runtime's name as the resource. Catches a loopback endpoint, which no other computer
     // reaches, a certificate path that `tls generate` does not write, and a missing token.
     let token = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
-    let file = table(&runtime_toml("plc", token, 9901));
+    let file = table(&runtime_toml("plc", token, 9901, 8080));
     assert_eq!(get(&file, &["resource", "name"]).as_str(), Some("plc"));
     assert_eq!(
         get(&file, &["runtime", "control", "endpoint"]).as_str(),
@@ -48,6 +48,11 @@ fn the_first_runtime_toml_reaches_the_network_over_tls_with_the_token() {
         get(&file, &["runtime", "tls", "key_path"]).as_str(),
         Some("/var/opt/trust/plc/.trust-runtime/tls/key.pem")
     );
+    // The web interface on 8080, its default, for the first runtime (review of #1243).
+    assert_eq!(
+        get(&file, &["runtime", "web", "listen"]).as_str(),
+        Some("0.0.0.0:8080")
+    );
     assert_eq!(
         get(&file, &["runtime", "discovery", "enabled"]).as_bool(),
         Some(true)
@@ -63,7 +68,7 @@ fn the_first_runtime_toml_reaches_the_network_over_tls_with_the_token() {
         Some("file")
     );
     // A further runtime of the computer listens on the port the install chose for it.
-    let second = table(&runtime_toml("line2", token, 9902));
+    let second = table(&runtime_toml("line2", token, 9902, 8081));
     assert_eq!(
         get(&second, &["runtime", "control", "endpoint"]).as_str(),
         Some("tls://0.0.0.0:9902")
@@ -71,6 +76,10 @@ fn the_first_runtime_toml_reaches_the_network_over_tls_with_the_token() {
     assert_eq!(
         get(&second, &["runtime", "tls", "cert_path"]).as_str(),
         Some("/var/opt/trust/line2/.trust-runtime/tls/cert.pem")
+    );
+    assert_eq!(
+        get(&second, &["runtime", "web", "listen"]).as_str(),
+        Some("0.0.0.0:8081")
     );
 }
 

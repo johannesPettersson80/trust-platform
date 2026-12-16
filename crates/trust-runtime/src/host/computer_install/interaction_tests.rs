@@ -44,3 +44,27 @@ fn an_ended_input_or_another_answer_refuses() {
     assert!(!panel.confirm_host_key("192.168.7.2", "SHA256:abc"));
     assert_eq!(panel.password("debian", "192.168.7.2"), None);
 }
+
+/// An output that the panel closed: every write fails.
+struct Closed;
+
+impl std::io::Write for Closed {
+    fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+#[test]
+fn a_question_that_the_panel_did_not_get_is_refused() {
+    // Catches a host key confirmed, or a password taken, from a line the panel wrote before it
+    // closed its end, as the answer to a question it never saw.
+    let input = b"{\"host_key\":true}\n{\"password\":\"temppwd\"}\n".as_slice();
+    let mut panel = JsonLines::new(input, Closed);
+    panel.report(&Event::Removed);
+    assert!(!panel.confirm_host_key("192.168.7.2", "SHA256:abc"));
+    assert_eq!(panel.password("debian", "192.168.7.2"), None);
+}

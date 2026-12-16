@@ -2182,6 +2182,8 @@ Requests take effect where trust-runtime's scan thread takes them. The loop answ
 
 A chip whose application region holds no program, or holds one that the chip refuses (DEPLOY-04; for example a program that calls `CURRENT_DT` on a chip without a wall clock, §5.2), runs the same loop without a program: it serves the control connection, `status` reports `stopped` without a fault, and every request answers as in the Stopped state, except that `restart` is refused with the stable code `resource_not_running` and the message `no installed program: <reason>`, which names why the chip has none. A program installed to it (§11.2) starts by `restart`, which loads it in place as above: the `restart` is refused with the reason only while the store holds no container newer than the one that the boot refused, or none at all.
 
+trust-runtime on a computer whose project folder holds no program image starts the same way (specification 11 §6.8; decision Q11, owner, 18 October 2026: a computer behaves like a chip when it is stopped, as CODESYS and TwinCAT keep their runtime up without an application), so that a computer that truST was installed on over SSH runs its runtime before the first deployment (TARGET-11). A project without `program.tpi`, or with only the bytecode engine's `program.stbc`, starts the process with its control server, its web UI and its other services and no program: `status` reports `stopped` without a fault, `program.active` answers `null`, and every request answers as in the Stopped state, except that `restart` is refused with `resource_not_running` and `no installed program: <reason>`, whose reason is the launcher's (specification 11 §6.8). A program installed to it (§11.2) starts by `restart`, which loads it as a `restart` from Stopped loads the installed program (above).
+
 ## 10. Retain and persistence
 
 The core shall continue to decide which state is retained and how cold/warm restart behaves. The storage adapter shall decide how bytes are reliably stored on the chosen medium.
@@ -2865,7 +2867,11 @@ step's progress and result (specification 25 §5.12).
   `loopback` driver, as `trust-runtime new` writes it, and a `runtime.toml` with the runtime's name; a
   control endpoint on the network, `tls://0.0.0.0:9901`, the port of a chip's control connection on the
   network (TARGET-02), for the computer's first runtime, and the lowest port above it that no runtime
-  of the computer names for each further one; the certificate that `trust-runtime tls generate` makes on the computer for its
+  of the computer names for each further one; its web interface (specification 11, `[runtime.web]`) at
+  `0.0.0.0:8080`, the default, for the computer's first runtime, and at the lowest port above 8080 that
+  no runtime of the computer names in its `[runtime.web] listen` for each further one, a runtime that
+  names none counting as 8080, so that two runtimes never take one port and the second one starts (16
+  December 2026, review of #1243); the certificate that `trust-runtime tls generate` makes on the computer for its
   addresses (specification 11 §6.8.0b; `[runtime.tls] mode = "self-managed"`); a control token, which
   grants Admin, made by the tools from their secure random source as a pairing token is, 32 bytes in
   unpadded URL-safe base64 (specification 11 §6.9.6); and discovery announced (`[runtime.discovery]
@@ -2892,7 +2898,11 @@ step's progress and result (specification 25 §5.12).
   points back to the previous release, starts the services again and fails with both versions and the
   runtime's journal, `the runtime <name> did not answer on truST <new version>, so <computer> runs truST
   <previous version> again; its journal ends:` and the lines, the computer's counterpart of a chip's
-  two firmware slots (TARGET-04). The newest release and the one before it are kept. The
+  two firmware slots (TARGET-04). A switch that fails, such as a service that `systemctl` does not
+  start, goes back the same way and fails with `switch ended with status <status> on <computer>: <its
+  error output>; <computer> runs truST <previous version> again`, so that an update never leaves the
+  runtimes stopped on the new release (16 December 2026, review of #1243); when the way back fails too,
+  the failure names both. The newest release and the one before it are kept. The
   projects and their retained values stay as they are, and each program starts as after any restart
   (STATE-08).
 - **Removal.** `Remove truST` stops and disables every runtime instance and removes the unit, the

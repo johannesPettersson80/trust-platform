@@ -23,12 +23,18 @@ pub trait Interaction {
 pub struct JsonLines<R, W> {
     input: R,
     output: W,
+    /// Whether a line could not be written: the panel closed its end.
+    closed: bool,
 }
 
 impl<R: BufRead, W: Write> JsonLines<R, W> {
     /// Reports on `output` and reads the answers from `input`.
     pub fn new(input: R, output: W) -> Self {
-        Self { input, output }
+        Self {
+            input,
+            output,
+            closed: false,
+        }
     }
 
     /// The writer, when the operation has ended.
@@ -36,13 +42,23 @@ impl<R: BufRead, W: Write> JsonLines<R, W> {
         self.output
     }
 
+    /// Writes `event`'s line. A panel that closed its end reads nothing more: the operation still
+    /// goes on to its end, so that what it sent is removed, and no line is written after that.
     fn write(&mut self, event: &Event) {
-        // A panel that closed its end reads nothing more; the operation still ends by itself.
-        let _ = writeln!(self.output, "{}", event.json_line());
-        let _ = self.output.flush();
+        if self.closed {
+            return;
+        }
+        let written =
+            writeln!(self.output, "{}", event.json_line()).and_then(|()| self.output.flush());
+        self.closed = written.is_err();
     }
 
+    /// The answer on the input's next line. A question that the panel did not get has no answer,
+    /// whatever the input holds.
     fn answer(&mut self) -> Option<Answer> {
+        if self.closed {
+            return None;
+        }
         let mut line = String::new();
         match self.input.read_line(&mut line) {
             Ok(0) | Err(_) => None,

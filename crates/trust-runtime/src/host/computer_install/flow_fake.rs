@@ -326,12 +326,7 @@ pub const OWN_KEY: &str =
 impl FakeTools {
     /// In a new folder of its own, which it removes when dropped.
     pub fn new() -> Self {
-        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let folder = std::env::temp_dir().join(format!(
-            "trust-computer-install-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let folder = trust_test_support::unique_temp_path("trust-computer-install");
         std::fs::create_dir_all(&folder).expect("a test folder");
         std::fs::write(
             folder.join("trust-runtime-linux-armhf.tar.gz"),

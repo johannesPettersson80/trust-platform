@@ -79,14 +79,7 @@ fn a_confirmed_key_is_kept_in_a_file_of_its_user_alone() {
     // TARGET-11: truST keeps the confirmed key in its own known-hosts file, `ssh/known_hosts` in
     // truST's data folder. Catches a file that other users of the computer may change, which would
     // let them plant a key.
-    let data = std::env::temp_dir().join(format!(
-        "trust-known-hosts-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let data = trust_test_support::unique_temp_path("trust-known-hosts");
     let file = known_hosts_file(&data);
     assert!(file.ends_with("ssh/known_hosts"));
     assert_eq!(read(&file), Ok(String::new()));

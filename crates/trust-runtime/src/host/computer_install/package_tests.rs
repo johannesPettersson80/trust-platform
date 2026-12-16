@@ -14,14 +14,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!(
-            "trust-package-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let folder = trust_test_support::unique_temp_path(&format!("trust-package-{name}"));
         std::fs::create_dir_all(&folder).unwrap();
         Self(folder)
     }
