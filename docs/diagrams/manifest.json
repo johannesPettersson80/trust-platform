@@ -23,6 +23,7 @@
   "docs/diagrams/architecture/runtime-cloud-planes.puml": "45235244b2b1a171f9fb2dae5b88f5ba6f4c5477f3b35c003eeb20505590f4d2",
   "docs/diagrams/architecture/runtime-enip.puml": "cc0a232db3272fb4ae2192deca29fb029fa4ffd43d60308c62a6bb130faaf9de",
   "docs/diagrams/architecture/runtime-native-execution.puml": "3638ba317f8cdc4e889dc26c85993fca2ff900c0fd5cb9d688b0b10bcefb202b",
+  "docs/diagrams/architecture/runtime-s7-client.puml": "3a7ca37419c0b0e7fa137adf737099fb6746a5e373bbd1692624550e90d04cc4",
   "docs/diagrams/architecture/runtime-tcp-client.puml": "9d217f047675955ff39323d29956f0722db757394fc243794e1a5952bbc4a141",
   "docs/diagrams/architecture/runtime-tcp-server.puml": "ddd463cba4d0a86dc1157d7999dc7cd284f3b2fb347d98f5a537506f87794756",
   "docs/diagrams/architecture/simulation-plant-system.puml": "bd32187952f40fb212aa828afa626482fc4255caf41978e68b90e90bbb4e6fcf",
