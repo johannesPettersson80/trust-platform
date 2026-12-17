@@ -337,7 +337,10 @@ fn update_on<R: Remote>(
         check(remote, io, target, password.as_deref())
     })?;
     if inventory.current.as_deref() == Some(version.as_str()) {
-        return Ok(Event::Updated { version });
+        return Ok(Event::Updated {
+            version,
+            previous: None,
+        });
     }
     let stage = stage_folder(&facts.home);
     let package = fetch_package(tools, io, platform, computer)?;
@@ -410,7 +413,10 @@ fn update_on<R: Remote>(
         )
         .map(drop)
     })?;
-    Ok(Event::Updated { version })
+    Ok(Event::Updated {
+        version,
+        previous: inventory.current,
+    })
 }
 
 /// Runs `work` as `step`: reports its start and, when it succeeds, its end.

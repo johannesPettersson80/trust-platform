@@ -8,5 +8,8 @@
   the first password. The install records the certificate in truST's known runtimes, so that
   `trust-runtime ctl --endpoint tls://…` trusts it without `--cert-sha256`. `computer update`
   switches every runtime of the computer to the tools' release and goes back when a runtime does not
-  answer, and `computer remove` removes truST and keeps the projects unless `--delete-projects` is
-  given. With `--json` each step is a JSON line, for VS Code (specification 34 TARGET-11).
+  answer; a program runs only on the release that built it, so the update ends by saying to build
+  each project with the new release and download it again, and until then each runtime waits in
+  Stopped and keeps its retained values. `computer remove` removes truST and keeps the projects
+  unless `--delete-projects` is given. Each release is installed as root's, whoever packed it. With
+  `--json` each step is a JSON line, for VS Code (specification 34 TARGET-11).

@@ -553,7 +553,8 @@ fn an_update_switches_the_running_runtimes_and_keeps_two_releases() {
     assert_eq!(
         updated,
         Event::Updated {
-            version: String::from("0.46.0")
+            version: String::from("0.46.0"),
+            previous: Some(String::from("0.45.0")),
         }
     );
     let computer = connector.computer.borrow();
@@ -666,7 +667,8 @@ fn a_computer_on_the_tools_release_is_left_as_it_is() {
     assert_eq!(
         update(&mut connector, &mut tools, &mut person, &target()),
         Ok(Event::Updated {
-            version: String::from("0.46.0")
+            version: String::from("0.46.0"),
+            previous: None,
         })
     );
     assert_eq!(started(&person), [Step::Connect, Step::SignIn, Step::Check]);

@@ -105,7 +105,8 @@ fn the_questions_and_the_ends_have_the_specifications_shapes() {
     assert_eq!(
         value(
             &Event::Updated {
-                version: String::from("0.46.0")
+                version: String::from("0.46.0"),
+                previous: Some(String::from("0.45.0")),
             }
             .json_line()
         ),

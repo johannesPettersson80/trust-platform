@@ -93,6 +93,9 @@ pub enum Event {
     Updated {
         /// The truST version the runtimes run.
         version: String,
+        /// The release the computer ran before the update, or `None` when it ran `version` already
+        /// and the update changed nothing.
+        previous: Option<String>,
     },
     /// truST is removed from the computer.
     Removed,
@@ -174,7 +177,7 @@ impl Event {
                 "token": token,
                 "version": version,
             }),
-            Self::Updated { version } => json!({"result": "updated", "version": version}),
+            Self::Updated { version, .. } => json!({"result": "updated", "version": version}),
             Self::Removed => json!({"result": "removed"}),
             Self::Failed { step, error } => {
                 json!({"result": "failed", "step": step.name(), "error": error})

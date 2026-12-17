@@ -173,7 +173,18 @@ impl Words {
             Event::Installed {
                 runtime, version, ..
             } => format!("The runtime {runtime} runs truST {version} on {computer}."),
-            Event::Updated { version } => format!("{computer} runs truST {version}."),
+            Event::Updated {
+                version,
+                previous: None,
+            } => format!("{computer} runs truST {version} already."),
+            Event::Updated {
+                version,
+                previous: Some(previous),
+            } => format!(
+                "{computer} runs truST {version}, updated from {previous}. Build each project with \
+                 truST {version} and download it again: until then its runtime waits in Stopped \
+                 and keeps its retained values."
+            ),
             Event::Removed => match self.operation {
                 Operation::Remove {
                     delete_projects: true,

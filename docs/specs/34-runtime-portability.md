@@ -2945,7 +2945,11 @@ step's progress and result (specification 25 §5.12).
   library check's refusal (STATE-08), until the project, built with the new release, is installed
   again, which a `warm` restart then starts with the retained values, as an updated CODESYS or
   TwinCAT runtime waits for its application to be downloaded again. Such a runtime answers `status`,
-  so the update does not go back for it (17 December 2026, checklist G768).
+  so the update does not go back for it (17 December 2026, checklist G768). The end of an update that
+  switched the release says so: `<computer> runs truST <version>, updated from <previous version>.
+  Build each project with truST <version> and download it again: until then its runtime waits in
+  Stopped and keeps its retained values.`; one that found the tools' release changed nothing and
+  ends with `<computer> runs truST <version> already.`
 - **Removal.** `Remove truST` stops and disables every runtime instance and removes the unit, the
   releases and the link. The projects under `/var/opt/trust/`, their retained values and the user
   `trust` stay, unless the user chooses `Remove truST and its projects` (`--delete-projects`), which

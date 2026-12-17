@@ -174,14 +174,36 @@ fn a_removal_says_whether_the_projects_stay() {
         delete,
         "truST is removed from 192.168.7.2, with the projects and their retained values.\n"
     );
+}
+
+#[test]
+fn an_update_that_switched_the_release_says_to_download_each_project_again() {
+    // TARGET-11, "Update": a program built with the earlier release waits Stopped until its project,
+    // built with the new release, is downloaded again (17 December 2026, checklist G768), so the
+    // end of an update that switched the release says so; one that found the tools' release
+    // changed nothing and says that. Catches an update that ends as if the programs ran on, and
+    // the reminder on a computer whose programs were never stopped.
     assert_eq!(
         end_text(
             &words(Operation::Update),
             &Event::Updated {
-                version: String::from("0.46.0")
+                version: String::from("0.46.0"),
+                previous: Some(String::from("0.45.0")),
             }
         ),
-        "192.168.7.2 runs truST 0.46.0.\n"
+        "192.168.7.2 runs truST 0.46.0, updated from 0.45.0. Build each project with truST 0.46.0 \
+         and download it again: until then its runtime waits in Stopped and keeps its retained \
+         values.\n"
+    );
+    assert_eq!(
+        end_text(
+            &words(Operation::Update),
+            &Event::Updated {
+                version: String::from("0.46.0"),
+                previous: None,
+            }
+        ),
+        "192.168.7.2 runs truST 0.46.0 already.\n"
     );
 }
 
