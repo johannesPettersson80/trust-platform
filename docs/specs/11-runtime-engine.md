@@ -3736,6 +3736,68 @@ configuration, not an instruction, and does not count. Until 27 November 2026 se
 `trust-lsp.toml` files named `unix:///tmp/trust-debug.sock`, a socket that no runtime of theirs
 bound.
 
+##### 6.8.0b Control from another computer (`tls://`)
+
+A runtime on a computer is reached from another computer at a `tls://` control endpoint, so that the
+tools reach it as they reach a chip on the network (specification 34 ARCH-12 and TARGET-11; owner,
+16 December 2026, on the installation over SSH: "Reachable from VS Code at once"). `unix://` and
+`tcp://` stay this computer's own: a `tcp://` endpoint admits a loopback address only (6.9.5).
+
+- **Grammar.** `tls://` is followed by a numeric IPv4 address or a bracketed IPv6 address and a
+  required port, under the rules of `tcp://` except that any address is admitted: a loopback
+  address, one of the computer's own addresses, or the unspecified `0.0.0.0` or `[::]`, which
+  listens on every interface.
+- **What it needs.** `[runtime.tls]` with a `mode` other than `disabled` and its certificate and key,
+  and `[runtime.control] auth_token`. A configuration that names a `tls://` endpoint without them is
+  refused at load, with `a tls:// control endpoint needs [runtime.tls] with a certificate and a key`
+  or `a tls:// control endpoint needs [runtime.control] auth_token`.
+- **Credentials.** Every request on a `tls://` endpoint needs a credential: the control token, which
+  grants Admin, or a pairing token, which grants its role (6.9.6). A request without one is refused
+  with `missing_auth_token`; the role that rule 4 of 6.9.6 grants a client without credentials
+  never applies to it.
+- **The connection.** TLS 1.3 or 1.2, with the crypto provider and key exchanges of `[runtime.tls]`
+  (X25519MLKEM768 first) and its certificate. Inside it runs the control protocol of every other
+  link, line for line. A connection whose handshake fails is closed; it reaches no request handler.
+- **The client.** `trust-runtime ctl --endpoint tls://<host>:<port>` takes a host name as well as an
+  address. With `--cert-sha256 <64 hexadecimal digits>`, or `TRUST_CTL_CERT_SHA256`, the client
+  trusts exactly the certificate whose DER bytes have that SHA-256 sum, compared without case, and
+  checks nothing else of it, as a self-signed certificate needs; any other certificate is refused
+  with `the runtime's certificate is <sum>, not the expected <sum>; check the computer before you
+  trust it`. Without a sum, the client pins the sum that truST's known runtimes record for the
+  endpoint (below), and without that too it verifies the certificate against the computer's trusted
+  root certificates and the host name, as HTTPS does. The token is sent as on `tcp://`. Every tool
+  of truST reaches a `tls://` runtime through this one client, so the language server, VS Code's
+  panels, the debugger and Control Studio pin the recorded sum as `ctl` does, and a runtime that an
+  install over SSH recorded is reached without its sum being typed (17 December 2026).
+- **On the runtime's own computer.** The endpoint file (6.8.0a) of a runtime at a `tls://`
+  endpoint also names its certificate's SHA-256 sum as `cert_sha256`, 64 lowercase hexadecimal
+  digits; the file keeps `schema_version` 1, whose readers pass over a field they do not know.
+  `ctl endpoint --json` prints `"cert_sha256"`, `null` for another endpoint. A client that takes its
+  endpoint from the endpoint file pins that sum, and where the endpoint names the unspecified
+  address it connects to the loopback address of the same family: `127.0.0.1` for `0.0.0.0`,
+  `[::1]` for `[::]`. Its requests come from a loopback address, so they are on the same host
+  (6.9.5).
+- **Known runtimes.** truST keeps the certificates of the runtimes that the user trusts in
+  `tls/known_runtimes` of truST's data folder (specification 44 §4.6), as SSH keeps host keys in
+  `known_hosts` and CODESYS the certificates of its devices in its certificate store: one runtime
+  per line, its endpoint, `tls://<host>:<port>`, a space and its certificate's SHA-256 sum in 64
+  hexadecimal digits. An empty line, a line that begins with `#` and a line of another shape are
+  passed over. A client pins the sum of the last line whose endpoint is the one it was given, both
+  compared in lower case. The install of a runtime over SSH (specification 34 TARGET-11) records
+  its line in place of the lines that name its endpoint, or at the end, and the removal of truST
+  from a computer deletes the lines whose endpoint's host is that computer, compared in lower case
+  and without the brackets of an IPv6 address; every other line stays as it is. The file and its
+  folder are made where they are missing, and the file is written whole, to a temporary file that
+  then replaces it (17 December 2026, G747c).
+- **Its certificate.** `trust-runtime tls generate --project <dir>` makes a self-signed certificate
+  for the runtime: a new ECDSA P-256 key, valid for ten years from the day before it is made, naming
+  as subject alternative names the computer's host name, `localhost` and the addresses that
+  `--address` names. It writes `<dir>/.trust-runtime/tls/cert.pem` and `key.pem`, the key readable
+  by its owner alone (mode 0600 on Unix-like systems), refuses to replace either file unless
+  `--force` is given, and prints the certificate's SHA-256 sum as 64 lowercase hexadecimal digits on
+  a line of its own, so that a tool can pin it. `[runtime.tls]` names the two files with
+  `mode = "self-managed"`.
+
 ##### 6.8.1 Scriptable control client
 
 `trust-runtime ctl` exchanges one newline-delimited JSON request and response
@@ -8663,7 +8725,8 @@ authorization failure.
 
 The control endpoint grammar is exact and whitespace-sensitive. `tcp://` is
 followed by a numeric IPv4 or bracketed IPv6 socket address with a required
-port, and only a loopback IP is admitted. Hostnames, non-loopback addresses,
+port, and only a loopback IP is admitted; `tls://` admits any address (6.8.0b).
+Hostnames, non-loopback `tcp://` addresses,
 missing ports, trailing text, case variants, and leading/trailing whitespace
 reject before binding. On Unix, `unix://` is followed by a nonempty socket
 path; no implicit default path is created. Endpoint accessors preserve the

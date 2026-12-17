@@ -322,7 +322,7 @@ fn validate_requested_port(port: u16, used: &BTreeSet<u16>, label: &str) -> anyh
 
 fn control_port_from_endpoint(endpoint: &str) -> Option<u16> {
     match ControlEndpoint::parse(endpoint).ok()? {
-        ControlEndpoint::Tcp(address) => Some(address.port()),
+        ControlEndpoint::Tcp(address) | ControlEndpoint::Tls(address) => Some(address.port()),
         #[cfg(unix)]
         ControlEndpoint::Unix(_) => None,
     }

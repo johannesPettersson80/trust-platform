@@ -43,6 +43,10 @@ pub mod bundle_builder;
 #[cfg(feature = "full")]
 #[path = "host/bundle_template.rs"]
 pub mod bundle_template;
+/// Installing truST's runtime on a Linux computer over SSH (specification 34 TARGET-11).
+#[cfg(feature = "full")]
+#[path = "host/computer_install/mod.rs"]
+pub mod computer_install;
 /// Runtime bundle configuration.
 #[cfg(feature = "full")]
 pub mod config;

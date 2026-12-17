@@ -115,12 +115,17 @@ pub enum Command {
         /// Project folder directory (to read control endpoint).
         #[arg(long = "project", alias = "bundle", global = true)]
         project: Option<PathBuf>,
-        /// Control endpoint (tcp://host:port, unix://path or serial://port for a chip on USB).
+        /// Control endpoint (tcp://host:port, tls://host:port for a runtime on another computer,
+        /// unix://path or serial://port for a chip on USB).
         #[arg(long, global = true)]
         endpoint: Option<String>,
         /// Control auth token (overrides project value).
         #[arg(long, global = true, allow_hyphen_values = true)]
         token: Option<String>,
+        /// SHA-256 sum of the certificate of a tls:// endpoint, 64 hexadecimal digits: the client
+        /// trusts exactly that certificate (also TRUST_CTL_CERT_SHA256).
+        #[arg(long = "cert-sha256", global = true)]
+        cert_sha256: Option<String>,
         #[command(subcommand)]
         action: ControlAction,
     },
@@ -420,6 +425,22 @@ pub enum Command {
     Firmware {
         #[command(subcommand)]
         action: FirmwareAction,
+    },
+    /// Install, update or remove truST on a Linux computer over SSH (specification 34 TARGET-11).
+    #[command(
+        after_help = "Examples:\n  trust-runtime computer install --ssh debian@192.168.7.2\n  trust-runtime computer install --ssh pi@192.168.1.20 --name line2 --from ./trust-runtime-linux-arm64.tar.gz\n  trust-runtime computer update --ssh debian@192.168.7.2\n  trust-runtime computer remove --ssh debian@192.168.7.2\n\nThen reach the runtime with the endpoint and the token that the install printed:\n  trust-runtime ctl --endpoint tls://192.168.7.2:9901 --token <token> status"
+    )]
+    Computer {
+        #[command(subcommand)]
+        action: ComputerAction,
+    },
+    /// Make the certificate of a runtime's tls:// control endpoint (specification 11 6.8.0b).
+    #[command(
+        after_help = "Examples:\n  trust-runtime tls generate --project ./my-plc --address 192.168.7.2\n\nThen name the files in runtime.toml ([runtime.tls] mode = \"self-managed\") and reach the runtime from another computer:\n  trust-runtime ctl --endpoint tls://192.168.7.2:4850 --cert-sha256 <sum that tls generate printed> status"
+    )]
+    Tls {
+        #[command(subcommand)]
+        action: TlsAction,
     },
 }
 

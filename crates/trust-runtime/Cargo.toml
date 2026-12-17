@@ -64,6 +64,7 @@ dialoguer = { workspace = true, optional = true }
 indicatif = { workspace = true, optional = true }
 owo-colors = { workspace = true, optional = true }
 time = { workspace = true, optional = true }
+rcgen = { workspace = true, optional = true }
 rapier3d = { workspace = true, optional = true }
 # The USB and serial sources of the one search list devices without opening them.
 nusb = { workspace = true, optional = true }
@@ -94,6 +95,8 @@ tar = { version = "0.4.44", default-features = false, optional = true }
 trust-signer = { workspace = true, optional = true }
 signal-hook = { version = "0.4.5", optional = true }
 rustls = { version = "0.23.45", optional = true }
+# The SSH client of the computer install (specification 34 TARGET-11).
+russh = { workspace = true, optional = true }
 # rustls's certificate library. rustls passes on its errors for the certificate rules that rustls
 # has no error of its own for, and OpenOT persistence names them by type (specification 33), so it
 # must be the version that rustls takes. Its key is its library's name, `webpki`, as the sources
@@ -263,7 +266,9 @@ full = [
     "dep:tar",
     "dep:signal-hook",
     "dep:rustls",
+    "dep:russh",
     "dep:rustls-native-certs",
+    "dep:rcgen",
     "dep:tiverse-mmap",
     "dep:region",
     "dep:open-ot-definition",

@@ -66,13 +66,15 @@ pub fn reply_wait(kind: &str) -> Duration {
 /// connection attempt of at most [`CONNECT_WAIT`], then reads and writes of at most [`REPLY_WAIT`]
 /// each and response lines of at most [`MAX_RESPONSE_BYTES`]. The client connects itself, so that a
 /// failed connection keeps the operating system's error ([`ConnectFailed`]), and its errors name
-/// the endpoint as `tcp://<address>` or `unix://<path>` (specification 11, 6.8.1).
+/// the endpoint as `tcp://<address>` or `unix://<path>` (specification 11, 6.8.1). A `tls://`
+/// endpoint is refused: it is not a socket of this computer.
 ///
 /// # Errors
 /// The connection failed, or the socket refused its timeout.
 pub fn connect(endpoint: &ControlEndpoint, auth: Option<&str>) -> anyhow::Result<ControlClient> {
     let name = match endpoint {
         ControlEndpoint::Tcp(addr) => format!("tcp://{addr}"),
+        ControlEndpoint::Tls(addr) => format!("tls://{addr}"),
         #[cfg(unix)]
         ControlEndpoint::Unix(path) => format!("unix://{}", path.display()),
     };
@@ -85,6 +87,16 @@ pub fn connect(endpoint: &ControlEndpoint, auth: Option<&str>) -> anyhow::Result
             std::net::TcpStream::connect_timeout(addr, CONNECT_WAIT).map_err(failed)?,
             auth,
         ),
+        // A runtime that another computer reaches over TLS is no socket of this computer: its
+        // certificate is pinned or verified by the TLS client of the shared control client, which
+        // this function does not use (specification 11, 6.8.0b).
+        ControlEndpoint::Tls(_) => {
+            return Err(failed(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a tls:// endpoint is reached through the TLS client, not through a socket of this computer",
+            ))
+            .into());
+        }
         #[cfg(unix)]
         ControlEndpoint::Unix(path) => ControlClient::from_stream(
             std::os::unix::net::UnixStream::connect(path).map_err(failed)?,

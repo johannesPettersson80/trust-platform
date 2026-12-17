@@ -30,6 +30,7 @@ pub mod search;
 mod signal_handlers;
 mod status_handlers;
 mod stdio;
+mod tls_transport;
 mod transfer_handlers;
 mod transport;
 mod types;
@@ -275,12 +276,24 @@ pub fn offline_fleet_topology_json(project_root: &Path) -> Result<serde_json::Va
 #[derive(Debug, Clone)]
 pub enum ControlEndpoint {
     Tcp(SocketAddr),
+    /// A runtime that another computer reaches over TLS, at any address (specification 11,
+    /// 6.8.0b). `tcp://` admits a loopback address alone.
+    Tls(SocketAddr),
     #[cfg(unix)]
     Unix(PathBuf),
 }
 
 impl ControlEndpoint {
     pub fn parse(text: &str) -> Result<Self, RuntimeError> {
+        if let Some(rest) = text.strip_prefix("tls://") {
+            // The grammar of `tcp://`, a numeric address and a required port, with any address:
+            // a loopback one, one of the computer's own, or `0.0.0.0` and `[::]` for every
+            // interface (specification 11, 6.8.0b).
+            let addr = rest.parse::<SocketAddr>().map_err(|err| {
+                RuntimeError::ControlError(format!("invalid tls endpoint: {err}").into())
+            })?;
+            return Ok(Self::Tls(addr));
+        }
         if let Some(rest) = text.strip_prefix("tcp://") {
             let addr = rest.parse::<SocketAddr>().map_err(|err| {
                 RuntimeError::ControlError(format!("invalid tcp endpoint: {err}").into())
@@ -544,7 +557,19 @@ impl ControlServer {
         endpoint: ControlEndpoint,
         state: Arc<ControlState>,
     ) -> Result<Self, RuntimeError> {
-        let served = transport::spawn_control_server(&endpoint, state.clone())?;
+        Self::start_with_tls(endpoint, state, None)
+    }
+
+    /// [`Self::start`] for an endpoint that may be `tls://`: `tls` is the TLS of the server, built
+    /// from the materials of `[runtime.tls]`, which a `tls://` endpoint needs and no other endpoint
+    /// uses (specification 11, 6.8.0b). The server refuses to serve a `tls://` endpoint without it,
+    /// and without a state that requires the control token for every request.
+    pub fn start_with_tls(
+        endpoint: ControlEndpoint,
+        state: Arc<ControlState>,
+        tls: Option<Arc<rustls::ServerConfig>>,
+    ) -> Result<Self, RuntimeError> {
+        let served = transport::spawn_control_server(&endpoint, state.clone(), tls)?;
         Ok(Self {
             endpoint: served.endpoint,
             state,
@@ -792,3 +817,6 @@ fn parse_value(text: &str) -> Result<Value, RuntimeError> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tls_endpoint_tests;

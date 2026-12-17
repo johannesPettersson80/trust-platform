@@ -1,6 +1,6 @@
 # truST Runtime Portability Specification
 
-- **Version:** 0.83 — a computer runs on a 32-bit ARMv7 CPU too, Linux on `armhf` (COMPAT-02; specification 44 §4.4); after 0.82 — a chip that cannot read its newest settings record, a sector of its settings or a trusted key admits no program, keeps the record's control token and does not take the older record (TARGET-02; specification 44 §5.11); after 0.81 — a trusted key of `[signing] trusted_keys` is 64 hexadecimal digits or 128, a signer's Ed25519 and SLH-DSA keys (TARGET-02; specification 44 §5.11); after 0.80 — a computer writes its retain file on a writer thread, so no scan waits for the storage (§10; specification 11 §6.7); after 0.79 — `SIZEOF` counts a structure's padding to natural alignment, as the block keeps it (MEM-12; specification 29 §1); after 0.78 — the deployment record's version 4 carries the flight recorder's cycles to a chip (§5.1.1, section 10); after 0.77 — a periodic task is due at its start, registration time being its first nominal deadline (SCHED-05); after 0.76 — the deployment record's version 3 lists the Rust crates of the program image (§5.1.1, section 9); after 0.75 — a `pair.service` writes the pairing record between scans as a claim does (Appendix D.2); after 0.74 — the C6's RAM code holds the scan path and no more (Appendix D.2); after 0.73 — a compiled program image imports nothing, so the bytecode engine's built-in import contracts are gone (§5.2.1, LOAD-06); after 0.72 — identify as a shared component, in every state of the resource (SERVICE-07) (0.71: a chip takes its checkpoint buffer at boot and lends it to each program, and a dropped network driver gives its socket back once its connection has ended).
+- **Version:** 0.84 — the tools install truST on a Linux computer over SSH, found by the one search, and update and remove it (TARGET-11); after 0.83 — a computer runs on a 32-bit ARMv7 CPU too, Linux on `armhf` (COMPAT-02; specification 44 §4.4); after 0.82 — a chip that cannot read its newest settings record, a sector of its settings or a trusted key admits no program, keeps the record's control token and does not take the older record (TARGET-02; specification 44 §5.11); after 0.81 — a trusted key of `[signing] trusted_keys` is 64 hexadecimal digits or 128, a signer's Ed25519 and SLH-DSA keys (TARGET-02; specification 44 §5.11); after 0.80 — a computer writes its retain file on a writer thread, so no scan waits for the storage (§10; specification 11 §6.7); after 0.79 — `SIZEOF` counts a structure's padding to natural alignment, as the block keeps it (MEM-12; specification 29 §1); after 0.78 — the deployment record's version 4 carries the flight recorder's cycles to a chip (§5.1.1, section 10); after 0.77 — a periodic task is due at its start, registration time being its first nominal deadline (SCHED-05); after 0.76 — the deployment record's version 3 lists the Rust crates of the program image (§5.1.1, section 9); after 0.75 — a `pair.service` writes the pairing record between scans as a claim does (Appendix D.2); after 0.74 — the C6's RAM code holds the scan path and no more (Appendix D.2); after 0.73 — a compiled program image imports nothing, so the bytecode engine's built-in import contracts are gone (§5.2.1, LOAD-06); after 0.72 — identify as a shared component, in every state of the resource (SERVICE-07) (0.71: a chip takes its checkpoint buffer at boot and lends it to each program, and a dropped network driver gives its socket back once its connection has ended).
 - **Date:** 25 October 2026
 - **Repository:** `johannesPettersson80/trust-platform`
 - **Reviewed baseline:** `main` at `be8d81a4a7ab16ca7554b8be0f4723161ec1a47b`
@@ -2182,6 +2182,8 @@ Requests take effect where trust-runtime's scan thread takes them. The loop answ
 
 A chip whose application region holds no program, or holds one that the chip refuses (DEPLOY-04; for example a program that calls `CURRENT_DT` on a chip without a wall clock, §5.2), runs the same loop without a program: it serves the control connection, `status` reports `stopped` without a fault, and every request answers as in the Stopped state, except that `restart` is refused with the stable code `resource_not_running` and the message `no installed program: <reason>`, which names why the chip has none. A program installed to it (§11.2) starts by `restart`, which loads it in place as above: the `restart` is refused with the reason only while the store holds no container newer than the one that the boot refused, or none at all.
 
+trust-runtime on a computer whose project folder holds no program image starts the same way (specification 11 §6.8; decision Q11, owner, 18 October 2026: a computer behaves like a chip when it is stopped, as CODESYS and TwinCAT keep their runtime up without an application), so that a computer that truST was installed on over SSH runs its runtime before the first deployment (TARGET-11). A project without `program.tpi`, or with only the bytecode engine's `program.stbc`, starts the process with its control server, its web UI and its other services and no program: `status` reports `stopped` without a fault, `program.active` answers `null`, and every request answers as in the Stopped state, except that `restart` is refused with `resource_not_running` and `no installed program: <reason>`, whose reason is the launcher's (specification 11 §6.8). A program installed to it (§11.2) starts by `restart`, which loads it as a `restart` from Stopped loads the installed program (above).
+
 ## 10. Retain and persistence
 
 The core shall continue to decide which state is retained and how cold/warm restart behaves. The storage adapter shall decide how bytes are reliably stored on the chosen medium.
@@ -2680,7 +2682,7 @@ the loop built, the program loaded and started or refused with its reason. A fir
 or hangs before that is reset by the watchdog, and the boot loader then marks it `Aborted` and boots
 the firmware before it, which reports the version it rolled back. `capabilities` reports a chip's
 `firmware`: `{"slot", "version", "confirmed", "rolled_back"}` (specification 11); a computer reports
-`null`, because its truST is updated by installing truST on it, and refuses `transfer.begin {"for":
+`null`, because its truST is updated by installing truST on it (TARGET-11), and refuses `transfer.begin {"for":
 "firmware"}` and `firmware.install` with `unsupported request`. `trust-runtime ctl firmware <image>`
 (specification 11 §6.8.1) runs the update: it reads `capabilities` and `status` first and refuses a
 runtime without firmware slots and one whose program is not stopped before anything is uploaded,
@@ -2775,6 +2777,184 @@ from the same version as trust-runtime, with SHA-256 sums (owner, 16 October 202
 want read out protection, i want to be able to see the code" (16 October 2026). truST does not
 enable read-out protection, flash encryption or secure boot on any chip; a debug probe can read the
 firmware and the installed program.
+
+**TARGET-11 — Installing truST on a computer.** `trust-runtime computer install` and the hardware
+canvas install truST's runtime on a Linux computer over SSH, and later update and remove it, so that a
+computer is set up the way a chip is (TARGET-04), from the tools and without a terminal (owner,
+16 December 2026: "Shall we not fix the installation over ssh thru vscode?"). The computers source of
+the one search finds the computer (specification 11, "Computers"); an address is typed only for a
+computer that the search does not find. Rust performs every step; the panel starts it and shows each
+step's progress and result (specification 25 §5.12).
+
+- **Computers.** Linux with systemd and an SSH server, on x86-64 (`linux-x64`), 64-bit ARM
+  (`linux-arm64`) or 32-bit ARMv7 with the 32 double-precision registers of VFPv3-D32 (`linux-armhf`,
+  COMPAT-02), with glibc 2.28 or newer (specification 24). Before it writes anything, the install
+  reads the computer's architecture (`uname -m`) and the width of its programs (`getconf LONG_BIT`),
+  `/etc/os-release`, its glibc version, `/proc/cpuinfo` on ARMv7 (`vfpd32`), whether systemd runs,
+  and the free space under `/opt`, under `/var` and in the signing-in user's home folder, where the
+  package arrives. `x86_64` takes `linux-x64` and `aarch64` `linux-arm64`; a 64-bit ARM kernel that
+  runs 32-bit programs, as Raspberry Pi OS's 32-bit edition does, takes `linux-armhf`, since every
+  64-bit ARM CPU has the 32 registers of VFPv3-D32, and so does `armv8l`; `armv7l` takes
+  `linux-armhf` when its CPU features name `vfpd32`. The install refuses a computer outside these
+  with the first of these reasons that applies:
+  - `this computer's CPU is <architecture>; truST runs on x86-64, 64-bit ARM and 32-bit ARMv7`, with
+    the architecture as `uname -m` prints it, or `x86_64 with 32-bit programs`;
+  - `this computer's CPU has 16 double-precision registers; truST's ARMv7 runtime needs the 32 of
+    VFPv3-D32`;
+  - `this computer has no glibc; truST needs glibc 2.28 or newer`, or `this computer has glibc
+    <version>; truST needs 2.28 or newer`;
+  - `this computer does not run systemd; truST's service needs it`;
+  - `this computer has <free> MiB free under <folder>; truST needs <needed> MiB there`, with 256 MiB
+    under `/opt`, 64 MiB under `/var` and 128 MiB under the home folder, which the reason names by its
+    path; the free space is rounded down, and a folder that does not exist yet is measured at its
+    nearest existing parent.
+
+  A Windows or macOS computer is installed with the release's own installer.
+- **Signing in.** SSH with a user name and a password, or with a key that the computer already
+  accepts: truST's own key (below), a key of the user's SSH agent on Linux and macOS, or a key file
+  that `--key` names. At the first connection the tools show the computer's host-key fingerprint as
+  `ssh` prints it, `SHA256:` and the unpadded base64 of the SHA-256 of the key, and the user confirms
+  it; truST keeps the confirmed key in its own known-hosts file, `ssh/known_hosts` in truST's data
+  folder (specification 44 §4.6), in OpenSSH's format. A later connection whose key differs is
+  refused, never accepted silently: `<computer>'s host key is <fingerprint>, not <known fingerprint>
+  as truST knows it; check the computer, and if it was set up anew, remove its line from
+  <known-hosts file>`. After a sign-in with the password, the install adds truST's key to that user's
+  `~/.ssh/authorized_keys` with the comment `truST <name of this computer>`, so that an update and a
+  removal need no password; an update signed in with the password adds it the same way. truST's key is an Ed25519 key, `ssh/id_ed25519` in truST's data folder,
+  made at its first use and readable by its user alone. The password serves the sign-in and `sudo`
+  during this one operation; it is never stored, never written to a log or a file, never put on a
+  command line, and never sent anywhere else. A host key that the user does not confirm ends the
+  operation with `the host key of <computer> was not confirmed, so truST did not sign in`; a password
+  that is not given ends it with `no password was given for <user> on <computer>`, and one that the
+  computer refuses with `<computer> refused the password of <user>`. The tools' SSH client checks
+  the computer's Ed25519 host key, the one that OpenSSH makes by default, and signs in with Ed25519
+  keys; a key file or an agent key of another type is passed over, so that the password is asked
+  for. A computer that does not answer within 10 seconds is refused with `<computer> does not
+  answer on port <port>`, and a command on the computer that has not ended after 10 minutes ends
+  its step with `<computer> did not finish <command> within 10 minutes` (17 December 2026, G747b).
+- **Root rights.** The software, the service user and the service need root: the install uses
+  `sudo`, with the same password where `sudo` asks for one, or the root account when the user signs in
+  as root. A user whom `sudo` refuses, or a computer without `sudo`, is refused with `sudo on <computer> refused <user>; sign in as a
+  user who may use sudo, or as root`.
+- **What is installed.** The runtime package of the tools' own release (TARGET-05),
+  `trust-runtime-<platform>.tar.gz`, downloaded from that release into `packages/v<version>/` of
+  truST's data folder, or taken from a file that `--from` names, for a computer or a tools' computer
+  without the internet; the release's `SHA256SUMS` then lies beside that file. Its SHA-256 sum is
+  checked against the release's `SHA256SUMS` before it is sent and again on the computer after it
+  arrived; a sum that differs stops the install before anything is unpacked, with `<package> has the
+  SHA-256 <sum>; the release lists <sum>`. A release whose `SHA256SUMS` lists no package for the
+  computer's platform stops it with `the release v<version> lists no <package>`, and a file of
+  `--from` that is the package of another platform with `<computer> needs <package>, not <file>`. The
+  package is unpacked into `/opt/trust/releases/<version>/`, and `/usr/local/bin/trust-runtime` is a
+  link to its `trust-runtime`; before the release is put in place there, its `trust-runtime --version`
+  must print `trust-runtime <version>`, the tools' release, or the install stops with `<package> holds
+  <what it printed>, not trust-runtime <version>`. No compiler is installed: the tools build a program for the computer's CPU
+  (`trust-runtime build --target`, specification 44 §4.4) and deploy it, as CODESYS and TwinCAT build
+  on the engineering computer. The toolchain bundle can still be installed on a computer by hand
+  (specification 44 §4.6).
+- **The service.** A system user `trust`, without a login shell or a password, owns the runtimes'
+  data. Each runtime is one instance of the unit `trust-runtime@<runtime>.service`, which runs
+  `trust-runtime run --project /var/opt/trust/<runtime> --restart warm` as `trust`, starts at boot and
+  is started again when it stops. Several runtimes on one computer are several instances (ARCH-15).
+  A runtime's name, `--name`, is 1 to 32 ASCII letters, digits and underscores beginning with a letter,
+  `plc` when none is given; it names the instance, the project folder and the resource. A name that a
+  runtime of the computer has is refused with `a runtime named <name> is installed on <computer>;
+  choose another name, or update truST there`. A further runtime runs the computer's release, so a
+  computer that has another release than the tools' refuses it with `<computer> runs truST <its
+  version>, and these tools install <version>; update truST on <computer> first`. The unit
+  grants what truST's I/O drivers need and no more: real-time priority and locked memory
+  (`CAP_SYS_NICE`, `CAP_IPC_LOCK`), raw Ethernet for EtherCAT (`CAP_NET_RAW`) and server ports below
+  1024, such as Modbus TCP's 502 (`CAP_NET_BIND_SERVICE`); `trust` joins the groups of the computer's
+  serial ports and GPIO lines (`dialout`, `gpio`) where they exist. The project folder, its
+  `.trust-runtime/` and its retained values belong to `trust`, readable by the group `trust`, so a user
+  of the computer in that group may use `trust-runtime ctl` on the runtime.
+- **Reaching the runtime.** The install writes the runtime's first project: an `io.toml` with the
+  `loopback` driver, as `trust-runtime new` writes it, and a `runtime.toml` with the runtime's name; a
+  control endpoint on the network, `tls://0.0.0.0:9901`, the port of a chip's control connection on the
+  network (TARGET-02), for the computer's first runtime, and the lowest port above it that no runtime
+  of the computer names for each further one; its web interface (specification 11, `[runtime.web]`) at
+  `0.0.0.0:8080`, the default, for the computer's first runtime, and at the lowest port above 8080 that
+  no runtime of the computer names in its `[runtime.web] listen` for each further one, a runtime that
+  names none counting as 8080, so that two runtimes never take one port and the second one starts (16
+  December 2026, review of #1243); the certificate that `trust-runtime tls generate` makes on the computer for its
+  addresses (specification 11 §6.8.0b; `[runtime.tls] mode = "self-managed"`); a control token, which
+  grants Admin, made by the tools from their secure random source as a pairing token is, 32 bytes in
+  unpadded URL-safe base64 (specification 11 §6.9.6); and discovery announced (`[runtime.discovery]
+  enabled = true`, `advertise = true`). Its other settings are those that `trust-runtime new` writes,
+  which the runtime's loader needs in every `runtime.toml`: the log at `info`, retained values in
+  `retain.bin`, saved every second, the watchdog off and the fault policy `halt` (17 December 2026).
+  The runtime runs without a program until the tools deploy
+  one, as a chip does (§9, §11.2). The install hands the certificate's SHA-256 sum and the token to the
+  tools: the panel keeps the token in VS Code's secret storage (specification 25 §5.2) and trusts that
+  certificate for that runtime alone, so the first connection has no certificate warning. The install
+  changes no firewall; a port that does not answer is reported as `<computer> does not answer on port
+  <port>; a firewall on it may block the port`.
+- **Ready.** The install starts the service and waits at most 30 seconds until the runtime answers
+  `status` over its network endpoint with the token, then reports the runtime's version and its
+  control endpoint, and the tools add the runtime to the fleet. A service that does not start is
+  reported with the last 20 lines of its journal: `the runtime <name> did not start on <computer>; its
+  journal ends:` and the lines. A runtime that answers `status` on the computer, asked as the user
+  `trust` through its endpoint file, but not over the network, is reported as not answering on its
+  port (above).
+- **Update** (TARGET-05). A computer that runs the tools' release already is left as it is, and the
+  update ends with `updated` and that version: no runtime is stopped. Otherwise the tools' release is
+  unpacked into its own folder beside the running one.
+  The install stops the service of each runtime that runs, points `/usr/local/bin/trust-runtime` at
+  the new release, starts those services again, and waits at most 30 seconds until each of those
+  runtimes answers `status` on the computer, asked as the user `trust` through its project's endpoint file (specification 11 §6.8.0a);
+  a service started after the switch runs the new release. When a runtime does not answer, the install
+  points back to the previous release, starts the services again and fails with both versions and the
+  runtime's journal, `the runtime <name> did not answer on truST <new version>, so <computer> runs truST
+  <previous version> again; its journal ends:` and the lines, the computer's counterpart of a chip's
+  two firmware slots (TARGET-04). A switch that fails, such as a service that `systemctl` does not
+  start, goes back the same way and fails with `switch ended with status <status> on <computer>: <its
+  error output>; <computer> runs truST <previous version> again`, so that an update never leaves the
+  runtimes stopped on the new release (16 December 2026, review of #1243); when the way back fails too,
+  the failure names both. The newest release and the one before it are kept. The
+  projects and their retained values stay as they are, and each program starts as after any restart
+  (STATE-08).
+- **Removal.** `Remove truST` stops and disables every runtime instance and removes the unit, the
+  releases and the link. The projects under `/var/opt/trust/`, their retained values and the user
+  `trust` stay, unless the user also chooses `Delete the projects and retained values`, which removes
+  them too.
+- **Command line.** `trust-runtime computer install --ssh <user>@<computer>[:<port>] [--name
+  <runtime>] [--from <package>] [--key <file>]` installs a runtime, `computer update --ssh
+  <user>@<computer>[:<port>] [--from <package>] [--key <file>]` updates truST on the computer, and
+  `computer remove --ssh <user>@<computer>[:<port>] [--key <file>] [--delete-projects]` removes it.
+  Each prints every step on its error output, and asks on its terminal for the confirmation of a new
+  host key and, when no key works or `sudo` needs it, for the password, which it does not echo; when
+  its input is not a terminal it asks nothing, so the host key is not confirmed and no password is
+  given. An install ends with the runtime's endpoint, its certificate's SHA-256 sum and its token on
+  the output. The command shows the token once and keeps it nowhere; it records the endpoint with
+  the sum in truST's known runtimes (specification 11, 6.8.0b), so that `trust-runtime ctl --endpoint
+  <endpoint>` trusts that certificate without `--cert-sha256`, and a removal deletes the lines of the
+  computer's runtimes there. A known runtimes file that cannot be written changes nothing of the
+  operation, and the command says so, with the sum to give `ctl`. A command that failed ends with
+  its reason and the exit status 1 (17 December 2026, G747c). With `--json` each step is one JSON
+  line on the output and each answer one JSON line on the input, for the panel:
+  - a step, `{"step":<step>,"state":"started"|"done"}`, with the steps `connect`, `sign_in`, `check`,
+    `package`, `send`, `install`, `service` and `ready` of an install or an update, and `connect`,
+    `sign_in` and `remove` of a removal; `package` and `send` also report
+    `{"step":<step>,"bytes":<bytes>,"total":<bytes or null>}`;
+  - a question, `{"ask":"host_key","computer":<computer>,"fingerprint":<fingerprint>}`, answered with
+    `{"host_key":true}` or `{"host_key":false}`, and `{"ask":"password","user":<user>,
+    "computer":<computer>}`, answered with `{"password":<password>}`; an input that ends, or an answer
+    of another shape, is a refusal;
+  - the end, `{"result":"installed","runtime":<name>,"endpoint":<endpoint>,"cert_sha256":<sum>,
+    "token":<token>,"version":<version>}`, `{"result":"updated","version":<version>}`,
+    `{"result":"removed"}` or `{"result":"failed","step":<step>,"error":<reason>}`.
+
+  A line that a person reads also carries `text`, the words that the terminal shows for it, so that
+  the panel shows them as they are: a step that starts (`Connecting to 192.168.7.2 on port 22`), a
+  question (the host key's words with its fingerprint, `Password of debian on 192.168.7.2`), and the
+  end of an install, an update or a removal (`The runtime plc runs truST 0.46.0 on 192.168.7.2.`),
+  which leaves out the endpoint, the sum and the token that the line's own fields hold. A failure's
+  words are its `error` (17 December 2026, G758).
+- **What it never does.** It changes no other service, package, firewall or network setting of the
+  computer, and leaves no password on either computer. What it sends lies in `.trust-install/` of the
+  signing-in user's home folder, readable by that user alone, and is removed at the end of the
+  operation, whether it succeeded or failed. A command on the computer that fails otherwise ends its
+  step with `<command> ended with status <status> on <computer>: <its error output>`.
 
 ## 12. Compatibility and numeric behavior
 
@@ -3796,6 +3976,7 @@ Additional modernization and Rust design sources consulted on 9 October 2026:
 | 0.81 | 4 December 2026 | TARGET-02: an entry of `[signing] trusted_keys` is 64 hexadecimal digits, a signer's Ed25519 public key, or 128, the signer's Ed25519 public key followed by its SLH-DSA-SHA2-128s public key; still at most 8 entries (specification 44 §5.11, 0.61; checklist G450, the owner's decision of 4 December 2026). |
 | 0.82 | 4 December 2026 | TARGET-02: a whole settings record that the chip's firmware cannot read, such as one a later firmware stored with a setting this one does not know, still holds the settings; the chip does not take the older record, whose control token or trusted keys its owner may have replaced, keeps of the settings only the control token, read from the record's JSON alone, admits no program and answers `device.get` with why, quoting no value. A sector that the flash cannot read is taken as such a record, where it was taken as erased. Every firmware keeps the magic `TRSTDS01` and adds settings as new fields. A trusted key that the firmware cannot read, such as a later key form, leaves the chip admitting no program, naming the key, where it skipped the key and, with every key skipped, checked no signature (checklist G450d, found by the G450a review and by its own; specification 44 §5.11). |
 | 0.83 | 11 December 2026 | COMPAT-02: a computer runs compiled program images on a 32-bit ARMv7 CPU too, Linux on `armhf` (owner, 10 December 2026, issue #1128; checklist G553; specification 44 §4.4). |
+| 0.84 | 16 December 2026 | TARGET-11: the tools install truST's runtime on a Linux computer over SSH (owner, 16 December 2026: "Shall we not fix the installation over ssh thru vscode?"), on a computer that the one search finds (specification 11, "Computers"): signing in once with a password and then with truST's key, checks before anything is written, the release package with its checked SHA-256 sum, a service per runtime under the user `trust`, a TLS control endpoint with a certificate made on the computer and a token made by the tools, the command `trust-runtime computer` with its JSON lines for the panel, an update that goes back to the previous release when the new one does not start, and the removal; TARGET-04 names it as the way a computer's truST is updated. |
 
 Version 0.8 divides aggregate Scope A into A1–A4, with one final batch per explicitly
 bounded scope, and adds the implementation checklist/current-checkpoint pointer.

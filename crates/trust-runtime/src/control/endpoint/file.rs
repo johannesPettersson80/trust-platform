@@ -76,25 +76,54 @@ impl PublishedEndpoint {
         endpoint: &ControlEndpoint,
         generated_token: Option<&str>,
     ) -> Result<Self, RuntimeError> {
+        Self::publish_certified(project_root, endpoint, generated_token, None)
+    }
+
+    /// [`Self::publish`] for a runtime that may be at a `tls://` endpoint: `cert_sha256` is the
+    /// SHA-256 sum of the runtime's certificate, 64 lowercase hexadecimal digits, which the file
+    /// then names as `cert_sha256` and a client of the project pins (specification 11, 6.8.0b).
+    /// The file keeps its schema version 1.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::publish`].
+    pub fn publish_certified(
+        project_root: &Path,
+        endpoint: &ControlEndpoint,
+        generated_token: Option<&str>,
+        cert_sha256: Option<&str>,
+    ) -> Result<Self, RuntimeError> {
         let token_dir = match generated_token {
             Some(_) => token_directory()?,
             None => None,
         };
-        Self::publish_with(
+        Self::publish_in(
             project_root,
             endpoint,
             generated_token,
             token_dir.as_deref(),
+            cert_sha256,
         )
     }
 
     /// [`Self::publish`] with the token home given: `Some(dir)` keeps a generated token in the
     /// per-user token file in `dir`, `None` keeps it in the endpoint file.
+    #[cfg(test)]
     pub(super) fn publish_with(
         project_root: &Path,
         endpoint: &ControlEndpoint,
         generated_token: Option<&str>,
         token_dir: Option<&Path>,
+    ) -> Result<Self, RuntimeError> {
+        Self::publish_in(project_root, endpoint, generated_token, token_dir, None)
+    }
+
+    fn publish_in(
+        project_root: &Path,
+        endpoint: &ControlEndpoint,
+        generated_token: Option<&str>,
+        token_dir: Option<&Path>,
+        cert_sha256: Option<&str>,
     ) -> Result<Self, RuntimeError> {
         let pid = std::process::id();
         let endpoint_text = endpoint.to_string();
@@ -114,6 +143,7 @@ impl PublishedEndpoint {
             endpoint: endpoint_text,
             pid,
             auth_token: file_token,
+            cert_sha256: cert_sha256.map(str::to_string),
         };
         if let Err(error) = write_endpoint_file(project_root, &file) {
             if let Some(path) = &token_file {

@@ -72,6 +72,7 @@ fn validate_base_sections(cfg: &RuntimeToml) -> Result<(), RuntimeError> {
             "runtime.watchdog.timeout_ms must be >= 1".into(),
         ));
     }
+    check_tls_control_endpoint(&cfg.runtime.control, cfg.runtime.tls.as_ref())?;
     Ok(())
 }
 

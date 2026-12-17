@@ -154,9 +154,9 @@ them with its one setting of its own.
 
 | Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `auth_token` | text | no token, except that the default endpoint on Windows generates one at each start | The secret that clients send with control requests. Needed for a `tcp://` endpoint and for `[runtime.web] auth = "token"`. |
+| `auth_token` | text | no token, except that the default endpoint on Windows generates one at each start | The secret that clients send with control requests. Needed for a `tcp://` or `tls://` endpoint and for `[runtime.web] auth = "token"`. |
 | `debug_enabled` | `true` or `false` | `true` when `mode` is `debug`, otherwise `false` | Turns the debug surface on: attach a debugger, pause, resume, step, evaluate, set and force variables. |
-| `endpoint` | text | a socket in the project's `.trust-runtime` folder; on Windows, a loopback port chosen at each start | Where the runtime listens for control requests: `unix:///absolute/path` on Linux and macOS, or `tcp://127.0.0.1:port` on a loopback address. A `tcp://` endpoint needs `auth_token`. |
+| `endpoint` | text | a socket in the project's `.trust-runtime` folder; on Windows, a loopback port chosen at each start | Where the runtime listens for control requests: `unix:///absolute/path` on Linux and macOS, or `tcp://127.0.0.1:port` on a loopback address, for clients on this computer; or `tls://<address>:<port>` on any address, for clients on other computers, which needs `[runtime.tls]` with a certificate and a key. A `tcp://` or `tls://` endpoint needs `auth_token`. |
 | `mode` | text | `"production"` | The runtime's control mode: for production or for development. Values: **`"production"`**: `pause` and `resume` act on the resource's scheduler, and the debug surface is off unless `debug_enabled = true`. **`"debug"`**: For development: `pause` holds the scan at its next statement, and `debug_enabled` defaults to `true`. |
 | `start_paused` | `true` or `false` | `false` | Starts the program paused: no scan runs until `resume`. Needs `debug_enabled = true` or `mode = "debug"`, because only `resume` ends the pause. |
 
@@ -178,7 +178,9 @@ with another project:
   generated for that start.
 
 After it binds the endpoint, the runtime writes `<project>/.trust-runtime/control.json` with the bound
-endpoint and its process ID. On Unix-like systems the file has mode 0600 and also holds a token that
+endpoint and its process ID. For a `tls://` endpoint the file also holds `cert_sha256`, the SHA-256 of
+the runtime's certificate, which a client on the same computer pins, so that it trusts exactly that
+certificate (`trust-runtime ctl endpoint --json` prints it). On Unix-like systems the file has mode 0600 and also holds a token that
 the runtime generated. On Windows a generated token never goes into the project folder: it is kept
 in `%LOCALAPPDATA%\trust\runtimes\<hash>.json`, which only your Windows user can read. The runtime
 removes its files when its process ends cleanly, on Unix-like systems its control socket too: after

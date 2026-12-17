@@ -48,6 +48,7 @@ fn print_trust_banner(
 fn format_endpoint(endpoint: &ControlEndpoint) -> String {
     match endpoint {
         ControlEndpoint::Tcp(addr) => format!("tcp://{addr}"),
+        ControlEndpoint::Tls(addr) => format!("tls://{addr}"),
         #[cfg(unix)]
         ControlEndpoint::Unix(path) => format!("unix://{}", path.display()),
     }

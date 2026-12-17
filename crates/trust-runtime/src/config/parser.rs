@@ -207,13 +207,15 @@ struct RuntimeSection {
 #[serde(deny_unknown_fields)]
 struct ControlSection {
     /// Where the runtime listens for control requests: `unix:///absolute/path` on Linux and macOS,
-    /// or `tcp://127.0.0.1:port` on a loopback address. A `tcp://` endpoint needs `auth_token`.
-    /// Absent: a socket in the project's `.trust-runtime` folder; on Windows, a loopback port
-    /// chosen at each start.
+    /// or `tcp://127.0.0.1:port` on a loopback address, for clients on this computer; or
+    /// `tls://<address>:<port>` on any address, for clients on other computers, which needs
+    /// `[runtime.tls]` with a certificate and a key. A `tcp://` or `tls://` endpoint needs
+    /// `auth_token`. Absent: a socket in the project's `.trust-runtime` folder; on Windows, a
+    /// loopback port chosen at each start.
     endpoint: Option<String>,
-    /// The secret that clients send with control requests. Needed for a `tcp://` endpoint and for
-    /// `[runtime.web] auth = "token"`. Absent: no token, except that the default endpoint on
-    /// Windows generates one at each start.
+    /// The secret that clients send with control requests. Needed for a `tcp://` or `tls://`
+    /// endpoint and for `[runtime.web] auth = "token"`. Absent: no token, except that the default
+    /// endpoint on Windows generates one at each start.
     auth_token: Option<String>,
     /// Turns the debug surface on: attach a debugger, pause, resume, step, evaluate, set and force
     /// variables. Absent: `true` when `mode` is `debug`, otherwise `false`.

@@ -291,6 +291,9 @@ impl DebugControlServer {
     pub(super) fn tcp_addr(&self) -> std::net::SocketAddr {
         match self.endpoint() {
             ControlEndpoint::Tcp(addr) => *addr,
+            ControlEndpoint::Tls(addr) => {
+                panic!("the control server listens on tls://{addr}")
+            }
             #[cfg(unix)]
             ControlEndpoint::Unix(path) => {
                 panic!("the control server listens on {}", path.display())
