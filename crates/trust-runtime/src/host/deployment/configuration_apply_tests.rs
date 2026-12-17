@@ -346,6 +346,9 @@ mode = "self-managed"
 cert_path = "/var/opt/trust/plc/.trust-runtime/tls/cert.pem"
 key_path = "/var/opt/trust/plc/.trust-runtime/tls/key.pem"
 
+[runtime.web]
+listen = "0.0.0.0:8080"
+
 [runtime.discovery]
 enabled = true
 advertise = true
@@ -383,8 +386,8 @@ flight_recorder = 8
 /// start paused, log level `warn`, 500 events, no retained values with a 2000 ms interval, watchdog
 /// on at 250 ms with `safe_halt` and `abort`, fault policy `restart`, a flight recorder of 8 cycles;
 /// two drivers and a safe state of a bit and the word 0x03E8, which is 1000. The computer's
-/// endpoint, token, certificate paths, discovery settings, retain path and first comment line keep
-/// their literal values. Catches an install that keeps the computer's resource name, cycle or
+/// endpoint, token, certificate paths, web address, discovery settings, retain path and first
+/// comment line keep their literal values. Catches an install that keeps the computer's resource name, cycle or
 /// drivers (the program then runs with the computer's, or is refused for its RESOURCE), one that
 /// rewrites the file and loses the computer's token or TLS, and one that takes the project's retain
 /// path.
@@ -393,7 +396,7 @@ fn a_download_brings_the_projects_settings_and_keeps_the_computers() {
     let project = folder("project", PROJECT_RUNTIME, Some(PROJECT_IO));
     let computer = folder(
         "ssh-computer",
-        &installed_files::runtime_toml("plc", TOKEN, 9901),
+        &installed_files::runtime_toml("plc", TOKEN, 9901, 8080),
         Some(&installed_files::io_toml()),
     );
     let record = from_project(&project).expect("the project's files read");

@@ -22,6 +22,24 @@ fn runtime_without_a_program() -> ExampleRuntime {
         )
 }
 
+/// The program of `STEP_TWO`, built from a project whose retained values are kept in `retain.bin`,
+/// as those of [`runtime_without_a_program`] are: a download brings the project's retain mode to the
+/// computer's `runtime.toml` (specification 34 §11.2, "A computer takes the project's
+/// configuration"), so the program's own project must keep the file for its exit to save it.
+fn step_two_program_with_a_retain_file() -> BuiltProgram {
+    build_program(
+        EXAMPLE,
+        &[
+            ("src/Main.st", STEP_ONE, STEP_TWO),
+            (
+                "runtime.toml",
+                "[runtime.retain]\nmode = \"none\"",
+                "[runtime.retain]\nmode = \"file\"\npath = \"retain.bin\"",
+            ),
+        ],
+    )
+}
+
 /// Waits until the runtime reports the stopped state, which a runtime without a program reaches
 /// once it has opened its start gate.
 fn wait_until_stopped(runtime: &Runtime) {
@@ -176,7 +194,8 @@ fn an_installed_program_starts_on_restart() {
     // `restart` that follows is no longer refused: it loads the program and starts it, so the
     // resource runs, `%MW0` climbs by two in each scan (`STEP_TWO`), its `program.sources` answer
     // names the program and the I/O driver of `io.toml` is built, and its exit saves `retain.bin`,
-    // as the retain settings of `runtime.toml` say (specification 11 §6.7), which the runtime
+    // as the retain settings of `runtime.toml`, which the download brings from the program's project
+    // (specification 34 §11.2), say (specification 11 §6.7), which the runtime
     // without a program did not (the first and the last test). Wrong behaviour: the refusal
     // outlasts the install, because the reason was fixed at the start; the install is refused for
     // want of a program to replace; the install starts the program itself; the restart starts the
@@ -184,7 +203,7 @@ fn an_installed_program_starts_on_restart() {
     // of the settings of the project that a start applies.
     let mut runtime = runtime_without_a_program().start();
     wait_until_stopped(&runtime);
-    let step_two = step_two_program();
+    let step_two = step_two_program_with_a_retain_file();
     let container = encode_image(1, &step_two.program, &step_two.record)
         .expect("encode the container of the program");
     let sha256 = hex(&Sha256::digest(&step_two.program));
