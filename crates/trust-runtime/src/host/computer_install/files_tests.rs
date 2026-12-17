@@ -1,9 +1,16 @@
 //! Specification 34 TARGET-11, "The service" and "Reaching the runtime": the files an install
 //! writes on a computer, with the values the specification names.
 
+use std::net::IpAddr;
+
 use rand::TryRng;
 
 use super::*;
+
+/// What `every_address` gives a BeagleBone named by its USB address, `192.168.7.2`.
+fn every_ipv4_address() -> IpAddr {
+    every_address(Some("192.168.7.2".parse().expect("an IPv4 address")))
+}
 
 fn table(text: &str) -> toml::Table {
     text.parse::<toml::Table>().expect("valid TOML")
@@ -26,7 +33,13 @@ fn the_first_runtime_toml_reaches_the_network_over_tls_with_the_token() {
     // the runtime's name as the resource. Catches a loopback endpoint, which no other computer
     // reaches, a certificate path that `tls generate` does not write, and a missing token.
     let token = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
-    let file = table(&runtime_toml("plc", token, 9901, 8080));
+    let file = table(&runtime_toml(
+        "plc",
+        token,
+        every_ipv4_address(),
+        9901,
+        8080,
+    ));
     assert_eq!(get(&file, &["resource", "name"]).as_str(), Some("plc"));
     assert_eq!(
         get(&file, &["runtime", "control", "endpoint"]).as_str(),
@@ -68,7 +81,13 @@ fn the_first_runtime_toml_reaches_the_network_over_tls_with_the_token() {
         Some("file")
     );
     // A further runtime of the computer listens on the port the install chose for it.
-    let second = table(&runtime_toml("line2", token, 9902, 8081));
+    let second = table(&runtime_toml(
+        "line2",
+        token,
+        every_ipv4_address(),
+        9902,
+        8081,
+    ));
     assert_eq!(
         get(&second, &["runtime", "control", "endpoint"]).as_str(),
         Some("tls://0.0.0.0:9902")
@@ -95,7 +114,7 @@ fn the_first_project_loads_with_the_runtimes_own_loaders() {
     std::fs::create_dir_all(&folder).expect("a test folder");
     std::fs::write(
         folder.join("runtime.toml"),
-        runtime_toml("plc", token, 9902, 8081),
+        runtime_toml("plc", token, every_ipv4_address(), 9902, 8081),
     )
     .expect("runtime.toml");
     std::fs::write(folder.join("io.toml"), io_toml()).expect("io.toml");
@@ -117,6 +136,48 @@ fn the_first_project_loads_with_the_runtimes_own_loaders() {
     assert_eq!(runtime.retain_mode, crate::watchdog::RetainMode::File);
     assert!(!runtime.watchdog.enabled);
     assert_eq!(runtime.fault_policy, crate::watchdog::FaultPolicy::Halt);
+}
+
+#[test]
+fn the_listeners_take_the_family_of_the_address_that_names_the_computer() {
+    // TARGET-11, "Reaching the runtime": every IPv4 address, `0.0.0.0`, for a computer named by an
+    // IPv4 address or by its host name, and every IPv6 address, `::`, for one named by an IPv6
+    // address. Catches the IPv4 listener for an IPv6 computer, which the tools then cannot reach
+    // (review of #1247), and an IPv6 listener for a computer named otherwise, which a computer
+    // without IPv6 cannot bind.
+    assert_eq!(every_ipv4_address().to_string(), "0.0.0.0");
+    assert_eq!(every_address(None).to_string(), "0.0.0.0");
+    let ipv6: IpAddr = "2001:db8::5".parse().expect("an IPv6 address");
+    assert_eq!(every_address(Some(ipv6)).to_string(), "::");
+}
+
+#[test]
+fn an_ipv6_computers_project_listens_on_every_ipv6_address_and_loads() {
+    // TARGET-11, "Reaching the runtime": a computer named by an IPv6 address gets its control
+    // endpoint at `tls://[::]:9901` and its web interface at `[::]:8080`, and the runtime's own
+    // loaders take them as written. Catches `tls://0.0.0.0:9901` for that computer, which the
+    // tools' `tls://[2001:db8::5]:9901` never reaches, and an IPv6 address without its brackets,
+    // which the loader refuses.
+    let token = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
+    let every = every_address(Some("2001:db8::5".parse().expect("an IPv6 address")));
+    let text = runtime_toml("plc", token, every, 9901, 8080);
+    let file = table(&text);
+    assert_eq!(
+        get(&file, &["runtime", "control", "endpoint"]).as_str(),
+        Some("tls://[::]:9901")
+    );
+    assert_eq!(
+        get(&file, &["runtime", "web", "listen"]).as_str(),
+        Some("[::]:8080")
+    );
+    let folder = trust_test_support::unique_temp_path("trust-computer-install-ipv6");
+    std::fs::create_dir_all(&folder).expect("a test folder");
+    std::fs::write(folder.join("runtime.toml"), text).expect("runtime.toml");
+    let runtime = crate::config::RuntimeConfig::load(folder.join("runtime.toml"));
+    let _ = std::fs::remove_dir_all(&folder);
+    let runtime = runtime.expect("the runtime's loader takes the IPv6 runtime.toml");
+    assert_eq!(runtime.control_endpoint.as_deref(), Some("tls://[::]:9901"));
+    assert_eq!(runtime.web.listen.as_str(), "[::]:8080");
 }
 
 #[test]

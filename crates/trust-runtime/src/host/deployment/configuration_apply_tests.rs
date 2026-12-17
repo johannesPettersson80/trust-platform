@@ -396,7 +396,13 @@ fn a_download_brings_the_projects_settings_and_keeps_the_computers() {
     let project = folder("project", PROJECT_RUNTIME, Some(PROJECT_IO));
     let computer = folder(
         "ssh-computer",
-        &installed_files::runtime_toml("plc", TOKEN, 9901, 8080),
+        &installed_files::runtime_toml(
+            "plc",
+            TOKEN,
+            installed_files::every_address(Some(std::net::IpAddr::from([192, 168, 7, 2]))),
+            9901,
+            8080,
+        ),
         Some(&installed_files::io_toml()),
     );
     let record = from_project(&project).expect("the project's files read");

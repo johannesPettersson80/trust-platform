@@ -1,6 +1,8 @@
 //! The files that an install writes on a computer (specification 34 TARGET-11, "The service" and
 //! "Reaching the runtime").
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use rand::TryRng;
@@ -48,22 +50,37 @@ pub fn project_folder(runtime: &str) -> String {
     format!("{PROJECTS}/{runtime}")
 }
 
-/// The control endpoint that a runtime listens on: `port` on every address of the computer.
+/// The address that stands for every address of the computer in the family that the tools reach it
+/// in, `computer` being the address that names it: every IPv6 address, `[::]`, for a computer named
+/// by an IPv6 address, otherwise every IPv4 address, `0.0.0.0` (specification 34 TARGET-11,
+/// "Reaching the runtime").
 #[must_use]
-pub fn listen_endpoint(port: u16) -> String {
-    format!("tls://0.0.0.0:{port}")
+pub fn every_address(computer: Option<IpAddr>) -> IpAddr {
+    match computer {
+        Some(IpAddr::V6(_)) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+        _ => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+    }
+}
+
+/// The control endpoint that a runtime listens on: `port` on `every` address of the computer
+/// ([`every_address`]), such as `tls://0.0.0.0:9901` or `tls://[::]:9901`.
+#[must_use]
+pub fn listen_endpoint(every: IpAddr, port: u16) -> String {
+    format!("tls://{}", SocketAddr::new(every, port))
 }
 
 /// The runtime's first `runtime.toml`: its name; the control endpoint on the network at `port`, with the
 /// certificate that `trust-runtime tls generate` writes into the project's `.trust-runtime/tls/`
-/// (specification 11 §6.8.0b); the control token; the web interface at `web_port`; discovery
-/// announced; and the settings that every `runtime.toml` holds, as `trust-runtime new` writes them:
-/// the log at `info`, retained values kept in a file, so that the service's warm restart keeps them,
-/// the watchdog off and the fault policy `halt`.
+/// (specification 11 §6.8.0b); the control token; the web interface at `web_port`, both on `every`
+/// address of the computer ([`every_address`]); discovery announced; and the settings that every
+/// `runtime.toml` holds, as `trust-runtime new` writes them: the log at `info`, retained values kept
+/// in a file, so that the service's warm restart keeps them, the watchdog off and the fault policy
+/// `halt`.
 #[must_use]
-pub fn runtime_toml(runtime: &str, token: &str, port: u16, web_port: u16) -> String {
+pub fn runtime_toml(runtime: &str, token: &str, every: IpAddr, port: u16, web_port: u16) -> String {
     let project = project_folder(runtime);
-    let endpoint = listen_endpoint(port);
+    let endpoint = listen_endpoint(every, port);
+    let web = SocketAddr::new(every, web_port);
     format!(
         "# The first project of the runtime {runtime}, written by `trust-runtime computer install`\n\
          # (specification 34 TARGET-11). The tools deploy the program and its settings.\n\
@@ -86,7 +103,7 @@ pub fn runtime_toml(runtime: &str, token: &str, port: u16, web_port: u16) -> Str
          key_path = \"{project}/.trust-runtime/tls/key.pem\"\n\
          \n\
          [runtime.web]\n\
-         listen = \"0.0.0.0:{web_port}\"\n\
+         listen = \"{web}\"\n\
          \n\
          [runtime.discovery]\n\
          enabled = true\n\

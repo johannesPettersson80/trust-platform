@@ -12,4 +12,5 @@
   each project with the new release and download it again, and until then each runtime waits in
   Stopped and keeps its retained values. `computer remove` removes truST and keeps the projects
   unless `--delete-projects` is given. Each release is installed as root's, whoever packed it. With
-  `--json` each step is a JSON line, for VS Code (specification 34 TARGET-11).
+  `--json` each step is a JSON line, for VS Code (specification 34 TARGET-11). A computer that you
+  name by its IPv6 address gets a runtime that listens on its IPv6 addresses.

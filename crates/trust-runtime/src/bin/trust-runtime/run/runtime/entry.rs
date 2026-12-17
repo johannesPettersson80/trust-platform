@@ -132,8 +132,31 @@ pub fn run_runtime(
         }),
     );
 
+    // The settings of the process. A restart's reload takes the resource's own from the project it
+    // loads (specification 34 STATE-08).
+    let default_watchdog = runtime.watchdog_policy();
+    let default_fault = runtime.fault_policy();
+    let initial_settings = build_runtime_settings(
+        bundle.as_ref(),
+        ide_shell_mode,
+        default_watchdog,
+        default_fault,
+        &SimulationPlan {
+            enabled: simulation_enabled,
+            time_scale: simulation_time_scale,
+            warning: simulation_warning.clone(),
+            controller: None,
+        },
+        backend_source,
+    );
+    let web_config = resolve_web_config(bundle.as_ref(), &initial_settings);
+    let settings = Arc::new(Mutex::new(initial_settings));
+    logger.follow(settings.clone());
+
     // The event store of the project's `runtime.events.capacity`, the computer's default when the
-    // project sets none (specification 11, the event store).
+    // project sets none (specification 11, the event store). It keeps as many events as the
+    // settings say, as the control state's own events read them, so that the capacity that a
+    // restart's reload takes from the project holds for every event (specification 34 §11.2).
     let event_capacity = bundle.as_ref().map_or(EVENT_STORE_CAPACITY, |bundle| {
         bundle.runtime.event_store_capacity()
     });
@@ -141,10 +164,14 @@ pub fn run_runtime(
     let event_log = {
         let events = events.clone();
         let event_logger = logger.clone();
+        let event_settings = settings.clone();
         EventLog::start(&debug, move |event| {
             log_runtime_event(&event_logger, &event);
+            let capacity = event_settings
+                .lock()
+                .map_or(event_capacity, |settings| settings.event_capacity);
             if let Ok(mut guard) = events.lock() {
-                store_event(&mut guard, event, event_capacity);
+                store_event(&mut guard, event, capacity);
             }
         })
     };
@@ -182,26 +209,16 @@ pub fn run_runtime(
         _ => (None, None),
     };
 
-    let default_watchdog = runtime.watchdog_policy();
-    let default_fault = runtime.fault_policy();
     let cycle_interval = bundle_cycle_interval(bundle.as_ref());
     let hang_action = bundle_hang_action(bundle.as_ref());
-    let initial_settings = build_runtime_settings(
-        bundle.as_ref(),
-        ide_shell_mode,
-        default_watchdog,
-        default_fault,
-        &SimulationPlan {
-            enabled: simulation_enabled,
-            time_scale: simulation_time_scale,
-            warning: simulation_warning.clone(),
-            controller: None,
-        },
-        backend_source,
-    );
-    let web_config = resolve_web_config(bundle.as_ref(), &initial_settings);
-    let settings = Arc::new(Mutex::new(initial_settings));
-    logger.follow(settings.clone());
+    // The control mode that the control state reads, which a restart's reload takes from the
+    // project it loads, as it takes the switch of the debug surface (specification 34 §11.2).
+    let control_mode = Arc::new(Mutex::new(
+        bundle
+            .as_ref()
+            .map(|bundle| bundle.runtime.control_mode)
+            .unwrap_or(trust_runtime::config::ControlMode::Debug),
+    ));
     let program_reload = ProgramReload {
         source: program_source,
         simulation: simulation_requested,
@@ -209,6 +226,8 @@ pub fn run_runtime(
         wiring,
         events: events.clone(),
         settings: settings.clone(),
+        control_mode: control_mode.clone(),
+        debug_enabled: debug_enabled.clone(),
     };
     let mut runner = ResourceRunner::new(runtime, StdClock::new(), cycle_interval)
         .with_restart_signal(pending_restart.clone())
@@ -380,12 +399,7 @@ pub fn run_runtime(
             control_endpoint,
             ControlEndpoint::Tcp(_) | ControlEndpoint::Tls(_)
         ),
-        control_mode: Arc::new(Mutex::new(
-            bundle
-                .as_ref()
-                .map(|bundle| bundle.runtime.control_mode)
-                .unwrap_or(trust_runtime::config::ControlMode::Debug),
-        )),
+        control_mode,
         audit_tx: Some(audit_tx.clone()),
         metrics: metrics.clone(),
         events: events.clone(),

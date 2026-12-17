@@ -59,6 +59,23 @@ fn the_inventory_reads_the_releases_the_link_and_each_runtimes_port() {
 }
 
 #[test]
+fn the_inventory_reads_the_ports_of_a_runtime_that_listens_on_every_ipv6_address() {
+    // TARGET-11, "Reaching the runtime": a runtime installed at an IPv6 address listens at
+    // `tls://[::]:9901` and `[::]:8080`, and the next install on the computer counts those ports
+    // as taken: 9902 and 8081. Catches a port read that stops at a colon of `[::]`, which would
+    // give the next runtime 9901 and 8080 again, so that it could not start.
+    let read = Inventory::parse(
+        "@releases\n0.46.0\n@link\n/opt/trust/releases/0.46.0/trust-runtime\n\
+         @runtimes\nplc endpoint = \"tls://[::]:9901\"\n@active\n\
+         @web\nplc listen = \"[::]:8080\"\n@end\n",
+    );
+    assert_eq!(read.runtimes, [(String::from("plc"), Some(9901))]);
+    assert_eq!(read.web, [(String::from("plc"), Some(8080))]);
+    assert_eq!(read.next_port(), 9902);
+    assert_eq!(read.next_web_port(), 8081);
+}
+
+#[test]
 fn a_trust_runtime_that_is_no_link_to_a_release_was_installed_otherwise() {
     // TARGET-11, "The package": the link is `/usr/local/bin/trust-runtime` to a release's
     // `trust-runtime`; anything else there was not installed by these tools. The inventory prints

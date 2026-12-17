@@ -94,8 +94,11 @@ trust-runtime ctl --endpoint tls://192.168.7.2:9901 --token <token> \
   install ./my-plc/build/install.armv7-unknown-linux-gnueabihf.bin --restart cold
 ```
 
-The program brings the project's configuration with it, such as its resource, tasks, I/O drivers
-and retain mode, while the computer keeps its own endpoint, token, certificate and web address.
+The program brings the project's configuration with it, such as its resource, tasks, I/O drivers,
+retain mode, control mode and debug switch, while the computer keeps its own endpoint, token,
+certificate and web address. The configuration takes effect when the program starts, so a project
+with `mode = "debug"` can be debugged at once, although the install set the runtime up in
+production mode.
 [`trust-runtime computer`](../reference/cli/trust-runtime.md#computer) lists every option.
 
 ## Update And Remove
@@ -135,7 +138,8 @@ values stay in `/var/opt/trust`, unless you choose **Remove truST and its projec
 | `trust-runtime@<runtime>.service` | the runtime's service, run as the system user `trust` and started at boot |
 
 The first runtime's control endpoint is `tls://<computer>:9901` and its web interface is on port
-`8080`; a further runtime takes the next free port of each. The install changes no firewall: open
+`8080`; a further runtime takes the next free port of each. A computer that you named by its IPv6
+address gets a runtime that listens on IPv6, at `tls://[<address>]:9901`. The install changes no firewall: open
 those ports where a firewall runs. The runtime runs without a program until you install one.
 
 Its journal is `journalctl -u trust-runtime@plc`, with your runtime's name.

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use super::events::{Event, Step};
 use super::facts::{Facts, Platform, FACTS_COMMAND};
-use super::files::{authorized_keys_line, io_toml, runtime_toml, UNIT};
+use super::files::{authorized_keys_line, every_address, io_toml, runtime_toml, UNIT};
 use super::interaction::Interaction;
 use super::known_hosts::{self, HostKey, Trust};
 use super::package::{mismatch_message, Package};
@@ -253,7 +253,14 @@ fn install_on<R: Remote>(
             remote,
             &stage,
             STAGED_RUNTIME_TOML,
-            runtime_toml(runtime, &token, port, web_port).as_bytes(),
+            runtime_toml(
+                runtime,
+                &token,
+                every_address(target.address()),
+                port,
+                web_port,
+            )
+            .as_bytes(),
             computer,
         )?;
         put(

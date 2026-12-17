@@ -175,6 +175,47 @@ fn an_install_runs_its_steps_in_order_and_ends_with_the_runtimes_endpoint_and_to
 }
 
 #[test]
+fn an_install_at_an_ipv6_address_listens_on_every_ipv6_address() {
+    // TARGET-11, "Reaching the runtime": the computer named by `[2001:db8::5]` gets a runtime that
+    // listens at `tls://[::]:9901` and `[::]:8080`, its certificate names that address, and the
+    // tools reach it at `tls://[2001:db8::5]:9901`. Catches the IPv4 listener `tls://0.0.0.0:9901`
+    // there, which the tools' readiness check never reaches, so that the install failed after it
+    // had enabled the service (review of #1247).
+    let mut connector = connector(Computer::beaglebone());
+    let mut tools = FakeTools::new();
+    let mut person = person();
+    let target = SshTarget::parse("debian@[2001:db8::5]").unwrap();
+    let installed = install(&mut connector, &mut tools, &mut person, &target, "plc").unwrap();
+    let Event::Installed { endpoint, .. } = &installed else {
+        panic!("an install ends Installed: {installed:?}");
+    };
+    assert_eq!(endpoint, "tls://[2001:db8::5]:9901");
+    assert_eq!(
+        tools.trusted,
+        [(
+            String::from("tls://[2001:db8::5]:9901"),
+            String::from(CERT_SHA256)
+        )]
+    );
+    let computer = connector.computer.borrow();
+    assert!(computer.script_heads().contains(&String::from(
+        "runuser -u trust -- /usr/local/bin/trust-runtime tls generate --project \
+         '/var/opt/trust/plc' --address 2001:db8::5"
+    )));
+    let runtime_toml = String::from_utf8(
+        computer.files[&String::from("/home/debian/.trust-install/runtime.toml")].clone(),
+    )
+    .unwrap();
+    assert!(
+        runtime_toml.contains("endpoint = \"tls://[::]:9901\""),
+        "{runtime_toml}"
+    );
+    assert!(
+        runtime_toml.contains("listen = \"[::]:8080\""),
+        "{runtime_toml}"
+    );
+}
+#[test]
 fn nothing_is_written_before_the_check_passes() {
     // TARGET-11: "Before it writes anything, the install reads ..." A CPU with 16 double
     // registers is refused at `check` with its reason, and the computer holds nothing new.
