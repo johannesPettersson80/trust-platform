@@ -103,7 +103,7 @@ pub fn with_runtime(text: &str, endpoint: &str, sum: &str) -> String {
     if !placed {
         lines.push(&line);
     }
-    lines.iter().map(|line| format!("{line}\n")).collect()
+    joined(lines)
 }
 
 /// `text`, the file's contents, without the lines of the runtimes on `computer`: those whose
@@ -112,14 +112,20 @@ pub fn with_runtime(text: &str, endpoint: &str, sum: &str) -> String {
 #[must_use]
 pub fn without_computer(text: &str, computer: &str) -> String {
     let computer = unbracketed(computer.trim()).to_ascii_lowercase();
-    text.lines()
-        .filter(|line| {
-            entry(line)
-                .and_then(|(endpoint, _)| host_of(endpoint))
-                .is_none_or(|host| host != computer)
-        })
-        .map(|line| format!("{line}\n"))
-        .collect()
+    joined(text.lines().filter(|line| {
+        entry(line)
+            .and_then(|(endpoint, _)| host_of(endpoint))
+            .is_none_or(|host| host != computer)
+    }))
+}
+
+/// `lines`, each ended with a line break.
+fn joined<'a>(lines: impl IntoIterator<Item = &'a str>) -> String {
+    lines.into_iter().fold(String::new(), |mut text, line| {
+        text.push_str(line);
+        text.push('\n');
+        text
+    })
 }
 
 /// The host of a `tls://<host>:<port>` endpoint, in lower case and without the brackets of an IPv6
