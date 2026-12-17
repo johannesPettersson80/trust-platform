@@ -1,6 +1,6 @@
 # truST Runtime Portability Specification
 
-- **Version:** 0.90 — a computer that the tools name by an IPv6 address listens on every IPv6 address, and a `restart` of a stopped computer takes the project's control mode, debug surface, log level and event store's capacity (TARGET-11, §11.2, STATE-08); after 0.89 — a computer starts without a program that it refuses, such as one built with an earlier release before an update, as a chip does, and the install puts each release in place as root's (STATE-08, TARGET-11); after 0.88 — the install over SSH refuses a computer that has a `trust-runtime` it did not install (TARGET-11); after 0.87 — a program installed on a computer brings the project's configuration, and the computer keeps its own endpoint, token and services (§11.2); after 0.86 — the tools install truST on a Linux computer over SSH, found by the one search, and update and remove it (TARGET-11); after 0.85 — an online change that commits on a computer becomes the installed program (§11.3); after 0.84 — the runtime runs as a WebAssembly module in any host that supplies the host interface of specification 44 §8.10 (Appendix D.6); after 0.83 — a computer runs on a 32-bit ARMv7 CPU too, Linux on `armhf` (COMPAT-02; specification 44 §4.4); after 0.82 — a chip that cannot read its newest settings record, a sector of its settings or a trusted key admits no program, keeps the record's control token and does not take the older record (TARGET-02; specification 44 §5.11); after 0.81 — a trusted key of `[signing] trusted_keys` is 64 hexadecimal digits or 128, a signer's Ed25519 and SLH-DSA keys (TARGET-02; specification 44 §5.11); after 0.80 — a computer writes its retain file on a writer thread, so no scan waits for the storage (§10; specification 11 §6.7); after 0.79 — `SIZEOF` counts a structure's padding to natural alignment, as the block keeps it (MEM-12; specification 29 §1); after 0.78 — the deployment record's version 4 carries the flight recorder's cycles to a chip (§5.1.1, section 10); after 0.77 — a periodic task is due at its start, registration time being its first nominal deadline (SCHED-05); after 0.76 — the deployment record's version 3 lists the Rust crates of the program image (§5.1.1, section 9); after 0.75 — a `pair.service` writes the pairing record between scans as a claim does (Appendix D.2); after 0.74 — the C6's RAM code holds the scan path and no more (Appendix D.2); after 0.73 — a compiled program image imports nothing, so the bytecode engine's built-in import contracts are gone (§5.2.1, LOAD-06); after 0.72 — identify as a shared component, in every state of the resource (SERVICE-07) (0.71: a chip takes its checkpoint buffer at boot and lends it to each program, and a dropped network driver gives its socket back once its connection has ended).
+- **Version:** 0.91 — MEM-15, fixed memory areas (owner, 17 December 2026: "Approved and fix it before release"; staged: stage 1 before the chips pull request); after 0.90 — a computer that the tools name by an IPv6 address listens on every IPv6 address, and a `restart` of a stopped computer takes the project's control mode, debug surface, log level and event store's capacity (TARGET-11, §11.2, STATE-08); after 0.89 — a computer starts without a program that it refuses, such as one built with an earlier release before an update, as a chip does, and the install puts each release in place as root's (STATE-08, TARGET-11); after 0.88 — the install over SSH refuses a computer that has a `trust-runtime` it did not install (TARGET-11); after 0.87 — a program installed on a computer brings the project's configuration, and the computer keeps its own endpoint, token and services (§11.2); after 0.86 — the tools install truST on a Linux computer over SSH, found by the one search, and update and remove it (TARGET-11); after 0.85 — an online change that commits on a computer becomes the installed program (§11.3); after 0.84 — the runtime runs as a WebAssembly module in any host that supplies the host interface of specification 44 §8.10 (Appendix D.6); after 0.83 — a computer runs on a 32-bit ARMv7 CPU too, Linux on `armhf` (COMPAT-02; specification 44 §4.4); after 0.82 — a chip that cannot read its newest settings record, a sector of its settings or a trusted key admits no program, keeps the record's control token and does not take the older record (TARGET-02; specification 44 §5.11); after 0.81 — a trusted key of `[signing] trusted_keys` is 64 hexadecimal digits or 128, a signer's Ed25519 and SLH-DSA keys (TARGET-02; specification 44 §5.11); after 0.80 — a computer writes its retain file on a writer thread, so no scan waits for the storage (§10; specification 11 §6.7); after 0.79 — `SIZEOF` counts a structure's padding to natural alignment, as the block keeps it (MEM-12; specification 29 §1); after 0.78 — the deployment record's version 4 carries the flight recorder's cycles to a chip (§5.1.1, section 10); after 0.77 — a periodic task is due at its start, registration time being its first nominal deadline (SCHED-05); after 0.76 — the deployment record's version 3 lists the Rust crates of the program image (§5.1.1, section 9); after 0.75 — a `pair.service` writes the pairing record between scans as a claim does (Appendix D.2); after 0.74 — the C6's RAM code holds the scan path and no more (Appendix D.2); after 0.73 — a compiled program image imports nothing, so the bytecode engine's built-in import contracts are gone (§5.2.1, LOAD-06); after 0.72 — identify as a shared component, in every state of the resource (SERVICE-07) (0.71: a chip takes its checkpoint buffer at boot and lends it to each program, and a dropped network driver gives its socket back once its connection has ended).
 - **Date:** 25 October 2026
 - **Repository:** `johannesPettersson80/trust-platform`
 - **Reviewed baseline:** `main` at `be8d81a4a7ab16ca7554b8be0f4723161ec1a47b`
@@ -1284,6 +1284,235 @@ program's STBC is unchanged.
 - MEM-12's memory figure includes the prepared program. The target is that a prepared program takes at most as much heap as its container has bytes; the test prints each fixture program's figures, part by part, so every change is measured against this target.
 
 **MEM-13. Lean control replies** (owner, 19 October 2026; checklist C7). The shared services write a reply's text straight into the link's frame buffer, or into the parts of a held reply (PORT-05), as they produce it. No reply on a chip builds a JSON value tree or a contiguous text on the heap, and the bytes are those trust-runtime writes. A computer's own handlers may keep building their replies, since a computer's heap is not bounded.
+
+**MEM-15. Fixed memory areas** (owner, 17 December 2026, 22:10 UTC: "Approved and fix it before release"; staged by
+the owner at 22:45 UTC, decisions F and G below). Until a stage is built, the sentences elsewhere that it replaces
+state what runs; each stage's pull requests change them (stage 1's are listed under *Stages*).
+
+*Why.* MEM-01 requires separate accounting of a device's storage, and MEM-03 that execution storage and stack capacity
+be established before RUN. A chip accounts for some of this storage today, its stack among it (specification 44
+§8.5), but its program's storage and its services' storage are not isolated from each other, and the accounting is
+incomplete. Most of a program's data and most service buffers share the chip's general data heap: on the ESP32-C6
+three first-fit regions of 98,368, 65,536 and 16,256 bytes, beside the region that holds the programs' code and the
+Wi-Fi driver's own arena (Appendix D.2). The C6 measures its free data memory at boot and again at a load (§5.1.1,
+Appendix D.2). A count of free bytes cannot say whether a fragmented first-fit heap still has one block of the size
+that a program asks for, so a program that is admitted can leave the services too little, and the services can leave
+it too little. Some failed reservations are refused, but an allocation failure that reaches the terminal panic path
+resets the chip. The bench recorded:
+
+- 17 December 2026, case 11 of run-20261217-162411 (firmware 3a03934e2 with uncommitted changes): three installed
+  programs failed to start. Their figures, 23,809 to 25,857 bytes, fitted the 30,980 bytes available, and
+  allocations of 16,880 to 18,928 bytes failed with 36,712 to 36,960 bytes free in all. The resource was left
+  Faulted without a loaded program; the next smaller program ran.
+- 17 December 2026, earlier runs: an allocation panic during a start (`no heap for 17904 B, 36756 free`,
+  run-20261217-122020), then repeated refusals of `status` and a failed install (run-20261217-124843); recovery
+  needed a power cycle. A store of 100 link events was estimated to hold about 17,600 bytes of records and text
+  that no figure counted.
+- 22 October 2026, with a main heap 24 KiB smaller: the loop, built after an admitted program, found no block for
+  its 19,296-byte event store, and the chip reset at every boot (Appendix D.2).
+
+Measuring more finely (the largest free piece, a reserve for each service) moves the failure elsewhere, because the
+next service or the next program changes the heap that was measured.
+
+*Practice.* Siemens documents a CPU's load, work and retentive memory, shows how much of each a program uses, and
+checks the memory a download needs; its CPUs have a bounded diagnostic buffer that overwrites its oldest entries and
+a fixed number of connection resources. CODESYS describes a target's memory areas, reports an application that
+exceeds its data or retain memory as a compile error, and offers a configurable limit for an application's dynamic
+memory. IEC 61131-3:2013 §5.1 items d) and e) ask the implementer to document its implementation dependencies and
+limits and the errors detected when a program is prepared for execution and while it runs; the standard prescribes
+no areas or sizes. truST specifies its areas, their owners and their isolation here.
+
+The requirements:
+
+1. **Areas fixed at boot.** A device divides the memory that its programs and services use into areas before it
+   reads any program: the program area, the retain area, the diagnostics area, the communication area, the I/O area
+   and the firmware's own memory. Each area has one owner and the size that the device's profile gives (Appendix D),
+   and each is one contiguous span in one memory region. While the device runs, no area takes a byte from another. A
+   chip that runs several runtimes (ARCH-15) gives each runtime its own areas, and its profile accounts for the areas
+   of the runtimes that it runs at once. Installed images, the complete images that online changes keep, the
+   programs' executable code with the data that its platform needs (specification 44 §10.3 and §12.3, the fallback
+   placement there included), the CPU stacks with their interrupt allowance (specification 44 §8.5), and memory that
+   hardware needs (DMA, the radio's arena) have fixed backing of their own in the profile, accounted separately and
+   valid until their last permitted reader releases it; none of it is charged to a generation's run.
+2. **The program area** holds the runs of the program's generations (§11.3). A generation's run holds every byte
+   that the generation keeps while it runs whose amount depends on the program: the seven data areas of specification
+   44 §7.1; its tables (entries, bindings, tasks); the process images and their copies; the debugger's tables; the
+   Live Values bindings; the capture buffers of its retained values when persistence is enabled (item 5); and the
+   storage of its socket blocks (specification 49). The engine's and the cycle's own records, whose size is the same
+   for every program, belong to the firmware's own memory, and the deployment configuration with its safe outputs to
+   the I/O area (item 7). Nothing else takes bytes from the program area. At most two runs are occupied: the running
+   generation's, and either an online change's candidate or a retired generation that waits for its last permitted
+   reader (§11.3, UPDATE-05, UPDATE-06). Each run is one contiguous span, the running one at one end of the area and
+   the other at the other end, so that the area has no holes and its free bytes are all that an admission checks. A
+   new candidate is deferred or refused while the other end is occupied. A restart in place keeps its run and
+   advances the logical generation.
+3. **Exact admission.** A generation's figure is the exact length of its run, computed by one checked Rust layout
+   from the validated image, the target's layout facts and every effective setting that changes the generation's
+   storage, the retain mode among them; an online change uses the installed settings. The native task stack is
+   computed and checked separately (specification 44 §8.5). The device computes the figure itself before construction
+   and does not trust a figure that an image carries. Construction places the generation in its run and in no other
+   storage, and a native test compares the figure with the run that construction used, for every program of the
+   corpus. An install (§11.2), a load and a `restart` refuse a program whose figure is more than the program area; an
+   online change refuses a candidate whose figure is more than the program area less the running run. Each refusal
+   names both numbers. An install checks the image and its figure before the retained-value check and before it
+   commits: for a transfer staged in the inactive slot, payload bytes may already be written, but a refusal writes no
+   commit header and leaves the running program and the selection of §5.1 unchanged; a refused in-memory transfer
+   starts no store write. A program that passes admission always gets its run.
+4. **Before download.** The program area's size is part of the device's profile, and `capabilities` reports it as
+   `program_memory_bytes`. `trust-runtime build`, the language server and VS Code compute a program's figure for the
+   target with the same Rust layout, and show it against the target's program area before anything is sent, as an
+   engineering tool checks a program against a CPU's work memory.
+5. **Retain area.** The retain limit is the largest encoded checkpoint payload that the profile admits, its keys and
+   type encoding included. When persistence is enabled, each generation keeps two capture buffers in its own run (item
+   2), each sized for that generation's largest encoded checkpoint payload, and admission refuses a program whose
+   payload is more than the limit, naming both numbers. The retain area holds the checkpoint store's payload buffer,
+   sized for the limit, and the bounded working storage that restoring and checking a checkpoint need. An online
+   change hands over the checkpoint writer and its log state, and the candidate captures into its own buffers.
+6. **Services with fixed capacities.** Each service works within its area and refuses with its stable error what is
+   beyond it; it never takes memory from another area.
+   - The event store keeps at most its admitted number of events (specification 11, the runtime event store): the
+     newest complete events that fit both that number and a fixed number of bytes for their details, the oldest
+     dropped first, as a PLC's diagnostic buffer overwrites its oldest entries (owner, 17 December 2026, 17:15 UTC:
+     "do it as other vendors do it"). Its slots are reserved for the profile's maximum, and the diagnostics area has
+     room for the largest single event that the profile admits and for the storage that replacing the oldest entry
+     needs. When the largest valid event does not fit a profile, the limit is reported to the owner (ARCH-13) before
+     the profile is published.
+   - The debugger keeps its stops in a fixed number of slots and its logpoint messages in a fixed number of bytes,
+     the newest kept and the oldest overwritten; a message stays up to 1,024 bytes (specification 11 §6.13.2;
+     decision G).
+   - The control link writes a reply into the communication area's buffers in parts (PORT-05, MEM-13), and a chip's
+     reply capacity is the capacity of those buffers. A reply beyond it is refused as PORT-05 refuses one; the
+     request's execution, its audit and the reply held before keep PORT-05's rules.
+   - The communication area holds the control connection's and the network's own sockets, discovery (mDNS) and the
+     transfer session's working storage.
+   - The trace recorder records into the diagnostics area. A recording whose reservation exceeds the capacity left is
+     refused before it starts, naming both numbers, and a recording whose records exhaust its reservation ends
+     `memory_full` (specification 11, cycle traces; specification 48).
+7. **I/O area.** An install and a load compute the I/O area's largest simultaneous demand from the effective I/O
+   configuration and the program's image sizes before they claim the drivers; an online change repeats it for the
+   drivers it keeps and the candidate's image sizes. A refusal names the bytes required and available and leaves the
+   current drivers intact. Device, pin and network availability are checked as before.
+8. **No reset for memory.** Exhausting a service's declared capacity is a refusal. With the areas sized as Appendix D
+   gives, no allocation of a program or a service fails while the device runs. An unexpected allocation failure in the
+   firmware's own memory is a defect: the device takes the allocation-free emergency path, requests its safe outputs,
+   records the reset cause `memory` in `last_reset` (in the text that the owner approved at 22:10 UTC) and restarts;
+   its next boot follows the rules for a terminal panic and an unfinished load. Stage 3 specifies the cause's
+   persistent code, its wire name and the versioned host contract of the WebAssembly runtime, the existing codes
+   unchanged; until then such a failure follows the present terminal-panic rules.
+9. **Reporting.** `capabilities` reports the size of each area, and `status` each area's use, the most it has held
+   since boot and the components within it (the process images, the tables, the captures), as a PLC's memory view
+   shows its load, work and retentive memory. `metrics.program_memory` stays the running generation's figure.
+10. **Sizes and proof.** Each area's size is its worst-case simultaneous demand, worked out from its admitted limits
+    with its temporary storage and retirement included, and validated by measurement under combined stress, with
+    the margin that Appendix D states; the program area takes the largest contiguous span that remains. The bench
+    records the observed peaks and that no allocation failed in the tested journeys. Native tests prove that the
+    areas do not overlap, that filling one area leaves every other area's contents and usable capacity unchanged, and
+    each area's refusal. When a profile cannot hold an existing guarantee, the hardware limit is reported to the
+    owner (ARCH-13) before the profile is published.
+11. **Every runtime.** A computer and the WebAssembly runtime apply the same rules with their own profiles: the
+    program area is bounded by the memory that the runtime has, and the same admission and reporting apply (in the
+    text that the owner approved at 22:10 UTC; owner, 16 October 2026: a board works exactly like trust-runtime).
+    Stage 5 specifies their profiles and how a tool obtains a computer's; until then they keep their present capacity
+    contracts, and from stage 1 every runtime computes and reports its generation's exact figure.
+
+*The owner's decisions* (17 December 2026):
+
+- **A. A fixed, published program memory per chip.** A chip's program memory is a number in its profile, like a
+  PLC's work memory, instead of a figure measured at every boot. The bench sets it.
+- **B. Online change needs room for both generations.** A running program larger than half the program area cannot
+  be replaced online by a program of the same or a greater size; a smaller candidate may still fit. A download
+  without reinitialization on a PLC needs such a reserve too.
+- **C. A fixed retain size per chip**, like a PLC's retentive memory. A program that retains more is refused.
+- **D. Socket buffers belong to the program**, counted in its figure, rather than a pool reserved at boot for every
+  program. Memory then goes only to programs that use sockets.
+- **E. Fixed before the release** (22:10 UTC). The largest-free-piece check of the chips branch and the separate,
+  interim reserve for the events' details do not ship in place of MEM-15. Decision F sets what waits for which stage.
+- **F. Staged** (22:45 UTC, after the review of this section against the code found the whole of MEM-15 to be about
+  fifty pull requests): stage 1 comes first, a fixed program memory separate from the services that holds the
+  program's data with an exact check before install, together with the fixed budget of the events' details. The
+  chips pull request waits for stage 1. Release 0.46.0, which changes no chip's memory, does not wait. The later
+  stages follow in their own pull requests, each specified here before it is built.
+- **G. A fixed log buffer** (22:45 UTC). A chip keeps its debugger's logpoint messages in a fixed number of bytes (on
+  the C6, for example, 8 KiB), the newest kept and the oldest overwritten, as the event store keeps its events'
+  details. The earlier promise, as many messages of up to 1,024 bytes as the event store keeps events, is 204,800
+  bytes on the C6, more than its 180,160 bytes of general data heap.
+
+*Stages.*
+
+- **Stage 1**, before the chips pull request: items 1 to 3 for the program area on the ESP32-C6 and the STM32U5A9;
+  the figure computed by the same layout on the building computer for the target, which `trust-runtime build`
+  reports and the image carries; and item 6's budget for the events' details. A computer and the WebAssembly runtime
+  construct each generation the same way, in a run of exactly its figure, without a fixed program area until stage
+  5. The services keep the general data heap, with their present bounds, until their stages. Stage 1 replaces:
+  MEM-12's figure and its admission against the memory the device has for programs; §5.1.1's memory for programs,
+  its load check and the reserves it subtracts; Appendix D.2's program memory at boot with its reload measure, and
+  D.5's; the parts of specification 44 that describe the figure (`MEMFIG`) and the memory checks at install (§10.2)
+  and at an online change (§12.3); and specification 11's description of `program_memory_bytes` and
+  `metrics.program_memory` and its event store's promise of the newest configured number of events. Each stage 1
+  pull request changes the sentences that its behaviour replaces.
+- **Stage 2**: item 5. **Stage 3**: item 6's other services and item 8. **Stage 4**: item 7. **Stage 5**: item 4's
+  language server and VS Code, and items 9 and 11. **Stage 6**: item 10's final sizes and proof.
+- The storage of the socket blocks (item 2) comes with the chips pull request, which specifies there how a connection
+  survives an online change while its storage stays in the program area (specification 49 §§4 to 6 and 8).
+
+*Stage 1 design.*
+
+- **The program area.** The ESP32-C6 takes its program area at boot from the reclaimed region, the 65,536 bytes of
+  HP SRAM at 0x4086E610 that the boot loader releases (Appendix D.2), before the rest of that region is handed to the
+  allocator. The STM32U5A9 places its program area wholly in one of its two heap regions, heap A (1,048,576 bytes) or
+  heap B (772,096 bytes, which its firmware does not initialize today), and its allocator receives only the other
+  spans; stage 1's bench measures both placements against what the board admits today. The size is a constant of the
+  profile (decision A), set by stage 1's bench: the largest span, a multiple of 8 bytes, that leaves in the remaining
+  eligible spans, the unused part of the selected region among them, the services' measured simultaneous demand
+  with a margin of at least 4,096 bytes and of 10 % of the part of that demand that varies after boot, every
+  contiguous block that they need (the radio's arena, the checkpoint buffer, temporary storage) checked in the region
+  that can hold it. A size below what the chip admits today is
+  reported to the owner before it is published.
+- **Runs and blocks.** The area gives a run as one span at its low or its high end. Within a run, construction takes
+  blocks one after another, each a multiple of 8 bytes on an 8-byte boundary, so that a run's length is the sum of
+  its blocks' lengths in any order. Every type kept directly in a run has an alignment of at most 8 bytes, which each
+  target's build asserts; a record with a stricter alignment is kept in an equivalent representation that meets it.
+  The area's base and length, and both ends of every run, are multiples of 8. A block beyond the run's length fails
+  construction with a refusal, never a reset. The storage component that holds the area gives the engine and the
+  services explicit handles to a run: a handle keeps its run alive, cannot allocate outside it and never moves or
+  invalidates a block. A run is free again when its generation and every block taken from it have been dropped, and
+  its final release follows UPDATE-05.
+- **The figure.** One Rust function lists a generation's blocks from the validated image (its areas, its tables and
+  their counts, its binding paths), the target's layout facts (the size and alignment of each record that a
+  generation keeps, which every target's build asserts when it compiles) and the effective settings. The build
+  appends to `MEMFIG` a versioned extension that carries, for the target, the run's length without the capture
+  buffers, the capture buffers' length and the component totals; the nine existing fields keep their meanings for
+  existing readers. A device computes its own figure for admission and reporting, also for an image without the
+  extension.
+- **Construction.** The engine and the shared services keep a generation's storage only in blocks of its run: tables
+  of fixed length, filled once. Construction reserves all the generation's storage that scans use, the ready list
+  (sized for every task that is not a background task), both Rust timing tables and the process-image copies among
+  it, so that no scan allocates (MEM-09); a counting allocator verifies the first scan, later scans and the fault
+  paths, the services' operations counted apart. Names stay in the image, by offset, where the image's lifetime
+  allows it; an offset is resolved against its own image, and a reader that outlives the generation pins that image
+  or keeps its own accounted copy of the text.
+- **Temporary storage.** The temporary storage of a check, a construction, a warm restart or a migration is freed
+  before the generation is published. Until stages 2 and 3 bound it, it comes from the general data heap as today;
+  the install order of item 3 refuses a program whose figure does not fit before the retained-value check allocates.
+- **Online change.** The candidate is built at the free end of the area, with its own capture buffers. Preparation
+  leaves the running generation unchanged, and all the work that may refuse finishes before the first change-exit
+  entry of the running program. The irrevocable commit begins with that entry, or with the transition that takes its
+  place when there is none, and includes the lifecycle calls, the carry and the publication; lifecycle faults follow
+  specification 44 §12.3. A candidate that fails before the commit releases its run and leaves the running generation
+  unchanged.
+- **Tests.** Hand-computed layouts of small images (padding, empty areas, overflow, the alignment bound); every
+  program of the native corpus constructed in a run of exactly its figure, its blocks recorded and checked for
+  length, alignment and disjointness; the device's figure equal to the build's extension for every corpus program and
+  target width; the two ends admitting exactly the bytes that remain; a failed candidate leaving the running run's
+  bytes unchanged; for the same validated inputs, the C6's decision whether a generation fits the program area and
+  the placement of its blocks independent of the general heap's history, tested beside a fragmented and beside an
+  empty service heap, a failure of temporary storage recorded apart until stages 2 and 3.
+- **Bench, and what remains.** Case 11 repeated, with the earlier start and management probes; the largest admissible
+  program; repeated online changes between generations of unequal size; the stress journeys with their peaks
+  recorded. The bench shows that a generation's storage and the events' details keep their bounds whatever the
+  general heap's history. The service refusals and allocation failures that remain are recorded apart: stage 2 bounds
+  the retain working storage, stage 3 the communication and diagnostics capacities and the emergency path, stage 4
+  the I/O, and stage 6 proves the combined profile.
 
 ### 6.2.1 B-R3 live storage and footprint refinement
 
@@ -4024,6 +4253,7 @@ Additional modernization and Rust design sources consulted on 9 October 2026:
 | 0.88 | 17 December 2026 | TARGET-11: the install and the update refuse, at the check before anything is written, a computer whose `/usr/local/bin/trust-runtime` the tools did not install, a file copied there or a link to another place, and the removal leaves it; the removal names its choice as VS Code's dialog shows it, `Remove truST and its projects` (specification 25 §5.2). |
 | 0.89 | 17 December 2026 | STATE-08: a computer starts without the program that its deployment record or its admission refuses, such as one built with an earlier release before an update, Stopped without a fault, as a chip's boot does (§5.1; checklist G768). TARGET-11: the install puts each release in place as root's, mode 0755, without the package's owners and modes (checklist G767). |
 | 0.90 | 17 December 2026 | TARGET-11, "Reaching the runtime": the control endpoint and the web server listen on every IPv6 address when the tools name the computer by an IPv6 address. §11.2 and STATE-08: a `restart` of a stopped computer takes the project's control mode and debug surface, log level and event store's capacity, as a chip takes the record of the program it loads; `runtime.control.start_paused` takes effect at the next start of the runtime (review of #1247). |
+| 0.91 | 17 December 2026 | MEM-15, fixed memory areas (owner: "Approved and fix it before release", decisions A to E; staged at 22:45 UTC, decisions F and G): a device divides its memory at boot into fixed areas with one owner each (program, retain, diagnostics, communication, I/O, firmware); the program area holds at most two generation runs, one contiguous span at each end; a generation's figure is the exact length of its run, computed on the device by one checked layout; services work within fixed capacities, the debugger's logpoint messages in a fixed number of bytes (G); no reset for memory, with the new reset cause `memory`; sizes from worst-case demand and the bench. Stage 1 (the program area on the C6 and the U5A9, the exact figure, the events' details budget) comes before the chips pull request; until a stage is built, the sections it replaces state what runs. |
 
 Version 0.8 divides aggregate Scope A into A1–A4, with one final batch per explicitly
 bounded scope, and adds the implementation checklist/current-checkpoint pointer.
