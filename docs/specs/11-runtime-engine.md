@@ -3765,7 +3765,10 @@ tools reach it as they reach a chip on the network (specification 34 ARCH-12 and
   with `the runtime's certificate is <sum>, not the expected <sum>; check the computer before you
   trust it`. Without a sum, the client pins the sum that truST's known runtimes record for the
   endpoint (below), and without that too it verifies the certificate against the computer's trusted
-  root certificates and the host name, as HTTPS does. The token is sent as on `tcp://`.
+  root certificates and the host name, as HTTPS does. The token is sent as on `tcp://`. Every tool
+  of truST reaches a `tls://` runtime through this one client, so the language server, VS Code's
+  panels, the debugger and Control Studio pin the recorded sum as `ctl` does, and a runtime that an
+  install over SSH recorded is reached without its sum being typed (17 December 2026).
 - **On the runtime's own computer.** The endpoint file (6.8.0a) of a runtime at a `tls://`
   endpoint also names its certificate's SHA-256 sum as `cert_sha256`, 64 lowercase hexadecimal
   digits; the file keeps `schema_version` 1, whose readers pass over a field they do not know.

@@ -17,7 +17,6 @@ mod handlers;
 mod hmi_handlers;
 pub(crate) mod hmi_ports;
 mod host_ports;
-pub mod known_runtimes;
 mod local;
 mod parameter_handlers;
 mod plant_handlers;

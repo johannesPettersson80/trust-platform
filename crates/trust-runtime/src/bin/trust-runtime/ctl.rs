@@ -8,7 +8,7 @@ use serde_json::{json, Value as JsonValue};
 use trust_runtime::config::RuntimeConfig;
 use trust_runtime::control::endpoint::socket_client::{self, ConnectFailed};
 use trust_runtime::control::endpoint::{control_token_from_env, ControlTarget};
-use trust_runtime::control::{known_runtimes, ControlEndpoint};
+use trust_runtime::control::ControlEndpoint;
 use trust_runtime_client::{
     parse_certificate_sha256, ControlClient, ControlEndpoint as ClientEndpoint, VersionAdvice,
 };
@@ -242,11 +242,12 @@ pub(crate) fn resolve_pinned_control_target(
                 Some(token) => Some(token),
                 None => configured_token(bundle.as_deref())?,
             };
-            let given = endpoint.as_deref().unwrap_or_default();
+            // Without a sum, the client pins the one that truST's known runtimes record for the
+            // endpoint (specification 11, 6.8.0b).
             let endpoint = match chip {
                 CtlEndpoint::Tls { endpoint: tls, .. } => CtlEndpoint::Tls {
                     endpoint: tls,
-                    cert_sha256: pin.or_else(|| known_runtimes::recorded_sum(given)),
+                    cert_sha256: pin,
                 },
                 other => other,
             };
