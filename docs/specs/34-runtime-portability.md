@@ -1409,9 +1409,9 @@ The requirements:
     areas do not overlap, that filling one area leaves every other area's contents and usable capacity unchanged, and
     each area's refusal. When a profile cannot hold an existing guarantee, the hardware limit is reported to the
     owner (ARCH-13) before the profile is published.
-11. **Every runtime.** A computer and the WebAssembly runtime apply the same rules with their own profiles: the
-    program area is bounded by the memory that the runtime has, and the same admission and reporting apply (in the
-    text that the owner approved at 22:10 UTC; owner, 16 October 2026: a board works exactly like trust-runtime).
+11. **Every runtime.** A computer applies the same rules with its own profile: its program area is bounded by its
+    memory, and the same admission and reporting apply (in the text that the owner approved at 22:10 UTC; owner, 16
+    October 2026: a board works exactly like trust-runtime). The WebAssembly runtime applies them in the same way.
     Stage 5 specifies their profiles and how a tool obtains a computer's; until then they keep their present capacity
     contracts, and from stage 1 every runtime computes and reports its generation's exact figure.
 
@@ -1466,8 +1466,7 @@ The requirements:
   eligible spans, the unused part of the selected region among them, the services' measured simultaneous demand
   with a margin of at least 4,096 bytes and of 10 % of the part of that demand that varies after boot, every
   contiguous block that they need (the radio's arena, the checkpoint buffer, temporary storage) checked in the region
-  that can hold it. A size below what the chip admits today is
-  reported to the owner before it is published.
+  that can hold it. A size below what the chip admits today is reported to the owner before it is published.
 - **Runs and blocks.** The area gives a run as one span at its low or its high end. Within a run, construction takes
   blocks one after another, each a multiple of 8 bytes on an 8-byte boundary, so that a run's length is the sum of
   its blocks' lengths in any order. Every type kept directly in a run has an alignment of at most 8 bytes, which each
