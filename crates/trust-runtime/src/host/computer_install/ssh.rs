@@ -374,7 +374,7 @@ impl SshRemote {
         self.runtime.block_on(async {
             match tokio::time::timeout(self.within, self.converse(command, source, sent)).await {
                 Ok(result) => result,
-                Err(_) => Err(not_finished(command, self.within)),
+                Err(_) => Err(not_finished(&self.computer, command, self.within)),
             }
         })
     }
@@ -480,10 +480,10 @@ async fn collect(
     }
 }
 
-/// What a command that did not finish in `within` is told in.
-fn not_finished(command: &str, within: Duration) -> String {
+/// What a command that did not finish in `within` on `computer` is told in.
+fn not_finished(computer: &str, command: &str, within: Duration) -> String {
     format!(
-        "the computer did not finish {} within {} minutes",
+        "{computer} did not finish {} within {} minutes",
         first_word(command),
         within.as_secs() / 60
     )

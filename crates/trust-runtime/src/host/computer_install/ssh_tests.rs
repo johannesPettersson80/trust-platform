@@ -580,19 +580,17 @@ fn a_command_that_never_ends_is_given_up_at_its_limit() {
     let (_server, mut remote) = connected();
     remote.within = Duration::from_millis(300);
     let error = remote.run("hang for-ever", b"").unwrap_err();
-    assert!(
-        error.starts_with("the computer did not finish hang within "),
-        "{error}"
-    );
+    let expected = format!("{} did not finish hang within ", remote.computer);
+    assert!(error.starts_with(&expected), "{error}");
 }
 
 #[test]
 fn the_limit_of_a_command_is_ten_minutes_in_words() {
-    // TARGET-11: `the computer did not finish <first word of the command> within 10 minutes`.
+    // TARGET-11: `<computer> did not finish <first word of the command> within 10 minutes`.
     assert_eq!(COMMAND_WITHIN, Duration::from_secs(600));
     assert_eq!(
-        not_finished("cat > '/tmp/stage/package'", COMMAND_WITHIN),
-        "the computer did not finish cat within 10 minutes"
+        not_finished("192.168.7.2", "cat > '/tmp/stage/package'", COMMAND_WITHIN),
+        "192.168.7.2 did not finish cat within 10 minutes"
     );
 }
 
