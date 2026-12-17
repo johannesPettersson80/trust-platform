@@ -3770,7 +3770,11 @@ tools reach it as they reach a chip on the network (specification 34 ARCH-12 and
   hexadecimal digits. An empty line, a line that begins with `#` and a line of another shape are
   passed over. A client pins the sum of the last line whose endpoint is the one it was given, both
   compared in lower case. The install of a runtime over SSH (specification 34 TARGET-11) records
-  its line, and the removal of truST from a computer deletes the lines of that computer's runtimes.
+  its line in place of the lines that name its endpoint, or at the end, and the removal of truST
+  from a computer deletes the lines whose endpoint's host is that computer, compared in lower case
+  and without the brackets of an IPv6 address; every other line stays as it is. The file and its
+  folder are made where they are missing, and the file is written whole, to a temporary file that
+  then replaces it (17 December 2026, G747c).
 - **Its certificate.** `trust-runtime tls generate --project <dir>` makes a self-signed certificate
   for the runtime: a new ECDSA P-256 key, valid for ten years from the day before it is made, naming
   as subject alternative names the computer's host name, `localhost` and the addresses that

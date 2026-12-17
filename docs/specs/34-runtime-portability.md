@@ -2915,13 +2915,20 @@ step's progress and result (specification 25 §5.12).
   `trust` stay, unless the user also chooses `Delete the projects and retained values`, which removes
   them too.
 - **Command line.** `trust-runtime computer install --ssh <user>@<computer>[:<port>] [--name
-  <runtime>] [--from <package>] [--key <file>]` installs a runtime, `computer update --ssh …` updates
-  truST on the computer, and `computer remove --ssh … [--delete-projects]` removes it. Each prints
-  every step, and asks on its terminal for the confirmation of a new host key and, when no key works or
-  `sudo` needs it, for the password, which it does not echo. An install ends with the runtime's
-  endpoint, its certificate's SHA-256 sum and its token, which the command shows once and keeps
-  nowhere. With `--json` each step is one JSON line on the output and each answer one JSON line on the
-  input, for the panel:
+  <runtime>] [--from <package>] [--key <file>]` installs a runtime, `computer update --ssh
+  <user>@<computer>[:<port>] [--from <package>] [--key <file>]` updates truST on the computer, and
+  `computer remove --ssh <user>@<computer>[:<port>] [--key <file>] [--delete-projects]` removes it.
+  Each prints every step on its error output, and asks on its terminal for the confirmation of a new
+  host key and, when no key works or `sudo` needs it, for the password, which it does not echo; when
+  its input is not a terminal it asks nothing, so the host key is not confirmed and no password is
+  given. An install ends with the runtime's endpoint, its certificate's SHA-256 sum and its token on
+  the output. The command shows the token once and keeps it nowhere; it records the endpoint with
+  the sum in truST's known runtimes (specification 11, 6.8.0b), so that `trust-runtime ctl --endpoint
+  <endpoint>` trusts that certificate without `--cert-sha256`, and a removal deletes the lines of the
+  computer's runtimes there. A known runtimes file that cannot be written changes nothing of the
+  operation, and the command says so, with the sum to give `ctl`. A command that failed ends with
+  its reason and the exit status 1 (17 December 2026, G747c). With `--json` each step is one JSON
+  line on the output and each answer one JSON line on the input, for the panel:
   - a step, `{"step":<step>,"state":"started"|"done"}`, with the steps `connect`, `sign_in`, `check`,
     `package`, `send`, `install`, `service` and `ready` of an install or an update, and `connect`,
     `sign_in` and `remove` of a removal; `package` and `send` also report

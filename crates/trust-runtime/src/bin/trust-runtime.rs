@@ -25,6 +25,8 @@ mod comm;
 mod commit;
 #[path = "trust-runtime/completions.rs"]
 mod completions;
+#[path = "trust-runtime/computer.rs"]
+mod computer;
 #[path = "trust-runtime/config_ui.rs"]
 mod config_ui;
 #[path = "trust-runtime/conformance.rs"]
@@ -397,6 +399,7 @@ fn run() -> anyhow::Result<()> {
         Some(Command::Toolchain { action }) => toolchain::run_toolchain(action),
         Some(Command::Firmware { action }) => firmware::run_firmware(action),
         Some(Command::Tls { action }) => tls::run_tls(action),
+        Some(Command::Computer { action }) => computer::run_computer(action),
     }
 }
 
@@ -435,6 +438,7 @@ fn suggest_subcommand(input: &str) -> Option<&'static str> {
         "conformance",
         "toolchain",
         "new",
+        "computer",
     ];
     let mut best = None;
     let mut best_score = usize::MAX;

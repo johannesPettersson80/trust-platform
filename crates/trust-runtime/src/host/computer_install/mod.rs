@@ -16,7 +16,8 @@
 //! - [`root`](crate::computer_install::root): root rights on the computer;
 //! - [`package`](crate::computer_install::package): the runtime package it sends;
 //! - [`interaction`](crate::computer_install::interaction): the person or panel it reports to;
-//! - [`flow`](crate::computer_install::flow): the steps of an install, an update and a removal.
+//! - [`flow`](crate::computer_install::flow): the steps of an install, an update and a removal;
+//! - [`system`](crate::computer_install::system): the tools of this computer that the steps use.
 
 pub mod events;
 pub mod facts;
@@ -29,4 +30,5 @@ pub mod plan;
 pub mod remote;
 pub mod root;
 pub mod ssh;
+pub mod system;
 pub mod target;

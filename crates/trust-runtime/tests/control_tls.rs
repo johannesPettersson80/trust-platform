@@ -990,5 +990,7 @@ fn a_runtime_serves_tls_with_a_generated_certificate() {
     let _ = std::fs::remove_dir_all(project);
 }
 
+#[path = "control_tls/computer_command.rs"]
+mod computer_command;
 #[path = "control_tls/known_runtimes.rs"]
 mod known_runtimes;

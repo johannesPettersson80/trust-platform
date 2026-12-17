@@ -49,6 +49,7 @@ them before `new` was added; the table below lists `new`.
 | [`toolchain`](#toolchain) | the compiler toolchain that builds programs: `status`, `install`, `bundle` |
 | [`firmware`](#firmware) | install truST's firmware on a chip through the chip's own boot loader: `install` |
 | [`tls`](#tls) | make the certificate of a runtime's `tls://` control endpoint: `generate` |
+| [`computer`](#computer) | install, update and remove truST on a Linux computer over SSH: `install`, `update`, `remove` |
 
 ## Entry-point and Error Contract
 
@@ -557,6 +558,38 @@ mode = "self-managed"
 cert_path = ".trust-runtime/tls/cert.pem"
 key_path = ".trust-runtime/tls/key.pem"
 ```
+
+### Computer
+
+```text
+Usage: trust-runtime computer <install|update|remove> [OPTIONS] --ssh <USER@COMPUTER[:PORT]>
+```
+
+`computer install` installs a truST runtime on a Linux computer that you reach over SSH, such as a
+BeagleBone or a Raspberry Pi. It signs in, checks the computer, sends the runtime package of this
+release (downloaded, or the file that `--from` names, with the release's `SHA256SUMS` beside it),
+installs it in `/opt/trust`, and starts the runtime as the service `trust-runtime@<name>`, with its
+first project in `/var/opt/trust/<name>` and a `tls://` control endpoint. `--name` names the runtime,
+`plc` when none is given; a further runtime on the same computer needs a name of its own. `--key`
+names a private key file to sign in with. At the first connection the command shows the computer's
+host-key fingerprint and asks you to confirm it. It asks for the password when no key works, and
+then adds truST's own key to the computer, so that an update and a removal need no password.
+
+Each step is a line on the error output. The command ends with the runtime's endpoint, its
+certificate's SHA-256 sum and its control token on the output, the token only this once. It records
+the endpoint with the sum in truST's known runtimes, so that `ctl` trusts the runtime's certificate
+without `--cert-sha256` ([Control](#control)):
+
+```text
+trust-runtime computer install --ssh debian@192.168.7.2
+trust-runtime ctl --endpoint tls://192.168.7.2:9901 --token <token> status
+```
+
+`computer update` switches every runtime of the computer to this release, and goes back to the
+previous release when a runtime does not answer afterwards. `computer remove` removes truST's
+services and releases; the projects and their retained values in `/var/opt/trust` stay unless
+`--delete-projects` is given. With `--json` each step is one JSON line on the output and each answer
+one JSON line on the input, as VS Code runs the command.
 
 ### Simulate
 

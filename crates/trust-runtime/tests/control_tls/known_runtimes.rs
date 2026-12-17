@@ -8,7 +8,7 @@ use super::{fixture, serve, stderr_of, stdout_of, sum_of, trust_runtime, unique_
 
 /// The variable that names truST's data folder on this system, and the data folder that it gives
 /// when it names `home` (specification 44 §4.6).
-fn data_folder_of(home: &Path) -> (&'static str, PathBuf) {
+pub(super) fn data_folder_of(home: &Path) -> (&'static str, PathBuf) {
     if cfg!(windows) {
         ("LOCALAPPDATA", home.join("trust"))
     } else if cfg!(target_os = "macos") {

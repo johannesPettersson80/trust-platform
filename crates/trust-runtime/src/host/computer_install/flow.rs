@@ -73,6 +73,15 @@ pub trait Tools {
     /// answers `status` with `token`.
     fn answers(&mut self, endpoint: &str, cert_sha256: &str, token: &str) -> bool;
 
+    /// Records that the runtime at `endpoint` has the certificate whose SHA-256 is `cert_sha256`, in
+    /// truST's known runtimes (specification 11 §6.8.0b), so that the tools trust that certificate
+    /// for that endpoint. A record that fails is the tools' to report; the install stands.
+    fn trust_runtime(&mut self, endpoint: &str, cert_sha256: &str);
+
+    /// Deletes the runtimes of `computer` from truST's known runtimes, as [`Self::trust_runtime`]
+    /// reports a failure.
+    fn forget_computer(&mut self, computer: &str);
+
     /// The time since an instant of the tools' choice.
     fn now(&mut self) -> Duration;
 
@@ -172,6 +181,7 @@ pub fn remove<C: Connector>(
             let inventory = read_inventory(&mut remote, &root, computer)?;
             let script = remove_script(&inventory, delete_projects);
             succeeded(root.run(&mut remote, &script)?, "remove", computer)?;
+            tools.forget_computer(computer);
             Ok(Event::Removed)
         })
     });
@@ -303,6 +313,7 @@ fn install_on<R: Remote>(
             journal(remote, &root, runtime)?
         ))
     })?;
+    tools.trust_runtime(&endpoint, &cert_sha256);
     Ok(Event::Installed {
         runtime: runtime.to_string(),
         endpoint,

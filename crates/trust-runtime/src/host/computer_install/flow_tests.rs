@@ -98,6 +98,15 @@ fn an_install_runs_its_steps_in_order_and_ends_with_the_runtimes_endpoint_and_to
     );
     assert_eq!(person.events.last(), Some(&installed));
     assert_eq!(person.asked_for_passwords, 1);
+    // The runtime's certificate is recorded in truST's known runtimes (specification 11 §6.8.0b),
+    // once, for the endpoint the tools reach it at.
+    assert_eq!(
+        tools.trusted,
+        [(
+            String::from("tls://192.168.7.2:9901"),
+            String::from(CERT_SHA256)
+        )]
+    );
     let known = known_hosts::read(&tools.known_hosts()).unwrap();
     assert_eq!(
         known_hosts::trust(&known, "192.168.7.2", &key(1)),
@@ -468,6 +477,8 @@ fn a_runtime_that_answers_only_on_its_computer_is_reported_as_blocked() {
             ),
         }
     );
+    // Catches a certificate recorded for a runtime that never answered.
+    assert!(tools.trusted.is_empty());
 }
 
 /// A computer that runs truST 0.45.0 with the runtime `plc` running and `line2` stopped, and the
@@ -629,6 +640,8 @@ fn a_removal_keeps_the_projects_unless_asked_to_delete_them() {
         started(&person),
         [Step::Connect, Step::SignIn, Step::Remove]
     );
+    // The computer's runtimes leave truST's known runtimes with it (specification 11 §6.8.0b).
+    assert_eq!(tools.forgotten, ["192.168.7.2"]);
     {
         let computer = connector.computer.borrow();
         let script = &computer.root_scripts.last().unwrap().1;

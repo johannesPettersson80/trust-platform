@@ -317,6 +317,10 @@ pub struct FakeTools {
     pub answers_at: Option<u32>,
     pub questions: u32,
     pub clock: Duration,
+    /// The runtimes recorded in truST's known runtimes, endpoint and sum, in order.
+    pub trusted: Vec<(String, String)>,
+    /// The computers whose runtimes were deleted from truST's known runtimes, in order.
+    pub forgotten: Vec<String>,
 }
 
 /// truST's public key in the tests: the key that `ssh-keygen` made for `known_hosts_tests`.
@@ -339,6 +343,8 @@ impl FakeTools {
             answers_at: Some(1),
             questions: 0,
             clock: Duration::ZERO,
+            trusted: Vec::new(),
+            forgotten: Vec::new(),
         }
     }
 }
@@ -401,6 +407,15 @@ impl Tools for FakeTools {
 
     fn sleep(&mut self, duration: Duration) {
         self.clock += duration;
+    }
+
+    fn trust_runtime(&mut self, endpoint: &str, cert_sha256: &str) {
+        self.trusted
+            .push((endpoint.to_string(), cert_sha256.to_string()));
+    }
+
+    fn forget_computer(&mut self, computer: &str) {
+        self.forgotten.push(computer.to_string());
     }
 }
 

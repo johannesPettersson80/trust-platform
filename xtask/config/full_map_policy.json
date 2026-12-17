@@ -1199,6 +1199,12 @@
       "rationale": "makes the certificate of a runtime's tls:// control endpoint (specification 11 \u00a76.8.0b)"
     },
     {
+      "name": "Computer",
+      "class": "product",
+      "owner": "runtime portability",
+      "rationale": "installs, updates and removes truST on a Linux computer over SSH (specification 34 TARGET-11)"
+    },
+    {
       "name": "New",
       "class": "product",
       "owner": "runtime",
@@ -1447,6 +1453,12 @@
       "rationale": "tls command module: the certificate of a tls:// control endpoint (specification 11 \u00a76.8.0b)"
     },
     {
+      "name": "computer",
+      "class": "product",
+      "owner": "runtime portability",
+      "rationale": "computer command module: install, update and remove truST on a Linux computer over SSH (specification 34 TARGET-11)"
+    },
+    {
       "name": "new",
       "class": "product",
       "owner": "runtime",
@@ -1567,6 +1579,12 @@
       "class": "product",
       "owner": "runtime portability",
       "rationale": "tls subcommands"
+    },
+    {
+      "name": "ComputerAction",
+      "class": "product",
+      "owner": "runtime portability",
+      "rationale": "computer subcommands"
     }
   ],
   "runtime_command_module_routes": [
@@ -3400,7 +3418,7 @@
       },
       {
         "path": "crates/trust-runtime/src/bin/trust-runtime.rs",
-        "line": 102,
+        "line": 104,
         "owner": "trust-runtime program allocator, C1-19f (the allocation count)",
         "invariant": "The program's global allocator forwards each operation's unchanged layout, pointer and new size to System and returns its result, or refuses an allocation beyond the isolated worker's memory budget with null; the count and the budget touch only atomics and a const-initialized thread-local Cell, so they never allocate, block or unwind.",
         "test_evidence": "cargo test -p trust-runtime --test allocation_count (the same counting in the test binary: each operation counted once, the engine's count of a scalar program zero); cargo test -p trust-runtime --lib memory_budget (refused, failed, grown and shrunk allocations held to the budget); the trust-runtime program builds.",
@@ -3408,7 +3426,7 @@
       },
       {
         "path": "crates/trust-runtime/src/bin/trust-runtime.rs",
-        "line": 103,
+        "line": 105,
         "owner": "trust-runtime program allocator, C1-19f (the allocation count)",
         "invariant": "The program's global allocator forwards each operation's unchanged layout, pointer and new size to System and returns its result, or refuses an allocation beyond the isolated worker's memory budget with null; the count and the budget touch only atomics and a const-initialized thread-local Cell, so they never allocate, block or unwind.",
         "test_evidence": "cargo test -p trust-runtime --test allocation_count (the same counting in the test binary: each operation counted once, the engine's count of a scalar program zero); cargo test -p trust-runtime --lib memory_budget (refused, failed, grown and shrunk allocations held to the budget); the trust-runtime program builds.",
@@ -3416,7 +3434,7 @@
       },
       {
         "path": "crates/trust-runtime/src/bin/trust-runtime.rs",
-        "line": 106,
+        "line": 108,
         "owner": "trust-runtime program allocator, C1-19f (the allocation count)",
         "invariant": "The program's global allocator forwards each operation's unchanged layout, pointer and new size to System and returns its result, or refuses an allocation beyond the isolated worker's memory budget with null; the count and the budget touch only atomics and a const-initialized thread-local Cell, so they never allocate, block or unwind.",
         "test_evidence": "cargo test -p trust-runtime --test allocation_count (the same counting in the test binary: each operation counted once, the engine's count of a scalar program zero); cargo test -p trust-runtime --lib memory_budget (refused, failed, grown and shrunk allocations held to the budget); the trust-runtime program builds.",
@@ -3424,7 +3442,7 @@
       },
       {
         "path": "crates/trust-runtime/src/bin/trust-runtime.rs",
-        "line": 109,
+        "line": 111,
         "owner": "trust-runtime program allocator, C1-19f (the allocation count)",
         "invariant": "The program's global allocator forwards each operation's unchanged layout, pointer and new size to System and returns its result, or refuses an allocation beyond the isolated worker's memory budget with null; the count and the budget touch only atomics and a const-initialized thread-local Cell, so they never allocate, block or unwind.",
         "test_evidence": "cargo test -p trust-runtime --test allocation_count (the same counting in the test binary: each operation counted once, the engine's count of a scalar program zero); cargo test -p trust-runtime --lib memory_budget (refused, failed, grown and shrunk allocations held to the budget); the trust-runtime program builds.",
@@ -3432,7 +3450,7 @@
       },
       {
         "path": "crates/trust-runtime/src/bin/trust-runtime.rs",
-        "line": 112,
+        "line": 114,
         "owner": "trust-runtime program allocator, C1-19f (the allocation count)",
         "invariant": "The program's global allocator forwards each operation's unchanged layout, pointer and new size to System and returns its result, or refuses an allocation beyond the isolated worker's memory budget with null; the count and the budget touch only atomics and a const-initialized thread-local Cell, so they never allocate, block or unwind.",
         "test_evidence": "cargo test -p trust-runtime --test allocation_count (the same counting in the test binary: each operation counted once, the engine's count of a scalar program zero); cargo test -p trust-runtime --lib memory_budget (refused, failed, grown and shrunk allocations held to the budget); the trust-runtime program builds.",
@@ -3440,7 +3458,7 @@
       },
       {
         "path": "crates/trust-runtime/src/bin/trust-runtime.rs",
-        "line": 115,
+        "line": 117,
         "owner": "trust-runtime program allocator, C1-19f (the allocation count)",
         "invariant": "The program's global allocator forwards each operation's unchanged layout, pointer and new size to System and returns its result, or refuses an allocation beyond the isolated worker's memory budget with null; the count and the budget touch only atomics and a const-initialized thread-local Cell, so they never allocate, block or unwind.",
         "test_evidence": "cargo test -p trust-runtime --test allocation_count (the same counting in the test binary: each operation counted once, the engine's count of a scalar program zero); cargo test -p trust-runtime --lib memory_budget (refused, failed, grown and shrunk allocations held to the budget); the trust-runtime program builds.",
@@ -3448,7 +3466,7 @@
       },
       {
         "path": "crates/trust-runtime/src/bin/trust-runtime.rs",
-        "line": 118,
+        "line": 120,
         "owner": "trust-runtime program allocator, C1-19f (the allocation count)",
         "invariant": "The program's global allocator forwards each operation's unchanged layout, pointer and new size to System and returns its result, or refuses an allocation beyond the isolated worker's memory budget with null; the count and the budget touch only atomics and a const-initialized thread-local Cell, so they never allocate, block or unwind.",
         "test_evidence": "cargo test -p trust-runtime --test allocation_count (the same counting in the test binary: each operation counted once, the engine's count of a scalar program zero); cargo test -p trust-runtime --lib memory_budget (refused, failed, grown and shrunk allocations held to the budget); the trust-runtime program builds.",
@@ -3456,7 +3474,7 @@
       },
       {
         "path": "crates/trust-runtime/src/bin/trust-runtime.rs",
-        "line": 122,
+        "line": 124,
         "owner": "trust-runtime program allocator, C1-19f (the allocation count)",
         "invariant": "The program's global allocator forwards each operation's unchanged layout, pointer and new size to System and returns its result, or refuses an allocation beyond the isolated worker's memory budget with null; the count and the budget touch only atomics and a const-initialized thread-local Cell, so they never allocate, block or unwind.",
         "test_evidence": "cargo test -p trust-runtime --test allocation_count (the same counting in the test binary: each operation counted once, the engine's count of a scalar program zero); cargo test -p trust-runtime --lib memory_budget (refused, failed, grown and shrunk allocations held to the budget); the trust-runtime program builds.",
@@ -3464,7 +3482,7 @@
       },
       {
         "path": "crates/trust-runtime/src/bin/trust-runtime.rs",
-        "line": 125,
+        "line": 127,
         "owner": "trust-runtime program allocator, C1-19f (the allocation count)",
         "invariant": "The program's global allocator forwards each operation's unchanged layout, pointer and new size to System and returns its result, or refuses an allocation beyond the isolated worker's memory budget with null; the count and the budget touch only atomics and a const-initialized thread-local Cell, so they never allocate, block or unwind.",
         "test_evidence": "cargo test -p trust-runtime --test allocation_count (the same counting in the test binary: each operation counted once, the engine's count of a scalar program zero); cargo test -p trust-runtime --lib memory_budget (refused, failed, grown and shrunk allocations held to the budget); the trust-runtime program builds.",
