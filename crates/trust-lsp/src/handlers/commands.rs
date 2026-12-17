@@ -86,6 +86,12 @@ pub use project::PROJECT_COMMANDS;
 pub(crate) mod credentials;
 // The run targets and the runtime requests of the extension (specification 25 §4, §5.1, §6.4).
 mod run_targets;
+// The controller bar's session and checked control requests (specification 25 §6.1).
+mod runtime_controller;
+// Live Values over the window's connection, without a debug session (specification 25 §4.1).
+mod live_io;
+// The running values of a source in the editor, without a debug session (specification 14 §7.1.3).
+mod running_values;
 pub use run_targets::RUN_TARGET_COMMANDS;
 // The HMI Builder's project rules (specification 39): what the editor writes into a project and
 // checks before it writes.
@@ -292,7 +298,7 @@ pub fn execute_read_command(state: &ServerState, params: ExecuteCommandParams) -
         }
         command if visual::is_command(command) => Some(visual::execute(command, params.arguments)),
         command if run_targets::is_command(command) => {
-            Some(run_targets::execute(command, params.arguments))
+            Some(run_targets::execute(state, command, params.arguments))
         }
         command if project::is_command(command) => {
             Some(project::execute(state, command, params.arguments))

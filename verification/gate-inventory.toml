@@ -1699,7 +1699,7 @@ source_kind = "github_workflow_job"
 path = ".github/workflows/ci.yml"
 name = "CI / portable-core"
 command = "workflow job .github/workflows/ci.yml#portable-core"
-variant = "isolated STM32F407 and C6 no-default core checks"
+variant = "isolated STM32U5A9, C6 and WebAssembly no-default core checks"
 command_role = "entrypoint"
 disposition = "assigned"
 suite_ids = ["pr"]
@@ -1711,7 +1711,7 @@ artifact_paths = ["gate-portable-core-${{ matrix.target }}"]
 artifact_retention = "repository_default"
 enforcement = "required"
 required_env = []
-rationale = "Both matrix markers are required by the CI gate report. A1 has builder cross-target evidence; this entry does not claim a GitHub execution."
+rationale = "Every matrix marker, the two chips' and the WebAssembly runtime's, is required by the CI gate report. A1 has builder cross-target evidence; this entry does not claim a GitHub execution."
 
 [[surfaces]]
 schema_version = 1

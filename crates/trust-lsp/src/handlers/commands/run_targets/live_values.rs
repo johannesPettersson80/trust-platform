@@ -5,25 +5,35 @@
 //! configuration never make a target simulated.
 //!
 //! - `liveValues` `{ runtimeMode, endpoint?, authToken?, endpointEnabled?, inlineValuesEnabled?,
-//!   session?, projectEndpoint? }`, `session` the debug session's configuration (`request`,
-//!   `endpoint`, `authToken`, `controlEndpoint`, `controlAuthToken`, `targetLabel`) or `null`, and
-//!   `projectEndpoint` the workspace project's own control endpoint: `{ ok: true, status,
-//!   adsReport }`, `status` the panel's runtime status with the name of its runtime (specification
-//!   25 §6.9), what each section's rows may do and whether the project's own runtime answers, and
+//!   session?, projectEndpoint?, projectFolder? }`, `session` the debug session's configuration
+//!   (`request`, `endpoint`, `authToken`, `controlEndpoint`, `controlAuthToken`, `targetLabel`) or
+//!   `null`, `projectEndpoint` the workspace project's own control endpoint and `projectFolder` its
+//!   runtime folder: `{ ok: true, status, adsReport }`, `status` the panel's runtime status with
+//!   the name of its runtime (specification 25 §6.9), the name of the project's own runtime
+//!   (`projectLabel`, §5.1), what each section's rows may do and whether the project's own runtime
+//!   answers, and
 //!   `adsReport` the runtime's `ads.status` answer while an online target answers without a
-//!   session.
+//!   session. Without a session, the window's connection to the target (§6.1) is read as the
+//!   target, with the token Connect authenticated with, and `windowConnection` says so: Live
+//!   Values then reads and writes over it (§4.1).
 //! - `speed` `{ endpoint, authToken? }`: `{ ok: true, read }`, the simulation facts and speeds that
 //!   the runtime's `status` reports, `null` when it cannot be read.
 
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use trust_devices::controller::names;
 
+use super::project_name::project_name;
 use super::request::{reachable, send, Outcome};
-use super::selection::{is_project_runtime, PROJECT_LABEL};
+use super::selection::{is_project_runtime, with_saved_names};
 use super::{decode, non_blank};
+use crate::handlers::commands::live_io::window_connection;
+use crate::state::ServerState;
 
 /// Why an output or a memory row is not written: the program drives it (specification 25 §4.2).
 const PROGRAM_DRIVEN: &str = "Program-driven — use Force to override";
@@ -86,6 +96,23 @@ struct LiveArgs {
     /// --json` reports it (specification 11 §6.8.0a).
     #[serde(default)]
     project_endpoint: Option<String>,
+    /// The workspace project's runtime folder, whose runtime has the project's endpoint.
+    #[serde(default)]
+    project_folder: Option<PathBuf>,
+    /// The names that the user gave runtimes in Devices & Connections, saved for this workspace
+    /// by control endpoint (§5.1).
+    #[serde(default)]
+    endpoint_labels: BTreeMap<String, String>,
+    /// The endpoint of the window's connection when it is the connection to the target.
+    #[serde(skip)]
+    window: Option<String>,
+    /// The name of the project's own runtime (`project_name`), which the answer reports.
+    #[serde(skip)]
+    project_label: Option<String>,
+    /// The runtimes' names by control endpoint, the saved ones first, as the Target list names
+    /// them (§5.1).
+    #[serde(skip)]
+    names: Vec<(String, String)>,
 }
 
 #[derive(Deserialize)]
@@ -97,12 +124,31 @@ struct SpeedArgs {
 }
 
 /// The answer of the action `action`.
-pub(super) fn answer(action: &str, argument: Value) -> Result<Value, String> {
+pub(super) fn answer(state: &ServerState, action: &str, argument: Value) -> Result<Value, String> {
     if action == "speed" {
         let args: SpeedArgs = decode(argument)?;
         return Ok(speed(&args, &Network));
     }
-    let args: LiveArgs = decode(argument)?;
+    let mut args: LiveArgs = decode(argument)?;
+    // Without a session, the window's connection to the target is read with its own token, the
+    // one whose role Live Values' writes have (§4.1).
+    if args.session.is_none()
+        && let Some((endpoint, token)) = window_connection(
+            state,
+            args.runtime_mode.as_deref(),
+            args.endpoint.as_deref(),
+            args.project_endpoint.as_deref(),
+        )
+    {
+        args.window = Some(endpoint);
+        args.auth_token = token;
+    }
+    args.names = with_saved_names(&args.endpoint_labels, &state.devices.runtime_names());
+    args.project_label = project_name(
+        &args.names,
+        args.project_endpoint.as_deref().unwrap_or_default(),
+        args.project_folder.as_deref(),
+    );
     let (status, ads) = live_values(&args, &Network);
     Ok(json!({ "ok": true, "status": status, "adsReport": ads }))
 }
@@ -172,6 +218,25 @@ pub(super) fn remember_probe(endpoint: &str, answer: bool) {
     }
 }
 
+/// The endpoint of a running `session` and the token its status is asked with: the session's
+/// own, else the `configured` endpoint and `token` (an `attach` session's are its `endpoint` and
+/// `authToken`, a launch's its `controlEndpoint` and `controlAuthToken`).
+fn session_endpoint(
+    session: &Session,
+    attach: bool,
+    configured: &str,
+    token: Option<&String>,
+) -> (String, Option<String>) {
+    let (own_endpoint, own_token) = if attach {
+        (&session.endpoint, &session.auth_token)
+    } else {
+        (&session.control_endpoint, &session.control_auth_token)
+    };
+    let endpoint = non_blank(own_endpoint.as_deref()).unwrap_or_else(|| configured.to_owned());
+    let status_token = non_blank(own_token.as_deref()).or_else(|| token.cloned());
+    (endpoint, status_token)
+}
+
 /// The runtime status of Live Values and the runtime's `ads.status` answer, from `args`, asking
 /// `runtimes`.
 fn live_values(args: &LiveArgs, runtimes: &dyn Runtimes) -> (Value, Option<Value>) {
@@ -189,40 +254,37 @@ fn live_values(args: &LiveArgs, runtimes: &dyn Runtimes) -> (Value, Option<Value
     let token = non_blank(args.auth_token.as_deref());
     let enabled = args.endpoint_enabled.unwrap_or(true);
     let session = args.session.as_ref();
+    // Without a session, the target is the window's connection when it is the one to the target
+    // the settings name, else the configured endpoint.
+    let window = session.is_none() && args.window.is_some();
+    let target = match (&args.window, session) {
+        (Some(endpoint), None) => endpoint.clone(),
+        _ => configured.clone(),
+    };
     let attach = session.is_some_and(|session| session.request.as_deref() == Some("attach"));
     let state = match session {
         Some(_) if attach => "connected",
         Some(_) => "running",
         None => "stopped",
     };
-    // A running session's own endpoint and token are the ones its status is asked at.
-    let (endpoint, status_endpoint, status_token) = match session {
-        Some(session) => {
-            let (own_endpoint, own_token) = if attach {
-                (&session.endpoint, &session.auth_token)
-            } else {
-                (&session.control_endpoint, &session.control_auth_token)
-            };
-            let own_endpoint = non_blank(own_endpoint.as_deref());
-            let endpoint = own_endpoint.clone().unwrap_or_else(|| configured.clone());
-            let status_token = non_blank(own_token.as_deref()).or_else(|| token.clone());
-            (endpoint.clone(), endpoint, status_token)
-        }
-        None => (configured.clone(), configured.clone(), token.clone()),
+    let (endpoint, status_token) = match session {
+        Some(session) => session_endpoint(session, attach, &configured, token.as_ref()),
+        None => (target.clone(), token.clone()),
     };
     let mut report = None;
     let mut ads = None;
     let mut reachable = false;
-    if session.is_some() && !status_endpoint.is_empty() {
-        report = runtimes.status(&status_endpoint, status_token.as_deref());
+    if session.is_some() && !endpoint.is_empty() {
+        report = runtimes.status(&endpoint, status_token.as_deref());
     }
-    // The configured endpoint is probed only online, with no session and the endpoint in use.
-    let probed = session.is_none() && mode == "online" && !configured.is_empty() && enabled;
+    // The target is probed only online, with no session and the endpoint in use, which the
+    // window's connection to it is.
+    let probed = session.is_none() && mode == "online" && !target.is_empty() && (enabled || window);
     if probed {
-        reachable = runtimes.reachable(&configured);
+        reachable = runtimes.reachable(&target);
         if reachable {
-            report = runtimes.status(&configured, token.as_deref());
-            ads = runtimes.ads_status(&configured, token.as_deref());
+            report = runtimes.status(&target, token.as_deref());
+            ads = runtimes.ads_status(&target, token.as_deref());
         }
     }
     let facts = report.as_ref().map(target_facts).unwrap_or_default();
@@ -249,27 +311,38 @@ fn live_values(args: &LiveArgs, runtimes: &dyn Runtimes) -> (Value, Option<Value
         status.insert("cycleIntervalMs".into(), json!(cycle));
     }
     status.insert("runtimeState".into(), json!(state));
-    // The project's own runtime has that name here as in the side panel and the status bar, before
-    // the name a Connect gave the debug session; another runtime has the session's name (§6.9).
+    // A runtime has its own name here as in the Target list, the side panel and the status bar,
+    // before the name a Connect gave the debug session: the project's own runtime its name, and
+    // another runtime the name saved for its endpoint, else the one Devices & Connections gives
+    // it; else the session's name. The Simulator keeps its session's name (§5.1, §6.9).
     let project = non_blank(args.project_endpoint.as_deref()).unwrap_or_default();
-    let label =
-        if (mode == "online" || state == "connected") && is_project_runtime(&endpoint, &project) {
-            Some(PROJECT_LABEL.to_owned())
-        } else {
-            session.and_then(|session| non_blank(session.target_label.as_deref()))
-        };
+    let session_label = || session.and_then(|session| non_blank(session.target_label.as_deref()));
+    let online = mode == "online" || state == "connected";
+    let label = if online && is_project_runtime(&endpoint, &project) {
+        args.project_label.clone().or_else(session_label)
+    } else if online {
+        names::devices_name(&args.names, &endpoint)
+            .map(str::to_owned)
+            .or_else(session_label)
+    } else {
+        session_label()
+    };
     if let Some(label) = label {
         status.insert("targetLabel".into(), json!(label));
+    }
+    if let Some(name) = &args.project_label {
+        status.insert("projectLabel".into(), json!(name));
     }
     status.insert("endpoint".into(), json!(endpoint));
     status.insert("endpointConfigured".into(), json!(!configured.is_empty()));
     status.insert("endpointEnabled".into(), json!(enabled));
     status.insert("endpointProbed".into(), json!(probed));
     status.insert("endpointReachable".into(), json!(reachable));
+    status.insert("windowConnection".into(), json!(window));
     // The project's own runtime, which the Target picker offers while it answers (specification 25
     // §5.1); the target's probe stands for it when the target is that runtime.
     let project_reachable = !project.is_empty()
-        && if probed && project == configured {
+        && if probed && project == target {
             reachable
         } else {
             runtimes.reachable(&project)

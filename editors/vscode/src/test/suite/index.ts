@@ -238,6 +238,7 @@ export function run(): Promise<void> {
   require("./control-studio-process-dynamics.integration.test");
   require("./runtime-lifecycle-observation.test");
   require("./runtime-connect-target.test");
+  require("./controller-bar-render.test");
   require("./control-studio-stage-availability.test");
   require("./runtime-target.test");
   require("./network-canvas.test");
@@ -340,6 +341,8 @@ export function run(): Promise<void> {
   require("./ads-multiport-live-values.test");
   require("./ads-discovery-results-rendered.test");
   require("./live-values-webview-interactions.test");
+  require("./live-values-connection-reader.test");
+  require("./running-values.test");
   require("./ads-tag-selection-interactions.test");
   require("./network-canvas-session-model.test");
   require("./network-canvas-fleet-identity.test");

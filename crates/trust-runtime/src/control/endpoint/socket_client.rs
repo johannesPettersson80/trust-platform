@@ -21,10 +21,12 @@ pub const CONNECT_WAIT: Duration = Duration::from_millis(500);
 /// but `bytecode.reload`.
 pub const REPLY_WAIT: Duration = Duration::from_millis(750);
 
-/// How long a client waits for the reply to `bytecode.reload`. The runtime answers it within 65
-/// seconds, five to take the program and sixty to commit it (specification 11, 6.7.1), and a client
-/// that gave up sooner would leave its user without the outcome of a change that may still apply.
-pub const RELOAD_REPLY_WAIT: Duration = Duration::from_secs(70);
+/// How long a client waits for the reply to `bytecode.reload`: 70 seconds for the change, which the
+/// runtime answers within 65, five to take the program and sixty to commit it, and 120 more for the
+/// install of the committed change on a computer with a program store, as long as a client waits
+/// for `program.install` (specification 11, 6.7.1; specification 34 §11.3). A client that gave up
+/// sooner would leave its user without the outcome of a change that may still apply.
+pub const RELOAD_REPLY_WAIT: Duration = Duration::from_secs(190);
 
 /// The longest response line, its newline included.
 pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;

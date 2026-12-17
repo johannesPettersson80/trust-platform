@@ -25,8 +25,8 @@ and what a panel lets you do follows the equipment's mode.
    `trust-runtime build --project .` and then `trust-runtime run --project .`, and leave it running. The first
    build needs the truST toolchain: if `build` says it is not installed, run `trust-runtime toolchain install`
    once (pressing **Start** in VS Code installs it too).
-2. In the side panel, open **Target**, choose **This project's runtime**, and press **Connect**. The status bar
-   says `truST: This project's runtime · debugging disabled`.
+2. In the side panel, open **Target** and choose **Cpu**: the list names the project's runtime by the resource name
+   of its `runtime.toml`. Press **Connect**, the plug button to its right. The status bar says `truST: Cpu running`.
 3. Open `hmi/pages/overview.toml`: it opens in the HMI Builder. Press **Live** in its top bar. The runtime display
    shows the transfer line: P-101, FV-101, T-101, LT-101 and LIC-101, with the level trend and the tank gauge.
    Right after the runtime starts, the level dips: the controller starts from a closed valve, and the tank drains

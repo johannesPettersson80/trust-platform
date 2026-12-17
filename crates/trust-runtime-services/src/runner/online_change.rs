@@ -204,7 +204,9 @@ impl ChangeState {
             (ReloadOutcome::Applied(()), Some(held)) => Some(held.reloaded),
             // The held reply lists the bindings that the change accepted as broken; the shared reply
             // here answers a change that was not applied, which lists none.
-            (outcome, _) => Some(serialized(&reload::reply(id, outcome, &[], |()| Ok(())))),
+            (outcome, _) => Some(serialized(&reload::reply(id, outcome, &[], |()| {
+                Ok(reload::Kept::InMemory)
+            }))),
         }
     }
 }

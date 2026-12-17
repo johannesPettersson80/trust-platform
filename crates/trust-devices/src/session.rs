@@ -193,6 +193,11 @@ impl Sessions {
         session
     }
 
+    /// Every runtime that the last view of an open session showed.
+    pub fn runtimes(&self) -> impl Iterator<Item = &KnownRuntime> {
+        self.open.values().flat_map(Session::runtimes)
+    }
+
     /// Closes the session `id`, as `trust-lsp.devicesClose` does. Returns whether it was open.
     pub fn close(&mut self, id: &str) -> bool {
         self.open.remove(id).is_some()

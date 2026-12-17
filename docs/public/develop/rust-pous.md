@@ -570,8 +570,9 @@ the program, and lists the crate's errors and warnings in Problems where they ar
 Live Values and the debugger show a Rust function block's variables, and a fault in Rust names the
 Rust POU and the Structured Text statement that called it.
 
-A Rust POU runs on every device a program runs on: the computers, the ESP32-C6 and the STM32U5A9.
-The build compiles the crate for each target of the deployment.
+A Rust POU runs on every device a program runs on: the computers, the ESP32-C6, the STM32U5A9 and
+the [WebAssembly runtime](../hardware/webassembly-host.md) (`--target wasm32v1-none`). The build
+compiles the crate for each target of the deployment.
 
 ## Check the crates for security advisories
 

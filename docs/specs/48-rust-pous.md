@@ -36,7 +36,11 @@
   memory a recording would have (RU-59, "Memory"), decided under the same delegation. 0.18,
   4 December 2026: the service of `examples/rust_service` offers the hybrid post-quantum key
   exchange first over `https` (RU-88), after the owner's decision of that day to move truST's
-  connections to it (specification 11, 6.9.6).
+  connections to it (specification 11, 6.9.6). 0.19, 16 December 2026: the WebAssembly target of
+  specification 44 §4.4 builds a project with Rust POUs as every other target does, under the same
+  checks (RU-04, RU-45, RU-82), after the owner's decision of that day that the WebAssembly runtime
+  is generic, decided under the owner's delegation of that day ("Do whats best and most
+  professional").
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -67,6 +71,11 @@ The owner's decisions, which this specification carries out:
 - "We shall add rust support in the structured text code" (15 November 2026).
 - "We shall not have web assembly" (15 November 2026): Rust in the scan is native code only,
   compiled into the program's module. There is no WebAssembly form, no sandbox engine in the kernel.
+- "The webassembly runtime must be generic" (16 December 2026): the WebAssembly target of
+  specification 44 §4.4 runs every program a project builds, so a project's Rust POUs compile into
+  that target's module as into a CPU's. The whole module of that target is WebAssembly, the
+  generated Structured Text with them; a Rust POU still has no WebAssembly form of its own, and no
+  runtime has a sandbox engine for Rust (RU-04).
 - "In the spec we shall have all tiers, it MUST be a complete spec" (15 November 2026): Rust
   functions and function blocks in the scan, Rust programs on tasks, and Rust services beside the
   runtime are all specified in full.
@@ -114,10 +123,12 @@ own (§4, the ST-first door). A Rust-first project is a crate whose Rust POUs an
 `trust.toml`, are the project; the build generates its Structured Text configuration (§14). Both are
 compiled by one path (§9) and run alike.
 
-**RU-04. Out of scope.** Not part of this specification, and refused where a project tries them:
-WebAssembly in any form; Rust code written inside a `.st` file; dynamic loading of Rust code; a
-module that is built apart from the program image and loaded beside it; `unsafe` code in the scan
-(§5.8); the heap and the Rust standard library in the scan (§5.7); a Rust POU that extends a
+**RU-04. Out of scope.** Not part of this specification, and refused where a project tries them: a
+WebAssembly form of a Rust POU apart from its program's module, and a sandbox engine for Rust in a
+runtime (on the WebAssembly target of specification 44 §4.4 a Rust POU compiles into that target's
+module as on every target, RU-82); Rust code written inside a `.st` file; dynamic loading of Rust
+code; a module that is built apart from the program image and loaded beside it; `unsafe` code in the
+scan (§5.8); the heap and the Rust standard library in the scan (§5.7); a Rust POU that extends a
 Structured Text function block or class, or that Structured Text extends (§6.6).
 
 **RU-05. The standard.** A Rust function, function block or method is a POU of IEC §4.3's "other
@@ -904,7 +915,7 @@ that names the Rust function or item when one breaks a rule:
 | Check | How | Message names |
 |---|---|---|
 | No panic (RU-14) | specification 44 §8.6's check of the panic machinery, then the call graph back from it, through the functions of `core` and `alloc` that call it, to the first function outside them; the generated function of a Rust POU is never inlined, so code of the POU inlined into it is named by the POU | each Rust POU (its file and line) or other function that can panic, what panics, and the form that returns a fault instead (`trust_plc::checked::div`, `get`, `ok_or(...)?`) |
-| No changing `static` (RU-13) | the module's writable data sections outside the areas, by symbol | the `static` |
+| No changing `static` (RU-13) | the module's writable data sections outside the areas, by symbol; in a WebAssembly module (specification 44 §4.4) its writable data segments, each named after its section and its `static` (`.data.`, `.bss.`, `.tdata.`, `.tbss.` and `.data.rel.ro.` names) | the `static` |
 | No recursion through Rust (RU-18) | the call graph's cycles (specification 44 §8.5), with each function's direct call of itself read from its call instruction | the cycle's functions |
 | No target library math (RU-17) | calls of the target library's inexact functions (`sin`, `exp`, …) outside `trust-plc-lib` | the function and `trust_plc::math` |
 | The stack bound (specification 44 §8.5) | the frames of the Rust functions count as the generated ones do | as today |
@@ -1828,11 +1839,11 @@ unattended keeps its connection; creating it again replaces it.
 ## 18. Devices
 
 **RU-82.** A Rust POU runs on every device a program runs on, as the owner's rule of 16 October 2026
-requires: the ESP32-C6, the STM32U5A9 and the computers. The build compiles the scan crate graph
-for each target of the deployment (specification 44 §4.4); a crate that does not build for a target
-fails that target's build, naming the crate and the target. A Rust POU computes the same results on
-each (RU-17); the C6's floating point is the compiler's software arithmetic, with the same IEEE 754
-results.
+requires: the ESP32-C6, the STM32U5A9, the computers and the WebAssembly target of specification 44
+§4.4. The build compiles the scan crate graph for each target of the deployment (specification 44
+§4.4); a crate that does not build for a target fails that target's build, naming the crate and the
+target. A Rust POU computes the same results on each (RU-17); the C6's floating point is the
+compiler's software arithmetic, with the same IEEE 754 results.
 
 **RU-83.** The memory figure (specification 44 §10.4) counts the Rust code and the Rust instances,
 so a device whose program memory the Rust code exceeds refuses the image as it refuses any image
@@ -2153,4 +2164,4 @@ that in the section's flags, as the image's `INIT` may be run-length coded (spec
 | D24 a `trust` CLI | dropped (§21, item 10) |
 | D25 SDK on crates.io | kept, with the bundle's copy for every build (RU-12) |
 | D26 deploy targets | Devices & Connections, as today |
-| module ABI, `cdylib`, marshalling, digest chain, WebAssembly | gone: one module, one image, no WebAssembly (owner) |
+| module ABI, `cdylib`, marshalling, digest chain, WebAssembly | gone: one module, one image, no WebAssembly form of a Rust POU (owner); on the WebAssembly target the program's one module is WebAssembly (RU-04) |

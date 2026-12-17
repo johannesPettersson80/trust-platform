@@ -310,17 +310,20 @@ fn the_project_runtime_is_probed() {
     assert_eq!(status["projectReachable"], false);
 }
 
-/// Live Values names the project's own runtime as the side panel and the status bar do, however
-/// it was connected (specification 25 §6.9): online with it before any session, attached by Live
-/// Values' Start with no name, or attached by a Connect that gave its session another name; any
-/// other runtime keeps its session's name, and the Simulator is never named after the project.
-/// Catches the 30 October F23 finding, the side panel saying "This project's runtime" while Live
-/// Values said "Runtime at 127.0.0.1:9123" for the same runtime.
+/// Live Values names the project's own runtime as the side panel and the status bar do, by its
+/// own name, however it was connected (specification 25 §5.1, §6.9): online with it before any
+/// session, attached by Live Values' Start with no name, or attached by a Connect that gave its
+/// session another name; any other runtime keeps its session's name, and the Simulator is never
+/// named after the project. Catches the 30 October F23 finding, the side panel naming a runtime
+/// otherwise than Live Values (`Runtime at 127.0.0.1:9123`) for the same runtime.
 #[test]
 fn the_project_runtime_has_its_name_in_live_values() {
     let project = "tcp://127.0.0.1:9123";
     let named = |arguments: Value| {
-        let (status, _) = status_of(arguments, &Told::default());
+        let mut args: LiveArgs = serde_json::from_value(arguments).expect("the arguments");
+        args.project_label = Some("Tank PLC".to_owned());
+        let (status, _) = live_values(&args, &Told::default());
+        assert_eq!(status["projectLabel"], "Tank PLC", "the name is reported");
         status["targetLabel"].clone()
     };
     let attached = |endpoint: &str, label: Option<&str>| {
@@ -333,17 +336,17 @@ fn the_project_runtime_has_its_name_in_live_values() {
     };
     assert_eq!(
         named(json!({ "runtimeMode": "online", "endpoint": project, "projectEndpoint": project })),
-        "This project's runtime",
+        "Tank PLC",
         "online with the project's runtime, before a session"
     );
     assert_eq!(
         named(attached(project, None)),
-        "This project's runtime",
+        "Tank PLC",
         "Live Values' Start gives its session no name"
     );
     assert_eq!(
         named(attached(project, Some("Cpu"))),
-        "This project's runtime",
+        "Tank PLC",
         "a Connect that named its session otherwise"
     );
     assert_eq!(
@@ -367,6 +370,64 @@ fn the_project_runtime_has_its_name_in_live_values() {
         ),
         Value::Null,
         "the stopped Simulator"
+    );
+}
+
+/// Specification 25 §5.1 and §6.9: a runtime that the extension does not launch has, in Live
+/// Values' header, the name that the Target list gives it, the one saved for its endpoint in
+/// Devices & Connections, before its debug session's name; the Simulator keeps its own. Catches
+/// the header `Runtime at 127.0.0.1:46505` for a runtime that the Target list and the side panel
+/// call `Conveyor PLC`, which the window is connected to without a debug session.
+#[test]
+fn another_runtime_has_its_saved_name_in_live_values() {
+    let conveyor = "tcp://10.0.0.2:9901";
+    let named = |arguments: Value, window: Option<&str>| {
+        let mut args: LiveArgs = serde_json::from_value(arguments).expect("the arguments");
+        args.names = vec![(conveyor.to_owned(), "Conveyor PLC".to_owned())];
+        args.window = window.map(str::to_owned);
+        let (status, _) = live_values(&args, &Told::default());
+        status["targetLabel"].clone()
+    };
+    let attached = |endpoint: &str, label: &str| {
+        json!({
+            "runtimeMode": "online",
+            "endpoint": endpoint,
+            "session": { "request": "attach", "endpoint": endpoint, "targetLabel": label },
+        })
+    };
+    assert_eq!(
+        named(
+            json!({
+                "runtimeMode": "online",
+                "endpoint": "",
+                "projectEndpoint": "tcp://127.0.0.1:9123",
+            }),
+            Some(conveyor)
+        ),
+        "Conveyor PLC",
+        "the window's connection, without a session"
+    );
+    assert_eq!(
+        named(attached(conveyor, "Line 1"), None),
+        "Conveyor PLC",
+        "the saved name before the session's"
+    );
+    assert_eq!(
+        named(attached("tcp://10.0.0.3:9901", "Line 2"), None),
+        "Line 2",
+        "a runtime without a saved name keeps its session's"
+    );
+    assert_eq!(
+        named(
+            json!({
+                "runtimeMode": "simulate",
+                "endpoint": conveyor,
+                "session": { "request": "launch", "controlEndpoint": conveyor, "targetLabel": "Simulator" },
+            }),
+            None
+        ),
+        "Simulator",
+        "the Simulator keeps its name"
     );
 }
 
@@ -417,7 +478,8 @@ fn the_simulation_facts_of_a_status() {
 #[test]
 fn the_speed_of_a_runtime_that_does_not_answer() {
     let (_held, endpoint) = super::super::fake_runtime::closed_endpoint();
-    let unread = answer("speed", json!({ "endpoint": endpoint })).expect("an answer");
+    let state = crate::state::ServerState::new();
+    let unread = answer(&state, "speed", json!({ "endpoint": endpoint })).expect("an answer");
     assert_eq!(unread, json!({ "ok": true, "read": null }));
 }
 
@@ -456,4 +518,65 @@ fn the_speed_of_a_runtime_that_answers() {
     assert_eq!(*told.asked.borrow(), ["status tcp://10.0.0.2:9901 t0k"]);
     let silent = Told::default();
     assert_eq!(speed(&args, &silent), json!({ "ok": true, "read": null }));
+}
+
+/// Without a session, the window's connection to the target (§6.1) is the target Live Values reads
+/// (§4.1): it is probed and asked with the connection's token, also when the settings follow the
+/// project's own runtime or turned the endpoint off, and the status says `windowConnection` so the
+/// panel reads and writes over it; the runtime's role decides the rows. Catches a connected window
+/// whose Live Values stays `Not connected`, a status asked with another token than the one the
+/// writes are sent with, and a disabled endpoint setting that hides the connection.
+#[test]
+fn the_window_connection_is_read_as_the_target() {
+    let told = Told {
+        status: Some(json!({
+            "access": { "role": "engineer", "io": { "write": true, "force": true, "release": true } },
+        })),
+        reachable: true,
+        ..Told::default()
+    };
+    let mut args: LiveArgs = serde_json::from_value(json!({
+        "runtimeMode": "online",
+        "endpoint": "",
+        "endpointEnabled": false,
+        "projectEndpoint": "tcp://10.0.0.5:4840",
+    }))
+    .expect("the arguments");
+    args.window = Some("tcp://10.0.0.5:4840".to_owned());
+    args.auth_token = Some("connect-token".to_owned());
+    let (status, _) = live_values(&args, &told);
+    assert_eq!(
+        told.asked.borrow().as_slice(),
+        [
+            "probe tcp://10.0.0.5:4840",
+            "status tcp://10.0.0.5:4840 connect-token",
+            "ads tcp://10.0.0.5:4840",
+        ]
+    );
+    assert_eq!(status["windowConnection"], true);
+    assert_eq!(status["endpoint"], "tcp://10.0.0.5:4840");
+    assert_eq!(status["endpointConfigured"], false);
+    assert_eq!(status["endpointProbed"], true);
+    assert_eq!(status["runtimeState"], "stopped");
+    assert_eq!(status["running"], false);
+    assert_eq!(status["access"]["allowForce"], true);
+    assert_eq!(status["rows"]["inputs"]["live"]["write"], true);
+    assert_eq!(status["forceRequiresArm"], true);
+
+    // A session's own endpoint wins: the window's connection is not read beside it.
+    let mut args: LiveArgs = serde_json::from_value(json!({
+        "runtimeMode": "online",
+        "endpoint": "tcp://10.0.0.5:4840",
+        "session": { "request": "attach", "endpoint": "tcp://10.0.0.5:4840", "authToken": "debug-token" },
+    }))
+    .expect("the arguments");
+    args.window = Some("tcp://10.0.0.5:4840".to_owned());
+    let told = Told::default();
+    let (status, _) = live_values(&args, &told);
+    assert_eq!(status["windowConnection"], false);
+    assert_eq!(status["runtimeState"], "connected");
+    assert_eq!(
+        told.asked.borrow().as_slice(),
+        ["status tcp://10.0.0.5:4840 debug-token"]
+    );
 }

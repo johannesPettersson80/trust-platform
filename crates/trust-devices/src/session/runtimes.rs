@@ -17,6 +17,9 @@ pub struct KnownRuntime {
     pub id: ItemId,
     /// The name its card shows.
     pub name: String,
+    /// Its name without the place that tells two runtimes of one name apart: the name it reports or
+    /// was given (specification 25 §5.1).
+    pub base_name: String,
     /// The control endpoint the panel reaches it through, which its actions write to; absent when
     /// it has none.
     pub control_endpoint: Option<String>,
@@ -39,6 +42,7 @@ impl KnownRuntime {
         Self {
             id: runtime.id.clone(),
             name: runtime.name.clone(),
+            base_name: runtime.base_name.clone(),
             control_endpoint: runtime.control_endpoint.clone(),
             answers: runtime.answers,
             project: runtime.project,

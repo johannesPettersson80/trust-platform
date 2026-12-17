@@ -1,0 +1,83 @@
+@startuml controller-bar
+!theme plain
+skinparam backgroundColor #FEFEFE
+skinparam componentStyle uml2
+skinparam nodesep 50
+skinparam ranksep 40
+
+title Controller bar: one set of rules for every target (specification 25 §6.1)
+
+package "VS Code extension (presentation and wiring)" as vscode #LightBlue {
+    component "Controller bar\n(draws the bar Rust returns,\nasks the confirmation it names)" as bar
+    component "Status bar\n(the target and the bar's state)" as statusbar
+    component "Devices & Connections, Live Values\n(their Connect and Disconnect;\nthe panel's program Start, Resume, Stop)" as surfaces
+}
+
+package "trust-lsp crate" as lsp #LightGreen {
+    component "Run targets\nselection: each target's status and the\nbar's facts (owner, endpoint, process;\nnot answering, failed start)" as selection <<handlers/commands/run_targets/selection.rs>>
+    component "Controller commands\ntrust-lsp.runTargets: controller,\ncontrollerConnect, controllerDisconnect,\ncontrollerAct" as commands <<handlers/commands/runtime_controller.rs>>
+    component "Download and Online Change\ncontrollerDeploy: build for the target's\nplatform, read the target again, send once" as deploy <<handlers/commands/runtime_controller/deploy.rs>>
+    component "Connect checks\n(reachable; status with the token)" as connect <<handlers/commands/run_targets/connect.rs>>
+    component "Controller session\n(endpoint + runtime_id of the connection;\none control request at a time)" as session <<state/controller.rs>>
+    component "Control request\n(one JSON line, never sent twice)" as request <<handlers/commands/run_targets/request.rs>>
+}
+
+package "trust-devices crate" as devices #Wheat {
+    component "Controller bar rules\n(state words, controls and reasons,\nconfirmations, requests, next step;\nthe panel's program controls)" as rules <<controller.rs>>
+    component "One request to a runtime\n(the bar's and the panel's)" as sending <<controller/sending.rs>>
+    component "Panel program actions\n(read the runtime again with the\nendpoint's token, send once)" as panelprogram <<actions/program.rs>>
+    component "Runtime status reader" as status <<view/status.rs>>
+    component "The bar's words" as words <<texts/controller.rs>>
+}
+
+package "trust-runtime crate" as rt #Lavender {
+    component "Build target of a platform\n(shared with the web IDE's deployment)" as platform <<host/native/mod.rs>>
+    component "Program install and online change\n(upload, program.install | bytecode.reload;\nshared with trust-runtime ctl install)" as install <<host/deployment/install.rs>>
+}
+
+component "trust-runtime build\n(the extension's executable)" as builder
+
+node "truST runtime\ncontrol endpoint" as runtime
+
+bar --> selection : the stored target
+bar --> commands : the selected target's facts;\nthe chosen control and its confirmation
+statusbar ..> bar : the same answer
+surfaces --> connect : connect (specification 25 §5.1)
+surfaces --> commands : controllerDisconnect of one endpoint
+surfaces --> panelprogram : devicesAct runtime.program_start |\n_resume | _stop, with the state it showed
+panelprogram --> sending : takes the runtime's right
+panelprogram --> rules : the bar's Start or Resume and Stop\nof the state read again
+panelprogram --> runtime : status;\nrestart warm | resume | shutdown
+commands --> sending : takes the runtime's right\nbefore it reads the target again
+deploy --> sending
+commands --> connect : controllerConnect
+connect --> runtime : status only
+connect --> session : any surface's Connect keeps\nthe window's one connection
+commands --> session : keeps, adopts the runtime a debug\nsession of the window attached to,\nor loses the connection
+commands --> rules : facts → bar
+rules --> status
+rules --> words
+commands --> request : the enabled control's request,\nafter the target is read again
+request --> runtime : status, program.active;\nrestart warm | cold, shutdown, resume
+bar --> deploy : Download | Online Change,\nconfirmed; project folder
+deploy --> rules : the control is still enabled
+deploy --> platform : status.platform → target
+deploy --> builder : builds for the target's triple;\nreads its JSON report
+deploy --> install : the built container | image
+install --> runtime : transfer.begin, transfer.part;\nprogram.install | bytecode.reload
+
+note right of commands
+    controllerAct reads the target again, then refuses
+    when the runtime, the program's state, a debugger's
+    hold or the installed program changed since the bar
+    was drawn, when the control is disabled, or when its
+    confirmation is missing. A request whose answer is
+    lost is never sent again.
+end note
+
+note bottom of rules
+    The same rules for the Simulator, a managed runtime
+    and a session runtime: a control is enabled only
+    for the role its request needs (access registry).
+end note
+@enduml

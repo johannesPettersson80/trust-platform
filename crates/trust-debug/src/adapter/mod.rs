@@ -19,7 +19,6 @@ mod handlers;
 mod io;
 mod io_poller;
 // The I/O state as Live Values shows it (specification 25 §4.3).
-mod io_values;
 mod launch;
 mod protocol_io;
 mod remote;

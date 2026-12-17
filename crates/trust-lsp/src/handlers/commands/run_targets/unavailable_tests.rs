@@ -3,11 +3,21 @@
 use serde_json::{json, Value};
 
 use super::answer;
+use crate::state::controller::Connection;
+use crate::state::ServerState;
 
 const ENDPOINT: &str = "tcp://127.0.0.1:5000";
 
 fn unavailable(snapshot: Value) -> Value {
-    answer(json!({ "action": "unavailable", "snapshot": snapshot })).expect("an answer")
+    unavailable_in(&ServerState::new(), snapshot)
+}
+
+fn unavailable_in(state: &ServerState, snapshot: Value) -> Value {
+    answer(
+        state,
+        json!({ "action": "unavailable", "snapshot": snapshot }),
+    )
+    .expect("an answer")
 }
 
 /// The lifecycle's failure of a runtime that answered Connect at `endpoint` but keeps debugging
@@ -78,4 +88,52 @@ fn every_other_target_is_told_to_start() {
     ] {
         assert_eq!(unavailable(snapshot.clone()), start, "{snapshot}");
     }
+}
+
+/// Catches: a runtime that the controller bar is connected to told to Connect again, which it is,
+/// or to Debug, which Live Values does not need: it reads the runtime over the window's connection
+/// (specification 25 §4.1) and waits for its values; also for the project's own runtime, whose
+/// settings name no endpoint.
+#[test]
+fn a_runtime_the_bar_is_connected_to_is_waited_for() {
+    let state = ServerState::new();
+    *state.controller.connection.write() = Some(Connection {
+        id: 1,
+        endpoint: ENDPOINT.to_owned(),
+        runtime_id: "runtime-1".to_owned(),
+        auth_token: None,
+        debug_disabled: false,
+    });
+    let told = |snapshot: Value| unavailable_in(&state, snapshot)["message"].clone();
+    assert_eq!(
+        told(json!({ "runtimeMode": "online", "runtimeState": "stopped", "endpoint": ENDPOINT })),
+        "Waiting for the connected runtime's values."
+    );
+    assert_eq!(
+        told(json!({
+            "runtimeMode": "online", "runtimeState": "stopped", "endpoint": "",
+            "projectEndpoint": ENDPOINT,
+        })),
+        "Waiting for the connected runtime's values."
+    );
+    assert_eq!(
+        told(json!({
+            "runtimeMode": "online", "runtimeState": "stopped", "endpoint": "tcp://10.0.0.9:9000",
+        })),
+        "Connect to the selected runtime to see live values."
+    );
+    // Catches a connected runtime that keeps debugging disabled shown as without values: reading
+    // and writing its I/O over the connection needs no debugging (specification 11 §6.9.5).
+    if let Some(connection) = state.controller.connection.write().as_mut() {
+        connection.debug_disabled = true;
+    }
+    let disabled = unavailable_in(
+        &state,
+        json!({ "runtimeMode": "online", "runtimeState": "stopped", "endpoint": ENDPOINT }),
+    );
+    assert_eq!(
+        disabled["message"],
+        "Waiting for the connected runtime's values."
+    );
+    assert_eq!(disabled["debugDisabled"], false);
 }

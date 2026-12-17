@@ -18,6 +18,9 @@ use crate::error::RuntimeError;
 #[path = "deployment/configuration.rs"]
 mod configuration;
 
+#[path = "deployment/install.rs"]
+pub mod install;
+
 #[path = "program_store.rs"]
 pub mod program_store;
 

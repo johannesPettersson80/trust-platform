@@ -35,7 +35,9 @@ export type Session = {
 };
 
 /** Opens the session: the truST extension under test, the workbench and the side panel. With `welcome`, the side panel is the
- * one shown without a truST project (Start from example, Create project or Initialize, Open project). */
+ * one shown without a truST project (Start from example, Create project or Initialize, Open project). Otherwise it is the one
+ * with the Target and the controller's toolbar, whose Compile is an icon button named by its `aria-label` (specification 25,
+ * section 6.1). */
 export async function open(name: string, { welcome = false } = {}): Promise<Session> {
   const extension = vscode.extensions.getExtension("trust-platform.trust-lsp");
   if (!extension) throw new Error("the truST extension is not installed");
@@ -45,7 +47,7 @@ export async function open(name: string, { welcome = false } = {}): Promise<Sess
   await vscode.commands.executeCommand("workbench.view.extension.trust");
   const marker = welcome
     ? "d.body && /Start from example/.test(d.body.innerText)"
-    : "d.body && /TARGET/.test(d.body.innerText) && [...d.querySelectorAll('button')].some(function (b) { return /Compile/.test(b.innerText); })";
+    : "d.body && /TARGET/.test(d.body.innerText) && [...d.querySelectorAll('button')].some(function (b) { return /Compile/.test(b.getAttribute('aria-label') || b.innerText); })";
   const home = await cdp.attachWebview(wb, "truST side panel", marker, 60_000).catch(() => undefined);
   await cdp.sleep(1_500);
   return { wb, home, name, entries: [], shots: 0 };

@@ -141,6 +141,7 @@ pub(super) fn runtime_with(connections: Vec<(&str, Value)>) -> KnownRuntime {
     KnownRuntime {
         id: ItemId("runtime:cell".to_owned()),
         name: "Cell".to_owned(),
+        base_name: "Cell".to_owned(),
         control_endpoint: None,
         answers: true,
         project: true,

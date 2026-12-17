@@ -1,8 +1,8 @@
 //! The build refuses a project whose Rust POUs break the rules of the module (specification 48
 //! §9.4), naming each POU or function and what it breaks: code that can panic (RU-14, RU-45), a
-//! `static` that changes (RU-13) and a recursion through Rust (RU-18), on each computer's CPU
-//! (specification 44 §4.4). The rules on call graphs written by hand are the unit tests of
-//! `module_rules`.
+//! `static` that changes (RU-13) and a recursion through Rust (RU-18), on each computer's CPU and
+//! on the WebAssembly target (specification 44 §4.4, specification 48 RU-82). The rules on call
+//! graphs written by hand are the unit tests of `module_rules`.
 //!
 //! The tests need the toolchain of specification 44 §4.6 at `TRUST_TOOLCHAIN`. A toolchain without
 //! cargo and the SDK's sources, as a release's bundle is until specification 48 §16, refuses the
@@ -64,7 +64,9 @@ END_PROGRAM
 fn a_rust_pou_that_can_panic_is_named_with_the_form_to_use() {
     // RU-14 and RU-45: a Rust POU never panics; the build names each POU whose code can, where it is
     // declared, with what panics and the form that returns a fault instead: `/` on integers can
-    // divide by zero (checked::div), an index can leave the table (`get`).
+    // divide by zero (checked::div), an index can leave the table (`get`). This computer's CPU and
+    // the WebAssembly target alike (RU-82): catches a WebAssembly build that lets the panic through
+    // or names the module instead of the POU.
     let root = custom_project(
         "rust-pous-panics",
         &[("Cargo.toml", &manifest("")), ("src/lib.rs", PANICKING)],
@@ -75,28 +77,45 @@ fn a_rust_pou_that_can_panic_is_named_with_the_form_to_use() {
         assert!(error.contains("no cargo and SDK sources"), "{error}");
         return;
     }
-    assert!(error.contains("the module can panic"), "{error}");
-    let named = |pou: &str, operation: &str, form: &str| {
-        error.lines().any(|line| {
-            line.contains(&format!("{pou} can panic: {operation}")) && line.contains(form)
-        })
-    };
-    assert!(
-        named(
-            "the Rust POU RATIO (rust/src/lib.rs:8)",
-            "an integer division by zero",
-            "trust_plc::checked::div"
-        ),
-        "{error}"
-    );
-    assert!(
-        named(
-            "the Rust POU PICK (rust/src/lib.rs:26)",
-            "an index outside an array or a slice",
-            "`get(index)`"
-        ),
-        "{error}"
-    );
+    let wasm = build_project(
+        &root,
+        &sources(&root),
+        &[],
+        &Options {
+            target: Target::Wasm,
+            hooks: true,
+        },
+        ConversionProfile::Iec,
+        &toolchain,
+        &root.join("build/native-wasm"),
+    )
+    .err()
+    .expect("the WebAssembly build is refused")
+    .to_string();
+    for error in [error, wasm] {
+        assert!(error.contains("the module can panic"), "{error}");
+        let named = |pou: &str, operation: &str, form: &str| {
+            error.lines().any(|line| {
+                line.contains(&format!("{pou} can panic: {operation}")) && line.contains(form)
+            })
+        };
+        assert!(
+            named(
+                "the Rust POU RATIO (rust/src/lib.rs:8)",
+                "an integer division by zero",
+                "trust_plc::checked::div"
+            ),
+            "{error}"
+        );
+        assert!(
+            named(
+                "the Rust POU PICK (rust/src/lib.rs:26)",
+                "an index outside an array or a slice",
+                "`get(index)`"
+            ),
+            "{error}"
+        );
+    }
 }
 
 /// A function that counts its calls in a `static`, and one that recurses, neither of which can
@@ -153,7 +172,9 @@ fn a_changing_static_and_a_recursion_through_rust_are_named() {
     // RU-13, RU-18, RU-45: the build refuses a module with a `static` that changes, which keeps
     // state outside the program's areas, and with a recursion through Rust, which the stack bound
     // and the call levels do not cover, naming the `static` and the function; for each computer's
-    // CPU (specification 44 §4.4), whatever this computer's is. Catches a check that lets them
+    // CPU and the WebAssembly target (specification 44 §4.4), whatever this computer's is. A
+    // WebAssembly module names the `static` by its data segment, which catches a check that reads
+    // a CPU's symbols only. Catches a check that lets them
     // through, a refusal that names neither, an AArch64 module whose atomics call the C library's
     // `getauxval` (the compiler's outline atomics), which failed its link before the rules (macOS,
     // 15 November 2026), and a call graph that does not read a target's calls from one function to
@@ -170,7 +191,7 @@ fn a_changing_static_and_a_recursion_through_rust_are_named() {
         assert!(error.contains("no cargo and SDK sources"), "{error}");
         return;
     }
-    for target in [Target::X86_64, Target::Aarch64, Target::Armv7] {
+    for target in [Target::X86_64, Target::Aarch64, Target::Armv7, Target::Wasm] {
         let error = build_project(
             &root,
             &sources(&root),

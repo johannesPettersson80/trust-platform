@@ -27,6 +27,11 @@
   --trust-danger: var(--vscode-charts-red, var(--vscode-errorForeground, #f0584f));
   --trust-idle: var(--vscode-descriptionForeground, #6b7480);
   --trust-breakpoint: var(--vscode-debugIcon-breakpointForeground, #e51400);
+  /* The controller bar's toolbar takes VS Code's debug toolbar colours (specification 25 §6.1). */
+  --trust-debug-start: var(--vscode-debugIcon-startForeground, var(--trust-ok));
+  --trust-debug-stop: var(--vscode-debugIcon-stopForeground, var(--trust-danger));
+  --trust-debug-action: var(--vscode-debugIcon-stepOverForeground, var(--vscode-textLink-foreground, var(--trust-accent)));
+  --trust-toolbar-border: var(--vscode-contrastBorder, var(--vscode-button-border, var(--trust-border)));
 
   --trust-input-bg: var(--vscode-input-background, #10141b);
   --trust-input-border: var(--vscode-input-border, var(--vscode-editorWidget-border, #343b47));

@@ -2,7 +2,8 @@
 //! §9.4, RU-45): no `static` that changes (RU-13), no recursion through Rust (RU-18) and no
 //! function of the target's library whose results differ from device to device (RU-17). Each
 //! refusal names the `static` or the functions; the panic machinery has its own check
-//! (`panics`).
+//! (`panics`). A CPU's module is an ELF file, whose symbols name the statics; a WebAssembly
+//! module names them by its data segments (`wasm`), and the call graph is read from either.
 
 use object::{Object, ObjectSection, ObjectSymbol};
 
@@ -36,14 +37,11 @@ fn is_generated(name: &str) -> bool {
     name.starts_with("trust_module::") || name.starts_with("trust_entry")
 }
 
-/// What the linked module `elf`, whose call graph is `graph`, breaks of RU-13, RU-17 and RU-18,
-/// each a line that names the `static` or the functions; none for a module that keeps them.
-///
-/// # Errors
-///
-/// [`NativeError::Module`] for a module whose symbols do not read.
-pub(super) fn refusals(elf: &[u8], graph: &CallGraph) -> Result<Vec<String>, NativeError> {
-    let mut lines = changing_statics(elf)?
+/// What a linked module whose changing statics are `statics` (each its name and section) and
+/// whose call graph is `graph` breaks of RU-13, RU-17 and RU-18, each a line that names the
+/// `static` or the functions; none for a module that keeps them.
+pub(super) fn refusals(statics: Vec<(String, String)>, graph: &CallGraph) -> Vec<String> {
+    let mut lines = statics
         .into_iter()
         .map(|(name, section)| {
             format!(
@@ -68,7 +66,7 @@ pub(super) fn refusals(elf: &[u8], graph: &CallGraph) -> Result<Vec<String>, Nat
              use `trust_plc::math`, which gives one result everywhere (specification 48 RU-17)"
         ));
     }
-    Ok(lines)
+    lines
 }
 
 /// Check the final CPU module before it can be written to a program image (48 RU-45).
@@ -78,13 +76,24 @@ pub(super) fn check_elf(
     krate: &super::rust_pous::RustCrate,
 ) -> Result<(), NativeError> {
     let graph = super::call_graph::read(elf, target)?;
-    let calls = super::panics::panic_calls(&graph);
+    check(changing_statics(elf)?, &graph, krate)
+}
+
+/// Refuses a linked module, with the statics `statics` that change and the call graph `graph`,
+/// that can panic or breaks RU-13, RU-17 or RU-18, before it can be written to a program image
+/// (48 RU-45): the CPU's module and the WebAssembly target's alike.
+pub(super) fn check(
+    statics: Vec<(String, String)>,
+    graph: &CallGraph,
+    krate: &super::rust_pous::RustCrate,
+) -> Result<(), NativeError> {
+    let calls = super::panics::panic_calls(graph);
     if !calls.is_empty() {
         return Err(NativeError::Module(super::rust_pous::panic_refusal(
             krate, &calls,
         )));
     }
-    let broken = refusals(elf, &graph)?;
+    let broken = refusals(statics, graph);
     if !broken.is_empty() {
         return Err(NativeError::Module(format!(
             "the module breaks the rules of Rust in the scan (specification 48 §9.4):\n  - {}",
@@ -92,6 +101,23 @@ pub(super) fn check_elf(
         )));
     }
     Ok(())
+}
+
+/// The `static` and the section of a WebAssembly data segment named `segment`, when it is a
+/// writable one: the build links each `static` into a segment of its own, named after its section
+/// and its symbol (`.bss._ZN…E`), and places `.data.rel.ro` in `.data` as a CPU's module does.
+pub(super) fn wasm_changing_static(segment: &str) -> Option<(String, String)> {
+    let (section, symbol) = [
+        (".data.rel.ro.", ".data"),
+        (".data.", ".data"),
+        (".bss.", ".bss"),
+        (".tdata.", ".tdata"),
+        (".tbss.", ".tbss"),
+    ]
+    .into_iter()
+    .find_map(|(prefix, section)| Some((section, segment.strip_prefix(prefix)?)))
+    .or_else(|| WRITABLE.contains(&segment).then_some((segment, segment)))?;
+    Some((demangled(symbol), section.to_string()))
 }
 
 /// The symbols that lie in a writable data section, each with its section, demangled.

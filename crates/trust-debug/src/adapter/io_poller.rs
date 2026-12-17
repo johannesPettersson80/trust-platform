@@ -83,7 +83,7 @@ fn emit(body: &IoStateEventBody, config: &RemoteIoPollerConfig) -> bool {
         seq: config.seq.fetch_add(1, Ordering::Relaxed),
         message_type: MessageType::Event,
         event: "stIoState".to_string(),
-        body: Some(super::io_values::display_io_state(body)),
+        body: Some(body.shown()),
     };
     let Ok(serialized) = serde_json::to_string(&event) else {
         return true;

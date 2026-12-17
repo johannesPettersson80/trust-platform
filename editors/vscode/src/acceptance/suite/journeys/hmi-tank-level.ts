@@ -9,6 +9,9 @@ import * as cdp from "../cdp";
 import { AlarmRow, alarmRows, clickOn, connectProjectRuntime, enter, goLive, logIn, numberIn, objectText, openBuilder, until } from "../hmi";
 import { assertNoFailedStep, expect, open, Session, step } from "../session";
 
+/** The tank example's runtime, by the resource name of its runtime.toml (specification 25, section 5.1). */
+const TANK_RUNTIME = "Cpu";
+
 /** The level as the Overview's Level value shows it, in metres. */
 const levelOf = (text: string) => numberIn(text, "m");
 
@@ -30,7 +33,7 @@ suite("HMI tank level: operating the screens in Live mode", () => {
     const read = (script: string) => cdp.evalWebview(s.wb, builder, script);
     let started = 0;
 
-    await step(s, "connected", () => connectProjectRuntime(s));
+    await step(s, "connected", () => connectProjectRuntime(s, TANK_RUNTIME));
     await step(s, "live", async () => {
       builder = await openBuilder(s, "overview.toml");
       const shown = await goLive(s, builder, "setpoint-1");

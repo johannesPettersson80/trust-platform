@@ -2,7 +2,7 @@ import * as assert from "assert";
 import * as fs from "fs";
 import * as path from "path";
 
-import { withPrimaryActionGate, type SelectedRuntime } from "../../trustHomeModel";
+import type { SelectedRuntime } from "../../trustHomeModel";
 import {
   runtimeNodeControlLayout,
   type RuntimeNodeControl,
@@ -10,7 +10,8 @@ import {
 import {
   normalizeIoState,
 } from "../../runtimeLifecycle";
-import { statusRefresher, type StatusBarView } from "../../runtimeControls";
+import { barStatusText, statusRefresher, type StatusBarView } from "../../runtimeControls";
+import type { ControllerBar, ControllerControl } from "../../controllerBar";
 
 // Regression guard for the v3 UX RESET (vscode-ux-overhaul-plan.md §0/§6/§8/§9): ONE run surface — a
 // truST sidebar WebviewView with a target selector and a SINGLE state-specific action. Literal verbs
@@ -47,32 +48,6 @@ function loadSource(file: string): string {
 // crates/trust-lsp/src/handlers/commands/run_targets/ (selection_tests.rs, managed_tests.rs, connect_tests.rs). These tests
 // prove what the extension does with the answers.
 suite("truST sidebar — selected target", () => {
-  const stoppedSimulator: SelectedRuntime = {
-    id: "simulator",
-    label: "Simulator",
-    kind: "simulator",
-    status: "stopped",
-    statusLabel: "Stopped",
-    primary: { action: "start", label: "Start", enabled: true, gateable: true },
-  };
-
-  // Catches a compile gate that hides Start, and one that blocks an action the language server says it cannot block.
-  test("the compile gate disables a gateable Start with its reason and blocks nothing else", () => {
-    const gated = withPrimaryActionGate(stoppedSimulator, { reason: "Fix 2 errors to start." });
-    assert.strictEqual(gated.primary.action, "start");
-    assert.strictEqual(gated.primary.label, "Start");
-    assert.strictEqual(gated.primary.enabled, false);
-    assert.strictEqual(gated.primary.hint, "Fix 2 errors to start.");
-    const running: SelectedRuntime = {
-      ...stoppedSimulator,
-      status: "running",
-      statusLabel: "Running",
-      primary: { action: "stop", label: "Stop", enabled: true, gateable: false },
-    };
-    assert.deepStrictEqual(withPrimaryActionGate(running, { reason: "Fix 2 errors to start." }), running);
-    assert.deepStrictEqual(withPrimaryActionGate(stoppedSimulator, { reason: "" }), stoppedSimulator);
-  });
-
   // Catches an attach session opened before the runtime and its token were checked.
   test("remote Connect is checked by the language server before an attach session opens", () => {
     const source = loadSource("runtimeLifecycle.ts");
@@ -205,19 +180,21 @@ suite("truST sidebar — control surface contract", () => {
 
   test("the status bar follows the selected target, not a separate simulator-only state", () => {
     const source = loadSource("runtimeControls.ts");
+    const model = loadSource("controllerBar.ts");
     assert.ok(
-      source.includes("getSelectedRuntimeId") &&
-        source.includes("onDidChangeSelectedRuntime"),
-      "status bar must read and refresh from the shared selected-run-target store"
+      source.includes("controllerModel.onDidChange(") && source.includes("controllerModel.current()"),
+      "status bar must draw the controller model that the sidebar draws (specification 25 §6.9)"
     );
     assert.ok(
-      source.includes("onDidChangeManagedRuntimes"),
-      "status bar must refresh when managed-runtime Start/Stop changes the selected target state"
+      model.includes("getSelectedRuntimeId") &&
+        model.includes("onDidChangeSelectedRuntime") &&
+        model.includes("onDidChangeManagedRuntimes"),
+      "the controller model must read and refresh from the shared selected-run-target store and the managed runtimes"
     );
     assert.ok(
-      source.includes("resolveRunTargets({") &&
-        source.includes("listManagedRuntimes(context)"),
-      "status bar must render through the same run-target answer as the sidebar"
+      model.includes("resolveRunTargets({") &&
+        model.includes("listManagedRuntimes(context)"),
+      "the controller model must read the same run-target answer for the sidebar and the status bar"
     );
     assert.ok(
       source.includes("statusTargetLabel(selected)") &&
@@ -256,8 +233,8 @@ suite("truST sidebar — control surface contract", () => {
       "no-project and non-truST workspaces must have a neutral status-bar state"
     );
     assert.ok(
-      source.indexOf("workspaceHasReadableTrustProject") < source.indexOf("resolveRunTargets({"),
-      "project detection must happen before falling back to the simulator selected-runtime model"
+      source.indexOf("workspaceHasReadableTrustProject(") < source.indexOf("view.targets.selected"),
+      "project detection must happen before the selected target's bar is shown"
     );
     assert.ok(
       projectSource.includes('readonly kind: "none" | "nonTrust" | "trust" | "malformed"') &&
@@ -272,16 +249,9 @@ suite("truST sidebar — control surface contract", () => {
         source.includes('"**/runtime.toml"'),
       "status bar must refresh when project marker files appear after first-run project creation"
     );
-    // The friendly name of a connected runtime, `runtime` for a local socket, is the language server's
-    // (selection_tests.rs, the_connected_label).
-    assert.ok(
-      source.indexOf("if (targets.connectedLabel)") >= 0 &&
-        source.indexOf("if (targets.connectedLabel)") < source.indexOf("return selectedStatusView(selected, speed)"),
-      "an active attached runtime must render as connected before selected-target fallback can say Simulator stopped"
-    );
   });
 
-  // The debug adapter writes the values as Live Values shows them (trust-debug adapter/io_values.rs and its tests). Catches
+  // The debug adapter writes the values as Live Values shows them (trust-runtime io/live_rows.rs and its tests). Catches
   // an extension that rewrites the adapter's values or drops the ADS group, and a raw event body sent to the webview.
   test("Live Values forwards the adapter's I/O state as the adapter wrote it", () => {
     const outputs = [
@@ -390,82 +360,61 @@ suite("truST sidebar — control surface contract", () => {
   });
 
   test("Connect failures show state-specific next actions, not auth for every failure", () => {
-    const source = loadSource("trustHomeView.ts");
+    const source = loadSource("controllerActions.ts");
+    const start = source.indexOf("async function connect(");
+    const body = source.slice(start, source.indexOf("\n}\n", start));
     assert.ok(
-      source.includes("connectFailureChoices(result)"),
-      "Connect failure actions must be selected by failure kind"
+      body.includes("const { message, remedy } = answer.failure;") &&
+        body.includes('remedy === "setAuthToken" ? [SET_AUTH_TOKEN] : remedy === "openDevices" ? [OPEN_DEVICES] : []'),
+      "the language server's remedy chooses the notice's action (specification 25 §5.1): Set auth token or Devices & Connections"
     );
     assert.ok(
-      source.includes("OPEN_DEVICES_ACTION") &&
-        source.includes("SET_AUTH_TOKEN_ACTION"),
-      "Connect failures must distinguish diagnose/open-devices from auth-token entry"
+      !/message\.(test|includes|match|startsWith)\(|\.test\(message\)/.test(body),
+      "the failure's text never chooses an action"
     );
     assert.ok(
-      !source.includes(
-        'actionFailureMessage(selected, result),\n          "Set auth token"'
-      ),
-      "sidebar must not offer Set auth token for every failed Connect"
-    );
-    const choicesStart = source.indexOf("function connectFailureChoices");
-    const choicesBody = source.slice(choicesStart, source.indexOf("\nfunction ", choicesStart + 1));
-    assert.ok(
-      choicesBody.includes("result.failure.remedy") &&
-        choicesBody.includes('case "openDevices"') &&
-        choicesBody.includes('case "setAuthToken"') &&
-        !/\.test\(|\.includes\(|\.match\(/.test(choicesBody),
-      "the language server's remedy chooses the action (specification 25 §5.1); the failure's text never does"
+      body.includes("hooks.offer(message, actions)") && body.includes("return { message, failed: true };"),
+      "the bar and the notice show the language server's message, which names the target and the next step, unchanged"
     );
     assert.ok(
       !source.includes("isRuntimeUnreachableFailure") && !source.includes("isAuthTokenFailure"),
-      "no copy of the failure classification may remain in the sidebar"
-    );
-    assert.ok(
-      source.includes(
-        "Open Devices & Connections to start or diagnose this runtime."
-      ),
-      "unreachable Connect failures must show a visible recovery step in the sidebar"
+      "no copy of the failure classification may remain in the extension"
     );
   });
 
   test("Start compiles first and does not launch after a failed Compile", () => {
     const source = loadSource("trustHomeView.ts");
-    const runAction = source.slice(
-      source.indexOf("private async runAction()"),
-      source.indexOf("private async runManagedAction(")
+    const start = source.slice(
+      source.indexOf("private async startSimulator()"),
+      source.indexOf("private async applyChanges(")
     );
-    const compileIndex = runAction.indexOf("CHECK_PROGRAM_COMMAND");
-    const dispatchIndex = runAction.indexOf("const dispatched = this.dispatch(selected)");
-    assert.ok(compileIndex >= 0, "Run must invoke Compile before simulator Start");
-    assert.ok(dispatchIndex >= 0, "Run must still dispatch after a clean Compile");
+    const compileIndex = start.indexOf("CHECK_PROGRAM_COMMAND");
+    const launchIndex = start.indexOf("runtimeLifecycleService.startLocalSimulator()");
+    assert.ok(compileIndex >= 0, "the Simulator's Start must invoke Compile");
+    assert.ok(launchIndex >= 0, "the Simulator's Start still launches after a clean Compile");
     assert.ok(
-      compileIndex < dispatchIndex,
-      "Compile must happen before Start dispatch so config/ST failures cannot still start debugging"
+      compileIndex < launchIndex,
+      "Compile must happen before the launch so config/ST failures cannot still start debugging"
     );
     assert.ok(
-      runAction.includes("if (!compile.ok)") &&
-        runAction.includes("this.applyMessageKind = \"error\"") &&
-        runAction.includes("return;"),
-      "failed Compile must render an error state and return before dispatch"
+      /if \(!compile\.ok\) \{[\s\S]*?return \{ message: summary, failed: true \};/.test(start),
+      "a failed Compile must show its failure and return before the launch"
     );
   });
 
-  test("Start and Update disable with reasons when compile/config validity cannot succeed", () => {
+  test("Start and Online Change disable with reasons when compile/config validity cannot succeed", () => {
     const source = loadSource("trustHomeView.ts");
     const gateSource = loadSource("compileGate.ts");
+    const model = loadSource("controllerBar.ts");
+    // The language server's bar rules disable Start and Online Change with the gate's reasons (specification 25 §6.6;
+    // trust-devices controller tests); the sidebar hands it the reasons.
     assert.ok(
-      source.includes("withPrimaryActionGate(selectedRaw, { reason: gate.reasons.start ??"),
-      "sidebar Start must be gated before rendering and dispatch"
+      source.includes("controllerModel.setGate(gate.reasons)") && model.includes("gate: this.gate"),
+      "the gate's reasons must reach the language server's bar rules"
     );
     assert.ok(
-      source.includes("compileGate(this.gateState()") &&
-        source.includes("gate.reasons.update") &&
-        gateSource.includes('"trust-lsp.compileGate"'),
-      "disabled primary/update actions take their reasons from the language server's gate (trust-lsp.compileGate)"
-    );
-    assert.ok(
-      source.includes("applyEl.disabled = !msg.applyEnabled") &&
-        source.includes("applyEl.title = msg.applyTitle"),
-      "Update running simulation must remain visible but disabled with a reason"
+      source.includes("compileGate(this.gateState()") && gateSource.includes('"trust-lsp.compileGate"'),
+      "the reasons come from the language server's gate (trust-lsp.compileGate)"
     );
     assert.ok(
       gateSource.includes("vscode.languages.getDiagnostics()") &&
@@ -559,37 +508,32 @@ suite("truST sidebar — control surface contract", () => {
     );
   });
 
-  test("sidebar renders start failure messages even after simulator stays stopped", () => {
-    const source = loadSource("trustHomeView.ts");
-    const renderBody = source.slice(
-      source.indexOf("private async render()"),
-      source.indexOf("private async onMessage(")
+  test("a failed Start reaches the bar's rules, which show it while the Simulator stays stopped", () => {
+    // Specification 25 §6.1: the language server words a failed Start (trust-lsp selection_tests and trust-devices
+    // controller tests); the extension hands it the lifecycle's failure through the selection and draws the answer.
+    const view = loadSource("trustHomeView.ts");
+    const model = loadSource("controllerBar.ts");
+    const bar = loadSource("controllerBarView.ts");
+    assert.ok(
+      model.includes("failure: selected.controller.failure"),
+      "the selection's failure of the Simulator reaches the bar's rules"
     );
     assert.ok(
-      renderBody.includes('this.applyMessageKind === "error"') &&
-        renderBody.includes("snapshot.failure") &&
-        renderBody.includes("lifecycleFailureMessage"),
-      "Start/Connect failures must stay visible in the sidebar even when the simulator remains stopped"
+      bar.includes('next.dataset.tone = bar ? bar.tone : "neutral"') &&
+        bar.includes('.next-line[data-tone="faulted"] { color: var(--trust-danger); }'),
+      "the reason of a red state is drawn in red"
+    );
+    const start = view.slice(view.indexOf("private async startSimulator()"), view.indexOf("private async applyChanges("));
+    assert.ok(
+      start.includes("await runtimeLifecycleService.startLocalSimulator();") &&
+        !view.includes("withSidebarActionTimeout") &&
+        !view.includes("SIDEBAR_ACTION_TIMEOUT_MS") &&
+        !view.includes("Start timed out. Check the runtime port or target settings."),
+      "sidebar Start must await the authoritative runtime lifecycle, with no shorter timeout of its own"
     );
     assert.ok(
-      !source.includes("withSidebarActionTimeout") &&
-        !source.includes("SIDEBAR_ACTION_TIMEOUT_MS") &&
-        !source.includes("Start timed out. Check the runtime port or target settings."),
-      "sidebar Start must not race the authoritative runtime lifecycle with a shorter timeout"
-    );
-    assert.ok(
-      source.includes("const result = await dispatched;"),
-      "sidebar Start must await the authoritative lifecycle result directly"
-    );
-    assert.ok(
-      source.includes('applyMessageEl.style.display = applyMessage ? "block" : "none"'),
-      "inline sidebar failures must be visibly rendered; empty display falls back to the CSS hidden rule"
-    );
-    assert.ok(
-      source.includes("} else if (result?.ok)") &&
-        source.includes('this.applyMessage = ""') &&
-        source.includes('this.applyMessageKind = ""'),
-      "successful Start/Stop/Connect/Disconnect must clear stale sidebar action failures"
+      /this\.controlMessage = undefined;\s*await this\.render\(\);\s*this\.show\(await performControl\(/.test(view),
+      "a control clears the last control's message before it runs, so a stale failure cannot stay"
     );
   });
 
@@ -656,24 +600,34 @@ suite("truST sidebar — control surface contract", () => {
         source.includes("project settings file cannot be read"),
       "malformed project manifests must render a clear repair state before Compile/Start"
     );
-    // Compact action row + visible destinations.
-    assert.ok(source.includes(">Target<"), "the target label must read 'Target'");
-    assert.ok(source.includes('id="compile"'), "sidebar must expose Compile in the fixed action row");
-    assert.ok(source.includes('id="debug"'), "sidebar must expose Debug in the fixed action row");
-    assert.ok(source.includes('id="deploy"'), "sidebar must expose state-aware Deploy in the fixed action row");
+    // The controller bar (§6.1, as the owner approved it on 13 and 14 December 2026): the target with the connection button
+    // to its right, then the toolbar's places.
+    const bar = loadSource("controllerBarView.ts");
+    assert.ok(bar.includes(">Target<"), "the target label must read 'Target'");
+    assert.ok(bar.includes('id="compile"'), "the bar must keep Compile in its place");
+    assert.ok(
+      ['place("run")', 'place("debug")', 'place("transfer", true)'].every((place) => bar.includes(place)),
+      "the toolbar must keep the run place, Debug and the labelled transfer place"
+    );
     assert.ok(
       source.includes("node_modules") &&
         source.includes("@vscode") &&
         source.includes("codicons") &&
-        source.includes("codicon-debug-alt") &&
-        source.includes("codicon-play") &&
-        source.includes("codicon-stop") &&
-        source.includes("codicon-rocket"),
-      "sidebar action buttons must use real VS Code Codicons, not emoji/text glyphs"
+        [
+          "codicon-debug-disconnect",
+          "codicon-debug-connected",
+          "codicon-debug-start",
+          "codicon-debug-stop",
+          "codicon-cloud-download",
+          "codicon-edit-code",
+          "codicon-debug-alt",
+          "codicon-bug",
+        ].every((icon) => bar.includes(icon)),
+      "the bar's controls must use VS Code's own debug Codicons, not emoji/text glyphs"
     );
     assert.ok(
-      !source.includes("🐞") && !source.includes("⚒") && !source.includes("⤓"),
-      "sidebar action buttons must not use emoji glyphs that can render as missing squares"
+      ![source, bar].some((text) => text.includes("🐞") || text.includes("⚒") || text.includes("⤓")),
+      "the bar's controls must not use emoji glyphs that can render as missing squares"
     );
     assert.ok(
       source.includes("showQuickPick") && source.includes("QuickPickItemKind.Separator"),
@@ -725,7 +679,7 @@ suite("truST sidebar — control surface contract", () => {
 
   test("managed Stop disconnects Live Values even when fleet stop omits the endpoint", () => {
     const managedSession = loadSource("managedRuntimeSession.ts");
-    const home = loadSource("trustHomeView.ts");
+    const actions = loadSource("controllerActions.ts");
     const canvas = loadSource("networkCanvas/networkCanvasPanel.ts");
     assert.ok(
       managedSession.includes('action: "managedStopEndsSession"') &&
@@ -734,8 +688,9 @@ suite("truST sidebar — control surface contract", () => {
       "managed Stop asks the language server whether it ends the attached session (by endpoint or label)"
     );
     assert.ok(
-      home.includes("disconnectManagedRuntimeAfterStop(selected.id, result)"),
-      "the sidebar Stop path must pass the stopped managed runtime name"
+      actions.includes("const id = view.targets.selected.id;") &&
+        actions.includes("disconnectManagedRuntimeAfterStop(id, result)"),
+      "the bar's Stop path must pass the stopped managed runtime name"
     );
     assert.ok(
       canvas.includes("disconnectManagedRuntimeAfterStop(name, result)"),
@@ -804,6 +759,51 @@ suite("truST sidebar — control surface contract", () => {
 // Specification 25 §6.9: the status bar names a runtime connected while a debug session is attached to it. Its reads ask the
 // language server, so two reads that overlapped could answer out of order (W51: the rust-service journey's bar still said
 // "not connected" 20 s after Connect had attached the session that Live Values showed).
+suite("Status bar — the controller bar's state (spec 25 section 6.9)", () => {
+  const line: SelectedRuntime = {
+    id: "tcp://10.0.0.7:9000",
+    label: "Line 3",
+    kind: "remote",
+    status: "disconnected",
+    statusLabel: "Not connected",
+  };
+  const control = (id: string): ControllerControl => ({ id, label: id, enabled: true, primary: false });
+  const bar = (state: string, tone: ControllerBar["tone"], session?: string): ControllerBar => ({
+    state,
+    tone,
+    dot: tone,
+    session: session ? control(session) : undefined,
+    start: control("start"),
+    stop: control("stop"),
+    restart: control("restart"),
+    download: control("download"),
+    onlineChange: control("onlineChange"),
+    debug: control("debug"),
+    run: "start",
+    transfer: "download",
+    line: state,
+  });
+
+  // Catches a status bar that says "connected" or "not connected" from the lifecycle while the sidebar's bar shows the
+  // runtime's state, and one that drops the debug session's mark or names another target.
+  test("it names the selected target and its bar's state in lower case, with an icon for the bar's tone", () => {
+    assert.strictEqual(barStatusText(line, bar("Not connected", "neutral", "connect")), "$(circle-outline) truST: Line 3 not connected");
+    assert.strictEqual(barStatusText(line, bar("Stopped", "neutral", "disconnect")), "$(plug) truST: Line 3 stopped");
+    assert.strictEqual(
+      barStatusText(line, bar("Running · Debugging", "running", "disconnect")),
+      "$(circle-filled) truST: Line 3 running · debugging"
+    );
+    assert.strictEqual(barStatusText(line, bar("Paused", "paused", "disconnect")), "$(debug-pause) truST: Line 3 paused");
+    assert.strictEqual(barStatusText(line, bar("Not reachable", "faulted", "connect")), "$(error) truST: Line 3 not reachable");
+    const managed: SelectedRuntime = { ...line, id: "cell1", label: "cell1 (managed)", kind: "local" };
+    assert.strictEqual(
+      barStatusText(managed, bar("Running", "running")),
+      "$(circle-filled) truST: cell1 running",
+      "a managed runtime is named by its name"
+    );
+  });
+});
+
 suite("Status bar — refresh order", () => {
   const view = (text: string): StatusBarView => ({ text, simulatorRunning: false, speedBehind: false });
 
@@ -815,7 +815,7 @@ suite("Status bar — refresh order", () => {
       new Promise<StatusBarView>((resolve) => {
         answerFirst = resolve;
       }),
-      Promise.resolve(view("$(plug) truST: This project's runtime connected")),
+      Promise.resolve(view("$(plug) truST: Cpu connected")),
     ];
     let reads = 0;
     const refresh = statusRefresher(() => answers[reads++], (next) => {
@@ -824,13 +824,13 @@ suite("Status bar — refresh order", () => {
 
     const whileConnecting = refresh();
     const afterAttach = refresh();
-    answerFirst(view("$(circle-outline) truST: This project's runtime not connected"));
+    answerFirst(view("$(circle-outline) truST: Cpu not connected"));
     await Promise.all([whileConnecting, afterAttach]);
 
     assert.strictEqual(reads, 2, "the second ask reads again once the first read has answered");
     assert.deepStrictEqual(shown, [
-      "$(circle-outline) truST: This project's runtime not connected",
-      "$(plug) truST: This project's runtime connected",
+      "$(circle-outline) truST: Cpu not connected",
+      "$(plug) truST: Cpu connected",
     ]);
   });
 

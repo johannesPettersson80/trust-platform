@@ -1,6 +1,15 @@
 import * as vscode from "vscode";
 
 import { affectsTrustConfiguration, getTrustConfiguration } from "./configuration";
+import { controllerModel } from "./controllerBar";
+import {
+  actOverConnection,
+  ConnectionReader,
+  readOverConnection,
+  sameTarget,
+  type ConnectionRead,
+  type ConnectionTarget,
+} from "./io-panel/connectionValues";
 import { liveValueActionTarget } from "./liveValueActionTarget";
 import { projectRequest } from "./projectRequest";
 
@@ -40,6 +49,9 @@ type RuntimeStatusPayload = {
   endpointConfigured: boolean;
   endpointEnabled: boolean;
   endpointReachable: boolean;
+  projectEndpoint?: string;
+  /** The window is connected to this target without a session, so Live Values reads over the connection (§4.1). */
+  windowConnection?: boolean;
   access?: RuntimeAccessPayload;
   ads?: AdsStatusSummary;
   /** The online runtime answered Connect but keeps debugging disabled (specification 25, section 4.4). */
@@ -55,6 +67,14 @@ type RuntimeAccessPayload = {
 };
 
 const structuredTextSessions = new Map<string, vscode.DebugSession>();
+
+/** Live Values over the window's connection, without a debug session (specification 25 §4.1). */
+const connectionReader = new ConnectionReader(readOverConnection, (read) => void showConnectionRead(read));
+/** The bar's target and session control when the panel last read the status: Connect and Disconnect change them. */
+let barConnectionKey: string | undefined;
+/** The runtime that the window was connected to when the panel last read the status, whose values the rows may show
+ * (specification 25 §4.1). */
+let windowConnection: ConnectionTarget | undefined;
 
 function structuredTextSessionKey(session: vscode.DebugSession): string {
   return session.id ?? session.name;
@@ -92,6 +112,18 @@ export function registerIoPanel(context: vscode.ExtensionContext): void {
         return;
       }
       void sendRuntimeStatus();
+    })
+  );
+  context.subscriptions.push(
+    controllerModel.onDidChange(() => {
+      // Connect and Disconnect change the window's connection, which Live Values reads (§4.1).
+      const view = controllerModel.current();
+      const key = JSON.stringify([view?.target.endpoint ?? null, view?.bar?.session?.id ?? null]);
+      const changed = key !== barConnectionKey;
+      barConnectionKey = key;
+      if (panel && changed) {
+        void sendRuntimeStatus();
+      }
     })
   );
 
@@ -215,6 +247,16 @@ function showPanel(
   panel.webview.html = getHtml(panel.webview, context.extensionUri);
   panel.onDidDispose(() => {
     panel = undefined;
+    windowConnection = undefined;
+    connectionReader.stop();
+  });
+  panel.onDidChangeViewState((event) => {
+    // The window's connection is read only while the panel is visible (§4.1).
+    if (event.webviewPanel.visible) {
+      void sendRuntimeStatus();
+    } else {
+      connectionReader.stop();
+    }
   });
 
   panel.webview.onDidReceiveMessage(handleWebviewMessage);
@@ -511,16 +553,51 @@ async function sendRuntimeStatus(): Promise<void> {
   if (guidance.debugDisabled) {
     panel?.webview.postMessage({ type: "status", payload: guidance.message, lifetime: "untilValues" });
   }
+  // The window's connection ended, or names another runtime now: the rows it showed are stale. They go before the
+  // other runtime's values arrive, and when it ended they take the unavailable route, unless a session gives the
+  // values now (specification 25 §4.4).
+  const now = status.windowConnection === true ? status : undefined;
+  const left = windowConnection !== undefined && !(now && sameTarget(windowConnection, now));
+  windowConnection = now;
+  if (left) {
+    postEmptyIoState();
+  }
+  connectionReader.follow(status, panel?.visible === true);
+  if (left) {
+    await requestIoState();
+  }
 }
 
 async function requestIoState(): Promise<void> {
+  // The window's connection is read at its own pace (§4.1).
+  if (connectionReader.target()) {
+    return;
+  }
   const result = await runtimeLifecycleService.requestIoState();
   await handleIoStateRequestResult(result);
 }
 
 async function requestIoStateAfterScan(previousScan: number | undefined): Promise<void> {
+  if (connectionReader.target()) {
+    return;
+  }
   const result = await runtimeLifecycleService.requestIoStateAfterScan(previousScan);
   await handleIoStateRequestResult(result);
+}
+
+/** An answer of the window's connection (§4.1): its values, or its failure's route (§4.4); when the window is no
+ * longer connected, the status is read again, and the rows take the unavailable route as the status says so. */
+async function showConnectionRead(read: ConnectionRead): Promise<void> {
+  if (!read.connected) {
+    connectionReader.stop();
+    await sendRuntimeStatus();
+    return;
+  }
+  if ("failure" in read) {
+    await handleIoStateRequestResult({ ok: false, failure: read.failure });
+    return;
+  }
+  panel?.webview.postMessage({ type: "ioState", payload: normalizeIoState(read.state) });
 }
 
 async function currentIoScan(): Promise<number | undefined> {
@@ -678,6 +755,12 @@ async function executeLiveValueAction(
   address: string,
   value?: string,
 ): Promise<void> {
+  // Without a session, the operation goes over the window's connection; the language server sends it (§4.1).
+  const connection = connectionReader.target();
+  if (connection) {
+    await actOverConnection(connection, action, address, value);
+    return;
+  }
   const target = liveValueActionTarget(address);
   const commands = {
     write: {
