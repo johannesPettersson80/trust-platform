@@ -120,9 +120,11 @@ A changed signature or contract, or an import added or removed, makes a new vers
 host from different truST releases therefore never run on a contract that one of them does not keep.
 
 The instance's memory and function table have no maximum: the instance grows its memory for each
-program, and holds two programs during an online change; the host grows the table by the entries of
-each program it binds. A host that limits them sets the limit above the instance's memory after a
-boot plus twice the largest program's data and stack. A program that does not fit is refused as an
+program, and holds two programs during an online change; the host binds each program in the table
+slots that an earlier program released, and grows the table only for the rest, so that loading
+programs and changing them online keeps the table at the programs bound at once. A host that
+limits them sets the limit above the instance's memory after a boot plus twice the largest
+program's data and stack. A program that does not fit is refused as an
 invalid image is, and the running program stays:
 
 ```text

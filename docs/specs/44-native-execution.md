@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.77 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.78 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -1807,12 +1807,13 @@ to 16 bytes, with the task stack of 1 MiB above it, and asks the host to instant
 (`bind`) with `__memory_base` at the data and `__stack_pointer` at the top of the stack. The host
 installs the module's entries in the instance's table in order and returns the slot of the first;
 the kernel calls entry `i` through the slot `first + i` with the address of the kernel context
-(§8.3). When the program is dropped, at a stop, at the load of another program, or at the commit or
-refusal of an online change, the instance frees the program's memory and asks the host to release
-the module and its slots (`unbind`). The candidate of an online change has its own memory and slots,
-so a refused change leaves the running program as it was. The program shares the instance's memory
-and table, so it is trusted as a chip trusts its program: by the installation and signing rules of
-§5.11 and §10.
+(§8.3). When the program is dropped, at the load of another program or at the commit or refusal of
+an online change, the instance frees the program's memory and asks the host to release the module
+and its slots (`unbind`). A stopped program stays bound: a `restart` starts it in place unless it
+loads a newer program (specification 34 STATE-08). The candidate of an online change has its own
+memory and slots, so a refused change leaves the running program as it was. The program shares the
+instance's memory and table, so it is trusted as a chip trusts its program: by the installation and
+signing rules of §5.11 and §10.
 
 **NX-19. The host interface, version 1.** The instance exports the functions below, its `memory` and
 its `__indirect_function_table`, and imports the functions of the module `trust`. The integers are
@@ -1838,7 +1839,7 @@ and never calls an instance from inside one of its imports.
 | `receive(ptr, capacity, peer) -> u32`, `send(ptr, len) -> i32` | The control link (specification 11 §6.8), with a chip's frames of at most 8,192 bytes (specification 34 PORT-05): a longer reply is read in parts with `transfer.get`. `receive` copies one request, a JSON line without its line end, and returns its length; 0 when none waits; or its length, above `capacity`, for a request that does not fit, which is answered with an error. The host fills the 19 bytes at `peer`: 0 for a local client, or 4 or 6 for a network client over IPv4 or IPv6, then the address in 16 bytes (an IPv4 address in the first four) and the port, big-endian. The access rules and the control token treat a local client as trust-runtime's local socket and a network client as its TCP client. `send` sends one reply to the client of the last request received and returns 0, or another value when it cannot. |
 | `read(area, offset, ptr, len) -> i32`, `write(area, offset, ptr, len) -> i32` | Durable storage, which outlives the instance, in eight areas: 0 and 1 the program slots of `program` bytes each, 2 and 3 the checkpoint slots of `checkpoint` bytes each, 4 and 5 the two sectors of the device settings and 6 and 7 the two of the pairings, 4,096 bytes each. A new area reads `0xff` in every byte. `read` fills `len` bytes from `offset` of `area`, and `write` keeps `len` bytes there as they are, durably before it returns. 0, or another value for a range outside the area or a failure. The host keeps no rule of a flash: the instance programs and erases the areas as a flash does, a program in whole 4-byte units that only clear bits and an erase in whole units of 4,096 bytes back to `0xff` (`crates/trust-platform-wasm/src/flash.rs`), and it alone orders, checks and recovers what the areas hold (§10, §11; specification 34 TARGET-02). |
 | `random(ptr, len)` | Fills `len` bytes from a cryptographically secure generator, such as a browser's `crypto.getRandomValues`, Node.js's `crypto.randomFillSync` or the operating system's. Pairing codes and tokens come from it (specification 11 §6.9.6). |
-| `bind(code, len, data, stack, slots, alignment, count) -> u32`, `unbind(first: u32)` | `bind` instantiates the module of `len` bytes at `code` (NX-18) with `__memory_base` at `data`, `__stack_pointer` at `stack`, and `__table_base` at `slots` free table slots aligned to `alignment` for the module's own table entries. It installs the module's exports `trust_entry_0` to `trust_entry_<count-1>` in the `count` slots after those, in order, and returns the first of them, or 0 when it cannot. `unbind(first)` releases that module and all its slots. |
+| `bind(code, len, data, stack, slots, alignment, count) -> u32`, `unbind(first: u32)` | `bind` instantiates the module of `len` bytes at `code` (NX-18) with `__memory_base` at `data`, `__stack_pointer` at `stack`, and `__table_base` at `slots` free table slots aligned to `alignment` for the module's own table entries. It installs the module's exports `trust_entry_0` to `trust_entry_<count-1>` in the `count` slots after those, in order, and returns the first of them, or 0 when it cannot. `unbind(first)` releases that module and all its slots, and a later `bind` takes released slots before it grows the table: also those of a `bind` that failed. |
 | `reset()` | After the reply to a `device.reset` (specification 34 TARGET-02): the host lets the current `trust_poll` return, ends the instance and boots a new one from the same storage. |
 | `diagnostic(ptr, len)` | UTF-8 text for the host's log: why a boot or an export failed. |
 
@@ -1853,11 +1854,13 @@ number.
 
 The instance's memory and function table have no maximum. The instance grows its memory for itself
 and for each program's data and task stack, and holds two programs during an online change (NX-18);
-the host grows the table by the slots of each module it binds. A host that limits either sets the
-limit above the instance's memory after a boot plus twice the largest program's data and stack. A
-program whose memory the instance cannot take is refused with `the instance has no <n> bytes for the
-module's data and stack`, and one that the host cannot bind with `the host did not bind the
-program's module`, each as the image check refuses an image (§10.2); the running program stays.
+the host takes the slots of each module it binds from those released before, and grows the table
+for the rest, so that a table holds the slots of the programs bound at once. A host that limits
+either sets the limit above the instance's memory after a boot plus twice the largest program's
+data and stack. A program whose memory the instance cannot take is refused with `the instance has
+no <n> bytes for the module's data and stack`, and one that the host cannot bind with `the host did
+not bind the program's module`, each as the image check refuses an image (§10.2); the running
+program stays.
 
 A host that blocks in `wait_until_ns` and debugs programs runs each instance where a call can wait
 while the host goes on receiving requests: a thread of its own, or in a browser a dedicated worker.
@@ -2672,6 +2675,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.75 | 16 December 2026 | §8.10, NX-20: what changes the host interface's version and the host's refusal of an instance of another version; no maximum on the instance's memory and table, and the refusals of a program that does not fit; where a host that debugs runs an instance, a browser in a dedicated worker of a cross-origin isolated page. |
 | 0.76 | 16 December 2026 | §8.10, NX-21: the host for JavaScript engines that truST ships, with its links within a thread and between threads, and a device on the computer under Node.js with its clients, storage and reboots; NX-17 says that truST holds no host product's code. NX-19: the host's storage keeps plain bytes (`read` and `write` in place of `program` and `erase`), and the instance keeps a flash's rules over them, so that no host holds them. |
 | 0.77 | 16 December 2026 | §4.4: a project with Rust POUs builds for the WebAssembly target as for every other, checked by specification 48 §9.4 (specification 48 0.19, RU-04, RU-82). |
+| 0.78 | 17 December 2026 | NX-19, §8.10: `unbind` releases a module's table slots for a later `bind`, which takes released slots, also those of a `bind` that failed, before it grows the table, so that loading programs and changing them online keep the table at the slots of the programs bound at once; the JavaScript host of NX-21 does so. NX-18: a stopped program stays bound, as specification 34 STATE-08 restarts it in place; its module is released when the program is dropped, at the load of another program or at the commit or refusal of an online change (the text said at a stop too). |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

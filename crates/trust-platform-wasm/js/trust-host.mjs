@@ -295,6 +295,8 @@ export class TrustInstance {
     this.resetAsked = false;
     this.lastDiagnostic = undefined;
     this.bound = new Map();
+    /** The table's released slots, `[start, end)` ranges in order, none touching another (NX-19). */
+    this.free = [];
   }
 
   /** Boots the instance, once: its identity `id` (64 bits), the host's `boot` count and the `cause` of NX-19. */
@@ -414,43 +416,77 @@ export class TrustInstance {
     return new Uint8Array(buffer, start, length);
   }
 
-  /** Instantiates a program's module in the instance's memory and table, its entries after its own slots (NX-18). */
+  /** Instantiates a program's module in the instance's memory and table, its entries after its own slots (NX-18). A
+   * bind that fails releases the slots it took. */
   bind(code, data, stack, slots, alignment, count) {
     const module = new WebAssembly.Module(code);
     const table = this.exports.__indirect_function_table;
-    const size = table.length;
-    const step = Math.max(alignment, 1);
-    const base = Math.ceil(size / step) * step;
+    const [base, end] = this.takeSlots(table, slots + count, Math.max(alignment, 1));
     const first = base + slots;
-    table.grow(first + count - size);
-    const constant = (value) => new WebAssembly.Global({ value: "i32", mutable: false }, value | 0);
-    const env = {
-      memory: this.exports.memory,
-      __indirect_function_table: table,
-      __memory_base: constant(data),
-      __table_base: constant(base),
-      __stack_pointer: new WebAssembly.Global({ value: "i32", mutable: true }, stack | 0),
-    };
-    const program = new WebAssembly.Instance(module, { env });
-    for (let entry = 0; entry < count; entry += 1) {
-      const function_ = program.exports[`trust_entry_${entry}`];
-      if (typeof function_ !== "function") {
-        throw new Error(`the module exports no trust_entry_${entry}`);
+    try {
+      const constant = (value) => new WebAssembly.Global({ value: "i32", mutable: false }, value | 0);
+      const env = {
+        memory: this.exports.memory,
+        __indirect_function_table: table,
+        __memory_base: constant(data),
+        __table_base: constant(base),
+        __stack_pointer: new WebAssembly.Global({ value: "i32", mutable: true }, stack | 0),
+      };
+      const program = new WebAssembly.Instance(module, { env });
+      for (let entry = 0; entry < count; entry += 1) {
+        const function_ = program.exports[`trust_entry_${entry}`];
+        if (typeof function_ !== "function") {
+          throw new Error(`the module exports no trust_entry_${entry}`);
+        }
+        table.set(first + entry, function_);
       }
-      table.set(first + entry, function_);
+    } catch (error) {
+      this.releaseSlots(table, base, end);
+      throw error;
     }
-    this.bound.set(first, [base, first + count]);
+    this.bound.set(first, [base, end]);
     return first;
   }
 
-  /** Releases the module whose entries start at `first`, and all its slots. */
+  /** Releases the module whose entries start at `first`, and all its slots, for a later bind to take (NX-19). */
   unbind(first) {
-    const [start, end] = this.bound.get(first) ?? [0, 0];
-    const table = this.exports.__indirect_function_table;
+    const range = this.bound.get(first);
+    if (!range) return;
+    this.bound.delete(first);
+    this.releaseSlots(this.exports.__indirect_function_table, ...range);
+  }
+
+  /** Takes `count` slots of `table` at a slot that is a multiple of `step`: from the first released range that holds
+   * them, or from the released range at the table's end and the slots the table grows by, or after the table's end.
+   * Binding and releasing programs again and again so keeps the table at the slots of the programs bound at once. */
+  takeSlots(table, count, step) {
+    const length = table.length;
+    const at = this.free.findIndex(([start, end]) => Math.ceil(start / step) * step + count <= end || end === length);
+    const [start, end] = at < 0 ? [length, length] : this.free[at];
+    const base = Math.ceil(start / step) * step;
+    const taken = base + count;
+    // Grows first: a table at its maximum refuses, and the released ranges stay as they were.
+    if (taken > length) table.grow(taken - length);
+    const rest = [];
+    if (start < base) rest.push([start, base]);
+    if (taken < end) rest.push([taken, end]);
+    if (at < 0) this.free.push(...rest);
+    else this.free.splice(at, 1, ...rest);
+    return [base, taken];
+  }
+
+  /** Empties the slots `start..end` of `table` and keeps them as released, joined with the released ranges they touch. */
+  releaseSlots(table, start, end) {
     for (let slot = start; slot < end; slot += 1) {
       table.set(slot, null);
     }
-    this.bound.delete(first);
+    const ranges = [...this.free, [start, end]].sort((one, other) => one[0] - other[0]);
+    this.free = [];
+    for (const [from, to] of ranges) {
+      const last = this.free[this.free.length - 1];
+      if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+      else if (from < to) this.free.push([from, to]);
+    }
   }
 
   /** The imports of the host interface, version 1 (NX-19), as the module `trust`. */

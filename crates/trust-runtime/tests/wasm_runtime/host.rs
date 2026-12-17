@@ -6,6 +6,7 @@
 //! specification asks: [`Host::reboot`] boots a new instance on the same areas.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 
 use wasmi::{
     Caller, Engine, Extern, Global, Instance, Linker, Memory, Module, Mutability, Nullable, Ref,
@@ -47,6 +48,9 @@ pub struct HostState {
     pub log: Vec<String>,
     /// The modules bound, by the first slot of their entries: the module's instance and its slots.
     pub bound: Vec<Bound>,
+    /// The table's released slots, in order, none touching another, which the next `bind` takes
+    /// before it grows the table (NX-19).
+    pub free: Vec<Range<u64>>,
     /// Programs over bytes that were not erased, which a store of a chip's flash never makes.
     pub overwrites: u32,
     random: u64,
@@ -80,6 +84,7 @@ impl HostState {
             reset: false,
             log: Vec::new(),
             bound: Vec::new(),
+            free: Vec::new(),
             overwrites: 0,
             random: 0x2545_f491_4f6c_dd1d,
         }
@@ -521,15 +526,21 @@ fn module_imports(linker: &mut Linker<HostState>) {
                             bound.slots.clone()
                         })
                         .expect("unbind names a bound module");
-                    for slot in slots {
-                        table
-                            .set(&mut caller, slot, Ref::Func(Nullable::Null))
-                            .expect("a bound slot");
-                    }
+                    release_slots(&mut caller, table, slots);
                 },
             )
         })
         .expect("the module imports");
+}
+
+/// Where `bind` puts a module: the slot of its own table entries, the slot of its first entry, its
+/// number of entries, and the addresses of its data and of its stack's top.
+struct Placement {
+    base: u64,
+    first: u64,
+    count: u32,
+    data: u32,
+    stack: u32,
 }
 
 fn bind(
@@ -544,28 +555,63 @@ fn bind(
     let engine = caller.engine().clone();
     let module = Module::new(&engine, module).map_err(|error| error.to_string())?;
     let table = table(caller);
+    // The module's own entries at a slot aligned as it asks, its exports after them, in slots
+    // released before the table grows (NX-19). A bind that fails releases them again.
+    let taken = take_slots(
+        caller,
+        table,
+        u64::from(slots) + u64::from(count),
+        u64::from(alignment.max(1)),
+    )?;
+    let placement = Placement {
+        base: taken.start,
+        first: taken.start + u64::from(slots),
+        count,
+        data,
+        stack,
+    };
+    match instantiate(caller, &module, &placement) {
+        Ok(first) => {
+            caller.data_mut().bound.push(Bound {
+                first,
+                slots: taken,
+                released: false,
+            });
+            Ok(first)
+        }
+        Err(why) => {
+            release_slots(caller, table, taken);
+            Err(why)
+        }
+    }
+}
+
+/// Instantiates `module` in the instance's memory and table at `placement`, and installs its
+/// entries; gives the slot of the first.
+fn instantiate(
+    caller: &mut Caller<'_, HostState>,
+    module: &Module,
+    placement: &Placement,
+) -> Result<u32, String> {
+    let engine = caller.engine().clone();
+    let table = table(caller);
     let memory = memory(caller);
-    // The module's own entries at the next slot aligned as it asks, its exports after them.
-    let size = table.size(&*caller);
-    let alignment = u64::from(alignment.max(1));
-    let base = size.div_ceil(alignment) * alignment;
-    let first = base + u64::from(slots);
-    let end = first + u64::from(count);
-    table
-        .grow(&mut *caller, end - size, Ref::Func(Nullable::Null))
-        .map_err(|error| error.to_string())?;
     let mut program = Linker::<HostState>::new(&engine);
     let base_global = Global::new(
         &mut *caller,
-        Val::I32(i32::try_from(base).map_err(|error| error.to_string())?),
+        Val::I32(i32::try_from(placement.base).map_err(|error| error.to_string())?),
         Mutability::Const,
     );
     let memory_base = Global::new(
         &mut *caller,
-        Val::I32(data.cast_signed()),
+        Val::I32(placement.data.cast_signed()),
         Mutability::Const,
     );
-    let stack_pointer = Global::new(&mut *caller, Val::I32(stack.cast_signed()), Mutability::Var);
+    let stack_pointer = Global::new(
+        &mut *caller,
+        Val::I32(placement.stack.cast_signed()),
+        Mutability::Var,
+    );
     program
         .define("env", "memory", memory)
         .and_then(|linker| linker.define("env", "__indirect_function_table", table))
@@ -574,25 +620,77 @@ fn bind(
         .and_then(|linker| linker.define("env", "__stack_pointer", stack_pointer))
         .map_err(|error| error.to_string())?;
     let instance = program
-        .instantiate_and_start(&mut *caller, &module)
+        .instantiate_and_start(&mut *caller, module)
         .map_err(|error| error.to_string())?;
-    for entry in 0..count {
+    for entry in 0..placement.count {
         let function = instance
             .get_func(&*caller, &format!("trust_entry_{entry}"))
             .ok_or_else(|| format!("no trust_entry_{entry}"))?;
         table
             .set(
                 &mut *caller,
-                first + u64::from(entry),
+                placement.first + u64::from(entry),
                 Ref::Func(Nullable::Val(function)),
             )
             .map_err(|error| error.to_string())?;
     }
-    let first = u32::try_from(first).map_err(|error| error.to_string())?;
-    caller.data_mut().bound.push(Bound {
-        first,
-        slots: base..end,
-        released: false,
-    });
-    Ok(first)
+    u32::try_from(placement.first).map_err(|error| error.to_string())
+}
+
+/// Takes `count` slots of `table` at a multiple of `alignment`: from the first released range that
+/// holds them, or from the released range at the table's end and the slots the table grows by, or
+/// after the table's end (NX-19).
+fn take_slots(
+    caller: &mut Caller<'_, HostState>,
+    table: Table,
+    count: u64,
+    alignment: u64,
+) -> Result<Range<u64>, String> {
+    let length = table.size(&*caller);
+    let aligned = |slot: u64| slot.div_ceil(alignment) * alignment;
+    let free = &caller.data().free;
+    let at = free
+        .iter()
+        .position(|range| aligned(range.start) + count <= range.end || range.end == length);
+    let range = at.map_or(length..length, |at| free[at].clone());
+    let base = aligned(range.start);
+    let taken = base + count;
+    // Grows first: a table at its maximum refuses, and the released ranges stay as they were.
+    if taken > length {
+        table
+            .grow(&mut *caller, taken - length, Ref::Func(Nullable::Null))
+            .map_err(|error| error.to_string())?;
+    }
+    let rest = [range.start..base, taken..range.end]
+        .into_iter()
+        .filter(|piece| !piece.is_empty());
+    let free = &mut caller.data_mut().free;
+    match at {
+        Some(at) => {
+            free.splice(at..=at, rest);
+        }
+        None => free.extend(rest),
+    }
+    Ok(base..taken)
+}
+
+/// Empties `slots` of `table` and keeps them as released, joined with the released ranges they
+/// touch (NX-19).
+fn release_slots(caller: &mut Caller<'_, HostState>, table: Table, slots: Range<u64>) {
+    for slot in slots.clone() {
+        table
+            .set(&mut *caller, slot, Ref::Func(Nullable::Null))
+            .expect("a bound slot");
+    }
+    let free = &mut caller.data_mut().free;
+    free.push(slots);
+    free.sort_by_key(|range| range.start);
+    let mut joined: Vec<Range<u64>> = Vec::with_capacity(free.len());
+    for range in free.drain(..).filter(|range| !range.is_empty()) {
+        match joined.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => joined.push(range),
+        }
+    }
+    *free = joined;
 }

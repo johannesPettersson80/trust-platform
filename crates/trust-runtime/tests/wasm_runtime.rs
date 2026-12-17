@@ -652,6 +652,63 @@ fn an_online_change_binds_the_new_module_and_releases_the_old() {
     );
 }
 
+/// Specification 44 NX-18 and NX-19, specification 34 STATE-08: a stopped program stays bound, and
+/// a `restart` that finds a newer program installed drops the stopped one, whose module and slots
+/// the host releases, before it loads the newer one; the host binds the newer module in the slots
+/// that the stopped one released, and the newer program scans there. Catches an instance that
+/// still calls through a released slot, which a host that takes released slots first fills with
+/// another module's function, and a host that leaves released slots unused.
+#[test]
+fn a_program_installed_in_place_of_a_stopped_one_runs_in_the_slots_it_released() {
+    let module = compiled();
+    let (_, first) = Project::new("first", PROGRAM, "simulated").build();
+    let (_, second) = Project::new(
+        "second",
+        &PROGRAM.replace("doubled := level * 2;", "doubled := level * 3;"),
+        "simulated",
+    )
+    .build();
+    let mut device = Device::boot(&module, new_storage(), 0, 1);
+    device.install_and_start(&first);
+    device.host().state_mut().inputs = 5_i16.to_le_bytes().to_vec();
+    device.host().run_for(SECOND_NS / 10);
+    assert_eq!(word(&device.outputs(), 2), 10, "doubled is level * 2");
+
+    device.request("shutdown", None);
+    for _ in 0..50 {
+        if device.state() == "stopped" {
+            break;
+        }
+        device.host().run_for(SECOND_NS / 100);
+    }
+    assert_eq!(device.state(), "stopped", "the shutdown stops the program");
+    let released: Vec<bool> = device
+        .host()
+        .state()
+        .bound
+        .iter()
+        .map(|bound| bound.released)
+        .collect();
+    assert_eq!(released, [false], "the stopped program stays bound");
+    device.install_and_start(&second);
+    device.host().run_for(SECOND_NS / 10);
+    assert_eq!(word(&device.outputs(), 2), 15, "the newer program scans");
+
+    let host = device.host();
+    let bound = &host.state().bound;
+    let [stopped, running] = bound.as_slice() else {
+        panic!("the stopped program's module, then the newer one's: {bound:?}");
+    };
+    assert!(
+        stopped.released && !running.released,
+        "the stopped program's module was released and the newer one is bound: {bound:?}"
+    );
+    assert_eq!(
+        running.slots, stopped.slots,
+        "the newer module took the slots that the stopped one released: {bound:?}"
+    );
+}
+
 /// Specification 44 NX-17 and specification 34 ARCH-13: the host's process image replaces
 /// `simulated`, and a program whose project uses another driver does not start; `status` says
 /// which driver the WebAssembly host does not carry out. Catches a host that runs such a program

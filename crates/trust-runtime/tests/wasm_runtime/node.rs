@@ -395,3 +395,111 @@ fn a_request_reaches_the_instance_while_the_debugger_holds_its_scan() {
         "the scans go on after the resume: {resumed:?} then {after:?}"
     );
 }
+
+/// Binds and releases a program's module through `trust-host.mjs`'s `bind` and `unbind` on a table
+/// whose slot 0 is the instance's own and whose maximum leaves room for one program, then for two,
+/// and prints what it saw as JSON. The module has one entry, `trust_entry_0`, which returns at
+/// once, and no table entries of its own, so that its first slot is empty after the bind.
+const SLOTS_SCRIPT: &str = r#"
+import { pathToFileURL } from "node:url";
+const { TrustInstance } = await import(pathToFileURL(process.argv[1]).href);
+const name = [..."trust_entry_0"].map((letter) => letter.charCodeAt(0));
+const module = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00,
+  0x00, 0x03, 0x02, 0x01, 0x00, 0x07, 0x11, 0x01, 0x0d, ...name, 0x00, 0x00, 0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b]);
+const host = (maximum) => {
+  const instance = new TrustInstance({ storage: null });
+  instance.exports = {
+    memory: new WebAssembly.Memory({ initial: 1 }),
+    __indirect_function_table: new WebAssembly.Table({ element: "anyfunc", initial: 1, maximum }),
+  };
+  return instance;
+};
+const length = (instance) => instance.exports.__indirect_function_table.length;
+const seen = {};
+let one = host(3);
+seen.loads = [];
+for (let load = 0; load < 10; load += 1) {
+  const first = one.bind(module, 0, 0, 1, 1, 1);
+  seen.loads.push(first);
+  one.unbind(first);
+}
+seen.loadsLength = length(one);
+one = host(5);
+let running = one.bind(module, 0, 0, 1, 1, 1);
+seen.changes = [running];
+for (let change = 0; change < 6; change += 1) {
+  const candidate = one.bind(module, 0, 0, 1, 1, 1);
+  one.unbind(running);
+  running = candidate;
+  seen.changes.push(candidate);
+}
+seen.changesLength = length(one);
+one = host(5);
+try {
+  one.bind(module, 0, 0, 1, 1, 2);
+  seen.failed = "bound";
+} catch (error) {
+  seen.failed = error.message;
+}
+seen.afterFailure = [one.bind(module, 0, 0, 1, 1, 1), one.bind(module, 0, 0, 1, 1, 1), length(one)];
+one = host(4);
+const table = one.exports.__indirect_function_table;
+const aligned = one.bind(module, 0, 0, 1, 2, 1);
+one.unbind(aligned);
+const again = one.bind(module, 0, 0, 1, 2, 1);
+seen.aligned = [aligned, again, length(one), typeof table.get(again), table.get(again - 1) === null];
+one.unbind(again);
+seen.released = table.get(again) === null;
+console.log(JSON.stringify(seen));
+"#;
+
+/// Specification 44 NX-19 and NX-21: `unbind` releases a module's slots, and the next `bind` takes
+/// released slots before it grows the table, also those of a bind that failed. Slot 0 is the
+/// instance's; a program of one own slot and one entry takes slots 1 and 2 and is called through 2.
+/// Ten loads, each released before the next, bind it at 2 in a table of 3 slots; online changes,
+/// which hold two programs, bind the candidate at 4, then at 2 again, in a table of 5. A bind that
+/// asks for two entries of a module that exports one fails and gives slots 1 to 3 back, so that two
+/// programs then take 1-2 and 3-4, the table growing by one. A module aligned to 2 takes slots 2
+/// and 3, and binds there again after its release; its entry holds the function, its own slot
+/// stays empty, and the release empties the entry. Catches a host that only grows its table, which
+/// refuses the second load once the table is at its maximum, and one that loses the slots of a
+/// failed bind.
+#[test]
+fn the_javascript_host_binds_a_program_again_in_the_slots_it_released() {
+    let host = script().with_file_name("trust-host.mjs");
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", SLOTS_SCRIPT])
+        .arg(&host)
+        .output()
+        .unwrap_or_else(|error| {
+            panic!("start node (the JavaScript host needs Node.js 20 or later): {error}")
+        });
+    assert!(
+        output.status.success(),
+        "the script ended with {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let seen: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)));
+    assert_eq!(
+        seen["loads"],
+        json!([2, 2, 2, 2, 2, 2, 2, 2, 2, 2]),
+        "{seen}"
+    );
+    assert_eq!(seen["loadsLength"], json!(3), "{seen}");
+    assert_eq!(seen["changes"], json!([2, 4, 2, 4, 2, 4, 2]), "{seen}");
+    assert_eq!(seen["changesLength"], json!(5), "{seen}");
+    assert_eq!(
+        seen["failed"],
+        json!("the module exports no trust_entry_1"),
+        "{seen}"
+    );
+    assert_eq!(seen["afterFailure"], json!([2, 4, 5]), "{seen}");
+    assert_eq!(
+        seen["aligned"],
+        json!([3, 3, 4, "function", true]),
+        "{seen}"
+    );
+    assert_eq!(seen["released"], json!(true), "{seen}");
+}
