@@ -2826,7 +2826,12 @@ step's progress and result (specification 25 §5.12).
   command line, and never sent anywhere else. A host key that the user does not confirm ends the
   operation with `the host key of <computer> was not confirmed, so truST did not sign in`; a password
   that is not given ends it with `no password was given for <user> on <computer>`, and one that the
-  computer refuses with `<computer> refused the password of <user>`.
+  computer refuses with `<computer> refused the password of <user>`. The tools' SSH client checks
+  the computer's Ed25519 host key, the one that OpenSSH makes by default, and signs in with Ed25519
+  keys; a key file or an agent key of another type is passed over, so that the password is asked
+  for. A computer that does not answer within 10 seconds is refused with `<computer> does not
+  answer on port <port>`, and a command on the computer that has not ended after 10 minutes ends
+  its step with `<computer> did not finish <command> within 10 minutes` (17 December 2026, G747b).
 - **Root rights.** The software, the service user and the service need root: the install uses
   `sudo`, with the same password where `sudo` asks for one, or the root account when the user signs in
   as root. A user whom `sudo` refuses, or a computer without `sudo`, is refused with `sudo on <computer> refused <user>; sign in as a
