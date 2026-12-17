@@ -2875,7 +2875,10 @@ step's progress and result (specification 25 §5.12).
   addresses (specification 11 §6.8.0b; `[runtime.tls] mode = "self-managed"`); a control token, which
   grants Admin, made by the tools from their secure random source as a pairing token is, 32 bytes in
   unpadded URL-safe base64 (specification 11 §6.9.6); and discovery announced (`[runtime.discovery]
-  enabled = true`, `advertise = true`). The runtime runs without a program until the tools deploy
+  enabled = true`, `advertise = true`). Its other settings are those that `trust-runtime new` writes,
+  which the runtime's loader needs in every `runtime.toml`: the log at `info`, retained values in
+  `retain.bin`, saved every second, the watchdog off and the fault policy `halt` (17 December 2026).
+  The runtime runs without a program until the tools deploy
   one, as a chip does (§9, §11.2). The install hands the certificate's SHA-256 sum and the token to the
   tools: the panel keeps the token in VS Code's secret storage (specification 25 §5.2) and trusts that
   certificate for that runtime alone, so the first connection has no certificate warning. The install
