@@ -536,9 +536,10 @@ pub fn normalize_endpoint(typed: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if ["tcp://", "tls://", "unix://"]
-        .iter()
-        .any(|scheme| trimmed.starts_with(scheme))
+    if trimmed.starts_with("unix://")
+        || ["tcp://", "tls://"]
+            .into_iter()
+            .any(|scheme| trimmed.strip_prefix(scheme).is_some_and(is_host_port))
     {
         return Some(trimmed.to_owned());
     }
