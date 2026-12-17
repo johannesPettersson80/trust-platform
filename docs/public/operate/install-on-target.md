@@ -39,7 +39,8 @@ The install checks all of this before it writes anything, and says what is missi
    **Trust and sign in**.
 5. Type the user's password when VS Code asks for it. truST uses it to sign in and for `sudo` during
    this install only, and keeps it nowhere. It then adds its own key to that user, so that an
-   update and a removal need no password.
+   update and a removal sign in without the password. Where that user's `sudo` asks for a
+   password, they still ask for it, for `sudo` only.
 
 A notification shows each step: connecting, signing in, checking the computer, getting and sending
 the package, installing, starting the service and waiting for the runtime to answer. An install
@@ -92,9 +93,23 @@ and retain mode, while the computer keeps its own endpoint, token, certificate a
 
 **truST: Update truST on a Computer over SSH…** and `trust-runtime computer update --ssh <user>@<computer>`
 switch every runtime of the computer to the release of your tools. Each runtime that ran is
-stopped, switched and started again, and keeps its program and its retained values. When a runtime
+stopped, switched and started again, and keeps its project and its retained values. When a runtime
 does not answer on the new release, the computer goes back to the previous one, and the update
 says why. The newest release and the one before it stay on the computer.
+
+A program runs only on the release that built it, so after the update each runtime with a program
+waits in Stopped and says *no installed program: … rebuild the project with this release's
+toolchain*. Download each project again with the new tools: in the truST side panel press
+**Download** and then **Start**, or install it from the command line with `--restart warm`:
+
+```bash
+trust-runtime build --project ./my-plc --target armv7
+trust-runtime ctl --endpoint tls://192.168.7.2:9901 --token <token> \
+  install ./my-plc/build/install.armv7-unknown-linux-gnueabihf.bin --restart warm
+```
+
+The program then starts with the values it retained before the update, as an updated CODESYS or
+TwinCAT runtime starts the application that you download to it again.
 
 **truST: Remove truST from a Computer over SSH…** and `trust-runtime computer remove --ssh <user>@<computer>`
 stop the runtimes and remove their services and truST's releases. The projects and their retained
