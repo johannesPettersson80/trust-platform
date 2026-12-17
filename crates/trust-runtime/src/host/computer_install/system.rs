@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use trust_runtime_client::{ControlClient, ControlEndpoint};
+use trust_runtime_client::{known_runtimes, ControlClient, ControlEndpoint};
 
 use super::facts::Platform;
 use super::flow::Tools;
@@ -14,7 +14,6 @@ use super::package::{self, Package};
 use super::remote::Credential;
 use super::ssh;
 use crate::control::endpoint::generate_control_token;
-use crate::control::known_runtimes;
 use crate::native::bundle::{data_folder, RELEASES, TRUST_VERSION};
 
 /// How long the tools wait for one `status` answer of the runtime, its connection included. The

@@ -54,6 +54,8 @@ pub struct CatalogProtocol {
     pub purpose: String,
     /// Whether `Test` can test it.
     pub supports_test: bool,
+    /// Whether it holds several instances, the catalog's `supports_multi_instance`.
+    pub several_instances: bool,
     /// The actions it allows, such as `disable`.
     pub actions: Vec<String>,
     /// Its fields.
@@ -253,12 +255,14 @@ impl PickerText {
 }
 
 impl CatalogProtocol {
-    fn parse(value: &Value) -> Option<Self> {
+    /// The protocol that the catalog's entry `value` describes; `None` without an ID.
+    pub(crate) fn parse(value: &Value) -> Option<Self> {
         Some(Self {
             id: value.get("id")?.as_str()?.to_owned(),
             title: text(value, "title"),
             purpose: text(value, "purpose"),
             supports_test: flag(value, "supports_test"),
+            several_instances: flag(value, "supports_multi_instance"),
             actions: strings(value, "actions"),
             fields: value
                 .get("fields")
@@ -279,6 +283,20 @@ impl CatalogProtocol {
     #[must_use]
     pub fn allows(&self, action: &str) -> bool {
         self.actions.iter().any(|allowed| allowed == action)
+    }
+
+    /// The action of the add form's Save and `Apply to running runtime`, in the panel and on the
+    /// canvas (specification 25 §5.9): `add` to a protocol that holds several instances and can be
+    /// added to, else `upsert`, which writes the one connection of any other protocol. An `upsert`
+    /// without an instance writes over a protocol's first connection, so the add form of a second
+    /// device must not send one.
+    #[must_use]
+    pub fn add_form_action(&self) -> &'static str {
+        if self.several_instances && self.allows("add") {
+            "add"
+        } else {
+            "upsert"
+        }
     }
 }
 

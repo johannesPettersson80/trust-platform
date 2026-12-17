@@ -93,6 +93,13 @@ An integer seed selects a reproducible run. `seed = "random"` selects a fresh
 effective unsigned 64-bit seed at activation. Before the first PLC cycle, the
 runtime shall expose and log that effective seed. Trace export shall store the
 effective integer, never the word `random`, so the run can be replayed.
+The log is one line with the event `simulation_seed` at level `info`, whose
+`effective_seed` is the seed as a decimal string, as the plant status gives it,
+at each activation, the reload of a program among them, whether the seed came
+from the file or from `random`. `trust-runtime run` writes it with its other
+log lines, and the simulator of a machine test on its standard error
+(specification 11 §6.8.1). (16 December 2026, checklist G610: the runtime
+exposed the seed in the plant status and the trace but logged no line.)
 The fresh seed shall come from the host operating system's randomness source.
 If that source is unavailable, activation shall fail rather than substituting a
 timestamp, process identifier, or fixed seed.
@@ -340,7 +347,14 @@ The supported kinds are:
 - `reset_plant`.
 
 `set_state` and `add_state` require an in-range state `channel` and `value`.
-`set_parameter` requires `parameter` and `value`. `set_sensor_bias` requires an
+`set_parameter` requires `parameter` and `value`, and the value shall lie in the
+range that Section 7 gives the parameter, such as a `time_constant_s` above
+zero or a `dead_time_s` not above a `dead_time_max_s` that the file gives
+(Section 7.3): a value outside it rejects configuration, naming the plant, the
+event, the parameter, the value and the range. An uncertainty effect that later takes
+the parameter out of its range is a simulation fault (Section 12). (16 December
+2026, checklist G616: such a value loaded and faulted the plant only when its
+event acted.) `set_sensor_bias` requires an
 in-range output `channel` and `value`. `stick_actuator`, `release_actuator`, and
 `reset_plant` accept none of those three fields. An unknown field or a field not
 owned by the selected kind rejects configuration. An event targeting a disabled
@@ -491,12 +505,14 @@ Each plant may reserve at most `100000` live transport-history sample slots
 across all its input channels. A stored channel requires
 `ceil(delay_nanoseconds / plant_step_nanoseconds) + 3` slots, including its
 held-value anchor and step margin. A scalar delayed model has one stored
-channel. Continuous state space with any positive delay stores all its input
-channels, including the three-slot margin for a zero-delay channel; all-zero
-state-space delays require no history storage.
+channel, whose delay is its longest dead time, `dead_time_max_s` (Section 7.3).
+Continuous state space with any positive delay stores all its input channels,
+including the three-slot margin for a zero-delay channel; all-zero state-space
+delays require no history storage.
 
 The runtime shall check this aggregate using checked arithmetic after resolving
-the plant's own step override and before allocating history buffers. A finite
+the plant's own step override and the `set_parameter` events that set its
+longest dead time, and before allocating history buffers. A finite
 delay is not sufficient when its delay/step combination exceeds this budget.
 Excess capacity shall reject configuration with a clear `InvalidConfig` error
 naming transport history and the `100000` entry limit. Validation and allocation
@@ -723,7 +739,7 @@ y = x_next
 model. It has one input, one output, and one process state.
 
 It accepts all `first_order` parameters plus nonnegative finite
-`dead_time_s`. Delayed input uses the most recent command sample whose timestamp
+`dead_time_s`, which defaults to zero. Delayed input uses the most recent command sample whose timestamp
 is less than or equal to `t - dead_time_s`. Before such a sample exists, the
 configured `initial_delayed_input`, defaulting to `input_bias`, is used.
 
@@ -731,6 +747,25 @@ Delay is applied to the process input after actuator behavior and process-input
 uncertainty. It is represented by timestamped held samples and shall not be rounded to an
 integer number of plant steps. Samples no longer needed to interpolate the
 zero-order-held delayed value may be discarded.
+
+Optional finite `dead_time_max_s`, not below `dead_time_s`, is the longest dead
+time that the model's command history holds. The effective dead time, which a
+`set_parameter` event or a `parameter` uncertainty effect may change while the
+plant runs (Sections 3.6 and 12), uses the command samples of its own value up
+to this maximum. When the file leaves `dead_time_max_s` out, it is the longest
+dead time that the file sets: `dead_time_s` and the value of each
+`set_parameter` event that names `dead_time_s` for the plant. A
+`set_parameter` value above a `dead_time_max_s` that the file gives rejects
+configuration (Section 3.6), and an effective dead time above `dead_time_max_s`
+is a simulation fault that names both values (Section 12): the runtime neither
+clips the dead time nor takes `initial_delayed_input` for a command sample that
+it no longer holds. `dead_time_max_s` sets the transport-history allocation
+(Section 5.1.1). It is a limit of the model, not a parameter that an event or
+an uncertainty effect names. (16 December 2026, checklist G714: the history
+held only `dead_time_s`, so that a dead time that an event or an uncertainty
+effect raised found no command sample once the run was longer than
+`dead_time_s`, and the model took `initial_delayed_input` in its place without
+a fault.)
 
 The delayed command replaces `u` in the `first_order` equation. When a delayed
 command transition falls strictly inside one fixed plant substep, that substep
@@ -751,15 +786,28 @@ x_next = x + h * gain * (u - input_bias)
 y = output_bias + x_next
 ```
 
-Optional finite `state_minimum` and `state_maximum` clamp the completed state;
-the minimum shall not exceed the maximum. Omitted bounds are unbounded.
+Optional finite `state_minimum` and `state_maximum` in `[plants.parameters]`
+clamp the completed state: the state that each plant step completes, before
+the state uncertainty effects of Section 6.4. A completed state below the
+minimum becomes the minimum and one above the maximum becomes the maximum, so
+that the state leaves a bound in the first step whose input turns it back. The
+minimum shall not exceed the maximum, and the initial state shall lie within
+the bounds; either rejects configuration. Omitted bounds are unbounded. The
+bounds are limits of the model, not parameters that an event or an uncertainty
+effect names (Section 12). (16 December 2026, checklist G612: the runtime
+refused both keys, which Plant Properties offers, and held no state within
+them.)
 
 ### 7.4.1 `integrator_dead_time`
 
 A scalar integrator with command transport delay. It has one input, one output
 and one state. `gain`, `input_bias` and `output_bias` use the integrator defaults.
 `dead_time_s` is required, finite and nonnegative; `initial_delayed_input` is
-required and finite.
+required and finite. A file that leaves either out is rejected. Optional
+`dead_time_max_s` is the longest dead time that the command history holds, as
+in Section 7.3. (16 December
+2026, checklist G613: the runtime ran a delayed integrator without
+`dead_time_s` with a dead time of zero.)
 
 ```text
 dx/dt = gain * (u(t - dead_time_s) - input_bias)
@@ -1092,6 +1140,18 @@ The first version supports these generators:
 | `backlash` | positive `width` | Rate-independent kinematic play applied to the incoming process output; valid only for `process_output` with `replace`. |
 | `dropout` | nonnegative `rate_per_s`, duration fields, `dropout_policy`, and policy-dependent `replacement_value` | Stochastic sensor dropout. |
 
+Each generator takes the keys of its row besides `id`, `target`, `mode`,
+`generator`, `channel`, `parameter`, `start_s` and `end_s`: the duration fields
+of `dropout` are `duration_s`, or `duration_min_s` with `duration_max_s`, and
+the optional bounds of `random_walk` are `minimum` and `maximum`. A key of
+another generator, such as `standard_deviation` on `uniform_white` or
+`amplitude` on `constant`, shall reject configuration before activation, naming
+the plant, the uncertainty, the key and the generator, as a parameter of
+another model does (Section 3.3). (16 December 2026, checklist G622: such a key
+was ignored, so a file could describe another uncertainty than the one that
+ran, as when its generator was changed and the old generator's values were
+kept.)
+
 For `quantise`, `clip`, and `backlash`, the generator consumes the incoming
 value instead of producing an independent value. For all other generators,
 `mode` combines the generated value with the incoming value.
@@ -1258,8 +1318,9 @@ drift.
 Parameter effects apply to a temporary parameter value for the current substep;
 they do not rewrite configuration. Multiple effects use declaration order.
 After applying effects, the parameter shall still satisfy its model-specific
-domain. A time constant made zero or negative, a negative damping ratio, or any
-nonfinite effective parameter is a simulation fault.
+domain. A time constant made zero or negative, a negative damping ratio, a dead
+time above the model's `dead_time_max_s` (Section 7.3), or any nonfinite
+effective parameter is a simulation fault.
 
 Scalar parameter names use their configuration spelling. State-space matrix
 elements use `a[row,column]`, `b[row,column]`, `c[row,column]`, or
@@ -1287,20 +1348,26 @@ stable.
 ### 13.1 Command sources
 
 Each command source shall be a concrete `%Q` output or `%M` memory address
-backed by compiled scalar numeric process-image metadata. A memory command
+backed by compiled scalar `BOOL` or numeric process-image metadata. A memory command
 source gives a plant a program variable as its input, for example the setpoint
 that an outer controller passes to an inner loop, so that a model of the inner
 loop closed around its process can be driven by the outer controller. It is read
 at the same post-cycle boundary as an output. A command source may instead name
-a compiled scalar variable of an integer, bit-string, `REAL` or `LREAL` type of
-the program that has no address, by its symbolic path (an address always starts
+a compiled scalar variable of a `BOOL`, integer, bit-string, `REAL` or `LREAL`
+type of the program that has no address, by its symbolic path (an address always starts
 with `%`), for example a controller output that the program maps to its physical
 output through further logic; it is read from program storage at the same
 boundary. A symbolic path's root is a global variable of the program, as Control
 Studio's symbols' is (protocol annex E2.1): a program instance (`Main.Command`),
 a global (`gCommand`), or a global of a namespace by its qualified name, the
-form of a CODESYS GVL member (`GVL_IO.lrPumpCommand`). `BOOL`, character,
-string, aggregate, reference, and untyped byte-sequence commands are invalid.
+form of a CODESYS GVL member (`GVL_IO.lrPumpCommand`). Character, string,
+aggregate, reference, and untyped byte-sequence commands are invalid. A `BOOL`
+command is read as 0 for `FALSE` and 1 for `TRUE`, the value that IEC 61131-3
+gives `BOOL_TO_*` (Table 24 rows 18 to 21, Table 25 rows 35 to 42), at an
+address or a symbolic path alike: the on/off command of a pump, a heater or a
+valve, which the model's gain or an `on-off` actuator (§3.4) scales. (16
+December 2026, checklist G614: an address read a `BOOL` command so while this
+section called it invalid, and a symbolic path refused it.)
 Integer, bit-string, `REAL`, and `LREAL` values are converted to binary64
 exactly where representable and by the runtime's checked numeric-conversion
 rules otherwise; a bit string (`BYTE`, `WORD`, `DWORD`, `LWORD`) is read as the
@@ -1310,9 +1377,9 @@ path.
 ### 13.2 Feedback targets
 
 Each feedback target shall be a concrete `%I` address backed by compiled scalar
-numeric process-image metadata, or the symbolic path of a compiled scalar
-variable of an integer, bit-string, `REAL` or `LREAL` type of the program that
-has no address, rooted as a command source's is (`GVL_IO.lrLT101_Level`). A
+`BOOL` or numeric process-image metadata, or the symbolic path of a compiled
+scalar variable of a `BOOL`, integer, bit-string, `REAL` or `LREAL` type of the
+program that has no address, rooted as a command source's is (`GVL_IO.lrLT101_Level`). A
 symbolic target is written as every named write is (specification 44 §13.3), so
 a target that names a constant (IEC 61131-3 §6.5.2.1, `CONSTANT`: the variable
 cannot be modified) faults the plant at its first publish, naming the target,
@@ -1320,7 +1387,13 @@ with nothing written. The completed scaled feedback is converted to the declared
 target type using the runtime's checked conversion rules; a bit-string target
 takes it as the unsigned integer of its width (`BYTE` 0 to 255), at an address
 or a symbolic path alike, and a value outside that range faults the plant with
-nothing written. A symbolic target is written into program storage at the same
+nothing written. A `BOOL` target takes 0 as `FALSE` and 1 as `TRUE`, the
+inverse of a `BOOL` command's reading, and any other value, 0.5 among them,
+faults the plant with nothing written, at an address or a symbolic path alike:
+IEC 61131-3 converts a number to `BOOL` only through a bit string's rightmost
+bit (Table 24 rows 4, 8, 12 and 16), which truncates. (16 December 2026,
+checklist G614: an address took a `BOOL` target so, and a symbolic path refused
+it.) A symbolic target is written into program storage at the same
 boundary as an input, before the program runs. The program must only read it: a
 value the program assigns itself replaces the feedback during the scan, so a
 client that knows the program's assignments (Control Studio) refuses such a

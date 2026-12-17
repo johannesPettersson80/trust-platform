@@ -83,8 +83,8 @@ struct SimulationSection {
     enabled: Option<bool>,
     /// The seed of the simulation's random values, such as a plant's noise, so that a run can be
     /// replayed: a whole number from 0 to 18446744073709551615, or `"random"` for a new seed from
-    /// the operating system at each start, which the simulation's status and its trace give.
-    /// Absent: `0`.
+    /// the operating system at each start, which the runtime logs as `simulation_seed` before the
+    /// first cycle and the simulation's status and its trace give. Absent: `0`.
     seed: Option<SeedSelection>,
     /// How many times faster than real time the simulation runs: a whole number from 1 to 100.
     /// It applies only while the simulation runs; `trust-runtime run --time-scale` above 1
@@ -195,8 +195,11 @@ struct PhysicsSection {
     /// The physics engine. The case does not matter. Absent: `in_tree_rapier`.
     #[schemars(extend("oneOf" = one_of(&values::PHYSICS_BACKEND)))]
     backend: Option<String>,
-    /// How far the joints advance on each scan, in simulation milliseconds, whatever the time
-    /// between scans. At least 1. Absent: `10`.
+    /// The simulation time of one physics step, in milliseconds: at each scan the joints take every
+    /// whole step of the simulation time since the previous scan, and the rest counts toward the
+    /// next scan, as a plant's steps do. More steps after one scan than
+    /// `max_plant_substeps_per_cycle` of `[simulation]` are a simulation fault. At least 1.
+    /// Absent: `10`.
     step_ms: Option<u64>,
     /// How many encoder counts one radian of a joint's angle gives, for each joint that does not
     /// set its own: a finite number above 0. Absent: `1000.0`.
@@ -223,10 +226,10 @@ struct PhysicsJointSection {
     /// the joint is enabled; a joint that is switched off keeps its angle, and the input its last
     /// value. No coupling and no other joint may write it, nor a plant while physics is on.
     feedback_target: String,
-    /// How fast the joint turns while it is enabled, in radians per second: on each scan in which
-    /// `enable_source` is `TRUE`, the joint turns by this speed times `step_ms` of `[physics]`,
-    /// whatever the time between scans. A finite number; a negative one turns it the other way.
-    /// The joint starts at angle 0. Absent: `0.0`.
+    /// How fast the joint turns while it is enabled, in radians per second of simulation time: in
+    /// each physics step of a scan in which `enable_source` is `TRUE`, the joint turns by this
+    /// speed times `step_ms` of `[physics]`. A finite number; a negative one turns it the other
+    /// way. The joint starts at angle 0. Absent: `0.0`.
     velocity_rad_per_s: Option<f64>,
     /// The smallest angle that the joint reaches, in radians: a finite number, not above
     /// `upper_rad`. Absent: `0.0`.

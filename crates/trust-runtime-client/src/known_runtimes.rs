@@ -1,8 +1,9 @@
 //! truST's known runtimes (specification 11, 6.8.0b): the certificates of the `tls://` runtimes
 //! that the user trusts, one line each in `tls/known_runtimes` of truST's data folder, as SSH
-//! keeps host keys in `known_hosts`. A client given a `tls://` endpoint and no certificate sum
-//! pins the sum that the file records for that endpoint; the install of a runtime over SSH records
-//! its line, and the removal of truST from a computer deletes the lines of its runtimes.
+//! keeps host keys in `known_hosts`. Every client given a `tls://` endpoint and no certificate sum
+//! pins the sum that the file records for that endpoint ([`crate::ControlClient::connect`]); the
+//! install of a runtime over SSH records its line, and the removal of truST from a computer
+//! deletes the lines of its runtimes.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,14 +15,14 @@ pub const FILE: &str = "tls/known_runtimes";
 /// computer gives no data folder.
 #[must_use]
 pub fn path() -> Option<PathBuf> {
-    crate::native::bundle::data_folder().map(|folder| folder.join(FILE))
+    crate::data_folder().map(|folder| folder.join(FILE))
 }
 
-/// The sum that truST's known runtimes record for `endpoint`, in lower case ([`sum_in`]); `None`
-/// when the file is missing or cannot be read, or records nothing for the endpoint.
+/// The sum that the known runtimes `file` records for `endpoint`, in lower case ([`sum_in`]);
+/// `None` when the file is missing or cannot be read, or records nothing for the endpoint.
 #[must_use]
-pub fn recorded_sum(endpoint: &str) -> Option<String> {
-    let text = std::fs::read_to_string(path()?).ok()?;
+pub fn recorded_in(file: &Path, endpoint: &str) -> Option<String> {
+    let text = std::fs::read_to_string(file).ok()?;
     sum_in(&text, endpoint)
 }
 

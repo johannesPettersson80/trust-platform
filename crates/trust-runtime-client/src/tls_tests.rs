@@ -254,6 +254,102 @@ fn unpinned_client_refuses_a_self_signed_certificate() {
     assert!(runtime.requests().is_empty(), "no request reaches it");
 }
 
+/// A known runtimes file of its own for a test, holding `text`, in a folder of its own.
+fn known_runtimes(text: &str) -> PathBuf {
+    let folder = trust_test_support::unique_temp_path("trust-runtime-client-known");
+    std::fs::create_dir_all(&folder).expect("create the folder");
+    let file = folder.join("known_runtimes");
+    std::fs::write(&file, text).expect("write the known runtimes");
+    file
+}
+
+#[test]
+fn a_client_without_a_sum_pins_the_sum_that_the_known_runtimes_record_for_the_endpoint() {
+    // Specification 11, 6.8.0b, "The client" and "Known runtimes": every client given a `tls://`
+    // endpoint and no sum pins the sum of the endpoint's last line, so that the language server,
+    // the debugger and Control Studio reach an installed runtime as `ctl` does. Catches a client
+    // that reads no file (the self-signed certificate is then refused as by HTTPS), one that takes
+    // the line of another endpoint or a comment, one that trusts the certificate whatever the line
+    // says, and one that pins only for its first connection.
+    let presented = sum_of("server-cert.pem");
+    let other = sum_of("other-host-cert.pem");
+
+    let runtime = serve("server-cert.pem", &fixtures().join("server-key.pem"));
+    let file = known_runtimes(&format!(
+        "{} {other}\n{} {}\n",
+        runtime.endpoint,
+        runtime.endpoint,
+        presented.to_ascii_uppercase()
+    ));
+    let mut client =
+        ControlClient::connect_known(&runtime.endpoint(), Some("T0K3N"), TIMEOUT, Some(&file))
+            .expect("the recorded certificate is trusted");
+    assert_eq!(
+        client.pinned_certificate.as_deref(),
+        Some(presented.as_str())
+    );
+    assert_eq!(
+        client.request("status", None).expect("status"),
+        json!({"state": "running"})
+    );
+    drop(client);
+    assert_eq!(runtime.requests().len(), 1);
+
+    let runtime = serve("server-cert.pem", &fixtures().join("server-key.pem"));
+    std::fs::write(&file, format!("{} {other}\n", runtime.endpoint))
+        .expect("write the known runtimes");
+    let error = ControlClient::connect_known(&runtime.endpoint(), None, TIMEOUT, Some(&file))
+        .expect_err("a certificate that the line does not name is refused");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "the runtime's certificate is {presented}, not the expected {other}; \
+             check the computer before you trust it"
+        )
+    );
+    assert!(runtime.requests().is_empty(), "no request reaches it");
+
+    let runtime = serve("server-cert.pem", &fixtures().join("server-key.pem"));
+    std::fs::write(
+        &file,
+        format!(
+            "# {} {presented}\ntls://127.0.0.1:1 {presented}\n",
+            runtime.endpoint
+        ),
+    )
+    .expect("write the known runtimes");
+    let error = ControlClient::connect_known(&runtime.endpoint(), None, TIMEOUT, Some(&file))
+        .expect_err("without a line of its endpoint the certificate is verified as by HTTPS");
+    assert!(
+        transport_message(&error).contains("invalid peer certificate"),
+        "{error}"
+    );
+    assert!(runtime.requests().is_empty(), "no request reaches it");
+    if let Some(folder) = file.parent() {
+        std::fs::remove_dir_all(folder).ok();
+    }
+}
+
+#[test]
+fn a_missing_known_runtimes_file_leaves_the_client_unpinned() {
+    // Catches a client that fails, or trusts the certificate, when truST's data folder holds no
+    // known runtimes yet, as on a computer where nothing was installed.
+    let runtime = serve("server-cert.pem", &fixtures().join("server-key.pem"));
+    let missing = trust_test_support::unique_temp_path("trust-runtime-client-no-known");
+    let error = ControlClient::connect_known(
+        &runtime.endpoint(),
+        None,
+        TIMEOUT,
+        Some(&missing.join("known_runtimes")),
+    )
+    .expect_err("a self-signed certificate is refused");
+    assert!(
+        transport_message(&error).contains("invalid peer certificate"),
+        "{error}"
+    );
+    assert!(runtime.requests().is_empty(), "no request reaches it");
+}
+
 #[test]
 fn a_certificate_sum_is_64_hexadecimal_digits_and_is_checked_before_connecting() {
     // Nothing listens at the endpoint: a sum that is checked after the connection attempt would

@@ -27,6 +27,12 @@ fn parse_openot_section(section: Option<OpenOtSection>) -> Result<ParsedOpenOt, 
             "runtime.openot.capacity must be >= 1".into(),
         ));
     }
+    // The ring's header records its size in four bytes (specification 27 §12.4).
+    if u32::try_from(capacity).is_err() {
+        return Err(RuntimeError::InvalidConfig(
+            "runtime.openot.capacity must be <= 4294967295".into(),
+        ));
+    }
 
     let fence_mode = match section.fence_mode.as_deref() {
         Some(value) => OpenOtTelemetryFenceMode::parse(value)?,
@@ -212,6 +218,28 @@ fn parse_openot_persistence(
             "runtime.openot.persistence.retry_multiplier must be between 1 and 16".into(),
         ));
     }
+    // A table of a backend that is not selected is refused as such before any table is read, so
+    // that its message names the table rather than a key that the table lacks.
+    if let Some(tables) = persistence.as_ref() {
+        for (backend, present) in [
+            (OpenOtPersistenceBackend::Sqlite, tables.sqlite.is_some()),
+            (OpenOtPersistenceBackend::PostgreSql, tables.postgresql.is_some()),
+            (OpenOtPersistenceBackend::TimescaleDb, tables.timescaledb.is_some()),
+            (OpenOtPersistenceBackend::MySql, tables.mysql.is_some()),
+            (OpenOtPersistenceBackend::SqlServer, tables.sqlserver.is_some()),
+            (OpenOtPersistenceBackend::InfluxDb3, tables.influxdb3.is_some()),
+        ] {
+            if present && persistence_backend != Some(backend) {
+                return Err(RuntimeError::InvalidConfig(
+                    format!(
+                        "unselected runtime.openot.persistence.{} table is not allowed",
+                        backend.as_str()
+                    )
+                    .into(),
+                ));
+            }
+        }
+    }
     let sqlite = persistence
         .as_ref()
         .and_then(|persistence| persistence.sqlite.as_ref())
@@ -253,25 +281,6 @@ fn parse_openot_persistence(
         .and_then(|persistence| persistence.influxdb3.as_ref())
         .map(parse_influxdb3_persistence)
         .transpose()?;
-
-    for (backend, present) in [
-        (OpenOtPersistenceBackend::Sqlite, sqlite.is_some()),
-        (OpenOtPersistenceBackend::PostgreSql, postgresql.is_some()),
-        (OpenOtPersistenceBackend::TimescaleDb, timescaledb.is_some()),
-        (OpenOtPersistenceBackend::MySql, mysql.is_some()),
-        (OpenOtPersistenceBackend::SqlServer, sqlserver.is_some()),
-        (OpenOtPersistenceBackend::InfluxDb3, influxdb3.is_some()),
-    ] {
-        if present && persistence_backend != Some(backend) {
-            return Err(RuntimeError::InvalidConfig(
-                format!(
-                    "unselected runtime.openot.persistence.{} table is not allowed",
-                    backend.as_str()
-                )
-                .into(),
-            ));
-        }
-    }
 
     if persistence_enabled {
         let selected_table_present = match persistence_backend {
@@ -371,11 +380,15 @@ fn required_sql_identifier(
     Ok(value)
 }
 
-fn optional_persistence_path(
+/// A path that a backend's table must give, such as its `ca_cert_path` (specification 33,
+/// "Backend tables"): the table is refused without it when the file is read, as the runtime could
+/// not start the backend without it.
+fn required_persistence_path(
     value: &Option<String>,
     key: &str,
-) -> Result<Option<PathBuf>, RuntimeError> {
-    parse_optional_path(key, value.clone())
+) -> Result<PathBuf, RuntimeError> {
+    parse_optional_path(key, value.clone())?
+        .ok_or_else(|| RuntimeError::InvalidConfig(format!("{key} is required").into()))
 }
 
 fn parse_postgresql_persistence(
@@ -390,10 +403,10 @@ fn parse_postgresql_persistence(
         )?,
         schema: required_sql_identifier(&section.schema, &format!("{prefix}.schema"))?,
         tls: required_persistence_tls(&section.tls, &format!("{prefix}.tls"))?,
-        ca_cert_path: optional_persistence_path(
+        ca_cert_path: Some(required_persistence_path(
             &section.ca_cert_path,
             &format!("{prefix}.ca_cert_path"),
-        )?,
+        )?),
     })
 }
 
@@ -420,10 +433,10 @@ fn parse_mysql_persistence(
         )?,
         database: required_sql_identifier(&section.database, &format!("{prefix}.database"))?,
         tls: required_persistence_tls(&section.tls, &format!("{prefix}.tls"))?,
-        ca_cert_path: optional_persistence_path(
+        ca_cert_path: Some(required_persistence_path(
             &section.ca_cert_path,
             &format!("{prefix}.ca_cert_path"),
-        )?,
+        )?),
     })
 }
 
@@ -444,10 +457,10 @@ fn parse_sqlserver_persistence(
                 format!("invalid {tls_key} '{tls}': expected \"require\" or \"strict\"").into(),
             )
         })?,
-        ca_cert_path: optional_persistence_path(
+        ca_cert_path: Some(required_persistence_path(
             &section.ca_cert_path,
             &format!("{prefix}.ca_cert_path"),
-        )?,
+        )?),
     })
 }
 
@@ -473,10 +486,10 @@ fn parse_influxdb3_persistence(
         max_bytes: section.max_bytes.filter(|value| *value > 0).ok_or_else(|| {
             RuntimeError::InvalidConfig(format!("{prefix}.max_bytes must be greater than zero").into())
         })?,
-        ca_cert_path: parse_optional_path(
+        ca_cert_path: Some(required_persistence_path(
+            &section.ca_cert_path,
             &format!("{prefix}.ca_cert_path"),
-            section.ca_cert_path.clone(),
-        )?,
+        )?),
     })
 }
 

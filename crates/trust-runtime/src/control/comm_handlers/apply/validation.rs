@@ -114,7 +114,13 @@ pub(super) fn validate_runtime_file_fields(
         }
         "openot" => {
             validate_string_field(table, "path", true, &mut errors);
-            validate_integer_range(table, "capacity", 1, 1_000_000, &mut errors);
+            validate_integer_range(
+                table,
+                "capacity",
+                1,
+                super::super::schema::OPENOT_RING_MAX_BYTES,
+                &mut errors,
+            );
             validate_enum_field(table, "fence_mode", &["fenced", "unfenced"], &mut errors);
             validate_enum_field(table, "source", &["heartbeat", "st-fb"], &mut errors);
             validate_array_field(table, "producer_instances", &mut errors);

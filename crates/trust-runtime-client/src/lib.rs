@@ -33,17 +33,20 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::Value;
 
+mod data_folder;
 mod long_reply;
 mod serial_port;
 mod target_status;
 mod tls;
 mod transport;
 
+pub use data_folder::data_folder;
 pub use serial_port::{SerialLine, SerialStream, SERIAL_FRAME_BYTES};
 pub use target_status::{probe, ProbeTimeouts, TargetProbe};
 pub use tls::{certificate_sha256, parse_certificate_sha256};
 pub use transport::ByteStream;
 
+pub mod known_runtimes;
 pub mod project_files;
 pub mod replay;
 pub mod trace;
@@ -284,9 +287,10 @@ impl ControlClient {
     /// A serial endpoint opens the port without resetting the chip (specification 34, PORT-05,
     /// "The client: opening the port").
     ///
-    /// A `tls://` endpoint is reached over TLS, and its certificate is verified against the
-    /// computer's root certificates and the host name, as HTTPS does (specification 11, 6.8.0b);
-    /// [`Self::connect_pinned`] trusts one certificate by its sum instead.
+    /// A `tls://` endpoint is reached over TLS (specification 11, 6.8.0b). When truST's known
+    /// runtimes record a certificate sum for the endpoint ([`known_runtimes`]), the client trusts
+    /// exactly that certificate, as [`Self::connect_pinned`] does; otherwise it verifies the
+    /// certificate against the computer's root certificates and the host name, as HTTPS does.
     ///
     /// # Errors
     /// The endpoint cannot be reached, or the connection failed.
@@ -295,7 +299,23 @@ impl ControlClient {
         auth: Option<&str>,
         timeout: Duration,
     ) -> Result<Self, ControlError> {
-        Self::connect_trusting(endpoint, auth, timeout, None)
+        Self::connect_known(endpoint, auth, timeout, known_runtimes::path().as_deref())
+    }
+
+    /// [`Self::connect`] with the known runtimes of the file `known`, or none.
+    fn connect_known(
+        endpoint: &ControlEndpoint,
+        auth: Option<&str>,
+        timeout: Duration,
+        known: Option<&std::path::Path>,
+    ) -> Result<Self, ControlError> {
+        let pinned = match (endpoint, known) {
+            (ControlEndpoint::Tls(_), Some(file)) => {
+                known_runtimes::recorded_in(file, &endpoint.to_string())
+            }
+            _ => None,
+        };
+        Self::connect_trusting(endpoint, auth, timeout, pinned)
     }
 
     /// Connects to a `tls://` endpoint and trusts exactly the certificate whose DER bytes have the

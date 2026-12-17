@@ -298,6 +298,7 @@ faulted.
 | --- | --- |
 | `io.drivers[*].name` | must not be empty |
 | driver `params` | must be a TOML table |
+| `io.safe_state[*].address` | must be one output address, `%Q`: an input (`%I`), a memory address (`%M`) or a wildcard (`%Q*`) is refused |
 | `io.safe_state[*].value` | must match the output type |
 
 Numeric safe-state values must fit the addressed output width exactly: BYTE is

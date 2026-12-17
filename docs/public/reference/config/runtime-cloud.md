@@ -12,10 +12,16 @@ profile = "dev"
 
 ### `[runtime.cloud]`
 
-| Key | Type | Required | Notes |
+<!-- settings: runtime.cloud -->
+
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `profile` | string | yes | `dev`, `plant`, or `wan`. |
-| `site` | string | no | The runtime's site: 1 to 63 letters, digits, `-` and `_`, beginning with a letter or digit. Without it, or with `default-site`, the runtime is in the default site. |
+| `links` | section | — | Preferred transports between pairs of runtimes. |
+| `profile` | text | `"dev"` | The security profile of Runtime Cloud. Values: **`"dev"`**: For local development. **`"plant"`**: For a secure plant or site deployment. Needs `[runtime.web] auth = "token"` and `tls = true`, or Runtime Cloud actions are denied. **`"wan"`**: For several sites, with explicit write rules. Needs `[runtime.web] auth = "token"` and `tls = true`, or Runtime Cloud actions are denied. |
+| `site` | text | — | The site this runtime belongs to: 1 to 63 letters, digits, `-` and `_`, starting with a letter or digit. Runtimes of the same site name this runtime by its resource name, others as `<site>/<resource>`. Absent or `default-site`: the default site. |
+| `wan` | section | — | Write rules for the `wan` profile: a write to another runtime is denied unless a rule here allows it. |
+
+<!-- /settings -->
 
 ## Sites and Runtime IDs
 
@@ -38,17 +44,12 @@ keeps the names it already uses for its own runtimes. A target is cross-site whe
 from the runtime's own site. The site is read when the runtime starts; `config.get` reports it as
 `runtime_cloud.site`, and changing it takes an edit of `runtime.toml` and a restart.
 
-Accepted profiles:
-
-| Profile | Meaning |
-| --- | --- |
-| `dev` | local development / flexible local trust assumptions |
-| `plant` | secure plant-floor or site deployment |
-| `wan` | cross-site / federation mode with explicit write allowlists |
-
 ## WAN Allowlist Rules
 
-Cross-site writes in `wan` mode are default-deny and must be allowlisted:
+In the `wan` profile a write to another runtime, `cfg_apply` or `cmd_invoke`, is denied unless a
+rule of `allow_write` allows it, whether that runtime is in this runtime's site or in another;
+reads need no rule, and nor does a write to this runtime itself. A denied cross-site write names
+both sites in its refusal:
 
 ```toml
 [runtime.cloud.wan]
@@ -57,12 +58,26 @@ allow_write = [
 ]
 ```
 
+### `[runtime.cloud.wan]`
+
+<!-- settings: runtime.cloud.wan -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `allow_write` | list of sections | no write is allowed | The writes that the `wan` profile allows. Each entry names an action and the runtimes it may go to. |
+
+<!-- /settings -->
+
 ### `[[runtime.cloud.wan.allow_write]]`
 
-| Key | Type | Required | Notes |
+<!-- settings: runtime.cloud.wan.allow_write[] -->
+
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `action` | string | yes | e.g. `cfg_apply` |
-| `target` | string | yes | runtime or site selector |
+| `action` | text | required | The write action to allow: `cfg_apply` or `cmd_invoke`. |
+| `target` | text | required | The runtimes the action may go to: a resource name such as `runtime_b`, `<site>/<resource>` such as `site-b/runtime_b`, or a pattern with `*` at the start or the end, such as `site-b/*`. `*` alone matches every runtime. |
+
+<!-- /settings -->
 
 ## Link Preference Rules
 
@@ -75,26 +90,27 @@ transports = [
 ]
 ```
 
+### `[runtime.cloud.links]`
+
+<!-- settings: runtime.cloud.links -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `transports` | list of sections | none | The preferred transport for each pair of runtimes. |
+
+<!-- /settings -->
+
 ### `[[runtime.cloud.links.transports]]`
 
-| Key | Type | Required | Notes |
+<!-- settings: runtime.cloud.links.transports[] -->
+
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `source` | string | yes | source runtime/resource id |
-| `target` | string | yes | destination runtime/resource id |
-| `transport` | string | yes | preferred transport for this pair |
+| `source` | text | required | The runtime the link starts at, as its resource name or `<site>/<resource>`. |
+| `target` | text | required | The runtime the link goes to, written like `source`. |
+| `transport` | text | required | The preferred transport. Values: **`"realtime"`**: A low-latency shared-memory or real-time link. **`"zenoh"`**: The Zenoh-based mesh. **`"mesh"`**: A generic mesh transport. **`"mqtt"`**: An MQTT broker. **`"modbus-tcp"`**: Modbus TCP. Also written `modbus_tcp`. **`"opcua"`**: OPC UA. **`"discovery"`**: The discovery and control path. **`"web"`**: The web and control proxy. |
 
-Allowed transport values:
-
-| Value | Meaning |
-| --- | --- |
-| `realtime` | low-latency shared-memory / realtime link |
-| `zenoh` | zenoh-based mesh |
-| `mesh` | generic mesh transport |
-| `mqtt` | MQTT broker path |
-| `modbus-tcp` | Modbus TCP path |
-| `opcua` | OPC UA path |
-| `discovery` | discovery/control path |
-| `web` | web/control proxy path |
+<!-- /settings -->
 
 ## Shipped Example Profiles
 

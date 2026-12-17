@@ -6,6 +6,7 @@ use super::*;
 use crate::ads::diagnostics::{
     AdsConnectionStatusState, AdsStatusOverall, DoctorRole, TargetIdentity,
 };
+use crate::config::{AdsRuntimeConfig, OpcUaClientRuntimeConfig};
 
 fn ads_config() -> AdsClientConfig {
     crate::ads::parse_ads_toml(
@@ -202,7 +203,7 @@ fn fleet_protocol_contract_ads_type_falls_back_to_uppercase_iec_name() {
 
 #[test]
 fn fleet_protocol_contract_ads_params_preserve_connection_order_and_identity() {
-    let value = ads_client_params(&ads_config());
+    let value = ads_client_params(&AdsRuntimeConfig::default(), &ads_config());
     assert_eq!(value["connections"].as_array().map(Vec::len), Some(2));
     assert_eq!(value["connections"][0]["name"], "line-a");
     assert_eq!(value["connections"][0]["target_net_id"], "5.23.91.12.1.1");
@@ -217,7 +218,7 @@ fn fleet_protocol_contract_ads_params_preserve_connection_order_and_identity() {
 
 #[test]
 fn fleet_protocol_contract_ads_params_keep_symbol_and_index_points_distinct() {
-    let value = ads_client_params(&ads_config());
+    let value = ads_client_params(&AdsRuntimeConfig::default(), &ads_config());
     let points = value["connections"][0]["points"]
         .as_array()
         .expect("ADS points");
@@ -240,7 +241,7 @@ fn fleet_protocol_contract_ads_params_keep_symbol_and_index_points_distinct() {
 
 #[test]
 fn fleet_protocol_contract_ads_params_do_not_serialize_route_credentials() {
-    let payload = ads_client_params(&ads_config()).to_string();
+    let payload = ads_client_params(&AdsRuntimeConfig::default(), &ads_config()).to_string();
     for forbidden in ["password", "credential", "auth_token", "secret"] {
         assert!(
             !payload.to_ascii_lowercase().contains(forbidden),
@@ -580,7 +581,7 @@ fn fleet_protocol_contract_ads_route_security_follows_transport() {
 
 #[test]
 fn fleet_protocol_contract_opcua_params_preserve_connections_and_security() {
-    let value = opcua_client_params(&opcua_config());
+    let value = opcua_client_params(&OpcUaClientRuntimeConfig::default(), &opcua_config());
     assert_eq!(value["connections"].as_array().map(Vec::len), Some(2));
     assert_eq!(value["connections"][0]["name"], "line-a");
     assert_eq!(value["connections"][0]["security_policy"], "none");
@@ -596,7 +597,7 @@ fn fleet_protocol_contract_opcua_params_preserve_connections_and_security() {
 
 #[test]
 fn fleet_protocol_contract_opcua_params_preserve_point_access_and_writability() {
-    let value = opcua_client_params(&opcua_config());
+    let value = opcua_client_params(&OpcUaClientRuntimeConfig::default(), &opcua_config());
     assert_eq!(value["connections"][0]["points"][0]["access"], "read");
     assert_eq!(value["connections"][0]["points"][0]["writable"], false);
     assert_eq!(value["connections"][1]["points"][0]["access"], "read_write");
@@ -605,7 +606,8 @@ fn fleet_protocol_contract_opcua_params_preserve_point_access_and_writability() 
 
 #[test]
 fn fleet_protocol_contract_opcua_params_never_serialize_username_or_password() {
-    let payload = opcua_client_params(&opcua_config()).to_string();
+    let payload =
+        opcua_client_params(&OpcUaClientRuntimeConfig::default(), &opcua_config()).to_string();
     assert!(!payload.contains("operator"), "{payload}");
     assert!(!payload.contains("topology-must-not-leak"), "{payload}");
     assert!(!payload.contains("\"password\""), "{payload}");
