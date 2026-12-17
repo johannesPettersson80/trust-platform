@@ -157,18 +157,20 @@ export function describeWebview(wb: Workbench, sessionId: string): Promise<strin
   ].join("\n"));
 }
 
-/** Clicks the first visible button-like element of the webview whose text matches `pattern`; gives `CLICKED:<text>`,
- * `DISABLED:<reason>` or `NO_BUTTON`. */
+/** Clicks the first visible button-like element of the webview whose name matches `pattern`; gives `CLICKED:<name>`,
+ * `DISABLED:<reason>` or `NO_BUTTON`. The name is the first of its shown text, its text, its `aria-label` and its title
+ * that is not blank: an icon button, such as those of the side panel's toolbar, has only white space as text. */
 export function clickButton(wb: Workbench, sessionId: string, pattern: string): Promise<string> {
   return evalWebview(wb, sessionId, [
     `var re = new RegExp(${JSON.stringify(pattern)}, 'i');`,
+    "var name = function (x) { return [x.innerText, x.textContent, x.getAttribute('aria-label'), x.title].map(function (s) { return (s || '').trim(); }).find(Boolean) || ''; };",
     "var all = [...d.querySelectorAll('button,[role=button],a,[role=tab],[role=menuitem],summary')].filter(function (x) { return x.offsetParent !== null; });",
-    "var b = all.find(function (x) { return re.test((x.innerText || x.textContent || x.getAttribute('aria-label') || x.title || '').trim()); });",
+    "var b = all.find(function (x) { return re.test(name(x)); });",
     "if (!b) return 'NO_BUTTON';",
     "if (b.disabled) return 'DISABLED:' + (b.title || b.getAttribute('aria-disabled') || '');",
     "b.scrollIntoView({block: 'center'});",
     "b.click();",
-    "return 'CLICKED:' + (b.innerText || b.textContent || '').trim().slice(0, 60);",
+    "return 'CLICKED:' + name(b).slice(0, 60);",
   ].join("\n"));
 }
 
