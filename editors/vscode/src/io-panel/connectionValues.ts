@@ -25,7 +25,7 @@ export type ConnectionRead =
   | { readonly connected: true; readonly failure: NetworkCanvasRuntimeFailure };
 
 /** Whether two statuses name the same target, as the language server is asked about it. */
-function sameTarget(first: ConnectionTarget, second: ConnectionTarget): boolean {
+export function sameTarget(first: ConnectionTarget, second: ConnectionTarget): boolean {
   return (
     first.runtimeMode === second.runtimeMode &&
     first.endpoint === second.endpoint &&

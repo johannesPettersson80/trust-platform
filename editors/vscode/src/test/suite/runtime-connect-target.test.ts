@@ -223,6 +223,8 @@ interface CapturedPanel {
   readonly posted: unknown[];
   /** A message from the webview to the extension, as the real webview sends it. */
   receive(message: unknown): void;
+  /** Hides or shows the panel, as another editor tab in front of it, or a click on its own tab, does. */
+  setVisible(visible: boolean): void;
   dispose(): void;
 }
 
@@ -233,16 +235,11 @@ function captureWebviewPanels(): { readonly panels: CapturedPanel[]; restore(): 
   (vscode.window as any).createWebviewPanel = (viewType: string) => {
     const posted: unknown[] = [];
     const receivers: Array<(message: unknown) => void> = [];
+    const viewStates: Array<(event: { webviewPanel: unknown }) => void> = [];
     const disposers: Array<() => void> = [];
     const none = new vscode.Disposable(() => undefined);
     const dispose = () => disposers.splice(0).forEach((listener) => listener());
-    panels.push({
-      viewType,
-      posted,
-      receive: (message) => receivers.forEach((listener) => listener(message)),
-      dispose,
-    });
-    return {
+    const panel = {
       viewType,
       visible: true,
       active: true,
@@ -265,9 +262,24 @@ function captureWebviewPanels(): { readonly panels: CapturedPanel[]; restore(): 
         disposers.push(listener);
         return none;
       },
-      onDidChangeViewState: () => none,
+      onDidChangeViewState: (listener: (event: { webviewPanel: unknown }) => void) => {
+        viewStates.push(listener);
+        return none;
+      },
       dispose,
     };
+    panels.push({
+      viewType,
+      posted,
+      receive: (message) => receivers.forEach((listener) => listener(message)),
+      setVisible: (visible) => {
+        panel.visible = visible;
+        panel.active = visible;
+        viewStates.forEach((listener) => listener({ webviewPanel: panel }));
+      },
+      dispose,
+    });
+    return panel;
   };
   return {
     panels,
@@ -972,6 +984,47 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
       assert.ok(issue.label.includes(part), `the issue names ${part}: ${issue.label}`);
     }
     assert.ok(!issue.label.includes("Devices & Connections"), `the issue does not point at its own view: ${issue.label}`);
+  });
+
+  test("the bar's Disconnect clears the rows Live Values read over the window's connection", async () => {
+    // Specification 25, section 4.4: a disconnected path clears stale values through the one unavailable route, whose
+    // guidance for an online runtime that the lifecycle does not name connected is to Connect. Live Values is hidden
+    // when the bar disconnects, so that the runtime status is all that tells it the connection ended: no read of the
+    // reader can find the connection gone first. Catches Live Values that keeps the rows, scan and forced badges it
+    // read over the window's connection after a status ended that connection, with no guidance, under a header that
+    // no longer says Connected.
+    const config = getTrustConfiguration(folder.uri);
+    await config.update("runtime.mode", "online", vscode.ConfigurationTarget.WorkspaceFolder);
+    const capture = captureWebviewPanels();
+    cleanups.push(() => capture.restore());
+    const sidebar = openSidebar();
+    cleanups.push(() => sidebar.dispose());
+    await waitFor("the project's runtime in the Target picker", async () =>
+      (await sidebar.pickerItems()).some((item) => item.id === PROJECT_ID));
+    await sidebar.select(PROJECT_ID);
+    await sidebar.control("connect");
+    await waitFor("the bar connected to the project's runtime", () =>
+      sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.session?.id === "disconnect"));
+
+    await vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+    const live = await waitFor("Live Values", () => capture.panels.find((panel) => panel.viewType === "trust-io-panel"));
+    const shown = () => lastRows(live).map((row) => [row.address, row.value]);
+    const scan = [["%IX0.0", "TRUE"], ["%QX0.0", "FALSE"]];
+    await waitFor("the runtime's values in Live Values", () => JSON.stringify(shown()) === JSON.stringify(scan));
+
+    live.setVisible(false);
+    await sidebar.control("disconnect");
+    await waitFor("the bar not connected again", () =>
+      sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.session?.id === "connect"));
+    live.setVisible(true);
+    const connect = "Connect to the selected runtime to see live values.";
+    await waitFor("the guidance in Live Values", () => (lastStatus(live) === connect ? connect : undefined));
+    // Live Values republishes its unavailable state at 100 and 500 ms, and no read of the ended connection may follow it.
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assert.deepStrictEqual(shown(), [], "the rows read over the ended connection are gone");
+    const rendered = renderLiveValues(live.posted);
+    assert.strictEqual(rendered.status, connect, "the panel asks to connect");
+    assert.notStrictEqual(rendered.state, "Connected", "the window is no longer connected");
   });
 
   test("connect starts its session in the folder whose settings named the runtime", async () => {

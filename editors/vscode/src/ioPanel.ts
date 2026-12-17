@@ -6,7 +6,9 @@ import {
   actOverConnection,
   ConnectionReader,
   readOverConnection,
+  sameTarget,
   type ConnectionRead,
+  type ConnectionTarget,
 } from "./io-panel/connectionValues";
 import { liveValueActionTarget } from "./liveValueActionTarget";
 import { projectRequest } from "./projectRequest";
@@ -70,6 +72,9 @@ const structuredTextSessions = new Map<string, vscode.DebugSession>();
 const connectionReader = new ConnectionReader(readOverConnection, (read) => void showConnectionRead(read));
 /** The bar's target and session control when the panel last read the status: Connect and Disconnect change them. */
 let barConnectionKey: string | undefined;
+/** The runtime that the window was connected to when the panel last read the status, whose values the rows may show
+ * (specification 25 §4.1). */
+let windowConnection: ConnectionTarget | undefined;
 
 function structuredTextSessionKey(session: vscode.DebugSession): string {
   return session.id ?? session.name;
@@ -242,6 +247,7 @@ function showPanel(
   panel.webview.html = getHtml(panel.webview, context.extensionUri);
   panel.onDidDispose(() => {
     panel = undefined;
+    windowConnection = undefined;
     connectionReader.stop();
   });
   panel.onDidChangeViewState((event) => {
@@ -547,7 +553,19 @@ async function sendRuntimeStatus(): Promise<void> {
   if (guidance.debugDisabled) {
     panel?.webview.postMessage({ type: "status", payload: guidance.message, lifetime: "untilValues" });
   }
+  // The window's connection ended, or names another runtime now: the rows it showed are stale. They go before the
+  // other runtime's values arrive, and when it ended they take the unavailable route, unless a session gives the
+  // values now (specification 25 §4.4).
+  const now = status.windowConnection === true ? status : undefined;
+  const left = windowConnection !== undefined && !(now && sameTarget(windowConnection, now));
+  windowConnection = now;
+  if (left) {
+    postEmptyIoState();
+  }
   connectionReader.follow(status, panel?.visible === true);
+  if (left) {
+    await requestIoState();
+  }
 }
 
 async function requestIoState(): Promise<void> {
@@ -568,12 +586,11 @@ async function requestIoStateAfterScan(previousScan: number | undefined): Promis
 }
 
 /** An answer of the window's connection (§4.1): its values, or its failure's route (§4.4); when the window is no
- * longer connected, the status is read again and the rows take the unavailable route. */
+ * longer connected, the status is read again, and the rows take the unavailable route as the status says so. */
 async function showConnectionRead(read: ConnectionRead): Promise<void> {
   if (!read.connected) {
     connectionReader.stop();
     await sendRuntimeStatus();
-    await requestIoState();
     return;
   }
   if ("failure" in read) {
