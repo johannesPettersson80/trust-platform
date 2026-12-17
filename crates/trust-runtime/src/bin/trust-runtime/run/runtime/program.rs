@@ -98,6 +98,25 @@ fn start_program(
     Ok(())
 }
 
+/// Attaches the program that does nothing, which stands in for the program of a project that holds
+/// none, to the debugger's control and to nothing else (specification 11 §6.8, the first bullet;
+/// specification 34, STATE-08). No program starts: no I/O driver is built, no retain file is opened
+/// or written, and none of the bundle's services that belong to a program is applied, so that the
+/// first `restart` after an installation loads the installed program and starts it with all of
+/// them (`ProgramReload::load`). The log says why the resource waits Stopped.
+fn attach_without_program(
+    program: &mut trust_runtime::CompiledRuntime,
+    wiring: &ProgramWiring,
+    reason: &str,
+) {
+    program.share_debug_control(wiring.debug.clone());
+    wiring.logger.log(
+        LogLevel::Info,
+        "no_installed_program",
+        json!({ "reason": reason }),
+    );
+}
+
 /// What a `restart` that finds the resource Stopped needs to load the installed program again: where
 /// the program comes from, the launch options that shape it, and the records of the process that
 /// start empty with the new program (specification 34, STATE-08).
@@ -178,6 +197,11 @@ impl ProgramReload {
                 execution_backend_source(bundle.as_ref()),
             );
             refresh_resource_settings(&mut settings, fresh);
+        }
+        // The reloaded project's simulation draws from its own effective seed, a fresh one for
+        // `seed = "random"` (specification 46 §3.1).
+        if let Some(simulation) = &plan.controller {
+            log_simulation_seed(&self.wiring.logger, simulation);
         }
         Ok(trust_runtime::scheduler::StartedProgram {
             cycle_interval: bundle_cycle_interval(bundle.as_ref()),

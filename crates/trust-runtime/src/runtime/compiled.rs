@@ -13,6 +13,7 @@ mod io_config;
 mod methods;
 mod named;
 mod observer;
+mod placeholder;
 mod process_io;
 mod replay;
 mod services;

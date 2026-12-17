@@ -197,6 +197,20 @@ impl ResourcePort for ControlState {
         true
     }
 
+    /// Why the resource started without a program, until the project folder holds one: a program
+    /// installed since, which `program.install` writes as `program.tpi`, lets the next `restart`
+    /// load and start it, as it starts the installed program after a `shutdown` (specification 11
+    /// §6.8, the first bullet; specification 34, STATE-08). The folder is looked at on each call,
+    /// so an install needs no word to the resource.
+    fn missing_program(&self) -> Option<&str> {
+        let reason = self.resource.missing_program()?;
+        let installed = self
+            .project_root
+            .as_deref()
+            .is_some_and(|root| root.join(crate::native::PROGRAM_IMAGE_FILE).is_file());
+        (!installed).then_some(reason)
+    }
+
     /// The scan thread runs the step in its stopped wait (specification 11 section 6.8.1); the
     /// request waits for its answer as long as a reload waits for its commit.
     fn step_cycle(&self, request: &StepRequest) -> Result<StepOutcome, StepRefusal> {

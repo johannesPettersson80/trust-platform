@@ -128,6 +128,54 @@ fn integrator_dead_time_rejects_missing_or_invalid_delay_history_parameters() {
     }
 }
 
+/// Specification 46 §7.4.1: a delayed integrator's `dead_time_s` is required, so a file without it
+/// is refused with the key's name. Wrong behaviour caught (checklist G613): a delayed integrator
+/// without its dead time that runs as a plain integrator, with a dead time of 0.
+#[test]
+fn integrator_dead_time_without_its_dead_time_is_refused() {
+    let config = DELAYED_INTEGRATOR.replace("dead_time_s = 0.15\n", "");
+    let refused = SimulationConfig::from_toml_text(&config, "integrator-dead-time-missing")
+        .expect_err("a delayed integrator needs its dead time");
+    assert!(
+        refused
+            .to_string()
+            .contains("integrator_dead_time requires dead_time_s"),
+        "{refused}"
+    );
+}
+
+/// Specification 46 §7.3: a `first_order_dead_time` plant without `dead_time_s` has no dead time,
+/// so its first step of 100 ms with a time constant of 1 s and the command 1 gives 1 - e^-0.1 at
+/// once. Wrong behaviour caught: the file refused, or a delay that holds the first step at the
+/// initial delayed input's 0.
+#[test]
+fn first_order_dead_time_without_its_dead_time_has_none() {
+    let (mut system, mut runtime) = super::discrete_tests::system(
+        r#"
+[simulation]
+enabled = true
+plant_step_ms = 100
+
+[[plants]]
+id = "lag"
+model = "first_order_dead_time"
+command_sources = ["%QL0"]
+feedback_targets = ["%IL0"]
+[plants.parameters]
+time_constant_s = 1.0
+"#,
+    );
+    super::discrete_tests::write_command(&mut runtime, 1.0);
+    system
+        .advance(Duration::from_millis(100), &runtime)
+        .unwrap();
+    system.publish(&mut runtime).unwrap();
+    assert_eq!(
+        super::discrete_tests::read_feedback(&runtime),
+        1.0 - (-0.1_f64).exp()
+    );
+}
+
 #[test]
 fn fopdt_command_history_stays_bounded_by_dead_time_window() {
     let stamp = std::time::SystemTime::now()

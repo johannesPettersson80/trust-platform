@@ -1723,8 +1723,10 @@ task stack of 1 MiB, within the 2 MiB of the scan thread, and the statement budg
 is an image (§10.1) writes the same two files, in the project folder or as a new bundle of the
 program store; a `bytecode.reload` with an image changes the running program online (§12). An image
 of another CPU is refused with §10.2's target text, so the project is built again on the computer
-that runs it. A project that holds the bytecode engine's `program.stbc` and no `program.tpi` is
-refused with "the project holds program.stbc of the bytecode engine, which this runtime does not
+that runs it. `trust-runtime run` starts a project without `program.tpi` without a program, Stopped,
+until a program is installed (specification 11 §6.8; specification 34 STATE-08); for a project that
+holds the bytecode engine's `program.stbc` and no `program.tpi`, the reason that its `restart` is
+refused with is "the project holds program.stbc of the bytecode engine, which this runtime does not
 run: rebuild the project with `trust-runtime build --project <dir>`" (§15); a construct the
 generator does not compile yet fails the build with its diagnostic, naming the construct (NX-09).
 `status` reports `execution_backend: "native"`, and `runtime.execution_backend` in `runtime.toml`

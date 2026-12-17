@@ -76,3 +76,6 @@ mod cloud_site_tests;
 
 #[cfg(test)]
 mod persistence_tls_tests;
+
+#[cfg(test)]
+mod safe_state_tests;

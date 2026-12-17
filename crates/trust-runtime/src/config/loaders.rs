@@ -1,6 +1,26 @@
 impl RuntimeBundle {
     pub fn load(root: impl AsRef<Path>) -> Result<Self, RuntimeError> {
-        let root = root.as_ref().to_path_buf();
+        Self::read(root.as_ref(), true).map(|(bundle, _)| bundle)
+    }
+
+    /// The project that `trust-runtime run` starts (specification 11 §6.8, the first bullet):
+    /// [`Self::load`], except that a folder with no program image loads all the same, with an empty
+    /// `image`, and the reason it has none, which is the text `load` refuses it with. Its
+    /// configuration is read and checked as `load` reads it, so a folder with an invalid
+    /// `runtime.toml` or `io.toml` is still refused.
+    ///
+    /// # Errors
+    ///
+    /// The refusals of [`Self::load`] other than the missing program image.
+    pub fn load_for_run(root: impl AsRef<Path>) -> Result<(Self, Option<String>), RuntimeError> {
+        Self::read(root.as_ref(), false)
+    }
+
+    /// The project in `root`, and why it holds no program image when it holds none. A project
+    /// without one is refused when `program_required`, at the step where `load` has always refused
+    /// it, before its configuration is read.
+    fn read(root: &Path, program_required: bool) -> Result<(Self, Option<String>), RuntimeError> {
+        let root = root.to_path_buf();
         if !root.is_dir() {
             return Err(RuntimeError::InvalidBundle(
                 format!("project folder not found: {}", root.display()).into(),
@@ -22,20 +42,9 @@ impl RuntimeBundle {
                 .into(),
             ));
         }
-        if !image_path.is_file() {
-            let reason = if root.join("program.stbc").is_file() {
-                format!(
-                    "the project holds program.stbc of the bytecode engine, which this runtime does not run: rebuild the project with `trust-runtime build --project {}`",
-                    root.display()
-                )
-            } else {
-                format!(
-                    "missing {} at {} (run `trust-runtime build` to build the project)",
-                    crate::native::PROGRAM_IMAGE_FILE,
-                    image_path.display()
-                )
-            };
-            return Err(RuntimeError::InvalidBundle(reason.into()));
+        let missing_program = missing_program_reason(&root);
+        if program_required && let Some(reason) = &missing_program {
+            return Err(RuntimeError::InvalidBundle(reason.as_str().into()));
         }
 
         let runtime = RuntimeConfig::load(&runtime_path)?;
@@ -55,19 +64,24 @@ impl RuntimeBundle {
         };
         let ads = load_bundle_ads_config(&root, &runtime)?;
         let opcua_client = load_bundle_opcua_client_config(&root, &runtime)?;
-        let image = std::fs::read(&image_path).map_err(|err| {
-            RuntimeError::InvalidBundle(
-                format!(
-                    "failed to read {}: {err}",
-                    crate::native::PROGRAM_IMAGE_FILE
+        let image = if missing_program.is_some() {
+            Vec::new()
+        } else {
+            let image = std::fs::read(&image_path).map_err(|err| {
+                RuntimeError::InvalidBundle(
+                    format!(
+                        "failed to read {}: {err}",
+                        crate::native::PROGRAM_IMAGE_FILE
+                    )
+                    .into(),
                 )
-                .into(),
-            )
-        })?;
-        crate::deployment::admit_project_image(&root, &image)?;
+            })?;
+            crate::deployment::admit_project_image(&root, &image)?;
+            image
+        };
         let simulation = SimulationConfig::load_optional(&simulation_path)?;
 
-        Ok(Self {
+        let bundle = Self {
             root,
             runtime,
             io,
@@ -77,8 +91,31 @@ impl RuntimeBundle {
             opcua_client_config_hash: opcua_client.map(|loaded| loaded.config_hash),
             simulation,
             image,
-        })
+        };
+        Ok((bundle, missing_program))
     }
+}
+
+/// Why the project folder `root` holds no program, when it holds none: the project's program is its
+/// image, `program.tpi`, and a folder that holds only the bytecode engine's `program.stbc` is built
+/// again (specification 11 §6.8; specification 44 §8.8, NX-15).
+fn missing_program_reason(root: &Path) -> Option<String> {
+    let image_path = root.join(crate::native::PROGRAM_IMAGE_FILE);
+    if image_path.is_file() {
+        return None;
+    }
+    Some(if root.join("program.stbc").is_file() {
+        format!(
+            "the project holds program.stbc of the bytecode engine, which this runtime does not run: rebuild the project with `trust-runtime build --project {}`",
+            root.display()
+        )
+    } else {
+        format!(
+            "missing {} at {} (run `trust-runtime build` to build the project)",
+            crate::native::PROGRAM_IMAGE_FILE,
+            image_path.display()
+        )
+    })
 }
 
 impl RuntimeConfig {

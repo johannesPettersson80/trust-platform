@@ -11,9 +11,10 @@
 //! - `connection.save`: `add`, `upsert` or `edit`; a success names the runtime's message, selects
 //!   the written connection, closes the pane and refreshes now (inventories J08, J10, J11, I41
 //!   and I42).
-//! - `connection.test` and `connection.apply_live`: `comm.test` and `comm.apply` `upsert` on the
-//!   runtime the form names, answered in the form's pane; both need a runtime that answers, and
-//!   say why the form's button is disabled when it does not (inventory I79).
+//! - `connection.test` and `connection.apply_live`: `comm.test` and `comm.apply` (`edit` of the
+//!   connection that the form edits, the add form's action otherwise) on the runtime the form
+//!   names, answered in the form's pane; both need a runtime that answers, and say why the form's
+//!   button is disabled when it does not (inventory I79).
 //! - `connection.diagnose`: the connection's diagnosis, which this panel cannot run yet.
 //! - `connection.remove`, `connection.disable` and `connection.enable`: the matching action for
 //!   the connection's instance ID (R4).
@@ -213,7 +214,7 @@ pub(crate) fn save(session: &Session, request: &ActRequest) -> ActReply {
     let action = if edited.is_some() {
         "edit"
     } else {
-        add_form_action(&schema)
+        schema.add_form_action()
     };
     let instance_id = instance_id(target.runtime, request);
     if action == "edit" && instance_id.is_none() {
@@ -291,12 +292,14 @@ pub(crate) fn test(session: &Session, request: &ActRequest) -> ActReply {
 }
 
 /// `connection.apply_live`: converts the values and applies them to the runtime the form names with
-/// `comm.apply` `upsert` of the connection that the form edits, or the add form's action
-/// ([`add_form_action`]), answering the runtime's own message and refreshing now (design §4.3 B7,
-/// R2; specification 25 §5.9 and §5.14). The form of a connection being edited opens again on what
-/// the runtime stored ([`reopened`]); the add form closes and selects the connection that it added,
-/// as its Save does (§5.4). A runtime that does not answer is refused with the reason of the form's
-/// disabled `Apply to running runtime` button.
+/// `comm.apply` `edit` of the instance of the connection that the form edits, as its Save does,
+/// which leaves the connection on or off as it is, or the add form's action ([`add_form_action`]),
+/// answering the runtime's own message and refreshing now (design §4.3 B7, R2; specification 25
+/// §5.9 and §5.14). An edited connection whose instance is unknown is refused, as by Save. The
+/// form of a connection being edited opens again on what the runtime stored ([`reopened`]), on or
+/// off as it was; the add form closes and selects the connection that it added, as its Save does
+/// (§5.4). A runtime that does not answer is refused with the reason of the form's disabled
+/// `Apply to running runtime` button.
 #[must_use]
 pub(crate) fn apply_live(session: &Session, request: &ActRequest) -> ActReply {
     let pane = super::pane(request);
@@ -317,11 +320,14 @@ pub(crate) fn apply_live(session: &Session, request: &ActRequest) -> ActReply {
     };
     let edited = super::payload_text(&request.op.payload, "connection");
     let action = if edited.is_some() {
-        "upsert"
+        "edit"
     } else {
-        add_form_action(&schema)
+        schema.add_form_action()
     };
     let instance_id = instance_id(runtime, request);
+    if action == "edit" && instance_id.is_none() {
+        return super::error(&pane, NO_INSTANCE);
+    }
     match send_entry(
         request,
         &endpoint,
@@ -346,6 +352,11 @@ pub(crate) fn apply_live(session: &Session, request: &ActRequest) -> ActReply {
             )
         }
         Sent::Answered(answer) => {
+            // The edit left the connection on or off as it was, so its form opens again so.
+            let disabled = edited
+                .as_deref()
+                .and_then(|id| runtime.connection(id))
+                .is_some_and(|connection| connection.disabled);
             let mut reply = super::reply(
                 true,
                 Some(super::notice(Tone::Ok, &pane, reply_message(&answer))),
@@ -353,23 +364,11 @@ pub(crate) fn apply_live(session: &Session, request: &ActRequest) -> ActReply {
                 false,
                 Refresh::Now,
             );
-            reply.form = reopened(session, request, &answer, false);
+            reply.form = reopened(session, request, &answer, disabled);
             reply
         }
         Sent::Fields(errors) => field_errors(&pane, errors),
         Sent::Refused(message) => failure(&pane, message),
-    }
-}
-
-/// The action of the add form's Save and `Apply to running runtime` (specification 25 §5.9): `add`
-/// to a protocol that can be added to, which the catalog allows only for a protocol of several
-/// instances, else `upsert`. An `upsert` without an instance writes over the protocol's first
-/// connection, so the add form of a second device must not send one.
-fn add_form_action(schema: &CatalogProtocol) -> &'static str {
-    if schema.allows("add") {
-        "add"
-    } else {
-        "upsert"
     }
 }
 
