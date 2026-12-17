@@ -709,6 +709,35 @@ mod tests {
         assert_eq!(auth_property(&tls("192.0.2.10:9901")), "token");
     }
 
+    /// Specification 11 §6.12 gives peers a usable control endpoint in the mDNS TXT record.
+    /// Catches an announcement that omits the TLS `control` property or publishes a wildcard.
+    #[test]
+    fn the_announcement_includes_tls_control_only_on_a_concrete_address() {
+        for (endpoint, control) in [
+            ("tls://192.0.2.10:9901", Some("tls://192.0.2.10:9901")),
+            ("tls://0.0.0.0:9901", None),
+        ] {
+            let tls = ControlEndpoint::parse(endpoint).expect("TLS endpoint");
+            let props = announcement_properties(&Announcement {
+                runtime_name: "plc",
+                runtime_id: "id-1234",
+                version: "1.2.3",
+                platform: "linux-x86_64",
+                control_endpoint: Some(&tls),
+                web_listen: None,
+                web_tls: false,
+                mesh_listen: None,
+                host_group: None,
+                site: None,
+            });
+            assert_eq!(
+                props.get("control").map(String::as_str),
+                control,
+                "{endpoint}"
+            );
+        }
+    }
+
     #[test]
     fn discovery_service_info_enables_auto_addresses() {
         let info = build_service_info(
