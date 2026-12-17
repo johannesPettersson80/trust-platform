@@ -10,7 +10,7 @@ const CANVAS_MESSAGE_TYPES = [
   "runtimeConnect", "runtimeDisconnect", "setRuntimeAuthToken", "setAsRunTarget", "identifyRuntime",
   "trafficRead", "trafficSave",
   "runtimeManagedStart", "runtimeManagedStop", "runtimeManagedLogs",
-  "plantEdit", "plantSave", "plantRemove", "openControlStudio",
+  "plantEdit", "plantSave", "plantRemove", "openControlStudio", "installOverSsh",
 ] as const;
 
 export type CanvasMessageType = (typeof CANVAS_MESSAGE_TYPES)[number];

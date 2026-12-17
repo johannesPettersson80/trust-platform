@@ -666,6 +666,11 @@ function Canvas() {
     drawerRoutes.setupRuntime = {
       onConnect: () => setAddSlot({ kind: "host" }),
       onRunLocal: () => setAddSlot({ kind: "runtime-scaffold", targetId: addSlot.targetId }),
+      // The install over SSH asks in VS Code's own dialogs, so the wizard closes (specification 25 §5.2).
+      onInstall: () => {
+        post({ type: "installOverSsh" });
+        setAddSlot(undefined);
+      },
       onClose: () => setAddSlot(undefined),
     };
   }

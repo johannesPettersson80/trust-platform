@@ -68,7 +68,8 @@ See the per-protocol guides for each one:
 | Wire local hardware, or test without hardware | EtherCAT, GPIO, Simulated I/O, Loopback I/O |
 | Publish telemetry/evidence records | OpenOT |
 
-If a host has no runtime yet, its one action is **Set up runtime…**.
+If a host has no runtime yet, its one action is **Set up runtime…**: connect a runtime that runs, run one
+on this computer, or install truST on another computer over SSH ([Install On Target](../operate/install-on-target.md)).
 
 Secret fields (passwords, tokens) are never sent over an untrusted remote plain-TCP control channel — use a
 same-host runtime endpoint, a `tls://` endpoint with an Admin token, or apply the configuration on the runtime

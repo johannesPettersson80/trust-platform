@@ -299,7 +299,7 @@ fn add_host_normalizes_host_port_to_tcp() {
                     .map(|notice| notice.field_errors.clone()),
                 Some(vec![FieldError {
                     field: "endpoint".to_owned(),
-                    message: "Host name or IP plus port. Advanced: tcp://host:port or unix:///path/to/socket."
+                    message: "Host name or IP plus port. Advanced: tcp://host:port, tls://host:port or unix:///path/to/socket."
                         .to_owned(),
                 }]),
                 "{typed}"

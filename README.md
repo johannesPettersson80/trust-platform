@@ -79,6 +79,14 @@ operator screens at `/hmi`. No Rust installation is needed: the extension and `t
 install the compiler toolchain on the first build, also without a network connection
 (`trust-runtime toolchain install --from trust-toolchain-<platform>.tar.gz`).
 
+**On a Linux computer**
+
+To run the program on a Raspberry Pi, a BeagleBone or another Linux computer, run **truST: Install
+truST on a Computer over SSH…** in VS Code, or `trust-runtime computer install --ssh <user>@<computer>`.
+truST finds the computer on your network, installs its runtime as a service and adds it to Devices &
+Connections; choose it as the target in the truST side panel and press **Download**. See
+[Install On Target](https://johannespettersson80.github.io/trust-platform/operate/install-on-target/).
+
 ## Features
 
 ### Write Structured Text

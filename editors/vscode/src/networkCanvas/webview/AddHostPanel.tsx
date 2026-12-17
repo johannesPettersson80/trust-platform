@@ -56,7 +56,7 @@ export function AddHostPanel({
             autoFocus
           />
           <div className="trust-field__message">
-            Host name or IP plus port. Advanced: tcp://host:port or unix:///path/to/socket.
+            Host name or IP plus port. Advanced: tcp://host:port, tls://host:port or unix:///path/to/socket.
           </div>
         </div>
         <div className="trust-field">
