@@ -38,6 +38,8 @@ const MOST_PDU: usize = 65_535;
 const KEEP_ALIVE_RESET: i32 = 10_052;
 /// Windows' code for an option it does not know, `WSAENOPROTOOPT`.
 const UNKNOWN_OPTION: i32 = 10_042;
+/// A socket option's `EINVAL` (`WSAEINVAL` on Windows).
+const INVALID_ARGUMENT: i32 = if cfg!(windows) { 10_022 } else { 22 };
 
 /// A packet that crossed the connection, as the counters and the traffic keep it (§8 items 3 and
 /// 7).
@@ -251,8 +253,7 @@ impl Session {
         }
         let sent = self
             .stream
-            .set_write_timeout(Some(self.timeout.max(SLICE)))
-            .and_then(|()| self.stream.write_all(packet))
+            .write_all(packet)
             .and_then(|()| self.stream.flush());
         if let Err(error) = sent {
             // A send that the peer does not take within the timeout is a peer that went silent.
@@ -330,10 +331,12 @@ impl Session {
                 return Err(self.unanswered(reference).into());
             }
             let wait = remaining.min(SLICE);
-            let read = self
-                .stream
-                .set_read_timeout(Some(wait))
-                .and_then(|()| self.stream.read(&mut buffer[filled..]));
+            // macOS refuses a timeout update with EINVAL after a reset. Keep the finite
+            // timeout already on the stream and let the read report how it ended (§8 item 6).
+            let read = match self.stream.set_read_timeout(Some(wait)) {
+                Err(error) if error.raw_os_error() != Some(INVALID_ARGUMENT) => Err(error),
+                _ => self.stream.read(&mut buffer[filled..]),
+            };
             match read {
                 Ok(0) => return Err(Failure::closed_by_peer(&self.host, self.port).into()),
                 Ok(count) => filled += count,
@@ -472,12 +475,14 @@ fn connect(
         let to = SocketAddrV4::new(address, port);
         match open_stream(to, stop, deadline) {
             Ok(stream) => {
-                return match stream.set_nodelay(true).and_then(|()| keep_alive(&stream)) {
-                    Ok(()) => Ok((stream, to)),
-                    Err(error) => {
-                        Err(Failure::other("set the connection's options", &error).into())
-                    }
-                };
+                // Bound both directions before the first packet. Only the read slice changes.
+                stream
+                    .set_read_timeout(Some(timeout.min(SLICE)))
+                    .and_then(|()| stream.set_write_timeout(Some(timeout.max(SLICE))))
+                    .and_then(|()| stream.set_nodelay(true))
+                    .and_then(|()| keep_alive(&stream))
+                    .map_err(|error| Failure::other("set the connection's options", &error))?;
+                return Ok((stream, to));
             }
             Err(Opening::Closing) => return Err(Interrupt::Closing),
             Err(Opening::Failed(error)) if error.kind() == io::ErrorKind::TimedOut => {

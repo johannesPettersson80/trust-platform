@@ -18,6 +18,8 @@ use super::failure::{of_codec, Failure};
 /// The longest request the session builds: a message of 480 bytes of CIP data with its wrappers
 /// fits well inside it (§2 item 6).
 const REQUEST_BUFFER: usize = 1_024;
+/// A socket option's `EINVAL` (`WSAEINVAL` on Windows).
+const INVALID_ARGUMENT: i32 = if cfg!(windows) { 10_022 } else { 22 };
 
 /// What `[runtime.sockets] connect` allows, which a message block's attempts read when they
 /// start, so that a changed list applies at once (specification 49 §3 item 5).
@@ -113,9 +115,20 @@ impl Session {
                 )
             }));
         };
+        let mut session = Self::connected(stream, target, timeout)?;
+        session.register(deadline)?;
+        Ok(session)
+    }
+
+    /// Bound both directions before registration, even if the first deadline update fails.
+    fn connected(stream: TcpStream, target: &Target, timeout: Duration) -> Result<Self, Failure> {
+        stream
+            .set_read_timeout(Some(timeout))
+            .and_then(|()| stream.set_write_timeout(Some(timeout)))
+            .map_err(|error| Failure::lost(&error, &target.host, target.port, timeout))?;
         // A request is a few bytes that must not wait to be gathered with the next (no Nagle).
         let _ = stream.set_nodelay(true);
-        let mut session = Self {
+        Ok(Self {
             stream,
             handle: 0,
             target: target.clone(),
@@ -123,9 +136,7 @@ impl Session {
             context: 0,
             buffer: vec![0; REQUEST_BUFFER],
             opened: Instant::now(),
-        };
-        session.register(deadline)?;
-        Ok(session)
+        })
     }
 
     /// The session handle the controller gave.
@@ -206,15 +217,26 @@ impl Session {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
     }
 
-    /// Writes the first `length` bytes of the buffer before `deadline`.
-    fn send(&mut self, length: usize, deadline: Instant) -> Result<(), Failure> {
+    /// macOS can refuse a timeout update with `EINVAL` after a reset. Keep the previous finite
+    /// timeout in that case so the read or write reports the connection's failure (§7).
+    fn update_timeout(
+        &self,
+        deadline: Instant,
+        set: fn(&TcpStream, Option<Duration>) -> io::Result<()>,
+    ) -> Result<(), Failure> {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(self.no_reply());
         }
-        self.stream
-            .set_write_timeout(Some(remaining))
-            .map_err(|error| self.lost(&error))?;
+        match set(&self.stream, Some(remaining)) {
+            Err(error) if error.raw_os_error() != Some(INVALID_ARGUMENT) => Err(self.lost(&error)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Writes the first `length` bytes of the buffer before `deadline`.
+    fn send(&mut self, length: usize, deadline: Instant) -> Result<(), Failure> {
+        self.update_timeout(deadline, TcpStream::set_write_timeout)?;
         self.stream
             .write_all(&self.buffer[..length])
             .map_err(|error| self.lost(&error))
@@ -234,13 +256,7 @@ impl Session {
     fn read_exactly(&mut self, bytes: &mut [u8], deadline: Instant) -> Result<(), Failure> {
         let mut done = 0;
         while done < bytes.len() {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(self.no_reply());
-            }
-            self.stream
-                .set_read_timeout(Some(remaining))
-                .map_err(|error| self.lost(&error))?;
+            self.update_timeout(deadline, TcpStream::set_read_timeout)?;
             match self.stream.read(&mut bytes[done..]) {
                 Ok(0) => {
                     return Err(Failure::from_network(&NetworkFailure::closed_by_peer(
@@ -336,3 +352,6 @@ fn addresses(
     }
     Ok(allowed)
 }
+
+#[cfg(test)]
+mod tests;
