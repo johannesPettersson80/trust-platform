@@ -38,10 +38,12 @@ fn json_lines(output: &Output) -> Vec<Value> {
         .collect()
 }
 
-// TARGET-11, "Command line": with `--json` each step is one JSON line on the output and the end is
+// TARGET-11, "Command line": with `--json` each step is one JSON line on the output, a step that
+// starts carries the terminal's words as `text`, and the end is
 // `{"result":"failed","step":<step>,"error":<reason>}`; "Signing in": a computer that does not
 // answer is refused with `<computer> does not answer on port <port>`. Catches steps written as text
-// on the output, a failure without its result line, and an exit status of success.
+// on the output, a started step without its words, a failure without its result line, and an exit
+// status of success.
 #[test]
 fn an_install_on_a_computer_that_does_not_answer_ends_at_connect_in_json_lines() {
     let port = closed_port();
@@ -51,7 +53,11 @@ fn an_install_on_a_computer_that_does_not_answer_ends_at_connect_in_json_lines()
     assert_eq!(
         json_lines(&output),
         [
-            json!({"step": "connect", "state": "started"}),
+            json!({
+                "step": "connect",
+                "state": "started",
+                "text": format!("Connecting to 127.0.0.1 on port {port}"),
+            }),
             json!({
                 "result": "failed",
                 "step": "connect",

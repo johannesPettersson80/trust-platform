@@ -4,7 +4,8 @@
 //! The steps are the library's (`trust_runtime::computer_install`). This module reads the command
 //! line and lets the steps report to the person on the terminal, or with `--json` to the panel in
 //! JSON lines. On the terminal each step is one line on the error output, the questions are asked
-//! there, the password without echo, and the end is printed on the output.
+//! there, the password without echo, and the end is printed on the output. Both show the same
+//! words ([`Words`]): the JSON lines carry them as `text`.
 
 use std::io::{self, IsTerminal, Write};
 
@@ -46,8 +47,11 @@ pub fn run_computer(action: ComputerAction) -> anyhow::Result<()> {
     let target = SshTarget::parse(&ssh).map_err(anyhow::Error::msg)?;
     let mut tools = SystemTools::new(key, from).map_err(anyhow::Error::msg)?;
     let mut connector = SshConnector::new().map_err(anyhow::Error::msg)?;
+    let words = Words::new(&target, operation, flow::Tools::version(&tools));
     let outcome = if json {
-        let mut panel = JsonLines::new(io::stdin().lock(), io::stdout().lock());
+        let texts = words.clone();
+        let mut panel = JsonLines::new(io::stdin().lock(), io::stdout().lock())
+            .with_texts(move |event| texts.text(event));
         run(
             operation,
             &mut connector,
@@ -57,8 +61,7 @@ pub fn run_computer(action: ComputerAction) -> anyhow::Result<()> {
             &name,
         )
     } else {
-        let version = flow::Tools::version(&tools);
-        let mut person = Terminal::new(io::stderr(), &target, operation, version);
+        let mut person = Terminal::new(io::stderr(), words.clone());
         run(
             operation,
             &mut connector,
@@ -74,7 +77,7 @@ pub fn run_computer(action: ComputerAction) -> anyhow::Result<()> {
     match outcome {
         Ok(event) => {
             if !json {
-                print!("{}", end_text(&event, &target, operation));
+                print!("{}", end_text(&words, &event));
                 io::stdout().flush()?;
             }
             Ok(())
@@ -101,34 +104,30 @@ fn run(
     }
 }
 
-/// The person on the terminal: each step on `out`, the error output, and the questions asked
-/// there.
-struct Terminal<W> {
-    out: W,
+/// The words that a person reads for the operation's events: on the terminal, and with `--json` as
+/// each line's `text` (specification 34 TARGET-11, "Command line").
+#[derive(Clone, Debug)]
+struct Words {
     computer: String,
     user: String,
     port: u16,
     operation: Operation,
     version: String,
-    /// The bytes of the step's progress last shown.
-    shown: u64,
 }
 
-impl<W: Write> Terminal<W> {
-    fn new(out: W, target: &SshTarget, operation: Operation, version: String) -> Self {
+impl Words {
+    fn new(target: &SshTarget, operation: Operation, version: String) -> Self {
         Self {
-            out,
             computer: target.computer.clone(),
             user: target.user.clone(),
             port: target.port,
             operation,
             version,
-            shown: 0,
         }
     }
 
-    /// The step in words, as the terminal shows it when the step starts.
-    fn step_words(&self, step: Step) -> String {
+    /// The step in words, as it is shown when it starts.
+    fn step(&self, step: Step) -> String {
         let Self {
             computer,
             user,
@@ -149,6 +148,79 @@ impl<W: Write> Terminal<W> {
             Step::Ready if update => String::from("Waiting for the runtimes to answer"),
             Step::Ready => String::from("Waiting for the runtime to answer"),
             Step::Remove => format!("Removing truST from {computer}"),
+        }
+    }
+
+    /// The question for `computer`'s new host key.
+    fn host_key(computer: &str, fingerprint: &str) -> String {
+        format!(
+            "{computer} is not known to truST. Its host key's fingerprint is\n  {fingerprint}\n\
+             Compare it with the computer's own (`ssh-keygen -lf \
+             /etc/ssh/ssh_host_ed25519_key.pub` on it) before you trust it."
+        )
+    }
+
+    /// The question for the password of `user` on `computer`.
+    fn password(user: &str, computer: &str) -> String {
+        format!("Password of {user} on {computer}")
+    }
+
+    /// What the end of an operation that succeeded says, without an install's endpoint, sum and
+    /// token.
+    fn end(&self, event: &Event) -> Option<String> {
+        let computer = &self.computer;
+        let text = match event {
+            Event::Installed {
+                runtime, version, ..
+            } => format!("The runtime {runtime} runs truST {version} on {computer}."),
+            Event::Updated { version } => format!("{computer} runs truST {version}."),
+            Event::Removed => match self.operation {
+                Operation::Remove {
+                    delete_projects: true,
+                } => format!(
+                    "truST is removed from {computer}, with the projects and their retained \
+                     values."
+                ),
+                _ => format!(
+                    "truST is removed from {computer}. The projects and their retained values \
+                     stay in /var/opt/trust."
+                ),
+            },
+            _ => return None,
+        };
+        Some(text)
+    }
+
+    /// The words of `event` that a person reads: a step that starts, a question, and the end of an
+    /// operation that succeeded. A failure's words are its error.
+    fn text(&self, event: &Event) -> Option<String> {
+        match event {
+            Event::Started(step) => Some(self.step(*step)),
+            Event::AskHostKey {
+                computer,
+                fingerprint,
+            } => Some(Self::host_key(computer, fingerprint)),
+            Event::AskPassword { user, computer } => Some(Self::password(user, computer)),
+            other => self.end(other),
+        }
+    }
+}
+
+/// The person on the terminal: each step on `out`, the error output, and the questions asked
+/// there.
+struct Terminal<W> {
+    out: W,
+    words: Words,
+    /// The bytes of the step's progress last shown.
+    shown: u64,
+}
+
+impl<W: Write> Terminal<W> {
+    fn new(out: W, words: Words) -> Self {
+        Self {
+            out,
+            words,
+            shown: 0,
         }
     }
 
@@ -174,7 +246,7 @@ impl<W: Write> Interaction for Terminal<W> {
         match event {
             Event::Started(step) => {
                 self.shown = 0;
-                let words = self.step_words(*step);
+                let words = self.words.step(*step);
                 let _ = writeln!(self.out, "{words}...");
             }
             Event::Progress { bytes, total, .. } => self.progress(*bytes, *total),
@@ -184,12 +256,7 @@ impl<W: Write> Interaction for Terminal<W> {
     }
 
     fn confirm_host_key(&mut self, computer: &str, fingerprint: &str) -> bool {
-        let _ = writeln!(
-            self.out,
-            "{computer} is not known to truST. Its host key's fingerprint is\n  {fingerprint}\n\
-             Compare it with the computer's own (`ssh-keygen -lf \
-             /etc/ssh/ssh_host_ed25519_key.pub` on it) before you trust it."
-        );
+        let _ = writeln!(self.out, "{}", Words::host_key(computer, fingerprint));
         if !answers_on_terminal() {
             let _ = writeln!(self.out, "{NOT_A_TERMINAL}");
             return false;
@@ -207,7 +274,7 @@ impl<W: Write> Interaction for Terminal<W> {
             return None;
         }
         Password::with_theme(&ColorfulTheme::default())
-            .with_prompt(format!("Password of {user} on {computer}"))
+            .with_prompt(Words::password(user, computer))
             .interact()
             .ok()
     }
@@ -229,37 +296,33 @@ fn megabytes(bytes: u64) -> String {
     format!("{megabytes:.1}")
 }
 
-/// What the command prints at the end of an operation that succeeded: for an install the
-/// runtime's endpoint, its certificate's sum and its token, which is shown only this once.
-fn end_text(event: &Event, target: &SshTarget, operation: Operation) -> String {
-    let computer = &target.computer;
+/// What the command prints at the end of an operation that succeeded ([`Words::end`]): for an
+/// install also the runtime's endpoint, its certificate's sum and its token, which is shown only
+/// this once.
+fn end_text(words: &Words, event: &Event) -> String {
+    let Some(end) = words.end(event) else {
+        return format!("{}\n", event.json_line());
+    };
     match event {
         Event::Installed {
-            runtime,
             endpoint,
             cert_sha256,
             token,
-            version,
+            ..
         } => format!(
-            "The runtime {runtime} runs truST {version} on {computer}.\n  \
-             endpoint     {endpoint}\n  certificate  {cert_sha256}\n  token        {token}\n\
-             The token is shown only now: keep it where you keep passwords. Reach the runtime \
-             with\n  trust-runtime ctl --endpoint {endpoint} --token <token> status\n"
+            "{end}\n  endpoint     {endpoint}\n  certificate  {cert_sha256}\n  token        \
+             {token}\nThe token is shown only now: keep it where you keep passwords. Reach the \
+             runtime with\n  trust-runtime ctl --endpoint {endpoint} --token <token> status\n"
         ),
-        Event::Updated { version } => format!("{computer} runs truST {version}.\n"),
-        Event::Removed => match operation {
-            Operation::Remove {
-                delete_projects: false,
-            } => format!(
-                "truST is removed from {computer}. The projects and their retained values stay \
-                 in /var/opt/trust; `trust-runtime computer remove --delete-projects` deletes \
-                 them too.\n"
-            ),
-            _ => format!(
-                "truST is removed from {computer}, with the projects and their retained values.\n"
-            ),
-        },
-        other => format!("{}\n", other.json_line()),
+        Event::Removed
+            if words.operation
+                == (Operation::Remove {
+                    delete_projects: false,
+                }) =>
+        {
+            format!("{end} `trust-runtime computer remove --delete-projects` deletes them too.\n")
+        }
+        _ => format!("{end}\n"),
     }
 }
 

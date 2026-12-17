@@ -132,7 +132,22 @@ impl Event {
     /// The event as one JSON line, without its newline.
     #[must_use]
     pub fn json_line(&self) -> String {
-        let value: Value = match self {
+        self.json_line_with(None)
+    }
+
+    /// The event as one JSON line, without its newline, with `text`, the words that a person reads
+    /// for it, when it has them (specification 34 TARGET-11, "Command line").
+    #[must_use]
+    pub fn json_line_with(&self, text: Option<&str>) -> String {
+        let mut value = self.json_value();
+        if let (Some(text), Value::Object(fields)) = (text, &mut value) {
+            fields.insert(String::from("text"), Value::from(text));
+        }
+        value.to_string()
+    }
+
+    fn json_value(&self) -> Value {
+        match self {
             Self::Started(step) => json!({"step": step.name(), "state": "started"}),
             Self::Done(step) => json!({"step": step.name(), "state": "done"}),
             Self::Progress { step, bytes, total } => {
@@ -164,8 +179,7 @@ impl Event {
             Self::Failed { step, error } => {
                 json!({"result": "failed", "step": step.name(), "error": error})
             }
-        };
-        value.to_string()
+        }
     }
 }
 

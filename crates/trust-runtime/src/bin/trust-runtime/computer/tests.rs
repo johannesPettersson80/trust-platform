@@ -3,7 +3,7 @@ use trust_runtime::computer_install::events::{Event, Step};
 use trust_runtime::computer_install::interaction::Interaction;
 use trust_runtime::computer_install::target::SshTarget;
 
-use super::{end_text, Operation, Terminal};
+use super::{end_text, Operation, Terminal, Words};
 use crate::cli::{Cli, Command, ComputerAction, ComputerSshArgs};
 
 const SUM: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
@@ -12,8 +12,12 @@ fn target() -> SshTarget {
     SshTarget::parse("debian@192.168.7.2").expect("a target")
 }
 
+fn words(operation: Operation) -> Words {
+    Words::new(&target(), operation, String::from("0.46.0"))
+}
+
 fn terminal(operation: Operation) -> Terminal<Vec<u8>> {
-    Terminal::new(Vec::new(), &target(), operation, String::from("0.46.0"))
+    Terminal::new(Vec::new(), words(operation))
 }
 
 fn lines(terminal: &Terminal<Vec<u8>>) -> Vec<String> {
@@ -136,7 +140,7 @@ fn an_install_ends_with_the_endpoint_the_certificate_sum_and_the_token() {
         token: String::from("t0ken-of-the-test"),
         version: String::from("0.46.0"),
     };
-    let text = end_text(&installed, &target(), Operation::Install);
+    let text = end_text(&words(Operation::Install), &installed);
     assert_eq!(
         text,
         format!(
@@ -154,18 +158,16 @@ fn a_removal_says_whether_the_projects_stay() {
     // TARGET-11, "Removal": the projects and retained values stay unless the user chose to delete
     // them. Catches a message that says they stay when they were deleted, or the reverse.
     let keep = end_text(
-        &Event::Removed,
-        &target(),
-        Operation::Remove {
+        &words(Operation::Remove {
             delete_projects: false,
-        },
+        }),
+        &Event::Removed,
     );
     let delete = end_text(
-        &Event::Removed,
-        &target(),
-        Operation::Remove {
+        &words(Operation::Remove {
             delete_projects: true,
-        },
+        }),
+        &Event::Removed,
     );
     assert!(keep.contains("stay in /var/opt/trust"), "{keep}");
     assert_eq!(
@@ -174,11 +176,10 @@ fn a_removal_says_whether_the_projects_stay() {
     );
     assert_eq!(
         end_text(
+            &words(Operation::Update),
             &Event::Updated {
                 version: String::from("0.46.0")
-            },
-            &target(),
-            Operation::Update
+            }
         ),
         "192.168.7.2 runs truST 0.46.0.\n"
     );
@@ -239,6 +240,69 @@ fn the_command_line_names_the_runtime_plc_when_no_name_is_given() {
             Some(std::path::PathBuf::from("/home/user/.ssh/plc_ed25519")),
             true,
             true
+        )
+    );
+}
+
+#[test]
+fn the_json_lines_carry_the_terminals_words_and_an_install_ends_without_its_token() {
+    // TARGET-11, "Command line": with `--json` a line that a person reads carries `text`, the
+    // words that the terminal shows, and an install's end leaves out the endpoint, the sum and the
+    // token. Catches words that differ from the terminal's, a token in the words that the panel
+    // shows, and words on a line that has none (a step that is done, a failure).
+    let install = words(Operation::Install);
+    assert_eq!(
+        install.text(&Event::Started(Step::Connect)).as_deref(),
+        Some("Connecting to 192.168.7.2 on port 22")
+    );
+    assert_eq!(
+        install
+            .text(&Event::AskPassword {
+                user: String::from("debian"),
+                computer: String::from("192.168.7.2"),
+            })
+            .as_deref(),
+        Some("Password of debian on 192.168.7.2")
+    );
+    let host_key = install
+        .text(&Event::AskHostKey {
+            computer: String::from("192.168.7.2"),
+            fingerprint: String::from("SHA256:abc"),
+        })
+        .expect("the host key's words");
+    assert!(
+        host_key.starts_with("192.168.7.2 is not known to truST.")
+            && host_key.contains("SHA256:abc"),
+        "{host_key}"
+    );
+    let installed = Event::Installed {
+        runtime: String::from("plc"),
+        endpoint: String::from("tls://192.168.7.2:9901"),
+        cert_sha256: String::from(SUM),
+        token: String::from("t0ken-of-the-test"),
+        version: String::from("0.46.0"),
+    };
+    assert_eq!(
+        install.text(&installed).as_deref(),
+        Some("The runtime plc runs truST 0.46.0 on 192.168.7.2.")
+    );
+    assert_eq!(install.text(&Event::Done(Step::Connect)), None);
+    assert_eq!(
+        install.text(&Event::Failed {
+            step: Step::Connect,
+            error: String::from("192.168.7.2 does not answer on port 22"),
+        }),
+        None
+    );
+    assert_eq!(
+        words(Operation::Remove {
+            delete_projects: false
+        })
+        .text(&Event::Removed)
+        .as_deref(),
+        Some(
+            "truST is removed from 192.168.7.2. The projects and their retained values stay in \
+             /var/opt/trust."
         )
     );
 }

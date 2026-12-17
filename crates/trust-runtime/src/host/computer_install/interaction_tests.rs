@@ -4,6 +4,7 @@
 
 use serde_json::{json, Value};
 
+use super::super::events::Step;
 use super::*;
 
 fn lines(output: Vec<u8>) -> Vec<Value> {
@@ -67,4 +68,30 @@ fn a_question_that_the_panel_did_not_get_is_refused() {
     panel.report(&Event::Removed);
     assert!(!panel.confirm_host_key("192.168.7.2", "SHA256:abc"));
     assert_eq!(panel.password("debian", "192.168.7.2"), None);
+}
+
+#[test]
+fn a_line_carries_the_words_that_the_texts_give_for_it() {
+    // "Command line": a line that a person reads carries `text`, so that the panel shows the
+    // terminal's words. Catches the words left out, written on a line that has none (a step that
+    // is done), or put in place of the line's own fields.
+    let input = b"{\"host_key\":true}\n".as_slice();
+    let mut panel = JsonLines::new(input, Vec::new()).with_texts(|event| match event {
+        Event::Started(_) => Some(String::from("Connecting to 192.168.7.2 on port 22")),
+        Event::AskHostKey { computer, .. } => Some(format!("{computer} is not known to truST.")),
+        _ => None,
+    });
+    panel.report(&Event::Started(Step::Connect));
+    panel.report(&Event::Done(Step::Connect));
+    assert!(panel.confirm_host_key("192.168.7.2", "SHA256:abc"));
+    assert_eq!(
+        lines(panel.into_output()),
+        [
+            json!({"step": "connect", "state": "started",
+                   "text": "Connecting to 192.168.7.2 on port 22"}),
+            json!({"step": "connect", "state": "done"}),
+            json!({"ask": "host_key", "computer": "192.168.7.2", "fingerprint": "SHA256:abc",
+                   "text": "192.168.7.2 is not known to truST."}),
+        ]
+    );
 }

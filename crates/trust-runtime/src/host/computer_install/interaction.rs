@@ -18,6 +18,9 @@ pub trait Interaction {
     fn password(&mut self, user: &str, computer: &str) -> Option<String>;
 }
 
+/// The words that a person reads for an event, or none.
+pub type Texts = Box<dyn Fn(&Event) -> Option<String>>;
+
 /// The panel's side: each event one JSON line on `output`, each answer one JSON line on `input`.
 /// An input that ends, or an answer of another shape, refuses.
 pub struct JsonLines<R, W> {
@@ -25,6 +28,8 @@ pub struct JsonLines<R, W> {
     output: W,
     /// Whether a line could not be written: the panel closed its end.
     closed: bool,
+    /// The words written with an event's line as its `text`.
+    texts: Option<Texts>,
 }
 
 impl<R: BufRead, W: Write> JsonLines<R, W> {
@@ -34,7 +39,16 @@ impl<R: BufRead, W: Write> JsonLines<R, W> {
             input,
             output,
             closed: false,
+            texts: None,
         }
+    }
+
+    /// Writes with each event's line the words that `texts` gives for it, as `text`
+    /// (specification 34 TARGET-11, "Command line").
+    #[must_use]
+    pub fn with_texts(mut self, texts: impl Fn(&Event) -> Option<String> + 'static) -> Self {
+        self.texts = Some(Box::new(texts));
+        self
     }
 
     /// The writer, when the operation has ended.
@@ -48,8 +62,9 @@ impl<R: BufRead, W: Write> JsonLines<R, W> {
         if self.closed {
             return;
         }
-        let written =
-            writeln!(self.output, "{}", event.json_line()).and_then(|()| self.output.flush());
+        let text = self.texts.as_ref().and_then(|texts| texts(event));
+        let line = event.json_line_with(text.as_deref());
+        let written = writeln!(self.output, "{line}").and_then(|()| self.output.flush());
         self.closed = written.is_err();
     }
 

@@ -2943,6 +2943,13 @@ step's progress and result (specification 25 §5.12).
   - the end, `{"result":"installed","runtime":<name>,"endpoint":<endpoint>,"cert_sha256":<sum>,
     "token":<token>,"version":<version>}`, `{"result":"updated","version":<version>}`,
     `{"result":"removed"}` or `{"result":"failed","step":<step>,"error":<reason>}`.
+
+  A line that a person reads also carries `text`, the words that the terminal shows for it, so that
+  the panel shows them as they are: a step that starts (`Connecting to 192.168.7.2 on port 22`), a
+  question (the host key's words with its fingerprint, `Password of debian on 192.168.7.2`), and the
+  end of an install, an update or a removal (`The runtime plc runs truST 0.46.0 on 192.168.7.2.`),
+  which leaves out the endpoint, the sum and the token that the line's own fields hold. A failure's
+  words are its `error` (17 December 2026, G758).
 - **What it never does.** It changes no other service, package, firewall or network setting of the
   computer, and leaves no password on either computer. What it sends lies in `.trust-install/` of the
   signing-in user's home folder, readable by that user alone, and is removed at the end of the
