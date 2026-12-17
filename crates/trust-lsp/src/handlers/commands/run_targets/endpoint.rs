@@ -19,8 +19,9 @@ pub(super) fn credential_channel(endpoint: &str) -> &'static str {
         },
         #[cfg(unix)]
         Some(ControlEndpoint::Unix(_)) => "trusted_same_host",
-        // The channel of a `tls://` endpoint is not named yet (specification 11, 6.8.0b): no
-        // credential is forwarded to it, as before the endpoint existed.
+        // The channel of a `tls://` endpoint depends on the role that its token grants, which the
+        // runtime decides for each request (`trusted_tls_admin` for Admin, specification 11,
+        // §6.9.5), so it is not foretold from the endpoint's text.
         Some(ControlEndpoint::Tls(_) | ControlEndpoint::Serial(_)) | None => "unavailable",
     }
 }

@@ -3755,6 +3755,11 @@ tools reach it as they reach a chip on the network (specification 34 ARCH-12 and
   grants Admin, or a pairing token, which grants its role (6.9.6). A request without one is refused
   with `missing_auth_token`; the role that rule 4 of 6.9.6 grants a client without credentials
   never applies to it.
+- **Secrets.** A request of a client that signed in as Admin on a `tls://` endpoint may carry a
+  communication connection's secrets, as one on this computer may: its credential channel is
+  `trusted_tls_admin` (6.9.5), as the web's is `trusted_https_admin` over HTTPS. A client with
+  another role sends none (17 December 2026, G753; owner, 16 October 2026: a board works exactly
+  like trust-runtime).
 - **The connection.** TLS 1.3 or 1.2, with the crypto provider and key exchanges of `[runtime.tls]`
   (X25519MLKEM768 first) and its certificate. Inside it runs the control protocol of every other
   link, line for line. A connection whose handshake fails is closed; it reaches no request handler.
@@ -5596,8 +5601,9 @@ handshake failure retains its stable OPC UA error classification and
 credential-free endpoint/security evidence.
 
 Any non-empty nested `password`, `auth_token`, `token`, `secret`, or
-`client_secret` value requires the exact server-observed
-`trusted_same_host` credential channel. Empty secret strings do not create a
+`client_secret` value requires a server-observed credential channel that
+permits secrets: `trusted_same_host`, or `trusted_tls_admin` (6.9.5). Empty
+secret strings do not create a
 credential. A blocked Test has no evidence or protocol error, never echoes
 request parameters, and returns only a secret-presence-safe field error.
 
@@ -8743,10 +8749,15 @@ Web-to-control dispatch injects a request token only when the JSON payload has
 no `auth` member; an explicit string, null, or malformed `auth` member is never
 overwritten. Communication operations `comm.apply`, `comm.test`,
 `comm.browse_symbols`, and `ads.import_symbols.apply` receive one
-server-owned `credential_channel` parameter. Missing client identity, `unix`,
-`loopback`, and numeric loopback socket addresses classify as
-`trusted_same_host`; every other client identity classifies as
-`untrusted_remote_plain_tcp`. The server-owned value replaces a caller-supplied
+server-owned `credential_channel` parameter, decided once the request's role
+is resolved. Missing client identity, `unix`, `loopback`, and numeric loopback
+socket addresses classify as `trusted_same_host`. A client of the `tls://`
+endpoint (6.8.0b) has the identity `tls:<socket address>`: a loopback address
+classifies as `trusted_same_host`, and another address as `trusted_tls_admin`
+when the request's role is Admin, as the web's HTTPS requests of an Admin are
+`trusted_https_admin`. Every other client identity, a `tls://` client with
+another role among them, classifies as `untrusted_remote_plain_tcp`. Both
+trusted channels permit secrets (17 December 2026, G753). The server-owned value replaces a caller-supplied
 value, but a non-object parameter shape remains unchanged for the handler to
 reject. Other operations receive no injected field.
 

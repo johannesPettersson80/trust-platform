@@ -9,6 +9,7 @@ use super::apply::sanitized_apply_audit_details;
 use super::contract::COMM_SCHEMA_VERSION;
 use super::schema::normalize_protocol;
 use super::ControlResponse;
+use trust_runtime_services::access::channel_permits_secrets;
 
 const MAX_TEST_TIMEOUT_MS: u64 = 5_000;
 
@@ -124,7 +125,7 @@ fn test_request(request: CommTestRequest, project_root: Option<&Path>) -> CommTe
         );
     }
     if secret_values_present(&request.params)
-        && request.credential_channel.as_deref() != Some("trusted_same_host")
+        && !channel_permits_secrets(request.credential_channel.as_deref())
     {
         return blocked(
             protocol,

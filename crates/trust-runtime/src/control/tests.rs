@@ -10,6 +10,7 @@ include!("tests/debug_mutation_lifecycle.rs");
 include!("tests/authorization_matrix.rs");
 include!("tests/installed_write_debug_set_authorization.rs");
 include!("tests/checked_admission_access_policy_tests.rs");
+include!("tests/tls_credential_channel.rs");
 include!("tests/authorization_trace.rs");
 include!("tests/core.rs");
 include!("tests/fleet_web_bound_address.rs");

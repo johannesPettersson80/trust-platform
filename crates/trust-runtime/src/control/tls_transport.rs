@@ -13,6 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use trust_runtime_services::access::tls_client;
 
 use crate::error::RuntimeError;
 
@@ -101,8 +102,9 @@ fn accept_connections(
     }
 }
 
-/// Serves one client: the peer's socket address is its identity for the credential decision, as on
-/// `tcp://`, and the control protocol starts only when the handshake has completed.
+/// Serves one client, whose identity for the credential decision is `tls:<socket address>`: a loopback
+/// address is this computer, and another is `trusted_tls_admin` for a request that acts as Admin
+/// (specification 11, §6.9.5). The control protocol starts only when the handshake has completed.
 fn serve_client(tcp: TcpStream, config: &Arc<ServerConfig>, state: &ControlState) {
     // A peer that is already gone has no address to name; no request of it can be served.
     let Ok(peer) = tcp.peer_addr() else {
@@ -111,7 +113,7 @@ fn serve_client(tcp: TcpStream, config: &Arc<ServerConfig>, state: &ControlState
     let Some(stream) = complete_handshake(tcp, config) else {
         return;
     };
-    serve_connection(stream, state, Some(&peer.to_string()));
+    serve_connection(stream, state, Some(&tls_client(peer)));
 }
 
 /// Completes the TLS handshake with the peer. A handshake that fails, or that does not complete
