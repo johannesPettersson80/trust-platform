@@ -19,10 +19,10 @@ const WAIT: Duration = Duration::from_secs(20);
 
 /// The connection `press1` to `127.0.0.1:port`, whose one point writes, so that the worker asks
 /// nothing of the CPU by itself.
-fn connection(port: u16, retry_ms: u64) -> Arc<S7Connection> {
+fn connection(port: u16, retry_ms: u64, timeout_ms: u64) -> Arc<S7Connection> {
     let text = format!(
         "[[connections]]\nname = \"press1\"\nhost = \"127.0.0.1\"\nport = {port}\nslot = 1\n\
-         cycle_ms = 20\ntimeout_ms = 500\nretry_ms = {retry_ms}\n\n\
+         cycle_ms = 20\ntimeout_ms = {timeout_ms}\nretry_ms = {retry_ms}\n\n\
          [[connections.points]]\nvar = \"setpoint\"\naddress = \"DB10.DBD0\"\ntype = \"REAL\"\n\
          access = \"write\"\n"
     );
@@ -41,9 +41,10 @@ struct Rig {
 }
 
 impl Rig {
-    /// Starts the worker of the connection to `port`, which the list allows.
-    fn start(port: u16, retry_ms: u64) -> Self {
-        let connection = connection(port, retry_ms);
+    /// Starts the worker of the connection to `port`, which the list allows, with an attempt and a
+    /// request of `timeout_ms` each.
+    fn start(port: u16, retry_ms: u64, timeout_ms: u64) -> Self {
+        let connection = connection(port, retry_ms, timeout_ms);
         let shared = Arc::new(Shared::new(&connection));
         let allow = Arc::new(AllowList::default());
         let entry = format!("127.0.0.1:{port}")
@@ -59,7 +60,7 @@ impl Rig {
 
     /// Starts the worker and waits until its connection is open.
     fn open(cpu: &FakeCpu) -> Self {
-        let rig = Self::start(cpu.port(), 100);
+        let rig = Self::start(cpu.port(), 100, 500);
         rig.wait_until("the connection to open", |state| state.opened.is_some());
         rig
     }
@@ -313,9 +314,11 @@ fn a_cpu_that_does_not_permit_put_get_refuses_the_request_with_the_setting_to_ch
 #[test]
 fn a_request_while_the_connection_is_down_fails_with_not_connected() {
     // Nothing listens on this port, which the test holds to its end, so the first attempt is
-    // refused at once and the worker waits for a minute.
+    // refused and the worker waits for a minute. Windows reports a refusal only after it has tried
+    // the connection again, about 2 s, so the attempt has 10 s; a refusal ends it as soon as the
+    // system reports it.
     let refused = trust_test_support::refused_loopback_port();
-    let rig = Rig::start(refused.port(), 60_000);
+    let rig = Rig::start(refused.port(), 60_000, 10_000);
     rig.wait_until("the first attempt to fail", |state| {
         state.last_error.is_some()
     });

@@ -14,6 +14,8 @@ use trust_runtime_core::sockets::{ConnectEntry, ListenEntry, SocketAllowList};
 use super::{free_port, ALARM, COMM};
 
 /// A block derived as the layer derives its own, and a plain one, each called while `go` says so.
+/// Windows reports a refused connection only after it has tried it again, about 2 s, so an attempt
+/// has 5 s; a refusal ends it as soon as the system reports it.
 const PROGRAM: &str = r#"
 FUNCTION_BLOCK Probe EXTENDS Comm.TcpClient
 VAR_OUTPUT
@@ -37,11 +39,11 @@ VAR
     tx2 : ARRAY[0..15] OF BYTE;
 END_VAR
     IF go THEN
-        p(Enable := enable, Host := '127.0.0.1', Port := port, Timeout := T#2s, RetryTime := T#24h,
+        p(Enable := enable, Host := '127.0.0.1', Port := port, Timeout := T#5s, RetryTime := T#24h,
           RxBuffer := rx, TxBuffer := tx);
     END_IF;
     IF go_plain THEN
-        plain(Enable := enable, Host := '127.0.0.1', Port := port, Timeout := T#2s, RetryTime := T#24h,
+        plain(Enable := enable, Host := '127.0.0.1', Port := port, Timeout := T#5s, RetryTime := T#24h,
               RxBuffer := rx2, TxBuffer := tx2);
     END_IF;
 END_PROGRAM
