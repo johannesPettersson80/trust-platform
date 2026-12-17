@@ -118,7 +118,7 @@ fn an_install_runs_its_steps_in_order_and_ends_with_the_runtimes_endpoint_and_to
         computer.script_heads(),
         [
             String::from("echo @releases"),
-            String::from("if [ ! -x '/opt/trust/releases/0.46.0'/trust-runtime ]; then"),
+            String::from("install -d -o root -g root -m 0755 /opt/trust /opt/trust/releases"),
             String::from("if [ -e '/var/opt/trust/plc' ]; then echo \"exists\"; exit 3; fi"),
             String::from(
                 "runuser -u trust -- /usr/local/bin/trust-runtime tls generate --project \
@@ -359,6 +359,53 @@ fn a_taken_name_and_another_release_are_refused_before_anything_is_written() {
 }
 
 #[test]
+fn a_trust_runtime_installed_by_hand_is_refused_before_anything_is_written() {
+    // TARGET-11, "The package": a computer whose /usr/local/bin/trust-runtime is no link to a
+    // release, as on G553 lane F's board (the binary copied there by hand, with
+    // /opt/trust/releases/runtime), is refused at the check by the install and by the update,
+    // and the removal leaves the file. Catches an install that puts its link over the binary, so
+    // that the board's own service runs another release at its next start.
+    let mut computer = Computer::beaglebone();
+    computer.inventory = String::from(
+        "@releases\nruntime\n@link\n/usr/local/bin/trust-runtime\n@runtimes\n@active\n@web\n\
+         @end\n",
+    );
+    let refusal = Failure {
+        step: Step::Check,
+        error: String::from(
+            "192.168.7.2 has a trust-runtime that these tools did not install \
+             (/usr/local/bin/trust-runtime); stop its service and remove it, then try again",
+        ),
+    };
+    let mut connector = connector(computer);
+    let mut tools = FakeTools::new();
+    let mut person = person();
+    assert_eq!(
+        install(&mut connector, &mut tools, &mut person, &target(), "plc"),
+        Err(refusal.clone())
+    );
+    assert_eq!(started(&person), [Step::Connect, Step::SignIn, Step::Check]);
+    assert_eq!(
+        update(&mut connector, &mut tools, &mut self::person(), &target()),
+        Err(refusal)
+    );
+    assert!(!connector.computer.borrow().wrote_anything());
+    assert_eq!(
+        remove(
+            &mut connector,
+            &mut tools,
+            &mut self::person(),
+            &target(),
+            false
+        ),
+        Ok(Event::Removed)
+    );
+    let computer = connector.computer.borrow();
+    let script = &computer.root_scripts.last().unwrap().1;
+    assert!(!script.contains("/usr/local/bin/trust-runtime"), "{script}");
+}
+
+#[test]
 fn a_further_runtime_takes_the_lowest_free_port_above_9901() {
     let mut computer = Computer::beaglebone();
     computer.inventory = String::from(
@@ -418,7 +465,7 @@ fn a_package_that_arrives_changed_is_never_unpacked() {
 fn a_package_of_another_version_is_not_put_in_place() {
     let mut computer = Computer::beaglebone();
     computer.answers.push((
-        "tar -xzf",
+        "tar --no-same-owner --no-same-permissions -xzf",
         VecDeque::from([failed(4, "trust-runtime 0.45.0\n")]),
     ));
     let mut connector = connector(computer);

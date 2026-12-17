@@ -108,6 +108,10 @@ pub struct Inventory {
     pub releases: Vec<String>,
     /// The release whose `trust-runtime` the link points to.
     pub current: Option<String>,
+    /// Whether `/usr/local/bin/trust-runtime` is there and is not the link to a release: a
+    /// `trust-runtime` that these tools did not install, such as one installed by hand, which the
+    /// install and the update refuse to put a link over.
+    pub installed_otherwise: bool,
     /// The runtimes, the folders of `/var/opt/trust` that hold a `runtime.toml`, each with the
     /// port of its `tls://` or `tcp://` control endpoint when it names one.
     pub runtimes: Vec<(String, Option<u16>)>,
@@ -123,7 +127,8 @@ pub const INVENTORY_COMMAND: &str = "\
 echo @releases
 ls -1 /opt/trust/releases 2>/dev/null
 echo @link
-readlink /usr/local/bin/trust-runtime 2>/dev/null
+if [ -L /usr/local/bin/trust-runtime ]; then readlink /usr/local/bin/trust-runtime
+elif [ -e /usr/local/bin/trust-runtime ]; then echo /usr/local/bin/trust-runtime; fi
 echo @runtimes
 for folder in /var/opt/trust/*/; do
   if [ -f \"${folder}runtime.toml\" ]; then
@@ -164,6 +169,7 @@ impl Inventory {
                 "releases" if is_release_version(line) => {
                     inventory.releases.push(line.to_string());
                 }
+                // The link's target, or the path itself for a file that is no link.
                 "link" => {
                     inventory.current = line
                         .strip_prefix(RELEASES)
@@ -171,6 +177,7 @@ impl Inventory {
                         .and_then(|rest| rest.strip_suffix("/trust-runtime"))
                         .filter(|version| is_release_version(version))
                         .map(str::to_string);
+                    inventory.installed_otherwise = inventory.current.is_none();
                 }
                 "runtimes" => {
                     let (name, endpoint) = line.split_once(' ').unwrap_or((line, ""));
@@ -275,7 +282,10 @@ fn version_key(version: &str) -> Vec<u64> {
 /// folder, writes what it printed on its error output and exits with [`VERSION_STATUS`]. With
 /// `link`, it points the link at the release: an install does, an update switches it with
 /// [`switch_script`]. It makes the user `trust` with the groups of the serial ports and GPIO lines
-/// where they exist, the projects' folder, and the unit.
+/// where they exist, the projects' folder, and the unit. A release belongs to root, whoever packed
+/// the package: `/opt/trust` and its releases' folder are made root's with mode `0755`, also where
+/// they were made by hand, and the package is unpacked with `umask 022` and without its owners and
+/// modes, so that no other user can change the runtime that the services run.
 ///
 /// # Panics
 ///
@@ -295,10 +305,12 @@ pub fn install_software_script(version: &str, package: &str, stage: &str, link: 
     };
     format!(
         "set -eu\n\
+         umask 022\n\
+         install -d -o root -g root -m 0755 /opt/trust {RELEASES}\n\
          if [ ! -x {release}/trust-runtime ]; then\n\
          \x20 rm -rf -- {unpacking}\n\
          \x20 mkdir -p {unpacking}\n\
-         \x20 tar -xzf {package} -C {unpacking}\n\
+         \x20 tar --no-same-owner --no-same-permissions -xzf {package} -C {unpacking}\n\
          \x20 printed=$({unpacking}/trust-runtime --version 2>&1 || true)\n\
          \x20 if [ \"$printed\" != {expected} ]; then\n\
          \x20   rm -rf -- {unpacking}\n\
@@ -445,7 +457,8 @@ pub fn prune_script(inventory: &Inventory, keep: &[&str]) -> String {
 
 /// The script, run as root, of a removal: it stops and disables every runtime, removes the unit,
 /// the install's releases and the link, and with `delete_projects` the projects, their retained
-/// values and the user `trust`. Only paths that Rust checked are removed.
+/// values and the user `trust`. Only paths that Rust checked are removed, and a `trust-runtime`
+/// that the install did not put there stays.
 #[must_use]
 pub fn remove_script(inventory: &Inventory, delete_projects: bool) -> String {
     let mut script = String::from("set -eu\n");
@@ -457,7 +470,9 @@ pub fn remove_script(inventory: &Inventory, delete_projects: bool) -> String {
         }
     }
     script.push_str(&format!("rm -f -- {UNIT_FILE}\nsystemctl daemon-reload\n"));
-    script.push_str(&format!("if [ -L {LINK} ]; then rm -f -- {LINK}; fi\n"));
+    if inventory.current.is_some() {
+        script.push_str(&format!("if [ -L {LINK} ]; then rm -f -- {LINK}; fi\n"));
+    }
     for release in &inventory.releases {
         if is_release_version(release) {
             script.push_str(&format!(

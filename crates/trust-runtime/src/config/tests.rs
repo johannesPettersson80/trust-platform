@@ -1839,5 +1839,6 @@ fn runtime_schema_reads_the_hmi_access_section() {
 }
 
 mod hang_action_tests;
+mod programless_project_tests;
 mod statement_budget_tests;
 mod tls_control_endpoint_tests;

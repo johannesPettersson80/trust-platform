@@ -9,6 +9,7 @@ fn inventory(releases: &[&str], runtimes: &[(&str, Option<u16>)]) -> Inventory {
     Inventory {
         releases: releases.iter().map(|release| release.to_string()).collect(),
         current: releases.last().map(|release| release.to_string()),
+        installed_otherwise: false,
         runtimes: runtimes
             .iter()
             .map(|(name, port)| (name.to_string(), *port))
@@ -34,6 +35,7 @@ fn the_inventory_reads_the_releases_the_link_and_each_runtimes_port() {
     let read = Inventory::parse(output);
     assert_eq!(read.releases, ["0.45.0", "0.46.0"]);
     assert_eq!(read.current.as_deref(), Some("0.46.0"));
+    assert!(!read.installed_otherwise);
     assert_eq!(
         read.runtimes,
         [
@@ -54,6 +56,38 @@ fn the_inventory_reads_the_releases_the_link_and_each_runtimes_port() {
             (String::from("old"), None),
         ]
     );
+}
+
+#[test]
+fn a_trust_runtime_that_is_no_link_to_a_release_was_installed_otherwise() {
+    // TARGET-11, "The package": the link is `/usr/local/bin/trust-runtime` to a release's
+    // `trust-runtime`; anything else there was not installed by these tools. The inventory prints
+    // the link's target, or the path itself for a file that is no link (G553 lane F's board: a
+    // binary copied there by hand beside `releases/runtime`). Catches an inventory that takes a
+    // file there for no truST, so that the install puts its link over it.
+    let read = |link: &str| {
+        Inventory::parse(&format!(
+            "@releases\nruntime\n@link\n{link}\n@runtimes\n@active\n@web\n@end\n"
+        ))
+    };
+    for link in [
+        "/usr/local/bin/trust-runtime",
+        "/home/debian/trust-runtime",
+        "/opt/trust/releases/runtime/trust-runtime",
+        "trust-runtime-0.45.0",
+    ] {
+        let inventory = read(link);
+        assert!(inventory.installed_otherwise, "{link}");
+        assert_eq!(inventory.current, None, "{link}");
+        assert!(inventory.releases.is_empty(), "{link}");
+    }
+    let tools = read("/opt/trust/releases/0.45.0/trust-runtime");
+    assert!(!tools.installed_otherwise);
+    assert_eq!(tools.current.as_deref(), Some("0.45.0"));
+    // Nothing at the path: no truST, and nothing to refuse.
+    let none = Inventory::parse("@releases\n@link\n@runtimes\n@active\n@web\n@end\n");
+    assert!(!none.installed_otherwise);
+    assert_eq!(none.current, None);
 }
 
 #[test]
@@ -111,7 +145,8 @@ fn the_software_script_unpacks_links_and_prepares_the_service() {
     for expected in [
         "set -eu",
         "if [ ! -x '/opt/trust/releases/0.46.0'/trust-runtime ]; then",
-        "  tar -xzf '/home/debian/.trust-install/trust-runtime-linux-armhf.tar.gz' -C \
+        "  tar --no-same-owner --no-same-permissions -xzf \
+         '/home/debian/.trust-install/trust-runtime-linux-armhf.tar.gz' -C \
          '/opt/trust/releases/.0.46.0.new'",
         "  mv -- '/opt/trust/releases/.0.46.0.new' '/opt/trust/releases/0.46.0'",
         "ln -sfn '/opt/trust/releases/0.46.0'/trust-runtime /usr/local/bin/trust-runtime",
@@ -127,6 +162,44 @@ fn the_software_script_unpacks_links_and_prepares_the_service() {
         );
     }
     assert!(script.contains("useradd --system --user-group --home-dir /var/opt/trust"));
+}
+
+#[test]
+fn a_release_belongs_to_root_whoever_packed_the_package() {
+    // TARGET-11, "What is installed": a release belongs to root. The release workflow packs the
+    // package on its runner, whose uid another user can have on the computer, and a computer set
+    // up by hand can have an `/opt/trust` of its user's (17 December 2026, checklist G767: on the
+    // BeagleBone the release came out owned by uid 1000 and writable by its group). So the script
+    // sets `umask 022` and makes `/opt/trust` and `/opt/trust/releases` root's, mode 0755, before
+    // it unpacks, and it unpacks without the package's owners and modes, for an install and an
+    // update alike. Catches a plain `tar -xzf`, which as root keeps the archive's owners and modes,
+    // and folders of another owner left as they were.
+    for link in [true, false] {
+        let script =
+            install_software_script("0.46.0", "trust-runtime-linux-armhf.tar.gz", STAGE, link);
+        let lines: Vec<&str> = script.lines().collect();
+        assert_eq!(
+            lines[..3],
+            [
+                "set -eu",
+                "umask 022",
+                "install -d -o root -g root -m 0755 /opt/trust /opt/trust/releases",
+            ],
+            "{script}"
+        );
+        let unpacks: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|line| line.contains("tar "))
+            .collect();
+        assert_eq!(
+            unpacks,
+            ["  tar --no-same-owner --no-same-permissions -xzf \
+                 '/home/debian/.trust-install/trust-runtime-linux-armhf.tar.gz' -C \
+                 '/opt/trust/releases/.0.46.0.new'"],
+            "{script}"
+        );
+    }
 }
 
 #[test]
@@ -272,6 +345,17 @@ fn a_removal_keeps_the_projects_unless_asked_and_removes_only_checked_paths() {
         .lines()
         .any(|line| line == "rm -rf -- /var/opt/trust"));
     assert!(delete.contains("userdel trust"));
+    // TARGET-11, "The package": the removal leaves a `trust-runtime` that the install did not put
+    // there. Catches a removal that deletes a binary installed by hand.
+    let otherwise = Inventory {
+        current: None,
+        installed_otherwise: true,
+        ..inventory(&[], &[])
+    };
+    for delete_projects in [false, true] {
+        let script = remove_script(&otherwise, delete_projects);
+        assert!(!script.contains("/usr/local/bin/trust-runtime"), "{script}");
+    }
 }
 
 #[test]

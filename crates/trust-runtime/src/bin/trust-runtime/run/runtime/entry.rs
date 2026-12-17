@@ -25,7 +25,8 @@ pub fn run_runtime(
         mut runtime,
         sources,
         ide_shell_mode,
-    } = load_runtime(project, config, runtime_root)?;
+        missing_program,
+    } = load_runtime_to_run(project, config, runtime_root)?;
     let backend_source = execution_backend_source(bundle.as_ref());
 
     let simulation_requested = simulation;
@@ -112,7 +113,10 @@ pub fn run_runtime(
         });
     }
 
-    start_program(&mut runtime, bundle.as_ref(), &wiring, restart_mode)?;
+    match &missing_program {
+        Some(reason) => attach_without_program(&mut runtime, &wiring, reason),
+        None => start_program(&mut runtime, bundle.as_ref(), &wiring, restart_mode)?,
+    }
     let mut openot_persistence = bundle
         .as_ref()
         .map(start_openot_persistence_service)
@@ -211,6 +215,15 @@ pub fn run_runtime(
         .with_start_gate(start_gate.clone())
         .with_hang_action(hang_action)
         .with_program_loader(program_reload.into_loader());
+    // A resource without a program waits Stopped for the first `restart` after an installation.
+    // The program files whose image the launch refused stay in the folder, and only other files
+    // are a program installed since (specification 34, STATE-08).
+    if let Some(reason) = &missing_program {
+        let refused = bundle
+            .as_ref()
+            .and_then(|bundle| trust_runtime::deployment::program_files_identity(&bundle.root));
+        runner = runner.without_program(reason.as_str(), refused);
+    }
     if simulation_enabled {
         runner = runner.with_simulation_speed(
             SimulationSpeed::new(simulation_time_scale),

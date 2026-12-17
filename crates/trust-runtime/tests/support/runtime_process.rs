@@ -160,6 +160,7 @@ pub fn hold_for(window: Duration) {
 
 /// Describes a project copy and the runtime settings a test needs. Settings left unset keep the
 /// example's own runtime.toml values.
+#[derive(Default)]
 pub struct ExampleRuntime {
     example: &'static str,
     /// The project's files as a tutorial writes them, each a path under the project folder and its
@@ -177,6 +178,7 @@ pub struct ExampleRuntime {
     occupy_web_port: bool,
     reserve_mesh_port: bool,
     keep_discovery: bool,
+    without_program: bool,
 }
 
 impl ExampleRuntime {
@@ -184,19 +186,7 @@ impl ExampleRuntime {
     pub fn new(example: &'static str) -> Self {
         Self {
             example,
-            written: Vec::new(),
-            libraries: Vec::new(),
-            source_edits: Vec::new(),
-            added_files: Vec::new(),
-            mode: None,
-            debug_enabled: None,
-            start_paused: None,
-            play_args: Vec::new(),
-            web_enabled: false,
-            store: false,
-            occupy_web_port: false,
-            reserve_mesh_port: false,
-            keep_discovery: false,
+            ..Self::default()
         }
     }
 
@@ -282,6 +272,13 @@ impl ExampleRuntime {
         self
     }
 
+    /// Starts the copy unbuilt with `trust-runtime run`, as a computer's service starts before its
+    /// first deployment (specification 11 §6.8); `play` would build the folder first.
+    pub fn without_a_program(mut self) -> Self {
+        self.without_program = true;
+        self
+    }
+
     /// Runs the project as a program store's `current` bundle (specification 34 §11.2): the built
     /// project becomes `store/bundles/first`, and the runtime starts on the link `store/current`.
     /// Unix only, because the store's links are symbolic links.
@@ -306,6 +303,7 @@ impl ExampleRuntime {
             web_port: None,
             mesh_port: None,
             token: String::new(),
+            without_program: self.without_program,
         };
         if self.written.is_empty() {
             let source = join_relative(&repo_root(), &format!("examples/{}", self.example));
@@ -337,7 +335,9 @@ impl ExampleRuntime {
             TOKEN_COUNTER.fetch_add(1, Ordering::Relaxed)
         );
         self.assign_ports(&mut runtime);
-        runtime.build();
+        if !self.without_program {
+            runtime.build();
+        }
         if self.store {
             runtime.move_into_store();
         }
@@ -404,6 +404,8 @@ pub struct Runtime {
     /// The reserved loopback port of the mesh (`ExampleRuntime::reserve_mesh_port`).
     mesh_port: Option<u16>,
     token: String,
+    /// `trust-runtime run` starts the copy, which holds no program (`without_a_program`).
+    without_program: bool,
 }
 
 /// What `prove_counter_write` established: the first snapshot the write changed, and the scan
@@ -464,10 +466,10 @@ impl Runtime {
         let stdout = File::create(self.root.join("runtime.stdout.log")).expect("stdout log");
         let stderr = File::create(self.root.join("runtime.stderr.log")).expect("stderr log");
         let child = trust_runtime_command()
-            .arg("play")
+            .arg(if self.without_program { "run" } else { "play" })
             .arg("--project")
             .arg(&self.project)
-            .arg("--no-console")
+            .args((!self.without_program).then_some("--no-console"))
             .args(args)
             .env_remove("TRUST_CTL_TOKEN")
             .stdin(Stdio::null())

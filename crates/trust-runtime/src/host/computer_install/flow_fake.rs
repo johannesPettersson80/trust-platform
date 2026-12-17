@@ -84,14 +84,15 @@ impl Computer {
         }
     }
 
-    /// The root scripts that ran, each by its first line that is not `set -eu`.
+    /// The root scripts that ran, each by its first command: its first line after the shell's
+    /// settings `set -eu` and `umask 022`.
     pub fn script_heads(&self) -> Vec<String> {
         self.root_scripts
             .iter()
             .map(|(_, script)| {
                 script
                     .lines()
-                    .find(|line| *line != "set -eu")
+                    .find(|line| !matches!(*line, "set -eu" | "umask 022"))
                     .unwrap_or_default()
                     .to_string()
             })

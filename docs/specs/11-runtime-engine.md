@@ -3210,10 +3210,25 @@ Production runtimes are started via the CLI (`trust-runtime run`) using a **proj
 - Loading the program image (`program.tpi`) that `trust-runtime build` wrote and admitting it on
   this computer, with the statement budget of `[resource] max_statements_per_scan` and the trusted
   keys of the computer's `device.toml` (specification 44 §8.8, §10.2, §5.11). A project without
-  `program.tpi` is refused with "missing program.tpi at <path> (run `trust-runtime build` to build
-  the project)", and one that holds only the bytecode engine's `program.stbc` with "the project
-  holds program.stbc of the bytecode engine, which this runtime does not run: rebuild the project
-  with `trust-runtime build --project <dir>`".
+  `program.tpi` starts without a program, as a chip without an installed program does
+  (specification 34 STATE-08): the control endpoint, the web UI and the process's other services
+  run, `status` reports `stopped` without a fault, `program.active` answers `null`, and `restart`
+  is refused with `resource_not_running` and `no installed program: <reason>` until
+  `program.install` installs a program (specification 34 §11.2), which the next `restart` starts as
+  it starts the installed program after a `shutdown`. The reason is "missing program.tpi at <path>
+  (run `trust-runtime build` to build the project)", and for a project that holds only the bytecode
+  engine's `program.stbc` "the project holds program.stbc of the bytecode engine, which this
+  runtime does not run: rebuild the project with `trust-runtime build --project <dir>`". A
+  `program.tpi` that the computer refuses, by the deployment record beside it or by the image's
+  admission (specification 44 §10.2), starts the same way, as a chip's boot that refuses its program
+  does (specification 34 §5.1, STATE-08), with the refusal as the reason, for example "the program
+  image: the program was built with another program library (<image's hash>), this runtime has
+  trust-plc-lib <version> (<hash>): rebuild the project with this release's toolchain" for a program
+  that an update of truST left in its folder; the launch neither ends nor runs the refused program,
+  and leaves the folder's program, record and retain file as they are. So a computer that truST was
+  installed on over SSH (specification 34 TARGET-11) runs its runtime before the first deployment
+  and after an update. The commands that check or copy a project, `validate`, `deploy` and
+  the registry's, refuse such a project with the same reason.
 - Loading runtime configuration (`runtime.toml`).
 - Initializing I/O drivers (`io.toml` or system IO config).
 - Initializing retain storage (if configured).
@@ -3924,7 +3939,10 @@ action, so `ctl install --endpoint serial:///dev/ttyACM0 program.trsta` and `ctl
 serial:///dev/ttyACM0 install program.trsta` are the same command.
 
 `ctl install <container> [--restart cold|warm] [--accept-broken-bindings]` installs a program
-on a chip and on a computer alike (specification 34, §11.2 and PORT-05). `<container>` is a
+on a chip and on a computer alike (specification 34, §11.2 and PORT-05). On both, the program
+runs with the project's configuration that the container's record carries: a computer writes it
+into its project's `runtime.toml` and `io.toml` and keeps its own endpoint, token and services
+(specification 34 §11.2, "A computer takes the project's configuration"). `<container>` is a
 file that holds a `TRSTA002` container. The command sends `transfer.begin {bytes, sha256}` with
 the file's length and SHA-256; one `transfer.part {transfer, offset, data, crc32}` for each
 part of the `part_bytes` that begin's reply names (4,096 bytes, and the last part is the rest),
