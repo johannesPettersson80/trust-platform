@@ -100,7 +100,7 @@ pub(in crate::native) fn qualified(
     name
 }
 
-fn arguments(node: &SyntaxNode) -> Vec<Arg> {
+pub(super) fn arguments(node: &SyntaxNode) -> Vec<Arg> {
     let Some(list) = node
         .children()
         .find(|child| child.kind() == SyntaxKind::ArgList)
@@ -474,7 +474,7 @@ impl<'a> Lowerer<'_, 'a> {
                 }
                 // Read now, so that a later actual's call does not change what this one passed.
                 (kind, Some(arg)) if super::is_scalar(kind) => {
-                    let value = self.scalar_to(&arg.value, ty)?;
+                    let value = self.scalar_to_input(&arg.value, ty, param.type_id)?;
                     self.bind(&value)
                 }
                 (_, Some(arg)) => self.aggregate(&arg.value, ty)?.reference(),
@@ -535,6 +535,7 @@ impl<'a> Lowerer<'_, 'a> {
                 kind if super::is_scalar(&kind) => {
                     let value = self.load(&place);
                     let value = self.convert(&target, &value, place.ty, destination.ty)?;
+                    let value = self.narrowed_output(&target, &destination, value);
                     self.store_scalar(&destination, &value);
                 }
                 Kind::Str(_) => self.line(&format!(

@@ -110,28 +110,22 @@ fn context() -> Cx {
 }
 
 /// The fault and its numbers of a dereference as `T` of the reference to the bytes of
-/// `Texts::text` from its byte `char_index`.
-fn deref_outcome<T: Plain>(char_index: u16) -> (u32, [i64; 3]) {
+/// `Texts::text` from its byte `position`.
+fn deref_outcome<T: Plain>(position: u32) -> (u32, [i64; 3]) {
     let mut words = [0u64; 2];
     let mut cx = context();
     cx.set_area(AREA_GLOBALS, words.as_mut_ptr().cast(), 16);
     let result = run(&raw mut cx, |cx, areas| {
         let texts: &Texts = areas.view(cx, AREA_GLOBALS)?;
         let bytes = areas.refer_text_bytes(cx, texts.text.view(), 0)?;
-        let _: &T = areas.deref(
-            cx,
-            &RefValue {
-                char_index,
-                ..bytes
-            },
-        )?;
+        let _: &T = areas.deref(cx, &RefValue { position, ..bytes })?;
         Ok(())
     });
     (result, cx.fault.detail)
 }
 
 /// A string's bytes are named by a reference to the whole string, its length and its bytes, from
-/// the byte `char_index` (specification 44 §7.3): `text`, a `STRING[5]` after a 2-byte `count`,
+/// the byte `position` (specification 44 §7.3): `text`, a `STRING[5]` after a 2-byte `count`,
 /// lies at offset 2 and spans 2 + 5 = 7 bytes, without the byte that rounds its size up to 8. A byte
 /// or an array of bytes from that byte is reached through it as far as the string's bytes go; an
 /// array of 6 from byte 0 (5 bytes there), an array of 2 from byte 4 (1 byte there) and a
@@ -151,7 +145,7 @@ fn a_reference_to_a_strings_bytes_names_the_string_and_reaches_its_bytes() {
             RefValue {
                 area: AREA_GLOBALS,
                 kind: RefValue::TEXT_BYTES,
-                char_index: 0,
+                position: 0,
                 offset: 2,
                 extent: 7,
                 generation: 1,
@@ -164,7 +158,7 @@ fn a_reference_to_a_strings_bytes_names_the_string_and_reaches_its_bytes() {
         let fifth: &Cell<u8> = areas.deref(
             cx,
             &RefValue {
-                char_index: 4,
+                position: 4,
                 ..bytes
             },
         )?;
@@ -215,7 +209,7 @@ fn a_write_through_the_reference_sets_the_length_of_the_text() {
         areas.bytes_written(cx, &bytes, 5)?;
         assert_eq!(texts.text.len.get(), 5);
         let second = RefValue {
-            char_index: 1,
+            position: 1,
             ..bytes
         };
         let byte: &Cell<u8> = areas.deref(cx, &second)?;
@@ -229,16 +223,16 @@ fn a_write_through_the_reference_sets_the_length_of_the_text() {
 
 /// The fault and its numbers of a reference to the bytes of `Texts::text`, a `STRING[5]`, from its
 /// byte `first`, and the reference's index when it is taken.
-fn refer_outcome(first: i64) -> (u32, [i64; 3], u16) {
+fn refer_outcome(first: i64) -> (u32, [i64; 3], u32) {
     let mut words = [0u64; 2];
     let mut cx = context();
     cx.set_area(AREA_GLOBALS, words.as_mut_ptr().cast(), 16);
-    let mut index = u16::MAX;
+    let mut index = u32::MAX;
     let result = run(&raw mut cx, |cx, areas| {
         let texts: &Texts = areas.view(cx, AREA_GLOBALS)?;
         index = areas
             .refer_text_bytes(cx, texts.text.view(), first)?
-            .char_index;
+            .position;
         Ok(())
     });
     (result, cx.fault.detail, index)
@@ -253,6 +247,6 @@ fn a_reference_to_a_strings_byte_names_it_from_zero_within_the_capacity() {
     assert_eq!(refer_outcome(0), (0, [0, 0, 0], 0));
     assert_eq!(refer_outcome(4), (0, [0, 0, 0], 4));
     let out = FaultCode::IndexOutOfBounds as u32;
-    assert_eq!(refer_outcome(-1), (out, [-1, 0, 4], u16::MAX));
-    assert_eq!(refer_outcome(5), (out, [5, 0, 4], u16::MAX));
+    assert_eq!(refer_outcome(-1), (out, [-1, 0, 4], u32::MAX));
+    assert_eq!(refer_outcome(5), (out, [5, 0, 4], u32::MAX));
 }

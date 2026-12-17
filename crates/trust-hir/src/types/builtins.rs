@@ -22,6 +22,22 @@ impl TypeRegistry {
         self.register_builtin(TypeId::WORD, "WORD", Type::Word);
         self.register_builtin(TypeId::DWORD, "DWORD", Type::DWord);
         self.register_builtin(TypeId::LWORD, "LWORD", Type::LWord);
+        // CODESYS's integers as wide as an address, checked as the 64-bit types of a computer
+        // (specification 02 section 1, "Address-Width Integers"): aliases that keep their names.
+        for (id, name, target) in [
+            (TypeId::XINT, "__XINT", TypeId::LINT),
+            (TypeId::UXINT, "__UXINT", TypeId::ULINT),
+            (TypeId::XWORD, "__XWORD", TypeId::LWORD),
+        ] {
+            self.register_builtin(
+                id,
+                name,
+                Type::Alias {
+                    name: name.into(),
+                    target,
+                },
+            );
+        }
         self.register_builtin(TypeId::TIME, "TIME", Type::Time);
         self.register_builtin(TypeId::LTIME, "LTIME", Type::LTime);
         self.register_builtin(TypeId::DATE, "DATE", Type::Date);

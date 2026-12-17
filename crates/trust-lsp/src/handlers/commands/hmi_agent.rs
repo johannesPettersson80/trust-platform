@@ -11,6 +11,11 @@
 //! context, library and inspection answers (`queries`, `query_metadata`), and the operations of the
 //! authoring commands (`service`, `review_apply`).
 //!
+//! A page is laid out for a viewport as the display lays it out (specification 39, §4 item 5):
+//! `adaptive` for a tablet or a desktop window and `adaptive_phone` for a phone display, with what
+//! they share (`adaptive_shared`), the labels of controls (`control_labels`), the touch areas
+//! (`touch`) and the width of text (`text_measure`, over the font's table in `font_metrics`).
+//!
 //! The named simulator sessions and their journeys (AT-08) run here too: the session commands
 //! (`simulator_commands`), the sessions (`simulator_sessions`), the draft a journey exercises
 //! (`simulator_draft`), the journey (`simulator_journey`) and its transport
@@ -91,10 +96,16 @@ mod object_rules;
 mod pipe_rules;
 
 mod adaptive;
+mod adaptive_phone;
+mod adaptive_shared;
+mod control_labels;
+mod font_metrics;
 mod geometry_quality;
 mod ports;
 mod routes;
 mod routing_quality;
+mod text_measure;
+mod touch;
 
 mod documents;
 mod draft_records;

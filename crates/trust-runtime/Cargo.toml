@@ -16,9 +16,11 @@ trust-syntax = { workspace = true, optional = true }
 trust-hir = { workspace = true, optional = true }
 trust-ide = { workspace = true, optional = true }
 trust-plcopen = { workspace = true, optional = true }
+trust-enip = { workspace = true, optional = true }
 trust-ads-core = { workspace = true, optional = true }
 trust-tcads-native = { workspace = true, optional = true }
 trust-ads-server = { workspace = true, optional = true }
+trust-s7 = { workspace = true, optional = true }
 trust-runtime-core = { workspace = true, default-features = false, features = ["std"] }
 trust-runtime-services = { workspace = true, optional = true }
 # The critical section of a computer, which the compiled cycle's measured heap
@@ -181,6 +183,11 @@ name = "trust-bundle-gen"
 path = "src/bin/trust-bundle-gen.rs"
 required-features = ["full"]
 
+[[example]]
+name = "enip_simulator"
+path = "examples/enip_simulator.rs"
+required-features = ["full"]
+
 [features]
 default = [
     "development",
@@ -198,8 +205,10 @@ full = [
     "dep:trust-hir",
     "dep:trust-ide",
     "dep:trust-plcopen",
+    "dep:trust-enip",
     "dep:trust-ads-core",
     "dep:trust-tcads-native",
+    "dep:trust-s7",
     # A computer runs compiled programs with the chips' compiled cycle (specification 44 §8.8).
     "dep:trust-runtime-services",
     "dep:critical-section",

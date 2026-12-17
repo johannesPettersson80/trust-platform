@@ -16,6 +16,8 @@ the runtime tells you why a connection failed.
 - When the device goes away, `ErrorID` and `LastError` say why, and the block connects again by
   itself every `RetryTime`. `Comm.Link` raises an alarm after its delay, and
   `trust-runtime ctl events` keeps the connection's history.
+- `trust-runtime ctl diagnose` tests a link step by step, from the allow list to a test connection,
+  and names the cause in one sentence.
 
 ## What you need
 
@@ -168,6 +170,26 @@ the runtime tells you why a connection failed.
     Every 2 s the station tries again, and since nothing listens on the port, the computer refuses
     the connection. `Detail` counts the attempts and says when the next one comes.
 
+    Ask the runtime what fails, step by step:
+
+    ```text
+    trust-runtime ctl --project . diagnose tcp:Station.Scale
+    ```
+
+    ```text
+    list        ok        0 ms  allowed by "127.0.0.1:4001"
+    route       ok        0 ms  127.0.0.1 from 127.0.0.1
+    port        failed    0 ms  connection refused by 127.0.0.1:4001 (os error 111)
+    connection  failed    0 ms  Failed · 127.0.0.1:4001, attempt 2, next in 1 s; connection refused by 127.0.0.1:4001 (os error 111); 1 connection, 4 failures, 742 B in, 162 B out
+    Nothing listens on port 4001 of 127.0.0.1: the host refused the test connection in 0 ms.
+    ```
+
+    The diagnosis takes the address and port that the station tries. `runtime.toml` allows them,
+    and this computer reaches the address. Then the diagnosis makes a test connection to the port,
+    which it would close at once, and the computer refuses it. The station's own connection is not
+    open: its line gives the link's state, its latest error and its counters. The last line names
+    the cause, and the command ends with 1, since a step failed.
+
 9. 10 s after the scale went away, the link's alarm comes:
 
     ```text
@@ -284,6 +306,15 @@ down.
     ```text
     Station.Scale.ErrorID : Comm.SocketError = "NotAllowed"
     Station.Scale.LastError : STRING[120] = "not allowed: 127.0.0.1:4001 is not in [runtime.sockets] connect"
+    ```
+
+  `trust-runtime ctl --project . diagnose tcp:Station.Scale` names the entry to add. It finds no
+  route and makes no test connection, since the list does not allow the address:
+
+    ```text
+    list        failed    0 ms  not allowed: 127.0.0.1:4001 is not in [runtime.sockets] connect
+    connection  failed    0 ms  Failed · 127.0.0.1:4001, attempt 4, next in 1 s; not allowed: 127.0.0.1:4001 is not in [runtime.sockets] connect; 0 connections, 4 failures, 0 B in, 0 B out
+    [runtime.sockets] connect does not allow 127.0.0.1:4001; add "127.0.0.1:4001" to it.
     ```
 
 - Play the scale yourself, on Linux or macOS: switch the simulated scale off

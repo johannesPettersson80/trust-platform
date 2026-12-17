@@ -90,6 +90,9 @@ impl TokenKind {
                 | Self::KwCatchDunder
                 | Self::KwFinallyDunder
                 | Self::KwEndTryDunder
+                | Self::KwXIntDunder
+                | Self::KwUXIntDunder
+                | Self::KwXWordDunder
                 | Self::KwIf
                 | Self::KwThen
                 | Self::KwElsif
@@ -206,6 +209,9 @@ impl TokenKind {
                 | Self::KwWord
                 | Self::KwDWord
                 | Self::KwLWord
+                | Self::KwXIntDunder
+                | Self::KwUXIntDunder
+                | Self::KwXWordDunder
                 | Self::KwTime
                 | Self::KwLTime
                 | Self::KwDate

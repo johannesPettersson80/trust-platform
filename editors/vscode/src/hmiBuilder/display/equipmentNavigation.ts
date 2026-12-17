@@ -40,17 +40,18 @@ export async function equipmentDestination(host: DisplayHost, equipment: string)
   return undefined;
 }
 
-/** A brief, non-alarm outline on the destination, maintained across live redraws. */
+/** A brief, non-alarm outline on the destination, maintained across live redraws. `id` is the
+ * object the runtime's answer to the link asked to outline (§11.2 item 4); the display reads
+ * nothing of the address itself. */
 export class EquipmentFocus {
-  private readonly id: string | null;
   private readonly expires: number;
   private scrolled = false;
 
   constructor(
     private readonly host: DisplayHost,
     redraw: () => void,
+    private readonly id: string | undefined,
   ) {
-    this.id = new URLSearchParams(host.location.search ?? "").get("focus");
     this.expires = host.now() + 5000;
     if (this.id) host.later(5000, redraw);
   }

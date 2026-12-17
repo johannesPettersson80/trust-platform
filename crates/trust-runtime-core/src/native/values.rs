@@ -18,6 +18,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use smol_str::SmolStr;
+use trust_plc_abi::RefValue;
 
 use super::image::{
     type_kind as kind, Image, MemberDetail, SectionId, Table, TypeRecord, MEMBER_ALIAS,
@@ -778,13 +779,13 @@ fn decode<A: AreaBytes + ?Sized>(
 /// The reference, pointer or interface value at `offset` of `area` (specification 44 §7.3):
 /// `NULL`, or the variable it names by its area, its offset and the generation it was taken in.
 fn decode_reference<A: AreaBytes + ?Sized>(area: &A, offset: usize) -> Result<Value, RuntimeError> {
-    let mut bytes = [0u8; 16];
+    let mut bytes = [0u8; RefValue::SIZE];
     read(area, offset, &mut bytes)?;
-    // The `RefValue`'s area and kind lead; its offset follows at 4 and its generation at 12.
-    if bytes[1] == 0 {
+    let held = RefValue::from_bytes(&bytes);
+    if held.kind == RefValue::NULL {
         return Ok(Value::Reference(None));
     }
-    let location = match bytes[0] {
+    let location = match held.area {
         1 => MemoryLocation::Io(IoArea::Input),
         2 => MemoryLocation::Io(IoArea::Output),
         3 => MemoryLocation::Io(IoArea::Memory),
@@ -795,8 +796,8 @@ fn decode_reference<A: AreaBytes + ?Sized>(area: &A, offset: usize) -> Result<Va
     };
     Ok(Value::Reference(Some(ValueRef {
         location,
-        offset: u32_at(&bytes, 4),
-        generation: Generation(u32_at(&bytes, 12)),
+        offset: held.offset,
+        generation: Generation(u32::from(held.generation)),
         path: Vec::new(),
     })))
 }

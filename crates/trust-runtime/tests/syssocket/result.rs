@@ -1,0 +1,182 @@
+//! The two outputs that the runtime writes into a block of the SysSocket layer (specification 49
+//! §14 items 2 and 6): `SockResult`, the code of the block's state and latest error, and
+//! `SockWrites`, how many times the runtime has written the block. A block that is not derived
+//! with them is written as before.
+
+use std::net::TcpListener;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use trust_runtime::harness::TestHarness;
+use trust_runtime::value::Value;
+use trust_runtime_core::sockets::{ConnectEntry, ListenEntry, SocketAllowList};
+
+use super::{free_port, ALARM, COMM};
+
+/// A block derived as the layer derives its own, and a plain one, each called while `go` says so.
+/// Windows reports a refused connection only after it has tried it again, about 2 s, so an attempt
+/// has 5 s; a refusal ends it as soon as the system reports it.
+const PROGRAM: &str = r#"
+FUNCTION_BLOCK Probe EXTENDS Comm.TcpClient
+VAR_OUTPUT
+    SockResult : UDINT;
+    SockWrites : UDINT;
+END_VAR
+    SUPER(RxBuffer := RxBuffer, TxBuffer := TxBuffer);
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    p : Probe;
+    plain : Comm.TcpClient;
+    go : BOOL;
+    go_plain : BOOL;
+    enable : BOOL;
+    port : UINT;
+    rx : ARRAY[0..15] OF BYTE;
+    tx : ARRAY[0..15] OF BYTE;
+    rx2 : ARRAY[0..15] OF BYTE;
+    tx2 : ARRAY[0..15] OF BYTE;
+END_VAR
+    IF go THEN
+        p(Enable := enable, Host := '127.0.0.1', Port := port, Timeout := T#5s, RetryTime := T#24h,
+          RxBuffer := rx, TxBuffer := tx);
+    END_IF;
+    IF go_plain THEN
+        plain(Enable := enable, Host := '127.0.0.1', Port := port, Timeout := T#5s, RetryTime := T#24h,
+              RxBuffer := rx2, TxBuffer := tx2);
+    END_IF;
+END_PROGRAM
+"#;
+
+/// The program, allowed to connect to `port`.
+fn plc(port: u16) -> TestHarness {
+    let mut harness =
+        TestHarness::from_sources(&[ALARM, COMM, PROGRAM]).expect("the program builds");
+    let connect = vec![format!("127.0.0.1:{port}")
+        .parse::<ConnectEntry>()
+        .expect("a connect entry")];
+    let listen: Vec<ListenEntry> = Vec::new();
+    harness
+        .runtime_mut()
+        .set_socket_allow_list(SocketAllowList::new(connect, listen));
+    harness
+}
+
+fn scan(harness: &mut TestHarness) {
+    let result = harness.cycle();
+    assert!(
+        result.errors.is_empty(),
+        "the scan faulted: {:?}",
+        result.errors
+    );
+}
+
+fn udint(harness: &TestHarness, name: &str) -> u32 {
+    match harness.try_get_output(name).expect(name) {
+        Value::UDInt(value) => value,
+        other => panic!("{name} is {other:?}"),
+    }
+}
+
+/// Runs scans, 5 ms apart, until `SockResult` of the probe is `want`, at most 10 s.
+fn until_result(harness: &mut TestHarness, want: u32) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while udint(harness, "p.SockResult") != want {
+        assert!(
+            Instant::now() < until,
+            "SockResult is {want:#x} within 10 s, not {:#x}",
+            udint(harness, "p.SockResult")
+        );
+        thread::sleep(Duration::from_millis(5));
+        scan(harness);
+    }
+}
+
+/// Catches a counter that does not count a write, counts a scan in which the block was not called,
+/// or counts one write twice (§14 item 2): the runtime writes a block the scan after the program
+/// called it, so a block called in scans 1, 2 and 3 has `SockWrites` 0, 1 and 2 at the end of
+/// them; the scan after the last call writes it once more (3), and scans that do not call it do
+/// not write it, so the counter stays 3.
+#[test]
+fn sockwrites_counts_the_writes_of_the_block_and_no_other_scan() {
+    let mut harness = plc(40_000);
+    harness.set_input("go", true);
+    let mut counts = Vec::new();
+    for _ in 0..3 {
+        scan(&mut harness);
+        counts.push(udint(&harness, "p.SockWrites"));
+    }
+    harness.set_input("go", false);
+    for _ in 0..3 {
+        scan(&mut harness);
+        counts.push(udint(&harness, "p.SockWrites"));
+    }
+    assert_eq!(counts, [0, 1, 2, 3, 3, 3]);
+}
+
+/// Catches a result that does not follow the block's state, or that the runtime does not write
+/// (§14 items 2 and 6): a block that is `Disabled` gives `ERR_SOCK_NOTCONNECTED` (16#20E), a
+/// connected one `ERR_OK` (0), and one whose attempt a closed port refuses `ERR_SOCK_CONNREFUSED`
+/// (16#209); a plain `Comm.TcpClient` declares no `SockResult` and connects as before. The code of a
+/// block that is connecting, `ERR_SOCK_WOULDBLOCK`, is proved by the core's tests, since the scan
+/// cannot tell when a connection on this computer is still being made.
+#[test]
+fn sockresult_follows_the_state_of_the_block_and_a_plain_block_has_none() {
+    let server = TcpListener::bind(("127.0.0.1", 0)).expect("the test's server");
+    let port = server.local_addr().expect("its address").port();
+    let mut harness = plc(port);
+    harness.set_input("port", Value::UInt(port));
+    harness.set_input("go", true);
+    scan(&mut harness);
+    scan(&mut harness);
+    assert_eq!(udint(&harness, "p.SockResult"), 0x20E, "Disabled");
+
+    harness.set_input("enable", true);
+    until_result(&mut harness, 0);
+    assert_eq!(
+        harness.get_output("p.Connected"),
+        Some(Value::Bool(true)),
+        "connected"
+    );
+
+    // A plain block connects too, and has no SockResult to write.
+    harness.set_input("go_plain", true);
+    let until = Instant::now() + Duration::from_secs(10);
+    while harness.get_output("plain.Connected") != Some(Value::Bool(true)) {
+        assert!(
+            Instant::now() < until,
+            "the plain block connects within 10 s"
+        );
+        thread::sleep(Duration::from_millis(5));
+        scan(&mut harness);
+    }
+    assert!(harness.try_get_output("plain.SockResult").is_err());
+
+    // A port that nothing listens on refuses the attempt.
+    let closed = free_port();
+    let mut refused = plc(closed);
+    refused.set_input("port", Value::UInt(closed));
+    refused.set_input("go", true);
+    refused.set_input("enable", true);
+    until_result(&mut refused, 0x209);
+}
+
+/// Catches a counter that starts again after an online change (§14 item 2, specification 49 §4 item
+/// 6): after three writes, the program is changed online to the same text, and the next write is
+/// the fourth, not the first.
+#[test]
+fn an_online_change_keeps_the_counter_of_the_writes() {
+    let mut harness = plc(40_000);
+    harness.set_input("go", true);
+    for _ in 0..4 {
+        scan(&mut harness);
+    }
+    assert_eq!(udint(&harness, "p.SockWrites"), 3);
+    harness
+        .reload_sources(&[ALARM, COMM, PROGRAM])
+        .expect("the online change");
+    scan(&mut harness);
+    scan(&mut harness);
+    assert_eq!(udint(&harness, "p.SockWrites"), 4);
+}

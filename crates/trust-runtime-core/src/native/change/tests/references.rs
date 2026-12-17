@@ -169,6 +169,111 @@ fn a_reference_names_the_same_variable_in_the_new_program_or_is_null() {
     assert_eq!(new.get("PUMP", 6), [2, 0, 0, 0, 3, 0]);
 }
 
+/// A pointer reaches the whole object it points into (specification 44 §7.3), and an online change
+/// keeps that reach where the object is an array (§12.2): a pointer into an array names the element
+/// at the same index in the new array and reaches the whole of the new array, from its first
+/// element to its last, so an array that grew or moved its first index gives it other elements
+/// before and after its target; one that reaches more than its target otherwise (a pointer to bytes
+/// over an array of integers, a pointer whose object is not the whole array) and one to an element
+/// the new array does not have are `NULL`; a pointer to a variable keeps its extent.
+///
+/// ```text
+/// running, all in G: Table : ARRAY[1..5] OF INT (0); Other : INT (10); Tail : ARRAY[1..5] OF INT
+///   (12); P1..P3, P5 : POINTER TO INT (24, 40, 56, 88) := ADR(Table[3]), ADR(Table[1]),
+///   ADR(Table[5]), ADR(Other); P4 : POINTER TO BYTE (72) := ADR(Table); Q1, Q2 : POINTER TO INT
+///   (104, 120) := ADR(Tail[2]), ADR(Tail[5]); P6 : POINTER TO INT (136) at Table[3] that reaches
+///   from there only
+/// new: Table : ARRAY[0..6] OF INT (0); Other (14); Tail : ARRAY[1..3] OF INT (16); P1..P6, Q1, Q2
+///   at the same places
+/// ```
+///
+/// Worked by hand, the pointers of the running program lie at offset 4 (Table[3], (3 - 1) x 2),
+/// reaching 6 bytes on and 4 back; 0 (Table[1]), 10 on and 0 back; 8 (Table[5]), 2 on and 8 back;
+/// 14 (Tail[2], 12 + 2), 8 on and 2 back; 20 (Tail[5]), 2 on and 8 back; and `Other` at 10, 2 on and
+/// 0 back. In the new program Table starts at 0 with 7 elements: Table[3] is at 3 x 2 = 6 and
+/// Table has 14 bytes, so P1 reaches 14 - 6 = 8 on and 6 back; Table[1] at 2 gives P2 12 on and 2
+/// back; Table[5] at 10 gives P3 4 on and 10 back, the element Table[6] more than before and the
+/// element Table[0] before the first. Tail[2] at 16 + 2 = 18 of a Tail that ends at 22 gives Q1 4
+/// on and 2 back; Tail[5] is gone, so Q2 and P4 are `NULL`, and so is P6, whose 4 bytes back are 0,
+/// not the 4 that its element in the array holds. Other moves to 14 and keeps its 2 bytes and 0
+/// back. Catches a pointer given its target's size as its reach, one that keeps its old reach or its
+/// old position (the first index of the old array), the reach not following the new array's ends, a
+/// byte pointer over integers kept, a pointer granted the reach of an array it does not reach, and
+/// an element the new array lacks kept.
+#[test]
+fn a_pointer_into_an_array_reaches_the_whole_new_array() {
+    let declare = |program: &mut Program, table: (i64, i64), tail: (i64, i64)| {
+        let (int, byte) = (
+            program.elementary(kind::INT),
+            program.elementary(kind::BYTE),
+        );
+        let (table, tail) = (program.array(int, &[table]), program.array(int, &[tail]));
+        let (to_int, to_byte) = (
+            program.reference(kind::POINTER, int),
+            program.reference(kind::POINTER, byte),
+        );
+        for (name, ty) in [
+            ("Table", table),
+            ("Other", int),
+            ("Tail", tail),
+            ("P1", to_int),
+            ("P2", to_int),
+            ("P3", to_int),
+            ("P4", to_byte),
+            ("P5", to_int),
+            ("Q1", to_int),
+            ("Q2", to_int),
+            ("P6", to_int),
+        ] {
+            program.global(name, ty, AREA_GLOBALS, 0);
+        }
+    };
+    let mut old = Program::new();
+    declare(&mut old, (1, 5), (1, 5));
+    let mut new = Program::new();
+    declare(&mut new, (0, 6), (1, 3));
+    let (mut old, mut new) = (Memory::of(&old), Memory::of(&new));
+    let pointer = RefValue::POINTER;
+    old.set("P1", &reference(AREA_GLOBALS, pointer, 4, 4, 6));
+    old.set("P2", &reference(AREA_GLOBALS, pointer, 0, 0, 10));
+    old.set("P3", &reference(AREA_GLOBALS, pointer, 8, 8, 2));
+    old.set("P4", &reference(AREA_GLOBALS, pointer, 0, 0, 10));
+    old.set("P5", &reference(AREA_GLOBALS, pointer, 0, 10, 2));
+    old.set("Q1", &reference(AREA_GLOBALS, pointer, 2, 14, 8));
+    old.set("Q2", &reference(AREA_GLOBALS, pointer, 8, 20, 2));
+    old.set("P6", &reference(AREA_GLOBALS, pointer, 0, 4, 6));
+
+    let events = carry(&old, &mut new).expect("the change carries the values");
+
+    for name in ["P4", "P6", "Q2"] {
+        assert!(events.contains(&cleared(name)), "{name}: {events:?}");
+    }
+    for name in ["P1", "P2", "P3", "P5", "Q1"] {
+        assert!(!events.contains(&cleared(name)), "{name}: {events:?}");
+    }
+    let null = [0u8; 16];
+    assert_eq!(new.get("P1", 16), reference(AREA_GLOBALS, pointer, 6, 6, 8));
+    assert_eq!(
+        new.get("P2", 16),
+        reference(AREA_GLOBALS, pointer, 2, 2, 12)
+    );
+    assert_eq!(
+        new.get("P3", 16),
+        reference(AREA_GLOBALS, pointer, 10, 10, 4)
+    );
+    assert_eq!(new.get("P4", 16), null);
+    assert_eq!(
+        new.get("P5", 16),
+        reference(AREA_GLOBALS, pointer, 0, 14, 2)
+    );
+    assert_eq!(
+        new.get("Q1", 16),
+        reference(AREA_GLOBALS, pointer, 2, 18, 4)
+    );
+    assert_eq!(new.get("Q2", 16), null);
+    assert_eq!(new.get("P6", 16), null);
+}
+
 /// The events name each variable by its path as the interpreter names it, a member after a dot
 /// and an element of one dimension by its index (`Plant.motor.speed`, `Plant.table[3]`), and stop
 /// at `MAX_CARRIED_VALUE_EVENTS`, after which one `More` counts the rest (specification 44 §12.2;

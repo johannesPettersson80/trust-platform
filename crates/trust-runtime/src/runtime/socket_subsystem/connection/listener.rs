@@ -22,7 +22,7 @@ use trust_runtime_core::sockets::server::Port;
 use trust_runtime_core::sockets::SocketAllowList;
 
 use super::super::{os_errors, tcp_options};
-use super::{exchange, AllowList, Connection, Network, Shared};
+use super::{begin, exchange, AllowList, Begun, Connection, Network, Shared};
 
 /// The ports the program's servers listen on, each by its `LocalHost` and `Port`.
 #[derive(Default)]
@@ -46,6 +46,10 @@ impl PartialEq for Served {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
+
+/// A block as the port's rules take it: its connection, its `RetryTime` and whether it serves one
+/// client only (§14 item 8).
+type Member = (Served, Duration, bool);
 
 /// What a port's last attempt to listen did.
 #[derive(Clone)]
@@ -99,20 +103,22 @@ impl GroupState {
 }
 
 impl Listeners {
-    /// Sets the blocks enabled on each port, in the order of the walk, each by its connection and
-    /// with its `RetryTime` (§5 item 1). A port that no block gives stops listening, and a new one
-    /// listens once [`Self::start`] starts it. A block new to a port shows what the port did: its
-    /// listening, or why it could not listen (§8 item 2).
+    /// Sets the blocks enabled on each port, in the order of the walk, each by its connection,
+    /// with its `RetryTime` (§5 item 1) and whether it serves one client only (§14 item 8). A port
+    /// that no block gives stops listening, and a new one listens once [`Self::start`] starts it. A
+    /// block new to a port shows what the port did: its listening, or why it could not listen (§8
+    /// item 2).
     pub(in crate::runtime::socket_subsystem) fn set<'a>(
         &mut self,
-        blocks: impl IntoIterator<Item = (&'a str, u16, &'a Connection, Duration)>,
+        blocks: impl IntoIterator<Item = (&'a str, u16, &'a Connection, Duration, bool)>,
     ) {
-        let mut ports: FxHashMap<(String, u16), Vec<(Served, Duration)>> = FxHashMap::default();
-        for (host, port, connection, retry) in blocks {
-            ports
-                .entry((host.to_string(), port))
-                .or_default()
-                .push((Served(Arc::clone(&connection.shared)), retry));
+        let mut ports: FxHashMap<(String, u16), Vec<Member>> = FxHashMap::default();
+        for (host, port, connection, retry, once) in blocks {
+            ports.entry((host.to_string(), port)).or_default().push((
+                Served(Arc::clone(&connection.shared)),
+                retry,
+                once,
+            ));
         }
         self.0.retain(|key, _| ports.contains_key(key));
         for (key, blocks) in ports {
@@ -214,18 +220,18 @@ impl Group {
         }
     }
 
-    /// Sets the port's blocks, in the order of the walk, with their `RetryTime`. A block new to the
-    /// port shows what the port did (§8 item 2), and wakes the port's task once the scan takes
-    /// what it did (§8 item 3). After a failure, the blocks now on the port give when it tries
-    /// again (§5 item 1): each block shows that time, and the port's task waits for it. Gives that
-    /// time, none while the port has not failed.
-    fn set(&self, blocks: Vec<(Served, Duration)>) -> Option<std::time::Instant> {
+    /// Sets the port's blocks, in the order of the walk, with their `RetryTime` and whether each
+    /// serves one client only. A block new to the port shows what the port did (§8 item 2), and
+    /// wakes the port's task once the scan takes what it did (§8 item 3). After a failure, the
+    /// blocks now on the port give when it tries again (§5 item 1): each block shows that time,
+    /// and the port's task waits for it. Gives that time, none while the port has not failed.
+    fn set(&self, blocks: Vec<Member>) -> Option<std::time::Instant> {
         let mut state = self.lock();
         let before = state.next_attempt();
         let joined: Vec<Served> = blocks
             .iter()
-            .filter(|(served, _)| !state.port.contains(served))
-            .map(|(served, _)| served.clone())
+            .filter(|(served, _, _)| !state.port.contains(served))
+            .map(|(served, _, _)| served.clone())
             .collect();
         state.port.set(blocks);
         for served in joined {
@@ -303,8 +309,10 @@ impl Group {
     }
 
     /// Gives `stream`, the connection of a new client from `client`, to the first block on the port
-    /// that has none, which runs it as a client's connection (§5 item 1). With no such block, the
-    /// connection closes at once, and the port's first block records the client as turned away.
+    /// that has none, which runs it as a client's connection (§5 item 1). The block shows the
+    /// client at once, before the connection's task runs, so that the port's blocks show their
+    /// clients in the order the clients came (§14 item 8). With no such block, the connection
+    /// closes at once, and the port's first block records the client as turned away.
     fn hand_over(self: &Arc<Self>, stream: TcpStream, client: SocketAddrV4) {
         let mut state = self.lock();
         let served = loop {
@@ -317,7 +325,8 @@ impl Group {
         };
         if let Some(served) = served {
             drop(state);
-            tokio::spawn(serve(Arc::clone(self), served, stream, client));
+            let begun = start(&served, stream, client);
+            tokio::spawn(serve(Arc::clone(self), served, begun, client));
         } else if let Some(recorder) = state.port.recorder() {
             // In its place among what the recorder's own connection did (§8 item 3).
             let local = local_address(&stream);
@@ -429,23 +438,24 @@ fn gone(error: &io::Error) -> bool {
     )
 }
 
-/// Runs the connection of the client from `client` for its block, `served`, until it ends, and
-/// frees the block for the next client (§5 item 2). The connection sends at once and probes its
-/// client as a client's connection does (§4 item 4, §8 item 6). A block left without a client
-/// while its port cannot listen then shows why, as the port's other blocks do (§5 item 1).
-async fn serve(group: Arc<Group>, served: Served, stream: TcpStream, client: SocketAddrV4) {
+/// Begins the connection of the client from `client` for its block, `served`, which shows it open:
+/// the connection sends at once and probes its client as a client's connection does (§4 item 4,
+/// §8 item 6), and a server's diagnosis makes no test connection, so it takes no turn. Gives it
+/// with the silence that loses it; none when the scan closed the block, or when the connection's
+/// options could not be set, which the block shows as a client that came and went, and why.
+fn start(
+    served: &Served,
+    stream: TcpStream,
+    client: SocketAddrV4,
+) -> Option<(Begun<'static>, Duration)> {
     let keep_alive = served.0.lock().timing.keep_alive;
-    let host = client.ip().to_string();
     let options = stream
         .set_nodelay(true)
         .and_then(|()| tcp_options::set(&SockRef::from(&stream), keep_alive));
     match options {
-        Ok(()) => {
-            let silence = tcp_options::silence(keep_alive);
-            exchange(&served.0, stream, client, (&host, client.port()), silence).await;
-        }
+        Ok(()) => begin(&served.0, stream, client, None)
+            .map(|begun| (begun, tcp_options::silence(keep_alive))),
         Err(error) => {
-            // The block sees the client come and go, and why.
             let local = local_address(&stream);
             let ended = os_errors::other("set the connection's options", &error);
             let mut block = served.0.lock();
@@ -454,7 +464,23 @@ async fn serve(group: Arc<Group>, served: Served, stream: TcpStream, client: Soc
                 peer: client,
             }));
             block.event(Event::Ended(ended, Carried::default()));
+            None
         }
+    }
+}
+
+/// Runs the connection that [`start`] began for its block, `served`, until it ends, and frees the
+/// block for the next client (§5 item 2). A block left without a client while its port cannot
+/// listen then shows why, as the port's other blocks do (§5 item 1).
+async fn serve(
+    group: Arc<Group>,
+    served: Served,
+    begun: Option<(Begun<'static>, Duration)>,
+    client: SocketAddrV4,
+) {
+    if let Some((begun, silence)) = begun {
+        let host = client.ip().to_string();
+        exchange(&served.0, begun, (&host, client.port()), silence).await;
     }
     let mut state = group.lock();
     state.port.free(&served);

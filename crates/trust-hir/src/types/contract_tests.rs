@@ -824,3 +824,28 @@ fn reference_spellings_of_one_target_assign_to_each_other() {
     assert!(!registry.is_assignable(other, ref_to));
     assert!(!registry.is_assignable(ref_to, other));
 }
+
+/// CODESYS's integers as wide as an address (specification 02 §1) are builtin names of their own
+/// that stand for the 64-bit types they are checked as: aliases of `LINT`, `ULINT` and `LWORD` that
+/// keep the names a program writes. Catches a name that is no builtin, which would make
+/// `DINT_TO___XINT` no conversion, and one that stands for another type than it is checked as.
+#[test]
+fn address_width_integers_are_builtin_aliases_of_the_64_bit_types() {
+    let registry = TypeRegistry::new();
+    for (name, id, target) in [
+        ("__XINT", TypeId::XINT, TypeId::LINT),
+        ("__UXINT", TypeId::UXINT, TypeId::ULINT),
+        ("__XWORD", TypeId::XWORD, TypeId::LWORD),
+    ] {
+        let lower = name.to_ascii_lowercase();
+        assert_eq!(TypeId::from_builtin_name(name), Some(id), "{name}");
+        assert_eq!(TypeId::from_builtin_name(&lower), Some(id), "{name}");
+        assert_eq!(id.builtin_name(), Some(name), "{name}");
+        assert_eq!(registry.lookup(name), Some(id), "{name}");
+        assert_eq!(registry.lookup(&lower), Some(id), "{name}");
+        assert!(
+            matches!(registry.get(id), Some(Type::Alias { target: of, .. }) if *of == target),
+            "{name}"
+        );
+    }
+}

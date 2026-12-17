@@ -14,7 +14,8 @@ mod system_types;
 mod table;
 
 pub use builtins::{
-    STANDARD_FUNCTION_BLOCKS, STANDARD_FUNCTION_BLOCK_ALIASES, STANDARD_FUNCTION_BLOCK_EXTENSIONS,
+    standard_library_block, STANDARD_FUNCTION_BLOCKS, STANDARD_FUNCTION_BLOCK_ALIASES,
+    STANDARD_FUNCTION_BLOCK_EXTENSIONS,
 };
 pub(crate) use constant_parts::constant_part_refusal_by;
 pub use defs::*;

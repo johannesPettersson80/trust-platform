@@ -34,6 +34,49 @@ pub(super) fn listen_failure(error: &io::Error, local_host: &str, port: u16) -> 
     with_code(failure, error)
 }
 
+/// The failure to open a UDP socket on `local_host`, empty for every interface, and `port` with
+/// `error` (§6 item 1): another socket holds the port, the operating system refuses it to the
+/// runtime, or the system's own reason, which says where the socket opens (§7).
+pub(super) fn open_failure(error: &io::Error, local_host: &str, port: u16) -> Failure {
+    let failure = match error.kind() {
+        io::ErrorKind::AddrInUse => Failure::port_in_use(port),
+        io::ErrorKind::PermissionDenied => Failure::port_denied(port),
+        _ => Failure::other(
+            &format!("open a socket on {}", listening_on(local_host, port)),
+            &reason(error),
+        ),
+    };
+    with_code(failure, error)
+}
+
+/// The failure of an open UDP socket on `local_host` and `port` that ended with `error` while it
+/// received (§6 item 1).
+pub(super) fn receive_failure(error: &io::Error, local_host: &str, port: u16) -> Failure {
+    let what = format!("receive on {}", listening_on(local_host, port));
+    with_code(Failure::other(&what, &reason(error)), error)
+}
+
+/// Whether `error` of a UDP socket's receive reports an ICMP message that refused an earlier
+/// datagram, which Windows gives the socket's next receive and which the runtime ignores (§6 item
+/// 1).
+pub(super) fn is_refusal_report(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionRefused
+    )
+}
+
+/// The failure of a UDP socket's send to `host` and `port` that ended with `error` (§6 item 3): a
+/// network that gives no route, or the operating system's own reason.
+pub(super) fn send_failure(error: &io::Error, host: &str, port: u16) -> Failure {
+    let failure = match error.kind() {
+        io::ErrorKind::HostUnreachable => Failure::no_route(host),
+        io::ErrorKind::NetworkUnreachable => Failure::network_unreachable(host),
+        _ => Failure::other(&format!("send to {}", peer(host, port)), &reason(error)),
+    };
+    with_code(failure, error)
+}
+
 /// What an open connection was doing when it ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Doing {

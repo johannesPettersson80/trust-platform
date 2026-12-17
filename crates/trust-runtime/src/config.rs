@@ -66,6 +66,8 @@ include!("config/contracts.rs");
 include!("config/loaders.rs");
 
 #[cfg(test)]
+mod s7_tests;
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

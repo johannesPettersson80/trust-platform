@@ -77,6 +77,12 @@ export interface HmiObjectModel {
   locked?: boolean;
   bind: Record<string, HmiBindingModel>;
   click?: Record<string, string>;
+  /** On a phone display (§4 item 5): the touch area the layout gave the object, `[x, y, width,
+   * height]` in page pixels, at least 44 × 44, about the centre of its drawing. */
+  touch?: [number, number, number, number];
+  /** On a phone display (§4 item 5): the lines of the label a control draws above itself because
+   * it does not fit its place; the object's height includes them. */
+  caption?: string[];
 }
 
 export interface HmiPipeModel {
@@ -228,6 +234,9 @@ export interface DrawFrame {
   longest?: boolean;
   /** The language shown, a BCP 47 tag; numbers, dates and times follow it. English when left out. */
   language?: string;
+  /** A phone display (§4 item 11): texts wrap, controls wrap their labels, the alarm list has its
+   * narrow layout and placed faceplates are laid out at their width (§4 item 5). */
+  phone?: boolean;
 }
 
 /** One alarm of the runtime's list (specification 40, §5.1). */

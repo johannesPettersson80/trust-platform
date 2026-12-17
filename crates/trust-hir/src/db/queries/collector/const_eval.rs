@@ -2,6 +2,7 @@ use super::const_utils::*;
 use super::diagnostics::is_pou_kind;
 use super::*;
 use crate::symbols::{constant_part_refusal_by, EnumValueResolution};
+use crate::types::POINTER_REFERENCE_HANDLE_SIZE_BYTES;
 
 impl SymbolCollector<'_> {
     pub(super) fn evaluate_constants(&mut self) {
@@ -343,6 +344,12 @@ impl SymbolCollector<'_> {
     /// The bytes that `SIZEOF` gives for a value of type `type_id` (specification 29 §1), by the
     /// layout that the symbol table keeps for the editor too.
     pub(super) fn sizeof_type_bytes(&self, type_id: TypeId) -> Option<u64> {
+        // `SIZEOF` of one of CODESYS's integers as wide as an address is the address width, as a
+        // pointer's is, though a structure or an array that holds one keeps its 8 bytes of storage
+        // on every target (specification 29 section 1, specification 02 section 1).
+        if self.table.is_address_width_integer(type_id) {
+            return Some(POINTER_REFERENCE_HANDLE_SIZE_BYTES);
+        }
         self.table.size_in_bytes(type_id)
     }
 

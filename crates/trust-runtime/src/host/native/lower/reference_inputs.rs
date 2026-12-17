@@ -86,7 +86,8 @@ impl Lowerer<'_, '_> {
             self.line(&format!("{}.set({reference});", place.expr));
             return Ok(());
         }
-        self.store(place, value)
+        let class = type_id.and_then(|type_id| self.address_width_of_registry(type_id));
+        self.store_narrowed(place, value, class)
     }
 
     /// The reference that the argument `value` binds an input of registry type `type_id`, a

@@ -137,6 +137,56 @@
         assert!(db.file_symbols(file).lookup_any("value").is_some());
     }
 
+    /// `Database::project_syntax` gives the trees of the files the file's project sees, its own
+    /// and its library's, by file, and not those of another project; as their texts are now, each
+    /// text parsed once: the same tree, not an equal one, at a second call; the new text's after an
+    /// edit; none for a file the database does not hold. Catches another project's files, which
+    /// may hold the same names, a library left out, whose blocks' declarations the socket warnings
+    /// read, a tree of an older text, a project parsed again at each call, which the warnings
+    /// would pay at each keystroke, and trees for an unknown file.
+    #[test]
+    fn project_syntax_gives_the_trees_of_the_files_the_project_sees() {
+        let mut db = Database::new();
+        let (main, library, other) = (FileId(35), FileId(36), FileId(37));
+        let library_text = "FUNCTION Lib : INT\nLib := 1;\nEND_FUNCTION\n";
+        db.set_source_text(main, "PROGRAM Main\nEND_PROGRAM\n".to_string());
+        db.set_source_text(library, library_text.to_string());
+        db.set_source_text(other, "PROGRAM Other\nEND_PROGRAM\n".to_string());
+        let mut layout = ProjectLayout::default();
+        for (file, project) in [(main, 1), (library, 2), (other, 3)] {
+            layout.files.insert(file, ProjectId(project));
+        }
+        layout.library_files.insert(ProjectId(1), vec![library]);
+        db.set_project_layout(layout);
+        let texts = |trees: &[(FileId, SyntaxNode)]| -> Vec<(FileId, String)> {
+            trees
+                .iter()
+                .map(|(id, root)| (*id, root.text().to_string()))
+                .collect()
+        };
+
+        let first = db.project_syntax(main);
+        assert_eq!(
+            texts(&first),
+            [
+                (main, "PROGRAM Main\nEND_PROGRAM\n".to_string()),
+                (library, library_text.to_string()),
+            ]
+        );
+        let second = db.project_syntax(main);
+        assert!(
+            std::ptr::eq(first[1].1.green(), second[1].1.green()),
+            "one text is parsed once"
+        );
+
+        db.set_source_text(main, "PROGRAM Edited\nEND_PROGRAM\n".to_string());
+        assert_eq!(
+            texts(&db.project_syntax(main))[0],
+            (main, "PROGRAM Edited\nEND_PROGRAM\n".to_string())
+        );
+        assert!(db.project_syntax(FileId(38)).is_empty());
+    }
+
     #[test]
     fn set_source_text_existing_file_skips_project_input_resync() {
         let mut db = Database::new();

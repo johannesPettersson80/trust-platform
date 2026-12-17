@@ -51,6 +51,8 @@ fn a_section_says_what_it_is_for_and_whether_the_file_must_have_it() {
              requiring a signature.",
             "- **`discovery`** · section: How this runtime announces itself on the local network \
              with mDNS and finds other runtimes. Default: discovery runs with its defaults.",
+            "- **`enip`** · section: The EtherNet/IP client: reads and writes the tags of Logix \
+             controllers, as described in `enip.toml`. Default: off.",
             "- **`events`** · section: The event store, where the runtime keeps its newest events. \
              Default: the default capacity.",
             "- **`execution_backend`** · text: No longer selects anything: every runtime runs the \
@@ -74,6 +76,8 @@ fn a_section_says_what_it_is_for_and_whether_the_file_must_have_it() {
             "- **`realtime`** · section: Linux real-time settings. Default: no real-time checks.",
             "- **`retain`** · section · required: How the values of `RETAIN` variables are kept \
              across a restart or a power loss.",
+            "- **`s7`** · section: The Siemens S7 driver: reads and writes the points that \
+             `s7.toml` describes in S7 CPUs, over PUT/GET. Default: off.",
             "- **`sockets`** · section: What the program's TCP and UDP blocks may reach: the \
              hosts and ports they may connect and send to, and the local ports they may listen and \
              receive on. Default: the blocks reach nothing.",

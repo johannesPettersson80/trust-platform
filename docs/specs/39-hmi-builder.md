@@ -101,6 +101,9 @@ long-term history storage.
    - **Bindings**: each bindable property with its variable.
    - **Events**: click and other actions.
    - **Animations**: visualization rules (§5.3).
+
+   With nothing selected the inspector holds the page's settings and the page's **Link**; an
+   object that opens a panel for an instance has a **Link** to that equipment (§11.2 item 6).
 5. **Bottom panel**, collapsible, with tabs **Tags** (program variables to drag), **Alarms**,
    **Variables** (live values) and **Runtime diagnostics**.
 6. **First view:** a new user sees Components, the canvas and the inspector. Pages, Layers and
@@ -233,7 +236,8 @@ editor, Live mode and the runtime feed it the same way.
    button shows its command's outcome by a sign at its right end as well as its outline:
    … pending, ✓ applied or confirmed, ! refused or not confirmed, ? unknown.
 4. **Scaling:** runtime pages scale uniformly to fit a screen at least their design size; on a
-   smaller screen they adapt (§4.5).
+   smaller screen they adapt (§4.5). Below 600 px wide or 480 px high the display is a phone
+   display (§4 item 11).
 5. **Themes:**
    - the editor shell uses truST's existing webview design tokens and follows the VS Code theme;
    - the canvas previews the runtime theme selected in `screen.toml`;
@@ -261,7 +265,8 @@ editor, Live mode and the runtime feed it the same way.
 5. Adaptive display (phase 3):
    - process graphics scale uniformly;
    - layout containers (rows, columns, grids) rearrange their content for smaller screens;
-   - the editor previews 1920×1080, 1280×800, 1024×768, and tablet in portrait and landscape.
+   - the editor previews 1920×1080, 1280×800, 1024×768, tablet in portrait and landscape, and
+     phone in portrait and landscape.
 
    Decided on 3 October 2026 while the user was away, approved by the user on 3 October 2026:
    - **When.** A page area at least the design size shows the page scaled uniformly to fit, as
@@ -295,11 +300,85 @@ editor, Live mode and the runtime feed it the same way.
      object does not fit; a column one under the other; a grid in cells the size of its largest
      object, as many columns as fit. An object wider than the container's inner width shrinks
      to it, in proportion, as a scaled block does. The container grows downward to hold them.
+   - **Phone display** (decided on 16 December 2026 with the owner: "do what's most professional
+     and best for the end user", when the pages of a phone display still scrolled sideways and
+     cut lists, trends and panels off; the numbers below were worked out while building it, for
+     the owner to change). On a phone display (item 11) a page area narrower than the design
+     width lays the page out again by the rules above except where this bullet says otherwise,
+     so that nothing scrolls sideways, neither the page nor a block, and the page scrolls
+     vertically only. The rules apply to the page, to a popup and to a placed panel alike.
+     - **Margins and placing.** The margin is 16 px at every side, whatever the design's, and the
+       inner width is the area's width less 32 px. Blocks are placed in reading order as above,
+       with the left margin of 16 px, but each starts at the top margin, not at its design
+       height, and moves down until it overlaps none, 16 px below the blocks above it, so that a
+       block that has shrunk leaves no gap behind it. The page ends 16 px below its last block.
+     - **Blocks that take the width.** A table, a trend, an event log, an alarm list, a text, a
+       panel, a group and a placed panel (§8.9) is the inner width wide at the left margin,
+       whatever its design width. It keeps its text size. A table, a trend, an event log and an
+       alarm list keep their design height. A text keeps its design height and grows when its
+       words need more lines (below). A placed panel is its 44 px header and its objects laid out
+       by these rules at that width, at scale 1.
+     - **Containers.** A panel or group without `arrange` is laid out as `arrange: "row"` is:
+       its objects keep their sizes and flow in reading order inside the padding (16 px, below
+       a panel's title), starting a new row when the next object does not fit. An object wider
+       than the inner width less the padding shrinks to it: a control gets narrower (below), a
+       text, a table, a trend, an event log or an alarm list takes that width and keeps its
+       height, and any other object scales uniformly. A panel or group inside one keeps its
+       design width when that fits the room, and otherwise is laid out by these rules at the
+       room's width. The container grows downward to hold them.
+     - **The process graphic.** The equipment, lines, images and pipes scale uniformly to the
+       inner width when they are wider (their texts keep their size, as before; the lettering
+       inside a symbol is part of its drawing and scales with it), whatever
+       controls lie in them: the limit of 44 px for the controls of a block does not apply.
+       A panel or group that holds an object a pipe ends at, or an instrument (`attach`,
+       `measures`, `acts_on`) or the object it is joined to, is part of the process graphic: its
+       objects are not moved against each other, since that would cut their pipes. It and every
+       block joined to it by a pipe or an instrument are one block, scaled together.
+     - **Touch areas.** An object the display counts as a touch target (a control, a page
+       button, or an object with a click or a panel to open) has a touch area at least 44 × 44 px,
+       the object's laid-out box made larger about its centre where it is smaller, so that a
+       valve scaled to 20 px is still touched at 44 px. Where two touch areas overlap, a press
+       goes to the object whose drawing is nearer to it (the distance from the point to the
+       drawing's box, 0 inside it; the object drawn later on a tie). The runtime display, the
+       editor's previews and the HMI agent's review (specification 43) use the same areas.
+     - **Controls.** A control (button, pulse button, switch, selector, mode selector, slider,
+       setpoint, numeric input, page button) on the page or in a container is never scaled. It
+       stays at least 44 px high and gets narrower only: its width is its design width, or the
+       room's when that is less, but at least 44 px. Its label does not get cut: a button's
+       text, 16 px, weight 650, wraps at spaces within the control's width less 52 px, and the
+       button is `max(design height, 44, 24 + 20 × lines)` high (a page button's text is 15 px,
+       weight 600, within the width less 24 px, with the same height rule); another control's label, 14 px,
+       weight 500, stays where the control draws it when it fits there on one line (the room is
+       the width less 32 px for a setpoint or numeric input of 80 px or more in height, less
+       144 px for a lower one, less 82 px for a switch, half the width less 20 px for a selector,
+       less 8 px for a slider; a mode selector has none), and otherwise wraps within the width
+       less 32 px over lines drawn above the control, level with its left edge, each 18 px, with
+       8 px above them, and the control grows by their height.
+     - **Texts.** A text wraps at spaces into as many lines as the width needs; a word wider
+       than the width breaks after the last letter that fits. Its line is 34 px high for the
+       heading variant, 24 px for the body and 20 px for the caption, and its height is the
+       greater of its design height and its lines' height. A bound text keeps one line: the
+       layout does not depend on values. Texts are measured with the font's widths
+       (§14.2), the words as written; the display measures them in its language.
+     - **The alarm list.** It has a narrow layout. The tabs and the filters flow into as many
+       rows as the width needs. Each alarm is a row 84 px high of two lines: on the first its
+       state mark, priority and time, on the second its message, wrapping over two lines at
+       most and then cut with an ellipsis. Acknowledge is a 44 × 44 px touch target at the end of
+       the row, on rows that can be acknowledged. The tag, the value and the state are not
+       shown, and there are no column headings. The tabs, the filters and the page buttons keep
+       their size; each has a touch area 44 px high and at least 44 px wide about it, and their
+       rows are 44 px apart.
+     - **Small blocks.** A display or indicator that is no wider than the inner width (a gauge,
+       a bar, a value, a status) keeps its size and its place by the placing rule above; a wider
+       one scales uniformly to the inner width (the number of a gauge scales with its dial, and
+       the number of a value with its card, but never below 14 px).
    - **Previews.** In Design mode the top bar offers the screen sizes: the design size,
-     1920 × 1080, 1280 × 800, 1024 × 768, tablet landscape 1180 × 820 and tablet portrait
-     820 × 1180. The canvas then shows the page as the runtime lays it out in that screen's page
-     area (the screen less its top bar and navigation, item 7), read-only, until the design size
-     is chosen again.
+     1920 × 1080, 1280 × 800, 1024 × 768, tablet landscape 1180 × 820, tablet portrait
+     820 × 1180, phone portrait 390 × 844 and phone landscape 844 × 390 (added on 16 December
+     2026, item 11). The canvas then shows the page as the runtime lays it out in that screen's
+     page area (the screen less its top bar and navigation, item 7; for a phone display, which
+     both phone sizes are, the screen less its top bar's row alone, at the full width, since its
+     navigation is in the drawer, item 11), read-only, until the design size is chosen again.
 
 Decided on 2 October 2026 while the user was away, approved by the user on 3 October 2026:
 
@@ -316,13 +395,15 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    on the left or the right) or tabs (48 px high, under the top bar). The page scales uniformly
    to fit the space that remains (§3.5). The navigation appears when at least two pages are not
    hidden. Each template chooses a size that fits its panel together with its top bar and
-   navigation.
+   navigation. On a phone display (below 600 px wide or 480 px high) the navigation is in the
+   menu and the page has the full width (item 11).
 8. **Top bar.** It shows what `[top_bar]` turns on: the title and the logo (an image under
    `hmi/assets/`), the clock (local time with seconds), the alarm counter and the newest alarm
    (§13.6), and the page title. The session, the logged-in user and role with Log out or Log in
    (§12.4), sits at the top bar's right end in every top bar; `user` in `[top_bar]` is kept as
    the file says it and changes nothing (29 October 2026: a top bar without it left the session
-   floating over the page's edge). Without a top bar, the session shows at the top right. Refined on 7 October 2026, when a new screen kept its
+   floating over the page's edge; below 600 px wide it is in the top bar's menu, item 11).
+   Without a top bar, the session shows at the top right. Refined on 7 October 2026, when a new screen kept its
    folder's name: a new screen's title is its project folder's name in words (`room-heating` is
    "Room heating"), and the screen settings edit it.
    While the runtime runs a simulation, a **SIMULATION** badge shows in the top bar, or at the top
@@ -337,7 +418,8 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    speed when it is above 1×, else `null`; `speed_achieved` is the achieved speed as text, to one
    decimal rounded down, when it is behind, else `null`. The page shows those words and translates
    only the phrase "{achieved} of {configured}" for its language. The badge is never hidden by a
-   page setting.
+   page setting, and below 600 px wide it stays in view in a row of its own under the top bar
+   (item 11).
 9. **Popups.** A popup file `hmi/popups/<name>.toml` has `format`, `title`, `size` (its design
    size), optionally `pinnable = true`, and objects and pipes as a page has. An object opens it
    with `[object.click] popup = "<name>"`, and a page button goes to its page with
@@ -347,6 +429,10 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    - It is modal: the page behind is dimmed and takes no presses. A pinnable popup has a pin
      button; a pinned popup stays open beside the page, and the page can be used again.
    - It closes with its close button or Escape.
+   - It is no higher than the window less 16 px on every display, and on a phone display no wider
+     (item 11). A popup that the window is too short to hold, as a window 520 px high is for a
+     panel 600 px high, keeps the sizes of its objects and scrolls under its header, which stays
+     in view with its buttons; a popup that fits is drawn as designed.
 10. **Templates.** The editor's New HMI Screen action creates `hmi/screen.toml` and a first page
     from a template:
     - **Operator panel:** for a 1920 × 1080 panel, a top bar with title, clock, alarms and user,
@@ -361,6 +447,96 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
 
     Unless the program already calls `Hmi.Display`, it also adds the HMI library, a `Screens`
     program that calls it and its task, so the new screen shows live values (§18 phase 5).
+11. **Phone display.** Decided with the owner on 16 December 2026 ("Build the hmi so that it
+    fits"), when a link opened on a phone (§11.2) showed the side bar over half the screen, a page
+    cut off at the edge and a top bar that ran past it: below a width the menu folds into a
+    button and the page uses the full width. The breakpoint, the drawer and the top bar's rules
+    below were worked out while building it, for the owner to change. The runtime's answers do
+    not change; the display lays itself out. The same day the owner decided, for the pages
+    themselves and for a phone turned sideways ("do what's most professional and best for the end
+    user"), that a window below 480 px high is a phone display too and that a page on a phone
+    display scrolls vertically only (item 5, "Phone display").
+    - **When.** The display is a phone display when the browser window's width in CSS pixels is
+      below 600 px or its height is below 480 px. Only the window's size decides, never the
+      device's name or its orientation: a narrow desktop window is a phone display, and so is a
+      phone turned sideways, 844 × 390 px, which gets the drawer and the full-width page area as a
+      phone held upright does. 600 px is where Material Design's compact window width class ends,
+      the widths of phones held upright, and 480 px is where its compact height class ends, the
+      heights of phones held sideways; Material and Apple's layout guidance both choose a layout
+      by the size of the window, not by the device, and Ignition Perspective folds its navigation
+      into a menu icon below a width of its own. A 232 px side bar would take 39 % of 600 px and
+      59 % of 390 px, and a side bar with a top bar would take 56 px of a 390 px high window
+      for the bar and leave the page 334. Every rule of this item applies to a phone display of
+      either kind, the top bar's included. A window 600 px wide and 480 px high or more is no
+      phone display: nothing in this item applies to it, except that a popup or panel the window
+      is too short for scrolls (item 9).
+    - **Menu.** The side bar and the tabs are not shown. A menu button, 44 × 44 px, stands at the
+      start of the top bar, whatever navigation style and side the screen has. It is named
+      "Menu" (one of truST's own words, §14.5) and has `aria-expanded`, `"true"` while the drawer
+      is open, and `aria-controls` naming the drawer. A top bar always has the button, because
+      the drawer always holds the top bar's tools. A screen with navigation and no top bar shows
+      a strip of the top bar's height (56 px) at the top with the menu button alone; a screen
+      with neither has no menu.
+    - **Drawer.** The button opens a drawer over the page, from the left edge, under the top
+      bar's row of 56 px: `min(320 px, the width less 48 px)` wide and as high as the screen
+      below that row, scrolling when its contents are taller. The rest of the screen below the
+      row is dimmed. From the top it lists the pages as the side bar does (order, groups with
+      their names, icons, the open page marked, items 3 and 6), then the top bar's tools: the
+      clock, the language button (§14.5), the day or night button and the session (§12.4). Each
+      page and each control in it is at least 44 px high. A screen without navigation lists no
+      pages.
+    - **Closing.** Choosing a page, a tap or click outside the drawer and the button, Escape, or
+      the button itself closes the drawer. While it is open the page behind takes no presses and
+      no focus. Enter or Space on the button opens and closes it. Opening moves the focus to the
+      open page's entry, or to the first control when there are no pages; closing with Escape or
+      the button returns it to the button. A drawer that is open when the window stops being a
+      phone display closes.
+    - **Top bar.** The top bar is a row of 56 px with the menu button, the title, the alarm
+      counter and, while an alarm sounds, Silence. When the top bar shows the page title, it
+      stands under the title in smaller text. A title that does not fit ends in an ellipsis. The
+      counter shortens to its priority mark and the number of alarms, and keeps the words of
+      §13.6 item 7 ("3 alarms") as its accessible name; with no alarm it keeps "No alarms".
+      Under the row stand, each only while it has something to show, the SIMULATION badge with
+      its words and speed in full (item 8), the newest alarm with its mark, message (ending in
+      an ellipsis when it does not fit) and time, and the note on shelved, suppressed and
+      out-of-service alarms (§13.6 item 7). The clock, the language button, the day or night
+      button and the session are in the drawer. A screen without a top bar keeps its simulation
+      badge, language button and session where item 8 puts them, none wider than the screen less
+      16 px.
+    - **Page area.** It is the screen less the top bar's row and the rows under it, at the full
+      width of the screen. The page is laid out for that width by item 5, so a block never
+      loses the width of a side bar; a row that appears or goes changes the height only, and
+      the page scrolls vertically when it is taller. In a browser whose scrollbars take room (a
+      desktop's), the area keeps the room of the scrollbar whether the page scrolls or not
+      (`scrollbar-gutter: stable`), so that the width the page is laid out for is the screen's
+      width less the scrollbar's, and does not change when the page grows taller than the area
+      or shorter.
+    - **Popups, panels and dialogs.** A popup (item 9), a panel opened for equipment (§8.7) and a
+      dialog (login, number entry, settings, an alarm) are no wider and no higher than the
+      screen less 16 px; what is taller scrolls inside it. A popup or panel whose design size is
+      wider than that is laid out as a page is in a smaller page area (item 5), so that its
+      controls keep their sizes. Its header buttons (Settings, Pin and Close) are 44 × 44 px.
+      The height holds on a display that is no phone display too: a popup or panel that, as wide
+      as its window leaves it, is higher than the window less 16 px and its header, as the
+      equipment panel is in a window 520 px high, is laid out the same way, at the window's width,
+      and scrolls under its header. Its header buttons keep their sizes there.
+    - **Expanded trend.** A trend expanded over the page (§5.9 item 1) fills the screen below a
+      strip of 60 px that holds its Close button, 44 × 44 px, at the top right. It is drawn 8 px
+      inside the edges of that room, at its size and not at the screen's design size scaled down to
+      it, so that its text and controls keep their sizes.
+    - **Nothing past the edge.** At 360 px and at 390 px wide, and at 844 × 390 px, nothing of
+      the display reaches beyond the screen: not the top bar, its rows, the drawer, a popup, a
+      dialog, a notice or the page. The document and every block of the page scroll vertically
+      only, and the page scrolls inside its page area under a top bar that stays in the screen
+      (item 5, "Phone display": a control that would be wider than the room gets narrower in
+      width alone and keeps its height of at least 44 px, so the last resort of scrolling
+      sideways, which an earlier version of item 5 kept for a control that cannot be scaled
+      below 44 px, is gone). The Plant library's equipment panel, whose mode selector is
+      560 × 48 px, is laid out so too.
+    - **Previews.** The editor previews phone portrait 390 × 844 and phone landscape 844 × 390
+      (item 5). Both are phone displays, so the page area of each is the screen less the top
+      bar's row, at the full width, and the page in it is laid out by item 5's rules for a phone
+      display.
 
 ## 5. Objects and components
 
@@ -1531,7 +1707,7 @@ Milestone 1A shows pages read-only in the browser; commands follow in 1B (§12) 
 
 1. **Pages.** When the project has `hmi/screen.toml`, the runtime serves its pages at `/hmi`:
    each page at `/hmi/<page>`, where `<page>` is the page's file name under `hmi/pages/` without
-   `.toml`, and `/hmi` shows the first page by name. Without `hmi/screen.toml`, `/hmi` says that
+   `.toml`, and `/hmi` shows the start page (§11.2 item 1). Without `hmi/screen.toml`, `/hmi` says that
    the project has no HMI. The runtime reads the files when a page is opened, so a saved change
    shows on the next load; a file that does not load shows its errors (file, line and message)
    instead of the page. The files are the active bundle's (§16.4).
@@ -1568,6 +1744,110 @@ Milestone 1A shows pages read-only in the browser; commands follow in 1B (§12) 
    history from §13 on.
 4. **Access:** viewing pages and subscribing to values is a read of the running program and
    needs the Viewer role.
+
+### 11.2 Links to a page or to equipment
+
+Decided with the owner on 12 December 2026: a QR code on a machine opens that machine's page on
+a phone or a panel. A link names a page or a machine and nothing else, never a PLC address, a tag
+or a value, so a swapped sticker can only open what the project's own pages offer and can read or
+write no tag. The devices and tags stay engineered in the project, and a write still needs a login
+and a role (§12). The display fits a phone's width (§4 item 11).
+
+1. **Forms.** A link is the runtime's web address, such as `http://plc.local:8080` (the
+   *address*), followed by one of three forms:
+   - `/hmi`, or `/hmi/` with the slash the runtime serves it at too: the start page, the page
+     `start_page` in `hmi/screen.toml` names when the project has it, else the first page of the
+     navigation (§4 item 6), else the first page by name (§21.3 item 8);
+   - `/hmi/<page>`: the page `<page>`, its file name under `hmi/pages/` without `.toml`;
+   - `/hmi?instance=<path>`: the panel of the function block instance `<path>` (§8.7), open over
+     the page of the object that opens it.
+
+   Two view parameters may follow, each once and only where it has a meaning: `lang=<tag>` fixes
+   the display's language (§14.5 item 5), and `focus=<object id>` after `/hmi/<page>` outlines
+   that object for five seconds (the outline of Show equipment, §5.9 item 2). A `<page>` and an
+   `<object id>` have letters, digits, `-` and `_` only, at most 64. A `<tag>` is a language tag
+   (§14.5 item 2). A `<path>` is a member path (§7.2): names separated by dots, each followed by
+   array indices in brackets if it has them, such as `Main.P101` or `Plant.Pumps[2]`, at most 256
+   characters. A query's values may be percent-encoded.
+2. **Refusals.** Anything else in a link is refused:
+   - another path (`/hmi/a/b`, or a page with a slash after it);
+   - another parameter (`path`, `value`, `write`, `tag`, whatever it is called), a parameter given
+     twice or without a value, a fragment (`#`), or a link of more than 2,048 characters;
+   - a value that does not fit its form: a path with a direct address (`%IX0.0`), a runtime's
+     identity (`peer:Main.X`), a space or a quotation mark; a `focus` without a page; an
+     `instance` together with a page or with `focus`.
+
+   A refused link is followed in no part: its `lang` is not used either.
+3. **What `/hmi` does.**
+   - A start link or a page link shows that page as §11.1 shows it.
+   - An instance link shows the page of the first object that opens a panel for the instance
+     (§8.7 item 3), the pages taken in the navigation's order (§4 item 6) and the hidden ones
+     after them by name, with the panel open over it as a click on that object opens it,
+     `faceplate:<page>/<object id>` (§8.7 item 4). Instances are compared without regard to case
+     (IEC 61131-3 §6.1.2). A panel opens only for what the project's pages open it for, so a
+     link to an instance that no page's object opens a panel for opens nothing of it.
+   - A `focus` that names no object of the page leaves the page without an outline.
+   - A link that names a page the project lacks, an instance no page opens a panel for, or that
+     is refused shows the start page with a message at the top. The message stays until it is
+     closed, says what the link named and that the start page is shown, and is one of truST's
+     own words (§14.5 item 1) in the display's language:
+     - `This link names the page "{name}", but this project has no such page. The start page is
+       shown.`
+     - `This link names the equipment "{name}", but no page of this project opens a panel for
+       it. The start page is shown.`
+     - `This link cannot be opened here: it is not a link to a page or to equipment. The start
+       page is shown.`
+
+     A refused link's own text is never shown or used. A project with no page to show says so, as
+     the display does without a link.
+   - The runtime serves the display at `/hmi` and at `/hmi/<segment>` for one path segment
+     without a dot, also when no page has that name, so a link written wrongly shows the message
+     and not "not found". A segment with a dot names a file, which the runtime does not have.
+4. **The request.** The browser's display asks `GET /api/hmi/page?link=<path, query and fragment
+   of its address>` (percent-encoded) in place of `name=<page>`; the browser's own language
+   choice goes with it as `lang=<tag>`, as it did before. The answer is the page data of §11.1
+   for the page the link chose, with `link`:
+   `{ "kind", "name"?, "focus"?, "faceplate"?, "pinned"? }`. `kind` is `start`, `page` or
+   `faceplate` for a link that was followed, and `unknown_page`, `unknown_instance` or `refused`
+   for one that was not (the start page is the answer then). `name` is the page or the instance
+   the link named, for an unknown link and for an instance link; a refused link has none.
+   `focus` is the object a followed page link asks to outline, and `faceplate` is
+   `<page>/<object id>` for an instance link. `pinned` is true when the link's `lang` is one of
+   the project's languages and so fixed the language; a `lang` the project lacks fixes nothing,
+   and the language the browser chose, else the first, applies (§14.5 item 5). The display takes
+   all of this from the answer and reads nothing of the link itself. `name` together with `link`
+   is refused with 400. The request needs the Viewer role like every read of a page (§11.1
+   item 4), checked before the link is read, so a client that may not read learns nothing of the
+   project's pages whatever the link names.
+5. **Access.** A link gives no right and opens nothing a click on the page would not open. It
+   starts no session, writes nothing and carries no credential: the display opens as after any
+   other way in, a control stays locked until a named user has logged in (§12.4), and every
+   command is checked against the policy, the active bundle, the session's role and the limits as
+   always (§12.2 item 4).
+6. **In the HMI Builder.** The inspector with nothing selected (§3.2 item 4) has a **Link**
+   section for the page being edited, and the inspector of an object that opens a panel for an
+   instance has one for that equipment. It shows:
+   - **Runtime address**, the address a phone or a panel reaches the runtime at. It starts as the
+     web server of the selected run target (§11 item 6, §16.2 item 8; the simulator has none)
+     until an address is typed, which is remembered for the workspace. The language server
+     accepts `http://` or `https://`, a host (a name, an IPv4 address, or an IPv6 address in
+     brackets) and an optional port, with no user, path, query or fragment, and gives the reason
+     when it refuses one, so no credential is ever part of a link;
+   - **the link** made from the address: `<address>/hmi/<page>`, or
+     `<address>/hmi?instance=<path>` with `[`, `]` and `,` percent-encoded;
+   - **Copy link**, which puts the link on the clipboard;
+   - **QR code**, which shows the link's QR code, and **Save QR code**, which saves it as an SVG
+     file, `<page or instance>-link.svg`, to print; `[`, `]` and `,` of an instance path are
+     written `_` in the file's name (`Plant.Pumps[2]` is saved as `Plant.Pumps_2_-link.svg`). The
+     code holds the link's text and nothing else, at error correction level Q, so a scuffed
+     sticker still scans.
+
+   The language server makes the link and the code (`trust-lsp.hmiPageLink`, §17.3 item 5); the
+   editor only shows them. Without an address, or with one the language server refuses, the
+   section shows no link and no code: it asks for an address, or gives the reason. An object that
+   opens no panel for an instance has no equipment link, and a popup or a panel file has no page
+   link: the language server says so, and the editor shows no section. The address is no file of
+   the project and is never deployed.
 
 ## 12. Authorization and command handling
 
@@ -1620,7 +1900,7 @@ backend change, delivered with its own tests in milestone 1B.
 ### 12.4 Sessions
 
 1. The runtime HMI requires login when any control exists. The user and role are shown in the
-   top bar.
+   top bar (below 600 px wide, in the top bar's menu, §4 item 11).
 2. Sessions expire after an idle time and after an absolute time, both configured in the runtime.
 3. On expiry the page stays visible read-only, the controls are disabled at once, and a login
    prompt appears. Pending commands are not resent.
@@ -1634,6 +1914,7 @@ backend change, delivered with its own tests in milestone 1B.
 
    The page locks a control whose needed role (§5.9 item 5) is not in `acts_as`, and a control
    no role may use; it ranks no roles itself.
+5. **Links** (§11.2) carry no session: opening one logs nobody in and gives no role.
 
 ### 12.5 Command lifecycle
 
@@ -1895,7 +2176,8 @@ operator to act; anything that needs no action is an event.
    blinks once a second while any of them is unacknowledged; the number and badge stay fully
    visible throughout. Beside it the newest alarm shows its mark, message
    and time. Shelved, suppressed and out-of-service alarms follow as a note with their counts, for
-   example "2 shelved · 1 out of service".
+   example "2 shelved · 1 out of service". Below 600 px wide the counter shortens to its mark and
+   the number, and the newest alarm and the note stand in rows under the top bar (§4 item 11).
 8. **Stale:** while the value stream is closed or its updates are stale (§5.3, item 2), the
    alarm counter, the newest alarm, the alarm list and the equipment marks are marked stale, and
    nothing blinks.
@@ -2136,14 +2418,16 @@ switches the language of the runtime display with one click.
    for the language, else as written. The message a program gives an alarm is a text of the
    project too, shown in the alarm list, the alarm banner and the event log. The editor lists
    every text without a translation.
-5. **Runtime display:** a language button in the top bar, or at the top right without one, lists
+5. **Runtime display:** a language button in the top bar (below 600 px wide, in its menu, §4
+   item 11), or at the top right without one, lists
    the project's languages by their own names (Svenska, Deutsch, 日本語, …). Choosing one redraws
    the page at once and is remembered by that browser; `?lang=<tag>` in the address fixes a panel
    to a language; without either, the first language applies. Numbers, dates and times follow
    the language (decimal comma in Swedish).
-6. **Fit:** text is measured with the widths of the font the HMI ships (§14.2). Text that does
-   not fit its object is cut with "…"; signs are never cut. The editor warns of every text that
-   is cut in any of the project's languages.
+6. **Fit:** text is measured with the widths of the font the HMI ships (§14.2). The display draws
+   text at that font's exact advances, with no hinting, so a text ends where the font table says.
+   Text that does not fit its object is cut with "…"; signs are never cut. The editor warns of
+   every text that is cut in any of the project's languages.
 7. **Editor:** a language picker above the canvas shows the page in each project language, in
    design and in Live mode. In a language other than the first, a click on a text on the canvas
    edits its translation in place, and the inspector's text fields name the language they are
@@ -2512,8 +2796,9 @@ and tutorials are rebuilt with the builder.
      screen files and the references a rename keeps (§3.3 item 8, §4.10, §8.7), Import Symbol
      (§14.4 item 5), translations (§14.5), a page and its P&ID (§18 phase 4), equipment
      bindings, instances and loop lines (§6 item 5, §8.5), the variable picker (§7.1), copy and
-     paste (§3.3 item 8), the deployment's web server (§16.2 item 8) and the bundled libraries'
-     install, each a `trust-lsp.hmi…` command whose answer the extension applies. The runtime
+     paste (§3.3 item 8), the deployment's web server (§16.2 item 8), a page's or equipment's link
+     with its QR code (§11.2 item 6) and the bundled libraries' install, each a `trust-lsp.hmi…`
+     command whose answer the extension applies. The runtime
      display's own checks are the runtime's: the page looks up the session's facts (§12.4 item 4),
      sends entries as typed (§21.4) and takes the stale limit from the stream (§11.1).
 6. **Plant library**: ST function blocks (specification `trust-plant-library`), panels and
@@ -2631,7 +2916,8 @@ Deliverables:
 
 Done when all of these hold:
 - **Adaptive display:** one page shown at 1920×1080, 1280×800 and tablet sizes passes the visual
-  checks, with no overlaps and the minimum sizes kept.
+  checks, with no overlaps and the minimum sizes kept. Phone sizes follow from 16 December 2026
+  (§4 item 11).
 - **My Symbols:** an imported SVG symbol with named parts animates in Live mode and in the runtime.
 - **Screen tests:** an operator-journey test and a screenshot comparison run in CI, and both fail
   on a deliberate break.
@@ -2859,6 +3145,30 @@ Every behaviour is test-first: the failing test before the code, the same test g
 - **Command lifecycle:** every outcome, duplicates, no replay after reconnect, pulse expiry
   without a browser.
 - **Deployment:** validation, compatibility, atomic activation, rollback, out-of-date browsers.
+- **Links** (§11.2): every form, every refusal, the page or panel a link opens, the start page
+  with its message for an unknown or refused link, no value or address in the answer, the Viewer
+  role before the link is read, and a QR code whose content is the link.
+- **Phone display** (§4 items 5 and 11), each rule with a test whose boxes are worked out by
+  hand: the layout's unit tests, in TypeScript (`adaptive.ts`) and in Rust (the HMI agent's port,
+  which a test compares with the TypeScript on the same pages) for the margins and placing, the
+  blocks that take the width, the containers, the process graphic and the blocks joined to it, the
+  touch areas and the nearer press, the controls and their labels, the texts, the alarm list's
+  row and the small blocks. In a browser, at 360 × 800, 390 × 844 and 844 × 390 (phone displays),
+  on the equipment example and two more examples with pages of a process graphic, a trend and an
+  alarm list: the document and no block scrolls sideways; every touch target has an area of at
+  least 44 × 44 px; each text is drawn at its design size (the lettering of a symbol, and the
+  number of a gauge or a value that was scaled, scale with their drawing); the blocks that take
+  the width are the area's width less 32 px wide; the alarm list's rows have two lines with
+  Acknowledge 44 × 44 px, and its tabs, filters and page buttons touch areas 44 px high; no part
+  of the top bar, its rows, the drawer, a popup, a dialog or a notice lies past the screen's edge;
+  the menu button's name, `aria-expanded` and keyboard use; what closes the drawer; the drawer at
+  844 × 390; a popup within the screen less 16 px, and one that a window 390 px high is too short
+  for, at 844 × 390, with its header in view and its body scrolling; an expanded trend drawn at
+  the size of the room it has; in a window 500 px wide of a desktop browser whose scrollbars take
+  room, the page laid out for the width the scrollbar leaves, second after second; and at
+  1280 × 800, 1180 × 820, 1024 × 768, 820 × 1180, 768 × 1024, 600 × 900 and 900 × 480, which are
+  no phone displays, the top bar, the navigation, the page area and the page's boxes in the boxes
+  they had before the phone rules, and at all of these but 844 × 390 a popup.
 - **Routing:** route computation.
 - **Generation:** both directions, including repeated runs.
 - **VS Code:** integration tests registered in `editors/vscode/src/test/suite/index.ts`.
@@ -3069,6 +3379,57 @@ Log request names, source counts/bytes, cache hits/misses/waits/invalidation, Op
 semantic analysis, symbol merging, lowering/initialization and isolated settings-probe execution.
 Do not log source text, PLC values, credentials or command arguments. Logging is off by default.
 Timing logs are diagnostic evidence, not a replacement for native behavior or rendered tests.
+
+### Links and QR codes — 12 December 2026
+
+Decided with the owner: a QR code to `/hmi` names only a page or a machine, never PLC addresses, so
+a swapped sticker cannot read or write tags; devices and tags stay engineered in the project, and a
+write still needs a login and a role. §11.2 follows it. Decided while building it, for the owner to
+change: a link that the display cannot follow shows the start page with a message and is followed
+in no part (§11.2 items 2 and 3), the simulator has no address to suggest (§11.2 item 6), and a
+panel placed on a page (§8.9) is reached by the link to its page.
+
+### Phone display — 16 December 2026
+
+Decided with the owner: "Build the hmi so that it fits", answering the proposal that below about
+600 px wide the menu folds into a button and the page uses the full width, so that the link or QR
+code on a machine (§11.2) opens a display that fits a phone. §4 item 11 follows it. Decided while
+building it, for the owner to change: the menu button is always at the start of the top bar and
+the drawer opens from the left, whatever side the side bar has; the top bar's clock, language
+button, day or night button and session move into the drawer while the alarm counter, Silence and
+the simulation badge stay in view; a popup that is wider than the screen, or that the window is too
+short for whatever its width, is laid out as a page; and an expanded trend is drawn at the size of
+the room it has.
+
+Decided with the owner the same day, answering what building it had found, that a phone turned
+sideways kept the full display and that a block wider than a phone was scaled to a quarter or a
+half of its size and cut off ("do what's most professional and best for the end user"):
+- A window below 480 px high is a phone display too (Material Design's compact height class), so a
+  phone turned sideways, 844 × 390, has the drawer, the full-width page and the top bar of item 11.
+  (This replaces the breakpoint of width alone.)
+- A page on a phone display scrolls vertically only: no block takes the width of the design, the
+  lists, trends, texts, panels and groups take the width of the page area less 16 px margins and
+  keep their text size and, for lists and trends, their height; a control gets narrower and keeps
+  its height; the process graphic scales uniformly and keeps touch areas of 44 × 44 px; the alarm
+  list has a narrow layout of two-line rows (§4 item 5, "Phone display"). The last resort of
+  scrolling sideways is gone.
+- Desktop and tablet displays do not change.
+
+Decided while building it, for the owner to change: the process graphic is not only the loose
+equipment: a panel or group whose objects are joined by pipes or instruments scales with it,
+instead of flowing as a row, because moving its objects against each other would cut their pipes;
+blocks start at the top and move down below the blocks above them, so that a block that shrank
+leaves no gap; the alarm list on a phone shows no column headings, tag, value or state, so it
+cannot be sorted by a heading there, and its tabs and filters are pills of 32 px and 28 px with touch
+areas 44 px high; a label that does not fit goes above its control in lines of 18 px, a button's text wraps
+in lines of 20 px, and a text's lines are 34, 24 and 20 px high; a text wider than the room
+wraps, and a bound text keeps one line since the layout does not depend on values.
+
+Not decided, found while building it, for the owner: from 600 px up to about 1000 px wide, in a
+window at least 480 px high (a tablet), the display is as it was (items 7 and 8), and its top bar,
+one row of items that do not shrink, is too narrow for them while an alarm sounds. At 768 px the
+clock stands over the time of the newest alarm and its mark over Silence, and at 600 px the clock
+stands over Silence. The choices are a wider breakpoint or a rule for the top bar at those widths.
 
 ## 21. Rebuild contract — 7 October 2026
 

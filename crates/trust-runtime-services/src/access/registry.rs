@@ -398,6 +398,11 @@ pub(super) const OPERATION_POLICIES: &[OperationPolicy] = &[
         false,
     ),
     operation(
+        "comm.diagnose",
+        RolePolicy::Fixed(AccessRole::Engineer),
+        false,
+    ),
+    operation(
         "ads.server.doctor",
         RolePolicy::Fixed(AccessRole::Engineer),
         false,

@@ -13,13 +13,21 @@ mod mqtt;
 
 #[path = "communication_examples_cli/composed_overlap.rs"]
 mod composed_overlap;
+#[path = "communication_examples_cli/enip_example.rs"]
+mod enip_example;
 #[cfg(feature = "opcua-wire")]
 #[path = "communication_examples_cli/opcua_example.rs"]
 mod opcua_example;
 #[path = "communication_examples_cli/opcua_trust_store.rs"]
 mod opcua_trust_store;
+#[path = "communication_examples_cli/s7_examples.rs"]
+mod s7_examples;
+#[path = "communication_examples_cli/syssocket_example.rs"]
+mod syssocket_example;
 #[path = "communication_examples_cli/tcp_examples.rs"]
 mod tcp_examples;
+#[path = "communication_examples_cli/udp_example.rs"]
+mod udp_example;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

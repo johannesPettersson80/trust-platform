@@ -42,6 +42,7 @@ pub use serial_port::{SerialLine, SerialStream, SERIAL_FRAME_BYTES};
 pub use target_status::{probe, ProbeTimeouts, TargetProbe};
 pub use transport::ByteStream;
 
+pub mod diagnose;
 pub mod project_files;
 pub mod replay;
 pub mod trace;
@@ -51,6 +52,8 @@ pub use version::VersionAdvice;
 
 #[cfg(test)]
 mod client_tests;
+#[cfg(test)]
+mod diagnose_tests;
 #[cfg(test)]
 mod fake_chip;
 #[cfg(test)]

@@ -436,7 +436,9 @@ pub(crate) fn rust_issue(diagnostic: &RustDiagnostic) -> CheckIssue {
     }
 }
 
-fn diagnostic_issue(diagnostic: &SourceDiagnostic) -> CheckIssue {
+/// The issue of a diagnostic of the sources, where it is (specification 11 §6.8.1c): an error of a
+/// compile, or a warning of the build (specification 49 §8 item 5).
+pub(crate) fn diagnostic_issue(diagnostic: &SourceDiagnostic) -> CheckIssue {
     CheckIssue {
         severity: diagnostic.severity,
         message: diagnostic.message.clone(),

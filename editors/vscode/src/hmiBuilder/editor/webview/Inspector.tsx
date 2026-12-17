@@ -22,6 +22,7 @@ import { BindingPicker } from "./BindingPicker";
 import { ClickSection, ClickTargets } from "./ClickSection";
 import { ControlSection } from "./ControlSection";
 import { Field } from "./Field";
+import { LinkSection } from "./LinkSection";
 import { componentName } from "./names";
 import { PageSection } from "./PageSection";
 import { PanelTitle } from "./PanelTitle";
@@ -33,6 +34,7 @@ import { LimitsSection } from "./LimitsSection";
 import { TrendScalesSection } from "./TrendScalesSection";
 import { penName } from "../objectName";
 import { useRust, withObject } from "./rust";
+import type { LinkContext } from "./useLink";
 
 /** A variable being dragged from the Tags panel; a binding that takes the drop marks it handled. */
 export interface VariableDrag {
@@ -71,6 +73,8 @@ interface InspectorProps {
     onSelect: (selection: string[]) => void;
     onNotice: (text: string) => void;
     onCollapse: () => void;
+    /** The Link section's file and runtime address, once the editor has said (§11.2 item 6). */
+    link?: LinkContext;
     /** The language the page's texts are written in, while the canvas shows another (§14.5 item 7). */
     writtenIn?: string;
     /** The state switcher in Design mode (§5.3 item 6): each object's previewed state, by id. */
@@ -136,6 +140,7 @@ export function Inspector({
     onSelect,
     onNotice,
     onCollapse,
+    link,
     writtenIn,
     preview,
     placing,
@@ -158,6 +163,7 @@ export function Inspector({
                 />
                 <PanelSettings page={page} pages={targets.pages} readOnly={paused} onCommit={onCommit} />
                 <PageSection page={page} readOnly={paused} onCommit={onCommit} />
+                {link ? <LinkSection link={link} /> : null}
                 <ColoursSection screen={screen} warnings={colourWarnings} readOnly={paused} onColour={onColour} />
             </aside>
         );
@@ -484,6 +490,7 @@ export function Inspector({
             ) : (
                 <ClickSection object={object} targets={targets} readOnly={paused} onChange={replace} />
             )}
+            {link ? <LinkSection key={object.id} link={link} object={object} /> : null}
             {bindingNames.length > 0 && !equipment ? (
                 <section className="hb-section">
                     <h2>Bindings</h2>

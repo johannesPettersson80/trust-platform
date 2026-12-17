@@ -1,0 +1,20 @@
+## enip.toml: the controllers this runtime exchanges tags with over EtherNet/IP. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/enip-toml/
+## The controller of the line: a Logix controller at this address, in slot 0 of its chassis.
+[[connections]]
+name = "line1"
+host = "127.0.0.1"
+port = 44818
+slot = 0
+cycle_ms = 100
+
+## The line's speed, which the controller measures: copied into the global line1_speed.
+[[connections.points]]
+var = "line1_speed"
+tag = "Line1_Speed"
+access = "read"
+
+## The speed the line should run at, which the program owns: copied into the controller's tag.
+[[connections.points]]
+var = "line1_setpoint"
+tag = "Line1_Setpoint"
+access = "write"

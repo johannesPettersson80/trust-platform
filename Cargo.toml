@@ -28,7 +28,9 @@ members = [
     "crates/trust-platform-esp32",
     "crates/trust-platform-memory",
     "crates/trust-platform-net",
+    "crates/trust-s7",
     "crates/trust-modbus",
+    "crates/trust-enip",
     "crates/trust-chips",
     "crates/trust-runtime",
     "crates/trust-control-math",
@@ -182,7 +184,9 @@ trust-plc = { path = "crates/trust-plc", version = "=0.45.0" }
 trust-runtime-services = { path = "crates/trust-runtime-services" }
 trust-platform-memory = { path = "crates/trust-platform-memory" }
 trust-platform-net = { path = "crates/trust-platform-net" }
+trust-s7 = { path = "crates/trust-s7" }
 trust-modbus = { path = "crates/trust-modbus" }
+trust-enip = { path = "crates/trust-enip" }
 trust-platform-stm32 = { path = "crates/trust-platform-stm32" }
 trust-chips = { path = "crates/trust-chips" }
 trust-runtime = { path = "crates/trust-runtime" }

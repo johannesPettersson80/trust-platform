@@ -1,0 +1,14 @@
+[package]
+name = "trust-enip"
+description = "The EtherNet/IP protocol of truST's Logix driver without std or a heap: the encapsulation, the CIP requests and replies, Unconnected Send, the Logix tag services and Multiple_Service_Packet, both as a client builds them and as a controller reads them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+# No dependencies: the crate writes into and reads from the caller's buffers, so the computer
+# runtime and the chips' firmware build it alike (specification 50 §2).
+
+[lints]
+workspace = true

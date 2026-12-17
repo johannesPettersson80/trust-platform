@@ -40,8 +40,9 @@ pub use strings::{Str, StrView, WStr, WStrView};
 /// Version 6 has the fault code `RustFault` (specification 48 RU-14); version 7 the running task's
 /// interval, [`Cx::interval_ns`] (specification 48 RU-16); version 8 the kernel's monotonic clock,
 /// [`KernelApi::clock`], and the records of a debug image's Rust POU calls, [`Cx::rust_times`]
-/// (specification 48 RU-49).
-pub const INTERFACE_VERSION: u32 = 8;
+/// (specification 48 RU-49); version 9 the layout of a reference, whose position says where a
+/// pointer's target lies in its object ([`RefValue::position`], specification 44 §7.3).
+pub const INTERFACE_VERSION: u32 = 9;
 
 /// The id of the input area, `%I` (specification 44 §7.1).
 pub const AREA_INPUTS: u8 = 1;

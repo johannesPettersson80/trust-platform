@@ -359,6 +359,10 @@ pub struct Build {
     /// What the build warns of: a task whose Rust POUs may take longer than its interval, or that
     /// calls one in a loop without a bound (specification 48 RU-47).
     pub warnings: Vec<String>,
+    /// What the build warns of at a place in the sources: a socket block's literal address that
+    /// the project's `runtime.toml` does not allow (specification 49 §8 item 5); none for a
+    /// project without `runtime.toml`.
+    pub source_warnings: Vec<crate::harness::SourceDiagnostic>,
     /// The compiler's warnings of the project's Rust crate, each where it is (specification 48
     /// RU-44); none for a project without a crate.
     pub crate_warnings: Vec<RustDiagnostic>,
@@ -550,13 +554,15 @@ pub fn scan_crate_graph(
 }
 
 /// What a build takes from the project beyond its Structured Text: its Rust crate, when it declares
-/// Rust POUs, the variables its services may write (specification 48 §9, RU-63), and its `[build]
-/// embed_source`, none for its target's default (specification 44 §5.3).
+/// Rust POUs, the variables its services may write (specification 48 §9, RU-63), its `[build]
+/// embed_source`, none for its target's default (specification 44 §5.3), and the lists of its
+/// `runtime.toml`, none without one (specification 49 §3).
 #[derive(Default)]
 struct ProjectParts {
     crate_build: Option<CrateBuild>,
     services: Vec<rust_pous::ServiceWrites>,
     embed_source: Option<bool>,
+    sockets: Option<trust_runtime_core::sockets::SocketAllowList>,
 }
 
 /// The Rust crate a build compiles with the program, and the crate cargo links (specification 48
@@ -605,6 +611,7 @@ pub fn build_project(
             crate_build,
             services,
             embed_source: settings::embed_source(project)?,
+            sockets: crate::socket_literals::allow_list(project),
         },
     )
 }
@@ -737,6 +744,20 @@ fn generated_as(
     Ok(prepared.generated)
 }
 
+/// Refuses a project with Rust POUs for the WebAssembly target: Rust in the scan is native code
+/// only, and WebAssembly in any form is refused (specification 48 RU-04), so such a project does not
+/// build for the WebAssembly target (specification 44 §4.4).
+fn refuse_rust_pous_for_wasm(target: Target, has_rust_pous: bool) -> Result<(), NativeError> {
+    if target == Target::Wasm && has_rust_pous {
+        return Err(NativeError::Compile(format!(
+            "a project with Rust POUs does not build for {}: Rust in the scan is native code only \
+             (specification 48 RU-04)",
+            triple(Target::Wasm)
+        )));
+    }
+    Ok(())
+}
+
 /// Builds the program image of `sources`, with the Rust crate `crate_build` when there is one.
 fn build_sources(
     sources: &[SourceFile],
@@ -751,6 +772,7 @@ fn build_sources(
         crate_build,
         services,
         embed_source,
+        sockets,
     } = parts;
     let (project, krate, timing) = match crate_build {
         Some(CrateBuild {
@@ -761,15 +783,7 @@ fn build_sources(
         }) => (Some(project), Some(krate), Some((timing, root))),
         None => (None, None, None),
     };
-    // Rust in the scan is native code only, and WebAssembly in any form is refused (specification
-    // 48 RU-04), so a project with Rust POUs does not build for the WebAssembly target (44 §4.4).
-    if options.target == Target::Wasm && krate.is_some() {
-        return Err(NativeError::Compile(format!(
-            "a project with Rust POUs does not build for {}: Rust in the scan is native code only \
-             (specification 48 RU-04)",
-            triple(Target::Wasm)
-        )));
-    }
+    refuse_rust_pous_for_wasm(options.target, krate.is_some())?;
     let front = front_of(sources, tests, conversions, krate.as_ref())?;
     let mut prepared = prepare::generate(
         &front,
@@ -932,6 +946,7 @@ fn build_sources(
             .as_ref()
             .and_then(|configuration| configuration.resource_name.clone()),
         warnings,
+        source_warnings: front.socket_warnings(sockets.as_ref()),
         crate_warnings,
         crates,
     })

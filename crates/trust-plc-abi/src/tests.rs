@@ -23,6 +23,36 @@ fn a_reference_is_sixteen_bytes() {
     assert_eq!(size_of::<Cell<RefValue>>(), 16);
 }
 
+/// A reference lies in the bytes that specification 44 §7.3 names: the area id at 0, the kind at 1,
+/// the generation (16 bits) at 2, the offset at 4, the extent at 8 and the position at 12, as the
+/// struct itself lays them out, and its bytes read back as the reference. Worked by hand for the
+/// area 4, the kind 4, the generation 1, the offset 16#01020304, the extent 16#05060708 and the
+/// position 16#090A0B0C, each little-endian. Catches a position left in 16 bits, one placed where
+/// the generation lies (a pointer's start read from the wrong bytes), a generation still 32 bits
+/// wide, and a byte codec that disagrees with the struct's own layout.
+#[test]
+fn a_reference_lies_in_the_bytes_the_specification_names() {
+    let reference = RefValue {
+        area: 4,
+        kind: RefValue::POINTER,
+        generation: 1,
+        offset: 0x0102_0304,
+        extent: 0x0506_0708,
+        position: 0x090A_0B0C,
+    };
+    let bytes = [
+        4, 4, 1, 0, 0x04, 0x03, 0x02, 0x01, 0x08, 0x07, 0x06, 0x05, 0x0C, 0x0B, 0x0A, 0x09,
+    ];
+    assert_eq!(reference.to_bytes(), bytes);
+    assert_eq!(RefValue::from_bytes(&bytes), reference);
+    assert_eq!(core::mem::offset_of!(RefValue, area), 0);
+    assert_eq!(core::mem::offset_of!(RefValue, kind), 1);
+    assert_eq!(core::mem::offset_of!(RefValue, generation), 2);
+    assert_eq!(core::mem::offset_of!(RefValue, offset), 4);
+    assert_eq!(core::mem::offset_of!(RefValue, extent), 8);
+    assert_eq!(core::mem::offset_of!(RefValue, position), 12);
+}
+
 /// `STRING[n]` is a 2-byte length and `n` bytes, rounded up to an even size (§6.2, §7.2): 18 for
 /// `STRING[16]`, 8 for `STRING[5]` (2 + 5 = 7, rounded up), 82 for `STRING[80]`; `WSTRING[3]` is
 /// 2 + 6 = 8. A length of 4 bytes, or no rounding, would break every array of strings.
@@ -427,7 +457,7 @@ fn a_reference_names_its_variable_and_reaches_it() {
             RefValue {
                 area: AREA_GLOBALS,
                 kind: RefValue::VARIABLE,
-                char_index: 0,
+                position: 0,
                 offset: 0,
                 extent: 4,
                 generation: 1,
@@ -465,7 +495,7 @@ fn a_dereference_refuses_what_names_no_variable_of_its_type() {
     let valid = RefValue {
         area: AREA_GLOBALS,
         kind: RefValue::VARIABLE,
-        char_index: 0,
+        position: 0,
         offset: 0,
         extent: 4,
         generation: 1,
@@ -496,6 +526,55 @@ fn a_dereference_refuses_what_names_no_variable_of_its_type() {
         Ok(())
     });
     assert_eq!(result, FaultCode::ReferenceLifetime as u32);
+}
+
+/// A pointer (kind 4) spans from its target to the end of its object (specification 44 §7.3), so
+/// its dereference needs an extent that holds a `T`, not one that is a `T`: a pointer of 8 bytes at
+/// offset 4 names the `i32` there, as one of exactly 4 bytes does, and one of 2 bytes holds none
+/// (`TypeMismatch`); a reference of any other kind spans exactly its target, so the 8 bytes of a
+/// `REF` are refused. Catches an element pointer that cannot be dereferenced, a reach read as a type
+/// the pointer does not hold, and a `REF` given the pointer's reach.
+#[test]
+fn a_pointer_holds_a_target_when_its_extent_reaches_one() {
+    let mut words = area_words::<4>();
+    let mut outcome = |reference: RefValue| {
+        let mut cx = context();
+        cx.set_area(AREA_GLOBALS, words.as_mut_ptr().cast(), 32);
+        run(&raw mut cx, |cx, areas| {
+            let _: &Cell<i32> = areas.deref(cx, &reference)?;
+            Ok(())
+        })
+    };
+    let pointer = RefValue {
+        area: AREA_GLOBALS,
+        kind: RefValue::POINTER,
+        position: 0,
+        offset: 4,
+        extent: 8,
+        generation: 1,
+    };
+    assert_eq!(outcome(pointer), 0);
+    assert_eq!(
+        outcome(RefValue {
+            extent: 4,
+            ..pointer
+        }),
+        0
+    );
+    assert_eq!(
+        outcome(RefValue {
+            extent: 2,
+            ..pointer
+        }),
+        FaultCode::TypeMismatch as u32
+    );
+    assert_eq!(
+        outcome(RefValue {
+            kind: RefValue::VARIABLE,
+            ..pointer
+        }),
+        FaultCode::TypeMismatch as u32
+    );
 }
 
 plain_struct! {
@@ -568,7 +647,7 @@ fn an_instance_reference_refuses_another_class() {
     let square = RefValue {
         area: AREA_INSTANCES,
         kind: RefValue::INSTANCE,
-        char_index: 0,
+        position: 0,
         offset: 8,
         extent: 8,
         generation: 1,

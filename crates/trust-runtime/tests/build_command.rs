@@ -401,6 +401,132 @@ fn a_build_waits_for_the_projects_build_lock_and_replaces_its_files_whole() {
     let _ = std::fs::remove_dir_all(project);
 }
 
+const ALARM: &str = include_str!("../../../libraries/alarm/src/alarm.st");
+const COMM: &str = include_str!("../../../libraries/comm/src/comm.st");
+
+/// A program whose two TCP clients have literal addresses (specification 49 §8 item 5): the client
+/// of line 10 connects to `10.0.0.7:4001`, the client of line 11 to `10.0.0.5:4001`. Each call
+/// starts after four spaces, so its first token is in column 5.
+const SOCKET_PROGRAM: &str = "PROGRAM Main
+VAR
+    scale : Comm.TcpClient;
+    spare : Comm.TcpClient;
+    rx1 : ARRAY[0..15] OF BYTE;
+    tx1 : ARRAY[0..15] OF BYTE;
+    rx2 : ARRAY[0..15] OF BYTE;
+    tx2 : ARRAY[0..15] OF BYTE;
+END_VAR
+    scale(Enable := TRUE, Host := '10.0.0.7', Port := 4001, RxBuffer := rx1, TxBuffer := tx1);
+    spare(Enable := TRUE, Host := '10.0.0.5', Port := 4001, RxBuffer := rx2, TxBuffer := tx2);
+END_PROGRAM
+";
+
+/// The project of `SOCKET_PROGRAM` with the Comm library's sources and `runtime.toml`, when given.
+fn socket_project(prefix: &str, runtime_toml: Option<&str>) -> PathBuf {
+    let project = unique_temp_dir(prefix);
+    if let Some(runtime_toml) = runtime_toml {
+        // The build writes the deployment record, which carries the project's configuration
+        // (specification 44 §10.1), so the project has a complete `runtime.toml` and a valid
+        // `io.toml`.
+        write_file(&project.join("runtime.toml"), runtime_toml);
+        write_file(
+            &project.join("io.toml"),
+            "[io]\ndrivers = [{ name = \"loopback\", enabled = true }]\n",
+        );
+    }
+    write_file(&project.join("src/alarm.st"), ALARM);
+    write_file(&project.join("src/comm.st"), COMM);
+    write_file(&project.join("src/main.st"), SOCKET_PROGRAM);
+    project
+}
+
+/// Specification 49 §8 item 5: `build` warns when `runtime.toml` does not allow the literal address
+/// of a socket block, and goes on. `connect = ["10.0.0.5:4001"]` allows the client of line 11 and
+/// not the client of line 10 (`10.0.0.7:4001`), so exactly one warning is given, at the call of line
+/// 10, with the sentence `ctl diagnose` gives (§8 item 4). The call's 89 characters start in column
+/// 5, so it ends before column 94. The human output writes the warning on a line of its own as an
+/// error of the sources is written (specification 11 §6.8.1d). Catches a build that stays silent,
+/// one that warns about the allowed client too, a warning without its file, start and end, in the
+/// human output and among the issues of `--json`, and a build that fails.
+#[test]
+fn build_warns_about_a_socket_blocks_literal_address_that_runtime_toml_does_not_allow() {
+    let project = socket_project(
+        "build-socket-warning",
+        Some(&format!(
+            "{RUNTIME_TOML}\n[runtime.sockets]\nconnect = [\"10.0.0.5:4001\"]\n"
+        )),
+    );
+    let message =
+        "[runtime.sockets] connect does not allow 10.0.0.7:4001; add \"10.0.0.7:4001\" to it.";
+
+    let output = run_build(&project, &["--json"]);
+    assert!(
+        output.status.success(),
+        "expected a successful build; stderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let payload = json_stdout(&output);
+    assert_eq!(payload["status"], "ok");
+    assert_eq!(payload["warnings"], 1, "{payload}");
+    let issues = payload["issues"].as_array().expect("issues");
+    assert_eq!(issues.len(), 1, "{payload}");
+    let issue = &issues[0];
+    assert_eq!(issue["severity"], "warning", "{issue}");
+    assert_eq!(issue["code"], "sockets", "{issue}");
+    assert_eq!(issue["line"], 10, "{issue}");
+    assert_eq!(issue["column"], 5, "{issue}");
+    assert_eq!(issue["end_line"], 10, "{issue}");
+    assert_eq!(issue["end_column"], 94, "{issue}");
+    assert_eq!(issue["message"], message, "{issue}");
+    assert!(
+        reported_path_ends_with(issue["file"].as_str().unwrap_or_default(), "src/main.st"),
+        "{issue}"
+    );
+    assert!(project.join("program.tpi").is_file());
+
+    // The human output: the warning on stderr, with its file, line and column, as an error is.
+    let human = run_build(&project, &[]);
+    assert!(
+        human.status.success(),
+        "expected a successful build; stderr:\n{}",
+        String::from_utf8_lossy(&human.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&human.stderr).replace('\\', "/");
+    let warned: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("[runtime.sockets]"))
+        .collect();
+    assert_eq!(warned.len(), 1, "{stderr}");
+    assert!(
+        warned[0].ends_with(&format!("src/main.st:10:5: warning[sockets]: {message}")),
+        "{}",
+        warned[0]
+    );
+
+    let _ = std::fs::remove_dir_all(project);
+}
+
+/// Specification 49 §8 item 5: a project without `runtime.toml` gets none of these warnings, since
+/// no file names its lists. The sources are those of the test above, whose lists would refuse both
+/// calls were they empty. Catches a project without the file checked against empty lists.
+#[test]
+fn build_gives_no_socket_warning_to_a_project_without_runtime_toml() {
+    let project = socket_project("build-socket-no-runtime-toml", None);
+
+    let output = run_build(&project, &["--json"]);
+    assert!(
+        output.status.success(),
+        "expected a successful build; stderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let payload = json_stdout(&output);
+    assert_eq!(payload["status"], "ok");
+    assert_eq!(payload["warnings"], 0, "{payload}");
+    assert_eq!(payload["issues"], serde_json::json!([]), "{payload}");
+
+    let _ = std::fs::remove_dir_all(project);
+}
+
 /// The `runtime.toml` of a project whose resource runs a cycle every 10 ms, with the sections every
 /// project must have at their defaults.
 const RUNTIME_TOML: &str = "[bundle]

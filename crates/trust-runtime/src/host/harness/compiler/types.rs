@@ -487,7 +487,13 @@ pub(crate) fn resolve_type_id(
     scopes: &NameScopes,
 ) -> Result<Option<TypeId>, CompileError> {
     if name.contains('.') {
-        Ok(registry.lookup(name))
+        // `Standard.TON` names the standard block through CODESYS's library namespace when nothing
+        // of the project's has the name (specification 08 §1), as trust-hir resolves it.
+        let parts: Vec<SmolStr> = name.split('.').map(SmolStr::new).collect();
+        Ok(registry.lookup(name).or_else(|| {
+            trust_hir::symbols::standard_library_block(&parts)
+                .and_then(|block| registry.lookup(block))
+        }))
     } else {
         scopes.resolve_type(registry, name)
     }

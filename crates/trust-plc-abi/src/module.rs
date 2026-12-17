@@ -10,7 +10,7 @@ use crate::{
 
 /// The generation of every reference a compiled program takes: 1, until an online change gives an
 /// installation a generation of its own (specification 44 §7.3, §12, milestone M3).
-pub const GENERATION: u32 = 1;
+pub const GENERATION: u16 = 1;
 
 /// The areas of one entry call. Their views live as long as the call: the kernel keeps the areas
 /// in place and writes none of them until the call returns.
@@ -78,10 +78,10 @@ impl<'s> Areas<'s> {
                 return Ok(RefValue {
                     area: u8::try_from(index + 1).unwrap_or(u8::MAX),
                     kind,
-                    char_index: 0,
+                    generation: GENERATION,
                     offset: u32::try_from(address - base).unwrap_or(u32::MAX),
                     extent: u32::try_from(extent).unwrap_or(u32::MAX),
-                    generation: GENERATION,
+                    position: 0,
                 });
             }
         }
@@ -137,11 +137,11 @@ impl<'s> Areas<'s> {
         kind: u8,
     ) -> Result<RefValue, Fault> {
         let capacity = data.len();
-        let char_index = usize::try_from(first)
+        let position = usize::try_from(first)
             .ok()
             .filter(|first| *first < capacity)
-            .and_then(|first| u16::try_from(first).ok());
-        let Some(char_index) = char_index else {
+            .and_then(|first| u32::try_from(first).ok());
+        let Some(position) = position else {
             let last = i64::try_from(capacity).unwrap_or(i64::MAX) - 1;
             return Err(fault(cx, FaultCode::IndexOutOfBounds, first, 0, last));
         };
@@ -158,7 +158,7 @@ impl<'s> Areas<'s> {
             ));
         }
         Ok(RefValue {
-            char_index,
+            position,
             // A capacity is at most 65,535 (specification 44 §7.6).
             extent: u32::try_from(core::mem::size_of_val(data) + 2).unwrap_or(u32::MAX),
             ..length
@@ -192,7 +192,7 @@ impl<'s> Areas<'s> {
             offset: reference.offset.saturating_add(2),
             ..*reference
         };
-        let first = usize::from(reference.char_index);
+        let first = usize::try_from(reference.position).unwrap_or(usize::MAX);
         let end = first.saturating_add(count.div_ceil(unit));
         if unit == 1 {
             let data = self.elements(cx, &elements, capacity)?;
@@ -205,10 +205,12 @@ impl<'s> Areas<'s> {
     }
 
     /// The variable `reference` names, viewed as `T` (specification 44 §7.3): the reference is not
-    /// `NULL`, it was taken in this program's generation, it spans exactly a `T`, and its area holds
-    /// it, aligned for `T`. A reference of kind [`RefValue::TEXT_BYTES`] names a string's bytes from
-    /// its byte `char_index`, as a byte or an array of bytes the string holds, and one of kind
-    /// [`RefValue::TEXT_UNITS`] a `WSTRING`'s code units from its unit `char_index`, as a `WORD`.
+    /// `NULL`, it was taken in this program's generation, it spans exactly a `T` (a pointer, of kind
+    /// [`RefValue::POINTER`], spans from its target to the end of its object, a `T` at least), and
+    /// its area holds it, aligned for `T`. A reference of kind
+    /// [`RefValue::TEXT_BYTES`] names a string's bytes from its byte `position`, as a byte or an
+    /// array of bytes the string holds, and one of kind [`RefValue::TEXT_UNITS`] a `WSTRING`'s code
+    /// units from its unit `position`, as a `WORD`.
     ///
     /// # Errors
     ///
@@ -222,7 +224,15 @@ impl<'s> Areas<'s> {
             return self.at(cx, &elements);
         }
         let size = core::mem::size_of::<T>();
-        if usize::try_from(reference.extent).ok() != Some(size) {
+        let extent = usize::try_from(reference.extent).ok();
+        // A pointer spans from its target to the end of its object, so it holds a `T` when it
+        // spans one at least; a reference of any other kind spans exactly its target.
+        let holds = if reference.kind == RefValue::POINTER {
+            extent.is_some_and(|extent| extent >= size)
+        } else {
+            extent == Some(size)
+        };
+        if !holds {
             return Err(fault(
                 cx,
                 FaultCode::TypeMismatch,
@@ -263,10 +273,10 @@ impl<'s> Areas<'s> {
                 return Ok(RefValue {
                     area: u8::try_from(index + 1).unwrap_or(u8::MAX),
                     kind,
-                    char_index: 0,
+                    generation: GENERATION,
                     offset: u32::try_from(address - base).unwrap_or(u32::MAX),
                     extent: u32::try_from(extent).unwrap_or(u32::MAX),
-                    generation: GENERATION,
+                    position: 0,
                 });
             }
         }
@@ -438,11 +448,14 @@ fn text_unit(kind: u8) -> Option<u8> {
 }
 
 /// The reference to the elements that `reference`, which names a string's elements of `unit` bytes
-/// each ([`text_unit`]), names as a `T`: from the string's element `char_index`, after its length's 2
+/// each ([`text_unit`]), names as a `T`: from the string's element `position`, after its length's 2
 /// bytes. A `T` is an element or an array of elements (alignment `unit`) that the string holds from
 /// there; anything else is `TypeMismatch`, with the bytes from there and the bytes of a `T`.
 fn text_elements<T>(cx: &mut Cx, reference: &RefValue, unit: u8) -> Result<RefValue, Fault> {
-    let first = 2 + u32::from(unit) * u32::from(reference.char_index);
+    let first = reference
+        .position
+        .saturating_mul(u32::from(unit))
+        .saturating_add(2);
     let size = u32::try_from(core::mem::size_of::<T>()).ok();
     let fits = core::mem::align_of::<T>() == usize::from(unit)
         && size
@@ -451,7 +464,7 @@ fn text_elements<T>(cx: &mut Cx, reference: &RefValue, unit: u8) -> Result<RefVa
     match (fits, size, reference.offset.checked_add(first)) {
         (true, Some(extent), Some(offset)) => Ok(RefValue {
             kind: RefValue::VARIABLE,
-            char_index: 0,
+            position: 0,
             offset,
             extent,
             ..*reference

@@ -39,6 +39,9 @@ pub async fn register_file_watchers(client: &Client) {
     for name in CONFIG_FILES {
         watchers.push(json!({ "globPattern": format!("**/{name}") }));
     }
+    // A project's `runtime.toml`, whose lists the socket blocks' warnings of its sources rest on
+    // (specification 49 §8 item 5).
+    watchers.push(json!({ "globPattern": "**/runtime.toml" }));
 
     let registration = Registration {
         id: "trustlsp-watchers".to_string(),

@@ -435,12 +435,32 @@ Table 23. Three CODESYS rules conflict with normative IEC requirements and are r
 `docs/IEC_DEVIATIONS.md`: the rounding of ties (IEC_DEVIATIONS 2026-10-28), the numeric `REAL`/`LREAL` and
 `DWORD`/`LWORD` conversions (IEC_DEVIATIONS 2026-10-28) and the bit string to `BOOL` test (IEC_DEVIATIONS 2026-10-28).
 
+The address-width integers `__XINT`, `__UXINT` and `__XWORD` take these rules as the 64-bit types
+do, and on a 32-bit target as `DINT`, `UDINT` and `DWORD` do (section 2.11).
+
 References: CODESYS Development System,
 [REAL_TO / LREAL_TO](https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_operator_real_to.html)
 and [integer conversions](https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_operator_convert_integer.html)
 ("If the number to be converted exceeds the range limit, then the first bytes of the number are
 ignored"); for `TO_BOOL`, the CODESYS-based
 [ABB Automation Builder documentation](https://en.help.plc.abb.com/to_bool_conversions.html).
+
+### 2.11 Address-Width Conversions
+
+The integers as wide as an address, `__XINT`, `__UXINT` and `__XWORD` (specification 02 §1,
+"Address-Width Integers"), convert as CODESYS names their conversions (CODESYS help, "Integer
+Conversion" and "Overloaded Conversion"): `<type>_TO___XINT`, `__XINT_TO_<type>` and the overloaded
+`TO___XINT`, and the same for `__UXINT` and `__XWORD`, for every `<type>` that `LINT`, `ULINT` and
+`LWORD` convert to and from in sections 2.1 to 2.10, and between the three. Each converts as the
+conversion of the 64-bit type does, `DINT_TO___XINT` as `DINT_TO_LINT` and `__XWORD_TO_REAL` as
+`LWORD_TO_REAL`, under the project's rules (section 2.10). On a 64-bit computer that is the whole
+conversion. On a 32-bit target a conversion into one of them then goes into 32 bits as one into
+`DINT`, `UDINT` or `DWORD` does: under the IEC rules a value outside `__XINT`'s or `__UXINT`'s 32 bits
+is `RuntimeError::Overflow`, under the CODESYS rules it keeps its low-order 32 bits, and a `__XWORD`
+keeps them under both rules, as a bit string does. Examples on a 64-bit computer:
+`DINT_TO___XINT(-5) = -5`, `__XINT_TO_INT(1000) = 1000`, `TO___UXINT(DINT#7) = 7`; on a 32-bit
+target, `LINT_TO___XINT(LINT#16#1_0000_0000)` is `RuntimeError::Overflow` under the IEC rules and 0
+under the CODESYS rules, and `LWORD_TO___XWORD(16#1_0000_00FF) = 16#FF`.
 
 ## 3. Numerical Functions (Table 28)
 

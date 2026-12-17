@@ -1,8 +1,9 @@
 //! The TCP client example as its README runs it (specification 49 §3, §4, §7, §8 item 2 and §9):
 //! the weighing station connects to its simulated scale and reads the weight, which the scale sends
 //! in two parts; it loses the scale, which it reports as `ClosedByPeer` and then `Refused`, raises
-//! its link's alarm after the link's delay, and finds the scale again by itself. Without its
-//! `connect` entry, the station is refused with the entry to add.
+//! its link's alarm after the link's delay, and finds the scale again by itself; `ctl diagnose`
+//! names the refused port (§8 item 4). Without its `connect` entry, the station is refused with
+//! the entry to add, which the diagnosis names too.
 
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -25,11 +26,11 @@ const THROTTLE: Duration = Duration::from_secs(65);
 /// Why a start was given up: another socket took the chosen port before the simulated scale
 /// listened there.
 #[derive(Debug)]
-struct Taken(u16);
+pub(super) struct Taken(pub(super) u16);
 
 /// Runs `test` on a fresh port, and again on another one when another socket took the port
 /// before the simulated scale listened there, ten times at most.
-fn on_a_free_port(test: impl Fn(u16) -> Result<(), Taken>) {
+pub(super) fn on_a_free_port(test: impl Fn(u16) -> Result<(), Taken>) {
     let mut taken = Vec::new();
     for _ in 0..10 {
         match test(free_port()) {
@@ -49,7 +50,7 @@ fn free_port() -> u16 {
         .port()
 }
 
-fn leak(text: String) -> &'static str {
+pub(super) fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
@@ -74,7 +75,7 @@ fn start(port: u16, connect: bool) -> runtime_process::Runtime {
 }
 
 /// The values that `ctl read` prints for `paths`, each as the JSON the line ends with.
-fn read(runtime: &runtime_process::Runtime, paths: &[&str]) -> Vec<Value> {
+pub(super) fn read(runtime: &runtime_process::Runtime, paths: &[&str]) -> Vec<Value> {
     let args: Vec<&str> = std::iter::once("read")
         .chain(paths.iter().copied())
         .collect();
@@ -92,13 +93,22 @@ fn read(runtime: &runtime_process::Runtime, paths: &[&str]) -> Vec<Value> {
         .collect()
 }
 
-fn value(runtime: &runtime_process::Runtime, path: &str) -> Value {
+pub(super) fn value(runtime: &runtime_process::Runtime, path: &str) -> Value {
     read(runtime, &[path]).remove(0)
 }
 
 /// Waits until `path` reads `expected`, failing with what it read meanwhile, each change once, and
 /// the runtime's logs.
-fn wait_for_value(runtime: &runtime_process::Runtime, path: &str, expected: &str, what: &str) {
+pub(super) fn wait_for_value(
+    runtime: &runtime_process::Runtime,
+    path: &str,
+    expected: &str,
+    what: &str,
+) {
+    // A read before the runtime's first completed scan answers `no completed scan`.
+    runtime.wait_until(WAIT, "the first completed scan", || {
+        runtime.snapshot().is_some()
+    });
     let deadline = Instant::now() + WAIT;
     let mut seen: Vec<Value> = Vec::new();
     loop {
@@ -139,7 +149,7 @@ fn scale_listens(runtime: &runtime_process::Runtime, port: u16) -> Result<(), Ta
 /// events` gives at most), the oldest first. The runtime's other events come between the link's,
 /// such as a task's overruns on a slow computer, so a short list may no longer hold the link's
 /// earlier events.
-fn events_of(runtime: &runtime_process::Runtime, link: &str) -> Vec<Value> {
+pub(super) fn events_of(runtime: &runtime_process::Runtime, link: &str) -> Vec<Value> {
     let result = runtime.ctl_result(&["events", "--limit", "1000"]);
     let mut events: Vec<Value> = result["events"]
         .as_array()
@@ -306,6 +316,42 @@ fn the_tcp_client_example_weighs_loses_its_scale_and_finds_it_again() {
         );
         let refusal = asked.elapsed();
 
+        // Step 8's diagnosis (§8 item 4): the list allows the scale's address, the test
+        // connection to its port is refused, and the station's own connection is not open, so
+        // the command names the cause and ends with 1. Catches a refusal named at another step or
+        // in other words, and a diagnosis that ends with 0 while the link fails.
+        let diagnosis = runtime.ctl(&["diagnose", "tcp:Station.Scale"]);
+        let printed = String::from_utf8_lossy(&diagnosis.stdout);
+        let lines: Vec<&str> = printed.lines().collect();
+        assert_eq!(diagnosis.status.code(), Some(1), "{printed}");
+        assert_eq!(lines.len(), 5, "{printed}");
+        assert_eq!(
+            lines[0],
+            format!("list        ok        0 ms  allowed by \"{peer}\"")
+        );
+        assert!(
+            lines[1].starts_with("route       ok ")
+                && lines[1].ends_with(" ms  127.0.0.1 from 127.0.0.1"),
+            "{printed}"
+        );
+        assert!(
+            lines[2].starts_with("port        failed ")
+                && lines[2].contains(&format!(" ms  connection refused by {peer}")),
+            "{printed}"
+        );
+        assert!(
+            lines[3].starts_with("connection  failed    0 ms  ")
+                && lines[3].contains("; 1 connection, "),
+            "{printed}"
+        );
+        let cause = format!(
+            "Nothing listens on port {port} of 127.0.0.1: the host refused the test connection in "
+        );
+        assert!(
+            lines[4].starts_with(&cause) && lines[4].ends_with(" ms."),
+            "{printed}"
+        );
+
         // Step 9: the link's alarm, after its delay without the scale.
         runtime.wait_until(WAIT + ALARM_DELAY, "the link's alarm", || {
             value(&runtime, "Station.ScaleLink.LinkFailed.Active") == true
@@ -405,6 +451,27 @@ fn the_tcp_client_example_without_its_connect_entry_is_refused_with_the_entry_to
                 Value::from("Failed"),
                 Value::from(text.as_str())
             ]
+        );
+        // The diagnosis names the entry to add at its list step, and has no route and no port
+        // step: it makes no test connection to an address the list does not allow (§8 item 4).
+        let diagnosis = runtime.ctl(&["diagnose", "tcp:Station.Scale"]);
+        let printed = String::from_utf8_lossy(&diagnosis.stdout);
+        let lines: Vec<&str> = printed.lines().collect();
+        assert_eq!(diagnosis.status.code(), Some(1), "{printed}");
+        assert_eq!(lines.len(), 3, "{printed}");
+        assert_eq!(lines[0], format!("list        failed    0 ms  {text}"));
+        assert!(
+            lines[1].starts_with(&format!(
+                "connection  failed    0 ms  Failed · 127.0.0.1:{port}, attempt "
+            )),
+            "{printed}"
+        );
+        assert_eq!(
+            lines[2],
+            format!(
+                "[runtime.sockets] connect does not allow 127.0.0.1:{port}; add \"127.0.0.1:{port}\" \
+                 to it."
+            )
         );
         runtime.ctl_ok(&["shutdown", "--exit"]);
         let status = runtime.wait_for_exit(WAIT);

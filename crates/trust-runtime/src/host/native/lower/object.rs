@@ -278,9 +278,7 @@ impl<'a> Lowerer<'_, 'a> {
                 Some(inner) => self.interface_value(&inner),
                 None => Err(self.unsupported(node, "an empty parenthesis")),
             },
-            SyntaxKind::Literal if super::expr::is_null(node) => {
-                Ok("abi::RefValue::NULL_REF".into())
-            }
+            SyntaxKind::Literal if self.is_null(node) => Ok("abi::RefValue::NULL_REF".into()),
             SyntaxKind::CallExpr => {
                 let place = self.call_reference(node)?;
                 Ok(format!("{}.get()", place.expr))

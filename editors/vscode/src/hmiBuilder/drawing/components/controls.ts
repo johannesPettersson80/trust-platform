@@ -1,6 +1,7 @@
 // Controls (§5.2, §12.4–12.5): the setpoint entry and the numeric input, and the buttons. Each
 // shows the latest outcome of its command; on a read-only page they look unavailable.
 
+import { buttonLines } from "../controlLabels";
 import { fitWidth, formatValue, textWidth } from "../format";
 import type { CommandState, DrawFrame, HmiObjectModel } from "../model";
 import { ACCENT_ACROSS, card, chip, fontSize, hatch, stateAttributes, token, TokenName } from "../parts";
@@ -319,17 +320,23 @@ export function drawButton(object: HmiObjectModel, frame: DrawFrame): SvgNode {
   const size = Math.min(16, fontSize(height, 0.4));
   const cx = width - Math.min(radius, 18);
   // With an outcome's sign at the right end, the text centres in the room left of it; a text that
-  // does not fit is cut with "…" (§14.5 item 6).
-  const [from, to] = command ? [12, cx - 9 - 4] : [12, width - 12];
-  children.push(
-    text(fitWidth(label, to - from, size, 650), {
-      x: (from + to) / 2,
-      y: height / 2 + 5,
-      "text-anchor": "middle",
-      fill: token(stop ? "alarm" : "page"),
-      "font-size": size,
-      "font-weight": 650,
-    }),
+  // does not fit is cut with "…" (§14.5 item 6). On a phone display the text wraps in the room left
+  // of the sign's place, whether the sign shows or not, and the button has grown to hold its lines
+  // (§4 item 5).
+  const [from, to] = frame.phone ? [26, width - 26] : command ? [12, cx - 9 - 4] : [12, width - 12];
+  const lines = frame.phone ? buttonLines(object, width, (words) => words) : [fitWidth(label, to - from, size, 650)];
+  const first = height / 2 + 5 - ((lines.length - 1) * 20) / 2;
+  lines.forEach((line, index) =>
+    children.push(
+      text(line, {
+        x: (from + to) / 2,
+        y: first + index * 20,
+        "text-anchor": "middle",
+        fill: token(stop ? "alarm" : "page"),
+        "font-size": size,
+        "font-weight": 650,
+      }),
+    ),
   );
   if (command) {
     const [said, colour] = OUTCOMES[command.outcome];

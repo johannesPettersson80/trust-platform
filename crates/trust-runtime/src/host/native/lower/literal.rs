@@ -45,7 +45,10 @@ impl Lowerer<'_, '_> {
                 let rounded = value as f64;
                 float64(rounded)
             }
-            Literal::Int(value) => format!("{value}{rust}"),
+            Literal::Int(value) => {
+                let text = format!("{value}{rust}");
+                self.address_literal(node, elem, value, text)
+            }
             Literal::Enum(value) => format!("{value}{rust}"),
             Literal::Real32(value) if elem == Elem::Real => float32(value),
             Literal::Real64(value) if elem == Elem::Real => {

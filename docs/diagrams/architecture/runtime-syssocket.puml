@@ -1,0 +1,61 @@
+@startuml runtime-syssocket
+!theme plain
+allowmixing
+skinparam backgroundColor #FEFEFE
+skinparam componentStyle uml2
+skinparam linetype ortho
+skinparam nodesep 55
+skinparam ranksep 40
+
+title truST Runtime: the SysSocket layer of the CODESYS profile (specification 49 §14)
+
+package "Authoring Artifacts" as authoring #LightYellow {
+    artifact "CODESYS program\nSysSockCreate, SysSockConnect, SysSockSend,\nSysSockRecv, SysSockSendTo, SysSockAccept, ..." as codesysProgram
+    artifact "libraries/syssocket/src\ntypes.st: SOCKADDRESS, constants, Errors\nslots.st: the 16 slots and TcpBlock,\nServerBlock, UdpBlock (SockResult, SockWrites)\nengine.st, addresses.st, readiness.st\nstream_calls.st, datagram_calls.st, misc_calls.st" as syssocketSt
+    artifact "runtime.toml\n[runtime.sockets] connect / listen" as runtimeToml
+}
+
+package "Compiled Program" as program #LightGreen {
+    component "SysSock functions (Structured Text)\nnever wait, never touch the network: they read\nwhat the runtime wrote into the slot's block,\nmove bytes between the program's buffer and\nthe slot's, and call the block" as sysCalls
+    component "Global tables, namespace SysSocket\nTags (a handle points at one byte), Info,\nTcp, Srv, Udp (the blocks), Rx, Tx, Hold" as slotTables
+    component "Blocks of the Comm library, derived\nComm.TcpClient, Comm.TcpServer, Comm.UdpSocket\nwith SockResult and SockWrites;\nlinks tcp:SysSocket.Tcp[n], tcp_server:SysSocket.Srv[n],\nudp:SysSocket.Udp[n]" as socketBlocks
+}
+
+package "trust-runtime-core::sockets" as core #PaleTurquoise {
+    component "codesys.rs\nresult(): a block's state and latest cause\nas the CODESYS code of §14 item 6\n(ERR_OK, ERR_SOCK_WOULDBLOCK, ERR_SOCK_CONNREFUSED,\nERR_SECURITY_CHECKS_FAILED, ...)" as codesysRules
+    component "client.rs, server.rs, udp.rs, cause.rs\nthe rules of the blocks: the allow list (§3),\nthe causes and texts (§7), a datagram's one\nrule for every send (§6), and a server port that\ngives a layer block one client only (§14 item 8)" as blockRules
+}
+
+package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
+    component "SocketSubsystem\nfinds the blocks in the program's tables,\nruns them after the inputs of each scan" as socketSubsystem
+    component "block_io.rs\nwrites a block's outputs, SockResult\nand SockWrites (a count of the writes)\nwhen the block was called" as blockIo
+    component "connection.rs and the network thread\nthe sockets themselves: connect, listen,\naccept, send, receive, between the scans" as networkThread
+}
+
+package "Runtime surfaces" as runtimeSurfaces #Honeydew {
+    component "ctl events, ctl traffic, ctl diagnose\nand Devices & Connections:\nthe layer's sockets are links like\nthe blocks' own (§8, §9)" as linkViews
+}
+
+cloud "Peers\n(devices, other runtimes)" as peers #LightGray
+
+codesysProgram --> sysCalls : calls
+syssocketSt --> sysCalls : declares
+syssocketSt --> slotTables : declares
+sysCalls --> slotTables : reads SockResult, SockWrites;\nmoves bytes; sets the block's inputs
+slotTables --> socketBlocks : one block of each kind per slot
+runtimeToml --> socketSubsystem : set_socket_allow_list
+socketSubsystem --> blockIo : each scan
+blockIo --> socketBlocks : reads the inputs, writes the outputs\nand the buffers
+blockIo --> codesysRules : result()
+socketSubsystem --> blockRules : the same rules as for a program's own block
+socketSubsystem --> networkThread : orders
+networkThread --> peers : TCP and UDP
+socketSubsystem --> linkViews : link views, events, traffic
+
+note bottom of sysCalls
+  The compiled image imports nothing from the runtime, so the mapping from a
+  block to a CODESYS result code is Rust and reaches the Structured Text as
+  an output of the block. A call that cannot answer yet answers
+  ERR_SOCK_WOULDBLOCK, and the runtime's next write brings the answer.
+end note
+@enduml
