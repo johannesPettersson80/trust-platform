@@ -5,17 +5,32 @@
 
 use super::*;
 
+/// Give both files settings that differ from the `info` level and simulated driver of the
+/// project that builds the changed program, so replacing either file is visible.
+fn project_with_own_configuration() -> ExampleRuntime {
+    ExampleRuntime::new(EXAMPLE)
+        .edit_source("runtime.toml", "level = \"info\"", "level = \"warn\"")
+        .edit_source("io.toml", "driver = \"simulated\"", "driver = \"loopback\"")
+}
+
 /// Changes the running program of `runtime` to `program` with `bytecode.reload`, sent as request
-/// `id`, and returns the reply's result, which must say that the program changed.
+/// `id`. Read through `current` again after the reply when the project is a store.
 fn change_online(runtime: &Runtime, id: u64, program: &[u8]) -> Value {
+    let read = |name: &str| fs::read(runtime.project().join(name)).expect("project configuration");
+    let before = ["runtime.toml", "io.toml"].map(|name| (name, read(name)));
     let bytes = base64::engine::general_purpose::STANDARD.encode(program);
     let reply = runtime
         .control_request(json!({"id": id, "type": "bytecode.reload", "params": {"bytes": bytes}}));
     let result = result_of(&reply).clone();
     assert_eq!(result["status"], json!("reloaded"), "{result}");
+    for (name, original) in before {
+        assert!(read(name) == original, "the online change replaced {name}");
+    }
     result
 }
 
+/// Specification 34 §11.3 installs the program alone. Catches an online change that replaces
+/// either configuration file in a plain project folder or leaves the old program for restart.
 #[test]
 fn an_online_change_is_the_program_that_a_restart_runs() {
     // The example climbs `%MW0` by one in each scan; the change climbs it by two. The reply's
@@ -24,7 +39,7 @@ fn an_online_change_is_the_program_that_a_restart_runs() {
     // behaviour: the change is held in memory only, so the restart after the stop runs the program
     // that climbs by one again, `program.active` still reports the program before the change, or
     // the reply names no installed program.
-    let runtime = ExampleRuntime::new(EXAMPLE).start();
+    let runtime = project_with_own_configuration().start();
     let before = run_until_the_counter_is_high(&runtime);
     let step_two = step_two_program();
 
@@ -48,6 +63,8 @@ fn an_online_change_is_the_program_that_a_restart_runs() {
     assert_climbs_by(&runtime, before_stop, 2);
 }
 
+/// Specification 34 §§11.2 and 11.3 keep the configuration in the new bundle. Catches replacing
+/// either file when `current` moves, or overwriting the old bundle instead of keeping it.
 #[cfg(unix)]
 #[test]
 fn an_online_change_in_a_store_is_its_next_bundle() {
@@ -55,7 +72,7 @@ fn an_online_change_in_a_store_is_its_next_bundle() {
     // `previous` keeps the bundle that ran before the change, sequence 0 (§11.2). Wrong behaviour:
     // the change is written over the running bundle, which leaves nothing to roll back to, or the
     // store is left as it was.
-    let runtime = ExampleRuntime::new(EXAMPLE).store().start();
+    let runtime = project_with_own_configuration().store().start();
     let first_bundle = fs::read_link(runtime.project()).expect("current is a link");
     let step_two = step_two_program();
 
