@@ -117,7 +117,10 @@ package, or end-to-end evidence.
   `Start or connect a runtime before scanning EtherCAT or GPIO.`; every other
   scan from it uses `Start or connect {runtime} before scanning from it.`, with
   the runtime's name. With `This computer` selected, EtherCAT and GPIO are
-  disabled with `Choose a running runtime for EtherCAT or GPIO scans.`
+  disabled with `Choose a running runtime for EtherCAT or GPIO scans.` With a
+  runtime selected, Computers is disabled with `Choose This computer to search
+  for computers.`, since that source runs only on the tool's computer
+  (specification 11, "Computers"), and Search does not name it in `only`.
 - Adopting a discovered runtime MUST retain its discovered label, refresh the
   fleet topology, and select and focus the adopted runtime node.
 
@@ -197,10 +200,12 @@ package, or end-to-end evidence.
   `mDNS` (truST runtimes), `local network scan` (Modbus TCP), `at host` (MQTT and
   OPC UA), `bus enumeration` (EtherCAT) and `local pins on the runtime` (GPIO).
   Serial, USB and Bluetooth had no row in the old pane and have no note. The
-  choices sit in the groups of the old pane: `What do you want to find?`,
-  `Known address or subnet` (MQTT, OPC UA) and `Runtime hardware scans ⚠`
-  (EtherCAT, GPIO). The note `discoverable` belongs to a protocol that a runtime
-  advertises beyond these ten sources; the view lists it (the rules below).
+  Computers source (specification 11, "Computers"; new) has the note
+  `USB network, mDNS, SSH at host`. The choices sit in the groups of the old
+  pane: `What do you want to find?` (Computers among them), `Known address or
+  subnet` (MQTT, OPC UA) and `Runtime hardware scans ⚠` (EtherCAT, GPIO). The
+  note `discoverable` belongs to a protocol that a runtime advertises beyond
+  these eleven sources; the view lists it (the rules below).
 - A card that is not a truST runtime shows its `Host` (line 379).
 - A simulated find carries the mark `Simulated` (new; specification 11,
   "Confidence").
@@ -345,12 +350,12 @@ package, or end-to-end evidence.
   discovery action is no longer available. Refresh the runtime and scan again.`
   when the origin runtime's `comm.schema` does not advertise the find's protocol
   (only for the protocols that `comm.schema` lists with `discover`).
-- A protocol that a runtime advertises beyond the ten sources (its `comm.schema`
+- A protocol that a runtime advertises beyond the eleven sources (its `comm.schema`
   lists `discover` for it) is an `Only search` choice under `Known address or
   subnet`, named by its advertised label, with the note `discoverable` (old line 94).
   It is ticked, remembered and disabled by the rules of the other choices, so it is
   enabled wherever a scan from that runtime can run. Search names it in `only` as it
-  names the ten sources, but the panel does not send that name to
+  names the eleven sources, but the panel does not send that name to
   `comm.search.start`, which names only the sources of its table (specification 11,
   "One search"). The panel runs it through the origin runtime's `comm.discover` for
   that protocol: once for each Known address, once for the subnet, or once with no

@@ -1,7 +1,7 @@
-//! The protocols that a runtime advertises beyond the ten sources (specification 25 §2). A search that ticks one
+//! The protocols that a runtime advertises beyond the eleven sources (specification 25 §2). A search that ticks one
 //! runs it through the origin runtime's `comm.discover` for that protocol, one request for each target, as the old
 //! pane did, and shows its finds in the same search as the runtime's own sources. The runtime's search names only
-//! the ten sources (specification 11, "One search"), so the panel runs these scans itself.
+//! the eleven sources (specification 11, "One search"), so the panel runs these scans itself.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
@@ -21,7 +21,7 @@ use crate::session::KnownRuntime;
 use crate::view::discover_context::{self, Discover};
 use crate::view::discover_names::runtime_failure_text;
 
-/// One protocol that the origin runtime advertises beyond the ten sources.
+/// One protocol that the origin runtime advertises beyond the eleven sources.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Protocol {
     /// Its protocol ID, as the runtime's `comm.schema` lists it.
@@ -505,7 +505,7 @@ fn millis(duration: Duration) -> u64 {
 }
 
 impl DevicesEngine {
-    /// The protocols that a start names and that the runtime advertises beyond the ten sources, in the
+    /// The protocols that a start names and that the runtime advertises beyond the eleven sources, in the
     /// order the runtime lists them. A name that no runtime advertises is not among them: the runtime refuses
     /// it as it refuses any unknown source.
     pub(super) fn advertised_named(&self, call: &SearchCall, item: &str) -> Vec<Protocol> {
@@ -519,7 +519,7 @@ impl DevicesEngine {
             .collect()
     }
 
-    /// The protocols that the origin runtime `item` advertises beyond the ten sources, from the panel's last gather.
+    /// The protocols that the origin runtime `item` advertises beyond the eleven sources, from the panel's last gather.
     fn advertised_by(&self, session: &str, item: &str) -> Vec<Protocol> {
         let panel = self.panel(session, Instant::now());
         let mut shown = lock(&panel);

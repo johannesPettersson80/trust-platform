@@ -1749,7 +1749,7 @@ command reads `<dir>/.trust-runtime/devices.toml`, the choices that the Discover
 pane remembers (specification 25 §2): without `--only` it runs the sources named in
 the remembered `protocols`, or every source when the file remembers none, and it
 leaves out the devices that the project ignores (`ignored`) unless
-`--show-ignored` is given. A remembered name that is not one of the ten sources is
+`--show-ignored` is given. A remembered name that is not one of the eleven sources is
 left out, because the command line runs no protocol that a runtime advertises; when
 no remembered name is left, the command refuses the search and asks for `--only`.
 
@@ -1822,9 +1822,12 @@ that the runtime does not keep answers `search_not_found`.
 | Serial (`serial`) | Serial ports, and on request Modbus RTU devices on one port | Port listing; a Modbus RTU scan over requested unit IDs, baud rates, and parity |
 | USB (`usb`) | Supported chips with or without truST, debug probes, and USB-serial adapters | The USB device list; nothing is written or reset |
 | Bluetooth (`bluetooth`) | Bluetooth LE devices, where the origin computer has Bluetooth | A passive advertisement scan |
+| Computers (`computer`) | Linux computers that truST's runtime can be installed on (specification 34 TARGET-11) | The network that a board on a USB cable gives this computer; mDNS `_ssh._tcp.local.`; for the hosts and the subnet of `targets`, the SSH server's identification on TCP port 22 |
 
 EtherCAT and GPIO run only at origin `runtime`; USB and serial run at either
-origin and list the devices of the computer where the search runs. A source
+origin and list the devices of the computer where the search runs. Computers
+runs only at origin `this_host`, because truST is installed from the tools'
+computer (specification 34 TARGET-11). A source
 that does not run reports `skipped` with its reason in words, for example that
 its origin cannot
 run it, that its fieldbus scan was not confirmed, that the search names nothing
@@ -1832,7 +1835,7 @@ it can probe, or that this build of truST does not include it. At origin
 `runtime` the truST runtimes source reads the runtime's own mDNS discovery
 (§6.12), so it is skipped while `[runtime.discovery] enabled = false`.
 
-A protocol that a runtime advertises beyond the ten sources (its `comm.schema`
+A protocol that a runtime advertises beyond the eleven sources (its `comm.schema`
 lists `discover` for it) is not a source of `comm.search.start`, which names only
 the sources of the table above and refuses any other name. The panel that shows the
 search runs such a protocol through that runtime's `comm.discover` for it, once for
@@ -1986,6 +1989,42 @@ port listing, as on a Linux computer without `/sys/class/tty`, the serial
 source is skipped with that reason. Both sources list once and finish. A
 serial port's `params` are `{"port": "<name>"}`, and those of a USB device that
 runs or may run truST are `{"control_endpoint": "usb://<serial number>"}`.
+
+**Computers.** The computers source finds the Linux computers that truST's
+runtime can be installed on over SSH (specification 34 TARGET-11; owner,
+16 December 2026: "Isnt the whole idea with trust that it shall be easy to use
+to that we can scan for hosts and devices?"). It finds them in three ways:
+
+- A board on a USB cable that gives this computer a network over it, such as
+  the USB network of a BeagleBone Black (RNDIS or CDC Ethernet). The source
+  reads the network interfaces whose device is a USB device, names the board by
+  the product and maker that the operating system holds for that USB device (the
+  rules of the USB source), and takes as its address the other host address of
+  the interface's network when that network holds at most two host addresses
+  (a `/30` or `/31`), the board's own link. A USB network interface in a larger
+  network, such as a USB Ethernet adapter on an office or plant network, and one
+  without an IPv4 address are no board's link: the source reports nothing for
+  them and probes nothing behind them, since such a network is probed only when
+  the user names its hosts or subnet (below). A board whose link gives it no
+  such address is found by mDNS, or its address is typed.
+- mDNS: every `_ssh._tcp.local.` service announced on the local network, with
+  the host name and the addresses of its announcement. It listens until the
+  search ends, as the other mDNS finds do.
+- On request, the hosts and the subnet of `targets`, and the USB network address
+  above: a TCP connection to port 22, or to the port a host names, that reads the
+  SSH server's identification line (RFC 4253 §4.2), such as
+  `SSH-2.0-OpenSSH_10.0p2 Debian-5`, waits for it at most 2 seconds, and closes.
+  The source sends nothing over the connection. A plant network is probed only
+  when the user names its hosts or subnet; a board's USB network is the board's
+  own link, so its other end is probed in every search that runs the source.
+
+Each find is a computer: its identity's `kind` is `computer`, with `name` (the
+mDNS host name or the USB product name), `address`, `ssh` (the identification
+line, when it was read) and `via` (`usb_network`, `mdns` or `probe`). Its
+`params` are `{"ssh": "<address>:<port>"}`. A computer and a truST runtime that
+the truST runtimes source finds at the same address are one device ("Devices"
+below), so a computer that already runs truST is shown once, with its runtime.
+The source never signs in, and never sends a user name, a password or a key.
 
 **Safety.** A search only reads. It never writes a device value, never changes
 a device's state, and never resets a board. EtherCAT identification maps the

@@ -1,6 +1,6 @@
 //! Native tests of the Discover pane's follow-ups and advertised finds (specification 25 §2): the tag browser that
 //! a successful `Add to canvas` opens on a `TwinCAT` card, and a find of a protocol that a runtime advertises beyond
-//! the ten sources. Each expected value is a literal worked out from specification 25 §2 or from the old pane's
+//! the eleven sources. Each expected value is a literal worked out from specification 25 §2 or from the old pane's
 //! `useDiscoverPane.ts`; none is read back from the code under test.
 
 use std::collections::BTreeMap;
@@ -133,7 +133,7 @@ fn add_to_canvas_on_a_twincat_card_opens_its_tag_browser() {
 
 #[test]
 fn an_advertised_find_is_a_card_and_a_row_under_its_advertised_label() {
-    // Specification 25 §2: a protocol that the origin runtime advertises beyond the ten sources has its source row and
+    // Specification 25 §2: a protocol that the origin runtime advertises beyond the eleven sources has its source row and
     // its finds' cards under the label the runtime advertises (`Field X`), and its choice is ticked because the
     // search ran it. A wrong implementation leaves the find out as an unknown protocol, names it by its ID, or
     // raises the update line for a protocol this build does not know.

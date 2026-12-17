@@ -930,7 +930,11 @@ fn connection_protocol(name: &str) -> Option<&'static str> {
         SourceId::Opcua => Some("opcua_client"),
         SourceId::Ethercat => Some("ethercat"),
         SourceId::Gpio => Some("gpio"),
-        SourceId::TrustRuntime | SourceId::Serial | SourceId::Usb | SourceId::Bluetooth => None,
+        SourceId::TrustRuntime
+        | SourceId::Serial
+        | SourceId::Usb
+        | SourceId::Bluetooth
+        | SourceId::Computer => None,
     }
 }
 
