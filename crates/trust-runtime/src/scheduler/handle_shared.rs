@@ -65,7 +65,7 @@ pub struct ResourceHandle<C: Clock + Clone> {
     /// The debugger of the resource's runtime, which a stop releases from its hold.
     debug: Option<DebugControl>,
     /// Why the resource started without a program ([`ResourceRunner::without_program`]).
-    missing_program: Option<SmolStr>,
+    missing_program: Option<MissingProgram>,
 }
 
 impl<C: Clock + Clone> ResourceHandle<C> {
@@ -151,7 +151,7 @@ pub struct ResourceControl<C: Clock + Clone> {
     /// scan thread and so no debugger.
     debug: Option<DebugControl>,
     /// Why the resource started without a program ([`ResourceRunner::without_program`]).
-    missing_program: Option<SmolStr>,
+    missing_program: Option<MissingProgram>,
 }
 
 impl<C: Clock + Clone> ResourceControl<C> {
@@ -160,7 +160,18 @@ impl<C: Clock + Clone> ResourceControl<C> {
     /// (specification 11 §6.8, the first bullet). None for a resource that started with one.
     #[must_use]
     pub fn missing_program(&self) -> Option<&str> {
-        self.missing_program.as_deref()
+        self.missing_program
+            .as_ref()
+            .map(|missing| missing.reason.as_str())
+    }
+
+    /// The identity of the project's program files whose program image the launch refused, when
+    /// the resource started without a program for that ([`ResourceRunner::without_program`]):
+    /// those files stay in the folder, and only other program files are a program installed since
+    /// (specification 34, STATE-08). None for a resource that started with a program or found none.
+    #[must_use]
+    pub fn refused_program(&self) -> Option<&[u8; 32]> {
+        self.missing_program.as_ref()?.refused.as_ref()
     }
 
     /// The exchange between the screens and the program's `Hmi.Display` calls.
@@ -406,4 +417,14 @@ impl<C: Clock + Clone> ResourceControl<C> {
     pub fn clock(&self) -> &C {
         &self.clock
     }
+}
+
+/// Why a resource started without a program ([`ResourceRunner::without_program`]).
+#[derive(Debug, Clone)]
+struct MissingProgram {
+    /// The reason that its `restart` is refused with until a program is installed.
+    reason: SmolStr,
+    /// The identity of the project's program files whose program image the launch refused, when it
+    /// refused one ([`crate::deployment::program_files_identity`]).
+    refused: Option<[u8; 32]>,
 }

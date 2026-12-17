@@ -145,7 +145,8 @@ fn the_software_script_unpacks_links_and_prepares_the_service() {
     for expected in [
         "set -eu",
         "if [ ! -x '/opt/trust/releases/0.46.0'/trust-runtime ]; then",
-        "  tar -xzf '/home/debian/.trust-install/trust-runtime-linux-armhf.tar.gz' -C \
+        "  tar --no-same-owner --no-same-permissions -xzf \
+         '/home/debian/.trust-install/trust-runtime-linux-armhf.tar.gz' -C \
          '/opt/trust/releases/.0.46.0.new'",
         "  mv -- '/opt/trust/releases/.0.46.0.new' '/opt/trust/releases/0.46.0'",
         "ln -sfn '/opt/trust/releases/0.46.0'/trust-runtime /usr/local/bin/trust-runtime",
@@ -161,6 +162,44 @@ fn the_software_script_unpacks_links_and_prepares_the_service() {
         );
     }
     assert!(script.contains("useradd --system --user-group --home-dir /var/opt/trust"));
+}
+
+#[test]
+fn a_release_belongs_to_root_whoever_packed_the_package() {
+    // TARGET-11, "What is installed": a release belongs to root. The release workflow packs the
+    // package on its runner, whose uid another user can have on the computer, and a computer set
+    // up by hand can have an `/opt/trust` of its user's (17 December 2026, checklist G767: on the
+    // BeagleBone the release came out owned by uid 1000 and writable by its group). So the script
+    // sets `umask 022` and makes `/opt/trust` and `/opt/trust/releases` root's, mode 0755, before
+    // it unpacks, and it unpacks without the package's owners and modes, for an install and an
+    // update alike. Catches a plain `tar -xzf`, which as root keeps the archive's owners and modes,
+    // and folders of another owner left as they were.
+    for link in [true, false] {
+        let script =
+            install_software_script("0.46.0", "trust-runtime-linux-armhf.tar.gz", STAGE, link);
+        let lines: Vec<&str> = script.lines().collect();
+        assert_eq!(
+            lines[..3],
+            [
+                "set -eu",
+                "umask 022",
+                "install -d -o root -g root -m 0755 /opt/trust /opt/trust/releases",
+            ],
+            "{script}"
+        );
+        let unpacks: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|line| line.contains("tar "))
+            .collect();
+        assert_eq!(
+            unpacks,
+            ["  tar --no-same-owner --no-same-permissions -xzf \
+                 '/home/debian/.trust-install/trust-runtime-linux-armhf.tar.gz' -C \
+                 '/opt/trust/releases/.0.46.0.new'"],
+            "{script}"
+        );
+    }
 }
 
 #[test]

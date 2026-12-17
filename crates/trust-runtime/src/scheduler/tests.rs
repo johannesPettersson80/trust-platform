@@ -82,7 +82,7 @@ fn runner_without_a_program(
     )
     .with_restart_signal(Arc::clone(signal))
     .with_program_loader(recording_loader(Arc::clone(modes)))
-    .without_program("missing program.tpi")
+    .without_program("missing program.tpi", None)
 }
 
 /// Specification 11 §6.8, the first bullet, and 34 STATE-08: the resource of a project that holds no

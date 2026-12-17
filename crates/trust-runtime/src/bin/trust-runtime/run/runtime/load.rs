@@ -49,12 +49,14 @@ fn load_runtime(
 }
 
 /// What `trust-runtime run` loads at its start: [`load_runtime`], except that a project folder that
-/// holds no program image starts without a program, as a chip without an installed program does
-/// (specification 11 §6.8, the first bullet; specification 34, STATE-08). Its runtime is then the
-/// program that does nothing ([`trust_runtime::CompiledRuntime::without_program`]), its sources are
-/// none, and `missing_program` is the reason it has no program; its configuration is checked as
-/// that of any project is. The restart that later loads the installed program loads it with
-/// [`load_runtime`], which refuses a project that holds none.
+/// holds no program image, or one that this computer refuses, such as a program built with an
+/// earlier release's program library before an update of truST, starts without a program, as a
+/// chip without an installed program or with one that it refuses does (specification 11 §6.8, the
+/// first bullet; specification 34, STATE-08). Its runtime is then the program that does nothing
+/// ([`trust_runtime::CompiledRuntime::without_program`]), its sources are none, and
+/// `missing_program` is the reason it has no program; its configuration is checked as that of any
+/// project is, and the folder's files stay as they are. The restart that later loads the installed
+/// program loads it with [`load_runtime`], which refuses a project that holds none.
 fn load_runtime_to_run(
     project: Option<PathBuf>,
     config: Option<PathBuf>,
@@ -63,9 +65,20 @@ fn load_runtime_to_run(
     let Some(project_path) = &project else {
         return load_runtime(project, config, runtime_root);
     };
-    let (bundle, missing_program) = RuntimeBundle::load_for_run(project_path)?;
-    let Some(reason) = missing_program else {
-        return load_project_program(bundle);
+    let (mut bundle, missing_program) = RuntimeBundle::load_for_run(project_path)?;
+    let reason = match missing_program {
+        Some(reason) => reason,
+        None => match trust_runtime::CompiledRuntime::admission_refusal(
+            &bundle.image,
+            bundle.runtime.max_statements_per_scan,
+        )? {
+            Some(refusal) => {
+                // The refused image is not this launch's program; `program.tpi` stays.
+                bundle.image = Vec::new();
+                refusal
+            }
+            None => return load_project_program(bundle),
+        },
     };
     let runtime =
         trust_runtime::CompiledRuntime::without_program(bundle.runtime.resource_name.clone())?;

@@ -4,14 +4,15 @@ impl RuntimeBundle {
     }
 
     /// The project that `trust-runtime run` starts (specification 11 §6.8, the first bullet):
-    /// [`Self::load`], except that a folder with no program image loads all the same, with an empty
-    /// `image`, and the reason it has none, which is the text `load` refuses it with. Its
-    /// configuration is read and checked as `load` reads it, so a folder with an invalid
-    /// `runtime.toml` or `io.toml` is still refused.
+    /// [`Self::load`], except that a folder with no program image, or with one that its deployment
+    /// record refuses, loads all the same, with an empty `image`, and the reason it has no program,
+    /// which is the text `load` refuses it with; the folder's files stay as they are (specification
+    /// 34 STATE-08). Its configuration is read and checked as `load` reads it, so a folder with an
+    /// invalid `runtime.toml` or `io.toml` is still refused.
     ///
     /// # Errors
     ///
-    /// The refusals of [`Self::load`] other than the missing program image.
+    /// The refusals of [`Self::load`] other than those of the program image and its record.
     pub fn load_for_run(root: impl AsRef<Path>) -> Result<(Self, Option<String>), RuntimeError> {
         Self::read(root.as_ref(), false)
     }
@@ -64,8 +65,8 @@ impl RuntimeBundle {
         };
         let ads = load_bundle_ads_config(&root, &runtime)?;
         let opcua_client = load_bundle_opcua_client_config(&root, &runtime)?;
-        let image = if missing_program.is_some() {
-            Vec::new()
+        let (image, missing_program) = if missing_program.is_some() {
+            (Vec::new(), missing_program)
         } else {
             let image = std::fs::read(&image_path).map_err(|err| {
                 RuntimeError::InvalidBundle(
@@ -76,8 +77,13 @@ impl RuntimeBundle {
                     .into(),
                 )
             })?;
-            crate::deployment::admit_project_image(&root, &image)?;
-            image
+            match crate::deployment::admit_project_image(&root, &image) {
+                Ok(()) => (image, None),
+                // A launch starts without the program that the record refuses, as a chip's boot
+                // does (specification 34 STATE-08); `load` refuses the project.
+                Err(refusal) if !program_required => (Vec::new(), Some(refusal.to_string())),
+                Err(refusal) => return Err(refusal),
+            }
         };
         let simulation = SimulationConfig::load_optional(&simulation_path)?;
 

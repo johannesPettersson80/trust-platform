@@ -3218,9 +3218,16 @@ Production runtimes are started via the CLI (`trust-runtime run`) using a **proj
   it starts the installed program after a `shutdown`. The reason is "missing program.tpi at <path>
   (run `trust-runtime build` to build the project)", and for a project that holds only the bytecode
   engine's `program.stbc` "the project holds program.stbc of the bytecode engine, which this
-  runtime does not run: rebuild the project with `trust-runtime build --project <dir>`". So a
-  computer that truST was installed on over SSH (specification 34 TARGET-11) runs its runtime
-  before the first deployment. The commands that check or copy a project, `validate`, `deploy` and
+  runtime does not run: rebuild the project with `trust-runtime build --project <dir>`". A
+  `program.tpi` that the computer refuses, by the deployment record beside it or by the image's
+  admission (specification 44 §10.2), starts the same way, as a chip's boot that refuses its program
+  does (specification 34 §5.1, STATE-08), with the refusal as the reason, for example "the program
+  image: the program was built with another program library (<image's hash>), this runtime has
+  trust-plc-lib <version> (<hash>): rebuild the project with this release's toolchain" for a program
+  that an update of truST left in its folder; the launch neither ends nor runs the refused program,
+  and leaves the folder's program, record and retain file as they are. So a computer that truST was
+  installed on over SSH (specification 34 TARGET-11) runs its runtime before the first deployment
+  and after an update. The commands that check or copy a project, `validate`, `deploy` and
   the registry's, refuse such a project with the same reason.
 - Loading runtime configuration (`runtime.toml`).
 - Initializing I/O drivers (`io.toml` or system IO config).

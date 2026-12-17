@@ -282,7 +282,10 @@ fn version_key(version: &str) -> Vec<u64> {
 /// folder, writes what it printed on its error output and exits with [`VERSION_STATUS`]. With
 /// `link`, it points the link at the release: an install does, an update switches it with
 /// [`switch_script`]. It makes the user `trust` with the groups of the serial ports and GPIO lines
-/// where they exist, the projects' folder, and the unit.
+/// where they exist, the projects' folder, and the unit. A release belongs to root, whoever packed
+/// the package: `/opt/trust` and its releases' folder are made root's with mode `0755`, also where
+/// they were made by hand, and the package is unpacked with `umask 022` and without its owners and
+/// modes, so that no other user can change the runtime that the services run.
 ///
 /// # Panics
 ///
@@ -302,10 +305,12 @@ pub fn install_software_script(version: &str, package: &str, stage: &str, link: 
     };
     format!(
         "set -eu\n\
+         umask 022\n\
+         install -d -o root -g root -m 0755 /opt/trust {RELEASES}\n\
          if [ ! -x {release}/trust-runtime ]; then\n\
          \x20 rm -rf -- {unpacking}\n\
          \x20 mkdir -p {unpacking}\n\
-         \x20 tar -xzf {package} -C {unpacking}\n\
+         \x20 tar --no-same-owner --no-same-permissions -xzf {package} -C {unpacking}\n\
          \x20 printed=$({unpacking}/trust-runtime --version 2>&1 || true)\n\
          \x20 if [ \"$printed\" != {expected} ]; then\n\
          \x20   rm -rf -- {unpacking}\n\

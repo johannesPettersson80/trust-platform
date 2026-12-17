@@ -258,6 +258,149 @@ fn an_installed_program_starts_on_restart() {
     );
 }
 
+/// The program image `program` as an earlier release of truST built it: its header names another
+/// program library (specification 44 §5.2, the hash at bytes 96 to 111), and its CRC-32 at bytes 8
+/// to 11, over bytes 12 to the end of the section table of 16-byte entries, is made good again, so
+/// that only the library check of the admission refuses it (specification 44 §10.2).
+#[cfg(unix)]
+fn as_an_earlier_release_built(program: &[u8]) -> Vec<u8> {
+    let mut image = program.to_vec();
+    for byte in &mut image[96..112] {
+        *byte ^= 0xFF;
+    }
+    let word =
+        |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().expect("four bytes")) as usize;
+    let table_end = word(116) + 16 * word(112);
+    let crc = trust_runtime_core::crc32::checksum(&image[12..table_end]);
+    image[8..12].copy_from_slice(&crc.to_le_bytes());
+    image
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_of_an_earlier_release_waits_stopped_until_one_built_again_starts_warm() {
+    // Specification 34 STATE-08 (a computer whose project folder holds a program image that it
+    // refuses), §5.1 (a chip whose boot refuses its program serves its control link Stopped and
+    // takes an install), TARGET-11 ("Update") and 11 §6.8: after an update of truST, the project's
+    // program was built with the earlier release's program library, which this runtime's admission
+    // refuses (specification 44 §10.2). `run` starts all the same: Stopped without a fault, with
+    // `restart` refused with `resource_not_running` and `no installed program: <the refusal>`,
+    // which names the image's library and says to rebuild, and with the program, its record and the
+    // retained values left as they were. The program built again with this release and installed
+    // then starts warm with the retained counter, which climbs by one in each scan from where the
+    // first run stopped. Wrong behaviour: the process ends at its start, so that systemd starts it
+    // again without end and an update goes back (the BeagleBone, 17 December 2026, checklist
+    // G768); it runs the refused program, lets a `restart` try it again or reports it as the
+    // active program; it rewrites or removes the program or `retain.bin` while it waits; or the
+    // program installed afterwards starts the counter from zero.
+    let retained = [
+        ("runtime.toml", RETAIN_NONE, RETAIN_FILE),
+        ("src/Main.st", COUNTER_VARS, RETAINED_COUNTER_VARS),
+    ];
+    let mut runtime = ExampleRuntime::new(EXAMPLE)
+        .without_a_program()
+        .edit_source(retained[0].0, retained[0].1, retained[0].2)
+        .edit_source(retained[1].0, retained[1].1, retained[1].2)
+        .start();
+    wait_until_stopped(&runtime);
+    let program = build_program(EXAMPLE, &retained);
+    let container = encode_image(1, &program.program, &program.record)
+        .expect("encode the container of the program");
+    let transfer = upload(&runtime, &container);
+    result_of(&runtime.control_request(
+        json!({"id": 40, "type": "program.install", "params": {"transfer": transfer}}),
+    ));
+    start_the_program(&runtime);
+    let before = run_until_the_counter_is_high(&runtime);
+    stop_the_program(&runtime);
+    let stopped_at = runtime
+        .snapshot()
+        .expect("the stopped program's last snapshot")
+        .int("%MW0");
+    runtime.ctl_ok(&["shutdown", "--exit"]);
+    let exit = runtime.wait_for_exit(Duration::from_secs(10));
+    assert!(exit.success(), "the process exits with status 0: {exit}");
+
+    // The update: the new release's runtime finds the program that the earlier release built.
+    let project = runtime.project().to_path_buf();
+    let earlier = as_an_earlier_release_built(&program.program);
+    fs::write(project.join("program.tpi"), &earlier).expect("write the earlier release's program");
+    let record =
+        trust_runtime::deployment::image_record(&project, &earlier).expect("the program's record");
+    fs::write(project.join("deployment-record.bin"), &record).expect("write the program's record");
+    let retain = fs::read(project.join("retain.bin")).expect("the retained values");
+    runtime.start_again(&["--restart", "warm"]);
+    wait_until_stopped(&runtime);
+
+    let refused = restart(&runtime, 41, "warm");
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+    assert_eq!(
+        refused["error_code"],
+        json!("resource_not_running"),
+        "{refused}"
+    );
+    let error = refused["error"].as_str().expect("the refusal's text");
+    let reason = error
+        .strip_prefix("no installed program: ")
+        .unwrap_or_else(|| panic!("the refusal names why no program is installed: {error}"));
+    assert!(
+        reason.starts_with(&format!(
+            "the program image: the program was built with another program library ({}), this \
+             runtime has ",
+            hex(&earlier[96..112])
+        )),
+        "{reason}"
+    );
+    assert!(
+        reason.ends_with("): rebuild the project with this release's toolchain"),
+        "{reason}"
+    );
+    assert_eq!(runtime.status().fault, "none");
+    let active = runtime.control_request(json!({"id": 43, "type": "program.active"}));
+    assert_eq!(
+        result_of(&active),
+        &json!({"active": null, "previous": null}),
+        "the refused program is not the active one"
+    );
+    runtime.wait_until(WAIT, "the log line that names the reason", || {
+        runtime.logged_events().iter().any(|event| {
+            event["event"] == json!("no_installed_program")
+                && event["data"]["reason"] == json!(reason)
+        })
+    });
+    assert_eq!(
+        fs::read(project.join("program.tpi")).expect("the project's program"),
+        earlier,
+        "the refused program stays until an install replaces it"
+    );
+    assert_eq!(
+        fs::read(project.join("deployment-record.bin")).expect("the program's record"),
+        record
+    );
+    assert_eq!(
+        fs::read(project.join("retain.bin")).expect("the retained values"),
+        retain,
+        "nothing writes the retained values while no program runs"
+    );
+
+    let transfer = upload(&runtime, &container);
+    result_of(&runtime.control_request(
+        json!({"id": 42, "type": "program.install", "params": {"transfer": transfer}}),
+    ));
+    runtime.ctl_ok(&["restart", "warm"]);
+    let first = runtime.wait_for_snapshot(WAIT, "a scan of the new run", |s| {
+        (1..before).contains(&s.scan())
+    });
+    let started_from = first.int("%MW0") - first.scan() as i64;
+    assert!(
+        (started_from - stopped_at).abs() <= 1,
+        "the warm start continues the RETAIN counter from {stopped_at}: the new run started from \
+         {started_from} ({} after {} scans)",
+        first.int("%MW0"),
+        first.scan()
+    );
+}
+
 #[test]
 fn the_explicit_exit_ends_a_process_without_a_program() {
     // Specification 34 STATE-08: the explicit exit, `shutdown` with `{"exit": true}`, ends the

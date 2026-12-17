@@ -214,6 +214,24 @@ impl CompiledRuntime {
         Self::load_trusting(bytes, resource_name, budget, trusted_keys)
     }
 
+    /// Why this computer refuses the program image `bytes`, with the statement budget `budget` and
+    /// the trusted keys of its `device.toml`, in the words [`Self::load_deployed`] refuses it with,
+    /// or `None` when it admits it (specification 44 §10.2). A launch starts without a program that
+    /// this computer refuses, as a chip's boot does (specification 34 STATE-08).
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::InvalidConfig`] when the computer's trusted keys cannot be read, and
+    /// [`RuntimeError::InvalidBundle`] when this computer's CPU runs no program image.
+    pub fn admission_refusal(bytes: &[u8], budget: u32) -> Result<Option<String>, RuntimeError> {
+        let trusted_keys = crate::native::computer_trusted_keys()
+            .map_err(|error| RuntimeError::InvalidConfig(error.to_string().into()))?;
+        let device = computer(budget, trusted_keys)?;
+        Ok(trust_runtime_core::native::program::admit(bytes, &device)
+            .err()
+            .map(|refusal| crate::native::NativeError::Image(refusal.to_string()).to_string()))
+    }
+
     fn load_trusting(
         bytes: Vec<u8>,
         resource_name: impl Into<SmolStr>,

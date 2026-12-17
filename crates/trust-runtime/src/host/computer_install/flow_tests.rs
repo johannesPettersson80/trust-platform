@@ -109,7 +109,7 @@ fn an_install_runs_its_steps_in_order_and_ends_with_the_runtimes_endpoint_and_to
         computer.script_heads(),
         [
             String::from("echo @releases"),
-            String::from("if [ ! -x '/opt/trust/releases/0.46.0'/trust-runtime ]; then"),
+            String::from("install -d -o root -g root -m 0755 /opt/trust /opt/trust/releases"),
             String::from("if [ -e '/var/opt/trust/plc' ]; then echo \"exists\"; exit 3; fi"),
             String::from(
                 "runuser -u trust -- /usr/local/bin/trust-runtime tls generate --project \
@@ -456,7 +456,7 @@ fn a_package_that_arrives_changed_is_never_unpacked() {
 fn a_package_of_another_version_is_not_put_in_place() {
     let mut computer = Computer::beaglebone();
     computer.answers.push((
-        "tar -xzf",
+        "tar --no-same-owner --no-same-permissions -xzf",
         VecDeque::from([failed(4, "trust-runtime 0.45.0\n")]),
     ));
     let mut connector = connector(computer);

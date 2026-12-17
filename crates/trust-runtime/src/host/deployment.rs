@@ -66,6 +66,23 @@ pub fn admit_project_image(project: &Path, image: &[u8]) -> Result<(), RuntimeEr
     )
 }
 
+/// The identity of the program files of the project folder `project`: the SHA-256 of the length
+/// of its program image, the image, and the deployment record beside it (none when there is no
+/// record), or `None` when the folder holds no program image. An install writes both files again,
+/// so a runtime that started without the program its launch refused, which stays in the folder,
+/// tells a program installed since by a change of this identity (specification 34 STATE-08).
+#[must_use]
+pub fn program_files_identity(project: &Path) -> Option<[u8; 32]> {
+    let image = std::fs::read(project.join(crate::native::PROGRAM_IMAGE_FILE)).ok()?;
+    let record = std::fs::read(project.join(DEPLOYMENT_RECORD_FILE)).unwrap_or_default();
+    let length = u64::try_from(image.len()).unwrap_or(u64::MAX).to_le_bytes();
+    Some(trust_runtime_core::deployment::sha256_parts([
+        &length[..],
+        &image,
+        &record,
+    ]))
+}
+
 /// The deployment record of the compiled program image `image` of `project` (specification 44
 /// §10.1): the record the image's own tables give, with the configuration identity and the
 /// configuration section of the project's `runtime.toml` and `io.toml`, encoded.
@@ -90,5 +107,60 @@ fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_program_files_identity_changes_with_the_image_and_with_its_record() {
+        // Specification 34 STATE-08: a runtime that started without the program that its launch
+        // refused counts only other program files as a program installed since. An install writes
+        // the image and its record again, and a record refused at the launch (DEPLOY-04) can come
+        // back with the same image. Catches an identity of the image alone, which would go on
+        // refusing that image installed again with a good record, an identity that ignores the
+        // image, and one for a folder that holds no program image.
+        let folder = trust_test_support::unique_temp_path("trust-program-files-identity");
+        std::fs::create_dir_all(&folder).expect("create the test folder");
+        assert_eq!(program_files_identity(&folder), None);
+
+        let image = folder.join(crate::native::PROGRAM_IMAGE_FILE);
+        let record = folder.join(DEPLOYMENT_RECORD_FILE);
+        std::fs::write(&image, b"image one").expect("write the image");
+        let image_alone = program_files_identity(&folder).expect("a folder with an image");
+        std::fs::write(&record, b"record one").expect("write the record");
+        let first = program_files_identity(&folder).expect("a folder with an image");
+        assert_ne!(first, image_alone, "the record is part of the identity");
+        assert_eq!(
+            program_files_identity(&folder),
+            Some(first),
+            "the same files"
+        );
+
+        std::fs::write(&record, b"record two").expect("write another record");
+        let new_record = program_files_identity(&folder).expect("a folder with an image");
+        assert_ne!(new_record, first, "the same image with another record");
+
+        std::fs::write(&image, b"image two").expect("write another image");
+        let new_image = program_files_identity(&folder).expect("a folder with an image");
+        assert_ne!(new_image, new_record, "another image with the same record");
+
+        // The image's length keeps the boundary: "ab" + "c" is not "a" + "bc".
+        std::fs::write(&image, b"ab").expect("write the image");
+        std::fs::write(&record, b"c").expect("write the record");
+        let split_after_two = program_files_identity(&folder).expect("a folder with an image");
+        std::fs::write(&image, b"a").expect("write the image");
+        std::fs::write(&record, b"bc").expect("write the record");
+        assert_ne!(program_files_identity(&folder), Some(split_after_two));
+
+        std::fs::remove_file(&image).expect("remove the image");
+        assert_eq!(
+            program_files_identity(&folder),
+            None,
+            "a record alone is no program"
+        );
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }
