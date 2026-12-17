@@ -1,16 +1,20 @@
 //! The program area's runs (specification 34 MEM-15, stage 1). Every expected number is worked out
 //! by hand from the specification's rules: runs at the two ends of the area, blocks of whole 8-byte
-//! units one after another, and admission exact against the free bytes.
+//! units one after another, admission exact against the free bytes, and a run held while its owner,
+//! a handle or a block lives.
+
+extern crate std;
 
 use alloc::sync::Arc;
 use core::alloc::Layout;
+use core::mem::MaybeUninit;
 
 use allocator_api2::{alloc::Allocator, boxed::Box, vec::Vec};
 
-use super::{End, ProgramArea, Refusal};
+use super::{End, ProgramArea, Refusal, RunAlloc};
 
 fn area(bytes: usize) -> Arc<ProgramArea> {
-    Arc::new(ProgramArea::with_capacity(bytes))
+    Arc::new(ProgramArea::with_capacity(bytes).expect("the test heap has room"))
 }
 
 fn base(area: &ProgramArea) -> usize {
@@ -37,40 +41,64 @@ fn the_first_run_lies_at_the_low_end_and_the_second_at_the_high_end() {
 }
 
 #[test]
+fn an_area_over_a_span_set_aside_places_its_runs_in_that_span() {
+    // A chip's area lies over memory set aside at boot, which nothing has written. Worked by hand:
+    // a span of 32 words is 256 bytes; a high run of 24 bytes starts at byte 232 of the span.
+    // Catches runs placed relative to anything but the span given.
+    let span: &'static mut [MaybeUninit<u64>] =
+        alloc::boxed::Box::leak(alloc::vec![MaybeUninit::uninit(); 32].into_boxed_slice());
+    let start = span.as_ptr().addr();
+    let area = Arc::new(ProgramArea::over(span));
+    assert_eq!(area.capacity(), 256);
+    let _low = area.reserve(8).expect("the low run fits");
+    let high = area.reserve(24).expect("the high run fits");
+    let block = Vec::<u8, _>::with_capacity_in(24, high.alloc());
+    assert_eq!(block.as_ptr().addr(), start + 232);
+}
+
+#[test]
 fn a_third_run_waits_until_an_end_is_free() {
     // Specification 34 MEM-15 item 2: at most two runs, and a new candidate is deferred or refused
     // while the other end is occupied. Worked by hand: two runs of 8 bytes in an area of 1,024
-    // leave 1,008 bytes free, yet a third run of 8 is refused as occupied; once the low run's owner
-    // is gone, the same request gets the low end. Catches a third run placed between the two, which
-    // would leave holes.
+    // leave 1,008 bytes free, yet a third run of 8 is refused as occupied; once the high run's
+    // owner is gone, the same request gets the high end. Catches a third run placed between the
+    // two, which would leave holes.
     let area = area(1_024);
-    let low = area.reserve(8).expect("the first run fits");
-    let _high = area.reserve(8).expect("the second run fits");
+    let _low = area.reserve(8).expect("the first run fits");
+    let high = area.reserve(8).expect("the second run fits");
+    assert_eq!(area.available(), 1_008);
     assert_eq!(area.reserve(8).err(), Some(Refusal::Occupied));
-    drop(low);
-    let again = area.reserve(8).expect("the low end is free again");
-    assert_eq!(again.end(), End::Low);
+    drop(high);
+    let again = area.reserve(8).expect("the high end is free again");
+    assert_eq!(again.end(), End::High);
 }
 
 #[test]
 fn admission_takes_exactly_the_free_bytes_and_names_both_numbers() {
     // Specification 34 MEM-15 item 3 and the stage 1 tests ("the two ends admitting exactly the
-    // bytes that remain"). Worked by hand: a running run of 1,000 bytes in an area of 1,024 leaves
-    // 24; a candidate of 25 bytes rounds up to 32 and is refused, naming 32 and 24, while one of 24
-    // fits exactly and leaves nothing. Catches an off-by-one in the check and a refusal that
-    // forgets the rounding.
-    let area = area(1_024);
-    let _running = area.reserve(1_000).expect("the running run fits");
-    assert_eq!(
-        area.reserve(25).err(),
-        Some(Refusal::TooLarge {
-            needed: 32,
-            available: 24
-        })
-    );
-    let candidate = area.reserve(24).expect("24 bytes remain");
-    assert_eq!(candidate.len(), 24);
-    assert_eq!(area.available(), 0);
+    // bytes that remain"), with the running run at either end. Worked by hand: a running run of
+    // 1,000 bytes in an area of 1,024 leaves 24; a candidate of 25 bytes rounds up to 32 and is
+    // refused, naming 32 and 24, while one of 24 fits exactly and leaves nothing. Catches an
+    // off-by-one in the check, a refusal that forgets the rounding, and a check that holds at one
+    // end only.
+    for running_high in [false, true] {
+        let area = area(1_024);
+        let placeholder = running_high.then(|| area.reserve(8).expect("an 8-byte run fits"));
+        let running = area.reserve(1_000).expect("the running run fits");
+        drop(placeholder);
+        let expected = if running_high { End::High } else { End::Low };
+        assert_eq!(running.end(), expected);
+        assert_eq!(
+            area.reserve(25).err(),
+            Some(Refusal::TooLarge {
+                needed: 32,
+                available: 24
+            })
+        );
+        let candidate = area.reserve(24).expect("24 bytes remain");
+        assert_eq!(candidate.len(), 24);
+        assert_eq!(area.available(), 0);
+    }
 }
 
 #[test]
@@ -86,6 +114,7 @@ fn a_figure_whose_rounding_overflows_is_refused() {
         })
     );
     assert_eq!(area.runs(), [0, 0]);
+    assert!(area.reserve(64).is_ok());
 }
 
 #[test]
@@ -118,11 +147,13 @@ fn blocks_are_whole_eight_byte_units_one_after_another() {
 fn a_block_beyond_its_run_is_refused_and_takes_nothing() {
     // Specification 34 MEM-15 stage 1: a block beyond the run's length fails construction with a
     // refusal, never a reset. Worked by hand: a run of 16 bytes refuses a block of 17, which rounds
-    // up to 24, takes one of 16, then refuses even 1 more byte; the high run beside it keeps all
-    // its bytes. Catches a block that spills into the other run or out of the area.
+    // up to 24, takes one of 16, then refuses even 1 more byte; the high run beside it keeps its
+    // bytes. Catches a block that spills into the other run or out of the area.
     let area = area(64);
     let run = area.reserve(16).expect("the low run fits");
     let high = area.reserve(48).expect("the high run fits");
+    let mut held = Vec::<u8, _>::with_capacity_in(48, high.alloc());
+    held.extend_from_slice(&[0xA5; 48]);
     let mut table = Vec::<u8, _>::new_in(run.alloc());
     assert!(table.try_reserve_exact(17).is_err());
     assert_eq!(run.used(), 0);
@@ -130,25 +161,28 @@ fn a_block_beyond_its_run_is_refused_and_takes_nothing() {
     let mut more = Vec::<u8, _>::new_in(run.alloc());
     assert!(more.try_reserve_exact(1).is_err());
     assert_eq!(run.used(), 16);
-    assert_eq!(high.used(), 0);
+    assert_eq!(held.as_slice(), &[0xA5; 48]);
 }
 
 #[test]
-fn a_type_aligned_beyond_eight_bytes_is_refused() {
+fn a_type_aligned_beyond_eight_bytes_is_refused_and_takes_nothing() {
     // Specification 34 MEM-15 stage 1: every type kept in a run has an alignment of at most 8
-    // bytes. Worked by hand: a 16-byte value aligned to 16 is refused; 16 bytes aligned to 8 are
-    // placed. Catches a record aligned to 16 placed on a mere 8-byte boundary.
+    // bytes. Worked by hand: a 16-byte value aligned to 16 is refused and takes nothing; 16 bytes
+    // aligned to 8 are placed and take 16. Catches a record aligned to 16 placed on a mere 8-byte
+    // boundary, and a refusal that still takes bytes.
     #[repr(align(16))]
     #[expect(dead_code, reason = "only the record's size and alignment matter")]
     struct Wide([u8; 16]);
     let area = area(64);
     let run = area.reserve(64).expect("the run fits");
     assert!(Box::try_new_in(Wide([0; 16]), run.alloc()).is_err());
-    assert!(Box::try_new_in([0u64; 2], run.alloc()).is_ok());
     assert!(run
         .alloc()
         .allocate(Layout::from_size_align(8, 16).expect("a valid layout"))
         .is_err());
+    assert_eq!(run.used(), 0);
+    assert!(Box::try_new_in([0u64; 2], run.alloc()).is_ok());
+    assert_eq!(run.used(), 16);
 }
 
 #[test]
@@ -156,37 +190,144 @@ fn a_run_is_free_only_when_its_owner_and_every_block_are_gone() {
     // Specification 34 MEM-15 stage 1: a run is free again when its generation and every block
     // taken from it have been dropped, so a retired generation's run stays held while a reader
     // keeps one of its blocks (UPDATE-05). Worked by hand: in an area of 256 bytes a run of 64
-    // whose owner is gone but whose block of 16 lives on still holds 64, leaving 192; once the
-    // block is gone the area is empty. Catches a run freed while a reader still holds a block,
-    // which a new candidate would then overwrite.
-    let area = area(256);
-    let run = area.reserve(64).expect("the run fits");
-    let block = Vec::<u64, _>::with_capacity_in(2, run.alloc());
-    drop(run);
-    assert_eq!(area.runs(), [64, 0]);
-    assert_eq!(
-        area.reserve(200).err(),
-        Some(Refusal::TooLarge {
-            needed: 200,
-            available: 192
-        })
-    );
-    drop(block);
-    assert_eq!(area.runs(), [0, 0]);
-    assert_eq!(area.available(), 256);
+    // whose two blocks live on still holds 64, leaving 192, until the last of them and the owner
+    // are gone, whichever goes first. Catches a run freed while a reader still holds a block, which
+    // a new candidate would then overwrite.
+    for owner_first in [true, false] {
+        let area = area(256);
+        let run = area.reserve(64).expect("the run fits");
+        let first = Vec::<u64, _>::with_capacity_in(2, run.alloc());
+        let second = Vec::<u64, _>::with_capacity_in(2, run.alloc());
+        let run = (!owner_first).then_some(run);
+        drop(first);
+        assert_eq!(area.runs(), [64, 0]);
+        assert_eq!(
+            area.reserve(200).err(),
+            Some(Refusal::TooLarge {
+                needed: 200,
+                available: 192
+            })
+        );
+        drop(second);
+        assert_eq!(area.runs(), [if owner_first { 0 } else { 64 }, 0]);
+        drop(run);
+        assert_eq!(area.runs(), [0, 0]);
+        assert_eq!(area.available(), 256);
+    }
 }
 
 #[test]
-fn a_handle_of_a_freed_run_takes_nothing_from_a_later_run() {
-    // Worked by hand: the handle of a run whose owner is gone allocates nothing, also after a new
-    // run takes the same end. Catches a stale handle taking bytes from the next generation's run,
-    // whose construction would then fail short of its figure.
+fn a_handle_keeps_its_run_alive() {
+    // Specification 34 MEM-15 stage 1: "a handle keeps its run alive, cannot allocate outside it".
+    // Worked by hand: after the owner of the low run of 64 bytes is gone, a clone of its handle
+    // still holds the low end, so a new run of 64 goes to the high end; the clone allocates nothing
+    // more; once it is gone the low end is free. Catches a handle that outlives its run and then
+    // takes bytes from the next generation's.
     let area = area(256);
     let run = area.reserve(64).expect("the run fits");
-    let stale = run.alloc();
+    let handle = run.alloc();
+    let copy = handle.clone();
     drop(run);
-    let next = area.reserve(64).expect("the low end is free again");
-    assert_eq!(next.end(), End::Low);
-    assert!(stale.allocate(Layout::new::<u64>()).is_err());
+    drop(handle);
+    assert_eq!(area.runs(), [64, 0]);
+    let next = area.reserve(64).expect("the high end is free");
+    assert_eq!(next.end(), End::High);
+    assert!(copy.allocate(Layout::new::<u64>()).is_err());
     assert_eq!(next.used(), 0);
+    drop(copy);
+    assert_eq!(area.runs(), [0, 64]);
+}
+
+#[test]
+fn a_value_of_no_bytes_neither_takes_nor_ends_a_claim() {
+    // A value of no bytes takes no block, yet allocator-api2's `Box` gives it back through
+    // `deallocate`. Worked by hand: a run whose one claim left is a block of 8 bytes, taken through
+    // a handle since dropped, stays held after a boxed `()` comes and goes and its owner is gone;
+    // it is free once that block is given back. Catches a value of no bytes that ends another
+    // block's claim and frees a run still in use.
+    let area = area(64);
+    let run = area.reserve(64).expect("the run fits");
+    let layout = Layout::new::<u64>();
+    let block = run.alloc().allocate(layout).expect("8 bytes fit");
+    drop(Box::new_in((), run.alloc()));
+    drop(run);
+    assert_eq!(area.runs(), [64, 0]);
+    // A handle of the held run, only to give the block back.
+    area.claim_handle(End::Low);
+    let handle = RunAlloc {
+        area: Arc::clone(&area),
+        end: End::Low,
+    };
+    // SAFETY: `block` came from a handle of this run with `layout` and is given back once.
+    unsafe { handle.deallocate(block.cast(), layout) };
+    drop(handle);
+    assert_eq!(area.runs(), [0, 0]);
+}
+
+#[test]
+fn shrinking_to_no_bytes_ends_the_block_s_claim() {
+    // allocator-api2's vector gives back nothing of capacity 0, so a shrink to no bytes must end
+    // the block's claim itself. Worked by hand: an empty vector of capacity 8 shrinks to 0; once it
+    // and the owner are gone the run is free, its 8 bytes counted as used until then. Catches a run
+    // held forever by a block that no container gives back.
+    let area = area(64);
+    let run = area.reserve(64).expect("the run fits");
+    let mut table = Vec::<u8, _>::with_capacity_in(8, run.alloc());
+    table.shrink_to_fit();
+    assert_eq!(table.capacity(), 0);
+    assert_eq!(run.used(), 8);
+    drop(run);
+    drop(table);
+    assert_eq!(area.runs(), [0, 0]);
+}
+
+#[test]
+fn a_block_never_moves() {
+    // Specification 34 MEM-15 stage 1: a handle "never moves or invalidates a block". Worked by
+    // hand: a vector of 8 bytes in a run of 64 cannot grow to 24, which would copy it to a new
+    // block at offset 8 and take 32 bytes; it keeps its bytes, its place and the run's 8 used
+    // bytes. A shrink from 16 to 3 bytes keeps its place too. Catches a resize that copies a block
+    // and leaves the old bytes taken.
+    let area = area(64);
+    let run = area.reserve(64).expect("the run fits");
+    let mut table = Vec::<u8, _>::with_capacity_in(8, run.alloc());
+    table.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+    let place = table.as_ptr();
+    assert!(table.try_reserve_exact(16).is_err());
+    assert_eq!(table.as_ptr(), place);
+    assert_eq!(table.as_slice(), &[1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(run.used(), 8);
+    let mut wide = Vec::<u8, _>::with_capacity_in(16, run.alloc());
+    wide.extend_from_slice(&[9, 8, 7]);
+    let place = wide.as_ptr();
+    wide.shrink_to_fit();
+    assert_eq!((wide.as_ptr(), wide.capacity()), (place, 3));
+    assert_eq!(run.used(), 24);
+}
+
+#[test]
+fn runs_at_both_ends_keep_their_counts_under_concurrent_use() {
+    // Two tasks build in the two runs at once, as an online change's candidate is built beside the
+    // running generation. Worked by hand: each of the two runs of 512 bytes takes 64 blocks of 8
+    // bytes, all of it, and is free once its owner and blocks are gone. Catches bookkeeping that
+    // loses an update outside the critical section.
+    let area = area(1_024);
+    let runs = [
+        area.reserve(512).expect("the low run fits"),
+        area.reserve(512).expect("the high run fits"),
+    ];
+    std::thread::scope(|scope| {
+        for run in &runs {
+            let handle = run.alloc();
+            scope.spawn(move || {
+                let blocks: alloc::vec::Vec<Vec<u64, _>> = (0..64)
+                    .map(|_| Vec::with_capacity_in(1, handle.clone()))
+                    .collect();
+                assert!(blocks.iter().all(|block| block.capacity() == 1));
+            });
+        }
+    });
+    assert_eq!(runs.each_ref().map(|run| run.used()), [512, 512]);
+    drop(runs);
+    assert_eq!(area.runs(), [0, 0]);
 }

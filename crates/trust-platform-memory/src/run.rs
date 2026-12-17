@@ -7,11 +7,11 @@
 //! takes its blocks one after another, each a whole number of [`BLOCK`]s on a [`BLOCK`] boundary,
 //! so that a run's length is the sum of its blocks' lengths in any order. The area gives the engine
 //! explicit handles, never a global allocation scope: a [`RunAlloc`] allocates only inside its run,
-//! never moves or reuses a block, and keeps the area alive. A run is free again when its owner, the
-//! [`Run`], and every block taken from it have been dropped.
+//! never moves or reuses a block, and keeps its run alive. A run is free again when its owner, the
+//! [`Run`], every handle and every block taken from it are gone.
 
-use alloc::{boxed::Box, sync::Arc, vec};
-use core::{alloc::Layout, cell::RefCell, fmt, ptr::NonNull};
+use alloc::{boxed::Box, sync::Arc, vec::Vec};
+use core::{alloc::Layout, cell::RefCell, fmt, mem::MaybeUninit, ptr::NonNull};
 
 use allocator_api2::alloc::{AllocError, Allocator};
 use critical_section::Mutex;
@@ -58,44 +58,44 @@ pub enum Refusal {
     Occupied,
 }
 
-/// One end's run. A run whose owner is gone and that has no live block is free.
+/// A claim on a run, which keeps it from being freed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Claim {
+    /// The run's owner, its [`Run`].
+    Owner,
+    /// A [`RunAlloc`].
+    Handle,
+    /// A block taken from the run.
+    Block,
+}
+
+/// One end's run: its length, the offset of its next block, and its claims. A run without claims is
+/// free.
 #[derive(Clone, Copy, Debug, Default)]
 struct Slot {
-    /// Tells the run from earlier runs at the same end; 0 while the end is free.
-    stamp: u32,
-    /// The run's length.
     len: usize,
-    /// The offset in the run of its next block.
     next: usize,
-    /// Whether the run's owner still holds it.
     owned: bool,
-    /// The run's live blocks.
+    handles: usize,
     blocks: usize,
 }
 
 impl Slot {
     fn is_free(&self) -> bool {
-        !self.owned && self.blocks == 0
+        !self.owned && self.handles == 0 && self.blocks == 0
     }
-}
-
-/// The two ends' runs and the last stamp given.
-#[derive(Debug)]
-struct State {
-    slots: [Slot; 2],
-    stamp: u32,
 }
 
 /// A runtime's program area: a span of whole blocks and the two runs that it can hold.
 pub struct ProgramArea {
     /// The span's first byte, on a [`BLOCK`] boundary.
-    base: NonNull<u64>,
+    base: NonNull<MaybeUninit<u64>>,
     /// The span's length in blocks.
     words: usize,
     /// Whether the area took its span from the heap and gives it back when it is dropped.
     owned: bool,
-    /// The runs, reached only inside a critical section.
-    state: Mutex<RefCell<State>>,
+    /// The low end's run and the high end's, reached only inside a critical section.
+    slots: Mutex<RefCell<[Slot; 2]>>,
 }
 
 // SAFETY: the area's own fields are plain values; the span behind `base` is the area's alone
@@ -109,27 +109,29 @@ unsafe impl Sync for ProgramArea {}
 impl ProgramArea {
     /// An area over `span`, which nothing else uses while the runtime runs: a chip's program area,
     /// set aside at boot.
-    pub fn over(span: &'static mut [u64]) -> Self {
+    pub fn over(span: &'static mut [MaybeUninit<u64>]) -> Self {
         Self::new(span, false)
     }
 
     /// An area of `bytes`, rounded down to whole blocks, taken from the heap.
-    pub fn with_capacity(bytes: usize) -> Self {
-        Self::new(
-            Box::leak(vec![0u64; bytes / BLOCK].into_boxed_slice()),
-            true,
-        )
+    ///
+    /// # Errors
+    ///
+    /// [`AllocError`] when the heap cannot give it.
+    pub fn with_capacity(bytes: usize) -> Result<Self, AllocError> {
+        let words = bytes / BLOCK;
+        let mut span = Vec::new();
+        span.try_reserve_exact(words).map_err(|_| AllocError)?;
+        span.resize(words, MaybeUninit::uninit());
+        Ok(Self::new(Box::leak(span.into_boxed_slice()), true))
     }
 
-    fn new(span: &'static mut [u64], owned: bool) -> Self {
+    fn new(span: &'static mut [MaybeUninit<u64>], owned: bool) -> Self {
         Self {
             words: span.len(),
             base: NonNull::from(span).cast(),
             owned,
-            state: Mutex::new(RefCell::new(State {
-                slots: [Slot::default(); 2],
-                stamp: 0,
-            })),
+            slots: Mutex::new(RefCell::new([Slot::default(); 2])),
         }
     }
 
@@ -140,15 +142,14 @@ impl ProgramArea {
 
     /// The bytes that no run holds.
     pub fn available(&self) -> usize {
-        critical_section::with(|cs| self.capacity() - held(&self.state.borrow_ref(cs).slots))
+        critical_section::with(|cs| self.capacity() - held(&self.slots.borrow_ref(cs)))
     }
 
     /// The lengths of the runs at the low and at the high end, 0 for an end that holds none.
     pub fn runs(&self) -> [usize; 2] {
         critical_section::with(|cs| {
-            self.state
+            self.slots
                 .borrow_ref(cs)
-                .slots
                 .map(|slot| if slot.is_free() { 0 } else { slot.len })
         })
     }
@@ -163,47 +164,39 @@ impl ProgramArea {
     pub fn reserve(self: &Arc<Self>, bytes: usize) -> Result<Run, Refusal> {
         let needed = whole_blocks(bytes).unwrap_or(usize::MAX);
         critical_section::with(|cs| {
-            let mut state = self.state.borrow_ref_mut(cs);
-            let end = if state.slots[0].is_free() {
+            let mut slots = self.slots.borrow_ref_mut(cs);
+            let end = if slots[0].is_free() {
                 End::Low
-            } else if state.slots[1].is_free() {
+            } else if slots[1].is_free() {
                 End::High
             } else {
                 return Err(Refusal::Occupied);
             };
-            let available = self.capacity() - held(&state.slots);
+            let available = self.capacity() - held(&slots);
             if needed > available {
                 return Err(Refusal::TooLarge { needed, available });
             }
-            state.stamp = state.stamp.wrapping_add(1).max(1);
-            let stamp = state.stamp;
-            state.slots[end.index()] = Slot {
-                stamp,
+            slots[end.index()] = Slot {
                 len: needed,
-                next: 0,
                 owned: true,
-                blocks: 0,
+                ..Slot::default()
             };
             Ok(Run {
-                alloc: RunAlloc {
-                    area: Arc::clone(self),
-                    stamp,
-                    end,
-                },
+                area: Arc::clone(self),
+                end,
                 len: needed,
             })
         })
     }
 
     /// The offset from the area's start of a new block of `len` bytes, a whole number of blocks, in
-    /// the run at `end` stamped `stamp`; none when that run's owner is gone, when the end holds
-    /// another run, or when the run has too few bytes left.
-    fn take(&self, end: End, stamp: u32, len: usize) -> Option<usize> {
+    /// the run at `end`; none when the run's owner is gone or the run has too few bytes left.
+    fn take(&self, end: End, len: usize) -> Option<usize> {
         let capacity = self.capacity();
         critical_section::with(|cs| {
-            let mut state = self.state.borrow_ref_mut(cs);
-            let slot = &mut state.slots[end.index()];
-            if !slot.owned || slot.stamp != stamp || len > slot.len - slot.next {
+            let mut slots = self.slots.borrow_ref_mut(cs);
+            let slot = &mut slots[end.index()];
+            if !slot.owned || len > slot.len - slot.next {
                 return None;
             }
             let start = match end {
@@ -217,21 +210,27 @@ impl ProgramArea {
         })
     }
 
-    /// Ends one claim on the run at `end` stamped `stamp`, its owner's or a block's; the run is
-    /// free when none is left.
-    fn release(&self, end: End, stamp: u32, owner: bool) {
+    /// Adds a handle's claim on the run at `end`, which a live handle or owner already holds.
+    fn claim_handle(&self, end: End) {
         critical_section::with(|cs| {
-            let mut state = self.state.borrow_ref_mut(cs);
-            let slot = &mut state.slots[end.index()];
-            debug_assert_eq!(slot.stamp, stamp, "a claim on a run that is gone");
-            if slot.stamp != stamp {
-                return;
-            }
-            if owner {
-                slot.owned = false;
-            } else {
-                slot.blocks = slot.blocks.saturating_sub(1);
-            }
+            let mut slots = self.slots.borrow_ref_mut(cs);
+            let slot = &mut slots[end.index()];
+            debug_assert!(!slot.is_free(), "a handle of a free run");
+            slot.handles += 1;
+        });
+    }
+
+    /// Ends one claim on the run at `end`; the run is free when none is left.
+    fn release(&self, end: End, claim: Claim) {
+        critical_section::with(|cs| {
+            let mut slots = self.slots.borrow_ref_mut(cs);
+            let slot = &mut slots[end.index()];
+            let held = match claim {
+                Claim::Owner => core::mem::replace(&mut slot.owned, false),
+                Claim::Handle => decrement(&mut slot.handles),
+                Claim::Block => decrement(&mut slot.blocks),
+            };
+            debug_assert!(held, "a claim on a run that does not hold it");
             if slot.is_free() {
                 *slot = Slot::default();
             }
@@ -240,7 +239,7 @@ impl ProgramArea {
 
     /// The bytes taken from the run at `end` so far.
     fn used(&self, end: End) -> usize {
-        critical_section::with(|cs| self.state.borrow_ref(cs).slots[end.index()].next)
+        critical_section::with(|cs| self.slots.borrow_ref(cs)[end.index()].next)
     }
 }
 
@@ -248,12 +247,19 @@ impl Drop for ProgramArea {
     fn drop(&mut self) {
         if self.owned {
             let span = NonNull::slice_from_raw_parts(self.base, self.words);
-            // SAFETY: `with_capacity` leaked this boxed slice and nothing else frees it; every
-            // container holding a block of it holds the area too, so no block is left when the area
-            // is dropped.
+            // SAFETY: `with_capacity` leaked this boxed slice of `MaybeUninit<u64>`, with this
+            // pointer and length, and nothing else frees it; every container holding a block of it
+            // holds the area too, so no block outlives it.
             drop(unsafe { Box::from_raw(span.as_ptr()) });
         }
     }
+}
+
+/// Takes one from `count`; false when it was already 0.
+fn decrement(count: &mut usize) -> bool {
+    let held = *count > 0;
+    *count = count.saturating_sub(1);
+    held
 }
 
 /// The bytes of the runs that `slots` holds.
@@ -270,22 +276,32 @@ fn whole_blocks(bytes: usize) -> Option<usize> {
     bytes.checked_next_multiple_of(BLOCK)
 }
 
+/// The block of no bytes: aligned to [`BLOCK`], inside no run, and never counted.
+fn empty_block() -> NonNull<[u8]> {
+    NonNull::slice_from_raw_parts(NonNull::<u64>::dangling().cast(), 0)
+}
+
 /// A run, held by its generation: dropping it ends the owner's claim, and the run is free once its
-/// blocks are gone too.
+/// handles and blocks are gone too.
 pub struct Run {
-    alloc: RunAlloc,
+    area: Arc<ProgramArea>,
+    end: End,
     len: usize,
 }
 
 impl Run {
-    /// The handle that the generation's containers allocate with.
+    /// A handle that the generation's containers allocate with; it keeps the run alive.
     pub fn alloc(&self) -> RunAlloc {
-        self.alloc.clone()
+        self.area.claim_handle(self.end);
+        RunAlloc {
+            area: Arc::clone(&self.area),
+            end: self.end,
+        }
     }
 
     /// The end of the area that the run lies at.
     pub fn end(&self) -> End {
-        self.alloc.end
+        self.end
     }
 
     /// The run's length.
@@ -300,14 +316,14 @@ impl Run {
 
     /// The bytes taken from the run so far.
     pub fn used(&self) -> usize {
-        self.alloc.area.used(self.alloc.end)
+        self.area.used(self.end)
     }
 }
 
 impl fmt::Debug for Run {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Run")
-            .field("end", &self.alloc.end)
+            .field("end", &self.end)
             .field("len", &self.len)
             .finish_non_exhaustive()
     }
@@ -315,42 +331,95 @@ impl fmt::Debug for Run {
 
 impl Drop for Run {
     fn drop(&mut self) {
-        self.alloc
-            .area
-            .release(self.alloc.end, self.alloc.stamp, true);
+        self.area.release(self.end, Claim::Owner);
     }
 }
 
 /// The allocator of one run: each block is a whole number of [`BLOCK`]s taken after the last; a
-/// block is never reused, and freeing it only ends its claim on the run.
-#[derive(Clone)]
+/// block never moves, is never reused, and freeing it only ends its claim on the run. A handle, and
+/// each of its clones, keeps the run alive.
 pub struct RunAlloc {
     area: Arc<ProgramArea>,
-    stamp: u32,
     end: End,
 }
 
-// SAFETY: each block returned lies inside this run of the area's span, starts on a `BLOCK`
+impl Clone for RunAlloc {
+    fn clone(&self) -> Self {
+        self.area.claim_handle(self.end);
+        Self {
+            area: Arc::clone(&self.area),
+            end: self.end,
+        }
+    }
+}
+
+impl Drop for RunAlloc {
+    fn drop(&mut self) {
+        self.area.release(self.end, Claim::Handle);
+    }
+}
+
+// SAFETY: each block of bytes lies inside this handle's run of the area's span, starts on a `BLOCK`
 // boundary, which satisfies every alignment the handle accepts, is at least `layout.size()` long,
-// and is never handed out again; the span stays valid while any clone of the handle, which every
-// container holding a block keeps, holds the area.
+// and is never handed out again; a block of no bytes is the aligned empty block. The run, and so
+// the span, stays valid while any clone of the handle lives, and every container holding a block
+// keeps one. A block never moves: growing is refused and shrinking keeps the block where it is.
 unsafe impl Allocator for RunAlloc {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
         if layout.align() > BLOCK {
             return Err(AllocError);
         }
+        if layout.size() == 0 {
+            return Ok(empty_block());
+        }
         let len = whole_blocks(layout.size()).ok_or(AllocError)?;
-        let offset = self
-            .area
-            .take(self.end, self.stamp, len)
-            .ok_or(AllocError)?;
+        let offset = self.area.take(self.end, len).ok_or(AllocError)?;
         // SAFETY: `take` gives the offset of a block that lies inside the area's span.
         let start = unsafe { self.area.base.cast::<u8>().add(offset) };
         Ok(NonNull::slice_from_raw_parts(start, layout.size()))
     }
 
-    unsafe fn deallocate(&self, _block: NonNull<u8>, _layout: Layout) {
-        self.area.release(self.end, self.stamp, false);
+    unsafe fn deallocate(&self, _block: NonNull<u8>, layout: Layout) {
+        if layout.size() != 0 {
+            self.area.release(self.end, Claim::Block);
+        }
+    }
+
+    unsafe fn grow(
+        &self,
+        _block: NonNull<u8>,
+        _old: Layout,
+        _new: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        Err(AllocError)
+    }
+
+    unsafe fn grow_zeroed(
+        &self,
+        _block: NonNull<u8>,
+        _old: Layout,
+        _new: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        Err(AllocError)
+    }
+
+    unsafe fn shrink(
+        &self,
+        block: NonNull<u8>,
+        old: Layout,
+        new: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        if new.align() > BLOCK {
+            return Err(AllocError);
+        }
+        if new.size() == 0 {
+            // A container keeps no block of no bytes, so the old block's claim ends here.
+            if old.size() != 0 {
+                self.area.release(self.end, Claim::Block);
+            }
+            return Ok(empty_block());
+        }
+        Ok(NonNull::slice_from_raw_parts(block, new.size()))
     }
 }
 
