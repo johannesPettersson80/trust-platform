@@ -277,6 +277,33 @@
       "label": "Bluetooth LE",
       "reason": "Bluetooth search is not available in this truST version yet.",
       "source": "bluetooth"
+    },
+    {
+      "action": {
+        "emphasis": "quiet",
+        "enabled": true,
+        "id": "select",
+        "label": "Computers",
+        "op": {
+          "kind": "search",
+          "request": {
+            "change": {
+              "checked": true,
+              "kind": "select",
+              "source": "computer"
+            },
+            "origin": "this_host",
+            "search_id": "s-2",
+            "verb": "status"
+          }
+        }
+      },
+      "checked": false,
+      "enabled": true,
+      "group": "find",
+      "label": "Computers",
+      "note": "USB network, mDNS, SSH at host",
+      "source": "computer"
     }
   ],
   "origins": [

@@ -11,6 +11,8 @@
 mod deploy_check;
 #[path = "computer_stopped_keeps_runtime_up/deployment_hold.rs"]
 mod deployment_hold;
+#[path = "computer_stopped_keeps_runtime_up/no_program.rs"]
+mod no_program;
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
 #[path = "computer_stopped_keeps_runtime_up/simulation_time.rs"]
@@ -917,3 +919,5 @@ mod hmi_installed_program;
 mod ide_deploy;
 #[path = "computer_stopped_keeps_runtime_up/online_change.rs"]
 mod online_change;
+#[path = "computer_stopped_keeps_runtime_up/project_configuration.rs"]
+mod project_configuration;

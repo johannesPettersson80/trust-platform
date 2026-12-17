@@ -15,13 +15,11 @@ use serde_json::{json, Value};
 use super::super::model::{Identity, ModbusIdentity, ProtocolFind, SourceId};
 use super::super::runner::SourceSink;
 use super::find::{address_key, find, text, FindSink};
-use super::probe::{connect, DiscoveryProbeOutcome};
+use super::probe::{connect, DiscoveryProbeOutcome, PARALLEL_PROBES};
 use super::report::{millis, CandidateSink, Deadline, DiscoverCandidate};
 use super::scope::{ipv4_targets_for_cidr, socket_target, timeout, DiscoverScope};
 
 const MODBUS_PORT: u16 = 502;
-/// How many Modbus TCP hosts a search probes at the same time.
-const MODBUS_PARALLEL_PROBES: usize = 32;
 
 /// One host that a search's Modbus TCP source probes at one unit ID, and how long the probe waits.
 #[derive(Debug, Clone)]
@@ -101,7 +99,7 @@ fn probe_targets_in_parallel(
         Mutex::new((0..targets.len()).map(|_| None).collect());
     let next = AtomicUsize::new(0);
     std::thread::scope(|threads| {
-        let workers = MODBUS_PARALLEL_PROBES.min(targets.len()).max(1) - 1;
+        let workers = PARALLEL_PROBES.min(targets.len()).max(1) - 1;
         for _ in 0..workers {
             let spawned = std::thread::Builder::new()
                 .name("discover-modbus".to_string())
@@ -454,7 +452,7 @@ pub(super) fn search(targets: &[ModbusTarget], sink: &SourceSink) {
         }
     };
     std::thread::scope(|threads| {
-        for _ in 1..MODBUS_PARALLEL_PROBES.min(targets.len()) {
+        for _ in 1..PARALLEL_PROBES.min(targets.len()) {
             let spawned = std::thread::Builder::new()
                 .name("search-modbus".to_string())
                 .spawn_scoped(threads, probe_targets);

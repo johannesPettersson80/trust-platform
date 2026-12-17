@@ -103,7 +103,15 @@ fn run_resource_loop_core<C, F>(
             return;
         }
     }
-    set_resource_state(&state, ResourceState::Running);
+    if runner.missing_program.is_some() {
+        // A resource without a program starts as one whose program stopped, and the first
+        // `restart` starts the program that is installed by then.
+        if stopping::wait_without_program(&mut runner, &shared, &mut restarts) == Next::Exit {
+            return;
+        }
+    } else {
+        set_resource_state(&state, ResourceState::Running);
+    }
     // On a clock that holds its time, a simulator's, each cycle waits until the test allows its
     // time, the first at 0 (specification 11 §6.8.1, "Simulator for machine tests").
     let mut held = runner.clock.holds_time().then_some(Duration::ZERO);

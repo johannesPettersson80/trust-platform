@@ -13,14 +13,14 @@ use super::super::runner::{SourcePlan, SourceSink};
 use super::super::BLUETOOTH_UNAVAILABLE;
 use super::modbus_tcp::{self, ModbusTarget};
 use super::scope::ipv4_targets_for_cidr;
-use super::{ads, ethercat, gpio, mqtt, opcua, trust_runtimes};
+use super::{ads, computer, ethercat, gpio, mqtt, opcua, trust_runtimes};
 use super::{serial, usb};
 use super::{SearchHost, SourceContext};
 
 /// A probe of a known address waits this long for an answer.
-const KNOWN_ADDRESS_PROBE: Duration = Duration::from_millis(1_000);
+pub(super) const KNOWN_ADDRESS_PROBE: Duration = Duration::from_millis(1_000);
 /// A probe of a subnet host waits as long as a `comm.discover` probe does by default.
-const SUBNET_PROBE: Duration = Duration::from_millis(150);
+pub(super) const SUBNET_PROBE: Duration = Duration::from_millis(150);
 
 /// The plan of every requested source, in the order of the source table.
 pub(crate) fn plan(search: &ValidSearch, host: &SearchHost) -> Vec<(SourceId, SourcePlan)> {
@@ -85,6 +85,10 @@ fn plan_source(source: SourceId, fieldbus_confirmed: bool, context: &SourceConte
         },
         SourceId::Usb => SourcePlan::Run(Box::new(usb::search)),
         SourceId::Bluetooth => skip(BLUETOOTH_UNAVAILABLE),
+        SourceId::Computer if context.runtime.is_some() => skip(
+            "Computers are searched from the tools' own computer, which installs truST over SSH.",
+        ),
+        SourceId::Computer => run(context, computer::search),
     }
 }
 

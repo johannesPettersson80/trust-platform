@@ -1,4 +1,4 @@
-//! Native tests of the protocols that a runtime advertises beyond the ten sources (specification 25 §2): the panel
+//! Native tests of the protocols that a runtime advertises beyond the eleven sources (specification 25 §2): the panel
 //! runs them through the origin runtime's `comm.discover`, a search of only such protocols runs at the panel alone,
 //! and a search that also names the runtime's own sources sends the runtime only those. Each expected value is a
 //! literal from specification 25 §2 or 11 ("One search"), or the fake runtime's script; none is read back from the
@@ -17,7 +17,7 @@ use crate::fake_runtime::{FakeRuntime, Reply, Script};
 use crate::test_project::{runtime_toml, TempFolder};
 use crate::view::types::DiscoverView;
 
-/// The `comm.schema` of a runtime that advertises `fieldx` with `discover`, beyond the ten sources, as `Field X`.
+/// The `comm.schema` of a runtime that advertises `fieldx` with `discover`, beyond the eleven sources, as `Field X`.
 fn advertising_fieldx() -> Value {
     json!({ "protocols": [
         { "id": "fieldx", "label": "Field X", "actions": ["discover"] },
@@ -100,10 +100,10 @@ fn start_for_host(card: &str, params: Value, host: &str) -> SearchCall {
 
 #[test]
 fn an_advertised_protocol_is_scanned_through_comm_discover() {
-    // Specification 25 §2: a protocol that a runtime advertises beyond the ten sources is scanned through the origin
+    // Specification 25 §2: a protocol that a runtime advertises beyond the eleven sources is scanned through the origin
     // runtime's `comm.discover` for that protocol, one request for the Known address, and its find is a card under
     // the advertised label. A search of only such a protocol runs at the panel and sends nothing to
-    // `comm.search.start`, which names only the ten sources (specification 11, "One search"). A wrong
+    // `comm.search.start`, which names only the eleven sources (specification 11, "One search"). A wrong
     // implementation sends the name to the runtime's search, never asks `comm.discover`, drops the find, or titles
     // the card by its ID.
     let runtime = FakeRuntime::start(

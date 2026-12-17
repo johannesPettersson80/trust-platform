@@ -887,6 +887,21 @@ fn a_typed_runtime_address_joins_the_fleet_once() {
         "op": "add_host", "args": { "endpoint": "unix:///tmp/rt.sock", "token": true },
     }));
     assert_eq!(result(&with_token)["focus"], Value::Null);
+    // A runtime on another computer, as an install over SSH adds it (specification 25 §5.2): its
+    // `tls://` endpoint is kept as typed, never turned into `tcp://` or refused.
+    let installed = act_json(json!({
+        "op": "add_host",
+        "args": { "endpoint": "tls://192.168.7.2:9901", "fleet_endpoints": [], "token": true },
+    }));
+    assert!(installed.applied);
+    assert_eq!(
+        result(&installed)["endpoint"],
+        json!("tls://192.168.7.2:9901")
+    );
+    assert_eq!(
+        result(&installed)["fleet_endpoints"],
+        json!(["tls://192.168.7.2:9901"])
+    );
     let again = act_json(json!({
         "op": "add_host",
         "args": { "endpoint": "tcp://10.0.0.9:9901", "fleet_endpoints": ["tcp://10.0.0.9:9901"] },

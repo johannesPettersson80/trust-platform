@@ -19,6 +19,9 @@ pub struct ResourceRunner<C: Clock + Clone> {
     /// Whether the next restart loads the installed program instead of restarting the one in the
     /// runtime: the program stopped, or the last load did not end in a started program.
     reload_required: bool,
+    /// Why the resource holds no program, until the first `restart` loads the installed one
+    /// ([`Self::without_program`]).
+    missing_program: Option<MissingProgram>,
     /// The scheduler clock's reading when the program started. The program's logical time counts
     /// from it (specification 34, STATE-08), so a program started again begins at zero.
     program_origin: Duration,
@@ -59,6 +62,7 @@ impl<C: Clock + Clone> ResourceRunner<C> {
             hang_action: crate::watchdog::HangAction::default(),
             program_loader: None,
             reload_required: false,
+            missing_program: None,
             program_origin: Duration::ZERO,
             task_origin: Duration::ZERO,
             timing_restarts: false,
@@ -139,6 +143,29 @@ impl<C: Clock + Clone> ResourceRunner<C> {
     #[must_use]
     pub fn with_program_loader(mut self, loader: ProgramLoader) -> Self {
         self.program_loader = Some(loader);
+        self
+    }
+
+    /// The runner of a resource that holds no program: the runtime it is given stands in for one
+    /// ([`CompiledRuntime::without_program`]), and the resource starts `Stopped` with no fault, as
+    /// after a `shutdown`, until a `restart` loads the installed program through the loader
+    /// ([`Self::with_program_loader`], which it needs) and starts it (specification 11 §6.8, the
+    /// first bullet; specification 34, STATE-08). `reason` says why there is none, which the
+    /// resource's control reports ([`ResourceControl::missing_program`]). `refused` is the identity
+    /// of the project's program files when the launch refused the program image they hold
+    /// ([`crate::deployment::program_files_identity`]), which stay in the folder: only other
+    /// program files are a program installed since ([`ResourceControl::refused_program`]).
+    #[must_use]
+    pub fn without_program(
+        mut self,
+        reason: impl Into<SmolStr>,
+        refused: Option<[u8; 32]>,
+    ) -> Self {
+        self.missing_program = Some(MissingProgram {
+            reason: reason.into(),
+            refused,
+        });
+        self.reload_required = true;
         self
     }
 
@@ -350,6 +377,7 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         });
         let debug = debug_for_new_thread(&runner.runtime);
         let simulation = runner.simulation.clone();
+        let missing_program = runner.missing_program.clone();
 
         let stop_thread = stop.clone();
         let state_thread = state.clone();
@@ -403,6 +431,7 @@ impl<C: Clock + Clone> ResourceRunner<C> {
             simulation_speed,
             simulation,
             debug,
+            missing_program,
         })
     }
 }

@@ -217,7 +217,6 @@ fn admit<H: ControlHost>(
     host: &H,
     client: Option<&str>,
 ) -> Result<Admitted, ControlResponse> {
-    stamp_credential_channel_param(&mut request, client);
     let role = match host.request_role(&request, client) {
         Ok(role) => role,
         Err(failure) => {
@@ -229,6 +228,8 @@ fn admit<H: ControlHost>(
             return Err(audited(host, &request, client, response));
         }
     };
+    // The channel of a request's secrets depends on its role (specification 11, §6.9.5).
+    stamp_credential_channel_param(&mut request, client, role);
     let required =
         required_role_for_control_request(request.r#type.as_str(), request.params.as_ref());
     if !role.allows(required) {

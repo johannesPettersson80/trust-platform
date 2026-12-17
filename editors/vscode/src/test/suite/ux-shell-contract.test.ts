@@ -1983,14 +1983,14 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
     );
   });
 
-  test("'Set up runtime…' wizard is capability-gated (Install/Docker gated in v1)", () => {
+  test("'Set up runtime…' wizard is capability-gated (Install available, Docker gated)", () => {
     const options = setUpRuntimeOptions(V1_SETUP_CAPS);
     const byId = (id: string) => options.find((option) => option.id === id);
     assert.ok(byId("connect")?.available, "Connect existing is available in v1");
     assert.ok(byId("local")?.available, "Run a runtime on this computer is available in v1");
     assert.ok(
-      !byId("install")?.available && !!byId("install")?.reason,
-      "Install truST runtime is gated with a reason (phase 11)"
+      byId("install")?.available === true && byId("install")?.reason === undefined,
+      "Install truST runtime is available without a reason: it runs the install over SSH (specification 25 §5.2)"
     );
     assert.ok(
       !byId("docker")?.available && !!byId("docker")?.reason,

@@ -7,15 +7,17 @@ import {
 } from "./setUpRuntime";
 
 // §0.6.0 host empty-state primary "Set up runtime…": a small wizard. It shows ONLY the options the
-// backend can do today (Connect / Run-local); not-yet-built options (Install / Docker) live under an
-// explicit "coming soon" area, disabled-with-reason — never live dead buttons (§0.6.12).
+// backend can do today (Connect / Run-local / Install over SSH); not-yet-built options (Docker) live
+// under an explicit "coming soon" area, disabled-with-reason — never live dead buttons (§0.6.12).
 export function SetUpRuntimePanel({
   onConnect,
   onRunLocal,
+  onInstall,
   onClose,
 }: {
   onConnect: () => void;
   onRunLocal: () => void;
+  onInstall: () => void;
   onClose: () => void;
 }) {
   const options = setUpRuntimeOptions(V1_SETUP_CAPS);
@@ -27,6 +29,8 @@ export function SetUpRuntimePanel({
       onConnect();
     } else if (id === "local") {
       onRunLocal();
+    } else if (id === "install") {
+      onInstall();
     }
   };
 

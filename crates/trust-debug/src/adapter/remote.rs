@@ -103,7 +103,7 @@ impl RemoteSession {
     /// Connects to a resolved target. Nothing listening at the endpoint file's endpoint or at the
     /// platform default means that the runtime is not running (spec 11, section 6.8.0a).
     fn connect_target(target: &ControlTarget) -> RemoteResult<Self> {
-        let endpoint = to_remote_endpoint(target.endpoint.clone());
+        let endpoint = to_remote_endpoint(target.endpoint.clone())?;
         let client = ControlClient::connect(&endpoint, target.auth_token.as_deref(), |error| {
             target.connect_error(error)
         })?;
@@ -493,11 +493,14 @@ fn to_control_endpoint(endpoint: RemoteEndpoint) -> ControlEndpoint {
     }
 }
 
-fn to_remote_endpoint(endpoint: ControlEndpoint) -> RemoteEndpoint {
+fn to_remote_endpoint(endpoint: ControlEndpoint) -> RemoteResult<RemoteEndpoint> {
     match endpoint {
-        ControlEndpoint::Tcp(addr) => RemoteEndpoint::Tcp(addr),
+        ControlEndpoint::Tcp(addr) => Ok(RemoteEndpoint::Tcp(addr)),
+        // The adapter attaches over a socket of this computer; a runtime at a `tls://` endpoint is
+        // reached by `trust-runtime ctl`, which pins its certificate (specification 11, 6.8.0b).
+        ControlEndpoint::Tls(_) => Err(format!("unsupported endpoint '{endpoint}'")),
         #[cfg(unix)]
-        ControlEndpoint::Unix(path) => RemoteEndpoint::Unix(path),
+        ControlEndpoint::Unix(path) => Ok(RemoteEndpoint::Unix(path)),
     }
 }
 

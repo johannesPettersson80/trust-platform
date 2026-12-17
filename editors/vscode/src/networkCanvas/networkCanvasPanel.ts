@@ -89,6 +89,7 @@ import {
 } from "./canvasDataService";
 import { decodeCanvasMessage, decodeOpenControlStudioMessage } from "./canvasMessageRouter";
 import { CONTROL_STUDIO_OPEN_COMMAND } from "../controlStudio/panel";
+import { COMPUTER_INSTALL_COMMAND } from "../computerInstall";
 import { EquipmentHardwareHandoff } from "./equipmentHandoff";
 import {
   type PlantSignalCatalog,
@@ -991,6 +992,10 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
       break;
     case "plantRemove":
       await handlePlantRemove(message);
+      break;
+    case "installOverSsh":
+      // The wizard's Install truST runtime: the command asks in VS Code's own dialogs (specification 25 §5.2).
+      await vscode.commands.executeCommand(COMPUTER_INSTALL_COMMAND);
       break;
     case "openControlStudio":
       {

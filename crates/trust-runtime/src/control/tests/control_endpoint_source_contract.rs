@@ -14,6 +14,7 @@ fn control_endpoint_accepts_ipv4_loopback_port_boundaries() {
     ] {
         match ControlEndpoint::parse(text).expect("TCP endpoint") {
             ControlEndpoint::Tcp(address) => assert_eq!(address.to_string(), expected),
+            ControlEndpoint::Tls(address) => panic!("unexpected TLS endpoint: {address}"),
             #[cfg(unix)]
             ControlEndpoint::Unix(path) => panic!("unexpected Unix endpoint: {path:?}"),
         }
@@ -27,6 +28,7 @@ fn control_endpoint_accepts_bracketed_ipv6_loopback() {
             assert!(address.ip().is_loopback());
             assert_eq!(address.port(), 3210);
         }
+        ControlEndpoint::Tls(address) => panic!("unexpected TLS endpoint: {address}"),
         #[cfg(unix)]
         ControlEndpoint::Unix(path) => panic!("unexpected Unix endpoint: {path:?}"),
     }
@@ -104,6 +106,7 @@ fn unix_control_endpoint_preserves_absolute_and_relative_paths() {
         match ControlEndpoint::parse(text).expect("Unix endpoint") {
             ControlEndpoint::Unix(path) => assert_eq!(path, PathBuf::from(expected)),
             ControlEndpoint::Tcp(address) => panic!("unexpected TCP endpoint: {address}"),
+            ControlEndpoint::Tls(address) => panic!("unexpected TLS endpoint: {address}"),
         }
     }
 }

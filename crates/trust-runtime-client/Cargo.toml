@@ -12,6 +12,11 @@ rust-version.workspace = true
 # base64, each carries a CRC-32, and the whole reply a SHA-256.
 base64 = "0.23.1"
 crc32fast = { workspace = true, features = ["std"] }
+# The client of a `tls://` control endpoint (specification 11, 6.8.0b): rustls with the aws-lc-rs
+# provider that the runtime's own TLS uses, and the certificates that this computer trusts for an
+# endpoint whose certificate is not pinned.
+rustls = "0.23.45"
+rustls-native-certs = "0.8.5"
 serde.workspace = true
 serde_json.workspace = true
 # A chip's USB serial port (specification 34, PORT-05). The workspace entry has the default

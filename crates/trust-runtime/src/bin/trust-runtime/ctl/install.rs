@@ -16,8 +16,8 @@ use trust_runtime::deployment::install::{program, Installed, INSTALL_REPLY_TIMEO
 use trust_runtime_client::{ControlClient, ControlEndpoint as ClientEndpoint};
 
 use super::{
-    CtlEndpoint, ResolvedControlTarget, CONTROL_CONNECT_TIMEOUT, CONTROL_IO_TIMEOUT,
-    MAX_CONTROL_RESPONSE_BYTES, NETWORK_IO_TIMEOUT, SERIAL_IO_TIMEOUT,
+    connect_shared, CtlEndpoint, ResolvedControlTarget, CONTROL_CONNECT_TIMEOUT,
+    CONTROL_IO_TIMEOUT, MAX_CONTROL_RESPONSE_BYTES, NETWORK_IO_TIMEOUT, SERIAL_IO_TIMEOUT,
 };
 
 /// How long `--restart` waits for the program to run (specification 11, 6.8.1).
@@ -110,22 +110,46 @@ pub(super) fn connect(
     endpoint: &CtlEndpoint,
     token: Option<&str>,
 ) -> anyhow::Result<(ControlClient, Duration)> {
-    let (endpoint, connect_wait, reply_wait) = match endpoint {
+    let (endpoint, connect_wait, reply_wait, cert_sha256) = match endpoint {
         CtlEndpoint::Socket(ControlEndpoint::Tcp(address)) => (
             ClientEndpoint::Tcp(address.to_string()),
             CONTROL_CONNECT_TIMEOUT,
             CONTROL_IO_TIMEOUT,
+            None,
+        ),
+        // The resolver turns a `tls://` endpoint into `CtlEndpoint::Tls`, so a socket of this
+        // computer is never one; it is reached as the client reaches any `tls://` endpoint.
+        CtlEndpoint::Socket(ControlEndpoint::Tls(address)) => (
+            ClientEndpoint::Tls(address.to_string()),
+            NETWORK_IO_TIMEOUT,
+            NETWORK_IO_TIMEOUT,
+            None,
         ),
         #[cfg(unix)]
         CtlEndpoint::Socket(ControlEndpoint::Unix(path)) => (
             ClientEndpoint::Unix(path.clone()),
             CONTROL_CONNECT_TIMEOUT,
             CONTROL_IO_TIMEOUT,
+            None,
         ),
-        CtlEndpoint::Serial(serial) => (serial.clone(), CONTROL_CONNECT_TIMEOUT, SERIAL_IO_TIMEOUT),
-        CtlEndpoint::Network(host) => (host.clone(), NETWORK_IO_TIMEOUT, NETWORK_IO_TIMEOUT),
+        CtlEndpoint::Serial(serial) => (
+            serial.clone(),
+            CONTROL_CONNECT_TIMEOUT,
+            SERIAL_IO_TIMEOUT,
+            None,
+        ),
+        CtlEndpoint::Network(host) => (host.clone(), NETWORK_IO_TIMEOUT, NETWORK_IO_TIMEOUT, None),
+        CtlEndpoint::Tls {
+            endpoint,
+            cert_sha256,
+        } => (
+            endpoint.clone(),
+            NETWORK_IO_TIMEOUT,
+            NETWORK_IO_TIMEOUT,
+            cert_sha256.as_deref(),
+        ),
     };
-    let client = ControlClient::connect(&endpoint, token, connect_wait)?
+    let client = connect_shared(&endpoint, token, connect_wait, cert_sha256)?
         .with_response_limit(MAX_CONTROL_RESPONSE_BYTES);
     client.set_timeout(reply_wait)?;
     Ok((client, reply_wait))

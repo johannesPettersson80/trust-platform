@@ -10,7 +10,7 @@ pub struct DiscoverArgs {
     #[arg(long, allow_hyphen_values = true)]
     pub token: Option<String>,
     /// Search only these sources: trust_runtime, ads, modbus_tcp, mqtt, opcua, ethercat, gpio,
-    /// serial, usb, bluetooth.
+    /// serial, usb, bluetooth, computer.
     #[arg(long, value_delimiter = ',')]
     pub only: Vec<String>,
     /// A known address: a host name or IP address with an optional port. Repeat for more.

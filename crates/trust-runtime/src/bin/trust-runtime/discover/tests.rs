@@ -373,3 +373,94 @@ fn a_device_with_an_address_is_named_by_it() {
         "Found 10.0.0.5: Modbus TCP (confirmed)"
     );
 }
+
+/// A device with one computer find, as `comm.search.status` lists it.
+fn computer_device(id: &str, addresses: Value, identity: Value, confidence: &str) -> Value {
+    json!({
+        "id": id,
+        "addresses": addresses,
+        "finds": [{
+            "protocol": "computer",
+            "source": "usb_network",
+            "confidence": confidence,
+            "simulated": false,
+            "identity": identity,
+            "params": {},
+        }],
+    })
+}
+
+#[test]
+fn discover_prints_a_computer_find() {
+    // Specification 11, "Computers" and "Command line": `--only computer` asks for the Computers
+    // source, and a computer is printed with its name, its address, how it was found, and the SSH
+    // identification that was read, in words; a computer whose identification was not read says
+    // that. The expected lines are literal; the indent of a detail line is the 16 columns that a
+    // warning line uses. Catches the source named by its token in the source line, a computer
+    // printed without its identification, and how it was found left as a token.
+    let params = request_params(&args(None, false, &["computer"]), &Memory::default())
+        .expect("--only computer is a valid request");
+    assert_eq!(params["only"], json!(["computer"]));
+
+    let indent = " ".repeat(16);
+    let probed = computer_device(
+        "dev:ip:192.168.1.50",
+        json!(["192.168.1.50"]),
+        json!({
+            "kind": "computer",
+            "name": "192.168.1.50",
+            "address": "192.168.1.50",
+            "ssh": "SSH-2.0-OpenSSH_10.0p2 Debian-5",
+            "via": "probe",
+        }),
+        "confirmed",
+    );
+    assert_eq!(
+        device_text(&probed),
+        format!(
+            "Found 192.168.1.50: Computers (confirmed)\n{indent}192.168.1.50, address 192.168.1.50, found by SSH at host, SSH identification: SSH-2.0-OpenSSH_10.0p2 Debian-5"
+        )
+    );
+
+    let announced = computer_device(
+        "dev:ip:192.168.1.60",
+        json!(["192.168.1.60"]),
+        json!({
+            "kind": "computer",
+            "name": "raspberrypi",
+            "address": "192.168.1.60",
+            "via": "mdns",
+        }),
+        "likely",
+    );
+    assert_eq!(
+        device_text(&announced),
+        format!(
+            "Found 192.168.1.60: Computers (likely)\n{indent}raspberrypi, address 192.168.1.60, found by mDNS, SSH identification: not read"
+        )
+    );
+
+    let board = computer_device(
+        "dev:ip:192.168.7.2",
+        json!(["192.168.7.2"]),
+        json!({
+            "kind": "computer",
+            "name": "BeagleBone Black",
+            "address": "192.168.7.2",
+            "via": "usb_network",
+        }),
+        "likely",
+    );
+    assert_eq!(
+        device_text(&board),
+        format!(
+            "Found 192.168.7.2: Computers (likely)\n{indent}BeagleBone Black, address 192.168.7.2, found by USB network, SSH identification: not read"
+        )
+    );
+
+    let source = json!({ "id": "computer", "state": "found", "count": 3 });
+    assert_eq!(
+        source_text(&source),
+        Some("Computers       3 found".to_owned())
+    );
+}

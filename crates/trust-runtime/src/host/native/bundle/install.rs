@@ -143,17 +143,9 @@ impl Installer {
         let release = format!("{base}v{}/", self.version);
         let name = archive_name(&self.platform);
         let sums = fetch_text(&format!("{release}SHA256SUMS"))?;
-        // `sha256sum` lines, `<hash>  <path>`, the path with the folder the release job kept it in.
-        let expected = sums
-            .lines()
-            .filter_map(|line| line.split_once(char::is_whitespace))
-            .find(|(_, file)| {
-                file.trim().trim_start_matches('*').rsplit('/').next() == Some(name.as_str())
-            })
-            .map(|(hash, _)| hash.to_ascii_lowercase())
-            .ok_or_else(|| {
-                NativeError::Toolchain(format!("the release v{} lists no {name}", self.version))
-            })?;
+        let expected = listed_sha256(&sums, &name).ok_or_else(|| {
+            NativeError::Toolchain(format!("the release v{} lists no {name}", self.version))
+        })?;
         let partial = self
             .toolchains
             .join(format!(".{name}.{}.part", std::process::id()));
@@ -337,8 +329,18 @@ fn get(url: &str) -> Result<ureq::http::Response<ureq::Body>, NativeError> {
         .map_err(|error| NativeError::Toolchain(format!("{url}: {error}")))
 }
 
+/// The SHA-256 that `sums`, a release's `SHA256SUMS`, lists for the asset `name`, in lowercase.
+/// Its lines are `sha256sum`'s, `<hash>  <path>`, the path with the folder the release job kept
+/// the asset in.
+pub(crate) fn listed_sha256(sums: &str, name: &str) -> Option<String> {
+    sums.lines()
+        .filter_map(|line| line.split_once(char::is_whitespace))
+        .find(|(_, file)| file.trim().trim_start_matches('*').rsplit('/').next() == Some(name))
+        .map(|(hash, _)| hash.to_ascii_lowercase())
+}
+
 /// The text at `url`.
-fn fetch_text(url: &str) -> Result<String, NativeError> {
+pub(crate) fn fetch_text(url: &str) -> Result<String, NativeError> {
     let mut text = String::new();
     get(url)?
         .into_body()
@@ -349,7 +351,7 @@ fn fetch_text(url: &str) -> Result<String, NativeError> {
 }
 
 /// Downloads `url` into the file `path`, reporting its progress, and returns its SHA-256.
-pub(super) fn fetch_file(
+pub(crate) fn fetch_file(
     url: &str,
     path: &Path,
     report: &mut dyn FnMut(Progress),

@@ -736,7 +736,9 @@ fn normalized_params(
 
 fn guard_secret_channel(request: &CommApplyRequest) -> Vec<CommFieldError> {
     if secret_values_present(&request.params)
-        && request.credential_channel.as_deref() != Some("trusted_same_host")
+        && !trust_runtime_services::access::channel_permits_secrets(
+            request.credential_channel.as_deref(),
+        )
     {
         vec![field_error(
             "password",

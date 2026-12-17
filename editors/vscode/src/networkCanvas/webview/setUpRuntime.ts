@@ -15,15 +15,15 @@ export interface SetUpRuntimeOption {
 export interface SetUpRuntimeCaps {
   readonly connectExisting: boolean; // add a control endpoint — exists today
   readonly runLocal: boolean; // scaffold a runtime project on this host — exists today
-  readonly installNative: boolean; // remote install over SSH — phase 11
+  readonly installNative: boolean; // remote install over SSH — exists today (specification 25 §5.2)
   readonly docker: boolean; // run as a container — phase 12
 }
 
-// v1 capabilities: connect + add-local exist; native install + Docker are v2 (phases 11/12).
+// v1 capabilities: connect, add-local and the install over SSH exist; Docker is v2 (phase 12).
 export const V1_SETUP_CAPS: SetUpRuntimeCaps = {
   connectExisting: true,
   runLocal: true,
-  installNative: false,
+  installNative: true,
   docker: false,
 };
 

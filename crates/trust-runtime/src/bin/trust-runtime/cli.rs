@@ -19,6 +19,8 @@ include!("cli/plcopen.rs");
 include!("cli/registry.rs");
 include!("cli/control.rs");
 include!("cli/firmware.rs");
+include!("cli/tls.rs");
+include!("cli/computer.rs");
 include!("cli/toolchain.rs");
 include!("cli/tests.rs");
 include!("cli/token_tests.rs");

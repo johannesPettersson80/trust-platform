@@ -1,4 +1,4 @@
-//! The names that the Discover pane shows (specification 25 §2): the ten sources and the protocols that a runtime
+//! The names that the Discover pane shows (specification 25 §2): the eleven sources and the protocols that a runtime
 //! advertises beyond them, by the name each one shows, and the texts of a search that failed at a runtime. These
 //! are presentation facts that the view reads beside one search status.
 
@@ -45,7 +45,7 @@ pub(crate) fn known_source(name: &str) -> Option<SourceId> {
         .find(|source| source.as_str() == name)
 }
 
-/// The protocols that the origin runtime of `scan` advertises beyond the ten sources, by ID, with the label each
+/// The protocols that the origin runtime of `scan` advertises beyond the eleven sources, by ID, with the label each
 /// advertises (specification 25 §2). A search on this computer advertises none.
 pub(crate) fn advertised_labels(scan: &Scan, ctx: &Context) -> BTreeMap<String, String> {
     let Scan::Runtime(id) = scan else {
@@ -63,7 +63,7 @@ pub(crate) fn advertised_labels(scan: &Scan, ctx: &Context) -> BTreeMap<String, 
         .unwrap_or_default()
 }
 
-/// Whether `name` is one of the ten sources, or a protocol that the origin runtime advertises (specification 25
+/// Whether `name` is one of the eleven sources, or a protocol that the origin runtime advertises (specification 25
 /// §2). A name of neither is left out of the view.
 pub(crate) fn known_name(name: &str, advertised: &BTreeMap<String, String>) -> bool {
     known_source(name).is_some() || advertised.contains_key(name)

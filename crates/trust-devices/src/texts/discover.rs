@@ -19,6 +19,7 @@ pub fn source_name(source: &str) -> String {
         "serial" => "Serial ports",
         "usb" => "USB",
         "bluetooth" => "Bluetooth LE",
+        "computer" => "Computers",
         _ => return words(source),
     };
     name.to_owned()
@@ -45,6 +46,8 @@ pub fn discovery_source(source: &str) -> String {
         "usb_descriptor" => "USB descriptor",
         "usb_devices" => "USB devices",
         "usb_bootloader" => "USB boot loader",
+        "usb_network" => "USB network",
+        "ssh_identification" => "SSH identification",
         "port_listing" | "serial_ports" => "Port listing",
         "gpio_sysfs" => "GPIO lines",
         "ethercat_bus" | "ethercat_mock" => "EtherCAT bus scan",
@@ -96,6 +99,10 @@ pub const CHOOSE_RUNTIME_FOR_HARDWARE: &str =
 /// Why `EtherCAT` and GPIO cannot scan from a stopped runtime (specification 25 §2).
 pub const START_RUNTIME_FOR_HARDWARE: &str =
     "Start or connect a runtime before scanning EtherCAT or GPIO.";
+/// Why Computers cannot search from a runtime (specification 25 §2): the source runs only on the
+/// tools' own computer, which installs truST over SSH (specification 11, "Computers").
+pub const CHOOSE_THIS_COMPUTER_FOR_COMPUTERS: &str =
+    "Choose This computer to search for computers.";
 /// Why a scan other than `EtherCAT` and GPIO cannot run from the stopped runtime `runtime`.
 #[must_use]
 pub fn start_or_connect(runtime: &str) -> String {
@@ -182,6 +189,8 @@ pub const NOTE_AT_HOST: &str = "at host";
 pub const NOTE_BUS_ENUMERATION: &str = "bus enumeration";
 /// The note of the GPIO scan (`DiscoverPane.tsx` line 49).
 pub const NOTE_LOCAL_PINS: &str = "local pins on the runtime";
+/// The note of the Computers scan: the three ways it finds a computer (specification 11, "Computers").
+pub const NOTE_COMPUTERS: &str = "USB network, mDNS, SSH at host";
 /// The label of a device's host in its details (`DiscoverPane.tsx` line 379, `Host:`).
 pub const ROW_HOST: &str = super::browse::HOST;
 /// The label of the search action (`DiscoverPane.tsx` line 425 says `Scan`; specification 25 §2
@@ -426,7 +435,7 @@ pub const STOP_IGNORING: &str = "Stop ignoring";
 /// The toggle that shows the finds the project ignores (decision O14).
 pub const SHOW_IGNORED: &str = "Show ignored";
 
-/// The note of a protocol that a runtime advertises beyond the ten sources (`DiscoverPane.tsx` line 94).
+/// The note of a protocol that a runtime advertises beyond the eleven sources (`DiscoverPane.tsx` line 94).
 pub const NOTE_DISCOVERABLE: &str = "discoverable";
 
 /// Why a tick or an Ignore is refused while no project is open (specification 25 §2).

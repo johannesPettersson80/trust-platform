@@ -21,6 +21,8 @@ mod console_stop;
 mod mqtt_install_tag_mapping;
 #[path = "tests/mqtt_tag_mapping.rs"]
 mod mqtt_tag_mapping;
+#[path = "tests/programless_launch.rs"]
+mod programless_launch;
 
 fn test_bundle() -> trust_runtime::config::RuntimeBundle {
     trust_runtime::config::RuntimeBundle {

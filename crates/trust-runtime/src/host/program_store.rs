@@ -319,22 +319,29 @@ pub fn check(project: &Path, payload: &Payload) -> Result<(), StoreError> {
 }
 
 /// Installs `program` as the project's program (specification 34 §11.2, `program.install`): a
-/// deployment of the program alone, through the same store, so that the program is admitted before
-/// anything the runtime starts from changes. The reply's identity is the one `program.active` then
-/// reports. The caller runs the retained-value check, [`check_retained`], before this.
+/// deployment of the program and of the configuration files `configuration` that it brings, the
+/// project's `runtime.toml` and `io.toml` (see "A computer takes the project's configuration"),
+/// through the same store, so that the program is admitted against those files before anything the
+/// runtime starts from changes, and a rollback brings the previous files back with the previous
+/// program. No files is a deployment of the program alone. The reply's identity is the one
+/// `program.active` then reports. The caller runs the retained-value check, [`check_retained`],
+/// before this.
 ///
 /// # Errors
 ///
 /// As [`deploy`]: the program is refused by its record or its admission, or
 /// a bundle, link or file cannot be read or written.
-pub fn install(project: &Path, program: &[u8]) -> Result<ProgramIdentity, StoreError> {
-    let payload = Payload {
-        files: vec![PayloadFile {
-            path: IMAGE_FILE.to_string(),
-            bytes: program.to_vec(),
-        }],
-    };
-    let deployed = deploy(project, &payload, None)?;
+pub fn install(
+    project: &Path,
+    configuration: Vec<PayloadFile>,
+    program: &[u8],
+) -> Result<ProgramIdentity, StoreError> {
+    let mut files = configuration;
+    files.push(PayloadFile {
+        path: IMAGE_FILE.to_string(),
+        bytes: program.to_vec(),
+    });
+    let deployed = deploy(project, &Payload { files }, None)?;
     Ok(ProgramIdentity {
         sequence: deployed.sequence,
         program_sha256: sha256(program),
@@ -459,7 +466,7 @@ fn admit_in_scratch(
 
 /// Makes the folder `scratch` hold the configuration the project will have: the payload's
 /// `runtime.toml` and `io.toml`, or the project's own where the payload leaves them out.
-fn stage_configuration(
+pub(super) fn stage_configuration(
     scratch: &Path,
     project: &Path,
     payload: &Payload,

@@ -542,24 +542,27 @@ pub(crate) fn announced_site(value: Option<&str>) -> Option<SmolStr> {
     })
 }
 
-/// The `control` endpoint another computer can use: a TCP endpoint on an address that is neither
-/// loopback nor unspecified (specification 11, runtime discovery and section 6.8.0a). A Unix
-/// socket path or a loopback port is of no use to a peer, and a socket path would reveal the user
-/// and project names on the network, so neither is announced.
+/// The `control` endpoint another computer can use: a `tcp://` or `tls://` endpoint on an address
+/// that is neither loopback nor unspecified (specification 11, runtime discovery and section
+/// 6.8.0a). A Unix socket path or a loopback port is of no use to a peer, and a socket path would
+/// reveal the user and project names on the network, so neither is announced; nor is a listener on
+/// every address, `0.0.0.0` or `[::]`, which names no address that a peer can reach.
 fn control_property(endpoint: &ControlEndpoint) -> Option<String> {
+    let reachable = |address: &std::net::SocketAddr| {
+        !address.ip().is_loopback() && !address.ip().is_unspecified()
+    };
     match endpoint {
-        ControlEndpoint::Tcp(addr) if !addr.ip().is_loopback() && !addr.ip().is_unspecified() => {
-            Some(format!("tcp://{addr}"))
-        }
+        ControlEndpoint::Tcp(address) if reachable(address) => Some(format!("tcp://{address}")),
+        ControlEndpoint::Tls(address) if reachable(address) => Some(format!("tls://{address}")),
         _ => None,
     }
 }
 
-/// The `auth` field: `token` while the control endpoint needs a token (a TCP endpoint does), and
+/// The `auth` field: `token` while the control endpoint needs a token (a TCP or TLS endpoint does), and
 /// `none` otherwise (specification 11, runtime discovery).
 fn auth_property(endpoint: &ControlEndpoint) -> &'static str {
     match endpoint {
-        ControlEndpoint::Tcp(_) => "token",
+        ControlEndpoint::Tcp(_) | ControlEndpoint::Tls(_) => "token",
         #[cfg(unix)]
         ControlEndpoint::Unix(_) => "none",
     }
@@ -681,6 +684,58 @@ mod tests {
             ))),
             None
         );
+    }
+
+    /// A runtime that another computer reaches over TLS announces its endpoint when it listens on
+    /// one of the computer's addresses, an IPv6 one in brackets, and none when it listens on every
+    /// address or on loopback (specification 11 §6.12, `control`). Catches a TLS endpoint left out
+    /// of the announcement, after which Discover warned that the runtime had no control endpoint
+    /// (review of #1247), and a wildcard or loopback endpoint that a peer cannot use.
+    #[test]
+    fn a_tls_endpoint_on_an_address_of_the_computer_is_advertised() {
+        let tls = |text: &str| ControlEndpoint::Tls(text.parse().expect("socket address"));
+
+        assert_eq!(
+            control_property(&tls("192.0.2.10:9901")).as_deref(),
+            Some("tls://192.0.2.10:9901")
+        );
+        assert_eq!(
+            control_property(&tls("[2001:db8::5]:9901")).as_deref(),
+            Some("tls://[2001:db8::5]:9901")
+        );
+        for unusable in ["0.0.0.0:9901", "[::]:9901", "127.0.0.1:9901", "[::1]:9901"] {
+            assert_eq!(control_property(&tls(unusable)), None, "{unusable}");
+        }
+        assert_eq!(auth_property(&tls("192.0.2.10:9901")), "token");
+    }
+
+    /// Specification 11 §6.12 gives peers a usable control endpoint in the mDNS TXT record.
+    /// Catches an announcement that omits the TLS `control` property or publishes a wildcard.
+    #[test]
+    fn the_announcement_includes_tls_control_only_on_a_concrete_address() {
+        for (endpoint, control) in [
+            ("tls://192.0.2.10:9901", Some("tls://192.0.2.10:9901")),
+            ("tls://0.0.0.0:9901", None),
+        ] {
+            let tls = ControlEndpoint::parse(endpoint).expect("TLS endpoint");
+            let props = announcement_properties(&Announcement {
+                runtime_name: "plc",
+                runtime_id: "id-1234",
+                version: "1.2.3",
+                platform: "linux-x86_64",
+                control_endpoint: Some(&tls),
+                web_listen: None,
+                web_tls: false,
+                mesh_listen: None,
+                host_group: None,
+                site: None,
+            });
+            assert_eq!(
+                props.get("control").map(String::as_str),
+                control,
+                "{endpoint}"
+            );
+        }
     }
 
     #[test]

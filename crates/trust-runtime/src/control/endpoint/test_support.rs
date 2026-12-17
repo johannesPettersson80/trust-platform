@@ -56,6 +56,7 @@ impl Scratch {
             endpoint: endpoint.to_string(),
             pid,
             auth_token: token.map(str::to_string),
+            cert_sha256: None,
         };
         write_endpoint_file(&self.0, &file).expect("write endpoint file");
     }

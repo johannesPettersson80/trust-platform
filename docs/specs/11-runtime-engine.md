@@ -1749,7 +1749,7 @@ command reads `<dir>/.trust-runtime/devices.toml`, the choices that the Discover
 pane remembers (specification 25 §2): without `--only` it runs the sources named in
 the remembered `protocols`, or every source when the file remembers none, and it
 leaves out the devices that the project ignores (`ignored`) unless
-`--show-ignored` is given. A remembered name that is not one of the ten sources is
+`--show-ignored` is given. A remembered name that is not one of the eleven sources is
 left out, because the command line runs no protocol that a runtime advertises; when
 no remembered name is left, the command refuses the search and asks for `--only`.
 
@@ -1822,9 +1822,12 @@ that the runtime does not keep answers `search_not_found`.
 | Serial (`serial`) | Serial ports, and on request Modbus RTU devices on one port | Port listing; a Modbus RTU scan over requested unit IDs, baud rates, and parity |
 | USB (`usb`) | Supported chips with or without truST, debug probes, and USB-serial adapters | The USB device list; nothing is written or reset |
 | Bluetooth (`bluetooth`) | Bluetooth LE devices, where the origin computer has Bluetooth | A passive advertisement scan |
+| Computers (`computer`) | Linux computers that truST's runtime can be installed on (specification 34 TARGET-11) | The network that a board on a USB cable gives this computer; mDNS `_ssh._tcp.local.`; for the hosts and the subnet of `targets`, the SSH server's identification on TCP port 22 |
 
 EtherCAT and GPIO run only at origin `runtime`; USB and serial run at either
-origin and list the devices of the computer where the search runs. A source
+origin and list the devices of the computer where the search runs. Computers
+runs only at origin `this_host`, because truST is installed from the tools'
+computer (specification 34 TARGET-11). A source
 that does not run reports `skipped` with its reason in words, for example that
 its origin cannot
 run it, that its fieldbus scan was not confirmed, that the search names nothing
@@ -1832,7 +1835,7 @@ it can probe, or that this build of truST does not include it. At origin
 `runtime` the truST runtimes source reads the runtime's own mDNS discovery
 (§6.12), so it is skipped while `[runtime.discovery] enabled = false`.
 
-A protocol that a runtime advertises beyond the ten sources (its `comm.schema`
+A protocol that a runtime advertises beyond the eleven sources (its `comm.schema`
 lists `discover` for it) is not a source of `comm.search.start`, which names only
 the sources of the table above and refuses any other name. The panel that shows the
 search runs such a protocol through that runtime's `comm.discover` for it, once for
@@ -1986,6 +1989,50 @@ port listing, as on a Linux computer without `/sys/class/tty`, the serial
 source is skipped with that reason. Both sources list once and finish. A
 serial port's `params` are `{"port": "<name>"}`, and those of a USB device that
 runs or may run truST are `{"control_endpoint": "usb://<serial number>"}`.
+
+**Computers.** The computers source finds the Linux computers that truST's
+runtime can be installed on over SSH (specification 34 TARGET-11; owner,
+16 December 2026: "Isnt the whole idea with trust that it shall be easy to use
+to that we can scan for hosts and devices?"). It finds them in three ways:
+
+- A board on a USB cable that gives this computer a network over it, such as
+  the USB network of a BeagleBone Black (RNDIS or CDC Ethernet). The source
+  reads the network interfaces whose device is a USB device, names the board by
+  the product and maker that the operating system holds for that USB device (the
+  rules of the USB source), and takes as its address the other host address of
+  the interface's network when that network holds at most two host addresses
+  (a `/30` or `/31`), the board's own link. A USB network interface in a larger
+  network, such as a USB Ethernet adapter on an office or plant network, and one
+  without an IPv4 address are no board's link: the source reports nothing for
+  them and probes nothing behind them, since such a network is probed only when
+  the user names its hosts or subnet (below). A board whose link gives it no
+  such address is found by mDNS, or its address is typed.
+- mDNS: every `_ssh._tcp.local.` service announced on the local network, with
+  the host name and the addresses of its announcement. It listens until the
+  search ends, as the other mDNS finds do. SSH is asked at the announcement's
+  lowest IPv4 address, or at its lowest IPv6 address that is not link-local when
+  it announces no IPv4 one. A link-local address (`fe80::/10`, RFC 4291 §2.5.6)
+  reaches the computer only through the interface it belongs to, which an SSH
+  target does not name: it still names the device, but SSH is never asked
+  there, and an announcement whose addresses are all link-local is no computer
+  to connect to. Such a board is found on its USB network, or its address is
+  typed (17 December 2026: a BeagleBone Black on a USB network announced only
+  its link-local address).
+- On request, the hosts and the subnet of `targets`, and the USB network address
+  above: a TCP connection to port 22, or to the port a host names, that reads the
+  SSH server's identification line (RFC 4253 §4.2), such as
+  `SSH-2.0-OpenSSH_10.0p2 Debian-5`, waits for it at most 2 seconds, and closes.
+  The source sends nothing over the connection. A plant network is probed only
+  when the user names its hosts or subnet; a board's USB network is the board's
+  own link, so its other end is probed in every search that runs the source.
+
+Each find is a computer: its identity's `kind` is `computer`, with `name` (the
+mDNS host name or the USB product name), `address`, `ssh` (the identification
+line, when it was read) and `via` (`usb_network`, `mdns` or `probe`). Its
+`params` are `{"ssh": "<address>:<port>"}`. A computer and a truST runtime that
+the truST runtimes source finds at the same address are one device ("Devices"
+below), so a computer that already runs truST is shown once, with its runtime.
+The source never signs in, and never sends a user name, a password or a key.
 
 **Safety.** A search only reads. It never writes a device value, never changes
 a device's state, and never resets a board. EtherCAT identification maps the
@@ -3212,10 +3259,25 @@ Production runtimes are started via the CLI (`trust-runtime run`) using a **proj
 - Loading the program image (`program.tpi`) that `trust-runtime build` wrote and admitting it on
   this computer, with the statement budget of `[resource] max_statements_per_scan` and the trusted
   keys of the computer's `device.toml` (specification 44 §8.8, §10.2, §5.11). A project without
-  `program.tpi` is refused with "missing program.tpi at <path> (run `trust-runtime build` to build
-  the project)", and one that holds only the bytecode engine's `program.stbc` with "the project
-  holds program.stbc of the bytecode engine, which this runtime does not run: rebuild the project
-  with `trust-runtime build --project <dir>`".
+  `program.tpi` starts without a program, as a chip without an installed program does
+  (specification 34 STATE-08): the control endpoint, the web UI and the process's other services
+  run, `status` reports `stopped` without a fault, `program.active` answers `null`, and `restart`
+  is refused with `resource_not_running` and `no installed program: <reason>` until
+  `program.install` installs a program (specification 34 §11.2), which the next `restart` starts as
+  it starts the installed program after a `shutdown`. The reason is "missing program.tpi at <path>
+  (run `trust-runtime build` to build the project)", and for a project that holds only the bytecode
+  engine's `program.stbc` "the project holds program.stbc of the bytecode engine, which this
+  runtime does not run: rebuild the project with `trust-runtime build --project <dir>`". A
+  `program.tpi` that the computer refuses, by the deployment record beside it or by the image's
+  admission (specification 44 §10.2), starts the same way, as a chip's boot that refuses its program
+  does (specification 34 §5.1, STATE-08), with the refusal as the reason, for example "the program
+  image: the program was built with another program library (<image's hash>), this runtime has
+  trust-plc-lib <version> (<hash>): rebuild the project with this release's toolchain" for a program
+  that an update of truST left in its folder; the launch neither ends nor runs the refused program,
+  and leaves the folder's program, record and retain file as they are. So a computer that truST was
+  installed on over SSH (specification 34 TARGET-11) runs its runtime before the first deployment
+  and after an update. The commands that check or copy a project, `validate`, `deploy` and
+  the registry's, refuse such a project with the same reason.
 - Loading runtime configuration (`runtime.toml`).
 - Initializing I/O drivers (`io.toml` or system IO config).
 - Initializing retain storage (if configured).
@@ -3738,6 +3800,73 @@ configuration, not an instruction, and does not count. Until 27 November 2026 se
 `trust-lsp.toml` files named `unix:///tmp/trust-debug.sock`, a socket that no runtime of theirs
 bound.
 
+##### 6.8.0b Control from another computer (`tls://`)
+
+A runtime on a computer is reached from another computer at a `tls://` control endpoint, so that the
+tools reach it as they reach a chip on the network (specification 34 ARCH-12 and TARGET-11; owner,
+16 December 2026, on the installation over SSH: "Reachable from VS Code at once"). `unix://` and
+`tcp://` stay this computer's own: a `tcp://` endpoint admits a loopback address only (6.9.5).
+
+- **Grammar.** `tls://` is followed by a numeric IPv4 address or a bracketed IPv6 address and a
+  required port, under the rules of `tcp://` except that any address is admitted: a loopback
+  address, one of the computer's own addresses, or the unspecified `0.0.0.0` or `[::]`, which
+  listens on every interface.
+- **What it needs.** `[runtime.tls]` with a `mode` other than `disabled` and its certificate and key,
+  and `[runtime.control] auth_token`. A configuration that names a `tls://` endpoint without them is
+  refused at load, with `a tls:// control endpoint needs [runtime.tls] with a certificate and a key`
+  or `a tls:// control endpoint needs [runtime.control] auth_token`.
+- **Credentials.** Every request on a `tls://` endpoint needs a credential: the control token, which
+  grants Admin, or a pairing token, which grants its role (6.9.6). A request without one is refused
+  with `missing_auth_token`; the role that rule 4 of 6.9.6 grants a client without credentials
+  never applies to it.
+- **Secrets.** A request of a client that signed in as Admin on a `tls://` endpoint may carry a
+  communication connection's secrets, as one on this computer may: its credential channel is
+  `trusted_tls_admin` (6.9.5), as the web's is `trusted_https_admin` over HTTPS. A client with
+  another role sends none (17 December 2026, G753; owner, 16 October 2026: a board works exactly
+  like trust-runtime).
+- **The connection.** TLS 1.3 or 1.2, with the crypto provider and key exchanges of `[runtime.tls]`
+  (X25519MLKEM768 first) and its certificate. Inside it runs the control protocol of every other
+  link, line for line. A connection whose handshake fails is closed; it reaches no request handler.
+- **The client.** `trust-runtime ctl --endpoint tls://<host>:<port>` takes a host name as well as an
+  address. With `--cert-sha256 <64 hexadecimal digits>`, or `TRUST_CTL_CERT_SHA256`, the client
+  trusts exactly the certificate whose DER bytes have that SHA-256 sum, compared without case, and
+  checks nothing else of it, as a self-signed certificate needs; any other certificate is refused
+  with `the runtime's certificate is <sum>, not the expected <sum>; check the computer before you
+  trust it`. Without a sum, the client pins the sum that truST's known runtimes record for the
+  endpoint (below), and without that too it verifies the certificate against the computer's trusted
+  root certificates and the host name, as HTTPS does. The token is sent as on `tcp://`. Every tool
+  of truST reaches a `tls://` runtime through this one client, so the language server, VS Code's
+  panels, the debugger and Control Studio pin the recorded sum as `ctl` does, and a runtime that an
+  install over SSH recorded is reached without its sum being typed (17 December 2026).
+- **On the runtime's own computer.** The endpoint file (6.8.0a) of a runtime at a `tls://`
+  endpoint also names its certificate's SHA-256 sum as `cert_sha256`, 64 lowercase hexadecimal
+  digits; the file keeps `schema_version` 1, whose readers pass over a field they do not know.
+  `ctl endpoint --json` prints `"cert_sha256"`, `null` for another endpoint. A client that takes its
+  endpoint from the endpoint file pins that sum, and where the endpoint names the unspecified
+  address it connects to the loopback address of the same family: `127.0.0.1` for `0.0.0.0`,
+  `[::1]` for `[::]`. Its requests come from a loopback address, so they are on the same host
+  (6.9.5).
+- **Known runtimes.** truST keeps the certificates of the runtimes that the user trusts in
+  `tls/known_runtimes` of truST's data folder (specification 44 §4.6), as SSH keeps host keys in
+  `known_hosts` and CODESYS the certificates of its devices in its certificate store: one runtime
+  per line, its endpoint, `tls://<host>:<port>`, a space and its certificate's SHA-256 sum in 64
+  hexadecimal digits. An empty line, a line that begins with `#` and a line of another shape are
+  passed over. A client pins the sum of the last line whose endpoint is the one it was given, both
+  compared in lower case. The install of a runtime over SSH (specification 34 TARGET-11) records
+  its line in place of the lines that name its endpoint, or at the end, and the removal of truST
+  from a computer deletes the lines whose endpoint's host is that computer, compared in lower case
+  and without the brackets of an IPv6 address; every other line stays as it is. The file and its
+  folder are made where they are missing, and the file is written whole, to a temporary file that
+  then replaces it (17 December 2026, G747c).
+- **Its certificate.** `trust-runtime tls generate --project <dir>` makes a self-signed certificate
+  for the runtime: a new ECDSA P-256 key, valid for ten years from the day before it is made, naming
+  as subject alternative names the computer's host name, `localhost` and the addresses that
+  `--address` names. It writes `<dir>/.trust-runtime/tls/cert.pem` and `key.pem`, the key readable
+  by its owner alone (mode 0600 on Unix-like systems), refuses to replace either file unless
+  `--force` is given, and prints the certificate's SHA-256 sum as 64 lowercase hexadecimal digits on
+  a line of its own, so that a tool can pin it. `[runtime.tls]` names the two files with
+  `mode = "self-managed"`.
+
 ##### 6.8.1 Scriptable control client
 
 `trust-runtime ctl` exchanges one newline-delimited JSON request and response
@@ -3861,7 +3990,10 @@ action, so `ctl install --endpoint serial:///dev/ttyACM0 program.trsta` and `ctl
 serial:///dev/ttyACM0 install program.trsta` are the same command.
 
 `ctl install <container> [--restart cold|warm] [--accept-broken-bindings]` installs a program
-on a chip and on a computer alike (specification 34, §11.2 and PORT-05). `<container>` is a
+on a chip and on a computer alike (specification 34, §11.2 and PORT-05). On both, the program
+runs with the project's configuration that the container's record carries: a computer writes it
+into its project's `runtime.toml` and `io.toml` and keeps its own endpoint, token and services
+(specification 34 §11.2, "A computer takes the project's configuration"). `<container>` is a
 file that holds a `TRSTA002` container. The command sends `transfer.begin {bytes, sha256}` with
 the file's length and SHA-256; one `transfer.part {transfer, offset, data, crc32}` for each
 part of the `part_bytes` that begin's reply names (4,096 bytes, and the last part is the rest),
@@ -5549,8 +5681,9 @@ handshake failure retains its stable OPC UA error classification and
 credential-free endpoint/security evidence.
 
 Any non-empty nested `password`, `auth_token`, `token`, `secret`, or
-`client_secret` value requires the exact server-observed
-`trusted_same_host` credential channel. Empty secret strings do not create a
+`client_secret` value requires a server-observed credential channel that
+permits secrets: `trusted_same_host`, or `trusted_tls_admin` (6.9.5). Empty
+secret strings do not create a
 credential. A blocked Test has no evidence or protocol error, never echoes
 request parameters, and returns only a secret-presence-safe field error.
 
@@ -8685,7 +8818,8 @@ authorization failure.
 
 The control endpoint grammar is exact and whitespace-sensitive. `tcp://` is
 followed by a numeric IPv4 or bracketed IPv6 socket address with a required
-port, and only a loopback IP is admitted. Hostnames, non-loopback addresses,
+port, and only a loopback IP is admitted; `tls://` admits any address (6.8.0b).
+Hostnames, non-loopback `tcp://` addresses,
 missing ports, trailing text, case variants, and leading/trailing whitespace
 reject before binding. On Unix, `unix://` is followed by a nonempty socket
 path; no implicit default path is created. Endpoint accessors preserve the
@@ -8706,10 +8840,15 @@ Web-to-control dispatch injects a request token only when the JSON payload has
 no `auth` member; an explicit string, null, or malformed `auth` member is never
 overwritten. Communication operations `comm.apply`, `comm.test`,
 `comm.browse_symbols`, and `ads.import_symbols.apply` receive one
-server-owned `credential_channel` parameter. Missing client identity, `unix`,
-`loopback`, and numeric loopback socket addresses classify as
-`trusted_same_host`; every other client identity classifies as
-`untrusted_remote_plain_tcp`. The server-owned value replaces a caller-supplied
+server-owned `credential_channel` parameter, decided once the request's role
+is resolved. Missing client identity, `unix`, `loopback`, and numeric loopback
+socket addresses classify as `trusted_same_host`. A client of the `tls://`
+endpoint (6.8.0b) has the identity `tls:<socket address>`: a loopback address
+classifies as `trusted_same_host`, and another address as `trusted_tls_admin`
+when the request's role is Admin, as the web's HTTPS requests of an Admin are
+`trusted_https_admin`. Every other client identity, a `tls://` client with
+another role among them, classifies as `untrusted_remote_plain_tcp`. Both
+trusted channels permit secrets (17 December 2026, G753). The server-owned value replaces a caller-supplied
 value, but a non-object parameter shape remains unchanged for the handler to
 reject. Other operations receive no injected field.
 

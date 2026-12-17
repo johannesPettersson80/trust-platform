@@ -1,6 +1,6 @@
 //! The origins and the `Only search` choices of the Discover pane (specification 25 §2): one tick per source
 //! with the reason when a scan from the origin cannot run, the `EtherCAT` warning, the remembered ticks and the
-//! change that a tick sends, and the protocols that a runtime advertises beyond the ten sources.
+//! change that a tick sends, and the protocols that a runtime advertises beyond the eleven sources.
 
 use serde_json::{json, Map, Value};
 use trust_runtime::search::{SourceId, BLUETOOTH_UNAVAILABLE};
@@ -36,7 +36,7 @@ pub(crate) fn origin_choices(scan: &Scan, runtimes: &[RuntimeOrigin]) -> Vec<Ori
 /// ticked as the project remembers it and disabled with its reason where a scan from `scan` cannot run. Until
 /// the project remembers a tick, `ran` says which sources are ticked (the first run ticks ADS; a status ticks
 /// the sources its search ran). Then, under `Known address or subnet`, each protocol that the origin runtime
-/// advertises beyond the ten sources. A tick that can run carries the change that records it; `search_id`
+/// advertises beyond the eleven sources. A tick that can run carries the change that records it; `search_id`
 /// names the search the pane shows, if any.
 pub(crate) fn only_choices(
     scan: &Scan,
@@ -129,7 +129,7 @@ fn select_action(
 }
 
 /// The note under a source's name, as the old pane placed it (`DiscoverPane.tsx` lines 33-49). Serial,
-/// USB and Bluetooth had no row in the old pane, so they have no note.
+/// USB and Bluetooth had no row in the old pane, so they have no note; Computers names its three ways.
 fn source_note(source: SourceId) -> Option<&'static str> {
     match source {
         SourceId::TrustRuntime => Some(texts::NOTE_MDNS),
@@ -138,6 +138,7 @@ fn source_note(source: SourceId) -> Option<&'static str> {
         SourceId::Mqtt | SourceId::Opcua => Some(texts::NOTE_AT_HOST),
         SourceId::Ethercat => Some(texts::NOTE_BUS_ENUMERATION),
         SourceId::Gpio => Some(texts::NOTE_LOCAL_PINS),
+        SourceId::Computer => Some(texts::NOTE_COMPUTERS),
         SourceId::Serial | SourceId::Usb | SourceId::Bluetooth => None,
     }
 }
@@ -153,11 +154,15 @@ fn choice_group(source: SourceId) -> &'static str {
         | SourceId::ModbusTcp
         | SourceId::Serial
         | SourceId::Usb
-        | SourceId::Bluetooth => texts::GROUP_FIND,
+        | SourceId::Bluetooth
+        | SourceId::Computer => texts::GROUP_FIND,
     }
 }
 
 /// Why a scan of `source` from `scan` cannot run, or `None` when it can (specification 25 §2, lines 82-88).
+/// Computers runs only from this computer, so a runtime as the origin disables it with the reason that names
+/// this computer, whether or not the runtime is ready: starting the runtime would not let it run, and the
+/// reason of a stopped runtime would send the user to do that.
 fn scan_reason(
     source: SourceId,
     scan: &Scan,
@@ -166,6 +171,9 @@ fn scan_reason(
 ) -> Option<String> {
     if source == SourceId::Bluetooth {
         return Some(BLUETOOTH_UNAVAILABLE.to_owned());
+    }
+    if source == SourceId::Computer && matches!(scan, Scan::Runtime(_)) {
+        return Some(texts::CHOOSE_THIS_COMPUTER_FOR_COMPUTERS.to_owned());
     }
     let needs_runtime = matches!(source, SourceId::Ethercat | SourceId::Gpio);
     match (origin_reason(needs_runtime, scan, runtimes), scan) {
@@ -204,7 +212,7 @@ fn role_reason(source: SourceId, origin: &str, ctx: &Context) -> Option<String> 
         .then(|| graph::role_needed("Scanning EtherCAT", required.as_str(), role.as_str()))
 }
 
-/// The protocols that the origin runtime advertises beyond the ten sources: one choice each, under `Known address
+/// The protocols that the origin runtime advertises beyond the eleven sources: one choice each, under `Known address
 /// or subnet`, named by its advertised label and noted `discoverable` (`DiscoverPane.tsx` line 94). A scan of one
 /// runs through the origin runtime's `comm.discover` (specification 25 §2), so it is enabled wherever a scan from
 /// that runtime can run.
