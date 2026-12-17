@@ -6860,6 +6860,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "trust-enip"
+version = "0.45.0"
+
+[[package]]
 name = "trust-hir"
 version = "0.45.0"
 dependencies = [
@@ -7054,6 +7058,7 @@ dependencies = [
  "trust-ads-core",
  "trust-ads-server",
  "trust-chips",
+ "trust-enip",
  "trust-hir",
  "trust-ide",
  "trust-plc-abi",
@@ -7063,6 +7068,7 @@ dependencies = [
  "trust-runtime-client",
  "trust-runtime-core",
  "trust-runtime-services",
+ "trust-s7",
  "trust-signer",
  "trust-syntax",
  "trust-tcads-native",
@@ -7122,6 +7128,10 @@ dependencies = [
  "trust-platform-memory",
  "trust-runtime-core",
 ]
+
+[[package]]
+name = "trust-s7"
+version = "0.45.0"
 
 [[package]]
 name = "trust-signer"

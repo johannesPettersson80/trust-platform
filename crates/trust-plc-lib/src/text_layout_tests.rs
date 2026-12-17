@@ -109,7 +109,7 @@ fn an_element_of_a_strings_bytes_names_the_string_from_its_byte() {
     let text = RefValue {
         area: 4,
         kind: RefValue::TEXT_BYTES,
-        char_index: 0,
+        position: 0,
         offset: 2,
         extent: 7,
         generation: 1,
@@ -118,7 +118,7 @@ fn an_element_of_a_strings_bytes_names_the_string_from_its_byte() {
     assert_eq!(
         element_reference(&mut cx, text, 3, 0, 65535, 1),
         Ok(RefValue {
-            char_index: 3,
+            position: 3,
             ..text
         })
     );
@@ -128,13 +128,13 @@ fn an_element_of_a_strings_bytes_names_the_string_from_its_byte() {
         (FaultCode::IndexOutOfBounds as u32, [5, 0, 4])
     );
     let third = RefValue {
-        char_index: 2,
+        position: 2,
         ..text
     };
     assert_eq!(
         element_reference(&mut cx, third, 2, 0, 65535, 1),
         Ok(RefValue {
-            char_index: 4,
+            position: 4,
             ..text
         })
     );

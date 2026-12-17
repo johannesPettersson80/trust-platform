@@ -313,6 +313,7 @@ fn route<H: ControlHost>(request: &ControlRequest, host: &H) -> Option<ControlRe
         "trace.read" => trace::requests::read(id, request.params.as_ref(), host),
         "trace.stop" => trace::requests::stop(id, request.params.as_ref(), host),
         "comm.traffic" => sockets::traffic::read(id, request.params.as_ref(), host),
+        "comm.diagnose" => sockets::diagnose::run(id, request.params.as_ref(), host),
         "shutdown" => operations::shutdown(id, request.params.as_ref()),
         "identify" => identify::identify(id, request.params.as_ref(), host),
         "program.install" => program_install::request(id, request.params.as_ref(), host),

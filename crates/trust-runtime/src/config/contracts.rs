@@ -53,7 +53,11 @@ pub struct RuntimeConfig {
     pub observability: HistorianConfig,
     pub ads: AdsRuntimeConfig,
     pub ads_server: AdsServerRuntimeConfig,
+    /// `[runtime.enip]`: the EtherNet/IP connections (specification 50 §5 item 1).
+    pub enip: EnipRuntimeConfig,
     pub opcua_client: OpcUaClientRuntimeConfig,
+    /// `[runtime.s7]`: whether the S7 connections of `s7.toml` run (specification 51 §4).
+    pub s7: S7RuntimeConfig,
     pub opcua: OpcUaRuntimeConfig,
     /// `[runtime.sockets]`: what the program's socket blocks may reach (specification 49 §3).
     /// Empty, which allows nothing, when the project lists nothing.
@@ -546,6 +550,22 @@ impl Default for AdsRuntimeConfig {
     }
 }
 
+/// `[runtime.enip]` (specification 50 §5 item 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnipRuntimeConfig {
+    pub enabled: bool,
+    pub config_path: PathBuf,
+}
+
+impl Default for EnipRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            config_path: PathBuf::from("enip.toml"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpcUaClientRuntimeConfig {
     pub enabled: bool,
@@ -559,6 +579,24 @@ impl Default for OpcUaClientRuntimeConfig {
             enabled: false,
             config_path: PathBuf::from("opcua_client.toml"),
             poll_interval: Duration::from_millis(250),
+        }
+    }
+}
+
+/// `[runtime.s7]`: the S7 connections (specification 51 §4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S7RuntimeConfig {
+    /// Whether the connections of `config_path` run. Absent: `false`.
+    pub enabled: bool,
+    /// The file with the connections and points; a relative path is in the project folder.
+    pub config_path: PathBuf,
+}
+
+impl Default for S7RuntimeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            config_path: PathBuf::from("s7.toml"),
         }
     }
 }
@@ -583,8 +621,13 @@ pub struct RuntimeBundle {
     pub io: IoConfig,
     pub ads: Option<crate::ads::AdsClientConfig>,
     pub ads_config_hash: Option<String>,
+    /// The connections of `enip.toml`, when `[runtime.enip]` is on (specification 50 §5).
+    pub enip: Option<crate::enip::EnipConfig>,
     pub opcua_client: Option<crate::opcua::OpcUaClientConfig>,
     pub opcua_client_config_hash: Option<String>,
+    /// The connections of `s7.toml`, when `[runtime.s7]` switches them on (specification 51 §4).
+    pub s7: Option<crate::s7::S7Config>,
+    pub s7_config_hash: Option<String>,
     pub simulation: Option<SimulationConfig>,
     /// The project's program image, `program.tpi`, which the computer runs (specification 44 §8.8,
     /// NX-15).

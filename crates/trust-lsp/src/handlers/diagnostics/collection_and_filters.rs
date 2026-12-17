@@ -97,7 +97,7 @@ fn build_learner_context(state: &ServerState, file_id: FileId) -> LearnerContext
 const BUILTIN_TYPE_NAMES: &[&str] = &[
     "BOOL", "BYTE", "WORD", "DWORD", "LWORD", "SINT", "INT", "DINT", "LINT", "USINT", "UINT",
     "UDINT", "ULINT", "REAL", "LREAL", "TIME", "LTIME", "DATE", "LDATE", "TOD", "LTOD", "DT",
-    "LDT", "STRING", "WSTRING", "CHAR", "WCHAR", "POINTER",
+    "LDT", "STRING", "WSTRING", "CHAR", "WCHAR", "POINTER", "__XINT", "__UXINT", "__XWORD",
 ];
 
 fn is_value_suggestion_kind(kind: &SymbolKind) -> bool {
@@ -233,6 +233,29 @@ mod collection_filter_tests {
         settings.warn_numeric_hazards = true;
         assert!(diagnostic_allowed(&settings, &warning("W013"), false));
         assert!(diagnostic_allowed(&settings, &warning("W014"), false));
+    }
+
+    /// The address-width integers of CODESYS (specification 02 §1) are built-in types, so a type that
+    /// is misspelt close to one gets the suggestion of it, as one close to `INT` does. Worked by
+    /// hand with the built-in names as the only candidates: `__XWRD` is one insertion from
+    /// `__XWORD` (the score 1 - 1/7 + 0.06 for the first letter, 0.92), `__UXNT` one from
+    /// `__UXINT` (the same score) and `__XIN` one from `__XINT`, of which it is the start (1.0);
+    /// each is the best match of the type it was meant for. Catches an address-width type left out
+    /// of the list, which gives a misspelling of it no suggestion of it.
+    #[test]
+    fn a_misspelt_address_width_integer_is_suggested_back() {
+        let context = LearnerContext {
+            value_candidates: Vec::new(),
+            type_candidates: BUILTIN_TYPE_NAMES.iter().map(ToString::to_string).collect(),
+        };
+        let best = |name: &str| {
+            did_you_mean_suggestions("E102", &format!("cannot resolve type '{name}'"), &context)
+                .into_iter()
+                .next()
+        };
+        assert_eq!(best("__XWRD").as_deref(), Some("__XWORD"));
+        assert_eq!(best("__UXNT").as_deref(), Some("__UXINT"));
+        assert_eq!(best("__XIN").as_deref(), Some("__XINT"));
     }
 
     /// Specification 28 §1: a library file loses W001, W002 and W009 and nothing else. Catches an

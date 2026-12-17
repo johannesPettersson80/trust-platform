@@ -13,6 +13,7 @@ import { NodeInspector } from "./NodeInspector";
 import { PlantDraftPanel } from "./PlantDraftPanel";
 import { SetUpRuntimePanel } from "./SetUpRuntimePanel";
 import { TRAFFIC_DRAWER_WIDTH, TrafficPanel } from "./TrafficPanel";
+import { DIAGNOSIS_DRAWER_WIDTH, DiagnosisPanel } from "./DiagnosisPanel";
 
 export interface CanvasDrawerRoutes {
   equipment?: React.ComponentProps<typeof EquipmentConnections>;
@@ -20,6 +21,7 @@ export interface CanvasDrawerRoutes {
   plantDraft?: React.ComponentProps<typeof PlantDraftPanel>;
   inspectNode?: React.ComponentProps<typeof NodeInspector>;
   traffic?: React.ComponentProps<typeof TrafficPanel>;
+  diagnosis?: React.ComponentProps<typeof DiagnosisPanel>;
   browseTags?: React.ComponentProps<typeof BrowseTagsPanel>;
   adsBrowse?: React.ComponentProps<typeof AdsMultiPortTagBrowser>;
   discover?: React.ComponentProps<typeof DiscoverPane>;
@@ -40,6 +42,8 @@ export function activeDrawerWidth(routes: CanvasDrawerRoutes): number {
   if (routes.addDevice) return 360;
   // A socket block's traffic opens over its node's inspector.
   if (routes.traffic) return TRAFFIC_DRAWER_WIDTH;
+  // So does its diagnosis.
+  if (routes.diagnosis) return DIAGNOSIS_DRAWER_WIDTH;
   if (routes.inspectNode) return 340;
   if (routes.browseTags) return 340;
   if (routes.adsBrowse) return 390;
@@ -66,6 +70,7 @@ export function CanvasDrawerRouter({ routes }: { routes: CanvasDrawerRoutes }) {
       {routes.plantDraft && <PlantDraftPanel {...routes.plantDraft} />}
       {routes.inspectNode && <NodeInspector {...routes.inspectNode} />}
       {routes.traffic && <TrafficPanel {...routes.traffic} />}
+      {routes.diagnosis && <DiagnosisPanel {...routes.diagnosis} />}
       {routes.browseTags && <BrowseTagsPanel {...routes.browseTags} />}
       {routes.adsBrowse && <AdsMultiPortTagBrowser {...routes.adsBrowse} />}
     </>

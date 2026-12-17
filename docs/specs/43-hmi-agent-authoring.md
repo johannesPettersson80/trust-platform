@@ -514,7 +514,11 @@ Automated checks shall cover:
 `hmi_validate_draft` optionally accepts up to three `viewports` with unique `id`, `width`, and
 `height`. Dimensions describe the available HMI content area, excluding browser/editor chrome.
 Use the shipped adaptive layout, reporting fit scale, content size, scrolling and object
-rectangles. Geometry alone is not physical-panel or browser-rendering proof. An actionable `viewport-touch-target` warning
+rectangles. A viewport below 600 px wide or 480 px high is laid out as a phone display is
+(specification 39, §4 items 5 and 11): nothing scrolls sideways, and each touch target's
+rectangle is its touch area, at least 44 × 44 px, so the review lays out the same boxes the
+display does; a panel placed on the page keeps its design height in the review, since the
+review does not load its faceplate. Geometry alone is not physical-panel or browser-rendering proof. An actionable `viewport-touch-target` warning
 includes actual width/height and the required 44-pixel minimum. Native design-size checks remain.
 Rotated drawn boxes determine page-boundary and overlap findings. Fully containing group/panel
 backgrounds and instruments explicitly attached to their equipment are intentional; other

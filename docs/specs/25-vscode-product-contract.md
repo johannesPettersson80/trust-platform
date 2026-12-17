@@ -1904,8 +1904,8 @@ is specific to boards.
   heartbeat it is `Configured`, and no draft.
 - A socket block of the running program (specification 49 §9; specification
   11 §6.8.1a, "Program socket blocks") is a connection of the type
-  `TCP client` or `TCP server`, named after its instance path, with the role
-  word `CLIENT` or `SERVER`. Its state is its link's, as a `Comm.Link` block
+  `TCP client`, `TCP server` or `UDP socket`, named after its instance path,
+  with the role word `CLIENT`, `SERVER` or `PEER`. Its state is its link's, as a `Comm.Link` block
   reads it: `Connecting` while a client connects or a server waits for a
   client, which the runtime observes, so it is drawn solid in the neutral tone
   and needs no attention; `Connected`; `Error` while the link is `Failed`,
@@ -1918,7 +1918,8 @@ is specific to boards.
   `What to check`, as specification 49 §7 gives them. Then come its link's
   counters (specification 49 §8 item 7): `Connections` and `Failures`;
   `Bytes`, what its connections carried each way, in the units of its
-  `Detail` (`1.2 MB in, 380 kB out`); and `Last in` and `Last out`, when
+  `Detail` (`1.2 MB in, 380 kB out`); for a UDP socket `Dropped`, the
+  datagrams it dropped; and `Last in` and `Last out`, when
   bytes last went each way, in UTC with microseconds
   (`2026-12-13T10:15:42.123456Z`), as the traffic gives a piece's time, once
   bytes went that way, each time under its label on the inspector's whole
@@ -1942,6 +1943,18 @@ is specific to boards.
   project's folder, saves it through `capture`, and shows the server's notice,
   which names the file and its length. While the language client's trace logs
   message parameters, the drawer shows the trace's refusal instead (§6.4).
+- A socket block's inspector also offers `Diagnose`, which tests the block's
+  link step by step (specification 49 §8 item 4) and shows the diagnosis in
+  the drawer: a row for each step, with its name, `ok` or `failed`, its time
+  and its result, as `trust-runtime ctl diagnose` prints them, then the
+  sentence that names the cause. It asks the block's runtime through
+  `trust-lsp.devicesCanvasAct` `diagnose` (§5.15), reached as `Traffic`
+  reaches it. Until the answer comes, which takes up to the block's
+  `Timeout`, the drawer says that it tests the link; `Diagnose again` tests it
+  once more. The runtime's refusal, such as for a token without the Engineer
+  role, or why the runtime cannot be reached, shows in place of the steps. The
+  drawer shows the block's traffic or its diagnosis, one at a time, and closes
+  when another node is selected.
 - Devices and systems at the other end (external and shared systems, and
   EtherCAT SubDevices) are cards that show their name, what they present (for
   example `MQTT broker`), their status, and, when the runtime reports them, the
@@ -2172,7 +2185,12 @@ notices:
   `ads_tag_remove` (§5.4 and §5.8), `ads_port` (§5.4), `expose`,
   `ethercat_channels` and `opcua_add` (§5.8), `add_host` (§5.2), `identify`
   (a runtime node's `Identify`, §5.12, through the node's control endpoint or,
-  for the simulator, the simulator's own), `browse_request` (the
+  for the simulator, the simulator's own), `diagnose` (a socket block's
+  `Diagnose`, §5.13, through its runtime's control endpoint, or the
+  simulator's own: `comm.diagnose`'s steps, each with its `step`, `outcome`,
+  `time`, `result` and `ok`, the `cause`, and `ok`, whether no step failed; or
+  the `error` in their place; it waits for the answer as long as
+  `trust-runtime ctl diagnose` does), `browse_request` (the
   `comm.browse_symbols` request that a browse pane sends: its protocol and kind,
   then the target that the pane opened with, when it has one, and the name of
   the connection that the target names, or for an EtherCAT pane the bus's

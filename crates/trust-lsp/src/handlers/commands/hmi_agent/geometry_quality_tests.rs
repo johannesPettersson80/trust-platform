@@ -207,6 +207,59 @@ fn a_letterboxed_viewport_centres_the_page_and_reports_the_shrunk_target() {
     );
 }
 
+// A 24 px button in a phone viewport (390 × 844, below 600 px wide) is laid out as the display lays
+// it out: 44 px wide and high (a control is never narrower than 44 px, a button needs 24 + 20 = 44),
+// at (100, 16), and its touch area is that box. The review reports that rectangle and no touch-target
+// finding, and the page scrolls down only. Catches a review that still lays the page out as a tablet
+// and reports a 24 px button the display shows at 44 px.
+#[test]
+fn a_phone_viewport_reports_the_touch_area_of_a_small_button() {
+    let page = design_page(json!([
+        {"id": "button", "type": "button", "at": [100, 100], "size": [24, 24]}
+    ]));
+    let report = review(&page, &[profile("phone", 390, 844)]);
+    let viewport = &report.viewports[0];
+    assert_eq!(viewport.scale, 1.0);
+    assert!(viewport.scroll);
+    assert_eq!(viewport.content_size, [390.0, 844.0]);
+    assert_eq!(
+        viewport.objects[0].rectangle,
+        Rect {
+            x: 100.0,
+            y: 16.0,
+            width: 44.0,
+            height: 44.0,
+        }
+    );
+    assert!(!rules(&report).contains(&"viewport-touch-target"));
+}
+
+// A phone turned sideways, 844 × 390, is a phone display for its height (below 480 px); the same
+// button there is laid out the same way. The 1024 × 768 viewport is not one: the tablet layout leaves
+// the button 24 × 24 and the review warns, as before.
+#[test]
+fn a_viewport_is_a_phone_below_480_px_high_and_a_tablet_is_laid_out_as_before() {
+    let page = design_page(json!([
+        {"id": "button", "type": "button", "at": [100, 100], "size": [24, 24]}
+    ]));
+    let sideways = review(&page, &[profile("sideways", 844, 390)]);
+    assert!(!rules(&sideways).contains(&"viewport-touch-target"));
+    assert_eq!(sideways.viewports[0].objects[0].rectangle.width, 44.0);
+    let tablet = review(&page, &[profile("tablet", 1024, 768)]);
+    let warning = tablet
+        .findings
+        .iter()
+        .find(|finding| finding.rule == "viewport-touch-target")
+        .expect("a 24 px button on a tablet is below the touch target");
+    assert_eq!(
+        warning.measured,
+        Some(Measure::Size {
+            width: 24.0,
+            height: 24.0,
+        })
+    );
+}
+
 // The touch target is inclusive at 44 px: a control of exactly 44 px passes, and 43 px in width does
 // not.
 #[test]

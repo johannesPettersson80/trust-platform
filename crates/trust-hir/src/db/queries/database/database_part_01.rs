@@ -303,6 +303,28 @@ impl Database {
             .unwrap_or_default()
     }
 
+    /// The syntax trees of the files that `file_id`'s project sees, its own and its libraries'
+    /// (specification 14 §10.2), by file, as the analysis parses them: each text is parsed once,
+    /// so a caller that reads the declarations of a whole project at each change of one file, such
+    /// as the warnings of the socket blocks' literal addresses (specification 49 §8 item 5), does
+    /// not parse the project again. No tree for a file the database does not hold.
+    pub fn project_syntax(&self, file_id: FileId) -> Vec<(FileId, SyntaxNode)> {
+        let Some((db, project)) = self.salsa_project(file_id) else {
+            return Vec::new();
+        };
+        salsa::Cancelled::catch(|| {
+            project
+                .files(&db)
+                .iter()
+                .map(|(id, input)| {
+                    let green = salsa_backend::parse_green(&db, *input).clone();
+                    (*id, SyntaxNode::new_root(green))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
     /// Returns a symbol table augmented with project symbols filtered to a file set.
     pub fn file_symbols_with_project_filtered(
         &self,

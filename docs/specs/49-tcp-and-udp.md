@@ -6,7 +6,9 @@ Status: decided with the owner on 11 December 2026.
 - **The runtime:** it does the network work, in Rust, between the scans.
 - **The buffers:** the owner asked for the buffer size to be a setting. Each block works on buffers
   the program declares, of any size, which is how PLCs make it one.
-- **What a program may reach:** `runtime.toml` lists it, and nothing else is reached (§3).
+- **What a program may reach:** `runtime.toml` lists it, and nothing else is reached (§3). A
+  `UdpSocket` answers the sender of a datagram it took without an entry, as a TCP server answers
+  its client (§6 item 3; the owner, 16 December 2026).
 - **Fault tracing:** the owner asked that the communication be easier to trace than on CODESYS,
   TwinCAT or a Siemens controller, with clear error messages (§7, §8).
 - **Every runtime** runs the blocks, chips included.
@@ -113,7 +115,9 @@ listen = [2000, "192.168.10.5:2222"]
 ```
 
 1. **`connect`** lists the hosts and ports a `TcpClient` may connect to and a `UdpSocket` may send
-   to. An entry is `<host>:<port>`, and the port is a number from 1 to 65,535. The host is one of:
+   to. A `UdpSocket`'s answer to the sender of a datagram it took needs no entry (§6 item 3), as a
+   `TcpServer` answers its client on the connection that the client opened. An entry is
+   `<host>:<port>`, and the port is a number from 1 to 65,535. The host is one of:
    - an IPv4 address;
    - a network, given as its first address and a prefix length from 0 to 32 (`10.0.1.0/24`;
      `0.0.0.0/0` is every address);
@@ -336,7 +340,9 @@ listen = [2000, "192.168.10.5:2222"]
      listening and fails with `NotAllowed`. The clients already connected stay connected.
    - The runtime stops listening on a port when no enabled block gives it.
 2. **A client's connection that ends** frees the block for the next client, whether the client
-   closed it, it was lost, or `Enable` went FALSE.
+   closed it, it was lost, or `Enable` went FALSE. A block of the SysSocket layer is the
+   exception: it serves one client only, and is free again once it has been switched off and
+   enabled again (§14 item 8).
    - `Connected` goes FALSE, `ClientHost` and `ClientPort` become empty and 0, and `State`
      `Connecting`, as the block listens again (item 3), or `Failed` while its port cannot listen
      (item 1).
@@ -381,24 +387,94 @@ listen = [2000, "192.168.10.5:2222"]
 1. **Opening:** while `Enable` is TRUE, the runtime opens the socket on `LocalHost` and
    `LocalPort`, which `listen` must allow unless `LocalPort` is 0 (§3 item 3). A failure to open
    it is tried again after `RetryTime`, for as long as `Enable` stays TRUE.
+   - `LocalHost` is empty, for every interface, or an IPv4 address of the computer, as a
+     `TcpServer`'s is (§5 item 1). With `LocalPort` 0 no entry of `listen` is needed, but a
+     `LocalHost` that is `0.0.0.0` or no IPv4 address is still refused with `NotAllowed`: `not
+     allowed: LocalHost <LocalHost> is no address of this computer; leave LocalHost empty for
+     every interface`.
+   - Opening takes no time on the network, so the link is `Connecting` only until the write
+     after the socket opened. With `LocalPort` 0, the network chooses the port each time the
+     socket opens; the events and the link's `Detail` give it (§8 item 2, §9).
+   - The socket does not open with `PortInUse` when another socket holds the port, another
+     `UdpSocket` of the program included, with `PortDenied`, or with `Other` and where it opens:
+     `open a socket on every interface, port 5005: <the operating system's reason>`.
+   - A changed `listen` applies at once (§3 item 5): a socket on a port that it no longer allows
+     closes with `NotAllowed` and is tried again after `RetryTime`, as a server's port stops
+     listening (§5 item 1). A changed `connect` applies to the next send and the next datagram.
+   - Another error of the open socket closes it with `Other` (`receive on every interface, port
+     5005: <the operating system's reason>`), and it opens again after `RetryTime`. Windows
+     reports an ICMP message that refused an earlier datagram as an error of the socket's next
+     receive; the runtime ignores it, as Linux and macOS report none to a socket that sends to
+     several hosts.
+   - A change of `LocalHost` or `LocalPort` closes the socket and opens it on the new address, and
+     `Enable` FALSE closes it. A send in progress then ends with `Aborted`. A change of
+     `RemoteHost` or `RemotePort` only changes where the next send goes.
+   - The socket may send to a broadcast address, which only an address entry of `connect` allows
+     (§3 item 1).
+   - The runtime acts on the inputs as the block's last call left them, and before its first call
+     the block does nothing (§4 item 1).
 2. **Receiving:** each write (§4 item 2) puts into `RxBuffer`, from its first element, the oldest
    datagram not yet written.
    - It writes one datagram per write and never splits one across scans. A datagram longer than
      `RxBuffer` is cut to it, and `Truncated` is set.
+   - `Received` is how many of its bytes are in `RxBuffer`, and `FromHost` and `FromPort` say where
+     it came from. Elements beyond `Received` keep what they held. A write that finds no datagram
+     sets `Received` to 0, `Truncated` to FALSE, `FromHost` empty and `FromPort` 0, so a program
+     sees each datagram, an empty one too, by its `FromPort`.
    - Datagrams wait in the order they arrived, as many as the network holds. A datagram the
-     network cannot hold is lost, as UDP loses datagrams.
+     network cannot hold is lost, as UDP loses datagrams. On a computer, the runtime keeps the
+     datagrams a block has not taken until they hold 64 KiB or number 4,096, and then reads no more
+     of the socket until the block takes one; the operating system's buffer holds what comes
+     meanwhile, as far as it can.
+   - The datagrams of a socket that closed wait for the block until the socket opens again. Those
+     it has not taken then are dropped, as a connection's bytes are (§4 item 3).
    - With `LocalPort` 0, only datagrams from a host and port that `connect` allows are taken (§3
-     item 3).
+     item 3). An address or a network entry allows its addresses at its port. A host-name entry
+     allows, at its port, the addresses that the name resolved to for the block's sends since the
+     socket opened, as no address names the name. Each datagram is checked against the lists as
+     they are when it arrives. A datagram from elsewhere is dropped before the program sees it:
+     the link counts it and records it as `turned_away` (§8 items 2 and 7).
 3. **Sending:** a rising edge of `Send` asks for a send of the first `TxLength` bytes of
-   `TxBuffer`, as one datagram, to `RemoteHost` and `RemotePort`.
+   `TxBuffer`, as one datagram, to `RemoteHost` and `RemotePort` as the runtime reads them when it
+   takes the request.
    - The runtime checks the request in the order of §4 item 4, where an open connection means an
      open socket. It then refuses a `TxLength` above 65,507 bytes, the most an IPv4 datagram
      carries (`DatagramTooLarge`). Last, it checks `RemoteHost` and `RemotePort` against
-     `connect`, resolving a name as §3 item 2 says.
-   - `Busy` and `Done` follow §4 item 4.
+     `connect`, resolving a name as §3 item 2 says. A UDP socket has no `Timeout`, so a name's
+     resolution ends within 5 s, the default `Timeout` of a `TcpClient`: `cannot resolve <host>
+     within T#5s`.
+   - **An answer** needs no entry of `connect`. A send to the address and port of a datagram
+     that the socket took since it opened answers that datagram's sender, as a `TcpServer`
+     answers its client on the connection that the client opened (owner, 16 December 2026: "what
+     is most professional and best for the end user"). A UDP server so answers clients whose
+     ports the network chose, which no entry could name.
+     - The socket keeps the newest 64 senders that it took a datagram from, each address and
+       port once, and forgets them when it closes. A sender is kept as the datagram arrives, and
+       a datagram the socket drops (item 2) keeps none.
+     - The send answers when `RemoteHost` is the sender's IPv4 address, as `FromHost` gives it,
+       and `RemotePort` its port. A name, another port of the same host, a sender the socket no
+       longer keeps, a broadcast address and `0.0.0.0` are checked against `connect` as any
+       destination is.
+     - A datagram's sender address can be forged. A program that answers every datagram can so
+       be made to send to a host that never asked, so a program answers only the requests it
+       expects, as the example's transmitter answers only a request that starts with `L` (§12
+       item 1).
+   - A `TxLength` of 0 sends a datagram without bytes, as UDP allows.
+   - The datagram goes to the first address the lists allow. The network may refuse it with
+     `Unreachable` (`no route to <host>`, `network unreachable for <host>`) or `Other` (`send to
+     <host>:<port>: <the operating system's reason>`).
+   - `Busy` and `Done` follow §4 item 4: `Busy` stays TRUE until the runtime has handed the
+     datagram to the network, and `Done` is TRUE from the next write. A send that the checks or the
+     network refuse ends with `Error`, its `ErrorID` and its text at the next write.
+   - A send is no attempt to open the socket. One that fails leaves the socket open and its link
+     `Connected`, records no event and counts no failure (§8 items 2 and 7), as a refused send of a
+     `TcpClient` does. UDP gives no answer of its own, so a datagram that is lost on its way shows
+     only in the program's protocol, as a reply that does not come.
 4. **Online change** follows §4 item 6: a block at the same path with the same `LocalHost` and
-   `LocalPort` keeps its socket.
-5. **Stop, start and the debugger** follow §4 item 7.
+   `LocalPort` keeps its socket, and its datagrams wait until the program calls it again.
+5. **Stop, start and the debugger** follow §4 item 7: stopping the resource closes every socket,
+   and starting it opens them anew. While the debugger holds the program, the sockets stay open
+   and their datagrams wait, as item 2 bounds them.
 
 ## 7. Errors
 
@@ -416,8 +492,8 @@ three without a rule of its own. The events and the diagnosis name the same caus
 | `ErrorID` | Value | `LastError` | What to check |
 |---|---|---|---|
 | `None` | 0 | empty | |
-| `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen` for a server on every interface, or `not allowed: <LocalHost>:<port> is not in [runtime.sockets] listen` for a server on one address, or `not allowed: LocalHost 0.0.0.0 is no address of this computer; leave LocalHost empty for every interface`, or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect`, or `not allowed: <address> is no address to reach` for `0.0.0.0` and a multicast address, which no entry allows (§3 item 1) | the entry to add to `runtime.toml`, which the text names; for an address no entry allows, the block's `Host` |
-| `CannotResolve` | 2 | `cannot resolve <host>`, or `cannot resolve <host> within <Timeout>` when the name servers have not answered within the attempt's `Timeout` | the name's spelling; the DNS servers that the computer or the chip uses |
+| `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen` for a server on every interface, or `not allowed: <LocalHost>:<port> is not in [runtime.sockets] listen` for a server on one address, or `not allowed: LocalHost 0.0.0.0 is no address of this computer; leave LocalHost empty for every interface`, the same for a UDP socket with `LocalPort` 0 whose `LocalHost` is no IPv4 address (§6 item 1), or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect`, or `not allowed: <address> is no address to reach` for `0.0.0.0` and a multicast address, which no entry allows (§3 item 1) | the entry to add to `runtime.toml`, which the text names; for an address no entry allows, the block's `Host` |
+| `CannotResolve` | 2 | `cannot resolve <host>`, or `cannot resolve <host> within <Timeout>` when the name servers have not answered within the attempt's `Timeout`, for a UDP socket's send within `T#5s` (§6 item 3) | the name's spelling; the DNS servers that the computer or the chip uses |
 | `Refused` | 3 | `connection refused by <host>:<port>` | nothing listens on that port of the host: whether the device's server for that protocol is switched on, and whether the port is right |
 | `NoAnswer` | 4 | `no answer from <host>:<port> within <Timeout>` | whether the host is on and the address right; a firewall that drops the connection |
 | `Unreachable` | 5 | `no route to <host>`, or `network unreachable for <host>` | the network of the computer or the chip: the cable or the Wi-Fi, the address and network mask, the gateway |
@@ -430,7 +506,7 @@ three without a rule of its own. The events and the diagnosis name the same caus
 | `NotConnected` | 12 | `send refused: not connected` | the program sends only while `Connected` (`Ready` for UDP) |
 | `TxLengthTooLarge` | 13 | `send refused: TxLength <n> exceeds TxBuffer (<m> bytes)` | `TxLength`, or the size of `TxBuffer` |
 | `DatagramTooLarge` | 14 | `send refused: <n> bytes exceed a datagram (65,507)` | the message's size: UDP carries at most 65,507 bytes in one datagram |
-| `Aborted` | 15 | `send aborted: Enable went FALSE`, or `send aborted: Host or Port changed`, or for a server `send aborted: LocalHost or Port changed` | the program waits for `Done` or `Error` before it switches the block off or changes its address |
+| `Aborted` | 15 | `send aborted: Enable went FALSE`, or `send aborted: Host or Port changed`, or for a server `send aborted: LocalHost or Port changed`, or for a UDP socket `send aborted: LocalHost or LocalPort changed` | the program waits for `Done` or `Error` before it switches the block off or changes its address |
 | `NoBuffer` | 16 | `no RxBuffer: <why>`, or `no TxBuffer: <why>` | pass a variable that keeps its value between the scans: one of a program, of a function block instance or of a global list |
 | `NoFreeSocket` | 17 | `no free socket: the device has <n> for blocks` | fewer blocks open at once on that chip, or a chip with more (§10) |
 | `NoNetwork` | 18 | `the device serves no network: name one in device.toml` | the chip's `device.toml` (§10) |
@@ -485,6 +561,14 @@ to trace a block's communication in the runtime, always, for every block, on eve
      attempt to listen. For `failed` and `listening`, `peer` is where the block listens: `every
      interface, port 2000` or `192.168.10.5, port 2000`. After `listening`, the attempts are
      counted anew, as after a connection's end.
+   - For a UDP socket, `connected` is its socket opening, with `local` the address and port it
+     receives on (`0.0.0.0:5005` for every interface) and `peer` the same in words (`every
+     interface, port 5005`), each with the port the network chose for `LocalPort` 0. `closed` is
+     the socket closing, with how long it was open and the bytes of its datagrams each way; its
+     cause is `None` when the block or the runtime closed it, as for a connection, and otherwise
+     the error that closed it (§6 item 1). `failed` is an attempt to open it, `peer` being where
+     it receives. `turned_away` is a datagram that a socket with `LocalPort` 0 dropped (§6 item
+     2), with the local and the sender's address and port. A send records nothing (§6 item 3).
    - A link records an event of a kind at once. For a minute after it, the link counts further
      events of that kind instead of recording them. When the minute ends, it records the last of
      them, with how many came as `repeats`, and waits twice as long before it records the next,
@@ -503,12 +587,16 @@ to trace a block's communication in the runtime, always, for every block, on eve
      `closed`.
    - For example, a peer that goes away for a night leaves `closed` (`PeerSilent`), `failed`
      (`NoAnswer`) and, in the morning, `connected` with the night's `attempts` and `down_ms`.
-   - Each event has the members `link`, `event`, `local`, `peer`, `error` (the `ErrorID` name),
-     `text` (the `LastError`), `attempts`, `down_ms`, `open_ms`, `bytes_in`, `bytes_out` and
-     `repeats`, as they apply, and `time_ns`, the logical time of the scan at whose start the
-     runtime recorded it, or of the stop or the restart at which it recorded it. `peer` is the
-     address and port that the connection reached, or for `failed` the block's `Host` and `Port`
-     (for a server, where it listens).
+   - Each event has the members `link`, `event`, `local`, `peer`, `address`, `error` (the
+     `ErrorID` name), `text` (the `LastError`), `attempts`, `down_ms`, `open_ms`, `bytes_in`,
+     `bytes_out` and `repeats`, as they apply, and `time_ns`, the logical time of the scan at whose
+     start the runtime recorded it, or of the stop or the restart at which it recorded it. `peer` is
+     the address and port that the connection reached, or for `failed` the block's `Host` and
+     `Port` (for a server, where it listens).
+   - When `Host` is a name, `failed` also gives `address`: the address the name resolved to and
+     the port, that the attempt tried last and whose failure it records. An attempt that tried no
+     address, such as one to a name that does not resolve or whose addresses the lists do not
+     allow, gives none.
      For example `{"type": "socket", "link": "tcp:Main.Logix.Client", "event": "closed", "local":
      "10.0.0.2:50312", "peer": "10.0.0.5:44818", "error": "PeerSilent", "text": "10.0.0.5:44818
      (EtherNet/IP) answered nothing for 45 s (os error 110)", "open_ms": 8013000, "bytes_in":
@@ -519,7 +607,17 @@ to trace a block's communication in the runtime, always, for every block, on eve
      piece has its time (UTC, as the runtime's clock reads it), its direction and the cycle it
      belongs to: the number of the scan that ran when the runtime read or wrote it, or, between
      two scans, the number of the next one, as a cycle trace numbers its cycles (specification
-     11). Its connection's events (item 2) sit in their place among them.
+     11). A UDP socket's piece is a datagram, one without bytes too, with the address and port it
+     came from or went to; a datagram that a socket with `LocalPort` 0 dropped is none (§6 item
+     2). Its connections' events sit in their place among them, with the members of item 2:
+     - each opening and end of a connection, even while the link counts them instead of
+       recording them (item 2), so that each connection's bytes lie between its own opening and
+       end, as a device that opens a connection for each request shows;
+     - the link's other records, as it records them: failed attempts, a server's listening and
+       the clients its port turned away, none of which carry bytes, so that a night of failed
+       attempts or of a client that keeps knocking does not displace the bytes of the fault. A
+       record that counts openings or ends (`repeats`) is not in the traffic, which holds each of
+       them.
    - The runtime adds what a block's connection did to the block's traffic before each scan, in
      the order it happened, so a piece is in the traffic from the next scan on. A client that a
      server's port turned away sits in its place among the bytes of the connection of the block
@@ -544,10 +642,13 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - `comm.traffic` (Engineer) `{"link": "<name>"}` answers the kept traffic, oldest first, as
      `{"pieces": [...], "next": <n>}`.
      - A piece is `{"seq": <n>, "time_us": <t>, "cycle": <c>, "direction": "in" or "out",
-       "data": "<base64>"}`, or an event `{"seq": <n>, "time_us": <t>, "event": {...}}` with the
+       "data": "<base64>"}`, a UDP socket's with `"peer": "<address>:<port>"`, where its datagram
+       came from or went to, or an event `{"seq": <n>, "time_us": <t>, "event": {...}}` with the
        members of item 2. `time_us` counts microseconds since 1970 (UTC). An event's time is
        when the connection did what it records; for an event that the program or a stop causes,
-       such as `closed` without a cause, it is when the runtime noted it.
+       such as `closed` without a cause, it is when the runtime noted it. A record that counts
+       repeated events has the time of the last of them, which it records; as it comes when the
+       link's wait ends (item 2), its time may be earlier than that of the pieces before it.
      - The runtime numbers the pieces of all blocks from one count, in the order it keeps them, so
        each number is larger than every number it gave before. A block's numbers need not follow
        each other, and a client that follows a block's traffic never takes a new piece for one
@@ -585,21 +686,26 @@ to trace a block's communication in the runtime, always, for every block, on eve
        - a reset: the peer's RST;
        - a refused attempt: its SYN and the peer's RST; an attempt without an answer, or to a host
          that cannot be reached, its SYN alone. The record of an attempt gives neither the address
-         nor the port of the block's end, so these packets have address 0.0.0.0 and port 0 there;
-         an attempt whose record names the host by its name, not its address, shows no packet;
+         nor the port of the block's end, so these packets have address 0.0.0.0 and port 0 there.
+         An attempt to a host named by its name has them at the address its record gives
+         (`address`, item 2); one that tried no address shows no packet;
        - a client that a server turned away (§5 item 1): its opening and the server's FIN.
 
        Any other event, such as a name that does not resolve or a peer that fell silent, is a
        comment on the next packet, or on the file's section header when none follows. So is a
-       record that counts repeated events (`repeats`, item 2), of any kind. It comes when the
-       link's wait ends, after the events it counts and their bytes, so packets for it would be
-       out of place, and an opening would number anew a connection whose bytes the file has
-       already numbered.
+       record that counts repeated events (`repeats`, item 2), such as failed attempts: it comes
+       when the link's wait ends, after the bytes that came meanwhile, so packets for it would be
+       out of place.
+     - A UDP socket's datagram becomes one UDP datagram between the socket's address and port and
+       the datagram's sender or receiver, whole, since an IPv4 packet carries 65,507 bytes of it;
+       its IPv4 and UDP checksums are right. A socket on every interface has the address 0.0.0.0
+       at its end, since the runtime does not see which of its addresses a datagram used. UDP has
+       no opening or close, so each of a UDP socket's events is a comment.
      - The runtime writes the file; Devices & Connections only saves it.
    - `trust-runtime ctl traffic <link> [--pcapng [<file>]]` prints the list, a piece per line:
-     its number, its time in UTC with microseconds, its cycle, `in` or `out`, its length, and its
-     bytes in hexadecimal and as text, a byte outside printable ASCII as `.`; an event as its
-     number, its time and its members. With `--pcapng`, it takes a capture, reads it part by part,
+     its number, its time in UTC with microseconds, its cycle, `in` or `out`, for a UDP socket's
+     datagram `from` or `to` and its peer, its length, and its bytes in hexadecimal and as text, a
+     byte outside printable ASCII as `.`; an event as its number, its time and its members. With `--pcapng`, it takes a capture, reads it part by part,
      checks each part's CRC-32 and the file's SHA-256, and writes the file. The file is by default
      `traffic-<UTC date and time>.pcapng`, named as `trust-runtime ctl record` names a trace
      (specification 11).
@@ -610,10 +716,10 @@ to trace a block's communication in the runtime, always, for every block, on eve
        variables reads (`variables.read`, Viewer). They are also in the cycle traces that record
        them (§11), as any variable is.
      - A protocol whose secrets must not show there needs TLS (§13).
-4. **A diagnosis:** `comm.diagnose` (Engineer) `{"link": "<name>"}`, Diagnose in Devices &
-   Connections, and `trust-runtime ctl diagnose <link>` test a block's link step by step. They
-   report each step with its result and how long it took, and end with one sentence that names the
-   cause.
+4. **A diagnosis:** `comm.diagnose` (Engineer) `{"link": "<name>"}`, `Diagnose` in Devices &
+   Connections (specification 25 §5.13), and `trust-runtime ctl diagnose <link>` test a block's
+   link step by step. They report each step with its result and how long it took, and end with
+   one sentence that names the cause.
    1. The name: the addresses a host name resolves to and how long that took, or why it could
       not.
    2. The list: the `[runtime.sockets]` entry that allows the address, or the entry to add.
@@ -629,20 +735,187 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - A `TcpServer` has no host to test. Its diagnosis gives the `listen` entry, whether the port
      is held, and its client, if it has one.
    - The diagnosis never touches the block's own connection.
+   - It tests the address that the block's link shows in Devices & Connections (specification 11
+     §6.8.1a), as the program's last scan left it, or the program's stop: a client's `Host` and
+     `Port`, or a server's `LocalHost` and `Port`, with the block's `Timeout` and `KeepAlive`. A
+     block switched off shows no address, and has step 5 alone.
+   - A client's steps 1 to 4 follow its attempt (§3 item 2, §4 item 1), and end, as it does,
+     within the block's `Timeout`, the four together:
+     - Step 1 runs for a `Host` that is a name, and only when the list could allow the name,
+       since an attempt resolves no other. It resolves the name to IPv4 addresses, as an attempt
+       does, and gives them in the order the name servers gave them.
+     - Step 2 gives the entry of `connect` that allows the address, or each address the name
+       resolved to, as `runtime.toml` writes it; for a name that did not resolve, the name entry
+       that allows it. For what it refuses, it gives the §7 text. Step 2 is left out for a name
+       that did not resolve and that no name entry allows, since only its addresses could be
+       checked.
+     - Steps 3 and 4 take the addresses the list allows, in that order, as an attempt tries them:
+       step 3 finds each one's route, and step 4 tests each one that has a route until one
+       accepts the test connection or `Timeout` has passed, which leaves the addresses after it
+       untested, as it ends an attempt. Step 3 asks the computer which of its own addresses it
+       would send from, which sends nothing on the network.
+     - While the block's own connection is open, steps 3 and 4 take the address it reached, and
+       step 4 makes no test connection: a device that serves one connection at a time could
+       refuse it, or drop the block's. Its result is then `not tested: the block's connection to
+       <peer> is open`, which does not fail.
+     - The test connection never overlaps the block's own attempts. A diagnosis that starts while
+       the block attempts waits for that attempt to end, which it does within the block's
+       `Timeout` (§4 item 1). The block's next attempt then waits until the diagnosis ends. Two
+       diagnoses of one block run one after the other. A restart of the resource, or its stop and
+       start, does not end that wait: the block found again waits for a diagnosis that still runs.
+     - A connection that opened after the scan the link shows counts as open: step 4 makes no
+       test connection, and step 5 gives the address it reached and since when, with the
+       counters as that scan left them.
+   - A client's results, with a well-known port's protocol after the port as §7 item 1 gives it.
+     A step that took several addresses gives each one's result, joined by `; `:
+     - `name`: `plc7.plant.local resolves to 10.0.1.7, 10.0.1.8`, or the §7 text of
+       `CannotResolve`, then after a colon the reason: the name servers' own, or `no IPv4
+       address` for a name that resolves to IPv6 addresses only.
+     - `list`: for an address, `allowed by "10.0.1.0/24:102"`; for a name that resolved, each
+       address, `10.0.1.7 allowed by "plc7.plant.local:102"`, or `10.0.1.8 in no entry`; for a
+       name that did not resolve, `allowed by "plc7.plant.local:102"`. A refusal is the §7 text
+       of `NotAllowed` that an attempt gives, which names the entry to add; for a name none of
+       whose addresses is allowed, it follows them.
+     - `route`: `10.0.1.7 from 10.0.1.2`, the local address, or `no network of this computer
+       reaches 10.0.1.7`, with the operating system's code.
+     - `port`: `10.0.1.7:102 (S7 communication) accepted the test connection`, or the §7 text
+       that an attempt gives for the same failure: `connection refused by …`, `no answer from …
+       within <Timeout>`, `no route to …` or `network unreachable for …`.
+     - `connection`: what the block's own connection is, then the counters. An open connection is
+       `open since <UTC> to <peer>`, then `last in <UTC>` and `last out <UTC>` once bytes went
+       that way, and `keep-alive <KeepAlive>`, or `no keep-alive` for `T#0s`, joined by `, `.
+       One that is not open is the link's state (§9) and its `Detail` joined by ` · ` (`Failed ·
+       10.0.1.7:4001, attempt 37, next in 4 s`), or `Disabled` for a block switched off, or `the
+       program stopped`; then its latest error, if it has one. The counters are `<n>
+       connections, <n> failures, <bytes> in, <bytes> out`, the words singular for 1, the bytes
+       in the units of `Detail` (§9). The parts are joined by `; `.
+   - A step fails when its result is not what a working link gives: a name that does not
+     resolve, a list that refuses every address, no route to any address, no address that
+     accepted the test connection, and a block's own connection that is not open, which includes
+     a block switched off and a stopped program's block. After a failed step 1, 2 or 3, the steps
+     that test the network do not run; step 5, which tests nothing, does.
+   - The cause is the first failed step's, in one sentence; `<n>` is how long the test
+     connection took and `<protocol>` the port's protocol in parentheses:
+     - `name`: `<Host> does not resolve: <the reason>.`, or `The name servers did not answer for
+       <Host> within <Timeout>.`
+     - `list`: `[runtime.sockets] connect does not allow <Host>:<Port>; add "<Host>:<Port>" to
+       it.`, `<address> is a broadcast address; name it in [runtime.sockets] connect.`, or
+       `<address> is no address to reach.`, as the §7 text that the step gives. A `Host` that is
+       no IPv4 address and no host name, such as the mistyped `10.0.0.256`, has no entry to add,
+       since `runtime.toml` would refuse it (§3 item 4): `<Host> is no IPv4 address or host name,
+       so no entry of [runtime.sockets] connect can allow it; correct the block's Host.`
+     - `route`: `No network of this computer reaches <address>: check its cable or Wi-Fi, its
+       address and network mask, and its gateway.`
+     - `port`: `Nothing listens on port <port> <protocol> of <address>: the host refused the test
+       connection in <n> ms.`, `<address> did not answer on port <port> <protocol> within
+       <Timeout>: the host is off, its address is wrong, or a firewall drops the connection.`, or
+       `<address> cannot be reached: <the port step's result>.`, for the last address it took.
+     - `connection`: `The block is switched off.`, `The program is stopped.`, or `The port
+       accepts a test connection, but the block's own connection is not open: <its latest
+       error>.`, or without one `… is not open yet.`
+     - No failed step: `The link works: its connection to <peer> is open.`
+   - A server's steps are `list`, `port` and `connection`; it tests nothing on the network:
+     - `list`: `allowed by 2000` or `allowed by "192.168.10.5:2222"`, the entry of `listen` as
+       `runtime.toml` writes it, or the §7 text of `NotAllowed` that the block gives.
+     - `port`: `listening on port 2000 of every interface`, or `of 192.168.10.5`, while the link
+       is `Connecting` or `Connected`, which a server is only while its port listens (§9); or,
+       while it is `Failed`, its latest error, such as `port 2000 is in use`. It makes no test,
+       since a listener of its own would take the port from the block. A stopped program's
+       server has no `port` step, since the stop closed its port.
+     - `connection`: an open connection as a client's, `open since <UTC> to <its client>`, or
+       `waiting for a client`, which does not fail, then the counters.
+     - The cause is the first failed step's:
+       - `list`: `[runtime.sockets] listen does not allow port <Port>; add <Port> to it.` for an
+         empty `LocalHost`, `[runtime.sockets] listen does not allow <LocalHost>:<Port>; add
+         "<LocalHost>:<Port>" to it.` for an address, and for any other `LocalHost` the step's
+         §7 text as a sentence, its first letter a capital: `Not allowed: LocalHost 0.0.0.0 is
+         no address of this computer; leave LocalHost empty for every interface.`
+       - `port`: `The block cannot listen on port <port>: <its latest error>.`
+       - `connection`: `The block is switched off.` or `The program is stopped.`
+       - No failed step: `The server listens on port <port>; it serves <client>.`, or `The
+         server listens on port <port>; no client is connected.`
+   - A UDP socket's steps are `name`, `list`, `route`, `port` and `connection`. It tests the route
+     alone on the network, and its socket stays as it is:
+     - `name` and `route` take its `RemoteHost` and `RemotePort` as a client's take its `Host` and
+       `Port`, and end within 5 s together, as a send's resolution does (§6 item 3). A socket
+       without a `RemoteHost` has neither.
+     - `list` gives what a server's gives for its `LocalHost` and `LocalPort`, or `LocalPort 0
+       needs no entry`, or for such a socket the §7 text of its refused `LocalHost`; then, after
+       `; `, what a client's gives for its `RemoteHost` and `RemotePort`. When the scans last
+       showed that its `RemoteHost` and `RemotePort` are a sender it keeps (§6 item 3), that part
+       is `answers 10.0.1.7:61234, which sent a datagram` with the sender's address and port, and
+       does not fail; `route` then takes that address.
+     - `port`: `not tested: UDP has no connection to try`, which does not fail, once the steps
+       before it passed.
+     - `connection`: an open socket is `open since <UTC> on every interface, port 5005` (or `on
+       192.168.10.5, port 5005`), then `last in <UTC>` and `last out <UTC>` as a client's. One
+       that is not open is as a client's. The counters end with `<n> datagrams dropped` (§8 item
+       7).
+     - The cause is the first failed step's: for `name`, `route` and the part of `list` for
+       `RemoteHost`, a client's; for the part of `list` for `LocalHost` and `LocalPort`, a
+       server's; for `connection`, `The block is switched off.`, `The program is stopped.`, or
+       `The socket is not open: <its latest error>.`, or without one `The socket is not open
+       yet.`
+     - No failed step: `The socket is open on every interface, port 5005.`, or `on <LocalHost>,
+       port <port>.`
    - For example: "Nothing listens on port 102 (S7 communication) of 10.0.1.7: the host refused
      the test connection in 1 ms."
    - `comm.diagnose` answers `{"steps": [{"step": "name", "result": "...", "ok": true, "ms": <n>},
      ...], "cause": "..."}`, with those of the steps `name`, `list`, `route`, `port` and
-     `connection` that apply.
-   - `ctl diagnose` prints a step per line and the cause. It ends with 0 when no step failed and 1
-     otherwise.
+     `connection` that apply, `ms` in whole milliseconds. A name that no TCP or UDP block of the
+     program has as its link is refused: `no block for '<name>': no TCP or UDP block has this
+     link`.
+   - `ctl diagnose` prints a line per step, its name, `ok` or `failed`, its time and its result in
+     columns, then the cause. It ends with 0 when no step failed and 1 otherwise. It waits up to
+     3 minutes for the answer: the steps end within the block's `Timeout`, and an operating
+     system gives up a connection or a name well within that.
+
+     ```text
+     $ trust-runtime ctl diagnose tcp:Station.Scale
+     name        ok        3 ms  scale.plant.local resolves to 10.0.1.7
+     list        ok        0 ms  10.0.1.7 allowed by "10.0.1.0/24:4001"
+     route       ok        0 ms  10.0.1.7 from 10.0.1.2
+     port        failed    1 ms  connection refused by 10.0.1.7:4001 (os error 111)
+     connection  failed    0 ms  Failed · scale.plant.local:4001, attempt 37, next in 4 s; connection refused by scale.plant.local:4001 (os error 111); 0 connections, 37 failures, 0 B in, 0 B out
+     Nothing listens on port 4001 of 10.0.1.7: the host refused the test connection in 1 ms.
+     ```
 5. **Before the program runs:** the language server and `trust-runtime build` warn when the
-   project's `runtime.toml` does not allow a block's address, naming the entry to add.
+   project's `runtime.toml` does not allow a block's address, naming the entry to add. The
+   warning is the sentence `ctl diagnose` gives as the cause of that refusal (item 4), with the
+   code `sockets`.
    - They check an address written as literals, in the block's call or in its instance's initial
      values: a client's `Host` and `Port`; a server's `LocalHost` and `Port`; and a UDP socket's
-     `LocalHost`, `LocalPort`, `RemoteHost` and `RemotePort`.
+     `LocalHost`, `LocalPort`, `RemoteHost` and `RemotePort`. A block that extends one of these
+     blocks is checked as the block it extends.
+   - Each call of a block is checked with the inputs it gives. For an input it does not give,
+     they take the instance's initial value, or else the input's declared initial value.
+   - They read those initial values only for an instance that a variable holds itself, in a
+     program, a function, a method or a global list. Elsewhere the initial value may come from
+     another declaration, so a call is checked only with the inputs it gives: for an array
+     element, a member of a function block or a class, a parameter, an external variable, and a
+     variable whose name the path of a `VAR_CONFIG` entry holds (specification 02 §3.5).
+   - A call that gives an input by its position, without the input's name, is not checked.
+   - A call is checked when each part of the address is a literal there. A client's `Host` and
+     `Port` must both be written, since the declared `''` and `0` are no address. A server's
+     `Port` must be written; its `LocalHost` may be left empty, which means every interface (§5).
+   - A UDP socket's two addresses are checked each on its own: its `LocalHost` and `LocalPort` as
+     a server's `LocalHost` and `Port`, where a `LocalPort` of 0 needs no entry (§6 item 1), and
+     its `RemoteHost` and `RemotePort` as a client's `Host` and `Port`. When the lists refuse
+     both, the warning is the refusal of `LocalHost` and `LocalPort`, which `ctl diagnose` gives
+     as the cause (item 4).
    - They do not resolve names. So they give no warning for a host name when an address or a
      network entry names the same port.
+   - A project without `runtime.toml` gets none of these warnings: no file names its lists.
+   - The language server shows each warning at the call. It reads the `runtime.toml` of the
+     nearest folder above the source that holds one, as the file is saved, which is the file the
+     build and the runtime read, and checks the sources again when that file changes on disk
+     (`workspace/didChangeWatchedFiles`, specification 14 §7.6.4). It checks each source as it
+     is open, with the declarations of its project's other files.
+   - `trust-runtime build` prints each on a line of its own as it prints an error of the
+     sources, `<file>:<line>:<column>: warning[sockets]: <message>`, and lists it among its issues
+     in JSON (`--json`), from the call's first token to its last (specification 11 §6.8.1d).
+   - They are warnings. The build goes on and the program runs; the block is refused until the
+     list allows its address (§7).
    - An address the program computes is checked when the block uses it (§3).
 6. **A dead connection shows within 45 seconds:**
    - A TCP connection that has carried nothing for `KeepAlive` is probed. `KeepAlive` is 30 s
@@ -676,6 +949,10 @@ to trace a block's communication in the runtime, always, for every block, on eve
      runtime made, which item 2 records as `closed` with a cause. A server whose client leaves
      listens again (§5 item 2), which is no failure, so its failures are its failed attempts to
      listen. A refused send is no failure, as it is no attempt (item 2).
+   - A UDP socket's connections are the times its socket opened, its failures its failed attempts
+     to open it and each close of its socket that neither the block nor the runtime made, and the
+     datagrams it dropped those of §6 item 2. A send that fails counts nothing (§6 item 3). The TCP
+     blocks drop no datagram.
    - The bytes are those of the pieces its traffic gets (item 3), so they add up what each of its
      connections carried. The time of the latest piece each way, as the runtime's clock reads it
      in UTC, is when bytes last went that way.
@@ -717,6 +994,12 @@ Its state:
     port 2000` or `listening on 192.168.10.5, port 2000`; with a client, the client's address and
     port as for a connection; failing to listen, where it listens in place of `Host` and `Port`,
     for example `every interface, port 2000, attempt 3, next in 4 s`;
+  - a UDP socket that is open: where it receives, with the port the network chose for
+    `LocalPort` 0, how long its socket has been open, the bytes of its datagrams each way, and,
+    once the link dropped datagrams (§6 item 2), how many since the program started, for example
+    `every interface, port 5005, open 5 s, 120 B in, 40 B out, 3 datagrams dropped`; opening, where
+    it receives, `every interface, port 5005`; failing as a server, `every interface, port 5005,
+    attempt 3, next in 4 s`;
   - switched off: nothing.
   - A time is given in its two largest units of `d`, `h`, `min` and `s`, rounded down, and
     without the smaller of the two when that is 0: `0 s`, `45 s`, `12 min 5 s`, `2 h 13 min`,
@@ -772,6 +1055,10 @@ The runtime's writes into the blocks are changes of the cycle they precede, from
   path of the variable that the block's reference names, as the debugger names it, its type's
   name, the offset 0, and the bytes written. That variable is the array of bytes that starts where
   the reference points and holds its extent, such as `P1.Rx`, `P1.Frame.Data` or `P1.Rows[2]`.
+- A `UdpSocket` is recorded the same way: the bytes of the datagram it writes, cut to the buffer
+  (§6 item 2), are the one change of kind 8, and a datagram without bytes makes none. `Received`,
+  `Truncated`, `FromHost` and `FromPort` are outputs like the others, so a datagram without bytes
+  shows as the change of `FromHost` and `FromPort` alone.
 - The runtime's writes into `Comm.Link` blocks are recorded the same way (specification 42 §4
   item 10).
 
@@ -795,6 +1082,17 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      runs it as its README does. `tcp_client` is a weighing station whose `TcpClient` asks a scale
      for its weight, a reading that comes in two parts, and that loses the scale and finds it
      again: the causes, the retries, the link's alarm and the events (§4, §7, §8 item 2, §9).
+     `udp_socket` is a tank whose level transmitter answers a request datagram with its reading:
+     a `UdpSocket` on port 4001 asks every second, a second `UdpSocket` of the project plays the
+     transmitter on port 4002 and answers to the address and port the request came from, and the
+     program shows the reading and where it came from, and says that the level is unknown after 3 s
+     without a reply, which the link does not (§6 item 3): the datagrams, the traffic with each
+     datagram's peer, the events and the diagnosis (§6, §8 items 2 to 4, §9).
+     - `connect` names the transmitter's port 4002 alone: the transmitter's answer goes to the
+       sender of the request, which needs no entry (§6 item 3). So the asking socket gets its
+       answer on a port that the network chooses for `LocalPort` 0 too, which the README tries.
+       A transmitter that answers another port than the sender's fails with `NotAllowed`, which
+       the README shows.
 2. **Native tests of the runtime.** Each takes its expected values from this specification and
    names the rule it holds. None needs the rights of an administrator.
    - **Exchange:**
@@ -829,6 +1127,8 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        the last with `attempts` 100 (§8 item 2);
      - 100 clients turned away within a minute leave two `turned_away` events, the second with
        `repeats` 99 (§8 item 2);
+     - a refused attempt to `localhost` gives `address` 127.0.0.1 and the port, and an attempt to
+       a name that does not resolve gives none (§8 item 2);
    - **Traffic:**
      - the traffic holds the bytes each way in order, with their cycles, and displaces the oldest
        beyond 64 KiB (§8 item 3);
@@ -836,6 +1136,12 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        pieces asked for were displaced (§8 item 3);
      - a connection's `connected` sits before its first bytes and its `closed` after its last, and
        the traffic can still be read after the program stopped (§8 item 3);
+     - a device that opens a connection for each request, three times within a minute, leaves
+       three `connected` and three `closed` in the traffic, each connection's bytes between its
+       own, while the event store records the first of each kind and counts the others (§8 items
+       2 and 3);
+     - a record that counts failed attempts sits in the traffic when the link's wait ends, with
+       the time of the last of them (§8 item 3);
      - a client turned away between two pieces of the recording block's bytes sits between them
        (§8 item 3);
      - while no scan takes what a block's connection did, a client that keeps reconnecting stops
@@ -844,14 +1150,28 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      - the pcapng file is read back by a reader the test writes from the pcapng specification. It
        holds the packets with the block's addresses and ports, the sequence numbers counting the
        bytes each way, and the events' packets and comments. A record that counts repeated events
-       is a comment alone, and the connection whose opening it counts keeps its numbers (§8 item
-       3);
+       is a comment alone, and a refused attempt to a name has its SYN and RST at the address the
+       name resolved to (§8 item 3);
      - a capture's parts follow on from offset 0 with their CRC-32 and add up to the file of its
        length and SHA-256, and a new capture takes the place of the one before (§8 item 3);
-   - **Diagnosis:** it names a refusal, a missing answer and a missing entry at the right step,
-     and makes no test connection to an address the list does not allow (§8 item 4);
-   - **Build:** the build warns about a literal host that `[runtime.sockets]` does not allow, and
-     not about one it allows (§8 item 5);
+   - **Diagnosis** (§8 item 4):
+     - it names a refusal, a missing answer and a missing entry at the right step, with the
+       results and the cause that item 4 words;
+     - it makes no test connection to an address the list does not allow, nor while the block's
+       own connection is open, nor while the block attempts, and the block makes no attempt while
+       the diagnosis runs;
+     - a connection that opened after the scan the link shows counts as open;
+     - of a name that resolves to two addresses, the first refusing, it tests both in order and
+       the second accepts, and once `Timeout` has passed it leaves the second untested; steps 1
+       to 4 end within `Timeout` together;
+     - a server's steps give its entry, its port and its client, and test nothing;
+     - `ctl diagnose` prints the steps and the cause and ends with 0 or 1, and a link that no
+       block has is refused;
+   - **Build:** the build and the language server warn about a literal address that
+     `[runtime.sockets]` does not allow, and not about one it allows, a host name that an address
+     entry's port might allow, or an address the program computes; a UDP socket's two addresses
+     each on its own, its local one first; the language server checks again when `runtime.toml`
+     changes (§8 item 5);
    - **Keep-alive:**
      - on Linux, the options the operating system reports back are those of §8 item 6 for
        `KeepAlive` values `T#30s`, `T#1500ms` (rounded up to 2 s) and `T#0s`;
@@ -869,10 +1189,45 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
    - **Server:** two `TcpServer` blocks on one port serve two clients, and a third client is closed
      at once with a `turned_away` event (§5 item 1);
    - **UDP:**
-     - a datagram longer than `RxBuffer` is cut and `Truncated`, and two datagrams arrive in two
-       writes (§6 item 2);
+     - a socket on a port `listen` allows takes a datagram from a socket the test runs, with
+       `Received`, `FromHost` and `FromPort`, and its send reaches the test's socket as one
+       datagram, `Busy` and `Done` following §4 item 4 (§6 items 2 and 3);
+     - a datagram longer than `RxBuffer` is cut and `Truncated`, two datagrams arrive in two
+       writes, and a write without a datagram clears `Received`, `Truncated`, `FromHost` and
+       `FromPort` (§6 item 2);
      - a socket with `LocalPort` 0 drops and counts a datagram from a host `connect` does not
-       allow (§3 item 3).
+       allow and records it as `turned_away`, and takes a datagram from an address that a name
+       entry's name resolved to for its send (§3 item 3, §6 item 2);
+     - the refusals of a send come in their order with their causes and texts: `SendBusy`,
+       `NotConnected`, `TxLengthTooLarge`, `DatagramTooLarge` above 65,507 bytes, `NotAllowed`
+       for a host `connect` does not allow and for a broadcast address no address entry names; a
+       refused send leaves the link `Connected` and records nothing (§6 item 3, §7);
+     - a port `listen` does not allow fails with `NotAllowed`, and a port another socket holds
+       with `PortInUse`; a `LocalHost` of `0.0.0.0` is refused with `LocalPort` 0 too (§6 item
+       1);
+     - an answer: a socket on a port `listen` allows takes a datagram from the test's socket,
+       whose address and port no entry of `connect` names, and its send to the datagram's
+       `FromHost` and `FromPort` reaches the test's socket; a send to another port of that host
+       fails with `NotAllowed`, and so does a send to that sender after a change of `LocalPort`
+       opened the socket anew; a socket keeps the newest 64 senders, each once (§6 item 3);
+     - a change of `LocalPort` closes the socket with `closed` and opens it on the new port with
+       `connected`, and `Enable` FALSE closes it (§6 item 1, §8 item 2);
+     - an online change keeps the socket of a block at the same path (§6 item 4);
+     - the socket the runtime opens has the operating system's broadcast option set, which a send
+       to a broadcast address needs (§6 item 1);
+     - a cycle trace of a program whose `UdpSocket` takes three datagrams, the first of 6 bytes for
+       a buffer of 4, the second of 2 bytes and the third without bytes, holds the bytes of the
+       first, cut to 4, and of the second as changes of kind 8, and the outputs that change as
+       changes of kind 1, in the cycle that takes each datagram and in the next; a replay without a
+       network gives the same bytes and outputs in the same cycles, and a program that answers a
+       datagram sends nothing in it (§6 item 2, §11);
+     - the traffic holds each datagram with its peer, and the pcapng file holds UDP datagrams with
+       the right checksums and the events as comments (§8 item 3);
+     - the diagnosis gives a UDP socket's steps and cause, and for a socket whose `RemoteHost`
+       and `RemotePort` answer a sender it keeps, the `list` part `answers <address>:<port>,
+       which sent a datagram` (§8 item 4);
+     - the link's `Detail`, its counters with the datagrams dropped, and its endpoint in the fleet
+       topology (§8 item 7, §9).
 3. **On a chip:** the device-in-the-loop case runs a `TcpClient` and a `UdpSocket` of an ESP32-C6
    against the bench computer over the reviewed topology. It includes a peer that falls silent
    (the bench computer drops the chip's packets), which the block reports as `PeerSilent` within
@@ -884,9 +1239,507 @@ Each is specified before it is built:
 - TLS on a `TcpClient` and a `TcpServer`;
 - IPv6 addresses, networks and names;
 - UDP multicast;
-- limiting a server's clients by address;
-- a layer under the CODESYS profile (specification 07 §2.10) that maps CODESYS's `SysSocket`
-  calls onto these blocks, so that CODESYS socket code compiles unchanged. It comes after the
-  three blocks (owner, 12 December 2026), and it takes non-blocking sockets only: a blocking
-  `SysSockRecv` waits inside the scan for the network, which cannot keep its meaning when the
-  runtime does the network's work between the scans (§10 item 1).
+- limiting a server's clients by address.
+
+The layer under the CODESYS profile that maps CODESYS's `SysSocket` calls onto these blocks, so
+that CODESYS socket code compiles unchanged, was a later step too (owner, 12 December 2026). It is
+specified in §14.
+
+## 14. The SysSocket layer
+
+A CODESYS program reaches the network through the `SysSocket` library: `SysSockCreate`,
+`SysSockConnect`, `SysSockSend` and the calls that go with them. The SysSocket layer lets such a
+program build and run unchanged under the CODESYS profile (specification 07 §2.10) on the sockets
+of this specification. Each socket the program creates is one of the three blocks, and each call
+works on it as §4 to §6 say. It takes **non-blocking sockets only** (item 5). The owner asked for
+the layer on 12 December 2026. Where CODESYS's own help is silent, the choices below are decided
+under the owner's delegation of 16 December 2026 ("do whats best and most professional"), as
+PLC practice and the CODESYS help give them, for the owner to review; item 11 lists them.
+
+Every rule of §3 to §9 holds for a socket made this way, because it is one of the blocks: `connect`
+and `listen` of `[runtime.sockets]` list what it may reach (§3), a refusal and a failure have the
+causes and texts of §7, its link `tcp:<path>`, `tcp_server:<path>` or `udp:<path>` keeps its
+events and traffic and is diagnosed as any link is (§8, §9), and a recording keeps what the runtime
+writes into it (§11). The layer has no list, no rule and no text of its own for any of them. In
+particular `SysSockSendTo` sends through the `Comm.UdpSocket` of its socket, so that the runtime
+checks its destination with the one rule of §3 item 1 and §6 item 3, whatever that rule is.
+
+1. **The library.** `libraries/syssocket` is a Structured Text package, `SysSocket`, which depends
+   on the Comm library (§2). A project adds it to `[dependencies]` as it adds Comm, and sets
+   `[project] vendor_profile` to `codesys`, `beckhoff` or `twincat`, whose pointer rules let
+   `ADR(array)` bind the `POINTER TO BYTE` that the calls take (specification 02 §4.4). It
+   declares CODESYS's names with CODESYS's types, members and values, in the global namespace,
+   since a CODESYS project names a library's elements without the library's name in front:
+   - the types `RTS_IEC_HANDLE`, `RTS_IEC_RESULT`, `SOCKADDRESS`, `INADDR`, `UDINT_IN_BYTES`,
+     `UDINT_IN_WORDS`, `SOCKET_FD_SET` and `SOCKET_TIMEVAL`;
+   - the constants of `SysSocket Interfaces`'s list that the supported calls take or return, among
+     them `SOCKET_AF_INET`, `SOCKET_STREAM`, `SOCKET_DGRAM`, `SOCKET_IPPROTO_TCP`,
+     `SOCKET_IPPROTO_UDP`, `SOCKET_SOL`, the `SOCKET_SO_*` options, `SOCKET_TCP_NODELAY`,
+     `SOCKET_FIONBIO`, `SOCKET_FIONREAD`, `SOCKET_MSG_*`, `SOCKET_SD_*`, `SOCKET_INADDR_*` and
+     `SOCKET_FD_SETSIZE`, and `RTS_INVALID_HANDLE`;
+   - the result codes as the constants of the namespace `Errors`, `Errors.ERR_OK` and the rest of
+     the codes that item 6 names, as CODESYS's list `Errors` (`CmpErrors2 Interfaces`), which is
+     `qualified_only`, has them (specification 04, "USING Directive", rule 7);
+   - the functions of item 4 with CODESYS's names, parameters and result types, among them
+     `__XINT` for a length (specification 02 §1), `POINTER TO RTS_IEC_RESULT` for `pResult`
+     and, for the set of the `SysSockFd*` calls, an in-out `SOCKET_FD_SET` where CODESYS has
+     a `REFERENCE TO` input (D15).
+
+   A name that a call is written with in front, such as `SysSocket_Implementation.SysSockBind`,
+   is not declared (item 11 D1). The calls that item 10 lists as unsupported are not declared
+   either, so that a program that uses one does not build, and the build names it.
+2. **Where it runs, and what Rust owns.** A compiled program calls nothing in the runtime
+   (specification 34 LOAD-06), so a `SysSock*` function is no function of the runtime: it is a
+   function of the library, in Structured Text, which runs inside the scan like any program
+   function and works on a table of sockets that the library owns (item 3). It never waits and
+   never touches the network. It reads what the runtime wrote into the socket's block before the
+   scan, copies bytes between the program's buffer and the socket's, sets the block's inputs and
+   calls it, as a program calls a block (§4 item 2). The runtime then does the work between the
+   scans, with the rules of §4 to §6. So the rules split in two:
+   - **The runtime, in Rust, owns every rule that depends on the network:** what a block's state
+     and latest error mean as a CODESYS result. With each write of a block of the layer (item 3),
+     it writes two outputs that the blocks of the Comm library have not: `SockResult`, the result
+     code that the block's state and latest error give (item 6), and `SockWrites`, how many times
+     the runtime has written the block, which lets a call tell a new write from the last one. The
+     mapping is a function of the portable core (`trust-runtime-core`, `sockets::codesys`), the
+     same on every runtime (§10 item 3), and the core's tests prove it. A recording keeps the two
+     outputs as it keeps the others (§11).
+   - **A server block of the layer serves one client only**, which the runtime knows from its two
+     outputs: when its client's connection ends the port does not give it the next client, and
+     it is free for one only once it has been switched off and on again (§5 item 2, item 8). The
+     rule is the port's, in the portable core (`sockets::server`), so that a socket of the program
+     never takes the connection of the one before it, whatever the layer has done since.
+   - **Structured Text owns only what the call's own arguments decide, which no step between the
+     scans can answer in time:** the checks of a call's address family, type, protocol, size,
+     pointers and flags, the copying of bytes, the bookkeeping of which handle is in which state,
+     and the reading of the two outputs. It adds no cause, no text of a network failure and no
+     address rule.
+3. **Handles and the table.** `RTS_IEC_HANDLE` is `POINTER TO BYTE`, as CODESYS declares it. The
+   library owns 16 slots, one socket each, in global lists that keep their values between the
+   scans (§2 item 5), and a handle points at one byte of its slot, so that no handle of another
+   variable, and none of a closed socket, names a socket. `RTS_INVALID_HANDLE` is the `NULL`
+   pointer: CODESYS gives it the value -1, which a pointer of truST's cannot hold, and a program
+   compares the name. A call with any other handle answers `ERR_SOCK_NOTSOCKET`.
+   - A slot holds a `Comm.TcpClient`, a `Comm.TcpServer` and a `Comm.UdpSocket`, derived each
+     with the two outputs of item 2, of which at most one is enabled, and a send buffer, a
+     receive buffer and a hold of what the program has not taken: a stream's received bytes, or a
+     datagram socket's datagrams with their lengths and senders (item 7). Its blocks are
+     `SysSocket.Tcp[n]`, `SysSocket.Srv[n]` and `SysSocket.Udp[n]`, so that
+     their links are `tcp:SysSocket.Tcp[3]`, `tcp_server:SysSocket.Srv[3]` and
+     `udp:SysSocket.Udp[3]` (§9).
+   - **Limits:** 16 slots; a send or a datagram of at most 4,096 bytes a call; 4,096 bytes
+     received a write, and 8,192 held; a datagram socket holds up to 8 datagrams that the program
+     has not taken, within those 8,192 bytes (item 7). A listening socket takes up to 4 slots to
+     wait for clients (item 8), and an accepted client one. A larger send is accepted in part
+     (item 7), and a larger datagram is refused (`ERR_SOCK_MSGSIZE`) or, when received, cut (§6
+     item 2). A chip with less memory for the library's lists than 16 slots take needs a library
+     of smaller lists, which a chip's project makes by changing the constants `SlotCount`,
+     `BatchSize`, `HoldSize` and `QueueDepth` at the top of `syssocket/src/slots.st`.
+   - **A slot that a function cannot take.** A function of the library that meets a slot of a kind
+     it has no rule for, such as a function that works on a block meeting a free slot, has found
+     the layer's own state wrong, not the program's: a call of the program works on a slot that is
+     open, and the layer's own loops take the kinds they need, so no call brings one. The function
+     does nothing else, and the program sees the error as it sees a refusal (item 5): the slot's
+     `LastError` says `internal error: <function> met a slot of a kind it does not take`, with
+     the function's name, and `Refusals` counts it. A listener is no such slot for any function:
+     it has no block of its own, so a function that works on a block has nothing to do for it, and
+     it is never ready for a send.
+   - **What the build does not compile yet** (specification 44 NX-09): the address of a member of
+     a `STRUCT OVERLAP`, so that `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))` stops the build
+     with "a member of a STRUCT OVERLAP as a VAR_IN_OUT or a reference". The program gives the
+     address of a `UDINT` variable and stores the number in `sin_addr.ulAddr`; the guide and the
+     example do. The calls' own forms that CODESYS code uses, a handle compared with
+     `RTS_INVALID_HANDLE` and `sin_port := SysSockHtons(port)` (a `WORD` stored in a `UINT`),
+     build (specification 44 0.74).
+4. **The calls.** What a call does, as a socket of the table, and what it answers (item 6 gives the
+   codes, item 7 what a call answers while the block has nothing yet):
+   - `SysSockCreate(af, type, protocol, pResult)` takes a free slot for a stream socket
+     (`SOCKET_STREAM` with protocol 0 or `SOCKET_IPPROTO_TCP`) or a datagram socket
+     (`SOCKET_DGRAM` with 0 or `SOCKET_IPPROTO_UDP`), blocking (item 5), and answers its handle.
+     It answers `RTS_INVALID_HANDLE` with `ERR_SOCK_AFUNSUPPORTED` for another family than
+     `SOCKET_AF_INET`, `ERR_SOCK_PROTOUNSUPPORTED` for another type or protocol, and
+     `ERR_SOCK_NOBUFFER` when every slot is taken. `pResult` may be `NULL`.
+   - `SysSockIoctl`: `SOCKET_FIONBIO` with a value other than 0 makes the socket non-blocking, 0
+     makes it blocking; `SOCKET_FIONREAD` gives the bytes a `SysSockRecv` could take now, or the
+     length of the datagram a `SysSockRecvFrom` could take. Another command answers
+     `ERR_NOT_SUPPORTED`.
+   - `SysSockSetOption` takes `SOCKET_SO_KEEPALIVE`, which sets the block's `KeepAlive` to `T#30s`
+     for a value other than 0 and to `T#0s` for 0 (§8 item 6), and answers `ERR_OK` without effect
+     for the options that the blocks have always, or that no block needs: `SOCKET_SO_REUSEADDR`,
+     `SOCKET_SO_REUSEPORT`, `SOCKET_SO_BROADCAST`, `SOCKET_SO_LINGER`, `SOCKET_SO_SNDBUF`,
+     `SOCKET_SO_RCVBUF`, `SOCKET_SO_SNDTIMEO`, `SOCKET_SO_RCVTIMEO` and `SOCKET_TCP_NODELAY`
+     (a block sends at once, §4 item 4, and never waits). Another option answers
+     `ERR_NOT_SUPPORTED`. `SysSockGetOption` gives `SOCKET_SO_ERROR`, the failure that no call
+     has reported yet (0 for none), and `SOCKET_SO_TYPE`; another option answers
+     `ERR_NOT_SUPPORTED`.
+   - `SysSockBind`: for a datagram socket it enables the `Comm.UdpSocket` on the address and port
+     (`LocalHost` empty for `SOCKET_INADDR_ANY`, `LocalPort`), so that it opens between the scans
+     (§6 item 1); for a stream socket it remembers them for `SysSockListen`. It answers `ERR_OK`;
+     a refusal of the open (`NotAllowed`, `PortInUse`, `PortDenied`, §7) shows at the next call
+     that reads or sends (D4). A second bind answers `ERR_PARAMETER`.
+     - A stream socket that connects or is connected cannot be bound, for the whole time that
+       `SysSockListen` below refuses it (after its connect failed or its connection ended too,
+       until the program closes it); an operating system's `bind()` refuses a socket that connects
+       or is connected with `EINVAL`. The call answers `ERR_PARAMETER`, as a second bind does, and
+       changes nothing: its connect or its connection goes on, and a later `SysSockConnect`
+       answers as it would have without the bind. A bind that the call took would make each later
+       `SysSockConnect` answer `ERR_NOT_SUPPORTED` while the connection works.
+   - `SysSockConnect` enables the `Comm.TcpClient` on `Host` (the address, as dotted text) and
+     `Port`. It answers by item 7.
+   - `SysSockListen(h, backlog)` turns a bound stream socket into a listener and takes up to
+     `backlog` slots, at most 4, as servers on the address and port (item 8). It answers `ERR_OK`;
+     a `backlog` below 1 or a socket not bound answers `ERR_PARAMETER`.
+     - A socket that connects or is connected cannot listen, as an operating system's `listen()`
+       refuses a connected socket: the call answers `ERR_SOCK_ISCONNECTED` (16#20D). It holds for
+       a client that `SysSockConnect` has started (while it connects, once it is connected, and
+       after its connect failed or its connection ended, until the program closes it) and for a
+       client that `SysSockAccept` took. The refusal comes before the checks of the address and
+       the backlog, so a connecting socket that was never bound answers it too.
+     - The call changes nothing: the socket stays the stream socket it was, no slot is taken, and
+       its connect or its connection goes on, so that the calls after it answer as they would have
+       without it.
+   - `SysSockAccept` answers by item 8.
+   - `SysSockSend` and `SysSockRecv` work on a stream socket, `SysSockSendTo` and `SysSockRecvFrom`
+     on a datagram socket; the other pair answers `ERR_NOT_SUPPORTED`. Each takes `diFlags` of
+     `SOCKET_MSG_NONE` or `SOCKET_MSG_DONTWAIT` (which makes the one call non-blocking, item 5);
+     another flag answers `ERR_NOT_SUPPORTED`. A length below 1 or a `NULL` buffer answers `0`
+     with `ERR_PARAMETER`. Item 7 gives the rest.
+   - `SysSockSelect` answers by item 9.
+   - `SysSockClose` disables the socket's block, so that the runtime closes the connection or the
+     socket (§4 item 1, §6 item 1), and answers `ERR_OK`. The slot is free again once the runtime
+     has written the disabled block, the scan after. On a listener it closes the slots that wait
+     for clients, and the clients not yet accepted, too. `SysSockShutdown` with
+     `SOCKET_SD_BOTH` answers `ERR_OK` and does nothing; the close that follows ends the socket.
+     One direction only answers `ERR_NOT_SUPPORTED`, since no block half-closes.
+   - `SysSockGetPeerName` gives the address and port of a connected stream socket's peer, and
+     `SysSockGetSockName` the local address and port that a socket was bound to; the local port
+     of a connection that no bind named is chosen by the network and not known to the program (a
+     block does not give it), and answers `ERR_NOT_SUPPORTED`.
+   - `SysSockInetAddr`, `SysSockInetNtoa`, `SysSockHtons`, `SysSockNtohs`, `SysSockHtonl`,
+     `SysSockNtohl`, `SysSockFdZero`, `SysSockFdInit` and `SysSockFdIsset` work on the program's
+     values only, as CODESYS's do. The byte order is the target's, little-endian on every target
+     of truST, so the conversions swap the bytes; an address given as text that is no dotted
+     decimal address of four numbers from 0 to 255 answers `ERR_PARAMETER`.
+5. **Blocking sockets are refused.** A socket is blocking until `SysSockIoctl` sets it
+   non-blocking, as in CODESYS. A call that would wait for the network on a blocking socket
+   (`SysSockConnect`, `SysSockAccept`, `SysSockSend`, `SysSockRecv`, `SysSockSendTo` and
+   `SysSockRecvFrom`, unless `SOCKET_MSG_DONTWAIT` makes it non-blocking) does nothing else: it
+   answers `ERR_NOT_SUPPORTED`, and `0` or `RTS_INVALID_HANDLE` where it answers a count or a
+   handle. A blocking call waits inside the scan, which cannot keep its meaning when the runtime
+   does the network's work between the scans (§10 item 1); a program that waits in a loop of one
+   scan for a byte would never receive it, and the watchdog would end the scan (specification 11).
+   The refusal can be seen:
+   - the answer is a code a program tests, and no operation is done on the network;
+   - the socket's `SysSocket.Info[n].LastError` (item 3) says why, in the words of §7, at most 120
+     characters: `<call> refused: the socket is blocking; make it non-blocking with SysSockIoctl and
+     SOCKET_FIONBIO`, and `SysSocket.Info[n].Refusals` counts them; both stay readable after the
+     program closes the socket, until a new socket takes its slot;
+   - the calls that wait for nothing (`SysSockBind`, `SysSockListen`, `SysSockIoctl`,
+     `SysSockSetOption`, `SysSockClose` and the others) work on a blocking socket, since one of
+     them makes it non-blocking; a socket that `SysSockAccept` returns is as non-blocking as its
+     listener (D9).
+   - `SysSockSelect` does not wait either: a finite timeout is taken as 0 (item 9), and a timeout
+     that waits without end (`NULL`, or a negative `tv_sec` or `tv_usec`) is refused as a
+     blocking call is: it answers `ERR_NOT_SUPPORTED`, and the `LastError` of the first socket
+     in the sets says `SysSockSelect refused: it would wait for the network; give a timeout of
+     0 and call it once a scan`.
+
+   What to check, for the program's author: that it calls `SysSockIoctl(h, SOCKET_FIONBIO,
+   ADR(one))` with `one <> 0` after `SysSockCreate`, and that it calls each socket call once a scan
+   and acts on `ERR_SOCK_WOULDBLOCK`.
+6. **Results.** A call answers an `RTS_IEC_RESULT` of CmpErrors2's `Errors`, in `pResult` or as its
+   own value. The runtime writes `SockResult`, with the outputs of each write, for the block's
+   state and latest error: the code of the error when `Error` is TRUE, and otherwise `ERR_OK`
+   for a block that is `Connected`, `ERR_SOCK_WOULDBLOCK` for one that resolves, connects, listens
+   without a client or opens, and `ERR_SOCK_NOTCONNECTED` for one that is `Disabled`. The codes of
+   the causes of §7 are:
+
+   | `ErrorID` (§7) | Code | Value |
+   |---|---|---|
+   | `None` | `ERR_OK` | 16#0 |
+   | `NotAllowed` | `ERR_SECURITY_CHECKS_FAILED` | 16#39 |
+   | `CannotResolve` | `ERR_SOCK_HOSTNOTFOUND` | 16#20B |
+   | `Refused` | `ERR_SOCK_CONNREFUSED` | 16#209 |
+   | `NoAnswer` | `ERR_SOCK_TIMEDOUT` | 16#20A |
+   | `Unreachable` | `ERR_SOCK_HOSTUNREACHABLE` | 16#20C |
+   | `ClosedByPeer` | `ERR_SOCK_CLOSED` | 16#211 |
+   | `ConnectionLost` | `ERR_SOCK_CLOSED` | 16#211 |
+   | `PeerSilent` | `ERR_SOCK_TIMEDOUT` | 16#20A |
+   | `PortInUse` | `ERR_SOCK_ADDRINUSE` | 16#207 |
+   | `PortDenied` | `ERR_SECURITY_CHECKS_FAILED` | 16#39 |
+   | `SendBusy` | `ERR_SOCK_WOULDBLOCK` | 16#206 |
+   | `NotConnected` | `ERR_SOCK_NOTCONNECTED` | 16#20E |
+   | `TxLengthTooLarge` | `ERR_SOCK_NOBUFFER` | 16#205 |
+   | `DatagramTooLarge` | `ERR_SOCK_MSGSIZE` | 16#210 |
+   | `Aborted` | `ERR_SOCK_CLOSED` | 16#211 |
+   | `NoBuffer` | `ERR_SOCK_NOBUFFER` | 16#205 |
+   | `NoFreeSocket` | `ERR_SOCK_NOBUFFER` | 16#205 |
+   | `NoNetwork` | `ERR_SOCK_NOTINITIALIZED` | 16#201 |
+   | `Other` | `ERR_FAILED` | 16#1 |
+
+   The calls themselves add `ERR_PARAMETER` (16#2) for an argument they refuse,
+   `ERR_SOCK_NOTSOCKET` (16#202) for a handle that is none, `ERR_SOCK_AFUNSUPPORTED` (16#203),
+   `ERR_SOCK_PROTOUNSUPPORTED` (16#204), `ERR_SOCK_ISCONNECTED` (16#20D, items 4 and 7),
+   `ERR_NOT_SUPPORTED` (16#18) for a mode, option or form that the layer does not take, and
+   `ERR_OK`. The codes carry CODESYS's values (`CmpErrors2 Interfaces`).
+7. **What a call answers while the block has nothing yet.** A call that a socket cannot answer yet
+   answers `ERR_SOCK_WOULDBLOCK`, as CODESYS does on a non-blocking socket ("the call would
+   otherwise wait"), and never waits. A program polls: it calls once a scan, and the runtime's
+   write of the scan after (§4 item 2) brings the answer. The calls read the writes as follows.
+   - **`SysSockConnect`.** The first call on a stream socket enables the block and answers
+     `ERR_SOCK_WOULDBLOCK`. Each later call with the same address and port answers by the block's
+     write: `ERR_SOCK_WOULDBLOCK` while it connects, `ERR_OK` once it is connected, on each call,
+     and the code of the failure when it failed (item 6), which the call repeats until the
+     program closes the socket. The block connects once: the layer sets `RetryTime` to `T#24h` and
+     disables the block when it fails, so that a failed connect is not tried again behind the
+     program's back, and gives `Timeout` as `T#30s`. A call with another address or port
+     answers `ERR_SOCK_ISCONNECTED`, and changes nothing. A stream socket that was bound to a
+     local port other than 0 answers `ERR_NOT_SUPPORTED`: a `Comm.TcpClient` connects from a port
+     that the network chooses. The address is the numbers of `sin_addr`, written as the dotted
+     text that `Host` takes (§4); the port is `sin_port` converted from network order.
+   - **`SysSockSend`.** A socket that is not connected answers `0` with `ERR_SOCK_NOTCONNECTED`
+     while it is fresh or connecting, and with the code of its end after that. A failure of an
+     earlier send, which the block shows with `Error` while it stays connected, is answered once,
+     by the next call that sends or receives, and then cleared (D6). While the previous send is
+     `Busy`, or while more than 4,096 received bytes wait unread, it answers `0` with
+     `ERR_SOCK_WOULDBLOCK`. Otherwise it copies the first `min(diBufferSize, 4,096)` bytes into
+     the send buffer, calls the block with a rising edge of `Send` and `TxLength` of that
+     number, answers the number as accepted and `ERR_OK`, and the block's `Busy` is TRUE from
+     that call (§4 item 4). The program sends the rest in later calls. One send is in progress at
+     a time, so a program sends again from the scan after `Busy` fell, as §4 item 4 says.
+   - **`SysSockRecv`.** Each write of the block's bytes into `RxBuffer` (§4 item 3) is moved on
+     the next call into the hold, and the call copies `min(diBufferSize, held)` bytes out of it,
+     in order, answers that number and `ERR_OK`. A call that finds none answers `0` with
+     `ERR_SOCK_WOULDBLOCK` while the socket is connected, `ERR_SOCK_NOTCONNECTED` while it is
+     fresh or connecting, and, once the connection has ended and the runtime has written a
+     block with no bytes left (§4 item 3), with the code of its end: `ERR_SOCK_CLOSED` for a peer
+     that closed it, or a code of item 6. No byte is lost or reordered, and bytes that arrived
+     before the end are answered first.
+   - **`SysSockSendTo`.** A datagram socket opens at the first bind or, if none was made, at its
+     first call that sends or receives, on a port that the network chooses (§6 item 1). While the
+     socket is not open the call answers `0` with `ERR_SOCK_WOULDBLOCK`, since a block that is
+     not open refuses a send (`NotConnected`, §4 item 4), and the program calls again in a
+     later scan (D7). When it is open the call checks the length (`ERR_SOCK_MSGSIZE` above 4,096
+     bytes, `ERR_PARAMETER` for 0 bytes, as CODESYS says), sets `RemoteHost` and `RemotePort` from
+     `pSockAddr`, copies the bytes, calls the block with a rising edge of `Send` and answers the
+     length. **The runtime then takes the request and checks the destination as it does for
+     every `Comm.UdpSocket`** (§6 item 3): `connect` of `[runtime.sockets]` must allow
+     it, a broadcast address needs an address entry, and a refused send ends with `Error` and its
+     cause at the next write. The call that follows reports it, as a failure of an earlier send
+     is reported (above), with the code of item 6: `ERR_SECURITY_CHECKS_FAILED` for
+     `NotAllowed`. The layer checks no address itself.
+   - **`SysSockRecvFrom`.** It takes the oldest datagram that arrived and the program has not
+     taken (below). It copies `min(diBufferSize, length)` bytes, the rest of a longer datagram
+     being dropped as CODESYS's does on a datagram socket, fills `pSockAddr` with the sender
+     (`sin_family`, and `sin_port` and `sin_addr` in network order) and answers the number and
+     `ERR_OK`; the size that CODESYS gives by value, `diSockAddrSize`, is not read. A datagram of 0
+     bytes answers `0` with `ERR_OK` and the sender. Without a datagram it answers `0` with
+     `ERR_SOCK_WOULDBLOCK`, or `ERR_SOCK_NOTCONNECTED` for a socket not open after a failed open,
+     with the code of the failure.
+   - **A datagram waits until `SysSockRecvFrom` takes it** (D8), oldest first, whatever else the
+     program calls. Each write of a datagram (§6 item 2) is kept by the next call of the library
+     that works on the socket, with its bytes, its length and its sender together, so that a
+     `SysSockSelect` or `SysSockIoctl` that polls the socket, a `SysSockSendTo`, or the arrival of
+     the next datagram never loses or alters it. The layer keeps up to 8 datagrams, within 8,192
+     bytes, for a socket. It calls the socket's block for a receive only while it has room for one
+     more datagram of any size (fewer than 8 kept, and at most 4,096 bytes), so that the runtime
+     keeps the datagrams that arrive meanwhile (§6 item 2): a program that polls less often than
+     datagrams come loses none. A `SysSockSendTo`, and every call while its send is not over,
+     calls the block whether the layer has room or not, so that the write may bring a datagram
+     that the layer has no place for: the layer drops that datagram, the newest, and keeps those
+     it holds, as an operating system drops a datagram when a socket's receive buffer is full.
+   - **Reading what a write shows.** A call reads a block's outputs once the runtime has written
+     them, so an answer is as new as the last write: a call in the scan that sets the block's
+     inputs reads what the scan before it left, as §4 item 1 says.
+8. **A server.** A socket that `SysSockBind` named and `SysSockListen` turned into a listener holds
+   no connection itself. The layer takes up to `min(backlog, 4)` free slots as pending, enables
+   their `Comm.TcpServer` on the listener's `LocalHost` and `Port` (§5 item 1: `listen` of
+   `[runtime.sockets]` must allow them, and one listener of the runtime serves them all, each new
+   client going to the first pending slot, the others turned away, §5 item 1), and takes
+   another when one is taken or none is free yet.
+   - `SysSockAccept` on a listener answers the handle of the first pending slot, in the order of
+     the slots, whose server is `Connected` or has had a client that has left: it fills
+     `pSockAddr` with the client (`ClientHost` and `ClientPort`) and `pdiSockAddrSize`, answers
+     `ERR_OK`, and makes the slot a socket of the program, which is as non-blocking as its
+     listener. It then takes a free slot to wait in its place. A client that connected, sent and
+     left between two writes of the block is accepted as one that is there: its bytes are held
+     (item 7), and a read answers `ERR_SOCK_CLOSED` after them. Its address is the last one that a
+     write of the block showed, and 0.0.0.0 with port 0 when none did, since a block shows no
+     client once it has left (§5 item 2).
+   - Without a client it answers `RTS_INVALID_HANDLE` with `ERR_SOCK_WOULDBLOCK`; when a pending
+     server failed to listen it answers with the code of that failure (`NotAllowed`, `PortInUse`,
+     `PortDenied`, item 6); when no slot is pending and none is free, `ERR_SOCK_NOBUFFER`.
+   - A client that connects while no slot is pending is turned away at once, as §5 item 1 says
+     for a port whose blocks are taken; the link of the first server on the port records it.
+   - A socket that `SysSockAccept` returned is a stream socket in all else. The handle is that
+     connection's alone: a block of the layer serves one client only (§5 item 2), so that when
+     its client's connection ends the port does not give the block the next client, though the
+     layer has not switched the block off yet. The next client goes to another pending slot, and
+     the layer switches the block off when it next works on the slot (item 4), whether the
+     program closed the socket or found the connection ended.
+   - A slot that waits for a client is no handle of the program; `SysSockClose` of the listener
+     frees it, and ends a client that connected to it and was not accepted.
+9. **Select.** `SysSockSelect` takes the sets of handles that the program filled with the
+   `SysSockFd*` calls and answers at once, leaving only the ready handles in each set:
+   - a handle is ready for reading when a read would not answer `ERR_SOCK_WOULDBLOCK`: a stream
+     socket with bytes held, a datagram socket with a datagram, a listener with a client waiting
+     (one that connected, sent and left before the program accepted it is waiting, as
+     `SysSockAccept` takes it, item 8), and a socket whose connection ended and whose bytes have
+     all been taken (a read answers its end);
+   - for writing when a send would be accepted: a connected stream socket whose send is not busy,
+     an open datagram socket whose send is not busy, and a socket whose connect ended, whether it
+     connected or failed (a program finds out which with `SysSockGetOption` and
+     `SOCKET_SO_ERROR`);
+   - for an exceptional condition when the connection failed.
+   - It answers `ERR_OK` and `pdiReady`, the number of ready handles over the three sets, when any
+     is ready, and otherwise `ERR_SOCK_TIMEDOUT` and 0. It never waits: a timeout of any length is
+     0 (D10), and one that waits without end is refused (item 5).
+10. **Calls the layer does not take, and why.** They are not declared (item 1), so that a program
+    that uses one does not build, and the build names the call.
+    - `SysSockRecvMsg`: a message structure for ancillary data, which no block has;
+      `SysSockRecvFrom` gives the datagram and its sender.
+    - `SysSockCreateUdp`, `SysSockCloseUdp`, `SysSockSendToUdp`, `SysSockRecvFromUdp`,
+      `SysSockRecvFromUdp2` and `SysSockGetRecvSizeUdp`: a second interface for UDP, with a
+      handle of its own, which waits for the network inside its calls. `SysSockCreate` with
+      `SOCKET_DGRAM` gives the same socket.
+    - `SysSockGetHostByName` and `SysSockGetHostName`: the runtime resolves a name for a block, under
+      the rules of §3 item 2, and `connect` lists what a name may reach. A program that
+      resolves a name itself would reach an address that the list never saw named. A program gives
+      the address, which `connect` then allows, or a block's `Host` the name.
+    - `SysSockPing`: no block sends ICMP.
+    - `SysSockGetFirstAdapterInfo`, `SysSockGetNextAdapterInfo`, `SysSockGetSubnetMask`,
+      `SysSockSetIPAddress`, `SysSockSetIpAddressAndNetMask`, `SysSockSetSubnetMask` and
+      `SysSockSetDefaultGateway`: they read and change the computer's own network settings,
+      which the operating system and the deployment own, not a program.
+    - `SysSockGetOSHandle`: the operating system's descriptor, which the runtime keeps.
+    - Forms of the supported calls that answer `ERR_NOT_SUPPORTED`: raw, sequenced and reliable
+      datagram sockets; `connect`, `send` and `recv` on a datagram socket (a block takes the
+      destination of each send and every sender); `SOCKET_MSG_OOB`, `SOCKET_MSG_PEEK` and the other
+      flags; a stream socket's local port before `connect`; the options of multicast and the
+      other options that item 4 does not name; and one direction of `SysSockShutdown`.
+11. **Decisions.** Each is a choice for the owner to review, with what CODESYS's help says and
+    why. The CODESYS help is the source unless a decision says otherwise.
+    - **D1 Names.** The names are global, as a CODESYS project reaches them. The prefixes
+      `SysSocket_Implementation.` and `SysSocket_Interfaces.` that a program may write are not
+      declared: a second set of the library's 30 calls and types under those names would give
+      each name two declarations, and no program can use both. A program that writes one drops it.
+    - **D2 Handles.** `RTS_IEC_HANDLE` is the pointer CODESYS declares, so that a variable of that
+      type and a comparison with `RTS_INVALID_HANDLE` build unchanged. A variable of type `UDINT`
+      that takes a handle, as CODESYS V2 programs had, is a type error.
+    - **D3 Connect.** CODESYS's help says nothing of a non-blocking `SysSockConnect`'s answers. The
+      layer answers as a non-blocking connect of the operating systems does: not yet,
+      `ERR_SOCK_WOULDBLOCK`; done, `ERR_OK`, which a program that tests only for success finds
+      on its call; another address, `ERR_SOCK_ISCONNECTED`.
+    - **D4 Where a failure shows.** A bind, a listen and the first send are answered `ERR_OK` or as
+      accepted, and a failure that the runtime finds between the scans, such as `NotAllowed` or
+      `PortInUse`, shows at the next call that reads or sends on the socket, as a failure of the
+      network does on any non-blocking socket; the block's link and its events show it at once
+      (§8).
+    - **D5 One send at a time, and a full hold.** A block takes one send in progress (§4 item 4),
+      so a second call in the same scan, and a call while the send is `Busy`, answers
+      `ERR_SOCK_WOULDBLOCK`, as a non-blocking socket does whose send buffer is full, and a send
+      of more than 4,096 bytes is accepted in part. The throughput of a socket is at most 4,096
+      bytes a scan, and less while the network is slow to take them. A call that sends also calls
+      the block, so that the runtime writes the bytes that came meanwhile into a hold that has no
+      room for them: while more than 4,096 received bytes wait unread, `SysSockSend` answers
+      `ERR_SOCK_WOULDBLOCK` and the block is not called, so that no byte is lost. A program that
+      sends and never reads stops sending once the peer has sent it 4,096 bytes more than it took;
+      a program that reads in each scan never does. An operating system's socket keeps sending
+      while its receive buffer is full.
+    - **D6 A failure of a send.** A send that failed after it was accepted is reported once, by
+      the next call that sends or receives, and cleared, as the operating systems report a
+      socket's pending error (`SOCKET_SO_ERROR`).
+    - **D7 A datagram socket that is not open.** `SysSockBind` answers at once, and the socket
+      opens between the scans, so a `SysSockSendTo` in the same scan answers `ERR_SOCK_WOULDBLOCK`.
+      The program calls again in a later scan. CODESYS opens in the call.
+    - **D8 A datagram not taken.** A datagram waits for `SysSockRecvFrom`, oldest first, and a
+      call that does not take it never loses it (item 7). CODESYS runs on the operating system's
+      socket, which keeps the datagrams that arrived until the program reads them, whatever it
+      calls between, and drops the newest only when its receive buffer is full; the layer does the
+      same with a queue of its own, of 8 datagrams and 8,192 bytes, since a block shows one
+      datagram a write (§6 item 2) and a program that polls with `SysSockSelect` or sends
+      between its reads would otherwise lose the datagram it meant to read.
+    - **D9 Accepted sockets.** They are non-blocking as their listener is (the operating systems
+      differ: Linux does not pass the flag on, BSD does), so that a program that makes only the
+      listener non-blocking is not refused at each call. At most 4 clients wait, whatever
+      `backlog` says.
+    - **D10 Select.** It never waits, so that a scan never does; a finite timeout is taken as 0. A
+      program that waits on `SysSockSelect` to pace its loop is paced by its scan instead.
+    - **D11 Codes without a CODESYS counterpart.** CODESYS's list has no code for a refusal by
+      `[runtime.sockets]`; `ERR_SECURITY_CHECKS_FAILED`, which it describes as a generic failure of
+      a security check, is the nearest, and `PortDenied`, a refusal of the operating system's
+      rights, takes it too. A connection that was reset, aborted, or whose peer went silent, is
+      `ERR_SOCK_CLOSED` or `ERR_SOCK_TIMEDOUT` as the nearest, and a cause the layer cannot place,
+      `ERR_FAILED`.
+    - **D12 Options.** Those in item 4 are accepted because no block needs them (a block sends at
+      once and never waits); `SOCKET_SO_KEEPALIVE` is off, as an operating system's default is,
+      until the program turns it on.
+    - **D13 Length 0.** A send or receive of 0 bytes answers `ERR_PARAMETER`, as CODESYS's help
+      says of `SysSockSendTo`; the operating systems' own answer differs.
+    - **D14 Connect timeout and retry.** An attempt takes at most `T#30s` and the block tries once
+      (item 7); an operating system's own timeout is longer, and a program that wants another
+      time closes the socket itself.
+    - **D15 The sets of the `SysSockFd*` calls.** CODESYS declares the set of `SysSockFdZero`,
+      `SysSockFdInit` and `SysSockFdIsset` as an input, `REFERENCE TO SOCKET_FD_SET`, and the
+      first two fill it. A function of truST does not write a field through an input, a
+      reference among them (specification 02 §4.4), so the library declares the set
+      `VAR_IN_OUT`. A call written as CODESYS code writes it, `SysSockFdZero(fds)` and
+      `SysSockFdInit(h, fds)`, binds the same variable. A call that gives an expression where
+      CODESYS would take a temporary does not build.
+12. **The guide, the example and the tests.**
+    - `docs/guides/COMM_LIBRARY_GUIDE.md` has a chapter on the layer: how a project adds it, the
+      CODESYS code of a TCP client, a TCP server and a UDP socket that builds unchanged, each
+      with the answers of its run, the answers that a program tests (item 6) and the limits and
+      the calls left out (items 3 and 10). A test builds and runs each of its examples against
+      sockets of its own, and checks the chapter's table of answers against the library's codes.
+    - `examples/communication/syssocket` is a runnable project in which a CODESYS program, a
+      weighing station written with the `SysSock` calls, talks over TCP to a scale that a second
+      program of the project plays with the server's calls, with a README as specification 25
+      §3.5 sets it out; a native test runs it as its README does.
+    - **Native tests of the core** (`trust-runtime-core`, `sockets::codesys`): each of the 20
+      causes has its code of item 6, a `Connected` block without error answers `ERR_OK`, a
+      connecting one `ERR_SOCK_WOULDBLOCK`, a disabled one `ERR_SOCK_NOTCONNECTED`, and an error
+      outranks the state, a connected block with a failed send answering the failure's code.
+    - **Native tests of the runtime** (`crates/trust-runtime/tests/syssocket.rs`), each taking
+      its expected values from this section, against sockets the test runs on this computer:
+      - a client connects (`ERR_SOCK_WOULDBLOCK`, then `ERR_OK`), sends 10 bytes that the test's
+        server receives whole, and receives the server's reply in order, a read smaller than the
+        reply taking it in parts (items 4 and 7);
+      - a connect to an address that `connect` does not list answers
+        `ERR_SECURITY_CHECKS_FAILED` and the block's link shows `NotAllowed` with the text of §7
+        (§3, §7);
+      - a connect to a port nothing listens on answers `ERR_SOCK_CONNREFUSED`; a peer that closes
+        after sending bytes is answered the bytes first and then `ERR_SOCK_CLOSED` (item 7);
+      - a server binds, listens and accepts two clients with their addresses and ports, a third
+        client is turned away, and the accepted sockets serve and close independently (item 8);
+      - a datagram socket binds, receives a datagram with its sender and sends one to the
+        test's socket, one datagram each (items 4 and 7);
+      - **datagrams wait for `SysSockRecvFrom`** (item 7, D8): two datagrams from two senders, of
+        5 and 6 bytes, that arrive while the program only polls with `SysSockSelect` and sends
+        with `SysSockSendTo` are taken in their order, each with its own bytes, length and sender,
+        and `SOCKET_FIONREAD` gives the length of the oldest; three datagrams that arrive across
+        several polls are taken in their order; with 8 datagrams kept and 4 more waiting in the
+        runtime, polling loses none, the `SysSockSendTo` that follows drops only the datagram its
+        write brings, and the datagrams after it are taken, in order, after the 8; datagrams of
+        3,000 bytes that fill the hold are kept whole, and the one that does not fit is the one
+        dropped, those taken after it intact; a program that reads nothing while 8 are kept can
+        send twice, since the end of its first send calls the block;
+      - **`SysSockSendTo` has the rule of `Comm.UdpSocket`'s send:** for each of an address that
+        `connect` lists, one at a port it does not list, the broadcast address of a network
+        entry (which only an address entry allows) and a host-name entry (which allows no
+        address given as a number), the program's `SysSockSendTo` and its own
+        `Comm.UdpSocket` get the same decision, a refused one is the block's `NotAllowed` with
+        the text of §7, and the call that follows answers it as `ERR_SECURITY_CHECKS_FAILED`
+        (§3 item 1, §6 item 3);
+      - a blocking socket's call is refused with `ERR_NOT_SUPPORTED`, does nothing on the network,
+        and the socket's `LastError` says why in the words of item 5; the same socket works after
+        `SOCKET_FIONBIO`; `SOCKET_MSG_DONTWAIT` makes one call non-blocking (item 5);
+      - `SysSockSelect` reports a socket readable when bytes are held and writable when the
+        send is not busy, answers `ERR_SOCK_TIMEDOUT` without any, and refuses a timeout that
+        waits without end (item 9); it reports a listener readable for a client that connected,
+        sent and left before the program accepted it, which `SysSockAccept` then answers with
+        its bytes (items 8 and 9);
+      - a socket closed frees its slot the scan after, 16 sockets at once are the most, and
+        the 17th answers `ERR_SOCK_NOBUFFER` (item 3);
+      - the library's calls with a handle that is none, a length of 0, a family or protocol that is
+        refused, answer the codes of item 4.

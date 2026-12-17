@@ -102,7 +102,11 @@ impl<'src> Iterator for Lexer<'src> {
 fn malformed_candidate_len(kind: TokenKind, source: &str, consumed: usize) -> Option<usize> {
     if matches!(kind, TokenKind::Ident | TokenKind::Error) {
         let candidate_len = identifier_candidate_len(source);
-        if candidate_len > 0 && !valid_ascii_identifier(&source[..candidate_len]) {
+        let candidate = &source[..candidate_len];
+        if candidate_len > 0
+            && !valid_ascii_identifier(candidate)
+            && !address_width_conversion_name(candidate)
+        {
             return Some(candidate_len);
         }
     }
@@ -163,6 +167,27 @@ fn identifier_candidate_len(source: &str) -> usize {
         }
     }
     end
+}
+
+/// CODESYS's integers as wide as an address (specification 01 section 3, "Implementation
+/// Extensions"), in capitals.
+const ADDRESS_WIDTH_NAMES: [&str; 3] = ["__XINT", "__UXINT", "__XWORD"];
+
+/// Whether `candidate` is the name of a conversion that holds the name of an address-width
+/// integer, which is one identifier despite its double underscore, as CODESYS spells it:
+/// `__XINT_TO_DINT`, `DINT_TO___XINT`, `TO___XINT` (specification 01 section 2). It is `TO_` and
+/// one of the three names, or two parts joined by `_TO_`, each part one of the three names or an
+/// identifier by the rules of [`valid_ascii_identifier`], and at least one part one of the three.
+fn address_width_conversion_name(candidate: &str) -> bool {
+    let upper = candidate.to_ascii_uppercase();
+    let is_address_width = |part: &str| ADDRESS_WIDTH_NAMES.contains(&part);
+    let is_part = |part: &str| is_address_width(part) || valid_ascii_identifier(part);
+    if let Some(target) = upper.strip_prefix("TO_") {
+        return is_address_width(target);
+    }
+    upper.split_once("_TO_").is_some_and(|(source, target)| {
+        is_part(source) && is_part(target) && (is_address_width(source) || is_address_width(target))
+    })
 }
 
 fn valid_ascii_identifier(candidate: &str) -> bool {

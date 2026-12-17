@@ -62,6 +62,8 @@ compared them with the registration, went with that engine. No row below changes
 - [x] `BCD_TO_DST` overloaded BCD conversion
 - [x] `DST_TO_BCD_SRC` typed BCD conversion
 - [x] `TO_BCD_DST` overloaded BCD conversion
+- [x] CODESYS's address-width conversions under every profile (specification 07 §2.11):
+  `SRC_TO___XINT`, `__XINT_TO_DST`, `TO___XINT` and the same for `__UXINT` and `__XWORD`
 
 ## Table 23 - Data Type Conversion of Numeric Data Types
 - [x] LREAL -> {REAL, LINT, DINT, INT, SINT, ULINT, UDINT, UINT, USINT}

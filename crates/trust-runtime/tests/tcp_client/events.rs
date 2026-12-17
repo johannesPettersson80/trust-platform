@@ -4,10 +4,11 @@
 //! with a debugger's control, which takes the events the scans record; the last runs the real
 //! `trust-runtime` and reads its event store with `ctl events`.
 
-use std::net::{Ipv4Addr, Shutdown, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpStream};
 use std::time::Duration;
 
 use serde_json::json;
+use smol_str::SmolStr;
 use trust_runtime::debug::{DebugControl, RuntimeEvent};
 use trust_runtime::value::{Duration as PlcTime, Value};
 use trust_runtime::RestartMode;
@@ -119,6 +120,37 @@ fn a_connection_the_block_closes_and_a_refused_attempt_are_recorded() {
         Some(plc.text("c.LastError").as_str()),
         "the text is LastError"
     );
+}
+
+/// Catches a refused attempt to a name recorded without the address that the name resolved to,
+/// and an attempt to a name that does not resolve given one (§8 item 2): `localhost`, which
+/// `connect` allows through 127.0.0.1 at a port nothing listens on, resolves to 127.0.0.1, which
+/// refuses; a name under `.invalid` never resolves (RFC 6761). Each runs in a runtime of its own,
+/// as the link would count a second failed attempt within the minute.
+#[test]
+fn a_failed_attempt_to_a_name_gives_the_address_it_resolved_to() {
+    let refused = trust_test_support::refused_loopback_port();
+    let port = refused.port();
+    let failed_to = |host: &str, entry: String, cause: &str| {
+        let (mut plc, debug) = plc(&[entry]);
+        plc.set("host", Value::String(SmolStr::new(host)));
+        plc.set("port", Value::UInt(port));
+        plc.set("enable", Value::Bool(true));
+        plc.scan_until("the failure", |plc| plc.word("c.ErrorID").0 == cause);
+        let events = socket_events(&debug);
+        assert_eq!(events.len(), 1, "the failed attempt alone: {events:?}");
+        assert_eq!(
+            (events[0].kind, &events[0].peer),
+            (Kind::Failed, &format!("{host}:{port}"))
+        );
+        events[0].address
+    };
+    assert_eq!(
+        failed_to("localhost", entry(port), "Refused"),
+        Some(SocketAddrV4::new(LOOPBACK, port))
+    );
+    let nowhere = format!("nothing.invalid:{port}");
+    assert_eq!(failed_to("nothing.invalid", nowhere, "CannotResolve"), None);
 }
 
 /// Catches a server's end recorded with another cause or another text than `LastError`'s, a second

@@ -11,7 +11,7 @@
 use trust_hir::{ReferenceSpelling, Type};
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
-use super::{expr, Lowerer, Place};
+use super::{Lowerer, Place};
 use crate::native::types::{Kind, Ty};
 use crate::native::NativeError;
 
@@ -29,17 +29,21 @@ impl Lowerer<'_, '_> {
             target: referenced, ..
         } = self.info(place.ty).kind
             && !matches!(self.info(referenced).kind, Kind::Open { .. })
-            && !expr::is_null(value)
+            && !self.is_null(value)
             && self.is_codesys_reference_to_target(target)
         {
             let reference = self.load(place);
             let variable = self.dereference(&reference, referenced);
             return match self.copied_place(value, referenced)? {
                 Some(source) => self.copy_place(&variable, &source, value),
-                None => self.store(&variable, value),
+                None => {
+                    let class = self.address_width_of(target);
+                    self.store_narrowed(&variable, value, class)
+                }
             };
         }
-        self.store(place, value)
+        let class = self.address_width_of(target);
+        self.store_narrowed(place, value, class)
     }
 
     /// Whether the assignment target `target` is a `REFERENCE TO`, its aliases followed, under the

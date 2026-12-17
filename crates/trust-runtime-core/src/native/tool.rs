@@ -214,23 +214,11 @@ fn instance_reference(image: &Image<'_>, at: Located) -> Result<RefValue, Runtim
     Ok(RefValue {
         area,
         kind: RefValue::INSTANCE,
-        char_index: 0,
+        generation: GENERATION,
         offset,
         extent: Types::of(image)?.get(at.type_index)?.size,
-        generation: GENERATION,
+        position: 0,
     })
-}
-
-/// The bytes of `reference`, laid out as `RefValue` is (specification 44 §7.3).
-fn reference_bytes(reference: &RefValue) -> [u8; 16] {
-    let mut bytes = [0u8; 16];
-    bytes[0] = reference.area;
-    bytes[1] = reference.kind;
-    bytes[2..4].copy_from_slice(&reference.char_index.to_le_bytes());
-    bytes[4..8].copy_from_slice(&reference.offset.to_le_bytes());
-    bytes[8..12].copy_from_slice(&reference.extent.to_le_bytes());
-    bytes[12..16].copy_from_slice(&reference.generation.to_le_bytes());
-    bytes
 }
 
 /// The refusal of a call whose allowance of `allowance` statements is used up, worded as the
@@ -297,7 +285,7 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         };
         let (mask, places) = block.admit(inputs).map_err(MethodCallError::Refused)?;
         // The block lies in the stack area, which no scan uses between scans.
-        if !self.write(AREA_STACK, block.this as usize, &reference_bytes(&this))
+        if !self.write(AREA_STACK, block.this as usize, &this.to_bytes())
             || !self.write(AREA_STACK, block.given.0 as usize, &mask)
         {
             return Err(MethodCallError::Refused(damaged("symbol table")));

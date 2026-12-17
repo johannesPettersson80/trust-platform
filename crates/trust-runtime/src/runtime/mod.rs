@@ -9,6 +9,8 @@ mod builder;
 mod compiled;
 #[cfg(test)]
 mod critical_section_tests;
+mod enip_message_subsystem;
+mod enip_subsystem;
 mod hmi_methods;
 pub(crate) mod hmi_stale;
 mod hmi_subsystem;
@@ -23,6 +25,8 @@ mod opcua_client_subsystem;
 mod openot_alarm_records;
 mod openot_telemetry;
 pub mod program_access;
+mod s7_blocks;
+mod s7_subsystem;
 #[cfg(test)]
 mod safe_state_publish_tests;
 mod socket_subsystem;
@@ -47,7 +51,9 @@ pub use compiled::{
 pub(crate) use hmi_methods::InvocationError;
 pub use metadata::RuntimeMetadata;
 pub use program_access::{Access, Located, PathError, ProgramRead, ProgramWrite, View, Walk};
-pub use socket_subsystem::{new_traffic, LinkView, SharedTraffic, TrafficStore};
+pub use socket_subsystem::{
+    diagnose_link, new_traffic, LinkTimes, LinkView, SharedTraffic, TrafficStore,
+};
 #[cfg(test)]
 pub(crate) use test_fixtures::{bound_runtime, empty_runtime};
 pub use trust_runtime_core::retain::{RestartMode, RetainPolicy};

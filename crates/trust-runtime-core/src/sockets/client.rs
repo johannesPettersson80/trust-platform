@@ -7,16 +7,53 @@
 //! A `Comm.TcpServer` follows the same rules for its sends, its receiving and its writes (§5 item
 //! 4), so [`Client::server`] gives its rules: it listens where a client connects, a client's end
 //! returns it to listening, and its outputs give the connected client's address (§5).
+//!
+//! A `Comm.UdpSocket` follows them too (§6), so [`Client::udp`] gives its rules: it opens a socket
+//! where a client connects, its sends are datagrams of at most 65,507 bytes, a `TxLength` of 0
+//! among them, and its socket's end makes it `Failed` until the socket opens again.
 
 use alloc::string::{String, ToString};
 use core::net::SocketAddrV4;
 
 use super::buffer::OutOfReach;
 use super::cause::{BufferName, Cause, Failure};
+use super::udp::DATAGRAM_MAX;
 
 /// A difference between the requests the block counted and those taken that only counters started
 /// again give: the block's instance was started anew, and its count with it.
 const RESTARTED: u32 = 1 << 20;
+
+/// Which of the Comm library's socket blocks a block is (§2), which its link's name gives (§9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockKind {
+    /// `Comm.TcpClient` (§4).
+    TcpClient,
+    /// `Comm.TcpServer` (§5).
+    TcpServer,
+    /// `Comm.UdpSocket` (§6).
+    UdpSocket,
+}
+
+impl BlockKind {
+    /// The kind its link's name starts with, before the colon (§9): `tcp`, `tcp_server` or `udp`.
+    #[must_use]
+    pub const fn link_kind(self) -> &'static str {
+        match self {
+            Self::TcpClient => "tcp",
+            Self::TcpServer => "tcp_server",
+            Self::UdpSocket => "udp",
+        }
+    }
+
+    /// The kind of the block whose link is named `link` (§9); none for a link of no socket block.
+    #[must_use]
+    pub fn of_link(link: &str) -> Option<Self> {
+        let (kind, _) = link.split_once(':')?;
+        [Self::TcpClient, Self::TcpServer, Self::UdpSocket]
+            .into_iter()
+            .find(|candidate| candidate.link_kind() == kind)
+    }
+}
 
 /// A socket block's state as a link (§9), as `Comm.LinkState` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +66,19 @@ pub enum LinkState {
     Connected,
     /// After a failed attempt, a lost connection or a refusal, until it connects again.
     Failed,
+}
+
+impl LinkState {
+    /// Its name in `Comm.LinkState` (specification 42 §3).
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Disabled => "Disabled",
+            Self::Connecting => "Connecting",
+            Self::Connected => "Connected",
+            Self::Failed => "Failed",
+        }
+    }
 }
 
 /// What the program's calls left in a block, read before a scan (§4 item 1).
@@ -78,8 +128,12 @@ pub enum Event {
     /// A server's port listens for the block: after it started listening or joined a port that
     /// listens, and again after the port failed to listen (§5 item 1).
     Listening,
-    /// The open connection ended, for the failure's cause, having carried the bytes.
+    /// The open connection ended, for the failure's cause, having carried the bytes; a UDP
+    /// socket closed for an error of its own (§6 item 1).
     Ended(Failure, Carried),
+    /// A UDP socket opened, receiving on this address and port: the port the network chose for
+    /// `LocalPort` 0 (§6 item 1).
+    Opened(SocketAddrV4),
     /// Send `id` handed all its bytes to the network.
     Sent(u32),
     /// Send `id` ended with the failure, as the connection ended.
@@ -104,6 +158,14 @@ pub enum Order {
         /// The block's `LocalHost`: an address of the computer, or empty for every interface.
         host: String,
         /// The block's `Port`.
+        port: u16,
+    },
+    /// A UDP socket's order: open a socket on `host` and `port`, closing the socket on another
+    /// address first (§6 item 1).
+    Open {
+        /// The block's `LocalHost`: an address of the computer, or empty for every interface.
+        host: String,
+        /// The block's `LocalPort`; 0 for one the network chooses.
         port: u16,
     },
     /// Close the connection.
@@ -180,8 +242,8 @@ pub struct Client {
     /// An online change came since the last write: the block's buffers are out of reach until
     /// the program calls it again (§4 items 5 and 6).
     changed: bool,
-    /// Whether these are a server's rules (§5).
-    serves: bool,
+    /// Which block's rules these are.
+    kind: BlockKind,
     /// A server's client while its connection is open.
     peer: Option<SocketAddrV4>,
 }
@@ -203,7 +265,7 @@ impl Default for Client {
             error: None,
             latest: None,
             changed: false,
-            serves: false,
+            kind: BlockKind::TcpClient,
             peer: None,
         }
     }
@@ -214,9 +276,29 @@ impl Client {
     #[must_use]
     pub fn server() -> Self {
         Self {
-            serves: true,
+            kind: BlockKind::TcpServer,
             ..Self::default()
         }
+    }
+
+    /// The rules of a `Comm.UdpSocket` (§6).
+    #[must_use]
+    pub fn udp() -> Self {
+        Self {
+            kind: BlockKind::UdpSocket,
+            ..Self::default()
+        }
+    }
+
+    /// Which block's rules these are.
+    #[must_use]
+    pub const fn kind(&self) -> BlockKind {
+        self.kind
+    }
+
+    /// Whether these are a server's rules (§5).
+    fn serves(&self) -> bool {
+        self.kind == BlockKind::TcpServer
     }
 
     /// Whether the program has called the block since the resource started: before its first call
@@ -229,17 +311,19 @@ impl Client {
     /// What the connection is to do after the inputs (§4 item 1): connect while `Enable` is TRUE,
     /// to the new address when `Host` or `Port` changed, and close when `Enable` is FALSE. A change
     /// ends a send in progress with `Aborted`. A server listens instead, `Host` being its
-    /// `LocalHost`, and a change closes its client's connection (§5 items 1 and 2).
+    /// `LocalHost`, and a change closes its client's connection (§5 items 1 and 2). A UDP socket
+    /// opens its socket on its `LocalHost` and `LocalPort` (§6 item 1).
     pub fn order(&mut self, inputs: &Inputs) -> Order {
         let wanted = inputs.enable.then(|| (inputs.host.clone(), inputs.port));
         if wanted == self.target {
             return Order::Keep;
         }
         if self.sending.take().is_some() {
-            self.fail(match (inputs.enable, self.serves) {
+            self.fail(match (inputs.enable, self.kind) {
                 (false, _) => Failure::aborted_by_enable(),
-                (true, false) => Failure::aborted_by_address(),
-                (true, true) => Failure::aborted_by_local_address(),
+                (true, BlockKind::TcpClient) => Failure::aborted_by_address(),
+                (true, BlockKind::TcpServer) => Failure::aborted_by_local_address(),
+                (true, BlockKind::UdpSocket) => Failure::aborted_by_local_port(),
             });
         }
         self.target.clone_from(&wanted);
@@ -248,10 +332,10 @@ impl Client {
         match wanted {
             Some((host, port)) => {
                 self.state = LinkState::Connecting;
-                if self.serves {
-                    Order::Listen { host, port }
-                } else {
-                    Order::Connect { host, port }
+                match self.kind {
+                    BlockKind::TcpClient => Order::Connect { host, port },
+                    BlockKind::TcpServer => Order::Listen { host, port },
+                    BlockKind::UdpSocket => Order::Open { host, port },
                 }
             }
             None => {
@@ -265,24 +349,32 @@ impl Client {
     /// the error; `LastError` keeps its text. A connection's end ends the send in progress with its
     /// cause, whether or not the connection had taken the send (§4 item 4). A server's client
     /// that leaves returns it to listening, with how the connection ended (§5 item 2), and a
-    /// server that listens again after a failure ends the error (§5 item 1).
+    /// server that listens again after a failure ends the error (§5 item 1). A UDP socket that
+    /// opens is connected, as a connection that opens (§6 item 1, §9).
     pub fn note(&mut self, event: Event) {
         match event {
             Event::Connected(ends) if self.target.is_some() => {
                 self.connected = true;
                 self.state = LinkState::Connected;
                 self.error = None;
-                self.peer = self.serves.then_some(ends.peer);
+                self.peer = self.serves().then_some(ends.peer);
+            }
+            Event::Opened(_) if self.target.is_some() => {
+                self.connected = true;
+                self.state = LinkState::Connected;
+                self.error = None;
             }
             // A server's listening fails only for its blocks without a client (§5 item 1).
-            Event::Failed(failure) if self.target.is_some() && !(self.serves && self.connected) => {
+            Event::Failed(failure)
+                if self.target.is_some() && !(self.serves() && self.connected) =>
+            {
                 self.down(LinkState::Failed, failure);
             }
             Event::Ended(failure, _) if self.target.is_some() => {
                 if self.shown_connected {
                     self.unseen_end = Some(failure.clone());
                 }
-                let state = if self.serves {
+                let state = if self.serves() {
                     LinkState::Connecting
                 } else {
                     LinkState::Failed
@@ -291,7 +383,7 @@ impl Client {
             }
             // The port listens again after it failed: the failure ends (§5 item 1). A client's end
             // keeps its error until the next client (§5 item 2).
-            Event::Listening if self.serves && self.state == LinkState::Failed => {
+            Event::Listening if self.serves() && self.state == LinkState::Failed => {
                 self.state = LinkState::Connecting;
                 self.error = None;
             }
@@ -310,8 +402,9 @@ impl Client {
 
     /// Takes the block's next send request, if it noted one, and checks it in the order of §4
     /// item 4: a send in progress, no open connection, a `TxBuffer` out of reach, a `TxLength`
-    /// larger than `TxBuffer`, whose elements `tx` counts once the first two checks passed. A
-    /// refusal shows at the next write. A request that finds the connection ended since a write
+    /// larger than `TxBuffer`, whose elements `tx` counts once the first two checks passed; for a
+    /// UDP socket then a `TxLength` larger than a datagram carries (§6 item 3). A refusal shows at
+    /// the next write. A request that finds the connection ended since a write
     /// that showed it open ends with the end's cause instead of `NotConnected`. After an online
     /// change, the requests wait until the program calls the block again, which binds its buffers
     /// (§4 items 5 and 6).
@@ -345,6 +438,9 @@ impl Client {
                 Ok(len) if length > len => {
                     Some(Failure::tx_length_too_large(inputs.tx_length, len))
                 }
+                Ok(_) if self.kind == BlockKind::UdpSocket && inputs.tx_length > DATAGRAM_MAX => {
+                    Some(Failure::datagram_too_large(inputs.tx_length))
+                }
                 Ok(_) => None,
             }
         };
@@ -352,7 +448,8 @@ impl Client {
             self.fail(refusal);
             return Some(Request::Settled);
         }
-        if inputs.tx_length == 0 {
+        // A UDP socket sends a datagram without bytes, as UDP allows (§6 item 3).
+        if inputs.tx_length == 0 && self.kind != BlockKind::UdpSocket {
             self.done = true;
             self.error = None;
             return Some(Request::Settled);
@@ -448,3 +545,5 @@ impl Client {
 mod server_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod udp_tests;

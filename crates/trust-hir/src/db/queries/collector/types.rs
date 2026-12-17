@@ -266,6 +266,7 @@ impl SymbolCollector<'_> {
         range: Option<TextRange>,
     ) -> SemanticOutcome<TypeId> {
         self.import_project_type(&qualified_name_string(parts))
+            .or_else(|| self.standard_library_block(parts))
             .unwrap_or_else(|| SemanticOutcome::Unknown {
                 name: qualified_name_from_parts(parts),
                 range,

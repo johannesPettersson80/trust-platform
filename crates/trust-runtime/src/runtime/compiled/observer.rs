@@ -17,10 +17,13 @@ use trust_runtime_services::live_values::io_snapshot::value_type_name;
 use trust_runtime_services::runner::TaskDescriptor;
 
 use super::super::ads_subsystem::AdsSubsystem;
+use super::super::enip_message_subsystem::EnipMessageSubsystem;
+use super::super::enip_subsystem::EnipSubsystem;
 use super::super::io_subsystem::IoDriverEntry;
 use super::super::link_subsystem::{LinkSources, LinkSubsystem};
 use super::super::metrics_subsystem::MetricsSubsystem;
 use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
+use super::super::s7_subsystem::S7Subsystem;
 use super::super::socket_subsystem::{SocketSubsystem, Written};
 use super::process_io::lock_drivers;
 use super::tags::{apply_input_tags, capture_output_tags, ExtraImages, TagLink};
@@ -47,6 +50,10 @@ pub(super) struct HostedCompiledScan<'a> {
     /// outputs leave it after its scan.
     pub(super) ads: &'a mut AdsSubsystem,
     pub(super) opcua: &'a mut OpcUaClientSubsystem,
+    /// The EtherNet/IP connections and the program's `Comm.EnipMessage` blocks (specification 50);
+    /// none in a replay, which has no network.
+    pub(super) enip: Option<&'a mut EnipSubsystem>,
+    pub(super) enip_messages: Option<&'a mut EnipMessageSubsystem>,
     /// The MQTT tags and the extra image bytes they lie in.
     pub(super) tags: &'a [TagLink],
     pub(super) extra: &'a Mutex<ExtraImages>,
@@ -77,6 +84,9 @@ pub(super) struct HostedCompiledScan<'a> {
     /// The program's socket blocks (specification 49); none in a replay, which has no
     /// network (specification 49 §11).
     pub(super) sockets: Option<&'a mut SocketSubsystem>,
+    /// The program's S7 connections (specification 51), whose values reach the program after its
+    /// inputs and leave it after its scan; none in a replay, which has no network.
+    pub(super) s7: Option<&'a mut S7Subsystem>,
     pub(super) drivers: &'a Mutex<Vec<IoDriverEntry>>,
     /// The bytes of the input image, the MQTT tags' included, which a link's test reads into.
     pub(super) input_len: usize,
@@ -367,6 +377,27 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 apply_input_tags(self.tags, self.extra, variables)?;
                 self.ads.apply_inputs_compiled(variables, now_ms)?;
                 self.opcua.apply_inputs_compiled(variables, now_ms)?;
+                // The S7 points' values and qualities reach the program, its `Comm.S7Get` and
+                // `Comm.S7Put` blocks take their requests and show what ended, and what the
+                // connections recorded goes into the event store (specification 51 §5 item 3, §6,
+                // §8 item 2). A recording keeps what the runtime wrote into the globals and the
+                // blocks as changes of this cycle (§12).
+                if let Some(s7) = self.s7.as_deref_mut() {
+                    let mut recordings = recordings(&mut self.trace, &mut self.flight);
+                    let written = s7.apply_inputs(variables, !recordings.is_empty())?;
+                    record_link_writes(&mut recordings, &written, &*variables);
+                    s7.apply_blocks(&mut Access(variables), !recordings.is_empty());
+                    record_link_writes(&mut recordings, &s7.take_written(), &*variables);
+                    let records = s7.take_records();
+                    if let Some(debug) = &self.debug {
+                        for record in records {
+                            debug.push_runtime_event(RuntimeEvent::S7 {
+                                record: Box::new(record),
+                                time: now,
+                            });
+                        }
+                    }
+                }
                 // The program's socket blocks take what their connections did and the
                 // bytes that arrived before the program runs (specification 49, §4 item 2), and
                 // what their links recorded goes into the event store (§8 item 2). A recording
@@ -385,6 +416,34 @@ impl CycleHooks for HostedCompiledScan<'_> {
                         }
                     }
                 }
+                // The EtherNet/IP connections give their values and qualities to the program's
+                // globals, and its `Comm.EnipMessage` blocks start and finish their messages
+                // (specification 50 §5 item 4, §6); what their links recorded goes into the event
+                // store (§8 item 2). A recording keeps what the runtime wrote into the globals and
+                // the blocks as changes of this cycle (§10).
+                let mut enip_records = Vec::new();
+                {
+                    let mut recordings = recordings(&mut self.trace, &mut self.flight);
+                    if let Some(enip) = self.enip.as_deref_mut() {
+                        let written =
+                            enip.apply_inputs_compiled(variables, !recordings.is_empty())?;
+                        record_link_writes(&mut recordings, &written, &*variables);
+                        enip_records.extend(enip.take_records());
+                    }
+                    if let Some(messages) = self.enip_messages.as_deref_mut() {
+                        messages.apply(&mut Access(variables), !recordings.is_empty());
+                        record_link_writes(&mut recordings, &messages.take_written(), &*variables);
+                        enip_records.extend(messages.take_records());
+                    }
+                }
+                if let Some(debug) = &self.debug {
+                    for record in enip_records {
+                        debug.push_runtime_event(RuntimeEvent::Enip {
+                            record: Box::new(record),
+                            time: now,
+                        });
+                    }
+                }
                 // The program's `Comm.Link` blocks show their links before the program runs
                 // (specification 42, §4), and a recording keeps what the runtime wrote into them
                 // as changes of this cycle (§4 item 10).
@@ -397,6 +456,9 @@ impl CycleHooks for HostedCompiledScan<'_> {
                             ads: &*self.ads,
                             opcua: &*self.opcua,
                             sockets: self.sockets.as_deref(),
+                            s7: self.s7.as_deref(),
+                            enip: self.enip.as_deref(),
+                            enip_messages: self.enip_messages.as_deref(),
                             input_len: self.input_len,
                         },
                         i64::try_from(now_ms).unwrap_or(i64::MAX),
@@ -412,7 +474,13 @@ impl CycleHooks for HostedCompiledScan<'_> {
             }
             CompiledAccessPoint::BeforeOutputs => {
                 capture_output_tags(self.tags, self.extra, variables)?;
+                if let Some(s7) = self.s7.as_deref_mut() {
+                    s7.capture_outputs(&*variables);
+                }
                 self.ads.capture_outputs_compiled(variables, now_ms)?;
+                if let Some(enip) = self.enip.as_deref_mut() {
+                    enip.capture_outputs_compiled(variables)?;
+                }
                 self.opcua.capture_outputs_compiled(variables, now_ms)
             }
             CompiledAccessPoint::CycleStart | CompiledAccessPoint::HoldEnd => Ok(()),

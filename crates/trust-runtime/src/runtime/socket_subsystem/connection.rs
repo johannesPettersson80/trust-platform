@@ -1,5 +1,5 @@
 //! One `Comm.TcpClient`'s connection, a task of the runtime's network thread (specification 49 §4,
-//! §10 item 1). It checks the block's address against `[runtime.sockets]` and resolves a name
+//! §10 item 1); a `Comm.UdpSocket`'s socket is one too (`datagrams`). It checks the block's address against `[runtime.sockets]` and resolves a name
 //! (§3), connects within `Timeout`, and connects again `RetryTime` after a failed attempt or a lost
 //! connection. It hands each send to the network and keeps the bytes that arrive for the block.
 //! The scan gives it its orders and takes what it did, and never waits for the network. Closing it
@@ -24,16 +24,20 @@ use tokio::time::Instant;
 use trust_runtime_core::sockets::cause::Failure;
 use trust_runtime_core::sockets::client::{Carried, Ends, Event};
 use trust_runtime_core::sockets::traffic::{Bytes, Direction, Limits};
+use trust_runtime_core::sockets::udp::Sources;
 use trust_runtime_core::sockets::{AddressCheck, NameCheck, SocketAllowList};
 
 use super::os_errors::{self, Doing};
 use super::tcp_options;
 use super::traffic::{utc_us, Happened};
+use super::turn::{Attempt, Open, Turn};
 
+mod datagrams;
 mod listener;
 #[cfg(test)]
 mod tests;
 
+use self::datagrams::{Datagram, Outgoing};
 pub(super) use self::listener::Listeners;
 
 /// The most received bytes a connection keeps that its block has not taken. Past it the connection
@@ -150,6 +154,11 @@ struct Waiting {
     host: String,
     port: u16,
     from: std::time::Instant,
+    /// The block's turn, which its attempts take (§8 item 4).
+    turn: Arc<Turn>,
+    /// The task opens a UDP socket on `host`, a `LocalHost`, and `port`, a `LocalPort`, instead of
+    /// connecting to them (§6 item 1).
+    socket: bool,
 }
 
 struct Shared {
@@ -174,6 +183,15 @@ struct State {
     happened: Vec<Happened>,
     /// The bytes that arrived, in order, which the block has not taken.
     incoming: VecDeque<u8>,
+    /// A UDP socket: the send the scan handed over, until the socket takes it.
+    outgoing_datagram: Option<Outgoing>,
+    /// A UDP socket: the datagrams that arrived, in order, which the block has not taken, and the
+    /// bytes they hold (§6 item 2).
+    datagrams: VecDeque<Datagram>,
+    datagram_bytes: usize,
+    /// A UDP socket: the destinations its sends reached by a name and the senders of the
+    /// datagrams it took, from its opening to its close (§6 items 2 and 3).
+    sources: Sources,
     /// The bytes the open connection, or the last one, carried each way (§8 item 2).
     carried: Carried,
     /// When the next attempt comes, after a failed attempt or an end (§9).
@@ -220,6 +238,7 @@ impl State {
                 cycle,
                 ends,
                 data: data.to_vec(),
+                datagram: false,
             },
             utc_us(),
         ));
@@ -245,6 +264,10 @@ impl Shared {
                 outgoing: None,
                 happened: Vec::new(),
                 incoming: VecDeque::new(),
+                outgoing_datagram: None,
+                datagrams: VecDeque::new(),
+                datagram_bytes: 0,
+                sources: Sources::default(),
                 carried: Carried::default(),
                 next_attempt: None,
                 port_wake: None,
@@ -305,13 +328,14 @@ impl Shared {
 
 impl Connection {
     /// Starts connecting to `host` and `port` with `timing`, as `allow` allows, as a task of the
-    /// network thread.
+    /// network thread, whose attempts take the block's `turn` (§8 item 4).
     pub(super) fn open(
         network: &mut Network,
         host: &str,
         port: u16,
         timing: Timing,
         allow: &Arc<AllowList>,
+        turn: &Arc<Turn>,
     ) -> Self {
         let mut connection = Self {
             shared: Arc::new(Shared::new(timing, Arc::clone(&network.cycle))),
@@ -319,6 +343,8 @@ impl Connection {
                 host: host.to_string(),
                 port,
                 from: std::time::Instant::now(),
+                turn: Arc::clone(turn),
+                socket: false,
             }),
         };
         connection.start(network, allow);
@@ -345,12 +371,21 @@ impl Connection {
             return;
         };
         match network.runtime() {
+            Ok(runtime) if waiting.socket => {
+                runtime.spawn(datagrams::run(
+                    Arc::clone(&self.shared),
+                    waiting.host,
+                    waiting.port,
+                    Arc::clone(allow),
+                ));
+            }
             Ok(runtime) => {
                 runtime.spawn(run(
                     Arc::clone(&self.shared),
                     waiting.host,
                     waiting.port,
                     Arc::clone(allow),
+                    waiting.turn,
                 ));
             }
             Err(error) => {
@@ -423,7 +458,7 @@ impl Connection {
             .into_iter()
             .filter_map(|happened| match happened {
                 Happened::Event(event, _) => Some(event),
-                Happened::Bytes(..) | Happened::TurnedAway(..) => None,
+                Happened::Bytes(..) | Happened::TurnedAway(..) | Happened::Dropped(..) => None,
             })
             .collect()
     }
@@ -484,8 +519,9 @@ impl Drop for Connection {
 
 /// The connection's task: an attempt, the exchange while it is open, and `RetryTime` before the
 /// next attempt, until the scan closes it. The next attempt comes when the failed attempt or the
-/// end said it would (§9).
-async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>) {
+/// end said it would (§9). Each attempt takes the block's `turn`, so that it never overlaps the
+/// test connection of the block's diagnosis (§8 item 4).
+async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>, turn: Arc<Turn>) {
     let mut lookup = Lookup::default();
     loop {
         // While the debugger holds the program, what the connection did waits for the scan after
@@ -494,23 +530,34 @@ async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>
         if !shared.room().await {
             return;
         }
+        // While the block's diagnosis runs, the attempt waits for it to end (§8 item 4).
+        let attempt = tokio::select! {
+            () = shared.closed() => return,
+            attempt = turn.attempt() => attempt,
+        };
         let Some(timing) = shared.next_timing() else {
             return;
         };
         let allowed = allow.current();
-        let attempt = tokio::select! {
+        let reached = tokio::select! {
             () = shared.closed() => return,
-            attempt = connect(&host, port, &timing, &allowed, &mut lookup) => attempt,
+            reached = connect(&host, port, &timing, &allowed, &mut lookup) => reached,
         };
-        let next = match attempt {
+        let next = match reached {
             Ok((stream, reached)) => {
                 let silence = tcp_options::silence(timing.keep_alive);
-                match exchange(&shared, stream, reached, (&host, port), silence).await {
+                let Some(begun) = begin(&shared, stream, reached, Some(attempt)) else {
+                    return;
+                };
+                match exchange(&shared, begun, (&host, port), silence).await {
                     Some(next) => next,
                     None => return,
                 }
             }
-            Err(failure) => shared.lock().down(Event::Failed(failure)),
+            Err(failure) => {
+                drop(attempt);
+                shared.lock().down(Event::Failed(failure))
+            }
         };
         tokio::select! {
             () = shared.closed() => return,
@@ -523,7 +570,8 @@ async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>
 /// addresses `allow` lets the block reach, each tried in turn until one connects. The connection
 /// sends a PLC protocol's requests at once, without waiting to gather more (§4 item 4), and its
 /// keep-alive and its limit for unacknowledged bytes make a dead peer show (§8 item 6). The open
-/// connection comes with the address and port it reached.
+/// connection comes with the address and port it reached, a failure with the one it tried last
+/// (§8 item 2).
 async fn connect(
     host: &str,
     port: u16,
@@ -547,14 +595,10 @@ async fn connect(
                 };
             }
             Some(Err(error)) => {
-                failure = Some(os_errors::connect_failure(
-                    &error,
-                    host,
-                    port,
-                    &timing.timeout_text,
-                ));
+                let tried = os_errors::connect_failure(&error, host, port, &timing.timeout_text);
+                failure = Some(tried.at(to));
             }
-            None => return Err(Failure::no_answer(host, port, &timing.timeout_text)),
+            None => return Err(Failure::no_answer(host, port, &timing.timeout_text).at(to)),
         }
     }
     Err(failure.unwrap_or_else(|| Failure::cannot_resolve(host)))
@@ -657,35 +701,70 @@ struct Sending {
     sent: usize,
 }
 
-/// Runs an open connection to `host` and `port`, which reached `peer`, until it ends: its reads
-/// and its sends, side by side, counting the bytes each way (§8 item 2). A peer that answered
-/// nothing for `silence` lost it (§8 item 6). None when the scan closed it; when it ended
-/// otherwise, the time of the next attempt.
-async fn exchange(
+/// A connection that has begun for its block, which shows it open: [`exchange`] runs it. A
+/// client's connection holds the turn of the attempt that opened it, which its block's turn counts
+/// open until it closes (§8 item 4).
+struct Begun<'a> {
+    ends: Ends,
+    opened: Option<Open<'a>>,
+    reader: OwnedReadHalf,
+    writer: OwnedWriteHalf,
+}
+
+/// Begins the connection `stream`, which reached `peer`, for the block of `shared`: the block shows
+/// it open at once, and the bytes of its last connection that the program has not taken are
+/// dropped (§4 item 3). A client's connection comes with the `attempt` that opened it. None when
+/// the scan closed the block.
+fn begin<'a>(
     shared: &Shared,
     stream: TcpStream,
     peer: SocketAddrV4,
-    (host, port): (&str, u16),
-    silence: Duration,
-) -> Option<std::time::Instant> {
+    attempt: Option<Attempt<'a>>,
+) -> Option<Begun<'a>> {
     let local = match stream.local_addr() {
         Ok(SocketAddr::V4(local)) => Some(local),
         _ => None,
     };
     let ends = Ends { local, peer };
-    let (mut reader, mut writer) = stream.into_split();
-    {
-        let mut state = shared.lock();
-        if state.closing {
-            return None;
-        }
-        state.open = true;
-        // A write never gives the bytes of two connections: those of the last one that the block
-        // has not taken are dropped (§4 item 3).
-        state.incoming.clear();
-        state.carried = Carried::default();
-        state.event(Event::Connected(ends));
+    // A client's diagnosis sees the connection open, and tests no port beside it, until it
+    // closes (§8 item 4).
+    let opened = attempt.map(|attempt| attempt.opened(peer));
+    let (reader, writer) = stream.into_split();
+    let mut state = shared.lock();
+    if state.closing {
+        return None;
     }
+    state.open = true;
+    // A write never gives the bytes of two connections: those of the last one that the block has
+    // not taken are dropped (§4 item 3).
+    state.incoming.clear();
+    state.carried = Carried::default();
+    state.event(Event::Connected(ends));
+    drop(state);
+    Some(Begun {
+        ends,
+        opened,
+        reader,
+        writer,
+    })
+}
+
+/// Runs the connection that `begun` began to `host` and `port` until it ends: its reads and its
+/// sends, side by side, counting the bytes each way (§8 item 2). A peer that answered nothing for
+/// `silence` lost it (§8 item 6). None when the scan closed it; when it ended otherwise, the time
+/// of the next attempt.
+async fn exchange(
+    shared: &Shared,
+    begun: Begun<'_>,
+    (host, port): (&str, u16),
+    silence: Duration,
+) -> Option<std::time::Instant> {
+    let Begun {
+        ends,
+        opened,
+        mut reader,
+        mut writer,
+    } = begun;
     let mut buffer = vec![0u8; CHUNK];
     let mut sending: Option<Sending> = None;
     let ended = loop {
@@ -710,6 +789,7 @@ async fn exchange(
             }
         };
         let Some(room) = room else {
+            drop(opened);
             linger(reader, writer).await;
             return None;
         };
@@ -768,7 +848,10 @@ async fn exchange(
         state.event(Event::SendFailed(id, ended.clone()));
     }
     let carried = state.carried;
-    Some(state.down(Event::Ended(ended, carried)))
+    let next = state.down(Event::Ended(ended, carried));
+    drop(state);
+    drop(opened);
+    Some(next)
 }
 
 /// A count of bytes as the counters of a connection keep it.

@@ -1,7 +1,8 @@
 // Layout components: panel, group, line and page button (§5.2).
 
+import { buttonLines } from "../controlLabels";
 import { fitWidth } from "../format";
-import type { HmiObjectModel } from "../model";
+import type { DrawFrame, HmiObjectModel } from "../model";
 import { card, token } from "../parts";
 import { el, SvgNode, text } from "../svg";
 
@@ -71,27 +72,32 @@ export function drawLine(object: HmiObjectModel): SvgNode {
   ]);
 }
 
-/** A page button: a pill with its label; its click names the page (§5.4). */
-export function drawPageButton(object: HmiObjectModel): SvgNode {
+/** A page button: a pill with its label; its click names the page (§5.4). On a phone display the
+ * label wraps and the button has grown to hold its lines (§4 item 5). */
+export function drawPageButton(object: HmiObjectModel, frame?: DrawFrame): SvgNode {
   const [width, height] = object.size;
   const label = object.text ?? object.label ?? object.click?.page ?? "";
+  const lines = frame?.phone ? buttonLines(object, width, (words) => words) : [fitWidth(label, width - 24, 15, 600)];
+  const first = height / 2 + 5 - ((lines.length - 1) * 20) / 2;
   return el("g", { class: "hmi-object hmi-page-button" }, [
     el("rect", {
       x: 0.5,
       y: 0.5,
       width: width - 1,
       height: height - 1,
-      rx: (height - 1) / 2,
+      rx: frame?.phone ? Math.min((height - 1) / 2, 22) : (height - 1) / 2,
       fill: token("raised"),
       stroke: token("border"),
     }),
-    text(fitWidth(label, width - 24, 15, 600), {
-      x: width / 2,
-      y: height / 2 + 5,
-      fill: token("text"),
-      "font-size": 15,
-      "font-weight": 600,
-      "text-anchor": "middle",
-    }),
+    ...lines.map((line, index) =>
+      text(line, {
+        x: width / 2,
+        y: first + index * 20,
+        fill: token("text"),
+        "font-size": 15,
+        "font-weight": 600,
+        "text-anchor": "middle",
+      }),
+    ),
   ]);
 }

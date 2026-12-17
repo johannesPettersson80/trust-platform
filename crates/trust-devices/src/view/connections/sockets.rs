@@ -14,7 +14,7 @@ use crate::topology::Endpoint;
 use crate::view::types::Row;
 
 /// The protocols of the program's socket blocks (specification 42 §2).
-const SOCKET_PROTOCOLS: [&str; 2] = ["tcp", "tcp_server"];
+const SOCKET_PROTOCOLS: [&str; 3] = ["tcp", "tcp_server", "udp"];
 
 /// The link of a socket block's connection, which `Comm.Link` takes and whose traffic its
 /// inspector's `Traffic` opens (`tcp:Main.Scale`); none for a connection that is no socket block.
@@ -56,7 +56,8 @@ pub(super) fn rows(endpoint: &Endpoint) -> Vec<Row> {
 
 /// The rows of the link's counters, which `count` gives by their names in the `live` payload
 /// (specification 49 §8 item 7): `Connections` and `Failures`; `Bytes`, what its connections
-/// carried each way in the units of its `Detail` (§9); and `Last in` and `Last out`, when bytes
+/// carried each way in the units of its `Detail` (§9); `Dropped`, the datagrams a UDP socket
+/// dropped, for the socket that gives them; and `Last in` and `Last out`, when bytes
 /// last went each way in UTC, once they went that way. A time takes the whole width, as the column
 /// of values is narrower than it, so that it is not broken at a hyphen.
 fn counters(count: impl Fn(&str) -> Option<u64>) -> Vec<Row> {
@@ -74,6 +75,9 @@ fn counters(count: impl Fn(&str) -> Option<u64>) -> Vec<Row> {
             texts::ROW_BYTES,
             texts::carried(&bytes(bytes_in), &bytes(bytes_out)),
         ));
+    }
+    if let Some(dropped) = count("dropped") {
+        rows.push(row(texts::ROW_DROPPED, dropped.to_string()));
     }
     for (label, field) in [
         (texts::ROW_LAST_IN, "last_in_us"),

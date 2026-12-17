@@ -2,18 +2,19 @@
 //! "Program socket blocks"): each block's link as of the program's last scan, stopped once the
 //! program stops, and the blocks of a changed program from its first scan.
 
-use std::net::TcpListener;
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use trust_runtime_core::sockets::cause::Cause;
-use trust_runtime_core::sockets::client::LinkState;
+use trust_runtime_core::sockets::client::{BlockKind, LinkState};
 use trust_runtime_core::sockets::history::Counts;
 use trust_runtime_core::sockets::{ConnectEntry, SocketAllowList};
 
 use super::{ALARM, COMM};
 use crate::harness::TestHarness;
-use crate::runtime::{new_traffic, LinkView, SharedTraffic};
+use crate::runtime::socket_subsystem::traffic::utc_us;
+use crate::runtime::{new_traffic, LinkTimes, LinkView, SharedTraffic};
 
 /// How long a client may take to connect to a listener of this computer.
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
@@ -57,13 +58,17 @@ fn client(target: Option<u16>, state: LinkState, detail: &str) -> LinkView {
     LinkView {
         link: "tcp:P1.c".into(),
         path: "P1.c".into(),
-        serves: false,
+        kind: BlockKind::TcpClient,
         target: target.map(|port| ("127.0.0.1".to_string(), port)),
+        remote: None,
+        answers: false,
         state: Some(state),
         last_error: String::new(),
         cause: Cause::None,
         detail: detail.to_string(),
         counts: Counts::default(),
+        times: None,
+        open: None,
     }
 }
 
@@ -72,13 +77,17 @@ fn server() -> LinkView {
     LinkView {
         link: "tcp_server:P1.s".into(),
         path: "P1.s".into(),
-        serves: true,
+        kind: BlockKind::TcpServer,
         target: None,
+        remote: None,
+        answers: false,
         state: Some(LinkState::Disabled),
         last_error: String::new(),
         cause: Cause::None,
         detail: String::new(),
         counts: Counts::default(),
+        times: None,
+        open: None,
     }
 }
 
@@ -115,6 +124,8 @@ fn the_scans_show_each_blocks_link_and_a_stop_shows_it_stopped() {
         [client(None, LinkState::Disabled, ""), server()]
     );
 
+    // The clock counts whole milliseconds, so a time it gives may be up to 1 ms before the event.
+    let before_us = utc_us() - 1_000;
     harness.cycle();
     let attempt = views(&store);
     assert_eq!(
@@ -140,12 +151,27 @@ fn the_scans_show_each_blocks_link_and_a_stop_shows_it_stopped() {
         thread::sleep(Duration::from_millis(10));
         harness.cycle();
     };
-    // Its one connection counts (specification 49 §8 item 7); no bytes went yet.
+    let after_us = utc_us();
+    // Its one connection counts (specification 49 §8 item 7); no bytes went yet. It has the
+    // block's default times, a `Timeout` of 5 s and a `KeepAlive` of 30 s (§4 item 1, §8 item 6),
+    // and opened to the listener after the attempt started.
+    let opened = connected[0].open.expect("the open connection");
+    assert_eq!(opened.0, SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+    assert!(
+        (before_us..=after_us).contains(&opened.1),
+        "{opened:?} opened outside {before_us}..={after_us}"
+    );
     let open = LinkView {
         counts: Counts {
             connections: 1,
             ..Counts::default()
         },
+        times: Some(LinkTimes {
+            timeout_ms: 5_000,
+            timeout: "T#5s".to_string(),
+            keep_alive: Some("T#30s".to_string()),
+        }),
+        open: Some(opened),
         ..client(
             Some(port),
             LinkState::Connected,
@@ -155,8 +181,10 @@ fn the_scans_show_each_blocks_link_and_a_stop_shows_it_stopped() {
     assert_eq!(connected, [open.clone(), server()]);
 
     harness.runtime_mut().close_sockets();
+    // The stop closed the connection, and keeps the times.
     let stopped = |view: LinkView| LinkView {
         state: None,
+        open: None,
         ..view
     };
     assert_eq!(views(&store), [stopped(open.clone()), stopped(server())]);

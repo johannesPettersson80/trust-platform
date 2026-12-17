@@ -20,28 +20,22 @@ fn context() -> Cx {
 }
 
 /// The fault and its numbers of a dereference as `T` of the reference to the code units of
-/// `WideTexts::text` from its unit `char_index`.
-fn deref_outcome<T: Plain>(char_index: u16) -> (u32, [i64; 3]) {
+/// `WideTexts::text` from its unit `position`.
+fn deref_outcome<T: Plain>(position: u32) -> (u32, [i64; 3]) {
     let mut words = [0u64; 2];
     let mut cx = context();
     cx.set_area(AREA_GLOBALS, words.as_mut_ptr().cast(), 16);
     let result = run(&raw mut cx, |cx, areas| {
         let texts: &WideTexts = areas.view(cx, AREA_GLOBALS)?;
         let units = areas.refer_text_units(cx, texts.text.view(), 0)?;
-        let _: &T = areas.deref(
-            cx,
-            &RefValue {
-                char_index,
-                ..units
-            },
-        )?;
+        let _: &T = areas.deref(cx, &RefValue { position, ..units })?;
         Ok(())
     });
     (result, cx.fault.detail)
 }
 
 /// A `WSTRING`'s code units are named by a reference to the whole string, its length and its
-/// units, from the unit `char_index` (specification 44 §7.3): `text`, a `WSTRING[4]` after a 2-byte
+/// units, from the unit `position` (specification 44 §7.3): `text`, a `WSTRING[4]` after a 2-byte
 /// `count`, lies at offset 2 and spans 2 + 2 × 4 = 10 bytes. A `WORD` from unit 0 or unit 3 is
 /// reached through it; a byte (alignment 1, 8 bytes from unit 0), a `DWORD` (alignment 4) and two
 /// `WORD`s from unit 3 (2 bytes left there, 4 asked for) are refused with `TypeMismatch`, the bytes
@@ -60,7 +54,7 @@ fn a_reference_to_a_wide_strings_units_names_the_string_and_reaches_a_word() {
             RefValue {
                 area: AREA_GLOBALS,
                 kind: RefValue::TEXT_UNITS,
-                char_index: 0,
+                position: 0,
                 offset: 2,
                 extent: 10,
                 generation: 1,
@@ -71,7 +65,7 @@ fn a_reference_to_a_wide_strings_units_names_the_string_and_reaches_a_word() {
         let fourth: &Cell<u16> = areas.deref(
             cx,
             &RefValue {
-                char_index: 3,
+                position: 3,
                 ..units
             },
         )?;
@@ -105,10 +99,7 @@ fn a_word_written_through_the_reference_sets_the_length_of_the_wide_text() {
     let result = run(&raw mut cx, |cx, areas| {
         let texts: &WideTexts = areas.view(cx, AREA_GLOBALS)?;
         let units = areas.refer_text_units(cx, texts.text.view(), 0)?;
-        let at = |char_index: u16| RefValue {
-            char_index,
-            ..units
-        };
+        let at = |position: u32| RefValue { position, ..units };
         let first: &Cell<u16> = areas.deref(cx, &at(0))?;
         first.set(0x48);
         areas.bytes_written(cx, &at(0), 2)?;
@@ -141,16 +132,16 @@ fn a_word_written_through_the_reference_sets_the_length_of_the_wide_text() {
 
 /// The fault and its numbers of a reference to the code units of `WideTexts::text`, a `WSTRING[4]`,
 /// from its unit `first`, and the reference's index when it is taken.
-fn refer_outcome(first: i64) -> (u32, [i64; 3], u16) {
+fn refer_outcome(first: i64) -> (u32, [i64; 3], u32) {
     let mut words = [0u64; 2];
     let mut cx = context();
     cx.set_area(AREA_GLOBALS, words.as_mut_ptr().cast(), 16);
-    let mut index = u16::MAX;
+    let mut index = u32::MAX;
     let result = run(&raw mut cx, |cx, areas| {
         let texts: &WideTexts = areas.view(cx, AREA_GLOBALS)?;
         index = areas
             .refer_text_units(cx, texts.text.view(), first)?
-            .char_index;
+            .position;
         Ok(())
     });
     (result, cx.fault.detail, index)
@@ -165,6 +156,6 @@ fn a_reference_to_a_wide_strings_unit_names_it_from_zero_within_the_capacity() {
     assert_eq!(refer_outcome(0), (0, [0, 0, 0], 0));
     assert_eq!(refer_outcome(3), (0, [0, 0, 0], 3));
     let out = FaultCode::IndexOutOfBounds as u32;
-    assert_eq!(refer_outcome(-1), (out, [-1, 0, 3], u16::MAX));
-    assert_eq!(refer_outcome(4), (out, [4, 0, 3], u16::MAX));
+    assert_eq!(refer_outcome(-1), (out, [-1, 0, 3], u32::MAX));
+    assert_eq!(refer_outcome(4), (out, [4, 0, 3], u32::MAX));
 }

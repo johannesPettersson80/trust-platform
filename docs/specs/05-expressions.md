@@ -135,7 +135,10 @@ magnitude, and two bit-string operands participate in `+ - * /` as unsigned
 magnitudes whose result carries the wider operand's width (wrapping like the
 vendor toolchain). Integer/real combinations that can lose accuracy, mixed
 integer/bit-string *arithmetic* (`INT + UINT`, `WORD + INT`), and MOD on
-bit-strings still require explicit conversion. Representable untyped numeric
+bit-strings still require explicit conversion. A store of an integer as a bit string of its width,
+or of a bit string as an integer of its width (`UINT := WORD`, `WORD := INT`), in an assignment or as
+a call's argument, keeps the bits, as the explicit conversion does (DEV-037); a store between other
+widths is a warning that the build does not compile yet (specification 44, NX-09). Representable untyped numeric
 literals are contextualized to the other typed operand.
 
 ## 4. Operator Categories

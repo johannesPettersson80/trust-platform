@@ -816,6 +816,11 @@ re-check them against this rule when touched.
 - Mitigation: the demotion is type-class-scoped, not blanket — mixed
   (non-integer) mismatches keep their errors, and each narrowed binding
   still produces one warning so recurrence is loud.
+- Compiled programs: the native generator compiles the store of an
+  integer as a bit string of its width and of a bit string as an integer
+  of its width (`UINT := WORD`, `WORD := INT`), keeping the bits as the
+  explicit conversion does; the stores between other widths still stop
+  the build (specification 44, NX-09).
 
 ## 2026-10-28 - Mixed-family comparisons and bit-string arithmetic
 
@@ -941,6 +946,18 @@ re-check them against this rule when touched.
   `VAR_OUT`/`VAR_IN_OUT` pointer arms and variable initializers are not
   wired (mirroring the narrowing record's scoping (DEV-037)) and keep the error until a
   downstream need appears.
+- Round 3 (14 December 2026, owner's decision of 11 December 2026): an array's
+  address binds a `POINTER TO BYTE` too, as CODESYS code passes a buffer
+  (`SysSockSend(hSocket, ADR(abyData), SIZEOF(abyData), ...)`). The binding is
+  silent from an `ADR` and a warning from another pointer to the array, as
+  the forms above. The pointer points at the array's first byte and reaches
+  its bytes, `SIZEOF` of the array (specification 02 §4.4, specification 44
+  §7.3); a byte past them is `IndexOutOfBounds`, where CODESYS reads on. The
+  array's elements hold no reference, pointer, interface or instance at any
+  depth, since a program may write the bytes the pointer reaches, and the
+  bytes of a reference must not be forged; any other array keeps the error.
+  The conflict is the one above: §6.6.1.6 admits no implicit conversion
+  between pointer targets, here an array and a `BYTE`.
 
 - ID: DEV-040
 - Area: call-argument bindings between a concrete array and a

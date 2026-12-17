@@ -1,9 +1,9 @@
 //! A block's query to the name servers across its attempts (specification 49 §4 item 1), the
-//! options a connection carries (§4 item 4, §8 item 6), and its attempts while what it did waits
-//! for the scan (§8 item 3).
+//! options a connection carries (§4 item 4, §8 item 6), its attempts while what it did waits for
+//! the scan (§8 item 3), and its attempts beside its block's diagnosis (§8 item 4).
 
-use std::io::Write;
-use std::net::SocketAddr;
+use std::io::{ErrorKind, Write};
+use std::net::{SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +15,8 @@ use trust_runtime_core::sockets::client::Event;
 use trust_runtime_core::sockets::{ConnectEntry, SocketAllowList};
 
 use super::{
-    next_part, AllowList, Answer, Connection, Happened, Lookup, Network, Sending, Timing, CHUNK,
+    next_part, AllowList, Answer, Connection, Happened, Lookup, Network, Sending, Timing, Turn,
+    CHUNK,
 };
 #[cfg(target_os = "linux")]
 use crate::value::Duration as PlcTime;
@@ -288,7 +289,8 @@ fn a_connection_whose_waiting_traffic_is_full_makes_no_attempt_until_the_scan_ta
         retry: Duration::from_millis(10),
         keep_alive: Some(Duration::from_secs(30)),
     };
-    let connection = Connection::open(&mut network, "127.0.0.1", peer.port, timing, &allow);
+    let turn = Arc::default();
+    let connection = Connection::open(&mut network, "127.0.0.1", peer.port, timing, &allow, &turn);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while peer.served() < 4 {
         assert!(std::time::Instant::now() < deadline, "4 connections");
@@ -325,4 +327,99 @@ fn a_connection_whose_waiting_traffic_is_full_makes_no_attempt_until_the_scan_ta
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// A listener of this computer that the test accepts from, and the address and port it has.
+fn listener() -> (TcpListener, SocketAddrV4) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a listener");
+    listener
+        .set_nonblocking(true)
+        .expect("a listener that does not block");
+    match listener.local_addr().expect("its address") {
+        SocketAddr::V4(address) => (listener, address),
+        SocketAddr::V6(address) => panic!("an IPv4 address, not {address}"),
+    }
+}
+
+/// The connection that reached `listener`, once one did within 10 s.
+fn accepted(listener: &TcpListener) -> TcpStream {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => return stream,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                assert!(std::time::Instant::now() < deadline, "a connection came");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("the listener failed: {error}"),
+        }
+    }
+}
+
+/// The open connection the block's next diagnosis finds, once `found` holds of it, within 10 s.
+fn diagnosed_until(
+    turn: &Turn,
+    found: impl Fn(Option<SocketAddrV4>) -> bool,
+) -> Option<SocketAddrV4> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let open = turn.test().open().map(|(reached, _)| reached);
+        if found(open) || std::time::Instant::now() >= deadline {
+            return open;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Specification 49 §8 item 4, on a listener of this computer: while the block's diagnosis runs,
+/// its connection makes no attempt, so that nothing waits to be accepted within 30 times its
+/// `RetryTime`; once the diagnosis ends, the connection connects, and the block's next diagnosis
+/// finds it open at the listener's address, until the scan closes it.
+///
+/// Catches a connection that attempts beside its block's diagnosis, whose test connection a
+/// device that serves one connection at a time could refuse, or answer by dropping the block's;
+/// an open connection that a diagnosis does not see, which it would test beside; and a closed one
+/// that it still sees.
+#[test]
+fn a_connection_attempts_outside_its_blocks_diagnosis_which_sees_it_open() {
+    let (listener, address) = listener();
+    let entry: ConnectEntry = address.to_string().parse().expect("an entry");
+    let allow = Arc::new(AllowList::default());
+    allow.set(SocketAllowList::new(vec![entry], Vec::new()));
+    let mut network = Network::default();
+    let timing = Timing {
+        timeout: Duration::from_secs(2),
+        timeout_text: "T#2s".to_string(),
+        retry: Duration::from_millis(10),
+        keep_alive: None,
+    };
+    let turn = Arc::new(Turn::default());
+    let testing = turn.test();
+    let connection = Connection::open(
+        &mut network,
+        "127.0.0.1",
+        address.port(),
+        timing,
+        &allow,
+        &turn,
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        listener.accept().map(|_| ()).map_err(|error| error.kind()),
+        Err(ErrorKind::WouldBlock),
+        "no attempt while the diagnosis runs"
+    );
+    drop(testing);
+    let _held = accepted(&listener);
+    assert_eq!(
+        diagnosed_until(&turn, |open| open.is_some()),
+        Some(address),
+        "the diagnosis finds the connection open"
+    );
+    drop(connection);
+    assert_eq!(
+        diagnosed_until(&turn, |open| open.is_none()),
+        None,
+        "the closed connection is not open"
+    );
 }

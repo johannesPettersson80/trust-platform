@@ -103,8 +103,8 @@ suite("HMI display: Show equipment", () => {
     }
   });
 
-  test("the destination highlights the requested object temporarily", async () => {
-    const host = new Host(page("overview"));
+  test("the destination highlights the object the runtime's answer to the link names, temporarily", async () => {
+    const host = new Host({ ...page("overview"), link: { kind: "page", focus: "tank" } });
     Object.assign(host.location, { pathname: "/hmi/overview", search: "?focus=tank" });
     const { root, window } = await openedWith(host);
     try {

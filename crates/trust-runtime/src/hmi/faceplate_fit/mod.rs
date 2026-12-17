@@ -10,7 +10,7 @@ use crate::hmi::member_paths::MemberPath;
 use std::collections::BTreeMap;
 
 use crate::hmi::page_files::{
-    pair_member_path, HmiFaceplate, HmiField, HmiObject, HmiPair, PLACED_FACEPLATE,
+    pair_member_path, HmiClick, HmiFaceplate, HmiField, HmiObject, HmiPair, PLACED_FACEPLATE,
 };
 
 /// Why the instance at `instance` cannot show the faceplate, one reason per field it lacks or
@@ -245,4 +245,18 @@ pub fn common_instance(object: &HmiObject) -> Option<String> {
             .collect()
     });
     (!common.is_empty()).then(|| common.join("."))
+}
+
+/// The instance whose panel a click on `object` opens (§8.7 item 3): the one its click names, else
+/// the one its bindings name. `None` for an object that opens no panel for an instance: one with
+/// another click, a panel that needs no instance, and a panel placed on the page (§8.9), which
+/// opens nothing.
+pub fn opened_instance(object: &HmiObject) -> Option<String> {
+    if object.kind == PLACED_FACEPLATE {
+        return None;
+    }
+    match object.effective_click()? {
+        HmiClick::Faceplate { instance, .. } => instance.or_else(|| common_instance(object)),
+        HmiClick::Popup(_) | HmiClick::Page(_) => None,
+    }
 }

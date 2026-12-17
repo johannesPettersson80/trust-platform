@@ -1,0 +1,9 @@
+CONFIGURATION Config
+RESOURCE LineRes ON PLC
+    TASK MainTask (INTERVAL := T#100ms, PRIORITY := 1);
+    PROGRAM Station WITH MainTask : LineStation;
+END_RESOURCE
+VAR_CONFIG
+    Station.Request AT %IW0 : INT;
+END_VAR
+END_CONFIGURATION

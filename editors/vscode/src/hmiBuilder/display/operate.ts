@@ -99,7 +99,15 @@ export class Operation {
     const page = popup.name.startsWith("faceplate:") ? popup.name : `popup:${popup.name}`;
     const surface = new CommandSurface(
       this.host,
-      { name: page, model: popup.model, roles: popup.roles, formats: popup.formats ?? this.formats },
+      {
+        name: page,
+        // A popup laid out for a phone display changes its model as the window does (§4 item 11).
+        get model() {
+          return popup.model;
+        },
+        roles: popup.roles,
+        formats: popup.formats ?? this.formats,
+      },
       this.bundle,
       this.session,
       this.overlay,

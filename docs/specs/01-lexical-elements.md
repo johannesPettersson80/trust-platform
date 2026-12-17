@@ -204,7 +204,17 @@ ADR, SIZEOF
 TEST_PROGRAM, END_TEST_PROGRAM
 TEST_FUNCTION_BLOCK, END_TEST_FUNCTION_BLOCK
 __SYSTEM
+__XINT, __UXINT, __XWORD
 ```
+
+`__XINT`, `__UXINT` and `__XWORD` are CODESYS's integers as wide as an address (specification 02
+§1, "Address-Width Integers"), type keywords as `LINT` is. A conversion's name that holds one is an
+identifier despite its double underscores, as CODESYS spells these conversions: `__XINT_TO_DINT`,
+`DINT_TO___XINT`, `TO___XINT`, `__UXINT_TO___XINT`. Such a name is one of the three, or another
+type's name, joined by `_TO_` to one of the three or another type's name, at least one side being
+one of the three, or `TO_` followed by one of the three; every other part follows the identifier
+rules of section 2. Any other name with two leading or embedded underscores stays an `Error` token
+(section 6A).
 
 `REFERENCE` is a **contextual** vendor keyword, not a reserved word: it is
 recognized only as the `REFERENCE TO` type form; an identifier named
@@ -348,7 +358,9 @@ identifier or literal but violates the corresponding rules below:
 
 - an identifier containing multiple leading or embedded underscores, or a
   trailing underscore, emits an `Error` spanning the complete candidate rather
-  than a valid `Ident` prefix plus residual tokens;
+  than a valid `Ident` prefix plus residual tokens; a conversion's name that
+  holds `__XINT`, `__UXINT` or `__XWORD` (section 3, "Implementation
+  Extensions") is one `Ident`;
 - a numeric candidate with a leading, trailing, or repeated separator, a digit
   outside its declared base, an exponent without digits, or a sign embedded in
   a based number emits an `Error` and no valid numeric token for a fragment of

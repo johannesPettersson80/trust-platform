@@ -174,7 +174,8 @@ suite("Network Canvas — a socket block's traffic", function () {
     const modbus = { ...SCALE, id: "endpoint:RESOURCE:modbus_tcp:0", data: { ...SCALE.data, protocol: "modbus_tcp", traffic: undefined } };
     await withRendered(
       () => React.createElement(NodeInspector, { ...common, node: modbus }),
-      (container) => assert.strictEqual(button(container, "Traffic"), undefined),
+      (container) =>
+        assert.strictEqual(button(container, "Traffic")?.textContent, undefined, "no Traffic on another connection"),
     );
   });
 

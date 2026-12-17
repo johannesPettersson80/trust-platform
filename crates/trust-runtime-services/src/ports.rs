@@ -289,6 +289,12 @@ pub trait ResourcePort {
     ) -> Option<Vec<trust_runtime_core::sockets::traffic::Piece>> {
         None
     }
+    /// The diagnosis of the TCP or UDP block whose link is `link`, its steps run on the network
+    /// now; `None` when no such block of the program has that link (`comm.diagnose`,
+    /// specification 49 §8 item 4).
+    fn diagnose_link(&self, _link: &str) -> Option<trust_runtime_core::sockets::diagnose::Report> {
+        None
+    }
     /// Keeps `file`, the pcapng file of a block's traffic, as the runtime's capture in place of
     /// the one it kept before, and gives its id; `None` when this runtime keeps no capture
     /// (specification 49 §8 item 3: the runtime keeps its latest capture only).

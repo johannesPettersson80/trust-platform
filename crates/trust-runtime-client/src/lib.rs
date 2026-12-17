@@ -46,6 +46,7 @@ pub use target_status::{probe, ProbeTimeouts, TargetProbe};
 pub use tls::{certificate_sha256, parse_certificate_sha256};
 pub use transport::ByteStream;
 
+pub mod diagnose;
 pub mod known_runtimes;
 pub mod project_files;
 pub mod replay;
@@ -56,6 +57,8 @@ pub use version::VersionAdvice;
 
 #[cfg(test)]
 mod client_tests;
+#[cfg(test)]
+mod diagnose_tests;
 #[cfg(test)]
 mod fake_chip;
 #[cfg(test)]

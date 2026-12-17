@@ -20,6 +20,8 @@ use config_value::parse_config_value;
 mod config_value;
 #[path = "ctl/device.rs"]
 mod device;
+#[path = "ctl/diagnose.rs"]
+mod diagnose;
 #[path = "ctl/endpoint_command.rs"]
 mod endpoint_command;
 #[path = "ctl/expressions.rs"]
@@ -187,6 +189,7 @@ pub fn run_control(
             None => traffic::run(&target, &link),
             Some(out) => traffic::capture(&target, &link, out.as_deref()),
         },
+        ControlAction::Diagnose { link } => diagnose::run(&target, &link),
         action => send_control_request(&target, &action, project.as_deref()),
     }
 }
@@ -736,6 +739,7 @@ fn build_request(action: &ControlAction, auth_token: Option<&str>) -> serde_json
         | ControlAction::DeviceReset
         | ControlAction::ServiceToken { .. }
         | ControlAction::Traffic { .. }
+        | ControlAction::Diagnose { .. }
         | ControlAction::Write { .. } => {
             unreachable!("run_control sends these through their own modules")
         }

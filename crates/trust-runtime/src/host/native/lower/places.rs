@@ -575,16 +575,29 @@ impl Lowerer<'_, '_> {
             .and_then(|value| i64::try_from(value).ok())
     }
 
-    /// `array[i, j]`: each index checked against its dimension's bounds (§6.5), one nesting of
-    /// Rust arrays per dimension.
+    /// `array[i, j]`, `pointer[i]`: each array index checked against its dimension's bounds (§6.5),
+    /// one nesting of Rust arrays per dimension, and a pointer's index against the object the
+    /// pointer reaches (`pointer_index_place`).
     pub(super) fn index_place(&mut self, node: &SyntaxNode) -> Result<Place, NativeError> {
+        self.indexed_place(node).map(|(element, _)| element)
+    }
+
+    /// The element `node` indexes and, when it lies in a plain array, that array: the end of which a
+    /// pointer to the element reaches (`ADR(a[k])`, specification 44 §7.3).
+    pub(super) fn indexed_place(
+        &mut self,
+        node: &SyntaxNode,
+    ) -> Result<(Place, Option<Place>), NativeError> {
         let mut children = node.children();
         let Some(base) = children.next() else {
             return Err(self.unsupported(node, "an index without an array"));
         };
         let indices: Vec<SyntaxNode> = children.collect();
+        if let Some(element) = self.pointer_index_place(&base, &indices)? {
+            return Ok((element, None));
+        }
         if let Some(element) = self.pointer_element(&base, &indices)? {
-            return Ok(element);
+            return Ok((element, None));
         }
         let array = self.place(&base)?;
         let array = self.referenced_place(array);
@@ -595,18 +608,24 @@ impl Lowerer<'_, '_> {
             indices.as_slice(),
             self.scalar_elements(array.ty),
         ) {
-            return self.element_through(&reference, index, shape);
+            return self
+                .element_through(&reference, index, shape)
+                .map(|e| (e, None));
         }
         if matches!(self.info(array.ty).kind, Kind::Open { .. }) {
-            return self.open_element(node, &array, &indices);
+            return self.open_element(node, &array, &indices).map(|e| (e, None));
         }
         // Under the CODESYS profile `s[i]` of a `STRING` is its byte at offset i, and of a `WSTRING`
         // its code unit there (docs/IEC_DEVIATIONS.md DEV-046).
         if let ([index], true) = (indices.as_slice(), self.elements_by_offset(array.ty)) {
-            return self.text_element_place(node, &array, index);
+            return self
+                .text_element_place(node, &array, index)
+                .map(|e| (e, None));
         }
         if array.is_overlap_region() {
-            return self.region_element(node, &array, &indices);
+            return self
+                .region_element(node, &array, &indices)
+                .map(|e| (e, None));
         }
         let info = self.info(array.ty).clone();
         let Kind::Array { elem, dims } = &info.kind else {
@@ -630,11 +649,12 @@ impl Lowerer<'_, '_> {
             let value = self.scalar_to(index, lint)?;
             current = self.bind(&format!("lib::at(cx, {current}, {value}, {lower})?"));
         }
-        Ok(Place {
+        let element = Place {
             expr: current,
             ty: *elem,
             is_ref: true,
-        })
+        };
+        Ok((element, Some(array)))
     }
 
     /// `reference^[i]` of a one-dimensional array of scalars: the element, checked against the

@@ -88,6 +88,7 @@ const ENGINEER: &[&str] = &[
     "breakpoints.set",
     "clock.set",
     "comm.apply",
+    "comm.diagnose",
     "comm.test",
     "comm.traffic",
     "control.experiment.abort",
