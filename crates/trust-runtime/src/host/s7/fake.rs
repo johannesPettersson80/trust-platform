@@ -183,6 +183,17 @@ impl FakeCpu {
             let _ = stream.shutdown(Shutdown::Both);
         }
     }
+
+    /// Stops the CPU and returns once it has reset its one connection. Let the handler drop its
+    /// copy first so that closing the last handle with `SO_LINGER` zero sends a reset.
+    pub(crate) fn reset(mut self) {
+        self.inner.stop.store(true, Ordering::Relaxed);
+        let accept = self.accept.take().expect("the CPU is running");
+        accept.join().expect("the connection handlers have stopped");
+        assert_eq!(self.connections(), 1, "one connection to reset");
+        let stream = lock(&self.inner.streams).pop().expect("an open connection");
+        trust_test_support::reset_connection(stream);
+    }
 }
 
 impl Drop for FakeCpu {
@@ -195,11 +206,13 @@ impl Drop for FakeCpu {
     }
 }
 
-/// Serves one connection until it ends or the stand-in stops, and closes it: the copy of the stream
-/// that the stand-in keeps for its tests would keep the connection open when this one ends.
+/// While running, shut down the connection even though the stand-in holds another handle.
+/// On stop, leave the last handle to the stand-in so it can reset without first sending a FIN.
 fn serve(mut stream: TcpStream, inner: &Inner) {
     serve_requests(&mut stream, inner);
-    let _ = stream.shutdown(Shutdown::Both);
+    if !inner.stop.load(Ordering::Relaxed) {
+        let _ = stream.shutdown(Shutdown::Both);
+    }
 }
 
 /// Answers the packets of one connection until it ends or the stand-in stops.

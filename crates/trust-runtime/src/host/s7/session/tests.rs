@@ -309,6 +309,66 @@ fn a_cpu_that_closes_the_connection_ends_the_next_request() {
     );
 }
 
+/// On macOS a reset that has already arrived makes `setsockopt` return `EINVAL` before the next
+/// write. Catches reporting that as `Other` and losing the connection's cause (§8 item 6).
+#[test]
+fn a_cpu_that_reset_the_connection_before_the_next_request_ends_it() {
+    let cpu = FakeCpu::start(Behaviour::default());
+    cpu.set(FLAGS, 0, &[1]);
+    let (mut session, _) = open(&connection(cpu.port(), "")).unwrap();
+    let item = [Item::bytes(Area::Flags, 0, 1)];
+    assert_eq!(session.read(&item).unwrap(), [Ok(vec![1])]);
+    cpu.reset();
+    std::thread::sleep(Duration::from_millis(200));
+
+    let Err(SessionError::Ended(failure)) = session.read(&item) else {
+        panic!("the second read did not end the connection");
+    };
+    assert!(
+        matches!(failure.cause(), Cause::ClosedByPeer | Cause::ConnectionLost),
+        "{failure:?}"
+    );
+}
+
+/// Read the next packet without a preceding send that could itself detect the reset. Catches a
+/// timeout update hiding a reset as `Other` and an orderly EOF reported as a reset (§8 item 6).
+#[test]
+fn receiving_distinguishes_the_end_of_the_stream_from_a_reset() {
+    for (reset, cause) in [(false, Cause::ClosedByPeer), (true, Cause::ConnectionLost)] {
+        let cpu = FakeCpu::start(Behaviour::default());
+        let (mut session, _) = open(&connection(cpu.port(), "")).unwrap();
+        if reset {
+            cpu.reset();
+            std::thread::sleep(Duration::from_millis(200));
+        } else {
+            cpu.drop_connections();
+        }
+
+        let deadline = Instant::now() + session.timeout;
+        let Err(Interrupt::Failed(failure)) = session.read_packet(deadline, None) else {
+            panic!("the connection did not end");
+        };
+        assert_eq!(failure.cause(), cause, "{failure:?}");
+    }
+}
+
+/// Catches a first refused timeout update leaving the handshake free to block forever (§5 item 2).
+#[test]
+fn the_tcp_connection_has_both_timeouts_before_the_iso_request() {
+    let cpu = FakeCpu::start(Behaviour::default());
+    let connection = connection(cpu.port(), "");
+    let (stream, _) = connect(
+        &connection,
+        &allow(cpu.port()),
+        &mut Lookup::default(),
+        &AtomicBool::new(false),
+        Instant::now() + connection.timeout(),
+    )
+    .unwrap();
+    assert!(stream.read_timeout().unwrap().is_some());
+    assert!(stream.write_timeout().unwrap().is_some());
+}
+
 /// An address that `[runtime.sockets] connect` does not list is not connected to: `NotAllowed`,
 /// naming the entry to add (§3 item 2); the CPU sees no connection at all.
 #[test]

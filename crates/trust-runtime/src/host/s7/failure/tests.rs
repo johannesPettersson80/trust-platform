@@ -80,6 +80,26 @@ fn the_network_causes_are_the_socket_blocks_with_the_protocol_named() {
     );
 }
 
+/// Catches losing an abort or broken pipe as `Other`, and treating an invalid argument from
+/// the actual I/O as evidence of a lost connection (§7 and §8 item 6).
+#[test]
+fn only_transport_failures_report_a_lost_connection() {
+    use std::io::ErrorKind;
+
+    for (kind, cause) in [
+        (ErrorKind::ConnectionReset, Cause::ConnectionLost),
+        (ErrorKind::ConnectionAborted, Cause::ConnectionLost),
+        (ErrorKind::BrokenPipe, Cause::ConnectionLost),
+        (ErrorKind::InvalidInput, Cause::Other),
+    ] {
+        let error = io::Error::from(kind);
+        for doing in [Doing::Receiving, Doing::Sending] {
+            let failure = Failure::lost(&error, "10.0.1.7", 102, doing, Duration::from_secs(45));
+            assert_eq!(failure.cause(), cause, "{kind:?} while {doing:?}");
+        }
+    }
+}
+
 /// The text of a cause that the operating system reported ends with its code, as §7 item 4 says,
 /// and stays within 120 characters with the code whole.
 #[test]
