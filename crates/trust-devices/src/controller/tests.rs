@@ -557,6 +557,32 @@ fn the_location_names_this_computer_the_host_and_port_or_the_serial_port() {
 }
 
 #[test]
+fn a_runtime_reached_over_tls_is_located_as_one_over_tcp() {
+    // Catches a runtime on another computer, reached over `tls://`, shown without its host and
+    // port, and one on this computer named by its loopback address (specification 25 §6.1 item 1;
+    // specification 11, 6.8.0b).
+    let status = status("running", "admin");
+    let at = |endpoint: &'static str| {
+        let facts = Facts {
+            endpoint: Some(endpoint),
+            ..session(&status, installed())
+        };
+        super::bar(&facts).location
+    };
+    assert_eq!(
+        at("tls://192.168.7.2:9901").as_deref(),
+        Some("192.168.7.2:9901")
+    );
+    assert_eq!(
+        at("tls://[2001:db8::5]:9901").as_deref(),
+        Some("[2001:db8::5]:9901")
+    );
+    assert_eq!(
+        at("tls://127.0.0.1:9901").as_deref(),
+        Some("on this computer")
+    );
+}
+#[test]
 fn the_project_runtime_names_its_resource_before_where_it_runs() {
     // Catches the project's runtime shown without the resource it runs, another runtime given a
     // resource line, and a blank resource shown as ` · on this computer` (specification 25 §6.1
