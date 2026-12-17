@@ -428,7 +428,7 @@ fn program_install_commits_and_program_active_reports_it() {
     fs::write(project.join("runtime.toml"), RUNTIME_TOML).expect("a plain runtime.toml");
     fs::write(project.join(IMAGE_FILE), &first).expect("a plain program.tpi");
     let second = compile(COUNTING_PROGRAM);
-    let installed = install(&project, &second).expect("the program installs");
+    let installed = install(&project, Vec::new(), &second).expect("the program installs");
     assert_eq!(installed, identity(&second, 0));
     assert_eq!(
         fs::read(project.join(IMAGE_FILE)).expect("the program"),
@@ -450,11 +450,77 @@ fn an_install_into_a_store_takes_the_next_sequence() {
     first_deployment(&root, "first", &first);
     let project = root.join(CURRENT_LINK);
     let second = compile(COUNTING_PROGRAM);
-    let installed = install(&project, &second).expect("the program installs");
+    let installed = install(&project, Vec::new(), &second).expect("the program installs");
     assert_eq!(installed, identity(&second, 2));
     let active = identities(&project).expect("the store reports its programs");
     assert_eq!(active.active, Some(identity(&second, 2)));
     assert_eq!(active.previous, Some(identity(&first, 1)));
+    let _ = fs::remove_dir_all(root);
+}
+
+/// Spec 34 §11.2 ("A computer takes the project's configuration"): the files that an install brings
+/// are part of it. The store's deployment writes them into the new bundle with the program, the
+/// bundle's record is made from them (the program is admitted against them), and a rollback brings
+/// back the files the previous program ran with. Worked by hand: the first bundle holds
+/// `RUNTIME_TOML` (resource `main`, no `io.toml`); the install brings resource `Line1` and a
+/// loopback driver. Wrong behaviour: the install writes the program alone, so the computer keeps its
+/// resource name and its I/O; the files are written outside the deployment, so that a rollback
+/// leaves the new files with the old program; or the record is made from the files of the bundle
+/// that ran, so it carries the old resource name.
+#[test]
+fn an_install_writes_the_configuration_with_the_program() {
+    let root = scratch("install-configuration");
+    let first = compile(EMPTY_PROGRAM);
+    first_deployment(&root, "first", &first);
+    let project = root.join(CURRENT_LINK);
+    let second = compile(COUNTING_PROGRAM);
+    let runtime = RUNTIME_TOML.replace("name = \"main\"", "name = \"Line1\"");
+    let io = "[io]\ndriver = \"loopback\"\n\n[io.params]\n";
+    let configuration = vec![
+        PayloadFile {
+            path: "runtime.toml".to_string(),
+            bytes: runtime.clone().into_bytes(),
+        },
+        PayloadFile {
+            path: "io.toml".to_string(),
+            bytes: io.as_bytes().to_vec(),
+        },
+    ];
+
+    let installed =
+        install(&project, configuration, &second).expect("the program installs with its files");
+
+    assert_eq!(installed, identity(&second, 2));
+    assert_eq!(
+        fs::read_to_string(project.join("runtime.toml")).expect("the bundle's runtime.toml"),
+        runtime
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("io.toml")).expect("the bundle's io.toml"),
+        io
+    );
+    let record = DeploymentRecord::decode(
+        &fs::read(project.join(DEPLOYMENT_RECORD_FILE)).expect("the bundle's record"),
+    )
+    .expect("the record reads");
+    assert_eq!(record.configuration.resource_name, "Line1");
+    assert_eq!(record.configuration.io_drivers.len(), 1);
+    assert_eq!(record.configuration.io_drivers[0].name, "loopback");
+
+    rollback(&root).expect("the rollback runs");
+    assert_eq!(
+        identities(&project).map(|reported| reported.active),
+        Some(Some(identity(&first, 1)))
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("runtime.toml")).expect("the first bundle's runtime.toml"),
+        RUNTIME_TOML,
+        "a rollback brings back the files the previous program ran with"
+    );
+    assert!(
+        !project.join("io.toml").exists(),
+        "the first bundle had no io.toml"
+    );
     let _ = fs::remove_dir_all(root);
 }
 
@@ -484,7 +550,7 @@ fn an_install_into_a_store_keeps_the_hmi_of_the_running_bundle() {
         fs::write(file, text).expect("write an HMI file");
     }
     let project = root.join(CURRENT_LINK);
-    install(&project, &compile(COUNTING_PROGRAM)).expect("the program installs");
+    install(&project, Vec::new(), &compile(COUNTING_PROGRAM)).expect("the program installs");
     assert_ne!(
         resolved(&project),
         resolved(&bundle),
@@ -649,7 +715,7 @@ fn an_install_into_a_plain_project_while_another_changes_it_is_refused_and_write
     fs::write(project.join(IMAGE_FILE), &first).expect("a plain program.tpi");
     write_record(&project, &first);
     let held = hold_change_lock(&project);
-    let refusal = install(&project, &second)
+    let refusal = install(&project, Vec::new(), &second)
         .expect_err("the install is refused while another change holds the folder");
     assert_eq!(refusal.to_string(), CHANGE_IN_PROGRESS);
     assert_eq!(
@@ -657,7 +723,7 @@ fn an_install_into_a_plain_project_while_another_changes_it_is_refused_and_write
         first
     );
     drop(held);
-    install(&project, &second).expect("the install writes once the lock is free");
+    install(&project, Vec::new(), &second).expect("the install writes once the lock is free");
     assert_eq!(
         fs::read(project.join(IMAGE_FILE)).expect("read program.tpi"),
         second

@@ -619,7 +619,8 @@ impl RecordsPort for ControlState {
     }
 
     /// Commits the checked container as the project's program through the program store (specification
-    /// 34 §11.2), and returns the identity the store gives it.
+    /// 34 §11.2), together with the project's configuration that its record carries ("A computer takes
+    /// the project's configuration"), and returns the identity the store gives it.
     fn commit_program(&self, container: Vec<u8>) -> Result<ProgramIdentity, String> {
         let root = self
             .project_root
@@ -627,8 +628,18 @@ impl RecordsPort for ControlState {
             .ok_or_else(|| String::from("no project folder"))?;
         let sequenced =
             installation::decode_sequenced(&container).map_err(|error| error.to_string())?;
-        let identity = crate::deployment::program_store::install(root, sequenced.installed.program)
-            .map_err(|error| error.to_string())?;
+        let record =
+            trust_runtime_core::deployment::DeploymentRecord::decode(sequenced.installed.record)
+                .map_err(|error| error.to_string())?;
+        let configuration =
+            crate::deployment::configuration_apply::files_for(root, &record.configuration)
+                .map_err(|error| error.to_string())?;
+        let identity = crate::deployment::program_store::install(
+            root,
+            configuration,
+            sequenced.installed.program,
+        )
+        .map_err(|error| error.to_string())?;
         // The stopped scan thread notes it: its next stepped cold restart loads the program
         // (specification 11 section 6.8.1). A `restart` loads it after any stop.
         let _ = self
