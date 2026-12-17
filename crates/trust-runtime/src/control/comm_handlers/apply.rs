@@ -23,6 +23,7 @@ mod validation;
 
 pub(super) mod ads_runtime;
 
+use trust_runtime_services::access::channel_permits_secrets;
 use validation::{field_from_error, validate_schema_fields};
 
 #[cfg(test)]
@@ -237,7 +238,7 @@ fn apply_request_with_project_root(
         ));
     }
     if stored_secrets::sends_secret(&request.params)
-        && request.credential_channel.as_deref() != Some("trusted_same_host")
+        && !channel_permits_secrets(request.credential_channel.as_deref())
     {
         field_errors.push(field_error(
             "password",

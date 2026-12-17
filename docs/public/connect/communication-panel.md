@@ -71,7 +71,10 @@ See the per-protocol guides for each one:
 If a host has no runtime yet, its one action is **Set up runtime…**.
 
 Secret fields (passwords, tokens) are never sent over an untrusted remote plain-TCP control channel — use a
-same-host runtime endpoint, or apply the configuration on the runtime host.
+same-host runtime endpoint, a `tls://` endpoint with an Admin token, or apply the configuration on the runtime
+host. Over `tls://` they travel encrypted, and the runtime takes them only from an Admin, such as VS Code with
+the token of a runtime that it installed over SSH; another role gets *Secret fields cannot be sent over an
+untrusted runtime control channel.*
 
 ## Change or remove a connection
 

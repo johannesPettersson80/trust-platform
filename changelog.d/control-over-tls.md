@@ -8,3 +8,7 @@
   takes the sum from the project's endpoint file, and a client given a `tls://` endpoint without a
   sum the one that truST's known runtimes, `tls/known_runtimes` in truST's data folder, record for
   it.
+- A client that signs in as Admin on a runtime's `tls://` control endpoint can send a
+  communication connection's password, as a client on the runtime's own computer can, so VS Code
+  on another computer adds an MQTT, OPC UA or database connection with a password to that runtime.
+  A client with another role sends none (specification 11 §6.9.5).
