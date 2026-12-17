@@ -338,6 +338,10 @@ impl Drop for Run {
 /// The allocator of one run: each block is a whole number of [`BLOCK`]s taken after the last; a
 /// block never moves, is never reused, and freeing it only ends its claim on the run. A handle, and
 /// each of its clones, keeps the run alive.
+///
+/// A container that gives up its storage without its allocator (`Vec::into_raw_parts`), and a boxed
+/// value whose destructor unwinds, never give their block back, so the run stays held: the engine
+/// keeps its tables in vectors and does neither.
 pub struct RunAlloc {
     area: Arc<ProgramArea>,
     end: End,

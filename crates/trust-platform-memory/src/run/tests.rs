@@ -114,7 +114,9 @@ fn a_figure_whose_rounding_overflows_is_refused() {
         })
     );
     assert_eq!(area.runs(), [0, 0]);
-    assert!(area.reserve(64).is_ok());
+    let low = area.reserve(8).expect("the low end is free");
+    let high = area.reserve(56).expect("the high end is free");
+    assert_eq!((low.end(), high.end()), (End::Low, End::High));
 }
 
 #[test]
@@ -147,8 +149,9 @@ fn blocks_are_whole_eight_byte_units_one_after_another() {
 fn a_block_beyond_its_run_is_refused_and_takes_nothing() {
     // Specification 34 MEM-15 stage 1: a block beyond the run's length fails construction with a
     // refusal, never a reset. Worked by hand: a run of 16 bytes refuses a block of 17, which rounds
-    // up to 24, takes one of 16, then refuses even 1 more byte; the high run beside it keeps its
-    // bytes. Catches a block that spills into the other run or out of the area.
+    // up to 24, takes one of 16, then refuses even 1 more byte; the high run of 48 beside it keeps
+    // its bytes while the low run writes all of its own, and the 16 bytes are free again once the
+    // low run is gone. Catches a block that spills into the other run or out of the area.
     let area = area(64);
     let run = area.reserve(16).expect("the low run fits");
     let high = area.reserve(48).expect("the high run fits");
@@ -158,10 +161,13 @@ fn a_block_beyond_its_run_is_refused_and_takes_nothing() {
     assert!(table.try_reserve_exact(17).is_err());
     assert_eq!(run.used(), 0);
     table.try_reserve_exact(16).expect("16 bytes fit");
+    table.extend_from_slice(&[0x5A; 16]);
     let mut more = Vec::<u8, _>::new_in(run.alloc());
     assert!(more.try_reserve_exact(1).is_err());
     assert_eq!(run.used(), 16);
     assert_eq!(held.as_slice(), &[0xA5; 48]);
+    drop((table, more, run));
+    assert_eq!(area.available(), 16);
 }
 
 #[test]
@@ -265,6 +271,66 @@ fn a_value_of_no_bytes_neither_takes_nor_ends_a_claim() {
 }
 
 #[test]
+fn a_block_of_no_bytes_is_aligned_and_counted_nowhere() {
+    // Worked by hand: a direct allocation of no bytes aligned to 8 gives an address that is a
+    // multiple of 8 and a length of 0, and takes nothing from the run; giving it back ends no
+    // claim, so the run is free once its owner and handle are gone. Catches a block of no bytes
+    // counted as a claim, which would hold the run forever.
+    let area = area(64);
+    let run = area.reserve(64).expect("the run fits");
+    let handle = run.alloc();
+    let layout = Layout::from_size_align(0, 8).expect("a valid layout");
+    let block = handle.allocate(layout).expect("a block of no bytes");
+    assert_eq!(
+        (block.cast::<u8>().as_ptr().addr() % 8, block.len()),
+        (0, 0)
+    );
+    assert_eq!(run.used(), 0);
+    // SAFETY: `block` came from `handle` with `layout` and is given back once.
+    unsafe { handle.deallocate(block.cast(), layout) };
+    drop((run, handle));
+    assert_eq!(area.runs(), [0, 0]);
+}
+
+#[test]
+fn a_block_neither_grows_nor_moves_and_shrinks_in_place() {
+    // Worked by hand: a block of 16 bytes aligned to 1 at the run's start, holding 1 to 16, cannot
+    // grow to 24 bytes, zeroed or not, and cannot shrink to an alignment of 16; it shrinks in place
+    // to 8 bytes aligned to 8, as it starts on a multiple of 8, keeping 1 to 8, and the run's 16
+    // used bytes stay as they were. Once the block is given back with its last layout and the owner
+    // is gone, the run is free. Catches a resize that moves the block or takes more bytes, and a
+    // block given a stricter alignment than it has.
+    let area = area(64);
+    let run = area.reserve(64).expect("the run fits");
+    let handle = run.alloc();
+    let old = Layout::from_size_align(16, 1).expect("a valid layout");
+    let block = handle.allocate(old).expect("16 bytes fit").cast::<u8>();
+    let values: [u8; 16] = core::array::from_fn(|index| index as u8 + 1);
+    // SAFETY: the block's 16 bytes are this test's alone.
+    unsafe { block.as_ptr().copy_from_nonoverlapping(values.as_ptr(), 16) };
+    let wider = Layout::from_size_align(24, 1).expect("a valid layout");
+    // SAFETY: `block` is live with layout `old`, and `wider` is no smaller.
+    assert!(unsafe { handle.grow(block, old, wider) }.is_err());
+    // SAFETY: as for `grow`.
+    assert!(unsafe { handle.grow_zeroed(block, old, wider) }.is_err());
+    let strict = Layout::from_size_align(8, 16).expect("a valid layout");
+    // SAFETY: `block` is live with layout `old`, and `strict` is no larger.
+    assert!(unsafe { handle.shrink(block, old, strict) }.is_err());
+    let new = Layout::from_size_align(8, 8).expect("a valid layout");
+    // SAFETY: as for the refused shrink; the block is still live with layout `old`.
+    let shrunk = unsafe { handle.shrink(block, old, new) }.expect("the block shrinks in place");
+    assert_eq!((shrunk.cast::<u8>(), shrunk.len()), (block, 8));
+    // SAFETY: the shrunk block holds 8 bytes, written above.
+    let kept = unsafe { core::slice::from_raw_parts(block.as_ptr(), 8) };
+    assert_eq!(kept, &values[..8]);
+    assert_eq!(run.used(), 16);
+    // SAFETY: the block is live with layout `new` and is given back once.
+    unsafe { handle.deallocate(block, new) };
+    drop((run, handle));
+    assert_eq!(area.runs(), [0, 0]);
+}
+
+#[test]
 fn shrinking_to_no_bytes_ends_the_block_s_claim() {
     // allocator-api2's vector gives back nothing of capacity 0, so a shrink to no bytes must end
     // the block's claim itself. Worked by hand: an empty vector of capacity 8 shrinks to 0; once it
@@ -306,28 +372,51 @@ fn a_block_never_moves() {
 }
 
 #[test]
-fn runs_at_both_ends_keep_their_counts_under_concurrent_use() {
-    // Two tasks build in the two runs at once, as an online change's candidate is built beside the
-    // running generation. Worked by hand: each of the two runs of 512 bytes takes 64 blocks of 8
-    // bytes, all of it, and is free once its owner and blocks are gone. Catches bookkeeping that
-    // loses an update outside the critical section.
+fn both_runs_keep_their_counts_when_two_tasks_take_blocks_from_each_at_once() {
+    // Two tasks build at once, as an online change's candidate is built beside the running
+    // generation, here both in both runs. Worked by hand: two threads, started together, each take
+    // 32 blocks of 8 bytes from each of two runs of 512 bytes; the 128 blocks lie at 128 distinct
+    // offsets, each run's 512 bytes are used, and both runs are free once their owners and blocks
+    // are gone. Catches bookkeeping that loses or doubles an update outside the critical section.
     let area = area(1_024);
     let runs = [
         area.reserve(512).expect("the low run fits"),
         area.reserve(512).expect("the high run fits"),
     ];
-    std::thread::scope(|scope| {
-        for run in &runs {
-            let handle = run.alloc();
-            scope.spawn(move || {
-                let blocks: alloc::vec::Vec<Vec<u64, _>> = (0..64)
-                    .map(|_| Vec::with_capacity_in(1, handle.clone()))
-                    .collect();
-                assert!(blocks.iter().all(|block| block.capacity() == 1));
-            });
-        }
-    });
+    let start = std::sync::Barrier::new(2);
+    let blocks: alloc::vec::Vec<alloc::vec::Vec<Vec<u64, RunAlloc>>> =
+        std::thread::scope(|scope| {
+            let workers: alloc::vec::Vec<_> = (0..2)
+                .map(|_| {
+                    let handles = runs.each_ref().map(|run| run.alloc());
+                    let start = &start;
+                    scope.spawn(move || {
+                        start.wait();
+                        let mut taken = alloc::vec::Vec::new();
+                        for _ in 0..32 {
+                            for handle in &handles {
+                                taken.push(Vec::with_capacity_in(1, handle.clone()));
+                            }
+                        }
+                        taken
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().expect("the worker ends"))
+                .collect()
+        });
+    let mut offsets: alloc::vec::Vec<usize> = blocks
+        .iter()
+        .flatten()
+        .map(|block| block.as_ptr().addr() - base(&area))
+        .collect();
+    offsets.sort_unstable();
+    offsets.dedup();
+    assert_eq!(offsets.len(), 128);
     assert_eq!(runs.each_ref().map(|run| run.used()), [512, 512]);
+    drop(blocks);
     drop(runs);
     assert_eq!(area.runs(), [0, 0]);
 }
