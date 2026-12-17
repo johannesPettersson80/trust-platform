@@ -64,6 +64,11 @@ toolbar:
     program, as a Download's does. A chip keeps the change until the program stops, and Start then
     runs the installed program, so Download the project there to keep it. On the simulator it updates
     the running simulation.
+- **Warm Restart** and **Cold Restart** — in the side panel's **More Actions** menu (**…** in its
+  title). Both start the program again: a warm restart keeps the values of the RETAIN variables and
+  gives every other variable its initial value, as Stop and Start do; a cold restart gives every
+  variable its initial value, RETAIN included. Each names the target and asks first. They are greyed
+  out while the target cannot be restarted, for example before you connect.
 - **Simulation speed** — under the toolbar: the speed the simulation runs at, for example **1×** for
   real time or **5×**. Click the value to change it. On a runtime that VS Code does not start, the row
   says what to do first while the speed cannot change: **Connect first**, **Download first** or
@@ -72,9 +77,9 @@ toolbar:
   and is saved in the project's `simulation.toml`.
 
 A control that cannot act now is greyed out: hover it to see why, for example *"Connect to the target
-first."* On a runtime, Stop, Download and Online Change name the target and ask first. A line under
-the bar appears only when the target needs attention, for example when it cannot be reached or its
-program faulted. The status bar names the target and its state the same way, for example
+first."* On a runtime, Stop, the restarts, Download and Online Change name the target and ask first. A
+line under the bar appears only when the target needs attention, for example when it cannot be reached
+or its program faulted. The status bar names the target and its state the same way, for example
 `truST: Line 3 running`.
 
 ## Run on the simulator

@@ -287,6 +287,39 @@ fn an_empty_store_points_to_download() {
 }
 
 #[test]
+fn a_restart_that_cannot_run_keeps_both_restarts_with_the_reason() {
+    // Catches a Warm Restart or Cold Restart of the side panel's title menu or the Command Palette
+    // that does nothing and says nothing while the target cannot be restarted (specification 25
+    // §6.1): Restart's menu keeps its two restarts, each disabled with Restart's reason and
+    // sending nothing.
+    let empty = status("stopped", "admin");
+    let cases = [
+        (
+            Facts {
+                connected: false,
+                status: None,
+                ..session(&Value::Null, Installed::Unknown)
+            },
+            "Connect to the target first.",
+        ),
+        (
+            session(&empty, Installed::Empty),
+            "No program is installed. Download one first.",
+        ),
+    ];
+    for (facts, expected) in &cases {
+        let bar = bar(facts);
+        assert_eq!(reason(&bar.restart), *expected);
+        let ids: Vec<_> = bar.restart.items.iter().map(|item| item.id).collect();
+        assert_eq!(ids, ["warmRestart", "coldRestart"]);
+        for item in &bar.restart.items {
+            assert_eq!(reason(item), *expected, "{} says why", item.id);
+            assert_eq!(item.request, None, "{} sends nothing", item.id);
+        }
+    }
+}
+
+#[test]
 fn a_faulted_program_names_its_fault() {
     // Catches a fault that the bar shows without its reason, and a Start that would restart a
     // faulted program behind the user's back.
