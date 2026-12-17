@@ -5929,6 +5929,11 @@ and symlink escape are rejected before any directory or file is changed, and so
 is a path that names the project's `runtime.toml`, in any letter case or
 through a link, whose text a sidecar would replace and whose removal would
 remove the project's runtime configuration.
+`runtime.toml` names the sidecar by that normalized path relative to the
+project, its segments joined by `/` on every system, so that a project saved on
+Windows names the same sidecar on Linux and macOS: `configs\client.toml`, typed
+on Windows, and `configs/./client.toml` are both stored as
+`configs/client.toml` (16 December 2026, G761).
 `runtime.toml` and every owned ADS or OPC UA sidecar are rendered completely
 in memory, parsed by their production configuration parsers, and staged before
 publication. Each member is staged as a synced temporary file beside its
