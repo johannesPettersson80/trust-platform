@@ -1,6 +1,6 @@
 # truST Runtime Portability Specification
 
-- **Version:** 0.85 — a program installed on a computer brings the project's configuration, and the computer keeps its own endpoint, token and services (§11.2); after 0.84 — the tools install truST on a Linux computer over SSH, found by the one search, and update and remove it (TARGET-11); after 0.83 — a computer runs on a 32-bit ARMv7 CPU too, Linux on `armhf` (COMPAT-02; specification 44 §4.4); after 0.82 — a chip that cannot read its newest settings record, a sector of its settings or a trusted key admits no program, keeps the record's control token and does not take the older record (TARGET-02; specification 44 §5.11); after 0.81 — a trusted key of `[signing] trusted_keys` is 64 hexadecimal digits or 128, a signer's Ed25519 and SLH-DSA keys (TARGET-02; specification 44 §5.11); after 0.80 — a computer writes its retain file on a writer thread, so no scan waits for the storage (§10; specification 11 §6.7); after 0.79 — `SIZEOF` counts a structure's padding to natural alignment, as the block keeps it (MEM-12; specification 29 §1); after 0.78 — the deployment record's version 4 carries the flight recorder's cycles to a chip (§5.1.1, section 10); after 0.77 — a periodic task is due at its start, registration time being its first nominal deadline (SCHED-05); after 0.76 — the deployment record's version 3 lists the Rust crates of the program image (§5.1.1, section 9); after 0.75 — a `pair.service` writes the pairing record between scans as a claim does (Appendix D.2); after 0.74 — the C6's RAM code holds the scan path and no more (Appendix D.2); after 0.73 — a compiled program image imports nothing, so the bytecode engine's built-in import contracts are gone (§5.2.1, LOAD-06); after 0.72 — identify as a shared component, in every state of the resource (SERVICE-07) (0.71: a chip takes its checkpoint buffer at boot and lends it to each program, and a dropped network driver gives its socket back once its connection has ended).
+- **Version:** 0.86 — the install over SSH refuses a computer that has a `trust-runtime` it did not install (TARGET-11); after 0.85 — a program installed on a computer brings the project's configuration, and the computer keeps its own endpoint, token and services (§11.2); after 0.84 — the tools install truST on a Linux computer over SSH, found by the one search, and update and remove it (TARGET-11); after 0.83 — a computer runs on a 32-bit ARMv7 CPU too, Linux on `armhf` (COMPAT-02; specification 44 §4.4); after 0.82 — a chip that cannot read its newest settings record, a sector of its settings or a trusted key admits no program, keeps the record's control token and does not take the older record (TARGET-02; specification 44 §5.11); after 0.81 — a trusted key of `[signing] trusted_keys` is 64 hexadecimal digits or 128, a signer's Ed25519 and SLH-DSA keys (TARGET-02; specification 44 §5.11); after 0.80 — a computer writes its retain file on a writer thread, so no scan waits for the storage (§10; specification 11 §6.7); after 0.79 — `SIZEOF` counts a structure's padding to natural alignment, as the block keeps it (MEM-12; specification 29 §1); after 0.78 — the deployment record's version 4 carries the flight recorder's cycles to a chip (§5.1.1, section 10); after 0.77 — a periodic task is due at its start, registration time being its first nominal deadline (SCHED-05); after 0.76 — the deployment record's version 3 lists the Rust crates of the program image (§5.1.1, section 9); after 0.75 — a `pair.service` writes the pairing record between scans as a claim does (Appendix D.2); after 0.74 — the C6's RAM code holds the scan path and no more (Appendix D.2); after 0.73 — a compiled program image imports nothing, so the bytecode engine's built-in import contracts are gone (§5.2.1, LOAD-06); after 0.72 — identify as a shared component, in every state of the resource (SERVICE-07) (0.71: a chip takes its checkpoint buffer at boot and lends it to each program, and a dropped network driver gives its socket back once its connection has ended).
 - **Date:** 25 October 2026
 - **Repository:** `johannesPettersson80/trust-platform`
 - **Reviewed baseline:** `main` at `be8d81a4a7ab16ca7554b8be0f4723161ec1a47b`
@@ -2853,7 +2853,15 @@ step's progress and result (specification 25 §5.12).
   package is unpacked into `/opt/trust/releases/<version>/`, and `/usr/local/bin/trust-runtime` is a
   link to its `trust-runtime`; before the release is put in place there, its `trust-runtime --version`
   must print `trust-runtime <version>`, the tools' release, or the install stops with `<package> holds
-  <what it printed>, not trust-runtime <version>`. No compiler is installed: the tools build a program for the computer's CPU
+  <what it printed>, not trust-runtime <version>`. A computer whose `/usr/local/bin/trust-runtime` is
+  anything but the link to a release in `/opt/trust/releases`, such as a `trust-runtime` installed by
+  hand (`docs/public/operate/install-on-target.md`) or a link to another place, is refused at the check,
+  before anything is written, by the install and by the update, with `<computer> has a trust-runtime
+  that these tools did not install (/usr/local/bin/trust-runtime); stop its service and remove it, then
+  try again`: a link put over it would make that runtime's own service run another release at its next
+  start, unasked, as rustup refuses to install over a Rust that it did not install. The removal leaves
+  such a file alone (17 December 2026, checklist G766; owner, 16 December 2026, on installing truST on a
+  computer: "Do whats most professional and best for the user"). No compiler is installed: the tools build a program for the computer's CPU
   (`trust-runtime build --target`, specification 44 §4.4) and deploy it, as CODESYS and TwinCAT build
   on the engineering computer. The toolchain bundle can still be installed on a computer by hand
   (specification 44 §4.6).
@@ -2922,8 +2930,8 @@ step's progress and result (specification 25 §5.12).
   (STATE-08).
 - **Removal.** `Remove truST` stops and disables every runtime instance and removes the unit, the
   releases and the link. The projects under `/var/opt/trust/`, their retained values and the user
-  `trust` stay, unless the user also chooses `Delete the projects and retained values`, which removes
-  them too.
+  `trust` stay, unless the user chooses `Remove truST and its projects` (`--delete-projects`), which
+  removes them too (specification 25 §5.2).
 - **Command line.** `trust-runtime computer install --ssh <user>@<computer>[:<port>] [--name
   <runtime>] [--from <package>] [--key <file>]` installs a runtime, `computer update --ssh …` updates
   truST on the computer, and `computer remove --ssh … [--delete-projects]` removes it. Each prints

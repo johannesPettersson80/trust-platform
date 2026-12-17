@@ -17,7 +17,7 @@ use super::plan::{
     authorize_key_command, certificate_command, clear_stage_command, create_project_script,
     install_software_script, journal_command, local_status_command, posix, prepare_stage_command,
     prune_script, put_command, remove_script, sha256_command, stage_folder, start_command,
-    switch_script, Inventory, EXISTS_STATUS, INVENTORY_COMMAND, STAGED_IO_TOML,
+    switch_script, Inventory, EXISTS_STATUS, INVENTORY_COMMAND, LINK, STAGED_IO_TOML,
     STAGED_RUNTIME_TOML, STAGED_UNIT, VERSION_STATUS,
 };
 use super::remote::{Connector, Credential, Remote, SignInError};
@@ -495,7 +495,8 @@ fn sign_in<C: Connector>(
 }
 
 /// The step `check`'s reading: the computer's facts and platform, root rights and what it holds
-/// of truST. Writes nothing.
+/// of truST, refusing a `trust-runtime` that these tools did not install (TARGET-11). Writes
+/// nothing.
 fn check<R: Remote>(
     remote: &mut R,
     io: &mut dyn Interaction,
@@ -514,6 +515,12 @@ fn check<R: Remote>(
         computer,
     )?;
     let inventory = read_inventory(remote, &root, computer)?;
+    if inventory.installed_otherwise {
+        return Err(format!(
+            "{computer} has a trust-runtime that these tools did not install ({LINK}); stop its \
+             service and remove it, then try again"
+        ));
+    }
     Ok((facts, platform, root, inventory))
 }
 

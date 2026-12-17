@@ -9,6 +9,7 @@ fn inventory(releases: &[&str], runtimes: &[(&str, Option<u16>)]) -> Inventory {
     Inventory {
         releases: releases.iter().map(|release| release.to_string()).collect(),
         current: releases.last().map(|release| release.to_string()),
+        installed_otherwise: false,
         runtimes: runtimes
             .iter()
             .map(|(name, port)| (name.to_string(), *port))
@@ -34,6 +35,7 @@ fn the_inventory_reads_the_releases_the_link_and_each_runtimes_port() {
     let read = Inventory::parse(output);
     assert_eq!(read.releases, ["0.45.0", "0.46.0"]);
     assert_eq!(read.current.as_deref(), Some("0.46.0"));
+    assert!(!read.installed_otherwise);
     assert_eq!(
         read.runtimes,
         [
@@ -54,6 +56,38 @@ fn the_inventory_reads_the_releases_the_link_and_each_runtimes_port() {
             (String::from("old"), None),
         ]
     );
+}
+
+#[test]
+fn a_trust_runtime_that_is_no_link_to_a_release_was_installed_otherwise() {
+    // TARGET-11, "The package": the link is `/usr/local/bin/trust-runtime` to a release's
+    // `trust-runtime`; anything else there was not installed by these tools. The inventory prints
+    // the link's target, or the path itself for a file that is no link (G553 lane F's board: a
+    // binary copied there by hand beside `releases/runtime`). Catches an inventory that takes a
+    // file there for no truST, so that the install puts its link over it.
+    let read = |link: &str| {
+        Inventory::parse(&format!(
+            "@releases\nruntime\n@link\n{link}\n@runtimes\n@active\n@web\n@end\n"
+        ))
+    };
+    for link in [
+        "/usr/local/bin/trust-runtime",
+        "/home/debian/trust-runtime",
+        "/opt/trust/releases/runtime/trust-runtime",
+        "trust-runtime-0.45.0",
+    ] {
+        let inventory = read(link);
+        assert!(inventory.installed_otherwise, "{link}");
+        assert_eq!(inventory.current, None, "{link}");
+        assert!(inventory.releases.is_empty(), "{link}");
+    }
+    let tools = read("/opt/trust/releases/0.45.0/trust-runtime");
+    assert!(!tools.installed_otherwise);
+    assert_eq!(tools.current.as_deref(), Some("0.45.0"));
+    // Nothing at the path: no truST, and nothing to refuse.
+    let none = Inventory::parse("@releases\n@link\n@runtimes\n@active\n@web\n@end\n");
+    assert!(!none.installed_otherwise);
+    assert_eq!(none.current, None);
 }
 
 #[test]
@@ -272,6 +306,17 @@ fn a_removal_keeps_the_projects_unless_asked_and_removes_only_checked_paths() {
         .lines()
         .any(|line| line == "rm -rf -- /var/opt/trust"));
     assert!(delete.contains("userdel trust"));
+    // TARGET-11, "The package": the removal leaves a `trust-runtime` that the install did not put
+    // there. Catches a removal that deletes a binary installed by hand.
+    let otherwise = Inventory {
+        current: None,
+        installed_otherwise: true,
+        ..inventory(&[], &[])
+    };
+    for delete_projects in [false, true] {
+        let script = remove_script(&otherwise, delete_projects);
+        assert!(!script.contains("/usr/local/bin/trust-runtime"), "{script}");
+    }
 }
 
 #[test]
