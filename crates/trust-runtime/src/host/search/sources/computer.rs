@@ -542,23 +542,38 @@ fn browse_announcements(sink: &SourceSink) {
 }
 
 /// The result of one announced SSH server, seen at `seen_ms`: named by its host name without
-/// `.local.`, at its lowest IPv4 address, or its lowest IPv6 address when it announces no IPv4
-/// one, so that a server is always asked at one address. The announcement is not probed. A service
-/// that announces no address is no computer to connect to.
+/// `.local.`, at its lowest IPv4 address, or its lowest IPv6 address that is not link-local when it
+/// announces no IPv4 one, so that a server is always asked at one address that this computer can
+/// connect to. A link-local address (`fe80::/10`, RFC 4291 §2.5.6) reaches the computer only
+/// through the interface it belongs to, which an SSH target does not name: it still names the
+/// device, but SSH is never asked there. A service that announces no other address is no computer
+/// to connect to, as one that announces no address. The announcement is not probed.
 fn announced(announcement: &SshAnnouncement, seen_ms: u64) -> Option<ProtocolFind> {
     let mut addresses = announcement.addresses.clone();
     addresses.sort_unstable();
     addresses.dedup();
-    let (address, other_addresses) = addresses.split_first()?;
+    let target = addresses
+        .iter()
+        .position(|address| !is_link_local(address))?;
+    let address = addresses.remove(target);
     let computer = Computer {
         name: host_name(&announcement.host),
-        address: *address,
-        other_addresses: other_addresses.to_vec(),
+        address,
+        other_addresses: addresses,
         port: announcement.port,
         via: ComputerVia::Mdns,
         usb: None,
     };
     Some(computer.find(None, seen_ms))
+}
+
+/// An IPv6 unicast link-local address, `fe80::/10` (RFC 4291 §2.5.6). IPv4's link-local addresses
+/// (`169.254.0.0/16`) are routed without naming an interface, so they are not.
+fn is_link_local(address: &IpAddr) -> bool {
+    match address {
+        IpAddr::V4(_) => false,
+        IpAddr::V6(address) => address.is_unicast_link_local(),
+    }
 }
 
 /// The host name of an announcement without its trailing dot and its `.local` domain:

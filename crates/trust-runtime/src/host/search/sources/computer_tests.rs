@@ -242,6 +242,52 @@ fn mdns_ssh_announcement_becomes_a_computer_find() {
 }
 
 #[test]
+fn a_link_local_address_is_never_where_ssh_is_asked() {
+    // Specification 11, "Computers": an announced server is asked at its lowest IPv4 address, or
+    // at its lowest IPv6 address that is not link-local; a link-local address (fe80::/10, RFC 4291
+    // §2.5.6) reaches the computer only through the interface it belongs to, which an SSH target
+    // does not name. A BeagleBone Black on a Raspberry Pi's USB network announced only
+    // fe80::3610:5dff:fef9:8be (17 December 2026), and VS Code offered `[fe80::…]:22`, where no
+    // connection can be made. Catches a link-local address chosen as the target, and one dropped
+    // from the device's addresses.
+    let announcement = SshAnnouncement {
+        host: "BeagleBone.local.".to_owned(),
+        addresses: vec![
+            IpAddr::V6("fe80::3610:5dff:fef9:8be".parse().expect("an IPv6 address")),
+            IpAddr::V6("2001:db8::5".parse().expect("an IPv6 address")),
+        ],
+        port: 22,
+    };
+    let find = announced(&announcement, 1_000).expect("a computer at its routable address");
+    assert_eq!(find.params, json!({ "ssh": "[2001:db8::5]:22" }));
+    assert_eq!(
+        find.keys,
+        vec![
+            DeviceKey::Address("2001:db8::5".to_owned()),
+            DeviceKey::Address("fe80::3610:5dff:fef9:8be".to_owned())
+        ]
+    );
+
+    // Only link-local addresses: no computer to connect to. Such a board is found on its USB
+    // network, or its address is typed.
+    let link_local_only = SshAnnouncement {
+        addresses: vec![IpAddr::V6(
+            "fe80::3610:5dff:fef9:8be".parse().expect("an IPv6 address"),
+        )],
+        ..announcement
+    };
+    assert_eq!(announced(&link_local_only, 1_000), None);
+
+    // IPv4's link-local addresses are routed without an interface: 169.254.10.20 is asked.
+    let ipv4_link_local = SshAnnouncement {
+        addresses: vec![IpAddr::V4(ip("169.254.10.20"))],
+        ..link_local_only
+    };
+    let find = announced(&ipv4_link_local, 1_000).expect("a computer");
+    assert_eq!(find.params, json!({ "ssh": "169.254.10.20:22" }));
+}
+
+#[test]
 fn computer_find_merges_with_a_trust_runtime_at_the_same_address() {
     // Specification 11, "Computers" and "Devices": a computer and a truST runtime that the truST
     // runtimes source finds at the same address are one device, so a computer that already runs

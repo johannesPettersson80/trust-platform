@@ -2009,7 +2009,15 @@ to that we can scan for hosts and devices?"). It finds them in three ways:
   such address is found by mDNS, or its address is typed.
 - mDNS: every `_ssh._tcp.local.` service announced on the local network, with
   the host name and the addresses of its announcement. It listens until the
-  search ends, as the other mDNS finds do.
+  search ends, as the other mDNS finds do. SSH is asked at the announcement's
+  lowest IPv4 address, or at its lowest IPv6 address that is not link-local when
+  it announces no IPv4 one. A link-local address (`fe80::/10`, RFC 4291 §2.5.6)
+  reaches the computer only through the interface it belongs to, which an SSH
+  target does not name: it still names the device, but SSH is never asked
+  there, and an announcement whose addresses are all link-local is no computer
+  to connect to. Such a board is found on its USB network, or its address is
+  typed (17 December 2026: a BeagleBone Black on a USB network announced only
+  its link-local address).
 - On request, the hosts and the subnet of `targets`, and the USB network address
   above: a TCP connection to port 22, or to the port a host names, that reads the
   SSH server's identification line (RFC 4253 §4.2), such as
