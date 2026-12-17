@@ -52,7 +52,8 @@ fn each_table_says_what_it_is_for_and_that_it_may_be_left_out() {
             "- **`seed`** · whole number or text: The seed of the simulation's random values, such \
              as a plant's noise, so that a run can be replayed: a whole number from 0 to \
              18446744073709551615, or `\"random\"` for a new seed from the operating system at \
-             each start, which the simulation's status and its trace give. Default: `0`.",
+             each start, which the runtime logs as `simulation_seed` before the first cycle and \
+             the simulation's status and its trace give. Default: `0`.",
             "- **`time_scale`** · whole number: How many times faster than real time the \
              simulation runs: a whole number from 1 to 100. Default: `1`.",
         ])
@@ -106,9 +107,9 @@ fn each_table_says_what_it_is_for_and_that_it_may_be_left_out() {
             "- **`upper_rad`** · number: The largest angle that the joint reaches, in radians: a \
              finite number. Default: a quarter turn, about `1.5708`.",
             "- **`velocity_rad_per_s`** · number: How fast the joint turns while it is enabled, in \
-             radians per second: on each scan in which `enable_source` is `TRUE`, the joint turns \
-             by this speed times `step_ms` of `[physics]`, whatever the time between scans. \
-             Default: `0.0`.",
+             radians per second of simulation time: in each physics step of a scan in which \
+             `enable_source` is `TRUE`, the joint turns by this speed times `step_ms` of \
+             `[physics]`. Default: `0.0`.",
             "**Default:** none.",
         ])
     );
@@ -125,8 +126,9 @@ fn the_seed_takes_a_whole_number_or_text() {
             "**`simulation.seed`** · whole number or text · optional",
             "The seed of the simulation's random values, such as a plant's noise, so that a run \
              can be replayed: a whole number from 0 to 18446744073709551615, or `\"random\"` for a \
-             new seed from the operating system at each start, which the simulation's status and \
-             its trace give.",
+             new seed from the operating system at each start, which the runtime logs as \
+             `simulation_seed` before the first cycle and the simulation's status and its trace \
+             give.",
             "**Default:** `0`",
         ])
     );
@@ -339,9 +341,14 @@ fn a_plants_settings_are_named_below_the_list_of_plants() {
              `[[0.0]]`.",
             "- **`damping_ratio`** · number: The damping ratio: 0 oscillates without end, below 1 \
              overshoots, 1 rises fastest without overshoot, and above 1 rises slower still.",
+            "- **`dead_time_max_s`** · number: The longest dead time in seconds that the model \
+             holds commands for, so that a `set_parameter` event or a `parameter` uncertainty may \
+             raise `dead_time_s` up to it while the plant runs: a finite number, not below \
+             `dead_time_s`. Default: the longest dead time that the file sets, in `dead_time_s` or \
+             in a `set_parameter` event.",
             "- **`dead_time_s`** · number: The dead time in seconds before a command reaches the \
              model: a finite number of at least 0, not rounded to whole steps, and at most 99997 \
-             plant steps, so 9999.7 s at a step of 100 ms. Default: `0`.",
+             plant steps, so 9999.7 s at a step of 100 ms.",
             "- **`friction_smoothing_rad_s`** · number: The speed in radians per second over which \
              the Coulomb friction builds up from standstill, so that the joint's friction is \
              defined at rest.",
@@ -371,11 +378,30 @@ fn a_plants_settings_are_named_below_the_list_of_plants() {
              the input. Default: `0`.",
             "- **`output_points`** · list of numbers: The curve's output at each of \
              `input_points`: as many finite numbers.",
+            "- **`state_maximum`** · number: The highest value of the integrator's state: a \
+             finite number, not below `state_minimum`, to which a higher state is lowered at the \
+             end of each plant step, such as the level of a full tank. Default: no upper limit.",
+            "- **`state_minimum`** · number: The lowest value of the integrator's state: a finite \
+             number, not above `state_maximum`, to which a lower state is raised at the end of \
+             each plant step, such as the level 0 of an empty tank. Default: no lower limit.",
             "- **`time_constant_s`** · number: The time constant in seconds: how long the output \
              takes to cover about 63 % of a step of the input.",
             "- **`viscous_friction_nm_s_per_rad`** · number: The viscous friction in newton metres \
              per radian per second: a torque against the motion of this times the speed. Default: \
              `0`.",
+        ])
+    );
+    assert_eq!(
+        hover(&["plants", "parameters", "dead_time_max_s"]),
+        shows(&[
+            "**`plants[].parameters.dead_time_max_s`** · number · optional",
+            "The longest dead time in seconds that the model holds commands for, so that a \
+             `set_parameter` event or a `parameter` uncertainty may raise `dead_time_s` up to it \
+             while the plant runs: a finite number, not below `dead_time_s`. A longer effective \
+             dead time faults the plant. It counts toward the at most 99997 plant steps in place \
+             of `dead_time_s`. For `first_order_dead_time` and `integrator_dead_time`.",
+            "**Default:** the longest dead time that the file sets, in `dead_time_s` or in a \
+             `set_parameter` event.",
         ])
     );
     assert_eq!(

@@ -114,6 +114,9 @@ pub fn run_simulator(project: PathBuf) -> anyhow::Result<()> {
     .with_restart_signal(pending_restart.clone())
     .with_hang_action(bundle_hang_action(Some(&bundle)));
     if let Some(simulation) = controller {
+        // Its log goes to standard error, since standard output carries only its answers.
+        let logger = RuntimeLogger::for_bundle(Some(&bundle)).on_standard_error();
+        log_simulation_seed(&logger, &simulation);
         runner = runner.with_simulation(simulation);
     }
     let mut handle = runner.spawn("trust-runtime-simulator")?;

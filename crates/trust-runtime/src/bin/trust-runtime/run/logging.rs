@@ -14,12 +14,15 @@ impl std::fmt::Debug for FaultPlaces {
     }
 }
 
-/// The runtime's log lines on standard output, each written when its level is at most the
-/// configured one, `[runtime.log] level`.
+/// The runtime's log lines, each written when its level is at most the configured one,
+/// `[runtime.log] level`: on standard output, or on standard error for the simulator of a machine
+/// test, whose standard output carries only its answers (specification 11 §6.8.1).
 #[derive(Debug, Clone)]
 struct RuntimeLogger {
     /// The level the runtime starts with.
     level: LogLevel,
+    /// Whether the lines go to standard error.
+    standard_error: bool,
     /// The runtime's settings once they exist, shared by every clone: from then on the level is
     /// their `log.level`, which `config.set` changes while the runtime runs (specification 11, the
     /// runtime configuration contract).
@@ -32,6 +35,7 @@ impl RuntimeLogger {
     fn new(level: LogLevel) -> Self {
         Self {
             level,
+            standard_error: false,
             settings: Arc::new(std::sync::OnceLock::new()),
             places: Arc::new(std::sync::OnceLock::new()),
         }
@@ -46,6 +50,12 @@ impl RuntimeLogger {
             }
             None => LogLevel::Info,
         })
+    }
+
+    /// The logger, writing its lines on standard error.
+    fn on_standard_error(mut self) -> Self {
+        self.standard_error = true;
+        self
     }
 
     /// Every clone names the place of a fault the program raised from now on.
@@ -97,8 +107,29 @@ impl RuntimeLogger {
             "event": event,
             "data": data,
         });
-        outln!("{payload}");
+        if self.standard_error {
+            use std::io::Write as _;
+            // A closed standard error loses the line; the runtime runs on.
+            let _ = writeln!(std::io::stderr().lock(), "{payload}");
+        } else {
+            outln!("{payload}");
+        }
     }
+}
+
+/// Logs `simulation_seed` with the effective seed of `simulation` (specification 46 §3.1), before
+/// its first cycle: the integer that `seed` gives, or the seed that `seed = "random"` chose, which
+/// a later run takes as its `seed` to replay this one. A decimal string, as the plant status gives
+/// it, keeps every 64-bit seed exact for a reader whose numbers are doubles.
+fn log_simulation_seed(
+    logger: &RuntimeLogger,
+    simulation: &trust_runtime::simulation::SimulationController,
+) {
+    logger.log(
+        LogLevel::Info,
+        "simulation_seed",
+        json!({ "effective_seed": simulation.status().effective_seed.to_string() }),
+    );
 }
 
 /// Logs `io_inputs_overlap` for each two composed drivers of `program` that fill the same bytes of

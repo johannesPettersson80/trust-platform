@@ -1453,6 +1453,17 @@ README that passes fails the check until it is taken off the list.
 - The add form's Save and `Apply to running runtime` apply `add` to a protocol
   that holds several instances and can be added to, and `upsert` to any other
   protocol; an edit applies the action it names.
+- `Apply to running runtime` of a configured connection applies the form's
+  values and leaves the connection on or off as it is, as an edit of a device
+  in CODESYS or TwinCAT keeps whether it is enabled. For an I/O connection of
+  `io.toml` it applies `edit` to the connection's instance, which keeps its
+  `enabled` (specification 11, communication apply mutation), in the canvas's
+  inspector and in the Devices & Connections panel's form alike; a protocol
+  that one section of the project's files configures takes its `enabled` from
+  the form's values, as its Save does. Only Enable turns a disabled connection
+  on. (16 December 2026, checklist G535: the Apply sent `upsert`, which writes
+  the instance enabled, so applying a disabled connection's values to the
+  running runtime turned it on, and the runtime started it at its next start.)
 - The canvas's forms send one request at a time. From a form's Save, Enable,
   Disable, `Confirm remove`, Test or `Apply to running runtime` until its
   answer is shown, those actions of every form are disabled and a second click
@@ -1494,8 +1505,10 @@ README that passes fails the check until it is taken off the list.
   Devices & Connections panel's form, which keeps this section (§5.14), does the
   same with the parameters of the store that it writes, and after its own `Apply
   to running runtime`, Enable or Disable it shows the connection again as the
-  answer's `params` say that the runtime stored it, so that its next action
-  names what it wrote. (9 December 2026, checklist G549: such a form's Remove
+  runtime stored it: with the answer's `params`, so that its next action names
+  what it wrote, and on or off as that action left it, so that after an Apply
+  the form of a disabled connection still offers Enable and no Disable.
+  (9 December 2026, checklist G549: such a form's Remove
   removed the next connection of the protocol, and its Save wrote over it.)
 - The inspector's form of a connection that the project's files configure shows
   and edits the parameters that the files hold, as CODESYS and TwinCAT edit the
@@ -1576,6 +1589,12 @@ README that passes fails the check until it is taken off the list.
   `CLOUD`. Their purpose copy respectively explains peer networking, OpenOT
   evidence, deterministic exchange, and federation without backend-review
   language.
+- The OpenOT form's **Ring size (bytes)** is `[runtime.openot] capacity`, the
+  size of the shared-memory ring in bytes, and takes every size from 1 to
+  4,294,967,295 bytes, the most that the ring's header records; its help says
+  that the newest records take the place of the oldest when the ring is full.
+  (16 December 2026, checklist G591: the form named it a count of records and
+  refused rings above 1,000,000 bytes, which the runtime runs with.)
 - Canvas protocol names spell out `ADS client` and `ADS server`. Equivalent
   benign ADS and OPC UA server endpoints share a non-alarm accent.
 
@@ -3442,8 +3461,8 @@ that its easier to read them".)
     program instance, as `Program.Instance`. ``;
   - a plant's command source or feedback target that names a variable whose
     value the plant does not convert to a number or from one (specification 46
-    §13.1, §13.2), such as a `BOOL`, a string, a time, an enumeration's value, a
-    structure or an array: ``A plant converts only an integer, a bit string,
+    §13.1, §13.2), such as a string, a time, an enumeration's value, a structure
+    or an array: ``A plant converts only a `BOOL`, an integer, a bit string,
     `REAL` or `LREAL`, and `Main.Label` is none.``; after `pid:`, what is no
     instance of the Control library's `PID`, as the runtime tells it (an
     instance of `Control.PID` or of a block derived from it, or of a block named
@@ -3622,3 +3641,40 @@ that its easier to read them".)
 - The program is what the editor analyses for the project, its sources and
   libraries, with the text of each open source as it is typed. A name that
   names nothing of the program shows no variable's hover and goes nowhere.
+
+### 12.7 Settings tables of the reference pages
+
+- The reference pages of `runtime.toml` list every setting of the file in
+  tables written from the descriptions that the hover shows (§12.2), so that a
+  page and the hover cannot disagree (16 December 2026, checklist G591: the
+  page had fallen behind the runtime, with settings that it did not list, such
+  as all of `[runtime.realtime]`, and paths, defaults and rules that the
+  runtime does not have). The pages are its reference page and Runtime Cloud
+  Profiles (`docs/public/reference/config/runtime-cloud.md`), which holds the
+  sections of `[runtime.cloud]`.
+- Each section of the file has one table, below its heading on one of the
+  pages: every table below the file's top level, such as `[runtime.tls]`, and
+  the entries of a list of tables, such as `[[resource.tasks]]`, named
+  `resource.tasks[]`. Sections that have the same settings, such as the
+  `postgresql`, `timescaledb` and `sqlserver` sections of
+  `[runtime.openot.persistence]`, may share one table. A table of names, such
+  as the mesh's `subscribe`, is a setting, not a section.
+- A table has the columns Setting, Kind, Default and Description, and a row
+  for each setting of the section, in the order of their names, as the hover's
+  **Settings** list them: the setting's name; its kind, as the hover names it;
+  `required` where the section must give the setting, else its default as the
+  hover's **Default** line gives it, without the closing full stop of a default
+  of one sentence, or `—` where the description gives none; and its
+  description without its default, followed for a setting of fixed choices by
+  **Values**, each value as the file writes it with what it means and its
+  other spellings. A section within the section is a row too, and has a table
+  of its own.
+- A table stands between the lines `<!-- settings: <section> -->` and
+  `<!-- /settings -->`, which the page does not show; the first names each
+  section that shares the table. Everything else on the pages is written by
+  hand: what a section is for, rules between settings, and examples.
+- A test of the language server keeps the tables: it fails while a table
+  differs from what the descriptions give, while a section of the file has no
+  table or more than one, while a table names a section that the file does
+  not have, and while sections that share a table have different settings.
+  The same code writes the tables when `TRUST_WRITE_REFERENCE_TABLES` is set.

@@ -1222,6 +1222,10 @@ fn runtime_settings_project_effective_bundle_and_cli_selection() {
     bundle.runtime.discovery.service_name = smol_str::SmolStr::new("settings-proof");
     bundle.runtime.opcua.enabled = true;
     bundle.runtime.opcua.listen = smol_str::SmolStr::new("127.0.0.1:4841");
+    bundle.runtime.ads.config_path = std::path::PathBuf::from("configs/plc.toml");
+    bundle.runtime.ads.worker_tick_interval = trust_runtime::value::Duration::from_millis(50);
+    bundle.runtime.opcua_client.config_path = std::path::PathBuf::from("configs/client.toml");
+    bundle.runtime.opcua_client.poll_interval = trust_runtime::value::Duration::from_millis(500);
     let simulation = super::SimulationPlan {
         enabled: true,
         time_scale: 9,
@@ -1244,6 +1248,18 @@ fn runtime_settings_project_effective_bundle_and_cli_selection() {
     assert_eq!(settings.discovery.service_name, "settings-proof");
     assert!(settings.opcua.enabled);
     assert_eq!(settings.opcua.listen, "127.0.0.1:4841");
+    // The clients' sections, which the fleet topology gives beside their connections
+    // (specification 11, fleet endpoint parameters; checklist G586).
+    assert_eq!(
+        settings.ads_client.config_path,
+        std::path::PathBuf::from("configs/plc.toml")
+    );
+    assert_eq!(settings.ads_client.worker_tick_interval.as_millis(), 50);
+    assert_eq!(
+        settings.opcua_client.config_path,
+        std::path::PathBuf::from("configs/client.toml")
+    );
+    assert_eq!(settings.opcua_client.poll_interval.as_millis(), 500);
     assert!(settings.simulation.enabled);
     assert_eq!(settings.simulation.time_scale, 9);
     assert_eq!(settings.simulation.warning, "simulation warning");

@@ -8,9 +8,9 @@ use super::PlantParametersSection;
 use crate::simulation::simulation_toml_schema;
 
 /// The keys of `[plants.parameters]` that each model takes, worked out by hand from the model's
-/// section of specification 46 §7 (§7.6.1 adds `input_delays_s` to `state_space` alone).
-/// Specification 46 §7.4 also gives `integrator` two state bounds that the runtime does not read
-/// yet, so they are no keys of the table.
+/// section of specification 46 §7 (§7.3 and §7.4.1 give the delayed models `dead_time_max_s`, §7.4
+/// gives `integrator` its two state bounds, and §7.6.1 adds `input_delays_s` to `state_space`
+/// alone).
 const TAKES: &[(&str, &[&str])] = &[
     ("static_gain", &["gain", "input_bias", "output_bias"]),
     (
@@ -25,10 +25,20 @@ const TAKES: &[(&str, &[&str])] = &[
             "input_bias",
             "output_bias",
             "dead_time_s",
+            "dead_time_max_s",
             "initial_delayed_input",
         ],
     ),
-    ("integrator", &["gain", "input_bias", "output_bias"]),
+    (
+        "integrator",
+        &[
+            "gain",
+            "input_bias",
+            "output_bias",
+            "state_minimum",
+            "state_maximum",
+        ],
+    ),
     (
         "integrator_dead_time",
         &[
@@ -36,6 +46,7 @@ const TAKES: &[(&str, &[&str])] = &[
             "input_bias",
             "output_bias",
             "dead_time_s",
+            "dead_time_max_s",
             "initial_delayed_input",
         ],
     ),

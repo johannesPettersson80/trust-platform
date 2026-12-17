@@ -17,6 +17,11 @@ mod contract_tests;
 
 pub(super) use starting::starting_params;
 
+/// The largest OpenOT ring, in bytes, that the form and its apply check take: `u32::MAX`, the most
+/// that the ring's header records, as its size is a 32-bit number there. `[runtime.openot]
+/// capacity` is the ring's size in bytes (`runtime.toml`'s description).
+pub(super) const OPENOT_RING_MAX_BYTES: i64 = 4_294_967_295;
+
 use fields::{
     ads_fields, ads_server_fields, discovery_fields, ethercat_fields, gpio_fields, loopback_fields,
     mesh_fields, modbus_fields, mqtt_fields, opcua_client_fields, opcua_fields, openot_fields,
@@ -843,7 +848,7 @@ mod tests {
             field_by_id(openot, "capacity")
                 .get("label")
                 .and_then(serde_json::Value::as_str),
-            Some("Record capacity")
+            Some("Ring size (bytes)")
         );
 
         let realtime = by_id("realtime_t0");

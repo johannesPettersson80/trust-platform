@@ -13,15 +13,23 @@ pub(super) struct InputHistory {
 }
 
 impl InputHistory {
+    /// The delay of each stored channel, for which the channel keeps its history: a delayed scalar
+    /// model's longest dead time, `dead_time_max_s`, since an event or an uncertainty may raise its
+    /// dead time up to it while the plant runs (specification 46 §5.1.1, §7.3), and the input
+    /// delays of a continuous state-space model, which nothing changes.
     fn configured_delays(
         model: &PlantModelConfig,
         discrete_state_space: bool,
         input_delays_nanos: &[i64],
     ) -> Vec<i64> {
         match model {
-            PlantModelConfig::FirstOrderDeadTime { dead_time_s, .. }
-            | PlantModelConfig::IntegratorDeadTime { dead_time_s, .. } => {
-                vec![(*dead_time_s * 1_000_000_000.0).round() as i64]
+            PlantModelConfig::FirstOrderDeadTime {
+                dead_time_max_s, ..
+            }
+            | PlantModelConfig::IntegratorDeadTime {
+                dead_time_max_s, ..
+            } => {
+                vec![(*dead_time_max_s * 1_000_000_000.0).round() as i64]
             }
             PlantModelConfig::StateSpace { .. }
                 if !discrete_state_space && input_delays_nanos.iter().any(|delay| *delay > 0) =>

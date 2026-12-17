@@ -535,7 +535,8 @@ struct OpenOtSection {
     /// collectors open the same file. Needed when `enabled` is `true`. A relative path is in the
     /// project folder.
     path: Option<String>,
-    /// The size of the ring, in bytes. At least 1. Absent: `4096`.
+    /// The size of the ring, in bytes. 1 to 4294967295, the most that the ring's header records.
+    /// Absent: `4096`.
     capacity: Option<usize>,
     /// The fence mode of the telemetry. Absent: `fenced`.
     #[schemars(extend("oneOf" = choices::one_of(&values::OPENOT_FENCE)))]
@@ -817,7 +818,8 @@ struct AdsServerSection {
     max_sumup_items: Option<usize>,
     /// The largest single write the server accepts, in bytes. At least 1. Absent: `8192`.
     max_write_bytes: Option<usize>,
-    /// The longest string the server publishes or accepts, in bytes. At least 1. Absent: `4096`.
+    /// The longest `STRING` the server publishes, in characters: a global declared longer is not
+    /// published. At least 1. Absent: `4096`.
     max_string_bytes: Option<usize>,
     /// How long the server waits for data on a client's socket, in milliseconds. At least 1.
     /// Absent: `5000`.

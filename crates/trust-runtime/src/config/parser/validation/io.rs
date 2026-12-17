@@ -67,8 +67,9 @@ impl IoToml {
 
         let mut safe_state = IoSafeState::default();
         if let Some(entries) = self.io.safe_state {
-            for entry in entries {
+            for (index, entry) in entries.into_iter().enumerate() {
                 let address = IoAddress::parse(&entry.address)?;
+                safe_state_output(index, &entry.address, &address)?;
                 let value = parse_io_value(&entry.value, address.size)?;
                 safe_state.outputs.push((address, value));
             }
@@ -78,6 +79,23 @@ impl IoToml {
             safe_state,
         })
     }
+}
+
+/// Refuses the safe-state entry `index` whose address `text`, parsed as `address`, names no one
+/// output (specification 11, §6.6): an input or a memory address, which no driver drives as an
+/// output, or a wildcard (IEC 61131-3 Ed.3 §6.5.5.1, Table 16).
+fn safe_state_output(index: usize, text: &str, address: &IoAddress) -> Result<(), RuntimeError> {
+    let text = text.trim();
+    let refusal = if !matches!(address.area, crate::memory::IoArea::Output) {
+        "is not an output: a safe-state entry names an output (%Q)"
+    } else if address.wildcard {
+        "is a wildcard: a safe-state entry names one output (%Q)"
+    } else {
+        return Ok(());
+    };
+    Err(RuntimeError::InvalidConfig(
+        format!("io.safe_state[{index}].address '{text}' {refusal}").into(),
+    ))
 }
 
 fn parse_io_value(text: &str, size: IoSize) -> Result<Value, RuntimeError> {

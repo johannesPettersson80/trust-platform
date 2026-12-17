@@ -107,12 +107,91 @@ fn a_parameter_event_sets_one_matrix_element_named_by_its_row_and_column() {
     }
 }
 
-/// A time constant of 0 is outside the range of `first_order` (§7.2, §12). The file loads, the
-/// step from 0 to 100 ms runs, and the step from 100 to 200 ms, before which the event at 200 ms
-/// acts, faults the plant. Wrong behaviour caught: a time constant of 0 that the model uses, or a
-/// fault a step early.
+/// A `set_parameter` value outside the range that specification 46 §7 gives its parameter refuses
+/// the file (§3.6), with the plant, the event's time, the parameter, the value and the range: a
+/// `time_constant_s` of 0 (above 0, §7.2), a `damping_ratio` of -0.5 (at least 0, §7.5) and a
+/// `dead_time_s` of -1 (at least 0, §7.3). The limit of a range "at least 0" lies inside it, so a
+/// damping ratio and a dead time of 0 load. Wrong behaviour caught (checklist G616): a file that
+/// loads and faults the plant only when the event acts, 200 ms into the run.
 #[test]
-fn a_parameter_outside_its_models_range_faults_the_plant_when_its_event_acts() {
+fn a_parameter_event_outside_its_models_range_is_refused_when_the_file_loads() {
+    let event = |model: &str, parameters: &str, parameter: &str, value: &str| {
+        format!(
+            r#"
+[simulation]
+enabled = true
+plant_step_ms = 100
+
+[[plants]]
+id = "process"
+model = "{model}"
+command_sources = ["%QL0"]
+feedback_targets = ["%IL0"]
+[plants.parameters]
+{parameters}
+
+[[plant_events]]
+at_ms = 200
+plant = "process"
+kind = "set_parameter"
+parameter = "{parameter}"
+value = {value}
+"#
+        )
+    };
+    let second_order = "natural_frequency_rad_s = 1.0\ndamping_ratio = 0.5";
+    let dead_time = "time_constant_s = 1.0\ndead_time_s = 0.5";
+    for (model, parameters, parameter, value, range) in [
+        (
+            "first_order",
+            "time_constant_s = 1.0",
+            "time_constant_s",
+            "0.0",
+            "to 0, which must be above 0",
+        ),
+        (
+            "second_order",
+            second_order,
+            "damping_ratio",
+            "-0.5",
+            "to -0.5, which must be at least 0",
+        ),
+        (
+            "first_order_dead_time",
+            dead_time,
+            "dead_time_s",
+            "-1.0",
+            "to -1, which must be at least 0",
+        ),
+    ] {
+        let refused = SimulationConfig::from_toml_text(
+            &event(model, parameters, parameter, value),
+            "parameter-event",
+        )
+        .expect_err("a value outside its range is refused");
+        let refusal =
+            format!("plant 'process': the set_parameter event at 200 ms sets {parameter} {range}");
+        assert!(refused.to_string().contains(&refusal), "{refused}");
+    }
+    for (model, parameters, parameter) in [
+        ("second_order", second_order, "damping_ratio"),
+        ("first_order_dead_time", dead_time, "dead_time_s"),
+    ] {
+        SimulationConfig::from_toml_text(
+            &event(model, parameters, parameter, "0.0"),
+            "parameter-event",
+        )
+        .expect("0 lies in a range of at least 0");
+    }
+}
+
+/// An uncertainty that takes a parameter out of its model's range faults the plant when it acts
+/// (§12): `time_constant_s` 1 less 1 is 0, from 150 ms on. The file loads, the step from 0 to 100
+/// ms runs, and the step from 100 to 200 ms, which ends after the uncertainty starts, faults the
+/// plant. Wrong behaviour caught: a time constant of 0 that the model uses, or a fault a step
+/// early.
+#[test]
+fn a_parameter_uncertainty_outside_its_models_range_faults_the_plant_when_it_acts() {
     let text = r#"
 [simulation]
 enabled = true
@@ -126,12 +205,14 @@ feedback_targets = ["%IL0"]
 [plants.parameters]
 time_constant_s = 1.0
 
-[[plant_events]]
-at_ms = 200
-plant = "lag"
-kind = "set_parameter"
+[[plants.uncertainties]]
+id = "faster"
+target = "parameter"
 parameter = "time_constant_s"
-value = 0.0
+mode = "add"
+generator = "constant"
+value = -1.0
+start_s = 0.15
 "#;
     let (mut system, runtime) = system(text);
     system
@@ -208,7 +289,7 @@ fn the_first_state_is_the_output_less_output_bias_for_the_integrating_and_second
         (
             "integrator_dead_time",
             "[1.0]",
-            "initial_delayed_input = 0.0",
+            "dead_time_s = 0.5\ninitial_delayed_input = 0.0",
             3.0,
         ),
         (

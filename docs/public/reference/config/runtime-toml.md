@@ -11,6 +11,24 @@ the open file shows what the runtime refuses in it as an error while you type
 This is the main reference for runtime retain policy, watchdog settings, and
 runtime fault policy.
 
+Each section below lists its settings in a table written from the same descriptions
+that the VS Code hover shows: the kind of value that a setting takes, its default when
+the file leaves it out, or `required` where the section must give it, and what it does.
+A relative path is in the project folder, or, where the table says so, in the runtime's
+files folder: beside `runtime.toml` in a project folder, and in the store folder for a
+runtime started from a program store's `current` link, so that an install or a rollback
+keeps the file.
+
+All millisecond values converted to the runtime's signed-nanosecond duration
+must also be no greater than `9223372036854` (`i64::MAX / 1_000_000`); larger
+TOML integers are rejected rather than overflowing or panicking.
+
+Documented defaults apply only when an optional field is omitted. An explicit
+path, listen/connect endpoint, interface, producer path, symbol pattern, or
+version entry must remain nonempty after trimming. Lists and maps reject blank
+entries rather than silently dropping them, and an explicit blank scalar is
+not replaced by its default.
+
 ## Minimal Example
 
 ```toml
@@ -44,26 +62,28 @@ policy = "halt"
 
 ### `[bundle]`
 
-| Key | Type | Required | Notes |
+<!-- settings: bundle -->
+
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `version` | integer | yes | Must currently be `1`. |
+| `version` | whole number | required | The format version of this file. Write `1`; any other value is refused. |
+
+<!-- /settings -->
 
 ### `[resource]`
 
-| Key | Type | Required | Notes |
+<!-- settings: resource -->
+
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `name` | string | yes | Logical resource/runtime name. Must not be empty. |
-| `cycle_interval_ms` | integer | yes | Main scan interval in milliseconds. Must be `>= 1`. |
+| `cycle_interval_ms` | whole number | required | How often the main scan runs, in milliseconds. At least 1. |
+| `max_statements_per_scan` | whole number | `1000000` | The most statements and loop passes one run of a task may take before the runtime ends the scan as an infinite loop. 1 to 4294967295. |
+| `name` | text | required | The name of the resource this runtime runs, not empty. It must match the `RESOURCE` that the program's `CONFIGURATION` declares, ignoring case. Other runtimes use it to name this runtime in the mesh and in Runtime Cloud. |
+| `tasks` | list of sections | none | Task entries that the runtime checks but does not apply: the program's tasks, with their intervals, priorities and programs, come from the `TASK` declarations of its `CONFIGURATION`. |
 
-All millisecond values converted to the runtime's signed-nanosecond duration
-must also be no greater than `9223372036854` (`i64::MAX / 1_000_000`); larger
-TOML integers are rejected rather than overflowing or panicking.
+<!-- /settings -->
 
-Documented defaults apply only when an optional field is omitted. An explicit
-path, listen/connect endpoint, interface, producer path, symbol pattern, or
-version entry must remain nonempty after trimming. Lists and maps reject blank
-entries rather than silently dropping them, and an explicit blank scalar is
-not replaced by its default.
+#### `[[resource.tasks]]`
 
 `[[resource.tasks]]` entries are checked, but the runtime does not apply them:
 the program's tasks, with their intervals, priorities and programs, come from
@@ -79,30 +99,68 @@ programs = ["Main"]
 single = "Main"
 ```
 
-Each task needs:
+<!-- settings: resource.tasks[] -->
 
-- `name`
-- `interval_ms >= 1`
-- `priority`
-- at least one entry in `programs`
-- optional `single`
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `interval_ms` | whole number | required | The task's interval, in milliseconds. At least 1. |
+| `name` | text | required | The name of the task. Not empty. |
+| `priority` | whole number | required | The task's priority, 0 to 255. |
+| `programs` | list of texts | required | The program instances of the task. At least one; no entry is empty. |
+| `single` | text | — | The name of the task's `SINGLE` event input, if it has one. |
+
+<!-- /settings -->
 
 ## Runtime Sections
 
 ### `[runtime]`
 
-| Key | Type | Required | Default | Notes |
-| --- | --- | --- | --- | --- |
-| `execution_backend` | string | no | none | Selects nothing: every runtime runs the compiled program image. `vm` and `native` load, so a project written before still starts; `interpreter` and any other value are refused. |
+How this runtime instance executes. Its sections are described below; the table lists
+them with its one setting of its own.
+
+<!-- settings: runtime -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `ads` | section | off | The Beckhoff ADS client: loads the points described in `ads.toml` and talks to the ADS devices they name. |
+| `ads_server` | section | off | The Beckhoff ADS server: lets external ADS clients read, and where allowed write, selected globals of this runtime. Only plain, unencrypted ADS is served. |
+| `cloud` | section | — | Runtime Cloud policy: the profile, this runtime's site, the rules for writes to other runtimes and the preferred links between runtimes. |
+| `control` | section | required | How tools such as `trust-runtime ctl` and the VS Code extension reach this runtime: the control endpoint, its access token and the debug mode. |
+| `deploy` | section | — | Rules for deployments sent to this runtime, such as requiring a signature. |
+| `discovery` | section | discovery runs with its defaults | How this runtime announces itself on the local network with mDNS and finds other runtimes. |
+| `events` | section | the default capacity | The event store, where the runtime keeps its newest events. |
+| `execution_backend` | text | — | No longer selects anything: every runtime runs the compiled program, so leave it out. `vm` and `native` are still accepted so that older projects start; `interpreter` and any other value are refused. |
+| `fault` | section | required | What the runtime does when the program faults. |
+| `identify` | section | no identify output | The output that `trust-runtime identify` blinks. |
+| `log` | section | required | How much the runtime writes to its log. |
+| `mesh` | section | the mesh is off | The runtime-to-runtime mesh, built on Zenoh: which values this runtime publishes to its peers and which it takes from them. |
+| `observability` | section | off | The historian: the runtime records variables to a history file, raises alerts and serves metrics in Prometheus format. |
+| `opcua` | section | off | The OPC UA server: publishes selected variables of this runtime to OPC UA clients. |
+| `opcua_client` | section | off | The OPC UA client: reads selected nodes from external OPC UA servers, as described in `opcua_client.toml`. |
+| `openot` | section | off | OpenOT telemetry: the runtime publishes records to a shared-memory ring that OpenOT collectors read, and can store them in a database. |
+| `realtime` | section | no real-time checks | Linux real-time settings. At start the runtime checks the scan thread against them; it locks memory and pins CPUs itself, but the scheduler policy and priority come from the service manager. |
+| `retain` | section | required | How the values of `RETAIN` variables are kept across a restart or a power loss. |
+| `sockets` | section | the blocks reach nothing | What the program's TCP and UDP blocks may reach: the hosts and ports they may connect and send to, and the local ports they may listen and receive on. Anything else is refused. |
+| `tls` | section | TLS is off | The certificate set that the web server and the mesh use for TLS. |
+| `trace` | section | no flight recorder | The flight recorder, which keeps the most recent cycles: a fault then leaves a trace of what led to it. |
+| `watchdog` | section | required | Supervises the scan time and acts when a scan takes too long or hangs. |
+| `web` | section | the server runs with its defaults, on `0.0.0.0:8080` | The built-in web server: the web interface, the runtime HMI at `/hmi` and the web API. |
+
+<!-- /settings -->
 
 ### `[runtime.control]`
 
-| Key | Type | Required | Default | Notes |
-| --- | --- | --- | --- | --- |
-| `endpoint` | string | no | platform default | `unix://...` or `tcp://...`. Omit it to use the default described below. Must not be empty when set. |
-| `auth_token` | string | no | none | Required for an explicit `tcp://` endpoint. Omit it with the default: on Windows the runtime then generates a token for each start. |
-| `mode` | string | no | `production` | `production` or `debug`. |
-| `debug_enabled` | bool | no | derived | Defaults to `true` in `debug` mode and `false` in `production`. |
+<!-- settings: runtime.control -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `auth_token` | text | no token, except that the default endpoint on Windows generates one at each start | The secret that clients send with control requests. Needed for a `tcp://` endpoint and for `[runtime.web] auth = "token"`. |
+| `debug_enabled` | `true` or `false` | `true` when `mode` is `debug`, otherwise `false` | Turns the debug surface on: attach a debugger, pause, resume, step, evaluate, set and force variables. |
+| `endpoint` | text | a socket in the project's `.trust-runtime` folder; on Windows, a loopback port chosen at each start | Where the runtime listens for control requests: `unix:///absolute/path` on Linux and macOS, or `tcp://127.0.0.1:port` on a loopback address. A `tcp://` endpoint needs `auth_token`. |
+| `mode` | text | `"production"` | The runtime's control mode: for production or for development. Values: **`"production"`**: `pause` and `resume` act on the resource's scheduler, and the debug surface is off unless `debug_enabled = true`. **`"debug"`**: For development: `pause` holds the scan at its next statement, and `debug_enabled` defaults to `true`. |
+| `start_paused` | `true` or `false` | `false` | Starts the program paused: no scan runs until `resume`. Needs `debug_enabled = true` or `mode = "debug"`, because only `resume` ends the pause. |
+
+<!-- /settings -->
 
 #### Default control endpoint and the endpoint file
 
@@ -154,21 +212,44 @@ source, so editors and scripts do not need to read the files. Every failure is p
 
 ### `[runtime.log]`
 
-| Key | Type | Required | Notes |
+<!-- settings: runtime.log -->
+
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `level` | string | yes | `error`, `warn` (`warning`), `info`, `debug`, or `trace`, case-insensitively. Empty and unknown values are rejected. |
+| `level` | text | required | Which messages the runtime writes to its log. The case does not matter. Values: **`"error"`**: Errors only, the fewest messages. **`"warn"`**: Errors and warnings. Also written `warning`. **`"info"`**: Errors, warnings and information. **`"debug"`**: All of these, and details for finding a fault. **`"trace"`**: Everything, the most messages. |
+
+<!-- /settings -->
 
 ### `[runtime.events]`
 
-| Key | Type | Required | Default | Notes |
-| --- | --- | --- | --- | --- |
-| `capacity` | integer | no | 1,000 on a computer; on a chip, its chip file's default (200 on the ESP32-C6, 1,000 on the STM32U5A9) | The newest events the event store keeps, from 1 through 1,000,000. A newer event displaces the oldest. A chip refuses a value above its chip file's maximum (200 on the ESP32-C6, 1,000 on the STM32U5A9). `status` reports it as `event_capacity`. On a chip, a program whose `[runtime.control] debug_enabled` is on also keeps the debugger's buffer of stops beside its memory, one stop for each event, about 89 bytes each on the ESP32-C6 (17,860 bytes for its 200): a lower capacity leaves the program that much more memory. |
+<!-- settings: runtime.events -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `capacity` | whole number | `1000`; a chip uses its own default | The newest events the event store keeps; a newer event displaces the oldest. 1 to 1000000. |
+
+<!-- /settings -->
+
+`status` reports the capacity as `event_capacity`. On a chip, the default and the largest
+capacity come from its chip file: 200 on the ESP32-C6 and 1,000 on the STM32U5A9, and a
+larger value is refused. On a chip, a program whose `[runtime.control] debug_enabled` is on
+also keeps the debugger's buffer of stops beside its memory, one stop for each event, about
+89 bytes each on the ESP32-C6 (17,860 bytes for its 200): a lower capacity leaves the program
+that much more memory.
 
 ### `[runtime.trace]`
 
-| Key | Type | Required | Default | Notes |
-| --- | --- | --- | --- | --- |
-| `flight_recorder` | integer | no | 0 | The cycles `n` of which the runtime always keeps the last `n` to `2n`: their records, and the program's state at the first of them, which it takes every `n` cycles. When the resource faults, it keeps those cycles, up to the faulted one, as the fault's trace. 0 keeps no flight recorder. |
+<!-- settings: runtime.trace -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `flight_recorder` | whole number | — | The cycles `n` of which the runtime always keeps the last `n` to `2n`, so that a fault leaves a trace of what led to it. `0` or absent keeps no flight recorder. When the memory cannot be reserved, the resource starts without one. |
+
+<!-- /settings -->
+
+The flight recorder keeps the records of the last `n` to `2n` cycles and the program's state
+at the first of them, which it takes every `n` cycles. When the resource faults, it keeps
+those cycles, up to the faulted one, as the fault's trace.
 
 The runtime reserves the flight recorder's memory when the resource starts, and again at each
 restart and online change. When it cannot give that memory, the resource starts without a flight
@@ -184,9 +265,25 @@ half the memory it has for a recording ([Supported Chips](../../hardware/support
 
 ### `[runtime.identify]`
 
-| Key | Type | Required | Default | Notes |
-| --- | --- | --- | --- | --- |
-| `output` | string | no | none | The output that `identify` blinks, in one of two forms. An I/O address written exactly `%QX<byte>.<bit>` in decimal without leading zeros, such as `"%QX0.7"`: one bit of the output process image, which the runtime sets in a copy of the image it hands to the I/O drivers, so an I/O driver of `io.toml` must carry that bit to the real output. A GPIO line written `gpio:<line>` in decimal, such as `"gpio:17"`: a line of the chip that the first enabled `gpio` driver names, or of `/dev/gpiochip0` without one, which the runtime requests as an output and drives directly. Spaces around the value do not matter. Another form, an empty string and an unknown key are rejected. |
+<!-- settings: runtime.identify -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `output` | text | no identify output | The output that `identify` blinks: an output bit such as `%QX0.7`, or a GPIO line such as `gpio:17`. The program must not use that output, and a `%QX` bit needs an I/O driver in `io.toml` that carries it. |
+
+<!-- /settings -->
+
+`output` takes one of two forms:
+
+- An I/O address written exactly `%QX<byte>.<bit>` in decimal without leading zeros, such as
+  `"%QX0.7"`: one bit of the output process image, which the runtime sets in a copy of the
+  image that it hands to the I/O drivers, so an I/O driver of `io.toml` must carry that bit to
+  the real output.
+- A GPIO line written `gpio:<line>` in decimal, such as `"gpio:17"`: a line of the chip that
+  the first enabled `gpio` driver names, or of `/dev/gpiochip0` without one, which the runtime
+  requests as an output and drives directly.
+
+Spaces around the value do not matter. Another form and an empty string are rejected.
 
 A section without `output` means the runtime has no identify output, and `identify` answers
 `identify_not_configured`. The program must not use the output: a project whose program binds the
@@ -199,11 +296,15 @@ does not read this section yet.
 
 ### `[runtime.retain]` (retain policy)
 
-| Key | Type | Required | Default | Notes |
-| --- | --- | --- | --- | --- |
-| `mode` | string | yes | none | `none` or `file`. |
-| `path` | string | only for `file` | none | Required when `mode = "file"`. |
-| `save_interval_ms` | integer | yes | none | Must be `>= 1`. |
+<!-- settings: runtime.retain -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `mode` | text | required | What the runtime keeps across a restart. Values: **`"none"`**: Keeps nothing across a restart. **`"file"`**: Saves the `RETAIN` variables to the file at `path`, and reads them back at the start. |
+| `path` | text | — | The file that holds the retained values. Needed when `mode` is `file`. A relative path is in the runtime's files folder, normally the project folder. |
+| `save_interval_ms` | whole number | required | How often the retained values are saved, in milliseconds. At least 1. |
+
+<!-- /settings -->
 
 A function block instance in a `RETAIN` variable keeps its whole state, a library block's own
 memory included: after a warm restart or a power loss a `TOF`'s running off-delay and a `TP`'s
@@ -219,43 +320,76 @@ retained image larger than 16,300 bytes cannot be saved on the C6.
 
 ### `[runtime.watchdog]` (watchdog and fault policy)
 
-| Key | Type | Required | Notes |
+<!-- settings: runtime.watchdog -->
+
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `enabled` | bool | yes | Enables scan watchdog enforcement. |
-| `timeout_ms` | integer | yes | Must be `>= 1`. |
-| `action` | string | yes | `halt`, `safe_halt`, or `restart`. |
-| `hang_action` | string | no | `fault` (default) or `abort`. Used when the watchdog is enabled and a scan thread does not return. A hang is recorded as a watchdog-timeout fault while the blocked call is still running; `fault` keeps the process serving the control plane, which then refuses `pause`, `resume`, `restart` and `bytecode reload` until the process is restarted. `abort` exits the process with status 70 right after the fault is recorded, so no destructors run and a service manager can restart it. With `enabled = false` there is no supervisor, so a hang is not detected. Changing it through `config.set` takes effect at the next start. |
+| `action` | text | required | What the runtime does when the watchdog trips. Values: **`"halt"`**: Drives the outputs to the safe values of `[[io.safe_state]]`, if any, and halts the resource. **`"safe_halt"`**: The same as `halt`: drives the outputs to the safe values of `[[io.safe_state]]`, if any, and halts the resource. **`"restart"`**: Restarts the resource. |
+| `enabled` | `true` or `false` | required | Whether the watchdog supervises the scan time. With `false`, a scan that takes too long or hangs is not detected. |
+| `hang_action` | text | `"fault"` | What the runtime does when a scan never returns. Ignored unless `enabled = true`. Values: **`"fault"`**: Records a watchdog fault and keeps serving the control plane, which then refuses `pause`, `resume` and `restart` until the process restarts. **`"abort"`**: Ends the process with status 70, so that a service manager can restart it. |
+| `timeout_ms` | whole number | required | The longest a scan may run before the watchdog trips, in milliseconds. At least 1. |
+
+<!-- /settings -->
+
+A hang, a scan that never returns, is recorded as a watchdog-timeout fault while the blocked
+call is still running. Under `hang_action = "fault"` the process keeps serving the control
+plane, which then refuses `pause`, `resume`, `restart` and `bytecode reload` until the process
+is restarted. `abort` exits the process with status 70 right after the fault is recorded, so
+no destructors run and a service manager can restart it. With `enabled = false` there is no
+supervisor, so a hang is not detected. A change of `hang_action` through `config.set` takes
+effect at the next start.
 
 ### `[runtime.fault]` (fault policy)
 
-| Key | Type | Required | Notes |
+<!-- settings: runtime.fault -->
+
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `policy` | string | yes | `halt`, `safe_halt`, or `restart`. |
+| `policy` | text | required | What the runtime does when the program faults. A halted resource stays faulted until a `restart` command. Values: **`"halt"`**: Halts the resource. **`"safe_halt"`**: Drives the outputs to the safe values of `[[io.safe_state]]`, then halts the resource. **`"restart"`**: Restarts the program. |
+
+<!-- /settings -->
 
 A halting fault (`halt` or `safe_halt`, a watchdog `halt` or `safe_halt` action, or an exhausted restart budget) leaves the resource `Faulted`. The runtime process keeps serving the control plane. `ctl restart warm` or `ctl restart cold` recovers it, and the process exits with status 1 when it stops while faulted.
+
+### `[runtime.realtime]`
+
+The Linux real-time checks of the scan thread. The runtime locks its memory and pins its scan
+thread to CPUs itself; the scheduler policy and the priority come from the service manager or
+`chrt`, and the runtime only checks them. [PREEMPT_RT Deployment](../../operate/preempt-rt.md)
+shows a complete profile, its systemd unit and how to verify it.
+
+<!-- settings: runtime.realtime -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `cpu_affinity` | list of whole numbers | no pinning | The CPU numbers that the runtime pins its scan thread to, such as `[2, 3]`, each at most once. Ignored unless `enabled = true`. |
+| `enabled` | `true` or `false` | `false` | Turns the Linux real-time checks on at start; needs `scheduler` to be `fifo` or `rr`. Linux only. |
+| `lock_memory` | `true` or `false` | `false` | Locks all current and future memory of the runtime into RAM at start, so that it is never swapped out. Ignored unless `enabled = true`. |
+| `priority` | whole number | `70` | The real-time priority the scan thread is expected to have, 0 to 99, and at least 1 with `fifo` or `rr`. The runtime checks it but does not set it. |
+| `require_preempt_rt_kernel` | `true` or `false` | `false` | Requires the kernel to report `PREEMPT_RT`; when it does not, the check records an error. Ignored unless `enabled = true`. |
+| `scheduler` | text | `"other"` | The Linux scheduler policy the scan thread is expected to run under. The runtime checks it but does not set it; set it with the service manager or `chrt`. Values: **`"other"`**: The normal time-sharing policy, `SCHED_OTHER`. **`"fifo"`**: The real-time policy `SCHED_FIFO`, first in, first out. **`"rr"`**: The real-time policy `SCHED_RR`, round-robin. Also written `round-robin` or `round_robin`. |
+| `strict` | `true` or `false` | `false` | Refuses to start when the real-time checks find a mismatch; otherwise the runtime starts and reports the posture as degraded. Ignored unless `enabled = true`. |
+
+<!-- /settings -->
 
 ## Networked / Optional Interfaces
 
 ### `[runtime.web]`
 
-Defaults when omitted:
+<!-- settings: runtime.web -->
 
-```toml
-[runtime.web]
-enabled = true
-listen = "0.0.0.0:8080"
-auth = "local"
-tls = false
-```
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `auth` | text | `"local"` | Who may use the web pages and the API. Values: **`"local"`**: Admits a browser on the runtime's own computer without a credential when it opens `localhost` or a loopback address. **`"token"`**: Every client sends the token in the `X-Trust-Token` header. Needs `[runtime.control] auth_token`. |
+| `enabled` | `true` or `false` | `true` | Whether the web server runs. |
+| `hmi` | section | — | Users, sessions and the write policy of the runtime HMI at `/hmi`. A command from the display needs a logged-in user, and a point can be written only where a `[[runtime.web.hmi.write]]` rule allows it. |
+| `listen` | text | `0.0.0.0:8080`, every network interface | The address and port the web server listens on, written `host:port`. |
+| `tls` | `true` or `false` | `false` | Serves HTTPS with the certificate of `[runtime.tls]`, whose `mode` must not be `disabled`. Must be `true` when the web server is on, `listen` is not a loopback address and `[runtime.tls] require_remote` is `true`. |
 
-Accepted keys:
+<!-- /settings -->
 
-- `enabled`
-- `listen`
-- `auth = "local" | "token"`
-- `tls`
-- `[runtime.web.hmi]`: the users and the write policy of the runtime HMI (see
-  [below](#runtimewebhmi))
+`[runtime.web.hmi]` holds the users and the write policy of the runtime HMI (see
+[below](#runtimewebhmi)).
 
 `auth` decides who may use the web pages' data and the web API:
 
@@ -282,38 +416,56 @@ Validation constraints:
 Who may log in to the runtime HMI at `/hmi`, how long a login lasts, and which points its controls
 may write (specification 39 §12).
 
-Defaults when omitted:
+<!-- settings: runtime.web.hmi -->
 
-```toml
-[runtime.web.hmi]
-idle_minutes = 15
-session_hours = 12
-```
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `idle_minutes` | whole number | `15` | Minutes without a command or interaction before an HMI session ends. At least 1. |
+| `session_hours` | whole number | `12` | Hours after which an HMI session ends whatever its activity. At least 1. |
+| `user` | list of sections | nobody can log in, so the display accepts no command | The users who may log in to the runtime HMI. Write one `[[runtime.web.hmi.user]]` table per user. |
+| `write` | list of sections | — | The write policy of the runtime HMI: one rule per point, or per `path.*` group of points. A point that no rule covers cannot be written. The most specific rule applies: an exact path first, then the longest `path.*`. |
+
+<!-- /settings -->
 
 Without a `[[runtime.web.hmi.user]]` table nobody can log in, so the display shows its values and
 accepts no command. Without a `[[runtime.web.hmi.write]]` table no point can be written: the write
 policy refuses every point that it does not name.
 
-Accepted keys:
+#### `[[runtime.web.hmi.user]]`
 
-- `idle_minutes`: a session ends after this many minutes without a command or interaction.
-- `session_hours`: a session ends after this many hours, whatever its activity.
-- `[[runtime.web.hmi.user]]`, one table for each user:
-  - `name`: the name that the user logs in with;
-  - `role = "viewer" | "operator" | "engineer"`: a `viewer` sees the pages and their values, an
-    `operator` also uses the controls that an operator may, and an `engineer` may do whatever an
-    operator may and what needs an engineer, such as writing the points that only an engineer may
-    write and changing settings;
-  - `password`: the hash of the password, `pbkdf2-sha256:<iterations>:<salt>:<hash>`, which
-    [`trust-runtime hmi-password`](../cli/trust-runtime.md#hmi-password) prints and the HMI
-    Builder's **Add user…** writes. Never write the password itself.
-- `[[runtime.web.hmi.write]]`, one table for each rule of the write policy:
-  - `path`: the point that the rule covers, named as an HMI binding names it: a global, or a
-    variable of a program instance, or a member or an element below one, such as `Tank.Setpoint`.
-    `Loop.Tuning.*` covers every point below `Loop.Tuning`, but not `Loop.Tuning` itself. Letter
-    case does not count;
-  - `role = "operator" | "engineer"`: the lowest role that may write the point;
-  - `min`, `max`: the lowest and the highest number that may be written. Each is optional.
+One table for each user. An `engineer` may do whatever an operator may and what needs an
+engineer, such as writing the points that only an engineer may write and changing settings.
+`password` holds the hash of the password, `pbkdf2-sha256:<iterations>:<salt>:<hash>`, which
+[`trust-runtime hmi-password`](../cli/trust-runtime.md#hmi-password) prints and the HMI
+Builder's **Add user…** writes. Never write the password itself.
+
+<!-- settings: runtime.web.hmi.user[] -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `name` | text | required | The name the user logs in with. Not empty; two users may not have the same name, ignoring case. |
+| `password` | text | required | The hash of the password, written `pbkdf2-sha256:<iterations>:<salt>:<hash>` and made by `trust-runtime hmi-password`. Never write the password itself. |
+| `role` | text | required | What the user may do. An `engineer` may do whatever an `operator` may. Values: **`"viewer"`**: Sees the pages and their values. **`"operator"`**: Also uses the controls for an operator, and writes the points that an `operator` may write. **`"engineer"`**: Whatever an `operator` may, and what needs an engineer, such as writing the points that only an `engineer` may write and changing settings. |
+
+<!-- /settings -->
+
+#### `[[runtime.web.hmi.write]]`
+
+One table for each rule of the write policy. A rule's `path` names the point as an HMI binding
+names it: a global, or a variable of a program instance, or a member or an element below one,
+such as `Tank.Setpoint`. `Loop.Tuning.*` covers every point below `Loop.Tuning`, but not
+`Loop.Tuning` itself. Letter case does not count.
+
+<!-- settings: runtime.web.hmi.write[] -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `max` | number | no upper limit | The highest number that may be written. Must be a finite number. |
+| `min` | number | no lower limit | The lowest number that may be written. Must be a finite number, not above `max`. |
+| `path` | text | required | The point that the rule covers: a runtime instance path such as `Loop.Setpoint`, or `Loop.Tuning.*` for every member below it. Identifiers are not case-sensitive. |
+| `role` | text | required | The lowest role that may write the point. Values: **`"operator"`**: An `operator` or an `engineer` may write the point. **`"engineer"`**: Only an `engineer` may write the point. |
+
+<!-- /settings -->
 
 How the write policy applies:
 
@@ -386,21 +538,17 @@ point (see [Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
 ### `[runtime.tls]`
 
-Defaults when omitted:
+<!-- settings: runtime.tls -->
 
-```toml
-[runtime.tls]
-mode = "disabled"
-require_remote = false
-```
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `ca_path` | text | — | The CA bundle of your site, a PEM file. Needed when `mode` is `provisioned`. When this runtime calls another runtime over HTTPS it trusts only the certificates of this bundle; without it, it trusts the public roots. |
+| `cert_path` | text | — | The server certificate, a PEM file. Needed unless `mode` is `disabled`. A relative path is in the project folder. |
+| `key_path` | text | — | The private key of the certificate, a PEM file. Needed unless `mode` is `disabled`. A relative path is in the project folder. |
+| `mode` | text | `"disabled"` | Whether the web server and the mesh have a certificate for TLS, and where it comes from. Anything but `disabled` needs `cert_path` and `key_path`. Values: **`"disabled"`**: TLS is off. **`"self-managed"`**: A certificate and key that you supply. Also written `self_managed`. **`"provisioned"`**: A certificate from your site's PKI. Also needs `ca_path`. |
+| `require_remote` | `true` or `false` | `false` | When `true`, the web server and the mesh must use TLS (`tls = true`) when they are on and listen on an address that is not a loopback address; otherwise the project is refused. |
 
-Accepted keys:
-
-- `mode = "disabled" | "self-managed" | "provisioned"`
-- `cert_path`
-- `key_path`
-- `ca_path`
-- `require_remote`
+<!-- /settings -->
 
 Validation constraints:
 
@@ -445,60 +593,50 @@ persistence guide shows how to make one
 
 ### `[runtime.deploy]`
 
-| Key | Type | Default | Notes |
+<!-- settings: runtime.deploy -->
+
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `require_signed` | bool | `false` | Enforces signed deployment artifacts. A deployment is checked against the installed file's policy, so it cannot lift the requirement or name its own keyring with the `runtime.toml` it carries. |
-| `keyring_path` | string | none | Required when `require_signed = true`. |
+| `keyring_path` | text | — | The file of trusted deployment signing keys. Needed when `require_signed` is `true`. A relative path is in the project folder. |
+| `require_signed` | `true` or `false` | `false` | Accepts a deployment only if it carries a valid signature from a key in the keyring, and a deployment cannot lift this or bring its own keyring. Needs `keyring_path`. |
+
+<!-- /settings -->
+
+A deployment is checked against the policy of the installed `runtime.toml`, so the
+`runtime.toml` that it carries can neither lift the requirement nor name its own keyring.
 
 ### `[runtime.discovery]`
 
-Defaults when omitted:
+<!-- settings: runtime.discovery -->
 
-```toml
-[runtime.discovery]
-enabled = true
-service_name = "truST"
-advertise = true
-interfaces = []
-```
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `advertise` | `true` or `false` | `true` | Whether the runtime announces itself. With `false` it still looks for other runtimes. |
+| `enabled` | `true` or `false` | `true` | Whether the runtime announces itself and looks for other runtimes with mDNS. |
+| `host_group` | text | — | A label this runtime announces. Runtime Cloud treats runtimes that announce the same label as running on the same computer. Not empty when set. |
+| `interfaces` | list of texts | empty | The network interfaces to announce on and to search, such as `["eth0"]`. An empty list uses every interface except loopback. |
+| `service_name` | text | `truST` | The first part of the name this runtime announces, which reads `<service_name>-<resource name>`. Not empty. |
 
-Accepted keys:
-
-- `enabled`
-- `service_name`
-- `advertise`
-- `interfaces = ["eth0", ...]`
-- `host_group`
+<!-- /settings -->
 
 ### `[runtime.mesh]`
 
-Defaults when omitted:
+<!-- settings: runtime.mesh -->
 
-```toml
-[runtime.mesh]
-enabled = false
-role = "peer"
-listen = "0.0.0.0:5200"
-connect = []
-tls = false
-publish = []
-subscribe = {}
-zenohd_version = "1.7.2"
-plugin_versions = {}
-```
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `auth_token` | text | every runtime that reaches the listen address can join | A shared secret that peers must present to join the mesh; a peer with a missing or different token cannot join. |
+| `connect` | list of texts | none | The peers or routers to connect to, each written `host:port`, `tcp://host:port`, `tls://host:port` or as a Zenoh locator such as `tcp/host:port`. The mesh links only to these and to runtimes that connect to it. |
+| `enabled` | `true` or `false` | `false` | Whether the mesh runs. |
+| `listen` | text | `0.0.0.0:5200` | The address and port the mesh listens on, written `host:port`; a `client` does not listen. Without `auth_token`, any runtime that reaches this address can join. |
+| `plugin_versions` | table of names and texts | none | The Zenoh plugins deployed with a `router`, each written `name = "version"`. Every version must be in the `1.7` family, and a `router` needs at least one entry. |
+| `publish` | list of texts | none | The values this runtime publishes to its peers, as program variable paths such as `P1.LampOut`, or a member or array element such as `Main.Tank.Level` or `Main.Levels[2]`. |
+| `role` | text | `"peer"` | The runtime's role in the mesh. Values: **`"peer"`**: Listens on `listen` and connects to `connect`. **`"client"`**: Only connects to `connect`. **`"router"`**: Listens on `listen` and connects to `connect`, as a Zenoh router. Needs `plugin_versions`. |
+| `subscribe` | table of names and texts | none | The values this runtime takes from peers: each entry maps `"<peer>:<path>"` to a local variable path, such as `"PlcB:P1.LampOut" = "P1.RemoteLamp"`. A peer is its resource name, or `<site>/<resource>` in another site. |
+| `tls` | `true` or `false` | `false` | Uses the certificate set of `[runtime.tls]` on mesh connections, with no fallback to plain text. Needs `[runtime.tls] mode` other than `disabled`. Must be `true` when the mesh is on, `listen` is not a loopback address and `[runtime.tls] require_remote` is `true`. |
+| `zenohd_version` | text | `1.7.2` | The Zenoh version that you deploy, such as `1.7.2`. The mesh checks at start that major and minor are `1.7`; the patch is not checked. |
 
-Accepted keys:
-
-- `enabled`
-- `role = "peer" | "client" | "router"`
-- `listen`
-- `connect`
-- `tls`
-- `auth_token`
-- `publish`
-- `subscribe`
-- `zenohd_version`
-- `plugin_versions`
+<!-- /settings -->
 
 A mesh links only to the endpoints in `connect` and to the runtimes that connect to its `listen`
 endpoint; it does not look for other meshes on the network, and `[runtime.discovery]` links no
@@ -527,22 +665,15 @@ point grammar lives in [`ads.toml`](ads-toml.md); `runtime.toml` only controls
 whether that project source file is loaded and how often the background worker
 wakes.
 
-Defaults when omitted:
+<!-- settings: runtime.ads -->
 
-```toml
-[runtime.ads]
-enabled = false
-config_path = "ads.toml"
-worker_tick_interval_ms = 20
-```
-
-Accepted keys:
-
-| Key | Type | Default | Notes |
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `enabled` | bool | `false` | Loads `ads.toml` and starts ADS workers at runtime startup. |
-| `config_path` | string | `ads.toml` | Path to the ADS client config. Relative paths resolve against the runtime bundle root. |
-| `worker_tick_interval_ms` | integer | `20` | Background ADS worker wake interval. Must be `>= 1`. The scan cycle does not do socket I/O. |
+| `config_path` | text | `ads.toml` | The ADS client file that describes the points. A relative path is in the project folder. |
+| `enabled` | `true` or `false` | `false` | Loads `ads.toml` and starts the ADS client workers when the runtime starts. |
+| `worker_tick_interval_ms` | whole number | `20` | How often the background ADS worker wakes, in milliseconds; the scan does no socket I/O. At least 1. |
+
+<!-- /settings -->
 
 Validation constraints:
 
@@ -559,32 +690,36 @@ symbols. It is the ADS-server direction: external ADS clients connect to truST.
 The ADS client import path above uses `[runtime.ads]` and `ads.toml`; server
 mode is configured entirely here.
 
-Defaults when omitted:
+<!-- settings: runtime.ads_server -->
 
-```toml
-[runtime.ads_server]
-enabled = false
-ads_port = 851
-insecure_transport = false
-writes_enabled = false
-symbol_namespace = ""
-allow_unpinned_clients = false
-unsafe_allow_public_bind = false
-max_symbols = 256
-max_clients = 8
-max_subscriptions_per_client = 64
-max_total_subscriptions = 256
-max_frame_bytes = 65536
-max_sumup_items = 512
-max_write_bytes = 8192
-max_string_bytes = 4096
-read_timeout_ms = 5000
-idle_timeout_ms = 60000
-min_notification_cycle_ms = 50
-expose = []
-writable = []
-allow_clients = []
-```
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `ads_port` | whole number | `851` | The ADS port this server answers to, 1 to 65535. The TCP listener always uses the ADS router port 48898. |
+| `allow_clients` | list of texts | none | AMS Net IDs of clients accepted without a source address check, such as `127.0.0.1.1.100`; for lab use. Needs `allow_unpinned_clients = true`. |
+| `allow_unpinned_clients` | `true` or `false` | `false` | Accepts clients that give only an AMS Net ID, with no source address check; for lab or loopback use. Needed for `allow_clients`. |
+| `ams_net_id` | text | the `listen` address followed by `.1.1`; needed when `listen` is not IPv4 | The six-number AMS Net ID of this server, such as `192.168.77.10.1.1`. |
+| `clients` | list of sections | — | The ADS clients that may connect. Each entry gives the client's AMS Net ID and the source address or network it must come from. With no entry, no client may connect. |
+| `enabled` | `true` or `false` | `false` | Starts the ADS server so that external ADS clients can connect. Needs `listen` and `insecure_transport = true`. |
+| `expose` | list of texts | none | The runtime globals to publish, as glob patterns on the symbol name or the global's name, such as `global.TankLevel` or `Tank*`. An empty list publishes nothing. |
+| `idle_timeout_ms` | whole number | `60000` | How long a client may stay idle before the server drops it, in milliseconds. At least 1. |
+| `insecure_transport` | `true` or `false` | `false` | Confirms that you accept plain, unencrypted ADS, the only kind served. Must be `true` when `enabled` is `true`. |
+| `listen` | text | — | The local IP address the server listens on, such as `192.168.77.10`. It must be one concrete address: `0.0.0.0` and `::` are refused, and so is a public address unless `unsafe_allow_public_bind` is `true`. Needed when `enabled` is `true`. |
+| `max_clients` | whole number | `8` | The most ADS clients connected at once. At least 1. |
+| `max_frame_bytes` | whole number | `65536` | The largest AMS/TCP frame the server accepts, in bytes. At least 1. |
+| `max_string_bytes` | whole number | `4096` | The longest `STRING` the server publishes, in characters: a global declared longer is not published. At least 1. |
+| `max_subscriptions_per_client` | whole number | `64` | The most notification subscriptions one client may hold. At least 1. |
+| `max_sumup_items` | whole number | `512` | The most items one sum-up request may hold. At least 1. |
+| `max_symbols` | whole number | `256` | The most symbols the server publishes. At least 1. |
+| `max_total_subscriptions` | whole number | `256` | The most notification subscriptions all clients may hold together. At least 1. |
+| `max_write_bytes` | whole number | `8192` | The largest single write the server accepts, in bytes. At least 1. |
+| `min_notification_cycle_ms` | whole number | `50` | The shortest notification cycle the server accepts, in milliseconds. At least 1. |
+| `read_timeout_ms` | whole number | `5000` | How long the server waits for data on a client's socket, in milliseconds. At least 1. |
+| `symbol_namespace` | text | empty | A prefix for the published symbol names, which then read `<namespace>.global.<name>` instead of `global.<name>`. |
+| `unsafe_allow_public_bind` | `true` or `false` | `false` | Lets `listen` be a public or NAT-suspect address. Plain ADS must not face a public network. |
+| `writable` | list of texts | none | The published symbols that ADS clients may write, as glob patterns, each covered by `expose`. Needs `writes_enabled = true`. |
+| `writes_enabled` | `true` or `false` | `false` | Lets ADS clients write at all. They can write only the symbols matched by `writable`. |
+
+<!-- /settings -->
 
 Minimal enabled example:
 
@@ -604,34 +739,10 @@ ams_net_id = "192.168.77.20.1.1"
 source_ip = "192.168.77.20"
 ```
 
-Accepted keys:
+#### `[[runtime.ads_server.clients]]`
 
-| Key | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `enabled` | bool | `false` | Starts the ADS server listener (feature `ads-server`, which every released `trust-runtime` has). |
-| `listen` | IP string | none | Required when enabled. Must be one concrete local IP address; `0.0.0.0` and `::` are rejected. |
-| `ams_net_id` | string | derived from IPv4 `listen` | Six-byte AMS Net ID exposed by truST. Required when `listen` is not IPv4. |
-| `ads_port` | integer | `851` | Logical AMS target port served by truST. The TCP listener still uses ADS router port `48898`. |
-| `insecure_transport` | bool | `false` | Required acknowledgement for classic plain ADS. |
-| `writes_enabled` | bool | `false` | Global ADS write-back gate. |
-| `symbol_namespace` | string | `""` | Optional prefix for exposed ADS symbol names. |
-| `expose` | string array | `[]` | Glob allowlist of runtime globals to publish. Empty means publish nothing. |
-| `writable` | string array | `[]` | Glob allowlist of published symbols that ADS clients may write when `writes_enabled = true`. |
-| `allow_unpinned_clients` | bool | `false` | Lab/loopback escape hatch for AMS-Net-ID-only clients. Does not satisfy production-ready proof. |
-| `unsafe_allow_public_bind` | bool | `false` | Explicit override for public/NAT-suspect listen addresses. |
-| `max_symbols` | integer | `256` | Maximum exposed symbols. |
-| `max_clients` | integer | `8` | Maximum concurrent ADS clients. |
-| `max_subscriptions_per_client` | integer | `64` | Per-client notification subscription cap. |
-| `max_total_subscriptions` | integer | `256` | Global notification subscription cap. |
-| `max_frame_bytes` | integer | `65536` | Maximum accepted AMS/TCP frame size. |
-| `max_sumup_items` | integer | `512` | Maximum sum-up request items. |
-| `max_write_bytes` | integer | `8192` | Maximum single write payload. |
-| `max_string_bytes` | integer | `4096` | Longest `STRING`, in characters, that the server publishes; a global declared longer is not published. |
-| `read_timeout_ms` | integer | `5000` | Socket read timeout. |
-| `idle_timeout_ms` | integer | `60000` | Idle client timeout. |
-| `min_notification_cycle_ms` | integer | `50` | Lower bound for accepted notification cycle requests. |
-
-Structured clients:
+One table for each ADS client that may connect, pinned to the address or the network that it
+connects from:
 
 ```toml
 [[runtime.ads_server.clients]]
@@ -642,6 +753,16 @@ source_ip = "192.168.77.20"
 ams_net_id = "192.168.77.30.1.1"
 source_cidr = "192.168.77.0/24"
 ```
+
+<!-- settings: runtime.ads_server.clients[] -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `ams_net_id` | text | required | The AMS Net ID the client uses: six numbers, such as `192.168.77.20.1.1`. |
+| `source_cidr` | text | — | The network the client must connect from, in CIDR form such as `192.168.77.0/24`. Set `source_ip` or `source_cidr`, not both. |
+| `source_ip` | text | — | The one IP address the client must connect from. Set `source_ip` or `source_cidr`, not both; one of them is needed unless `allow_unpinned_clients` is `true`. |
+
+<!-- /settings -->
 
 Legacy unpinned clients are accepted only when explicitly enabled for lab
 work:
@@ -676,16 +797,15 @@ classic plain ADS and requires `insecure_transport = true` when enabled.
 
 ### `[runtime.cloud]`
 
-This section shapes runtime-cloud policy inside `runtime.toml`.
-
-| Key | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `profile` | string | `dev` | `dev`, `plant`, or `wan` |
-| `site` | string | `default-site` | The runtime's site; a runtime of another site names it `<site>/<resource>` (see [Runtime Cloud Profiles](runtime-cloud.md#sites-and-runtime-ids)) |
-
-Optional subsections:
+Runtime Cloud policy: the profile, this runtime's site, the rules for writes to other runtimes
+and the preferred links between runtimes. [Runtime Cloud Profiles](runtime-cloud.md) lists the
+settings of `[runtime.cloud]` and of its sections:
 
 ```toml
+[runtime.cloud]
+profile = "wan"
+site = "site-b"
+
 [runtime.cloud.wan]
 allow_write = [
   { action = "cfg_apply", target = "site-b/*" }
@@ -696,17 +816,6 @@ transports = [
   { source = "runtime_a", target = "runtime_b", transport = "zenoh" }
 ]
 ```
-
-Allowed `transport` values:
-
-- `realtime`
-- `zenoh`
-- `mesh`
-- `mqtt`
-- `modbus-tcp`
-- `opcua`
-- `discovery`
-- `web`
 
 ### `[runtime.openot]`
 
@@ -720,30 +829,21 @@ For the attribute-driven authoring path, see
 path generates `Main.OotProducer` by default; use that qualified instance path
 with `source = "st-fb"`.
 
-Defaults when omitted:
+<!-- settings: runtime.openot -->
 
-```toml
-[runtime.openot]
-enabled = false
-path = ""
-capacity = 4096
-fence_mode = "fenced"
-allow_unfenced_for_proof = false
-source = "heartbeat"
-```
-
-Accepted keys:
-
-| Key | Type | Default | Notes |
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `enabled` | bool | `false` | Enables OpenOT shared-memory telemetry publishing. |
-| `path` | string | `""` | Shared-memory backing file. Relative paths resolve against the runtime bundle root. Required when `enabled = true`. |
-| `capacity` | integer | `4096` | Ring byte capacity. Must be `>= 1`. |
-| `fence_mode` | string | `"fenced"` | `"fenced"` for product use, or `"unfenced"` only for controlled proof runs. |
-| `allow_unfenced_for_proof` | bool | `false` | Must be `true` when `fence_mode = "unfenced"`. |
-| `source` | string | `"heartbeat"` | `"heartbeat"` publishes a runtime heartbeat record per scan. `"st-fb"` publishes encoded records emitted by configured ST OpenOT producer FB instances. |
-| `producer_instance` | string | unset | Back-compatible alias for one ST-FB producer. Qualified path to the producer FB instance, for example `"Main.OotProducer"` for attribute-generated programs or `"Main.Producer"` for a hand-authored producer FB. |
-| `producer_instances` | array of strings | unset | Preferred when draining more than one ST-FB producer into one ring. Paths are drained in array order. Do not set this together with `producer_instance`. |
+| `allow_unfenced_for_proof` | `true` or `false` | `false` | Confirms that `fence_mode = "unfenced"` is meant for a proof run. |
+| `capacity` | whole number | `4096` | The size of the ring, in bytes. 1 to 4294967295, the most that the ring's header records. |
+| `enabled` | `true` or `false` | `false` | Whether the runtime publishes OpenOT telemetry to the shared-memory ring, which needs Linux or macOS. A failed append fails the scan. |
+| `fence_mode` | text | `"fenced"` | The fence mode of the telemetry. Values: **`"fenced"`**: For product use. **`"unfenced"`**: For controlled proof runs only. Needs `allow_unfenced_for_proof = true`. |
+| `path` | text | — | The shared-memory file that holds the ring; the runtime creates it at start and OpenOT collectors open the same file. Needed when `enabled` is `true`. A relative path is in the project folder. |
+| `persistence` | section | off | Writes the telemetry records to a database, in the background and off the scan. It writes when both `[runtime.openot] enabled` and this section's `enabled` are `true`. Only the table of the chosen `backend` is allowed. |
+| `producer_instance` | text | — | The same as a one-entry `producer_instances`: one ST producer function block instance, written `Program.Instance` such as `Main.OotProducer`. Needs `source = "st-fb"`. Set only one of the two keys. |
+| `producer_instances` | list of texts | — | The ST producer function block instances to publish from, each written `Program.Instance` such as `Main.OotProducer`, drained in the order listed into one ring. No duplicates. Needed when `source` is `st-fb`; refused with `heartbeat`. |
+| `source` | text | `"heartbeat"` | Where the telemetry's records come from. Values: **`"heartbeat"`**: Publishes a runtime heartbeat record on every scan. **`"st-fb"`**: Publishes the records that the ST producer function blocks named in `producer_instances` emit. |
+
+<!-- /settings -->
 
 Validation constraints:
 
@@ -782,18 +882,28 @@ Both `[runtime.openot].enabled` and persistence `enabled` must be true. The
 `backend` discriminator is the only database-selection authority; truST never
 falls back to a different backend.
 
-| Key | Type | Default | Notes |
+<!-- settings: runtime.openot.persistence -->
+
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `enabled` | bool | `false` | Enables the persistence worker. |
-| `backend` | string | unset | Required when enabled: `sqlite`, `postgresql`, `timescaledb`, `mysql`, `sqlserver`, or `influxdb3`. |
-| `batch_size` | integer | `256` | Maximum canonical documents prepared per durable batch. |
-| `flush_interval_ms` | integer | `250` | Maximum idle interval between worker attempts. |
-| `queue_capacity` | integer | `4096` | Bounded host-side work capacity. |
-| `shutdown_timeout_ms` | integer | `5000` | Graceful worker shutdown budget. |
-| `retry_initial_ms` | integer | `250` | First transient-failure backoff. |
-| `retry_max_ms` | integer | `30000` | Backoff ceiling. |
-| `retry_multiplier` | integer | `2` | Bounded exponential multiplier. |
-| `retry_max_attempts` | integer | `20` | Consecutive transient failures before persistence faults. |
+| `backend` | text | — | The database to write to. The runtime never falls back to another one. Needed when `enabled` is `true`, with the table of that backend. Values: **`"sqlite"`**: SQLite, set in `[runtime.openot.persistence.sqlite]`. **`"postgresql"`**: PostgreSQL, set in `[runtime.openot.persistence.postgresql]`. **`"timescaledb"`**: TimescaleDB, set in `[runtime.openot.persistence.timescaledb]`. **`"mysql"`**: MySQL, set in `[runtime.openot.persistence.mysql]`. **`"sqlserver"`**: Microsoft SQL Server, set in `[runtime.openot.persistence.sqlserver]`. **`"influxdb3"`**: InfluxDB 3, set in `[runtime.openot.persistence.influxdb3]`. |
+| `batch_size` | whole number | `256` | The most records written to the database in one batch. At least 1, and not above `queue_capacity`. |
+| `enabled` | `true` or `false` | `false` | Starts the persistence worker. Needs `[runtime.openot] enabled = true`. |
+| `flush_interval_ms` | whole number | `250` | The longest the idle worker waits between attempts to write, in milliseconds. At least 1. |
+| `influxdb3` | section | — | Settings for `backend = "influxdb3"`. The runtime writes to a local SQLite spool first and delivers to InfluxDB from there, in order. Allowed only with that backend, and needed with it when `enabled` is `true`. |
+| `mysql` | section | — | Settings for `backend = "mysql"`, for MySQL and MariaDB. Allowed only with that backend, and needed with it when `enabled` is `true`. |
+| `postgresql` | section | — | Settings for `backend = "postgresql"`. Allowed only with that backend, and needed with it when `enabled` is `true`. |
+| `queue_capacity` | whole number | `4096` | The most records the worker takes from the ring at one read; when more are waiting, persistence reports an error. At least 1, and not below `batch_size`. |
+| `retry_initial_ms` | whole number | `250` | The wait before the first retry after a temporary failure, in milliseconds. At least 1, and not above `retry_max_ms`. |
+| `retry_max_attempts` | whole number | `20` | How many temporary failures in a row the worker retries before persistence faults. At least 1. |
+| `retry_max_ms` | whole number | `30000` | The longest wait between retries, in milliseconds. At least 1. |
+| `retry_multiplier` | whole number | `2` | The factor by which the wait grows after each failed retry, 1 to 16. |
+| `shutdown_timeout_ms` | whole number | `5000` | How long the runtime waits for the worker to finish when it stops, in milliseconds. At least 1. |
+| `sqlite` | section | — | Settings for `backend = "sqlite"`: a database file on this computer. Allowed only with that backend, and needed with it when `enabled` is `true`. |
+| `sqlserver` | section | — | Settings for `backend = "sqlserver"`. Allowed only with that backend, and needed with it when `enabled` is `true`. |
+| `timescaledb` | section | — | Settings for `backend = "timescaledb"`. The database needs the TimescaleDB extension, and the runtime creates the OpenOT hypertable. Allowed only with that backend, and needed with it when `enabled` is `true`. |
+
+<!-- /settings -->
 
 All sizes, intervals, and retry values must be greater than zero;
 `retry_initial_ms` must not exceed `retry_max_ms`. Exactly the table matching
@@ -809,36 +919,88 @@ reduced build: selecting a recognized omitted adapter fails startup with
 `backend_not_available` before truST reads that backend's secret environment
 variables or attempts a connection. It never falls back.
 
-Backend tables:
+##### `[runtime.openot.persistence.sqlite]`
 
-| Table | Required keys | Notes |
-| --- | --- | --- |
-| `.sqlite` | `path` | Relative paths resolve against the bundle root. |
-| `.postgresql` | `connection_url_env`, `schema`, `tls`, `ca_cert_path` | `tls = "require"`; the named environment variable contains the URL. |
-| `.timescaledb` | `connection_url_env`, `schema`, `tls`, `ca_cert_path` | Requires the real TimescaleDB extension and creates the OpenOT hypertable. |
-| `.mysql` | `connection_url_env`, `database`, `tls`, `ca_cert_path` | Shared by separately verified MySQL and MariaDB products. |
-| `.sqlserver` | `connection_url_env`, `schema`, `tls`, `ca_cert_path` | `tls = "require"` for encrypted TDS 7.4 over TLS 1.2, or `tls = "strict"` for TDS 8.0's strict encryption, over TLS 1.3 where the server allows it (SQL Server 2022 and later); Azure SQL is not implied by local SQL Server support. |
-| `.influxdb3` | `host_env`, `token_env`, `database`, `spool_path`, `max_bytes`, `ca_cert_path` | Host/token come from environment; the bundle-relative SQLite spool and its positive byte limit are mandatory. |
+<!-- settings: runtime.openot.persistence.sqlite -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `path` | text | required | The SQLite database file. A relative path is in the runtime's files folder, normally the project folder. |
+
+<!-- /settings -->
+
+##### `[runtime.openot.persistence.postgresql]`, `.timescaledb` and `.sqlserver`
+
+PostgreSQL, TimescaleDB and SQL Server take the same settings. PostgreSQL and TimescaleDB take
+`tls = "require"`. SQL Server takes `require`, for encrypted TDS 7.4 over TLS 1.2, or `strict`,
+for TDS 8.0's strict encryption, over TLS 1.3 where the server allows it (SQL Server 2022 and
+later); Azure SQL is not implied by local SQL Server support. TimescaleDB needs the real
+TimescaleDB extension, and the runtime creates the OpenOT hypertable.
+
+<!-- settings: runtime.openot.persistence.postgresql runtime.openot.persistence.sqlserver runtime.openot.persistence.timescaledb -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `ca_cert_path` | text | required | The CA certificate, a PEM file, that signed the database server's certificate. A relative path is in the project folder. |
+| `connection_url_env` | text | required | The name of the environment variable that holds the connection URL, which never goes in this file. |
+| `schema` | text | required | The database schema the runtime uses: letters, digits and `_`, starting with a letter or `_`. |
+| `tls` | text | required | How the connection uses TLS, which it must. PostgreSQL and TimescaleDB take only `require`. Values: **`"require"`**: The connection uses TLS. **`"strict"`**: TDS 8.0 strict encryption, for SQL Server only. |
+
+<!-- /settings -->
+
+##### `[runtime.openot.persistence.mysql]`
+
+For MySQL and MariaDB, which are verified separately.
+
+<!-- settings: runtime.openot.persistence.mysql -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `ca_cert_path` | text | required | The CA certificate, a PEM file, that signed the database server's certificate. A relative path is in the project folder. |
+| `connection_url_env` | text | required | The name of the environment variable that holds the connection URL, which never goes in this file. |
+| `database` | text | required | The MySQL or MariaDB database the runtime uses: letters, digits and `_`, starting with a letter or `_`. |
+| `tls` | text | required | How the connection uses TLS, which it must. Values: **`"require"`**: The connection uses TLS, the only value. |
+
+<!-- /settings -->
+
+##### `[runtime.openot.persistence.influxdb3]`
+
+The server's address and the token come from environment variables. The runtime writes the
+records to a local SQLite spool first and delivers them to InfluxDB from there, in order.
+
+<!-- settings: runtime.openot.persistence.influxdb3 -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `ca_cert_path` | text | required | The CA certificate, a PEM file, that signed the InfluxDB server's certificate. A relative path is in the project folder. |
+| `database` | text | required | The InfluxDB database that receives the records. |
+| `host_env` | text | required | The name of the environment variable that holds the address of the InfluxDB server. |
+| `max_bytes` | whole number | required | The size limit of the spool, in bytes, greater than 0. A full spool makes persistence fault, so leave extra disk space for the write-ahead log. |
+| `spool_path` | text | required | The local SQLite file that holds the records until InfluxDB has acknowledged them, which keeps them through an InfluxDB outage. A relative path is in the runtime's files folder, normally the project folder. |
+| `token_env` | text | required | The name of the environment variable that holds the access token, which never goes in this file. |
+
+<!-- /settings -->
 
 Complete examples and operational semantics are in
 [OpenOT Database Persistence](../../operate/openot-database-persistence.md).
 
 ### `[runtime.observability]`
 
-Defaults when omitted:
+<!-- settings: runtime.observability -->
 
-```toml
-[runtime.observability]
-enabled = false
-sample_interval_ms = 1000
-mode = "all"
-include = []
-history_path = "history/historian.jsonl"
-max_entries = 20000
-prometheus_enabled = true
-prometheus_path = "/metrics"
-alerts = []
-```
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `alerts` | list of sections | no alerts | Alert rules. Each entry watches one recorded variable and raises an alert when it goes above or below a limit. |
+| `enabled` | `true` or `false` | `false` | Whether the historian runs: it records variables, raises alerts and serves the metrics page. |
+| `history_path` | text | `history/historian.jsonl` | The file that the historian appends its samples to, one JSON object per line; it reads the newest back at start. A relative path is in the runtime's files folder, normally the project folder. |
+| `include` | list of texts | none | The variables to record in `allowlist` mode, as glob patterns on the variable's full name, such as `P1.LampOut` or `P1.*`. Needed when `mode` is `allowlist`. |
+| `max_entries` | whole number | `20000` | The newest samples the historian keeps for queries. At least 1. |
+| `mode` | text | `"all"` | Which variables are recorded. Values: **`"all"`**: Records every variable. **`"allowlist"`**: Records only the variables that match `include`. |
+| `prometheus_enabled` | `true` or `false` | `true` | Whether the web server serves the runtime's metrics in Prometheus format at `prometheus_path`, which it does only when `enabled` is `true` here and the web server is on. |
+| `prometheus_path` | text | `/metrics` | The URL path of the metrics page. Must start with `/`. |
+| `sample_interval_ms` | whole number | `1000` | How often the historian samples, in milliseconds. At least 1. |
+
+<!-- /settings -->
 
 Validation constraints:
 
@@ -848,7 +1010,7 @@ Validation constraints:
 | always | `max_entries >= 1` | `max_entries = 20000` |
 | always | `mode` is `all` or `allowlist` | `mode = "allowlist"` |
 | `mode = "allowlist"` | `include` must not be empty | `include = ["Main.Pressure"]` |
-| `prometheus_enabled = true` | `prometheus_path` must start with `/` | `prometheus_path = "/metrics"` |
+| always | `prometheus_path` must start with `/` | `prometheus_path = "/metrics"` |
 
 The historian names a program instance's variable by its full path, `Main.Pressure`, and a
 global by its declared name. It records a structure or a function block instance by each
@@ -863,7 +1025,10 @@ In VS Code, hovering an `include` entry lists the names that it records, and in 
 an entry that records nothing is underlined (see
 [Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
-Alert entries support:
+#### `[[runtime.observability.alerts]]`
+
+One table for each alert. It watches one variable that the historian records (above) and is
+raised when the value goes above or below a limit:
 
 ```toml
 [[runtime.observability.alerts]]
@@ -874,14 +1039,18 @@ debounce_samples = 3
 hook = "log"
 ```
 
-Each alert needs:
+<!-- settings: runtime.observability.alerts[] -->
 
-| Field | Requirement | Example |
-| --- | --- | --- |
-| `name` | required | `"HighPressure"` |
-| `variable` | required, a name the historian records (above) | `"Main.Pressure"` |
-| `above` / `below` | provide at least one threshold | `above = 8.5` |
-| `debounce_samples` | must be `>= 1` | `debounce_samples = 3` |
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `above` | number | — | Raises the alert when the value goes above this number. Set `above`, `below` or both. |
+| `below` | number | — | Raises the alert when the value goes below this number. Set `above`, `below` or both. |
+| `debounce_samples` | whole number | `1` | How many samples in a row must breach the limit before the alert is raised. At least 1. |
+| `hook` | text | no hook runs | What runs when the alert is raised or cleared: `log` writes a warning to the runtime log, an `http://` or `https://` address gets a POST with the event as JSON, and anything else is a file path, placed like `history_path`, that receives one JSON line per event. |
+| `name` | text | required | The name of the alert. Not empty. |
+| `variable` | text | required | The variable to watch, by the full name the historian records it under, such as `P1.Pressure`. It must be a recorded variable, so with `mode = "allowlist"` it must also match `include`. Not empty. |
+
+<!-- /settings -->
 
 The alert compares the recorded value as a number: a BOOL as 0 or 1, a time or a date as the number that the
 historian records. A string, a character or an enumeration's value is recorded as text and breaches no limit, and so
@@ -892,21 +1061,24 @@ variable, and is underlined where the alert would never fire (see
 
 ### `[runtime.opcua]`
 
-Defaults when omitted:
+<!-- settings: runtime.opcua -->
 
-```toml
-[runtime.opcua]
-enabled = false
-listen = "0.0.0.0:4840"
-endpoint_path = "/"
-namespace_uri = "urn:trust:runtime"
-publish_interval_ms = 250
-max_nodes = 128
-expose = []
-security_policy = "basic256sha256"
-security_mode = "sign_and_encrypt"
-allow_anonymous = false
-```
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `allow_anonymous` | `true` or `false` | `false` | Lets clients connect without a user name and password. |
+| `enabled` | `true` or `false` | `false` | Starts the OPC UA server. Needs `allow_anonymous = true` or a `username` and `password`. |
+| `endpoint_path` | text | `/` | The path of the endpoint URL. Must start with `/`. |
+| `expose` | list of texts | — | The variables to publish, as glob patterns: a global by its name, such as `TankLevel`, or a program's variable as `Instance.Variable`, such as `App.Speed`. Absent or empty: every variable, up to `max_nodes`, globals first. |
+| `listen` | text | `0.0.0.0:4840` | The address and port the server listens on, written `host:port`. Not empty. |
+| `max_nodes` | whole number | `128` | The most variables the server publishes. At least 1. |
+| `namespace_uri` | text | `urn:trust:runtime` | The namespace URI of the published variables. Not empty. |
+| `password` | text | none | The password for `username`, stored in this file as written. Set it together with `username`. |
+| `publish_interval_ms` | whole number | `250` | How often the server publishes new values, in milliseconds. At least 1. |
+| `security_mode` | text | `"sign_and_encrypt"` | The message security mode. The case, `-` and `_` do not matter. Values: **`"none"`**: Messages are neither signed nor encrypted. Only with `security_policy = "none"`. **`"sign"`**: Messages are signed. **`"sign_and_encrypt"`**: Messages are signed and encrypted. Also written `SignAndEncrypt`. |
+| `security_policy` | text | `"basic256sha256"` | The OPC UA security policy. The case, `-` and `_` do not matter. Values: **`"none"`**: No security. Only with `security_mode = "none"`. **`"basic256sha256"`**: Basic256Sha256. With `security_mode` `sign` or `sign_and_encrypt`. Also written `Basic256Sha256`. **`"aes128sha256rsaoaep"`**: Aes128_Sha256_RsaOaep. With `security_mode` `sign` or `sign_and_encrypt`. Also written `Aes128_Sha256_RsaOaep`. |
+| `username` | text | none | The user name that clients log in with. Set it together with `password`. |
+
+<!-- /settings -->
 
 Validation constraints:
 
@@ -945,22 +1117,15 @@ connections and their nodes live in [`opcua_client.toml`](opcua-client-toml.md);
 `runtime.toml` only controls whether that project source file is loaded and how
 often each connection's background worker wakes.
 
-Defaults when omitted:
+<!-- settings: runtime.opcua_client -->
 
-```toml
-[runtime.opcua_client]
-enabled = false
-config_path = "opcua_client.toml"
-poll_interval_ms = 250
-```
-
-Accepted keys:
-
-| Key | Type | Default | Notes |
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `enabled` | bool | `false` | Loads `opcua_client.toml` and starts a worker for each of its connections at runtime startup. |
-| `config_path` | string | `opcua_client.toml` | Path to the OPC UA client file. A relative path is in the project folder. |
-| `poll_interval_ms` | integer | `250` | How often the background worker of each connection wakes. Must be `>= 10`. The scan cycle does no network I/O. |
+| `config_path` | text | `opcua_client.toml` | The OPC UA client file with the connections and the nodes to read. A relative path is in the project folder. |
+| `enabled` | `true` or `false` | `false` | Starts the OPC UA client connections described in `config_path` when the runtime starts. Needs that file. |
+| `poll_interval_ms` | whole number | `250` | How often the background worker of each OPC UA client connection wakes, in milliseconds. At least 10. |
+
+<!-- /settings -->
 
 Validation constraints:
 
@@ -1048,12 +1213,14 @@ connect = ["10.0.0.5:44818", "10.0.1.0/24:102", "plc7.plant.local:48898", "10.0.
 listen = [2000, "192.168.10.5:2222"]
 ```
 
-Accepted keys:
+<!-- settings: runtime.sockets -->
 
-| Key | Type | Default | Notes |
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `connect` | array of strings | `[]` | The hosts and ports a block may connect or send to, each `<host>:<port>`. The host is an IPv4 address, a network given as its first address and a prefix length (`10.0.1.0/24`; `0.0.0.0/0` is every address), or a host name. |
-| `listen` | array of ports and strings | `[]` | The local ports a block may listen or receive on. A port alone allows it on every interface; `<address>:<port>` allows it only on the interface with that address. |
+| `connect` | list of texts | none | The hosts and ports that the program's TCP clients may connect to and its UDP sockets may send to, each written `"<host>:<port>"`. The host is an IPv4 address; a network written with its first address and its prefix length, such as `10.0.1.0/24`, or `0.0.0.0/0` for every address; or a host name, in any case. A broadcast address is reached only through an entry that names it, and a multicast address never. |
+| `listen` | list of whole numbers or texts | none | The local ports that the program's TCP servers may listen on and its UDP sockets may receive on: a port alone allows it on every interface, and `"<IPv4 address>:<port>"` only on the interface with that address. |
+
+<!-- /settings -->
 
 What the entries allow:
 

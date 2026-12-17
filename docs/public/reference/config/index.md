@@ -108,8 +108,8 @@ the historian names each on its own, ``The historian names the values below `Mai
 records.
 
 A plant's command source or feedback target is underlined as an error as well where the plant would fault at its first
-publish: where it names a variable whose value the plant does not convert to a number or from one, such as a `BOOL`, a
-string, a time, an enumeration's value, a structure or an array, ``A plant converts only an integer, a bit string,
+publish: where it names a variable whose value the plant does not convert to a number or from one, such as a string, a
+time, an enumeration's value, a structure or an array, ``A plant converts only a `BOOL`, an integer, a bit string,
 `REAL` or `LREAL`, and `Main.Label` is none.``; and after `pid:`, where it names no instance of the Control library's
 `PID`, `` `Main.Speed` is no instance of the Control library's `PID`. ``, or a `PID` from a Control library older than
 the plants' extension, `` `Main.TIC101` is a `PID` without the simulation members `HeldMeasurement` and

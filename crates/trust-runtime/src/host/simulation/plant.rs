@@ -20,6 +20,9 @@ fn lreal_bound_runtime(bindings: &[(&str, &str)]) -> CompiledRuntime {
     crate::runtime::bound_runtime(&typed)
 }
 #[cfg(test)]
+#[path = "plant/dead_time_tests.rs"]
+mod dead_time_tests;
+#[cfg(test)]
 #[path = "plant/discrete_tests.rs"]
 mod discrete_tests;
 #[path = "plant/effects.rs"]
@@ -33,6 +36,9 @@ mod events;
 mod execution;
 #[path = "plant/input_history.rs"]
 mod input_history;
+#[cfg(test)]
+#[path = "plant/integrator_tests.rs"]
+mod integrator_tests;
 #[cfg(test)]
 #[path = "plant/memory_command_tests.rs"]
 mod memory_command_tests;
@@ -85,8 +91,9 @@ use section::{ActuatorFeedbackTarget, PlantParametersSection};
 use status::TraceBuffer;
 use uncertainty::{UncertaintyConfig, UncertaintySection, UncertaintyState};
 use validation::{
-    apply_parameter_overrides, apply_parameter_uncertainties, channel_setting, checked_step,
-    finite, invalid, model_supports_parameter, parse_addresses, valid_id,
+    apply_parameter_overrides, apply_parameter_uncertainties, channel_setting,
+    check_parameter_event, checked_step, finite, invalid, model_supports_parameter,
+    parse_addresses, valid_id,
 };
 use validity::{ValidityConfig, ValiditySection};
 
@@ -167,6 +174,17 @@ impl PlantSystemConfig {
 }
 
 impl PlantConfig {
+    /// The plant's model as `simulation.toml` names it: `discrete_state_space` for a discrete
+    /// plant, which keeps the matrices of a `state_space` model but makes one update in each step
+    /// (specification 46 §7.6.2, §16).
+    fn model_name(&self) -> &'static str {
+        if self.discrete_state_space {
+            "discrete_state_space"
+        } else {
+            self.model.kind()
+        }
+    }
+
     /// Every signal this plant writes: its feedback targets and applied-actuator feedback.
     fn published_targets(&self) -> Vec<signal::PlantSignal> {
         self.feedback_targets
@@ -196,6 +214,13 @@ pub(super) fn build_config(
     if max_substeps_per_cycle == 0 {
         return invalid("simulation.max_plant_substeps_per_cycle must be > 0");
     }
+    // A plant whose file gives no `dead_time_max_s` holds the longest dead time that the file
+    // sets, its `set_parameter` events' values among them (specification 46 §7.3).
+    let given_dead_time_maximum: Vec<String> = sections
+        .iter()
+        .filter(|section| section.parameters.dead_time_max_s.is_some())
+        .map(|section| section.id.clone())
+        .collect();
     let mut plants = sections
         .into_iter()
         .map(|section| section.into_config(default_step, master_seed))
@@ -225,19 +250,26 @@ pub(super) fn build_config(
             plant.command_sources.len() == 1,
         )?);
         if let Some(PlantEventConfig {
-            action: PlantEventAction::SetParameter { parameter, .. },
-            ..
+            at_nanos,
+            action: PlantEventAction::SetParameter { parameter, value },
         }) = plant.events.last()
-            && !model_supports_parameter(&plant.model, parameter)
         {
-            return invalid(format!(
-                "plant '{}' has no parameter '{parameter}'",
-                plant.id
-            ));
+            if parameter == "dead_time_s" && !given_dead_time_maximum.contains(&plant.id) {
+                plant.model.hold_dead_time(*value);
+            }
+            check_parameter_event(&plant.id, &plant.model, *at_nanos, parameter, *value)?;
         }
     }
     for plant in &mut plants {
         plant.events.sort_by_key(|event| event.at_nanos);
+        // An event may have raised the longest dead time that the history holds (§5.1.1).
+        InputHistory::validate_configuration(
+            &plant.id,
+            &plant.model,
+            plant.discrete_state_space,
+            &plant.input_delays_nanos,
+            plant.step.as_nanos(),
+        )?;
     }
     plants.retain(|plant| plant.enabled);
     plants.sort_by(|left, right| left.id.as_bytes().cmp(right.id.as_bytes()));
@@ -443,6 +475,7 @@ impl PlantSection {
                         self.parameters.output_bias.unwrap_or(0.0),
                     )?,
                     dead_time_s,
+                    dead_time_max_s: self.parameters.dead_time_maximum(dead_time_s)?,
                     initial_delayed_input: finite(
                         "plants.parameters.initial_delayed_input",
                         self.parameters
@@ -451,24 +484,33 @@ impl PlantSection {
                     )?,
                 }
             }
-            "integrator" => PlantModelConfig::Integrator {
-                gain: finite(
-                    "plants.parameters.gain",
-                    self.parameters.gain.unwrap_or(1.0),
-                )?,
-                input_bias: finite(
-                    "plants.parameters.input_bias",
-                    self.parameters.input_bias.unwrap_or(0.0),
-                )?,
-                output_bias: finite(
-                    "plants.parameters.output_bias",
-                    self.parameters.output_bias.unwrap_or(0.0),
-                )?,
-            },
+            "integrator" => {
+                let (state_minimum, state_maximum) = self.parameters.integrator_bounds()?;
+                PlantModelConfig::Integrator {
+                    gain: finite(
+                        "plants.parameters.gain",
+                        self.parameters.gain.unwrap_or(1.0),
+                    )?,
+                    input_bias: finite(
+                        "plants.parameters.input_bias",
+                        self.parameters.input_bias.unwrap_or(0.0),
+                    )?,
+                    output_bias: finite(
+                        "plants.parameters.output_bias",
+                        self.parameters.output_bias.unwrap_or(0.0),
+                    )?,
+                    state_minimum,
+                    state_maximum,
+                }
+            }
             "integrator_dead_time" => {
                 let dead_time_s = finite(
                     "plants.parameters.dead_time_s",
-                    self.parameters.dead_time_s.unwrap_or(0.0),
+                    self.parameters.dead_time_s.ok_or_else(|| {
+                        RuntimeError::InvalidConfig(
+                            "integrator_dead_time requires dead_time_s".into(),
+                        )
+                    })?,
                 )?;
                 if dead_time_s < 0.0 {
                     return invalid("delayed integrator dead time must be >= 0");
@@ -487,6 +529,7 @@ impl PlantSection {
                         self.parameters.output_bias.unwrap_or(0.0),
                     )?,
                     dead_time_s,
+                    dead_time_max_s: self.parameters.dead_time_maximum(dead_time_s)?,
                     initial_delayed_input: finite(
                         "plants.parameters.initial_delayed_input",
                         self.parameters.initial_delayed_input.ok_or_else(|| {
@@ -677,6 +720,19 @@ impl PlantSection {
                 self.model
             ));
         }
+        if let PlantModelConfig::Integrator {
+            state_minimum,
+            state_maximum,
+            ..
+        } = &model
+        {
+            section::check_initial_state_within(
+                &self.id,
+                state[0],
+                *state_minimum,
+                *state_maximum,
+            )?;
+        }
         let step = self
             .step_ms
             .map(|value| checked_step("plants.step_ms", value))
@@ -729,7 +785,7 @@ impl PlantSection {
         let uncertainties = self
             .uncertainties
             .into_iter()
-            .map(UncertaintySection::into_config)
+            .map(|section| section.into_config(&self.id))
             .collect::<Result<Vec<_>, _>>()?;
         for uncertainty in &uncertainties {
             uncertainty.validate_channel(command_count, state.len(), feedback_count)?;

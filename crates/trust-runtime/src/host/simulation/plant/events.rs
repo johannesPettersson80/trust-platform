@@ -55,9 +55,9 @@ pub(crate) struct PlantEventSection {
     /// the event changes, counted from 0. The other kinds take none.
     channel: Option<usize>,
     /// The new value, or for `add_state` the amount added: a finite number. `set_state`,
-    /// `add_state`, `set_parameter` and `set_sensor_bias` need it; the other kinds take none. A
-    /// parameter's value outside the range that its model allows, such as a `time_constant_s` of
-    /// 0, faults the plant when the event acts.
+    /// `add_state`, `set_parameter` and `set_sensor_bias` need it; the other kinds take none. For
+    /// `set_parameter`, a value outside the range that the plant's model gives the parameter, such
+    /// as a `time_constant_s` of 0, refuses the file.
     value: Option<f64>,
     /// The parameter that `set_parameter` changes: the key in `[plants.parameters]` of a single
     /// number that the plant's model takes, such as `gain` or `area_m2`, or one element of a
