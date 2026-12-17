@@ -570,6 +570,12 @@ pub fn identifying(name: &str, seconds: u64) -> String {
     format!("Identifying {name}: its identify output blinks for {seconds} seconds.")
 }
 
+/// The drawer of a socket block's `Diagnose` without a runtime to ask (specification 25 §5.13).
+#[must_use]
+pub fn diagnose_unanswered(link: &str) -> String {
+    format!("No runtime to diagnose {link}: start or connect the block's runtime.")
+}
+
 /// What the program actions are called in their reasons.
 pub const STARTING_THE_PROGRAM: &str = "Starting the program";
 /// What the program actions are called in their reasons.

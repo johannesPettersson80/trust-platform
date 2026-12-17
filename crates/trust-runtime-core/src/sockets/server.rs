@@ -14,6 +14,9 @@ struct Member<B> {
     retry: Duration,
     /// Whether the block serves a client.
     serving: bool,
+    /// Whether the block serves one client only: it is not free again when its client is gone
+    /// (specification 49 §14 item 8).
+    once: bool,
 }
 
 /// The blocks enabled on one address and port, in the order of the walk (§5 item 1), each named
@@ -32,13 +35,14 @@ impl<B> Default for Port<B> {
 }
 
 impl<B: PartialEq> Port<B> {
-    /// Sets the blocks enabled on the port, in the order of the walk, each with its `RetryTime`. A
-    /// block that stays keeps its client; a block that left no longer has one.
-    pub fn set(&mut self, blocks: impl IntoIterator<Item = (B, Duration)>) {
+    /// Sets the blocks enabled on the port, in the order of the walk, each with its `RetryTime` and
+    /// whether it serves one client only. A block that stays keeps its client; a block that left
+    /// no longer has one.
+    pub fn set(&mut self, blocks: impl IntoIterator<Item = (B, Duration, bool)>) {
         let before = core::mem::take(&mut self.members);
         self.members = blocks
             .into_iter()
-            .map(|(block, retry)| {
+            .map(|(block, retry, once)| {
                 let serving = before
                     .iter()
                     .any(|member| member.block == block && member.serving);
@@ -46,6 +50,7 @@ impl<B: PartialEq> Port<B> {
                     block,
                     retry,
                     serving,
+                    once,
                 }
             })
             .collect();
@@ -60,10 +65,12 @@ impl<B: PartialEq> Port<B> {
         Some(&member.block)
     }
 
-    /// The block's client is gone: the block is free for the next (§5 item 2).
+    /// The block's client is gone: the block is free for the next (§5 item 2), unless it serves
+    /// one client only, which stays its own until the block leaves the port, so that the next
+    /// client goes to another block (§14 item 8).
     pub fn free(&mut self, block: &B) {
         for member in &mut self.members {
-            if member.block == *block {
+            if member.block == *block && !member.once {
                 member.serving = false;
             }
         }

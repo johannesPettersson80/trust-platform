@@ -95,6 +95,11 @@ class FakeMemento {
 
 export const userState = new FakeMemento();
 
+/** A workspace's remembered state, as VS Code keeps it for one folder: empty, and apart from every other. */
+export function workspaceMemento(): vscode.Memento {
+  return new FakeMemento() as unknown as vscode.Memento;
+}
+
 /** The editor resolved on a page file, with a recording panel and, optionally, its problems. */
 export async function openBuilder(
   file: string,
@@ -102,11 +107,16 @@ export async function openBuilder(
   live?: LiveConnection,
   deploy?: DeployDeps,
   operator?: LiveOperatorDeps,
+  workspaceState?: vscode.Memento,
 ): Promise<{ document: vscode.TextDocument; webview: FakeWebview; panel: FakePanel }> {
   const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
   const panel = new FakePanel();
   const provider = new HmiBuilderEditorProvider(
-    { extensionUri: vscode.Uri.file(process.cwd()), globalState: userState } as unknown as vscode.ExtensionContext,
+    {
+      extensionUri: vscode.Uri.file(process.cwd()),
+      globalState: userState,
+      workspaceState,
+    } as unknown as vscode.ExtensionContext,
     { problems, live, deploy, operator },
   );
   await provider.resolveCustomTextEditor(document, panel as unknown as vscode.WebviewPanel);

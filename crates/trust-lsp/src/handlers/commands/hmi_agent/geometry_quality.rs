@@ -14,6 +14,7 @@ use trust_runtime::hmi::catalogue::{Catalogue, ComponentCategory};
 use trust_runtime::hmi::page_files::{HmiObject, HmiPage};
 
 use super::adaptive::adapt_page;
+use super::adaptive_phone::is_phone;
 use super::error::{AgentError, AgentResult};
 use super::geometry::{contains, drawn_box, Rect};
 
@@ -354,7 +355,9 @@ fn add_overlaps(page: &HmiPage, boxes: &[Rect], report: &mut Report) {
 
 /// The review at one target viewport: the adapted layout fitted to the viewport when it is at least
 /// the design size, else shown at scale 1 and scrolled; each object's rectangle there; and each touch
-/// target smaller than 44 px (the per-viewport part of `geometryQuality`).
+/// target smaller than 44 px (the per-viewport part of `geometryQuality`). A viewport below 600 px
+/// wide or 480 px high is laid out as a phone display is, where a touch target's rectangle is its
+/// touch area (specification 39, §4 item 5; specification 43).
 fn viewport_review(
     page: &HmiPage,
     size: [u32; 2],
@@ -362,7 +365,8 @@ fn viewport_review(
     profile: &ViewportProfile,
     report: &mut Report,
 ) -> ViewportReview {
-    let adapted = adapt_page(page, size, [profile.width, profile.height]);
+    let area = [profile.width, profile.height];
+    let adapted = adapt_page(page, size, area, is_phone(area));
     let (scale, offset_x, offset_y) = if adapted.fit {
         let scale = (f64::from(profile.width) / adapted.size[0])
             .min(f64::from(profile.height) / adapted.size[1]);
@@ -375,12 +379,14 @@ fn viewport_review(
         (1.0, 0.0, 0.0)
     };
     let mut objects = Vec::with_capacity(adapted.page.objects.len());
-    for (object, body) in adapted.page.objects.iter().zip(&adapted.boxes) {
+    let shown = adapted.boxes.iter().zip(&adapted.touch);
+    for (object, (body, touch)) in adapted.page.objects.iter().zip(shown) {
+        let drawn = touch.unwrap_or(*body);
         let rectangle = Rect {
-            x: offset_x + body.x * scale,
-            y: offset_y + body.y * scale,
-            width: body.width * scale,
-            height: body.height * scale,
+            x: offset_x + drawn.x * scale,
+            y: offset_y + drawn.y * scale,
+            width: drawn.width * scale,
+            height: drawn.height * scale,
         };
         if is_touch_target(catalogue, object)
             && (rectangle.width < TOUCH_TARGET || rectangle.height < TOUCH_TARGET)

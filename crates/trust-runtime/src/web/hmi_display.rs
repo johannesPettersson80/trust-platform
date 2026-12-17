@@ -5,6 +5,7 @@ mod data;
 mod faceplates;
 pub(super) mod files;
 mod history;
+mod link;
 mod stream;
 pub(super) mod trends;
 
@@ -22,6 +23,7 @@ use crate::control::ControlState;
 use crate::security::AccessRole;
 use data::{faceplate_data, page_data, popup_data};
 use files::{bound_paths, errors_json, is_page_name, HmiFiles};
+use link::linked_page_data;
 use stream::{accept_key, Stream, StreamSlot, MIN_PERIOD};
 
 const SHELL_HTML: &str = include_str!("ui/hmi.html");
@@ -141,19 +143,38 @@ pub(super) fn handle_hmi_route(
         "/api/hmi/page" => match authorise(&request, &ctx) {
             Ok(()) => {
                 let name = query_value(url, "name");
+                // The path and query of the browser's address, which the runtime reads as a link
+                // (§11.2 item 4).
+                let link = query_value(url, "link");
                 let language = query_value(url, "lang");
                 let control_state = ctx.control_state.clone();
                 let type_of =
                     move |path: &str| super::hmi_command::instance_type(&control_state, path);
-                let (status, data) = ctx.store.read(|root| {
-                    page_data(
-                        &HmiFiles::new(root.to_path_buf()),
-                        name.as_deref(),
-                        language.as_deref(),
-                        &ctx.access.write,
-                        &type_of,
-                    )
-                });
+                let (status, data) = match (name.as_deref(), link.as_deref()) {
+                    (Some(_), Some(_)) => (
+                        400,
+                        json!({ "error": "name a page with `name`, or follow a link with `link`, not both" }),
+                    ),
+                    (name, link) => ctx.store.read(|root| {
+                        let files = HmiFiles::new(root.to_path_buf());
+                        match link {
+                            Some(link) => linked_page_data(
+                                &files,
+                                link,
+                                language.as_deref(),
+                                &ctx.access.write,
+                                &type_of,
+                            ),
+                            None => page_data(
+                                &files,
+                                name,
+                                language.as_deref(),
+                                &ctx.access.write,
+                                &type_of,
+                            ),
+                        }
+                    }),
+                };
                 respond_json(request, status, &data)
             }
             Err(error) => {
@@ -228,7 +249,7 @@ pub(super) fn handle_hmi_route(
             }
         },
         _ => match path.strip_prefix("/hmi/") {
-            Some(page) if is_page_name(page) => shell(
+            Some(segment) if is_display_segment(segment) => shell(
                 request,
                 ctx.store
                     .read(|root| HmiFiles::new(root.to_path_buf()).exists()),
@@ -237,6 +258,14 @@ pub(super) fn handle_hmi_route(
         },
     }
     HmiRouteOutcome::Handled
+}
+
+/// Whether the display is served at `/hmi/<segment>` (specification 39, §11.2 item 3): one path
+/// segment without a dot. A name that is no page is served too, so that a link written wrongly
+/// shows its message and not "not found"; a segment with a dot names a file, which the runtime
+/// does not have.
+fn is_display_segment(segment: &str) -> bool {
+    !segment.is_empty() && !segment.contains(['/', '.'])
 }
 
 const NO_STORE: &str = "no-store";

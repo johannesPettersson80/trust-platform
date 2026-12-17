@@ -24,6 +24,7 @@
 //! - `trust-lsp.hmiDeployTarget`: the web server of the selected runtime, which Live mode talks to
 //!   (§11) and a deployment goes to (§16.2 item 8).
 //! - `trust-lsp.hmiLibraries`: the bundled libraries an HMI needs, installed into the project.
+//! - `trust-lsp.hmiPageLink`: a page's or equipment's link and its QR code (§11.2 item 6).
 //!
 //! Each command takes one argument object and answers an object with `ok`; a refused request
 //! answers `ok: false` and an `error` text.
@@ -39,6 +40,7 @@ pub(super) mod deploy;
 mod equipment;
 mod files;
 mod libraries;
+mod page_link;
 mod pages;
 mod pid;
 mod runtime_toml;
@@ -79,11 +81,13 @@ pub const HMI_CHECKS_COMMAND: &str = "trust-lsp.hmiChecks";
 pub const HMI_DEPLOY_TARGET_COMMAND: &str = "trust-lsp.hmiDeployTarget";
 /// The bundled libraries.
 pub const HMI_LIBRARIES_COMMAND: &str = "trust-lsp.hmiLibraries";
+/// A page's or equipment's link and QR code.
+pub const HMI_PAGE_LINK_COMMAND: &str = "trust-lsp.hmiPageLink";
 
 /// The HMI Builder's commands, in the order the server advertises them. Each name is one
 /// camel-case segment after `trust-lsp.`, so it never collides with an extension command such as
 /// `trust-lsp.hmiBuilder.newPage`.
-pub const HMI_BUILDER_COMMANDS: [&str; 15] = [
+pub const HMI_BUILDER_COMMANDS: [&str; 16] = [
     HMI_WRITE_RULES_COMMAND,
     HMI_USERS_COMMAND,
     HMI_PAGES_COMMAND,
@@ -99,6 +103,7 @@ pub const HMI_BUILDER_COMMANDS: [&str; 15] = [
     HMI_CHECKS_COMMAND,
     HMI_DEPLOY_TARGET_COMMAND,
     HMI_LIBRARIES_COMMAND,
+    HMI_PAGE_LINK_COMMAND,
 ];
 
 /// Whether `command` is an HMI Builder command.
@@ -130,6 +135,7 @@ pub(super) fn execute(command: &str, arguments: Vec<Value>) -> Value {
         HMI_CHECKS_COMMAND => checks::answer(argument),
         HMI_DEPLOY_TARGET_COMMAND => deploy::answer(argument),
         HMI_LIBRARIES_COMMAND => libraries::answer(argument),
+        HMI_PAGE_LINK_COMMAND => page_link::answer(argument),
         _ => Err(format!("{command} is not an HMI Builder command.")),
     };
     answer.unwrap_or_else(|message| refused(&message))

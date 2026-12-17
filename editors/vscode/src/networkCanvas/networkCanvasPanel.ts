@@ -52,6 +52,7 @@ import {
   type CanvasTopologyRequest,
   type DiscoveredAdsFacts,
 } from "./canvasCommands";
+import { diagnoseSocket } from "./socketDiagnosis";
 import { readSocketTraffic, replyToAsker, saveSocketCapture, trafficMessageOf } from "./socketTraffic";
 import {
   isNetworkCanvasStage,
@@ -876,6 +877,9 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
     case "trafficSave":
       await socketTraffic(message, true);
       break;
+    case "diagnoseSocket":
+      await socketDiagnosis(message);
+      break;
     case "runtimeConnect":
       // Connect (attach) to a remote runtime by its control endpoint — never a remote "Start". A failed
       // Connect changed nothing; its failure stays on this runtime's node (spec 25 §5.1).
@@ -1163,6 +1167,20 @@ async function socketTraffic(message: Record<string, unknown>, save: boolean): P
   } else {
     await readSocketTraffic(traffic, runtime, post);
   }
+}
+
+/**
+ * A socket block's `Diagnose` (specification 25 §5.13): the server tests the block's link at the block's runtime,
+ * reached as its traffic is, and the drawer that asked shows the answer.
+ */
+async function socketDiagnosis(message: Record<string, unknown>): Promise<void> {
+  const request = trafficMessageOf(message);
+  if (!request) {
+    return;
+  }
+  // The answer, which can take the block's whole `Timeout`, goes to the panel that asked, while it is open.
+  const post = replyToAsker(panel, () => panel);
+  await diagnoseSocket(request, await liveRuntimeOf(message), post);
 }
 
 /** The request that draws the canvas: the last round's answers and the extension's own facts. */

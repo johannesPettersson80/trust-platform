@@ -13,6 +13,9 @@ const PATHS: Record<string, string> = {
   tank: "M5 5a7 2 0 0 1 14 0v14a7 2 0 0 1-14 0z M5 13a7 2 0 0 0 14 0",
   // The language button's globe (§14.5).
   globe: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M3 12h18 M12 3a14 14 0 0 1 0 18 M12 3a14 14 0 0 0 0 18",
+  // The menu button of a phone display (§4 item 11): three lines, and a cross while it is open.
+  menu: "M4 6h16 M4 12h16 M4 18h16",
+  close: "M6 6l12 12 M18 6L6 18",
   motor: "M4 7h12v10H4z M16 10h4v4h-4 M7 4v3 M13 4v3",
   heat: "M12 3c3 4 5 6 5 10a5 5 0 0 1-10 0c0-2 1-4 2-5 0 2 1 3 2 3 0-3 0-5 1-8z",
   flow: "M3 9c3-3 6 3 9 0s6 3 9 0 M3 15c3-3 6 3 9 0s6 3 9 0",

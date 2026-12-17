@@ -1,7 +1,7 @@
 use super::literals::string_literal_info;
 use super::literals::{
     exact_int_literal_value, integer_type_range_fits, is_untyped_int_literal_expr,
-    is_untyped_real_literal_expr,
+    is_untyped_real_literal_expr, is_zero_integer_literal,
 };
 use super::*;
 use crate::semantic::LEGACY_UNKNOWN_TYPE_ID;
@@ -96,6 +96,39 @@ impl<'a> TypeChecker<'a> {
             return (i128::from(lower)..=i128::from(upper)).contains(&value);
         }
         true
+    }
+
+    /// Takes `expr` as `NULL` when it is `0` where `expected` is a `POINTER TO`, as CODESYS code
+    /// compares and clears a pointer (specification 02 §4.2): the integer literal `0`, unsigned and
+    /// without a type prefix, inside any parentheses. A `REF_TO` and a `REFERENCE TO` take `NULL`
+    /// only (IEC 61131-3 Ed.3 §6.4.4.10.2), and no other number is a pointer. It records the type
+    /// `NULL` for the literal and the parentheses around it, as the build reads a pointer's `NULL`
+    /// from them, and gives that type; `None` when `expr` is no such `0` or `expected` no pointer.
+    pub(super) fn take_zero_as_null(
+        &mut self,
+        expected: TypeId,
+        expr: &SyntaxNode,
+    ) -> Option<TypeId> {
+        let expected = self.resolve_alias_type(expected);
+        if !matches!(
+            self.symbols.type_by_id(expected),
+            Some(Type::Pointer { .. })
+        ) || !is_zero_integer_literal(expr)
+        {
+            return None;
+        }
+        let mut node = expr.clone();
+        loop {
+            self.record_expression_type(&node, TypeId::NULL);
+            let Some(inner) = node
+                .children()
+                .next()
+                .filter(|_| node.kind() == SyntaxKind::ParenExpr)
+            else {
+                return Some(TypeId::NULL);
+            };
+            node = inner;
+        }
     }
 
     pub(super) fn is_contextual_real_literal(&self, expected: TypeId, expr: &SyntaxNode) -> bool {

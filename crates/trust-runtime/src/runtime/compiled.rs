@@ -7,6 +7,7 @@
 
 mod clients;
 mod debugger;
+mod enip;
 pub(crate) mod flight;
 mod identify;
 mod io_config;
@@ -40,6 +41,7 @@ use super::ads_subsystem::AdsSubsystem;
 use super::metrics_subsystem::MetricsSubsystem;
 use super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::openot_telemetry::OpenOtTelemetrySubsystem;
+use super::s7_subsystem::S7Subsystem;
 use super::watchdog_subsystem::WatchdogSubsystem;
 use crate::debug::{DebugControl, RuntimeEvent};
 use crate::error::RuntimeError;
@@ -84,6 +86,10 @@ pub struct CompiledRuntime {
     /// The ADS and OPC UA clients of the configuration, whose points bind the program's globals.
     ads: AdsSubsystem,
     opcua_client: OpcUaClientSubsystem,
+    /// The EtherNet/IP connections of the configuration and the program's `Comm.EnipMessage`
+    /// blocks (specification 50).
+    enip: super::enip_subsystem::EnipSubsystem,
+    enip_messages: super::enip_message_subsystem::EnipMessageSubsystem,
     /// The OpenOT telemetry, which publishes after each scan.
     openot_telemetry: OpenOtTelemetrySubsystem,
     /// The MQTT tags past the program's own process image, and the bytes they lie in, which the
@@ -115,6 +121,9 @@ pub struct CompiledRuntime {
     /// The program's `Comm.TcpClient` and `Comm.TcpServer` blocks and their connections
     /// (specification 49).
     sockets: super::socket_subsystem::SocketSubsystem,
+    /// The connections of `s7.toml` and their points, which exchange with the program's globals
+    /// (specification 51).
+    s7: S7Subsystem,
     /// The `io.toml` drivers of the process I/O, which the access point after the inputs reaches
     /// while the scan holds the cycle.
     io_drivers: process_io::SharedDrivers,
@@ -260,6 +269,8 @@ impl CompiledRuntime {
             fault_policy: FaultPolicy::Halt,
             ads: AdsSubsystem::new(),
             opcua_client: OpcUaClientSubsystem::new(),
+            enip: super::enip_subsystem::EnipSubsystem::default(),
+            enip_messages: super::enip_message_subsystem::EnipMessageSubsystem::default(),
             openot_telemetry: OpenOtTelemetrySubsystem::new(),
             tags: Vec::new(),
             extra,
@@ -276,6 +287,7 @@ impl CompiledRuntime {
             hmi: super::hmi_subsystem::HmiSubsystem::default(),
             links: super::link_subsystem::LinkSubsystem::new(),
             sockets: super::socket_subsystem::SocketSubsystem::default(),
+            s7: S7Subsystem::new(),
             io_drivers,
             last_task_runs: Vec::new(),
             identify: crate::io::IdentifyHandle::default(),
@@ -372,6 +384,8 @@ impl CompiledRuntime {
             debugger: self.debugger.as_ref(),
             ads: &mut self.ads,
             opcua: &mut self.opcua_client,
+            enip: replay.is_none().then_some(&mut self.enip),
+            enip_messages: replay.is_none().then_some(&mut self.enip_messages),
             tags: &self.tags,
             extra: &self.extra,
             tasks: &self.tasks,
@@ -387,6 +401,7 @@ impl CompiledRuntime {
             physical_target: !simulated_target,
             links: replay.is_none().then_some(&mut self.links),
             sockets: replay.is_none().then_some(&mut self.sockets),
+            s7: replay.is_none().then_some(&mut self.s7),
             drivers: &self.io_drivers,
             input_len,
             trace: self.trace.as_mut(),
@@ -577,9 +592,10 @@ impl CompiledRuntime {
         self.openot_telemetry.reset_scan_state();
         // A restart closes every socket block's connection and stops every port listening; each
         // block connects or listens anew once the program calls it again (specification 49, §4
-        // item 7 and §5 item 6). Their links record it (§8 item 2).
-        self.sockets.reset();
-        self.record_socket_events();
+        // item 7 and §5 item 6). Their links record it (§8 item 2). The S7 connections end with
+        // the program's run, and open again with its next scan (specification 51 §5 item 7), as
+        // the sessions of the EtherNet/IP message blocks do: as a stop closes them.
+        self.close_sockets();
         // The HMI finds the restarted program's blocks again and withdraws the method commands
         // queued for it before the restart (specification 39 §21.2).
         self.hmi.program_changed();
@@ -663,6 +679,7 @@ impl CompiledRuntime {
         // program are withdrawn, never called on the new one (specification 39 §21.2).
         self.hmi.program_changed();
         self.sockets.program_changed();
+        self.enip_messages.program_changed();
         if let Some(debug) = &self.debug {
             debug.begin_lifecycle(self.cycle.generation());
             // Control Studio's experiments, transactions and recordings of the old program end with

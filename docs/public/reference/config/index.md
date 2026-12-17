@@ -6,6 +6,7 @@
 | `io.toml` | I/O driver/backend and safe-state behavior | [io.toml](io-toml.md) |
 | `ads.toml` | Beckhoff ADS client import of TwinCAT symbols into generated ST globals | [ads.toml](ads-toml.md) |
 | `opcua_client.toml` | OPC UA client: nodes of OPC UA servers read into, and written from, ST globals | [opcua_client.toml](opcua-client-toml.md) |
+| `enip.toml` | EtherNet/IP client: tags of Logix controllers read into, and written from, ST globals | [enip.toml](enip-toml.md) |
 | `simulation.toml` | disturbances, couplings, injected faults, timing experiments | [simulation.toml](simulation-toml.md) |
 | `trust-lsp.toml` | project settings, include paths, dependencies, vendor profile | [trust-lsp.toml](trust-lsp-toml.md) |
 | `fleet.toml` | the runtimes that this computer manages under a fleet root | [fleet.toml](fleet-toml.md) |

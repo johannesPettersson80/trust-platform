@@ -186,7 +186,9 @@ release versions, `major.minor.patch`, with a pre-release such as `-rc.1` before
 A program image carries the kernel interface version and the program library of the release that
 built it. A chip refuses an image of another release and asks for a rebuild:
 `kernel interface <n> required, this runtime has <m>: rebuild the project`, or a refusal that names
-both program libraries and asks to rebuild with this release's toolchain.
+both program libraries and asks to rebuild with this release's toolchain. Where `<n>` is the higher
+number, the chip runs an earlier release than the tools that built the image, and the rebuild does
+not help: update the chip with `ctl firmware`.
 
 ## STM32U5A9
 

@@ -18,6 +18,23 @@ Standard function blocks are predefined FBs with internal state. They require in
 | `TP`, `TON`, `TOF` and explicit `*_TIME`/`*_LTIME` variants | Timers | fixed TIME/LTIME signatures | Table 46, Figure 15 | signature only | scan-step state machines | scan/lifecycle choices in `docs/IEC_DECISIONS.md`; LD diagnostic `ET` key is a product implementation detail |
 | `SERVICE_FRESH` | Service freshness (truST extension) | fixed UDINT/TIME inputs, BOOL/TIME outputs | none (IEC §6.6.3 allows further function blocks) | signature only | scan-step state machine | none |
 
+### The `Standard` Library Namespace (CODESYS)
+
+CODESYS keeps the standard function blocks in its library `Standard`, and its projects may name one
+through the library's namespace, `fbDelay : Standard.TON;` (CODESYS help, "Library Standard.library").
+truST resolves `Standard.<name>`, in any case spelling, to the standard function block `<name>` for
+each IEC block of this specification: `SR`, `RS`, `R_TRIG`, `F_TRIG`, the counters and the timers
+with their typed variants. It does so wherever a type is named: a variable's declaration, an array's
+elements, a reference's or a pointer's target. A namespace `Standard` that the project declares
+comes first: `Standard.<name>` names its member when it has one, and a standard block only when
+nothing of the project's has that name. `Standard.SERVICE_FRESH`, `Standard.DIFU` and
+`Standard.DIFD` name nothing, since these are truST's and Mitsubishi's names, not the library's, and
+neither does `Standard.RTC`, the library's real-time clock block, which truST does not have.
+
+This holds under every profile. IEC 61131-3 Ed.3 §6.9.1 puts the standard function blocks in the
+global namespace and defines no namespace `Standard`, so in a valid IEC program the name resolves
+to a namespace the program declares, and such a program does not change.
+
 ### Common Characteristics
 
 - Must be instantiated to use

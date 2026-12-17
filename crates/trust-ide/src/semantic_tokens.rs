@@ -477,6 +477,9 @@ pub fn semantic_tokens(db: &Database, file_id: FileId) -> Vec<SemanticToken> {
             | TokenKind::KwWord
             | TokenKind::KwDWord
             | TokenKind::KwLWord
+            | TokenKind::KwXIntDunder
+            | TokenKind::KwUXIntDunder
+            | TokenKind::KwXWordDunder
             | TokenKind::KwTime
             | TokenKind::KwLTime
             | TokenKind::KwDate

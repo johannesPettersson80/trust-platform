@@ -47,6 +47,10 @@ pub enum Held {
         cycle: u64,
         /// `in` or `out`.
         direction: String,
+        /// For a UDP datagram, the address and port it came from (`in`) or went to (`out`), such
+        /// as `10.0.1.7:5005`; none for the bytes of a TCP connection.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        peer: Option<String>,
         /// How many bytes.
         length: usize,
         /// The bytes in hexadecimal, two digits a byte, separated by spaces.
@@ -63,7 +67,8 @@ pub enum Held {
 
 impl Row {
     /// The row as `trust-runtime ctl traffic` prints it: its number and its time, then for bytes
-    /// their cycle, direction, length, hexadecimal and text; for an event its members.
+    /// their cycle, direction, for a datagram `from` or `to` its peer, then length, hexadecimal and
+    /// text; for an event its members.
     #[must_use]
     pub fn line(&self) -> String {
         let Self { seq, time, held } = self;
@@ -71,10 +76,18 @@ impl Row {
             Held::Bytes {
                 cycle,
                 direction,
+                peer,
                 length,
                 hex,
                 text,
-            } => format!("{seq} {time} cycle {cycle} {direction} {length} {hex} |{text}|"),
+            } => {
+                let between = match (peer, direction.as_str()) {
+                    (Some(peer), "in") => format!(" from {peer}"),
+                    (Some(peer), _) => format!(" to {peer}"),
+                    (None, _) => String::new(),
+                };
+                format!("{seq} {time} cycle {cycle} {direction}{between} {length} {hex} |{text}|")
+            }
             Held::Event { event } => format!("{seq} {time} {event}"),
         }
     }
@@ -262,6 +275,10 @@ pub(crate) fn row(piece: &Value) -> Result<Row, ControlError> {
         held: Held::Bytes {
             cycle,
             direction: direction.to_string(),
+            peer: piece
+                .get("peer")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             length: bytes.len(),
             hex: hex.join(" "),
             text,

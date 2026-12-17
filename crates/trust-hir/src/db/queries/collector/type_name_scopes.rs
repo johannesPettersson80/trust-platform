@@ -379,6 +379,18 @@ impl SymbolCollector<'_> {
         };
         (imported != TypeId::UNKNOWN).then_some(SemanticOutcome::Resolved(imported))
     }
+
+    /// The standard function block that `parts` names through CODESYS's library namespace,
+    /// `Standard.TON` the block `TON` (specification 08 §1, "The `Standard` Library Namespace"),
+    /// asked when nothing of the project's has the name.
+    pub(super) fn standard_library_block(
+        &self,
+        parts: &[SmolStr],
+    ) -> Option<SemanticOutcome<TypeId>> {
+        let name = crate::symbols::standard_library_block(parts)?;
+        let symbol = self.table.lookup(name).and_then(|id| self.table.get(id))?;
+        Some(SemanticOutcome::Resolved(symbol.type_id))
+    }
 }
 
 /// Whether `name` is a standard function block's (specification 08).

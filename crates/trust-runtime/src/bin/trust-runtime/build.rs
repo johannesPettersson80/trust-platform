@@ -7,7 +7,7 @@ use serde::Serialize;
 use trust_runtime::bundle::detect_bundle_path;
 use trust_runtime::bundle_builder::{build_program_image, BundleBuildReport};
 
-use crate::check::{compile_issues, rust_issue, CheckIssue};
+use crate::check::{compile_issues, diagnostic_issue, rust_issue, CheckIssue};
 use crate::{ci, style};
 
 /// `trust-runtime build` (specification 44 §8.8, NX-15): this computer's program image, or a
@@ -117,9 +117,14 @@ pub fn run_native_build(
         }
     };
     if output.machine_readable() {
-        // The warnings of the project's Rust crate, each an issue where it is (specification 48
-        // RU-44).
-        let issues: Vec<CheckIssue> = built.crate_warnings.iter().map(rust_issue).collect();
+        // The warnings at a place in the sources (specification 49 §8 item 5) and those of the
+        // project's Rust crate (specification 48 RU-44), each an issue where it is.
+        let issues: Vec<CheckIssue> = built
+            .source_warnings
+            .iter()
+            .map(diagnostic_issue)
+            .chain(built.crate_warnings.iter().map(rust_issue))
+            .collect();
         let mut json = built.json.clone();
         json["warnings"] = issues.len().into();
         json["issues"] = serde_json::to_value(&issues)?;
@@ -160,6 +165,12 @@ pub fn run_native_build(
     // A task whose Rust POUs may outlast its interval (specification 48 RU-47).
     for warning in &built.warnings {
         eprintln!("warning: {warning}");
+    }
+    // A socket block's literal address that `runtime.toml` does not allow, at its call, on a line
+    // of its own as an error of the sources is written (specification 49 §8 item 5; specification
+    // 11 §6.8.1d).
+    for warning in &built.source_warnings {
+        eprintln!("{}", warning.report_line(warning.file.as_deref()));
     }
     // The compiler's warnings of the project's Rust crate, as it writes them (RU-44).
     for warning in &built.crate_warnings {

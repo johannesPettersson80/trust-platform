@@ -298,8 +298,18 @@ fn base_type_from_expr_node(
         }
     }
 
-    let offset = u32::from(node.text_range().start());
-    let expr_id = db.expr_id_at_offset(file_id, offset)?;
+    // An element `a[i]` or `p[i]` is an expression of its own, typed as the element. The
+    // innermost expression at its start is the name before the bracket, which has the type of the
+    // array or the pointer, and neither has members.
+    let range = node.text_range();
+    let (start, end) = (u32::from(range.start()), u32::from(range.end()));
+    let element = (node.kind() == SyntaxKind::IndexExpr)
+        .then(|| db.expr_id_for_range(file_id, start, end))
+        .flatten();
+    let expr_id = match element {
+        Some(expr_id) => expr_id,
+        None => db.expr_id_at_offset(file_id, start)?,
+    };
     Some(db.type_of(file_id, expr_id))
 }
 

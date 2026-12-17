@@ -3,6 +3,7 @@
 // the page's stream. A click or press inside a placement goes to its surface, at the point in the
 // faceplate's own design coordinates.
 
+import { placedContent } from "../drawing/adaptivePhone";
 import type { HmiPageModel, LiveValue, PlacedFaceplate } from "../drawing/model";
 import { PLACED_HEADER } from "../drawing/placed";
 import type { CommandSurface } from "./commands";
@@ -14,6 +15,9 @@ type Point = { x: number; y: number };
 interface Placement {
   data: PlacedFaceplateData;
   commands: CommandSurface;
+  /** The faceplate's objects where the page shows them: at their design places, or on a phone
+   * display laid out at the placement's width (§4 item 5). */
+  shown: HmiPageModel;
 }
 
 export class PlacedFaceplates {
@@ -30,21 +34,44 @@ export class PlacedFaceplates {
     liveAt: (path: string) => LiveValue | undefined,
     /** The page as laid out, where each placement stands. */
     private readonly page: () => HmiPageModel,
+    /** Whether the display is a phone display, which lays the faceplates' objects out (§4 item 11). */
+    private readonly phone: () => boolean = () => false,
   ) {
     for (const [id, data] of Object.entries(placed)) {
-      if (data)
-        this.placements.set(id, {
-          data,
-          commands: operation.popupSurface({ name: data.name, model: data.model, roles: data.roles }, redraw, liveAt),
-        });
-      else this.lacking.push(id);
+      if (data) {
+        const placement: Placement = { data, shown: data.model } as Placement;
+        // The commands read the faceplate's objects where the page shows them.
+        placement.commands = operation.popupSurface(
+          {
+            name: data.name,
+            get model() {
+              return placement.shown;
+            },
+            roles: data.roles,
+          },
+          redraw,
+          liveAt,
+        );
+        this.placements.set(id, placement);
+      } else this.lacking.push(id);
     }
+  }
+
+  /** The faceplates' models by placement, for the layout of a phone display: `null` where the
+   * project lacks the faceplate. */
+  models(): Record<string, HmiPageModel | null> {
+    const models: Record<string, HmiPageModel | null> = Object.fromEntries(this.lacking.map((id) => [id, null]));
+    for (const [id, { data }] of this.placements) models[id] = data.model;
+    return models;
   }
 
   /** What the drawing needs of each placement. */
   frame(): Record<string, PlacedFaceplate | null> {
     const frame: Record<string, PlacedFaceplate | null> = Object.fromEntries(this.lacking.map((id) => [id, null]));
-    for (const [id, { data, commands }] of this.placements) {
+    for (const [id, placement] of this.placements) {
+      const { data, commands } = placement;
+      const object = this.page().object.find((candidate) => candidate.id === id);
+      placement.shown = this.phone() && object ? placedContent(data.model, object.size[0]).page : data.model;
       frame[id] = {
         model: data.model,
         commands: commands.states(),
@@ -102,6 +129,8 @@ export class PlacedFaceplates {
     const object = this.page().object.find((candidate) => candidate.id === id);
     const model = this.placements.get(id)?.data.model;
     if (!object || !model) return at;
+    // On a phone display the faceplate is drawn at scale 1 at the placement's corner (§4 item 5).
+    if (this.phone()) return { x: at.x - object.at[0], y: at.y - object.at[1] - PLACED_HEADER };
     const [width, height] = object.size;
     const [faceplateWidth, faceplateHeight] = model.size;
     const total = faceplateHeight + PLACED_HEADER;

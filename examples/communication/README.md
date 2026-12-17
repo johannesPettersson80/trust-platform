@@ -1,6 +1,6 @@
 # Communication Examples
 
-Eleven projects: ten connect a PLC program to one protocol each, and one to two at once. Each
+Fifteen projects: fourteen connect a PLC program to one protocol each, and one to two at once. Each
 README sets its protocol up step by step, and the released `trust-runtime` includes every transport
 they use.
 
@@ -16,4 +16,8 @@ they use.
 | [Beckhoff ADS Symbol Import](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/ads_line1) | ADS client | How TwinCAT symbols become generated ST globals from a cached snapshot that builds without a PLC, and how `[runtime.ads]` turns the reviewed bindings into live updates. |
 | [ADS Server](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/ads_server_basic) | ADS server | How `[runtime.ads_server]` serves declared globals as ADS symbols to clients pinned by their source address, with writes off unless a symbol is made writable. |
 | [TCP Client: A Weighing Station Asks Its Scale](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/tcp_client) | TCP, from Structured Text | How a program reaches a device of its own protocol with `Comm.TcpClient`, finds where each reply ends in a stream of bytes, and learns from the runtime why the device went away and when it came back. |
+| [UDP Socket: A Tank Asks Its Level Transmitter](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/udp_socket) | UDP, from Structured Text | How a program sends and receives datagrams with `Comm.UdpSocket`, why a datagram is a whole message that can also be lost without a word, and what the runtime shows of each datagram: its peer in the traffic, the socket in the events and the diagnosis. |
+| [SysSocket: A CODESYS Weighing Station Asks Its Scale](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/syssocket) | TCP, from CODESYS `SysSock` calls | How a CODESYS program's socket calls run unchanged on truST's sockets, why each call is made once a scan and answers `ERR_SOCK_WOULDBLOCK` until the network has answered, and what the runtime shows of such a socket: its link in the events, the traffic and the diagnosis. |
+| [EtherNet/IP: A Line Station Reads and Sets Its Controller's Tags](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/ethernet_ip) | EtherNet/IP client | How `enip.toml` binds a Logix controller's tags to the program's globals with a quality for each, how `Comm.EnipMessage` reads one tag on demand, and what the runtime says when the controller goes away or a tag is wrong. |
+| [Siemens S7: A Press Cell Reads and Writes Its CPU](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/s7_press) | Siemens S7 communication (PUT/GET) | How `s7.toml` binds a CPU's data block to a program's globals, what the quality of a point tells, and how the runtime names why a CPU or a point failed. |
 | [Two I/O Drivers: Modbus/TCP and MQTT](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/multi_driver) | Modbus/TCP and MQTT | How `io.drivers` puts two I/O drivers in one runtime, why each must fill only its own inputs, and what both get when the runtime stops. |

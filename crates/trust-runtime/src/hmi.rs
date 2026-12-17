@@ -17,6 +17,7 @@ pub mod member_paths;
 pub(crate) mod method_exchange;
 pub mod my_symbols;
 pub mod page_files;
+pub mod page_link;
 pub mod presentation;
 pub mod program_change;
 pub(crate) mod program_instances;

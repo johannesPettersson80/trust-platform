@@ -12,7 +12,9 @@ deviations.
 - an explicit complete type;
 - a resolved variable or field with a statically known storage size;
 - `THIS.field` inside the owning method;
-- a pointer or reference value, whose size is the platform pointer width.
+- a pointer or reference value, whose size is the platform pointer width;
+- `__XINT`, `__UXINT` and `__XWORD` and their values, whose size is the same address width
+  (specification 02 §1, "Address-Width Integers").
 
 The result may participate in another constant expression, including an array
 bound. A bare name that resolves both as a local value and as a top-level type
@@ -27,8 +29,8 @@ first address after the member before it that its alignment divides, and the
 structure's size the end of its last member rounded up to the largest of those
 alignments, so that each element of an array of it starts at that alignment. A
 member's alignment is its size for an elementary type, an enumeration or a
-subrange, 1 for a `STRING`, 2 for a `WSTRING`, the address width for a reference
-or a pointer, its element's for an array, the largest of its members' for a
+subrange, 1 for a `STRING`, 2 for a `WSTRING`, the address width for a reference,
+a pointer or an address-width integer, its element's for an array, the largest of its members' for a
 structure or of its variants' for a union, and 1 for a `STRUCT OVERLAP`: an
 overlap is held as the bytes of its backing, where its members' relative
 addresses place them (specification 02 §3.6, specification 34 MEM-12), so it

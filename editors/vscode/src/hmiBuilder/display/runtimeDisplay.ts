@@ -21,6 +21,8 @@ import { PlacedFaceplates } from "./placedFaceplates";
 import { SETTINGS_CSS } from "./settings";
 import { POPUP_CSS, Popups } from "./popups";
 import { designPoint, parseMessage, socketUrl, trendSpans } from "./shared";
+import { isPhone, PHONE_QUERY } from "./shell";
+import { pressedObject } from "../drawing/touch";
 import { displaySpeech, say, setSpeech, translate } from "../drawing/speech";
 
 /** The top bar a screen layout turns on (§4.8). */
@@ -42,8 +44,25 @@ export interface NavigationEntry {
   group?: string;
 }
 
+/** What the runtime says of the link the display was opened with (§11.2 item 4): followed
+ * (`start`, `page`, `faceplate`) or not (`unknown_page`, `unknown_instance`, `refused`, which show
+ * the start page). The display reads nothing of the link itself. */
+export interface LinkOutcome {
+  kind: "start" | "page" | "faceplate" | "unknown_page" | "unknown_instance" | "refused";
+  /** What an unknown link named, or the instance of a panel the link opens. */
+  name?: string;
+  /** The object a page link asks to outline. */
+  focus?: string;
+  /** The panel a link to equipment opens, `<page>/<object id>` (§8.7 item 4). */
+  faceplate?: string;
+  /** The link's `lang` fixed the language: no language button (§14.5 item 5). */
+  pinned?: boolean;
+}
+
 /** What `/api/hmi/page` answers. */
 export interface PageData {
+  /** The link the page was asked for with (§11.2 item 4). */
+  link?: LinkOutcome;
   /** Shared read-only unit and precision defaults keyed by the folded IEC path (§5.9). */
   formats?: DrawFrame["formats"];
   screen: {
@@ -94,7 +113,7 @@ export interface SocketLike {
 
 /** What the display needs from the browser; tests give their own. */
 export interface DisplayHost {
-  location: { pathname: string; host: string; protocol: string; search?: string };
+  location: { pathname: string; host: string; protocol: string; search?: string; hash?: string };
   /** Resolves a bundled project image in an embedded display. */
   asset?(path: string): string;
   /** Keeps a choice of this browser, such as its language (§14.5); nothing when storage is off. */
@@ -128,8 +147,17 @@ export interface DisplayHost {
 
 /** The drawing module, as the runtime's `TrustHmiDrawing` global gives it. */
 export interface DrawingApi {
-  /** The page laid out for its page area (§4 item 5). */
-  adaptPage(page: HmiPageModel, design: [number, number], area: [number, number]): AdaptedPage;
+  /** The page laid out for its page area (§4 item 5); on a phone display, by the phone rules. */
+  adaptPage(
+    page: HmiPageModel,
+    design: [number, number],
+    area: [number, number],
+    options?: {
+      phone?: boolean;
+      placed?: Record<string, HmiPageModel | null | undefined>;
+      speech?: Pick<DrawFrame, "texts" | "language" | "longest">;
+    },
+  ): AdaptedPage;
   /** Makes the project's own symbols known to the drawing (§14.4). */
   registerSymbols(models: CustomSymbolModel[]): void;
   drawPage(page: HmiPageModel, frame: DrawFrame): SvgNode;
@@ -152,6 +180,8 @@ const DISPLAY_CSS = `
 .hmi-surface > svg { display: block; width: 100%; height: 100%; }
 .hmi-surface.hmi-scroll { overflow: auto; }
 .hmi-surface.hmi-scroll > svg { width: auto; height: auto; }
+/* The width a page is laid out for must not depend on whether its scrollbar shows (§4 item 5). */
+@media ${PHONE_QUERY} { .hmi-surface.hmi-scroll { scrollbar-gutter: stable; } }
 .hmi-message { box-sizing: border-box; min-height: 100%; display: grid; place-items: center; padding: 32px; }
 .hmi-message section { max-width: 720px; padding: 28px 32px; border-radius: 16px; background: var(--hmi-surface); border: 1px solid var(--hmi-border); }
 .hmi-message h1 { margin: 0 0 12px; font: 650 22px var(--hmi-font); color: var(--hmi-text); }
@@ -171,16 +201,16 @@ export async function startDisplay(
   signal?: AbortSignal,
 ): Promise<void> {
   if (signal?.aborted) return;
-  const requested = pageNameOf(host.location.pathname);
-  // The language the address fixes, else the one this browser chose; the runtime falls back to the
-  // screen's first language when the project does not have it (§14.5).
-  const pinned = new URLSearchParams(host.location.search ?? "").get("lang") ?? undefined;
-  const asked = pinned ?? host.recall?.(LANGUAGE_KEY);
-  const query = [
-    requested !== undefined ? `name=${encodeURIComponent(requested)}` : undefined,
-    asked ? `lang=${encodeURIComponent(asked)}` : undefined,
-  ].filter((part): part is string => part !== undefined);
-  const url = `/api/hmi/page${query.length > 0 ? `?${query.join("&")}` : ""}`;
+  // The address the display was opened with is a link: the runtime reads it, chooses the page, the
+  // panel and the language, and says what it did (§11.2 item 4). The language this browser chose
+  // applies when the link fixes none; the runtime falls back to the screen's first language when
+  // the project does not have it (§14.5).
+  const address = `${host.location.pathname}${host.location.search ?? ""}${host.location.hash ?? ""}`;
+  const asked = host.recall?.(LANGUAGE_KEY);
+  const query = [`link=${encodeURIComponent(address)}`, asked ? `lang=${encodeURIComponent(asked)}` : undefined]
+    .filter((part): part is string => part !== undefined)
+    .join("&");
+  const url = `/api/hmi/page?${query}`;
   let answer: { status: number; body: unknown };
   try {
     answer = await host.fetchJson(url);
@@ -229,8 +259,9 @@ export async function startDisplay(
   container.append(style);
   // The top bar and the navigation around the page area (§4.7).
   const languages = data.languages ?? [];
+  const link = data.link;
   const language =
-    languages.length > 1 && pinned === undefined
+    languages.length > 1 && link?.pinned !== true
       ? {
           current: data.language ?? languages[0].tag,
           languages,
@@ -260,7 +291,8 @@ export async function startDisplay(
       host.remember?.(THEME_KEY, theme);
       offer();
     });
-    frame.topBar.insertBefore(toggle, frame.sessionSlot ?? null);
+    // Before the session, with the other tools of the top bar (§4 item 11).
+    frame.sessionSlot?.before(toggle);
   }
   const surface = document.createElement("div");
   surface.className = "hmi-surface";
@@ -292,11 +324,21 @@ export async function startDisplay(
         at: (event: MouseEvent) => { x: number; y: number };
       }
     | undefined;
-  const expandedModel = (objectId: string): HmiPageModel => {
+  const onPhone = (): boolean => isPhone(document.defaultView);
+  /** The size an expanded trend is drawn at: the screen's design size and, on a phone display, the room its
+   * layer leaves it, so that its text and controls keep their sizes (§4 item 11). */
+  const expandedArea = (inner: HTMLElement): [number, number] =>
+    onPhone() && inner.clientWidth > 0 && inner.clientHeight > 0
+      ? [inner.clientWidth, inner.clientHeight]
+      : screen.size;
+  const expandedModel = (objectId: string, inner: HTMLElement): HmiPageModel => {
     const object = shown.model.object.find((candidate) => candidate.id === objectId);
+    const [width, height] = expandedArea(inner);
+    // The design size leaves 24 px around the trend; a phone display leaves 8 px, which its corner badge needs.
+    const margin = onPhone() ? 8 : 24;
     return {
       title: "",
-      object: object ? [{ ...object, at: [24, 24], size: [screen.size[0] - 48, screen.size[1] - 48] }] : [],
+      object: object ? [{ ...object, at: [margin, margin], size: [width - 2 * margin, height - 2 * margin] }] : [],
       pipe: [],
     };
   };
@@ -316,7 +358,7 @@ export async function startDisplay(
     layer.append(close, inner);
     container.append(layer);
     const local = new TrendActions(
-      () => expandedModel(objectId),
+      () => expandedModel(objectId, inner),
       store,
       (url) => host.fetchJson(url),
       inner,
@@ -324,7 +366,7 @@ export async function startDisplay(
       trends.views,
       save,
     );
-    const atIn = (event: MouseEvent): { x: number; y: number } => designPoint(inner, screen.size, event);
+    const atIn = (event: MouseEvent): { x: number; y: number } => designPoint(inner, expandedArea(inner), event);
     const idOf = (event: Event): string | undefined =>
       (event.target as Element | null)?.closest?.("[data-object]")?.getAttribute("data-object") ?? undefined;
     close.addEventListener("click", () => {
@@ -376,7 +418,7 @@ export async function startDisplay(
   const shown = { name: page.name, model: page.model, roles: data.roles ?? {}, formats: data.formats };
   let layout: { size: [number, number]; fit: boolean } = { size: screen.size, fit: true };
   /** The page laid out for the area it was last drawn in: the layout does not depend on values. */
-  let laidOut: { area: [number, number]; adapted: AdaptedPage } | undefined;
+  let laidOut: { area: [number, number]; phone: boolean; adapted: AdaptedPage } | undefined;
   const render = (): void => {
     if (signal?.aborted) return;
     pending = false;
@@ -384,8 +426,18 @@ export async function startDisplay(
     // An area not yet measured shows the page as designed.
     const area: [number, number] =
       surface.clientWidth > 0 && surface.clientHeight > 0 ? [surface.clientWidth, surface.clientHeight] : screen.size;
-    if (laidOut?.area[0] !== area[0] || laidOut.area[1] !== area[1])
-      laidOut = { area, adapted: drawing.adaptPage(page.model, screen.size, area) };
+    // A phone display lays the page out by its own rules and draws it for them (§4 items 5 and 11).
+    const phone = onPhone();
+    if (laidOut?.area[0] !== area[0] || laidOut.area[1] !== area[1] || laidOut.phone !== phone)
+      laidOut = {
+        area,
+        phone,
+        adapted: drawing.adaptPage(page.model, screen.size, area, {
+          phone,
+          placed: placedFaceplates.models(),
+          speech: displaySpeech(),
+        }),
+      };
     const adapted = laidOut.adapted;
     shown.model = screenCoordinates(adapted.page);
     layout = adapted;
@@ -393,6 +445,7 @@ export async function startDisplay(
     const drawFrame: DrawFrame = {
       currentPage: page.name,
       size: adapted.size,
+      phone,
       formats: data.formats,
       ...store.frame(host.now()),
       commands: operation.states(),
@@ -410,7 +463,10 @@ export async function startDisplay(
     equipmentFocus.apply(surface);
     if (expanded)
       expanded.inner.innerHTML = drawing.renderToString(
-        drawing.drawPage(expandedModel(expanded.objectId), { ...drawFrame, size: screen.size }),
+        drawing.drawPage(expandedModel(expanded.objectId, expanded.inner), {
+          ...drawFrame,
+          size: expandedArea(expanded.inner),
+        }),
       );
     motion.sync();
     if (frame.alarms) alarms.drawTopBar(frame.alarms, store.isStale(host.now()), painting);
@@ -423,7 +479,7 @@ export async function startDisplay(
       host.schedule(render);
     }
   };
-  const equipmentFocus = new EquipmentFocus(host, redraw);
+  const equipmentFocus = new EquipmentFocus(host, redraw, link?.focus);
   let socket: SocketLike | undefined;
   const cleanup: Array<() => void> = [];
   signal?.addEventListener(
@@ -480,13 +536,30 @@ export async function startDisplay(
     () => redraw(),
     (path) => store.frame(host.now()).values[path],
     () => shown.model,
+    onPhone,
   );
+  // The page's point a pointer event is at, in design pixels.
+  const at = (event: MouseEvent): { x: number; y: number } => designPoint(surface, layout.size, event);
+  /** The object an event is for: the one under its target, but on a phone display, where the touch
+   * areas of small objects overlap, the one whose drawing is nearest the press (§4 item 5). */
+  const objectOf = (event: Event): { id: string | undefined; element: Element | null | undefined } => {
+    const clicked = event.target as Element | null;
+    const own = clicked?.closest?.("[data-object]");
+    if (clicked?.getAttribute?.("data-touch") !== "true")
+      return { id: own?.getAttribute("data-object") ?? undefined, element: own };
+    const point = at(event as MouseEvent);
+    const id = pressedObject(shown.model.object, point.x, point.y) ?? own?.getAttribute("data-object") ?? undefined;
+    if (id === own?.getAttribute("data-object")) return { id, element: own };
+    return {
+      id,
+      element: [...surface.querySelectorAll("[data-object]")].find((e) => e.getAttribute("data-object") === id),
+    };
+  };
   surface.addEventListener("click", (event) => {
     const clicked = event.target as Element | null;
     if (placedFaceplates.click(clicked, clicked?.closest?.("[data-option]")?.getAttribute("data-option") ?? undefined))
       return;
-    const target = clicked?.closest?.("[data-object]");
-    const id = target?.getAttribute("data-object");
+    const { id, element: target } = objectOf(event);
     // A trend's chips (§5.9 item 1); the alarm list's tabs, pages, buttons and rows (§5.7, item 4).
     if (trends.click(clicked, id ?? undefined, redraw)) return;
     if (operation.alarms.click(clicked, id ?? undefined, alarms, redraw)) return;
@@ -496,10 +569,9 @@ export async function startDisplay(
     else if (id) operation.click(id, option);
   });
   // A slider is dragged from a press on it until the pointer is released anywhere (§5.8).
-  const at = (event: MouseEvent): { x: number; y: number } => designPoint(surface, layout.size, event);
   surface.addEventListener("pointerdown", (event) => {
     operation.overlay.touched = (event as PointerEvent).pointerType === "touch";
-    const id = (event.target as Element | null)?.closest?.("[data-object]")?.getAttribute("data-object");
+    const { id } = objectOf(event);
     // A placed faceplate's slider (§8.9), a trend's box or pan (§5.9 item 1), else a slider.
     if (placedFaceplates.press(event.target as Element | null, at(event as MouseEvent))) event.preventDefault();
     else if (id && trends.press(id, at(event as MouseEvent), event.target as Element | null)) {
@@ -543,6 +615,12 @@ export async function startDisplay(
   });
   await operation.start();
   if (signal?.aborted) return;
+  // A link the runtime could not follow shows the start page with a message at the top (§11.2
+  // item 3); one to equipment opens that equipment's panel over its page.
+  const unfollowed = linkMessage(link);
+  if (unfollowed) operation.overlay.showLinkMessage(unfollowed);
+  if (link?.kind === "faceplate" && link.faceplate)
+    void popups.openFaceplate(link.faceplate, link.name ?? link.faceplate);
   await loadRecords(host, page.model, alarms);
   if (signal?.aborted) return;
   await loadHistory((url) => host.fetchJson(url), trendSpans(page.model, placedModels), store);
@@ -598,10 +676,27 @@ export async function startDisplay(
   redraw();
 }
 
-/** The page named in the address: `/hmi/<page>`, or none for `/hmi`. */
-function pageNameOf(pathname: string): string | undefined {
-  const name = pathname.replace(/^\/hmi\/?/, "").replace(/\/$/, "");
-  return name === "" ? undefined : decodeURIComponent(name);
+/** What the display says of a link that was not followed, in its language (§11.2 item 3); nothing
+ * for a link that was. */
+function linkMessage(link: LinkOutcome | undefined): string | undefined {
+  const name = link?.name ?? "";
+  switch (link?.kind) {
+    case "unknown_page":
+      return say('This link names the page "{name}", but this project has no such page. The start page is shown.', {
+        name,
+      });
+    case "unknown_instance":
+      return say(
+        'This link names the equipment "{name}", but no page of this project opens a panel for it. The start page is shown.',
+        { name },
+      );
+    case "refused":
+      return say(
+        "This link cannot be opened here: it is not a link to a page or to equipment. The start page is shown.",
+      );
+    default:
+      return undefined;
+  }
 }
 
 /** A message instead of the page, for example the errors of a page file that does not load. */

@@ -532,16 +532,16 @@ fn cleared(name: &str) -> CarriedValueEvent {
     CarriedValueEvent::Cleared { name: name.into() }
 }
 
-/// The bytes of a reference of `kind` (specification 44 §7.3): area, kind, character index,
-/// offset, extent and generation 1.
-fn reference(area: u8, kind: u8, character: u16, offset: u32, extent: u32) -> [u8; 16] {
+/// The bytes of a reference of `kind` (specification 44 §7.3): area, kind, generation 1 in 16
+/// bits, offset, extent and position, each of the last three in 32 bits.
+fn reference(area: u8, kind: u8, position: u32, offset: u32, extent: u32) -> [u8; 16] {
     let mut bytes = [0u8; 16];
     bytes[0] = area;
     bytes[1] = kind;
-    bytes[2..4].copy_from_slice(&character.to_le_bytes());
+    bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
     bytes[4..8].copy_from_slice(&offset.to_le_bytes());
     bytes[8..12].copy_from_slice(&extent.to_le_bytes());
-    bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+    bytes[12..16].copy_from_slice(&position.to_le_bytes());
     bytes
 }
 

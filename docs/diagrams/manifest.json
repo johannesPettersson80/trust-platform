@@ -10,7 +10,7 @@
   "docs/diagrams/architecture/full-software-map-generated.puml": "2125dbe9ab8fc0391bcef916c9c86fa8584f9285a430c4161ebf7cf064246e25",
   "docs/diagrams/architecture/hmi-agent-authoring.puml": "db0c4020f1926a8aee18de27a78d815a9e174216ad81fdadc88e9821d6c22b78",
   "docs/diagrams/architecture/hmi-editor-live.puml": "70d38e644bd6d1b0cd337319c501f379a376be27053920be1ba9c47ccf11847b",
-  "docs/diagrams/architecture/hmi-runtime-display.puml": "0b36236dff24cc524d6b132e5ec7dc5cf1bcc0f02b8a77bb6bfba1278516cf1b",
+  "docs/diagrams/architecture/hmi-runtime-display.puml": "6899f1a7770187468061ec3b2eade14ca13466f9682f125343e3ec4309fdcadb",
   "docs/diagrams/architecture/hmi-symbol-editor.puml": "ff8914315f62dc9ed2cad0ca2948c1ab80b9050bc2e1784c2686984d6d154695",
   "docs/diagrams/architecture/openot-database-persistence.puml": "d282c7810d61c4f45c768c94046a6e20a870649ae713c796e4498713a8af5d73",
   "docs/diagrams/architecture/plant-hmi-runtime-integration.puml": "3f8c10a198c10a377763db4d640965c2bfd2bd46f80cfbdd0eb273d648aec23c",
@@ -21,9 +21,13 @@
   "docs/diagrams/architecture/runtime-ads-client.puml": "5cb2bf4e91101a2cf25a49c913e7e486c6150e557586b1f2f5c54c20613abf29",
   "docs/diagrams/architecture/runtime-ads-server.puml": "03be05317624422ba85b39920525baf7fcddc05b4c0a7fb660f73207ae58ca1b",
   "docs/diagrams/architecture/runtime-cloud-planes.puml": "45235244b2b1a171f9fb2dae5b88f5ba6f4c5477f3b35c003eeb20505590f4d2",
+  "docs/diagrams/architecture/runtime-enip.puml": "cc0a232db3272fb4ae2192deca29fb029fa4ffd43d60308c62a6bb130faaf9de",
   "docs/diagrams/architecture/runtime-native-execution.puml": "3638ba317f8cdc4e889dc26c85993fca2ff900c0fd5cb9d688b0b10bcefb202b",
-  "docs/diagrams/architecture/runtime-tcp-client.puml": "9d217f047675955ff39323d29956f0722db757394fc243794e1a5952bbc4a141",
+  "docs/diagrams/architecture/runtime-s7-client.puml": "3a7ca37419c0b0e7fa137adf737099fb6746a5e373bbd1692624550e90d04cc4",
+  "docs/diagrams/architecture/runtime-syssocket.puml": "2c8bc7d8f08e979d26df1897073d7d33506210f600caad9207a0f34c66400e12",
+  "docs/diagrams/architecture/runtime-tcp-client.puml": "e97d28c837123430f103d94ee9729c2002482885f8677b435982806418a25d32",
   "docs/diagrams/architecture/runtime-tcp-server.puml": "ddd463cba4d0a86dc1157d7999dc7cd284f3b2fb347d98f5a537506f87794756",
+  "docs/diagrams/architecture/runtime-udp-socket.puml": "5d21de8a45bc2a7f8a83756737e44eb306acee66359d09b00319369018bda010",
   "docs/diagrams/architecture/simulation-plant-system.puml": "c69d14cc662c804fb9d49624ebb95225e279438d7a4efc28568292d5b7cf0d57",
   "docs/diagrams/architecture/st-test-source-selection.puml": "1cc3a7be343a6af0dc54325867e3635ca374f01dd94c085914dfa809d5952179",
   "docs/diagrams/architecture/system-architecture.puml": "f1149453e8749e996e3e7686ad23b1219fae79201bce90d3796626690e37e846",
@@ -37,5 +41,5 @@
   "docs/diagrams/hir/hir-semantics.puml": "8c53c12ebe302c3c4b4cc119023e46305006e4b4170e12e80782541413c000aa",
   "docs/diagrams/lsp/compiled-binding-sources.puml": "d239446b9578abb6b71b07ac1ad450e4c89374464a284ae232787f28eb1909c5",
   "docs/diagrams/lsp/lsp-request-flow.puml": "82db12bdc8ffa5f43b9b8ce9db2cefa1b558ef23cd2e138ce0e60155df0d8c30",
-  "docs/diagrams/syntax/syntax-pipeline.puml": "39672e333417f35ec69e272440da72aa4de3b9aefcd9075bc34b7dfc0eebfb01"
+  "docs/diagrams/syntax/syntax-pipeline.puml": "082465d51489d70275cde5bd70bb454c4ea683b64f8363568f074a39f5201c8a"
 }

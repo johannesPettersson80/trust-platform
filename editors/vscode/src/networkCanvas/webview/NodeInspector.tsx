@@ -42,6 +42,8 @@ interface Props {
   onBrowse?: (node: InspectorNode) => void; // §0.5.2 browse what the endpoint exposes (tags/channels/globals)
   /** A socket block's `Traffic`: opens the block's traffic in the drawer (specification 25 §5.13). */
   onTraffic?: (node: InspectorNode) => void;
+  /** A socket block's `Diagnose`: tests the block's link and shows the steps in the drawer (specification 25 §5.13). */
+  onDiagnose?: (node: InspectorNode) => void;
   /** A saved plant's Configure plant: opens its setup editor (specification 47 §6.1). */
   onConfigurePlant?: () => void;
   /** A saved plant's Open in Control Studio (specification 47 §14.1). */
@@ -72,7 +74,7 @@ function editBreadcrumb(protocol: string): string {
 }
 
 
-export function NodeInspector({ node, schema, params, reachable, applyResult, onClose, onFocus, onBrowse, onTraffic, onConfigurePlant, onOpenControlStudio, post, busy = false }: Props) {
+export function NodeInspector({ node, schema, params, reachable, applyResult, onClose, onFocus, onBrowse, onTraffic, onDiagnose, onConfigurePlant, onOpenControlStudio, post, busy = false }: Props) {
   const protocol = str(node.data.protocol);
   const protoSchema = useMemo(
     () => (node.type === "endpoint" ? schema?.protocols.find((p) => p.id === protocol) : undefined),
@@ -187,6 +189,8 @@ export function NodeInspector({ node, schema, params, reachable, applyResult, on
         browseLabel={browse?.label}
         // The server gives a socket block's connection the traffic that `Traffic` opens.
         onTraffic={onTraffic && node.data.traffic ? () => onTraffic(node) : undefined}
+        // `Diagnose` tests the same block, at the link and runtime that `Traffic` reads.
+        onDiagnose={onDiagnose && node.data.traffic ? () => onDiagnose(node) : undefined}
         runtimeControls={runtimeControls}
       onControl={onControl}
       onIdentify={
@@ -216,6 +220,7 @@ function SummaryView({
   onBrowse,
   browseLabel,
   onTraffic,
+  onDiagnose,
   runtimeControls,
   onControl,
   onIdentify,
@@ -231,6 +236,7 @@ function SummaryView({
   onBrowse?: () => void;
   browseLabel?: string;
   onTraffic?: () => void;
+  onDiagnose?: () => void;
   runtimeControls?: RuntimeNodeControl[];
   onControl?: (control: RuntimeNodeControl) => void;
   onIdentify?: () => void;
@@ -427,7 +433,10 @@ function SummaryView({
             {onTraffic && (
               <button onClick={onTraffic} className="trust-button" style={{ flex: 1 }}>Traffic</button>
             )}
-            <button onClick={() => onFocus(node.id)} className="trust-button" style={onEdit || onTest || onBrowse || onTraffic ? undefined : { flex: 1 }}>Focus</button>
+            {onDiagnose && (
+              <button onClick={onDiagnose} className="trust-button" style={{ flex: 1 }}>Diagnose</button>
+            )}
+            <button onClick={() => onFocus(node.id)} className="trust-button" style={onEdit || onTest || onBrowse || onTraffic || onDiagnose ? undefined : { flex: 1 }}>Focus</button>
           </>
         )}
       </footer>

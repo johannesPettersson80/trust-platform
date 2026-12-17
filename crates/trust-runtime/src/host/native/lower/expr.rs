@@ -4,6 +4,7 @@
 
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
+use super::address_width::complement;
 use super::literal::{signed_literal, Literal};
 use super::{is_scalar, Lowerer, Place};
 use crate::native::types::{Elem, Kind, Ty};
@@ -115,8 +116,14 @@ impl Lowerer<'_, '_> {
                 let place = self.place(node)?;
                 Ok(self.load(&place))
             }
-            SyntaxKind::BinaryExpr => self.binary(node, ty),
-            SyntaxKind::UnaryExpr => self.unary(node, ty),
+            SyntaxKind::BinaryExpr => {
+                let value = self.binary(node, ty)?;
+                Ok(self.address_result(node, ty, value))
+            }
+            SyntaxKind::UnaryExpr => {
+                let value = self.unary(node, ty)?;
+                Ok(self.address_result(node, ty, value))
+            }
             SyntaxKind::CallExpr => self.call_scalar(node, ty),
             SyntaxKind::SizeOfExpr => self.size_of(node, ty),
             other => Err(self.unsupported(node, format!("the expression {other:?}"))),
@@ -195,7 +202,7 @@ impl Lowerer<'_, '_> {
                 Some(inner) => self.reference_to(&inner, target),
                 None => Err(self.unsupported(node, "an empty parenthesis")),
             },
-            SyntaxKind::Literal if is_null(node) => Ok("abi::RefValue::NULL_REF".into()),
+            SyntaxKind::Literal if self.is_null(node) => Ok("abi::RefValue::NULL_REF".into()),
             SyntaxKind::CallExpr if reference_call(node).is_some() => {
                 // `REF` gives a reference, `ADR` a pointer, to the variable (specification 02 §4.2).
                 let kind = reference_call(node).unwrap_or("VARIABLE");
@@ -306,7 +313,9 @@ impl Lowerer<'_, '_> {
     }
 
     /// A reference of kind `kind`, `VARIABLE` or `POINTER`, to `variable`, as a reference to
-    /// `target` when given (specification 02 §4.2).
+    /// `target` when given (specification 02 §4.2). A pointer to an element reaches the whole of
+    /// its object (specification 44 §7.3): `ADR(p[i])` is `p` moved on by `i`, and `ADR(a[k])`
+    /// reaches the whole array `a`.
     pub(super) fn refer(
         &mut self,
         node: &SyntaxNode,
@@ -314,9 +323,17 @@ impl Lowerer<'_, '_> {
         target: Option<Ty>,
         kind: &str,
     ) -> Result<String, NativeError> {
-        let place = match self.object_place(variable) {
-            Some(place) => place?,
-            None => self.place(variable)?,
+        if kind == "POINTER"
+            && let Some(moved) = self.moved_element_pointer(variable, target)?
+        {
+            return Ok(moved);
+        }
+        let (place, array) = match self.object_place(variable) {
+            Some(place) => (place?, None),
+            None if kind == "POINTER" && variable.kind() == SyntaxKind::IndexExpr => {
+                self.indexed_place(variable)?
+            }
+            None => (self.place(variable)?, None),
         };
         // A string in-out names the caller's string, as the variable its type declares
         // (specification 44 §7.3).
@@ -330,6 +347,21 @@ impl Lowerer<'_, '_> {
         {
             return Ok(bytes);
         }
+        // An array where a pointer to a byte is wanted names its bytes from the first, and the
+        // pointer reaches all of them (specification 02 §4.4; docs/IEC_DEVIATIONS.md DEV-039):
+        // trust-hir takes the binding under the CODESYS profile only, for plain data.
+        if kind == "POINTER"
+            && let Some(target) = target
+            && self.is_byte(target)
+            && matches!(self.info(place.ty).kind, Kind::Array { .. })
+            && !place.is_overlap_region()
+        {
+            let bytes = format!(
+                "w.areas.refer(cx, {}, abi::RefValue::POINTER)?",
+                place.reference()
+            );
+            return Ok(self.bind(&bytes));
+        }
         // A reference to a function block or class instance names the instance, so that its
         // class can be asked (§6.4).
         let kind = if kind == "VARIABLE" && self.info(place.ty).kind.is_instance() {
@@ -340,16 +372,44 @@ impl Lowerer<'_, '_> {
         let variable = self.as_type(node, &place, target.unwrap_or(place.ty))?;
         let fresh = format!("w.areas.refer(cx, {variable}, abi::RefValue::{kind})?");
         let reference = self.keep_text_bytes(&place, fresh);
-        Ok(self.bind(&reference))
+        let reference = self.bind(&reference);
+        match array {
+            Some(array) if target.is_none_or(|target| target == place.ty) => {
+                Ok(self.reaching_whole_array(&reference, &array))
+            }
+            _ => Ok(reference),
+        }
+    }
+
+    /// Whether `node` is `NULL`, or the `0` that trust-hir took as `NULL` where a pointer is wanted
+    /// (specification 02 §4.2), for which it recorded the type `NULL` that `NULL` itself has.
+    pub(super) fn is_null(&self, node: &SyntaxNode) -> bool {
+        match node.kind() {
+            SyntaxKind::ParenExpr => node
+                .children()
+                .next()
+                .is_some_and(|inner| self.is_null(&inner)),
+            SyntaxKind::Literal => {
+                is_null(node) || self.src.type_of(node) == Some(trust_hir::TypeId::NULL)
+            }
+            _ => false,
+        }
     }
 
     /// Whether `node` is a reference: `NULL` or a value of a reference or an interface type.
     pub(super) fn is_reference(&mut self, node: &SyntaxNode) -> bool {
-        if is_null(node) {
+        if self.is_null(node) {
             return true;
         }
         self.type_of(node)
             .is_ok_and(|ty| matches!(self.info(ty).kind, Kind::Ref { .. } | Kind::Interface))
+    }
+
+    /// Whether `node` is a value of a `POINTER TO` type: DEV-031 reads a reference as the value it
+    /// names, a pointer only through `^`.
+    fn is_pointer(&mut self, node: &SyntaxNode) -> bool {
+        self.type_of(node)
+            .is_ok_and(|ty| matches!(self.info(ty).kind, Kind::Ref { pointer: true, .. }))
     }
 
     /// Whether `node` is a value of an interface type.
@@ -459,6 +519,14 @@ impl Lowerer<'_, '_> {
             format!("f64::from({value})")
         } else if (source.is_bits() && target.is_bits()) && source.size() <= target.size() {
             format!("{}::from({value})", target.rust())
+        } else if ((source.is_bits() && target.is_integer())
+            || (source.is_integer() && target.is_bits()))
+            && source.size() == target.size()
+        {
+            // An integer and a bit string of one width keep their bits when one is stored as the
+            // other, as the explicit conversion does and as CODESYS stores them: `UINT := WORD`,
+            // `WORD := INT` (specification 05; docs/IEC_DEVIATIONS.md DEV-037).
+            format!("(({value}) as {})", target.rust())
         } else if source.is_duration() && target.is_duration() {
             value.to_string()
         } else {
@@ -571,12 +639,15 @@ impl Lowerer<'_, '_> {
             }
             K::Eq | K::Neq
                 if (self.is_reference(&left) || self.is_reference(&right))
-                    && !is_null(&left)
-                    && !is_null(&right)
+                    && !self.is_null(&left)
+                    && !self.is_null(&right)
+                    && !self.is_pointer(&left)
+                    && !self.is_pointer(&right)
                     && crate::harness::dialect_of(self.model.conversions).is_codesys() =>
             {
                 // Under the CODESYS profile a reference compared with a value or another reference
-                // takes part as the value it names (docs/IEC_DEVIATIONS.md DEV-031), a text too.
+                // takes part as the value it names (docs/IEC_DEVIATIONS.md DEV-031), a text too. A
+                // pointer does not: it is compared as the address it holds, by the arm below.
                 if self.is_text(&left) || self.is_text(&right) {
                     return self.compare_texts(node, &left, &right, op);
                 }
@@ -723,7 +794,10 @@ impl Lowerer<'_, '_> {
             return Err(self.unsupported(node, "an operator on a value that is no scalar"));
         };
         match op {
-            Some(SyntaxKind::KwNot) => Ok(format!("(!{value})")),
+            Some(SyntaxKind::KwNot) => {
+                let class = self.address_width_of(node).filter(|_| elem == Elem::LWord);
+                Ok(complement(class, &value))
+            }
             Some(SyntaxKind::Minus) if elem.is_real() => Ok(format!("(-{value})")),
             Some(SyntaxKind::Minus) if elem.is_signed() || elem.is_duration() => {
                 Ok(self.bind(&format!("lib::neg(cx, {value})?")))
@@ -811,7 +885,7 @@ pub(super) fn reference_call(node: &SyntaxNode) -> Option<&'static str> {
 
 /// Whether `node` is arithmetic of untyped numeric literals alone, through parentheses, signs and
 /// `+ - * / MOD`: integer literals, and real ones too when `reals` (specification 05 §5.2.1).
-fn untyped_arithmetic(node: &SyntaxNode, reals: bool) -> bool {
+pub(super) fn untyped_arithmetic(node: &SyntaxNode, reals: bool) -> bool {
     let tokens = || {
         node.descendants_with_tokens()
             .filter_map(|element| element.into_token())

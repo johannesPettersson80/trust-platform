@@ -1,0 +1,74 @@
+@startuml runtime-udp-socket
+!theme plain
+allowmixing
+skinparam backgroundColor #FEFEFE
+skinparam componentStyle uml2
+skinparam linetype ortho
+skinparam nodesep 55
+skinparam ranksep 40
+
+title truST Runtime: Comm.UdpSocket (specification 49 §6)
+
+package "Authoring Artifacts" as authoring #LightYellow {
+    artifact "runtime.toml\n[runtime.sockets] connect, listen" as runtimeToml
+    artifact "libraries/comm/src/comm.st\nComm.UdpSocket: counts its calls\nand the rising edges of Send" as commSt
+}
+
+package "Compiled Program" as program #LightGreen {
+    component "Program's calls\nu(Enable, LocalHost, LocalPort, RetryTime,\nRemoteHost, RemotePort, TxLength, Send,\nRxBuffer, TxBuffer)" as calls
+    component "Block instances, in the order of the walk\ninputs, outputs, Ready, Truncated,\nFromHost, FromPort, hidden counters,\nin-out references" as instance
+    component "Comm.Link instance named udp:<path>\nState, LastError, counters, Detail, alarm" as linkInstance
+}
+
+package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise {
+    component "udp.rs\ncheck_open: listen and LocalHost (§6 item 1)\nDelivery: one datagram per write, Truncated\nSources: who a LocalPort 0 socket takes (§6 item 2)" as udpRules
+    component "client.rs\nClient::udp(): Order::Open, Event::Opened,\nthe send's checks in §4 item 4's order,\nDatagramTooLarge, link state (§6, §9)" as clientRules
+    component "cause.rs\nPortInUse, PortDenied, NotAllowed,\nDatagramTooLarge texts (§7)" as causes
+    component "history.rs\nconnected, closed, failed, turned_away (§8 item 2)\ncounters with dropped (§8 item 7), Detail (§9)" as historyRules
+    component "traffic.rs, pcapng.rs\none piece per datagram with its peer;\nUDP packets, right checksums (§8 item 3)" as trafficRules
+    component "diagnose.rs, diagnose/udp.rs\nname, list, route, port, connection (§8 item 4)" as diagnoseRules
+}
+
+package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
+    component "SocketSubsystem\nfinds TcpClient, TcpServer and UdpSocket\nblocks (members.rs), runs them after\nthe inputs (scan thread)" as socketSubsystem
+    component "block_io.rs\nreads the inputs and RemoteHost/RemotePort,\ntakes the send, writes RxBuffer, FromHost,\nFromPort, Truncated and the outputs" as blockIo
+    component "connection.rs\nConnection::socket: the socket's shared\nstate; send_to, receive_datagram,\ntake_happened" as connection
+    component "connection/datagrams.rs\nthe socket's task on the network thread:\ncheck, bind, receive, drop, send after\nresolving the name; RetryTime after a\nfailure; closes on a changed list (§3 item 5)" as datagrams
+    component "AllowList\nwatch channel: a change reaches\neach open socket at once" as allowListCell
+    component "os_errors.rs\nopen_failure: AddrInUse -> PortInUse,\nPermissionDenied -> PortDenied, else Other;\nsend_failure; Windows refusal reports ignored" as osErrors
+    component "traffic.rs, diagnosis.rs\nTrafficStore: link views, traffic;\nroute test that sends nothing" as trafficStore
+}
+
+package "Event Store" as store #Lavender {
+    component "DebugControl::push_runtime_event\nRuntimeEvent::Socket, link udp:<path>" as eventStore
+}
+
+cloud "Peers\n(transmitter, device, another runtime)" as peers #LightGray
+
+commSt --> instance : declares
+calls --> instance : inputs + counters
+runtimeToml --> allowListCell : set_socket_allow_list,\nconfig.set (§3 item 5)
+socketSubsystem --> blockIo : each scan
+blockIo --> instance : reads inputs, writes outputs\nand RxBuffer
+socketSubsystem --> clientRules : order (Open / Close / Keep) / note / write
+socketSubsystem --> historyRules : order / note / dropped / take
+socketSubsystem --> connection : socket / send_to / receive_datagram /\ntake_happened
+connection --> datagrams : spawns the task
+datagrams --> udpRules : check_open, Sources
+datagrams --> allowListCell : changes()
+datagrams --> osErrors
+datagrams --> connection : Opened, Sent, SendFailed, Ended;\nDropped; pieces of traffic
+blockIo --> udpRules : Delivery::of
+clientRules --> causes
+socketSubsystem --> trafficStore : link view, traffic
+trafficStore --> trafficRules
+trafficStore --> diagnoseRules
+socketSubsystem --> eventStore : records, each scan
+peers <--> datagrams : UDP: datagrams in and out
+
+note bottom of datagrams
+  One task per socket. Sending resolves a name within 5 s
+  and checks the address against connect; a refused send
+  leaves the socket open and the link Connected.
+end note
+@enduml

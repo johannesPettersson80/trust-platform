@@ -8,6 +8,7 @@ import type { HmiPageModel, TrendView } from "../drawing/model";
 import { loadHistory, LiveValueStore } from "./liveValues";
 
 import { NOT_PENS } from "../drawing/components/trend";
+import { PHONE_QUERY } from "./shell";
 /** The shortest and longest window. */
 const SHORTEST_MS = 10_000;
 const LONGEST_MS = 86_400_000;
@@ -251,4 +252,8 @@ export const TREND_CSS = `
 .hmi-trend-expanded .hmi-trend-surface { width: 100%; height: 100%; }
 .hmi-trend-expanded .hmi-trend-surface > svg { width: 100%; height: 100%; }
 .hmi-trend-expanded .hmi-trend-close { position: absolute; top: 20px; right: 24px; z-index: 1; width: 40px; height: 40px; border-radius: 20px; border: 1px solid var(--hmi-border); background: var(--hmi-raised); color: var(--hmi-text); font: 600 18px var(--hmi-font); cursor: pointer; }
+@media ${PHONE_QUERY} {
+  .hmi-trend-expanded { padding: 60px 8px 8px; }
+  .hmi-trend-expanded .hmi-trend-close { top: 8px; right: 8px; width: 44px; height: 44px; }
+}
 `;

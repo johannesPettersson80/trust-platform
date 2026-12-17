@@ -86,6 +86,8 @@ interface CanvasProps {
     previews?: Record<string, string>;
     /** The language the page is shown in, its text table, and the "longest" preview (§14.5). */
     speech?: Pick<DrawFrame, "texts" | "language" | "longest">;
+    /** The page is drawn for a phone display (§4 items 5 and 11): a preview of a phone's screen. */
+    phone?: boolean;
     /** A click on an object that neither moved nor resized it. */
     onObjectClick?: (id: string) => void;
     dependencyPick?: (id: string | undefined) => void;
@@ -170,6 +172,7 @@ export function Canvas({
     pid,
     previews,
     speech,
+    phone,
     onObjectClick,
     translation,
     onTranslate,
@@ -228,6 +231,7 @@ export function Canvas({
             asset: (path: string) => (assetBase ? `${assetBase}/${path}` : path),
             problems,
             warnings,
+            phone,
             ...speech,
         };
         // A P&ID draws each symbol as it stands, without states: as if nothing were bound.
@@ -251,6 +255,7 @@ export function Canvas({
         formats,
         previews,
         speech,
+        phone,
         pid,
         hidden,
         placed,

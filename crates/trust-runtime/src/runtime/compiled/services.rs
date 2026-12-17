@@ -69,12 +69,13 @@ impl CompiledRuntime {
     }
 
     /// Whether all the program's attached I/O is simulated (specification 35 A2.4): every driver
-    /// says it is simulated, and no fieldbus client (ADS, OPC UA) is configured.
+    /// says it is simulated, and no fieldbus client (ADS, OPC UA, EtherNet/IP) is configured.
     #[must_use]
     pub fn simulation_only_io(&self) -> bool {
         self.cycle.process_io().all_drivers_simulated()
             && self.ads.connection_count() == 0
             && self.opcua_client.connection_count() == 0
+            && self.enip.connection_count() == 0
     }
 
     /// Whether the program runs on a simulated target: simulation is on for it (specification 46

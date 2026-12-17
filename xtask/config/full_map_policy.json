@@ -196,6 +196,14 @@
     },
     {
       "from": "trust-runtime",
+      "to": "trust-enip",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "EtherNet/IP communication (specification 50)",
+      "rationale": "The EtherNet/IP driver's connections and the Comm library's message block build and check every frame with the one EtherNet/IP protocol crate (specification 50); trust-enip has no dependencies."
+    },
+    {
+      "from": "trust-runtime",
       "to": "trust-tcads-native",
       "kind": "normal",
       "status": "allowed",
@@ -345,6 +353,14 @@
       "status": "allowed",
       "owner": "language server/control",
       "rationale": "the language server's runtime commands use the shared runtime protocol client"
+    },
+    {
+      "from": "trust-runtime",
+      "to": "trust-s7",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "Siemens S7 communication (specification 51)",
+      "rationale": "The S7 driver's connections and the Comm library's S7 blocks build and check every frame with the one S7 protocol crate (specification 51 \u00a710); trust-s7 has no dependencies and no heap, so a chip can build it alike."
     },
     {
       "from": "trust-runtime-services",
@@ -2460,7 +2476,7 @@
         "module_name": "sockets",
         "path": "crates/trust-runtime-core/src/sockets",
         "owner": "runtime/sockets",
-        "rationale": "Specification 49 shares the TCP and UDP blocks' rules across platforms. The sockets namespace groups separate portable contracts, each in its own module with its tests beside it: the allow list (section 3), the client's link state and send rules (section 4), the in-out buffers (section 2), the causes and their texts (section 7), the link's records and Detail (sections 8 item 2 and 9), the traffic (section 8 item 3) and its pcapng file; the 5000-line boundary is not a single implementation file or mixed owner.",
+        "rationale": "Specification 49 shares the TCP and UDP blocks' rules across platforms. The sockets namespace groups separate portable contracts, each in its own module with its tests beside it: the allow list (section 3), the client's link state and send rules (section 4), the in-out buffers (section 2), the causes and their texts (section 7), the link's records and Detail (sections 8 item 2 and 9), the traffic (section 8 item 3) and its pcapng file, and the diagnosis of a link (section 8 item 4); the 5000-line boundary is not a single implementation file or mixed owner.",
         "review_date": "2026-12-13",
         "split_plan": "Keep each contract in its focused module and its tests beside it. A further protocol or capture format gets modules of its own under sockets, not a larger file; split an individual file approaching 1000 lines by its semantic responsibility, keeping one portable implementation that every runtime uses."
       },
@@ -4398,7 +4414,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 383,
+        "line": 393,
         "owner": "native execution (specification 44)",
         "invariant": "The elements of an open array, or the bytes of a string that a reference to its bytes names, are viewed only after checking that the reference is not NULL and of the current generation, and that count elements of size_of::<T>() bytes at its offset lie inside an existing area and are aligned for T (specification 44 \u00a77.3); T: Plain makes every bit pattern a value of T, and the 's lifetime of the entry call makes the shared view sound as for view.",
         "test_evidence": "cargo test -p trust-plc-abi (text_bytes_tests among them); cargo test -p trust-runtime --test var_vla --test pointer_to_open_array --test codesys_language_profile.",
@@ -4406,7 +4422,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 392,
+        "line": 402,
         "owner": "native execution (specification 44)",
         "invariant": "A reference's target is viewed only after checking that the reference is not NULL and of the current generation, and that size_of::<T>() bytes at its offset lie inside an existing area and are aligned for T; a dereference also checks that the reference spans exactly those bytes, or, for a reference to a string's bytes, that they lie in the string's bytes from its byte and T is a byte or an array of bytes, and an instance view that the instance holds the expected class id (specification 44 \u00a76.4, \u00a77.3); T: Plain makes every bit pattern of those bytes a value of T, and the 's lifetime of the entry call makes the shared view sound as for view.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4414,7 +4430,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 503,
+        "line": 516,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel calls an entry point with its own non-null context, valid and used by nothing else until the call returns (specification 44 \u00a78.3); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4422,7 +4438,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 618,
+        "line": 631,
         "owner": "native execution (specification 44)",
         "invariant": "index is below breakpoint_bytes and the kernel keeps breakpoint_bytes readable bytes at breakpoints for the call (specification 44 \u00a713.2); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4430,7 +4446,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 623,
+        "line": 636,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4438,7 +4454,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 643,
+        "line": 656,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4446,7 +4462,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 666,
+        "line": 679,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-runtime --lib runtime_clock_source (CURRENT_DT reads the wall clock through the table).",
@@ -4454,7 +4470,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 688,
+        "line": 701,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",
@@ -4462,7 +4478,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 717,
+        "line": 730,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel keeps rust_pous records at rust_times for the program's life, built once when the program is made and never grown, and touches none during a call; the index is below their count, which is checked before, as null is.",
         "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",

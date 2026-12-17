@@ -5,13 +5,13 @@ use super::*;
 
 /// The bytes of an in-out member whose reference has `area`, `kind`, `offset`, `extent` and
 /// `generation`, with the bounds 0 and `extent` - 1.
-fn member(area: u8, kind: u8, offset: u32, extent: u32, generation: u32) -> [u8; IN_OUT_SIZE] {
+fn member(area: u8, kind: u8, offset: u32, extent: u32, generation: u16) -> [u8; IN_OUT_SIZE] {
     let mut bytes = [0u8; IN_OUT_SIZE];
     bytes[0] = area;
     bytes[1] = kind;
+    bytes[2..4].copy_from_slice(&generation.to_le_bytes());
     bytes[4..8].copy_from_slice(&offset.to_le_bytes());
     bytes[8..12].copy_from_slice(&extent.to_le_bytes());
-    bytes[12..16].copy_from_slice(&generation.to_le_bytes());
     bytes[24..32].copy_from_slice(&(i64::from(extent) - 1).to_le_bytes());
     bytes
 }
@@ -67,7 +67,7 @@ fn an_area_whose_variables_keep_no_value_is_out_of_reach() {
 /// variable now (specification 44 §7.3).
 #[test]
 fn a_reference_of_another_generation_is_out_of_reach() {
-    for generation in [0, 2, u32::MAX] {
+    for generation in [0, 2, u16::MAX] {
         assert_eq!(
             buffer(&member(6, 1, 40, 10, generation), |_| true),
             Err(OutOfReach::OtherProgram),
