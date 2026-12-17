@@ -84,6 +84,42 @@ fn the_first_runtime_toml_reaches_the_network_over_tls_with_the_token() {
 }
 
 #[test]
+fn the_first_project_loads_with_the_runtimes_own_loaders() {
+    // TARGET-11, "Reaching the runtime": the service runs `trust-runtime run` on these two files,
+    // so the runtime's loaders must take them as they are. Catches a `runtime.toml` without a
+    // section that every `runtime.toml` holds (`[runtime.log]`, `[runtime.watchdog]` and
+    // `[runtime.fault]` were missing on 17 December 2026, so the service could never start), and
+    // a setting that loads as another value than the one written.
+    let token = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
+    let folder = trust_test_support::unique_temp_path("trust-computer-install-files");
+    std::fs::create_dir_all(&folder).expect("a test folder");
+    std::fs::write(
+        folder.join("runtime.toml"),
+        runtime_toml("plc", token, 9902, 8081),
+    )
+    .expect("runtime.toml");
+    std::fs::write(folder.join("io.toml"), io_toml()).expect("io.toml");
+    let runtime = crate::config::RuntimeConfig::load(folder.join("runtime.toml"));
+    let io = crate::config::IoConfig::load(folder.join("io.toml"));
+    let _ = std::fs::remove_dir_all(&folder);
+    let runtime = runtime.expect("the runtime's loader takes the first runtime.toml");
+    io.expect("the runtime's loader takes the first io.toml");
+    assert_eq!(runtime.resource_name.as_str(), "plc");
+    assert_eq!(
+        runtime.control_endpoint.as_deref(),
+        Some("tls://0.0.0.0:9902")
+    );
+    assert_eq!(runtime.control_auth_token.as_deref(), Some(token));
+    assert_eq!(runtime.web.listen.as_str(), "0.0.0.0:8081");
+    assert!(runtime.discovery.enabled && runtime.discovery.advertise);
+    // As `trust-runtime new` writes them.
+    assert_eq!(runtime.log_level.as_str(), "info");
+    assert_eq!(runtime.retain_mode, crate::watchdog::RetainMode::File);
+    assert!(!runtime.watchdog.enabled);
+    assert_eq!(runtime.fault_policy, crate::watchdog::FaultPolicy::Halt);
+}
+
+#[test]
 fn the_first_io_toml_is_the_loopback_driver() {
     // TARGET-11: an `io.toml` with the `loopback` driver, as `trust-runtime new` writes it.
     let file = table(&io_toml());
