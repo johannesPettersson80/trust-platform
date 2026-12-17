@@ -128,6 +128,7 @@ them with its one setting of its own.
 | `control` | section | required | How tools such as `trust-runtime ctl` and the VS Code extension reach this runtime: the control endpoint, its access token and the debug mode. |
 | `deploy` | section | — | Rules for deployments sent to this runtime, such as requiring a signature. |
 | `discovery` | section | discovery runs with its defaults | How this runtime announces itself on the local network with mDNS and finds other runtimes. |
+| `enip` | section | off | The EtherNet/IP client: reads and writes the tags of Logix controllers, as described in `enip.toml`. |
 | `events` | section | the default capacity | The event store, where the runtime keeps its newest events. |
 | `execution_backend` | text | — | No longer selects anything: every runtime runs the compiled program, so leave it out. `vm` and `native` are still accepted so that older projects start; `interpreter` and any other value are refused. |
 | `fault` | section | required | What the runtime does when the program faults. |
@@ -140,6 +141,7 @@ them with its one setting of its own.
 | `openot` | section | off | OpenOT telemetry: the runtime publishes records to a shared-memory ring that OpenOT collectors read, and can store them in a database. |
 | `realtime` | section | no real-time checks | Linux real-time settings. At start the runtime checks the scan thread against them; it locks memory and pins CPUs itself, but the scheduler policy and priority come from the service manager. |
 | `retain` | section | required | How the values of `RETAIN` variables are kept across a restart or a power loss. |
+| `s7` | section | off | The Siemens S7 driver: reads and writes the points that `s7.toml` describes in S7 CPUs, over PUT/GET. |
 | `sockets` | section | the blocks reach nothing | What the program's TCP and UDP blocks may reach: the hosts and ports they may connect and send to, and the local ports they may listen and receive on. Anything else is refused. |
 | `tls` | section | TLS is off | The certificate set that the web server and the mesh use for TLS. |
 | `trace` | section | no flight recorder | The flight recorder, which keeps the most recent cycles: a fault then leaves a trace of what led to it. |
@@ -1146,20 +1148,14 @@ source file is loaded. A connection's host does not need an entry in
 the runtime exchanges; the `Comm.EnipMessage` block, whose host comes from the
 program, does.
 
-Defaults when omitted:
+<!-- settings: runtime.enip -->
 
-```toml
-[runtime.enip]
-enabled = false
-config_path = "enip.toml"
-```
-
-Accepted keys:
-
-| Key | Type | Default | Notes |
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `enabled` | bool | `false` | Loads `enip.toml` and starts a worker for each of its connections at runtime startup. |
-| `config_path` | string | `enip.toml` | Path to the EtherNet/IP file. A relative path is in the project folder. |
+| `config_path` | text | `enip.toml` | The EtherNet/IP file with the connections and the points to exchange. A relative path is in the project folder. |
+| `enabled` | `true` or `false` | `false` | Starts the EtherNet/IP connections described in `config_path` when the runtime starts. Needs that file. |
+
+<!-- /settings -->
 
 Validation constraints:
 
@@ -1176,20 +1172,14 @@ on port 102. The CPUs and their points live in [`s7.toml`](../../connect/externa
 `runtime.toml` only controls whether that project source file is loaded. The addresses that the
 driver may reach are the ones in `[runtime.sockets]`, `connect`.
 
-Defaults when omitted:
+<!-- settings: runtime.s7 -->
 
-```toml
-[runtime.s7]
-enabled = false
-config_path = "s7.toml"
-```
-
-Accepted keys:
-
-| Key | Type | Default | Notes |
+| Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `enabled` | bool | `false` | Loads `s7.toml` and starts a worker for each of its connections with the program's first scan. |
-| `config_path` | string | `s7.toml` | Path to the S7 file. A relative path is in the project folder. |
+| `config_path` | text | `s7.toml` | The S7 file with the CPUs and the points to read and write. A relative path is in the project folder. |
+| `enabled` | `true` or `false` | `false` | Starts the S7 connections described in `config_path` when the runtime starts. Needs that file. |
+
+<!-- /settings -->
 
 Validation constraints:
 
