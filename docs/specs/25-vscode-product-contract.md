@@ -1020,19 +1020,53 @@ README that passes fails the check until it is taken off the list.
 ### 5.2 Setup tasks and stable panes
 
 - The setup wizard offers Connect existing and local managed runtime in v1,
-  and `Install truST on a chip` for every chip of truST's chip files (§5.12).
-  SSH install and Docker remain visible but unavailable with reasons, and show
-  their details `Install on another computer over SSH.` and
-  `Run the runtime as a container.`. Wording is generic to another
-  computer/controller and avoids IPC-only jargon.
+  `Install truST runtime` (`Install on another computer over SSH.`), which runs
+  the install over SSH below, and `Install truST on a chip` for every chip of
+  truST's chip files (§5.12). Docker remains visible but unavailable with its
+  reason, and shows its detail `Run the runtime as a container.`. Wording is
+  generic to another computer/controller and avoids IPC-only jargon.
+- **Install over SSH** (specification 34 TARGET-11; owner, 16 December 2026:
+  "We need sidebar and ssh in the release"). The commands
+  `truST: Install truST on a Computer over SSH…`,
+  `truST: Update truST on a Computer over SSH…` and
+  `truST: Remove truST from a Computer over SSH…` run
+  `trust-runtime computer install|update|remove --json` and show what its JSON
+  lines say, in VS Code's own dialogs; they decide nothing themselves.
+  - The computer is chosen in a quick pick that lists the computers that
+    `trust-runtime discover --only computer --json` finds, as they are found:
+    each with its name, its address and its SSH server's identification line,
+    and the first item `Enter an address…`, which asks for the computer's
+    address, with `:<port>` when SSH listens on another port than 22. A command
+    given a computer (`{"ssh": "<address>:<port>"}`, the `params` of a computer
+    find) asks no quick pick.
+  - Then the user name on that computer, proposing the one used last, and for an
+    install the runtime's name, where an empty answer keeps the command's
+    default. Dismissing any of them ends the command before it starts.
+  - The operation shows a progress notification whose message is the `text` of
+    the step that started, and the share of a `package` or `send` step that is
+    done. It cannot be cancelled while it runs, because a stopped install would
+    leave the computer half changed; its questions can be refused. A new host
+    key is confirmed in a modal dialog that shows the question's `text`, with
+    `Trust and sign in`; a password is asked in a masked input box whose prompt
+    is the question's `text`. Dismissing either refuses, and the computer stays
+    as it was.
+  - An install's token goes to SecretStorage for its endpoint, as a typed
+    connect token does, and the endpoint joins the fleet by Rust's `add_host`
+    rule, which keeps a `tls://` endpoint as typed. VS Code reaches the runtime
+    at once, because the install recorded its certificate in truST's known
+    runtimes (specification 11, 6.8.0b). The end shows the result's `text`
+    with `Show in Devices & Connections`. An update shows its `text`. A removal
+    first asks in a modal dialog whether the computer's projects go too
+    (`Remove truST` or `Remove truST and its projects`) and ends with its
+    `text`. A failure shows its `error` (17 December 2026, G758).
 - Setup slots read `Set up runtime`, `Add connection`, and `Add host`. Add host
   occupies the host body row without overlapping header/setup slots.
 - Runtime setup uses shared inspector/header/section/button/help chrome and the
   breadcrumb `Devices & Connections / Runtime setup`.
 - Connect-existing uses shared chrome, password-masked optional token input,
   plain `Runtime address` host:port guidance, a Discover recovery hint, and
-  `Add runtime`. Host:port normalizes to a control endpoint; a `tcp://` or
-  `unix://` endpoint is kept as typed. Any other text is no control endpoint:
+  `Add runtime`. Host:port normalizes to a control endpoint; a `tcp://`,
+  `tls://` or `unix://` endpoint is kept as typed. Any other text is no control endpoint:
   it is refused with the address help and is not added to the fleet
   (26 October 2026; the canvas used to add such text as an endpoint). An
   endpoint already in the fleet is not added twice. A runtime that the canvas
@@ -1971,7 +2005,9 @@ is specific to boards.
   reserved for a missing `trust-runtime`. The groups are §5.9's, preceded by
   `Runtimes`: `Computer`
   with `Connect existing runtime` and `Run a runtime on this computer`
-  (`Install over SSH` and `Run in Docker` stay visible as later, §5.2), and one
+  (`Install over SSH` and `Run in Docker` stay visible as later: until this
+  panel replaces the canvas, the install over SSH of §5.2 runs from the
+  canvas's setup wizard and the command palette), and one
   entry per chip of truST's chip files, which leads to `Install truST`. Results
   of the last search appear at the top as `Found on the network`, each with its
   protocol, source, and confidence labels (§2), its details (for example the

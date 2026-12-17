@@ -571,7 +571,7 @@ fn runtime_setup_forms_keep_their_words() {
     assert_eq!(fields[0].placeholder.as_deref(), Some("10.0.0.5:5680"));
     assert_eq!(
         fields[0].help,
-        "Host name or IP plus port. Advanced: tcp://host:port or unix:///path/to/socket."
+        "Host name or IP plus port. Advanced: tcp://host:port, tls://host:port or unix:///path/to/socket."
     );
     assert_eq!(fields[1].label, "Runtime auth token (optional)");
     assert_eq!(fields[1].kind, FieldKind::Secret);
