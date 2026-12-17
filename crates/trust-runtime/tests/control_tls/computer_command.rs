@@ -2,19 +2,12 @@
 //! control endpoint (specification 34 TARGET-11, "Command line"): the JSON lines of `--json`, the
 //! terminal's lines and the exit status, against a computer that does not answer.
 
-use std::net::TcpListener;
 use std::process::Output;
 
 use serde_json::{json, Value};
 
 use super::known_runtimes::data_folder_of;
 use super::{stderr_of, stdout_of, trust_runtime, unique_dir};
-
-/// A port of this computer on which nothing listens: one that the system gave and closed again.
-fn closed_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a port");
-    listener.local_addr().expect("its address").port()
-}
 
 /// Runs `trust-runtime computer <args>` with a data folder of its own and no input.
 fn computer(args: &[&str]) -> Output {
@@ -46,7 +39,10 @@ fn json_lines(output: &Output) -> Vec<Value> {
 // status of success.
 #[test]
 fn an_install_on_a_computer_that_does_not_answer_ends_at_connect_in_json_lines() {
-    let port = closed_port();
+    // A computer that does not answer: a loopback port where every connection is refused, held for
+    // the whole test so that no other socket takes it.
+    let refused = trust_test_support::refused_loopback_port();
+    let port = refused.port();
     let target = format!("debian@127.0.0.1:{port}");
     let output = computer(&["install", "--ssh", &target, "--json"]);
     assert_eq!(output.status.code(), Some(1), "{}", stderr_of(&output));
@@ -71,7 +67,8 @@ fn an_install_on_a_computer_that_does_not_answer_ends_at_connect_in_json_lines()
 // beginning with a letter. Catches a name checked only on the computer, after the connection.
 #[test]
 fn a_runtime_name_against_the_rule_ends_the_install_before_it_connects() {
-    let target = format!("debian@127.0.0.1:{}", closed_port());
+    let refused = trust_test_support::refused_loopback_port();
+    let target = format!("debian@127.0.0.1:{}", refused.port());
     let output = computer(&["install", "--ssh", &target, "--name", "line-2", "--json"]);
     assert_eq!(output.status.code(), Some(1), "{}", stderr_of(&output));
     assert_eq!(
@@ -90,7 +87,8 @@ fn a_runtime_name_against_the_rule_ends_the_install_before_it_connects() {
 // success, and step lines mixed into the output that a script reads.
 #[test]
 fn a_removal_on_the_terminal_shows_its_step_and_the_reason_it_failed() {
-    let port = closed_port();
+    let refused = trust_test_support::refused_loopback_port();
+    let port = refused.port();
     let target = format!("debian@127.0.0.1:{port}");
     let output = computer(&["remove", "--ssh", &target]);
     assert_eq!(output.status.code(), Some(1));

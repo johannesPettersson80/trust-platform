@@ -77,8 +77,8 @@ pub fn run_computer(action: ComputerAction) -> anyhow::Result<()> {
     match outcome {
         Ok(event) => {
             if !json {
-                print!("{}", end_text(&words, &event));
-                io::stdout().flush()?;
+                out!("{}", end_text(&words, &event));
+                crate::output::flush()?;
             }
             Ok(())
         }
