@@ -126,51 +126,24 @@ fn an_installed_program_runs_with_the_projects_configuration() {
     assert_eq!(drivers, ["loopback"], "{status}");
 }
 
-/// The logical times of the refused writes that the event store holds, oldest first.
-fn refused_writes(runtime: &Runtime, id: u64) -> Vec<i64> {
-    let events = runtime.control_request(json!({"id": id, "type": "events.tail"}));
-    let mut times: Vec<i64> = result_of(&events)["events"]
-        .as_array()
-        .expect("events")
-        .iter()
-        .filter(|event| event["type"] == json!("write_rejected"))
-        .filter_map(|event| event["time_ns"].as_i64())
-        .collect();
-    times.sort_unstable();
-    times
-}
-
-/// Queues a write that the scan refuses, 40000 into the INT `Counter`, waits until its event is in
-/// the store, and returns the event's logical time, which none of `seen` has.
-fn refuse_a_write(runtime: &Runtime, id: u64, seen: &[i64]) -> i64 {
-    let queued = runtime.control_request(json!({
-        "id": id,
-        "type": "set",
-        "params": {"target": "global:Counter", "value": "40000"},
-    }));
-    result_of(&queued);
-    let mut new = None;
-    runtime.wait_until(WAIT, "the refused write in the event store", || {
-        new = refused_writes(runtime, id + 1)
-            .into_iter()
-            .find(|time| !seen.contains(time));
-        new.is_some()
-    });
-    new.expect("the refused write's event")
-}
-
-/// Worked by hand. The computer runs the example in production with the debug surface off, as
-/// truST installs a computer (TARGET-11), and its event store keeps the default 1,000 events. The
-/// program that is installed was built in a project whose `runtime.toml` says `mode = "debug"`,
-/// `debug_enabled = true` and an event store of 2 events. Before the `restart`, a `debug.state`
-/// request is refused as `feature_disabled`, and after the install `config.get` still says
-/// `production` and off, since the settings take effect at the restart. After it, `config.get`
-/// says `debug` and on and `debug.state` is served. Three writes that the scan refuses (40000
-/// does not fit the INT `Counter`) each leave an event, and the store keeps the newest two: those
-/// of the second and the third write. Catches a restart that keeps the control mode, the debug
-/// surface and the event store's size that the process started with, so that a program
-/// downloaded for debugging could not be debugged until the service started again (review of
-/// #1247).
+/// Worked by hand (specification 34 STATE-08 and §11.2, specification 11 §6.8.1). The computer
+/// starts in production with debugging off (TARGET-11). Even after install, `config.get` still
+/// says `production` and off, and `status` reports the default capacity of 1,000. The restart
+/// takes the project's `debug` mode, enables `debug.state` and sets the capacity to 2.
+///
+/// The refused `debug.state` records `feature_disabled` and stopping the program records
+/// `safe_state_applied`. Restart clears the store. In the new run either `Cycle` or `ScreenTask`
+/// can miss a deadline and add `task_overrun` (logged as `runtime_overrun`) alongside the
+/// `write_rejected` events. Neither task calls a Rust POU that could raise `rust_budget_exceeded`.
+/// A fault would record `fault` (logged as `runtime_fault`) and `safe_state_applied` or
+/// `safe_state_failed`. `control_audit` is a log line. Only a failed audit send would add
+/// `audit_dropped` to the store.
+///
+/// 40000 exceeds the INT maximum of 32767. The event thread logs each refusal before storing
+/// it, so the fourth logged refusal proves the store has processed the first three. Asking for
+/// three events must return exactly two, whatever their types. This catches a restart that
+/// keeps production mode or debugging disabled, and a store that still holds 1,000 and would
+/// return three events even if `status` reported 2 (review of #1247).
 #[test]
 fn a_restart_takes_the_projects_control_mode_debug_surface_and_event_store() {
     let runtime = ExampleRuntime::new(EXAMPLE).start();
@@ -209,6 +182,8 @@ fn a_restart_takes_the_projects_control_mode_debug_surface_and_event_store() {
     let config = runtime.control_request(json!({"id": 21, "type": "config.get"}));
     assert_eq!(result_of(&config)["control.mode"], json!("production"));
     assert_eq!(result_of(&config)["control.debug_enabled"], json!(false));
+    let status = runtime.control_request(json!({"id": 22, "type": "status"}));
+    assert_eq!(result_of(&status)["event_capacity"], json!(1_000));
 
     start_the_program(&runtime);
     runtime.wait_for_snapshot(WAIT, "a scan of the new run", |s| s.scan() >= 2);
@@ -218,8 +193,32 @@ fn a_restart_takes_the_projects_control_mode_debug_surface_and_event_store() {
     assert_eq!(result_of(&config)["control.debug_enabled"], json!(true));
     let served = runtime.control_request(json!({"id": 31, "type": "debug.state"}));
     result_of(&served);
-    let first = refuse_a_write(&runtime, 40, &[]);
-    let second = refuse_a_write(&runtime, 42, &[first]);
-    let third = refuse_a_write(&runtime, 44, &[first, second]);
-    assert_eq!(refused_writes(&runtime, 46), [second, third]);
+    let status = runtime.control_request(json!({"id": 32, "type": "status"}));
+    assert_eq!(result_of(&status)["event_capacity"], json!(2));
+
+    // Two pending writes to the same target coalesce. Wait for each refusal in the log,
+    // where a later event cannot evict it, before queuing the next write.
+    for count in 1..=4 {
+        let queued = runtime.control_request(json!({
+            "id": 40 + count,
+            "type": "set",
+            "params": {"target": "global:Counter", "value": "40000"},
+        }));
+        assert_eq!(result_of(&queued)["status"], json!("queued"));
+        runtime.wait_until(WAIT, "the refused Counter write in the runtime log", || {
+            let logged = runtime
+                .logged_events()
+                .iter()
+                .filter(|line| {
+                    line["event"] == "write_rejected" && line["data"]["target"] == "Counter"
+                })
+                .count();
+            logged >= count
+        });
+    }
+    let tail = runtime.control_request(json!({
+        "id": 45, "type": "events.tail", "params": {"limit": 3},
+    }));
+    let events = result_of(&tail)["events"].as_array().expect("events");
+    assert_eq!(events.len(), 2, "{tail}");
 }
