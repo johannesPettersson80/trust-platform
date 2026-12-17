@@ -111,6 +111,18 @@ function fontFaces(fontUrl: string): string {
 const SAFE_URL = /^[^"'()\\\s<>]+$/;
 
 /**
+ * How a drawing sets its text (§14.2, §14.5 item 6). The layout measures every text with the
+ * font's own advance widths at the font's text optical size, so the drawing asks for exactly those:
+ * no optical sizing, and `geometricPrecision`, which keeps the advances unrounded. A browser that
+ * hints its text and positions letters only at whole pixels (Chromium with full hinting at a scale
+ * of 1, as a headless browser or a desktop window at 100 % is) rounds each letter's advance to a
+ * pixel, and a 14 px text is then drawn up to 6 % wider than it was measured, so that a wrapped line
+ * reaches past the margin of a phone display.
+ */
+const PAGE_CSS =
+  ".hmi-page { font-family: var(--hmi-font); font-optical-sizing: none; text-rendering: geometricPrecision; }";
+
+/**
  * The tokens as CSS: one class per theme, applied to the drawing's container. A project's own
  * colours replace the defaults; only known colour tokens with hex values are taken, so nothing
  * else can reach the page's CSS. Given the address of the bundled Inter font, it is declared
@@ -132,7 +144,7 @@ export function tokensCss(colors: HmiColorsModel = {}, fontUrl?: string): string
   const languages = LANGUAGE_FONTS.map(
     ([language, stack]) => `:is(.hmi-theme-dark, .hmi-theme-light):lang(${language}) {\n  --hmi-font: ${stack};\n}`,
   ).join("\n");
-  return `${fonts}${themes.join("\n")}\n${languages}\n.hmi-page { font-family: var(--hmi-font); font-optical-sizing: none; }\n${MOTION_CSS}`;
+  return `${fonts}${themes.join("\n")}\n${languages}\n${PAGE_CSS}\n${MOTION_CSS}`;
 }
 
 /**

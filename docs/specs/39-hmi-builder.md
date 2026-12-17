@@ -2424,9 +2424,10 @@ switches the language of the runtime display with one click.
    the page at once and is remembered by that browser; `?lang=<tag>` in the address fixes a panel
    to a language; without either, the first language applies. Numbers, dates and times follow
    the language (decimal comma in Swedish).
-6. **Fit:** text is measured with the widths of the font the HMI ships (§14.2). Text that does
-   not fit its object is cut with "…"; signs are never cut. The editor warns of every text that
-   is cut in any of the project's languages.
+6. **Fit:** text is measured with the widths of the font the HMI ships (§14.2). The display draws
+   text at that font's exact advances, with no hinting, so a text ends where the font table says.
+   Text that does not fit its object is cut with "…"; signs are never cut. The editor warns of
+   every text that is cut in any of the project's languages.
 7. **Editor:** a language picker above the canvas shows the page in each project language, in
    design and in Live mode. In a language other than the first, a click on a text on the canvas
    edits its translation in place, and the inspector's text fields name the language they are

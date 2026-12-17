@@ -7930,6 +7930,7 @@ ${range2 ? `  unicode-range: ${range2};
     return face("Inter", fontUrl) + CJK_FONTS.map((font) => face(font.family, `${folder}${font.file}`, CJK_RANGE)).join("");
   }
   var SAFE_URL = /^[^"'()\\\s<>]+$/;
+  var PAGE_CSS = ".hmi-page { font-family: var(--hmi-font); font-optical-sizing: none; text-rendering: geometricPrecision; }";
   function tokensCss(colors = {}, fontUrl) {
     const themes = Object.entries(TOKEN_THEMES).map(([theme, defaults]) => {
       const tokens = { ...defaults };
@@ -7951,7 +7952,7 @@ ${declarations}
     ).join("\n");
     return `${fonts}${themes.join("\n")}
 ${languages}
-.hmi-page { font-family: var(--hmi-font); font-optical-sizing: none; }
+${PAGE_CSS}
 ${MOTION_CSS}`;
   }
   var MOTION_CSS = `@keyframes hmi-spin { to { transform: rotate(360deg); } }
