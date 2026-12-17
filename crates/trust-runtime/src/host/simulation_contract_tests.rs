@@ -1099,22 +1099,27 @@ fn simulation_contract_physics_enable_read_failure_is_a_simulation_fault() {
     let runtime = program_with_images(2, 1);
     let mut invalid_enable = IoAddress::parse("%QX0.0").unwrap();
     invalid_enable.wildcard = true;
-    let physics = PhysicsController::new(&PhysicsConfig {
-        enabled: true,
-        backend: PhysicsBackend::InTreeRapier,
-        step: Duration::from_millis(10),
-        encoder_counts_per_radian: 1000.0,
-        joints: vec![PhysicsJointConfig {
-            id: "axis".into(),
-            kind: PhysicsJointKind::Revolute,
-            enable_source: invalid_enable,
-            feedback_target: IoAddress::parse("%IW0").unwrap(),
-            velocity_rad_per_s: 1.0,
-            lower_rad: 0.0,
-            upper_rad: 1.0,
+    let physics = PhysicsController::new(
+        &PhysicsConfig {
+            enabled: true,
+            backend: PhysicsBackend::InTreeRapier,
+            step: Duration::from_millis(10),
             encoder_counts_per_radian: 1000.0,
-        }],
-    });
+            joints: vec![PhysicsJointConfig {
+                id: "axis".into(),
+                kind: PhysicsJointKind::Revolute,
+                enable_source: invalid_enable,
+                feedback_target: IoAddress::parse("%IW0").unwrap(),
+                velocity_rad_per_s: 1.0,
+                lower_rad: 0.0,
+                upper_rad: 1.0,
+                encoder_counts_per_radian: 1000.0,
+            }],
+        },
+        SimulationConfig::default()
+            .plant_system
+            .max_substeps_per_cycle,
+    );
     let joint = &physics.joints[0];
 
     let error = joint.enabled(&runtime).unwrap_err();

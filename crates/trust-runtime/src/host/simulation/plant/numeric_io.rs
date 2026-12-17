@@ -112,10 +112,11 @@ pub fn plant_converts(value: &Value) -> bool {
     !matches!(decode_storage(value), Err(RuntimeError::TypeMismatch))
 }
 
-/// A program variable's numeric value (Specification 46 §13.1): an integer, a bit string, read
-/// unsigned as the address form reads it, a `REAL` or an `LREAL`.
+/// A program variable's numeric value (Specification 46 §13.1): a `BOOL` as 0 or 1, an integer, a
+/// bit string, read unsigned, a `REAL` or an `LREAL`, each as the address form reads it.
 pub(super) fn decode_storage(value: &Value) -> Result<f64, RuntimeError> {
     let number = match value {
+        Value::Bool(value) => f64::from(u8::from(*value)),
         Value::Real(value) => f64::from(*value),
         Value::LReal(value) => *value,
         Value::SInt(value) => f64::from(*value),
@@ -140,7 +141,8 @@ pub(super) fn decode_storage(value: &Value) -> Result<f64, RuntimeError> {
 }
 
 /// `value` in the type of the program variable currently holding `current`, by the checked conversion rules
-/// (Specification 46 §13.2); a bit string takes it unsigned, as the address form writes it.
+/// (Specification 46 §13.2); a bit string takes it unsigned, and a `BOOL` only 0, as `FALSE`, and 1, as
+/// `TRUE`, as the address form writes them.
 pub(super) fn encode_storage(current: &Value, value: f64) -> Result<Value, RuntimeError> {
     if !value.is_finite() {
         return Err(RuntimeError::Overflow);
@@ -172,6 +174,7 @@ pub(super) fn encode_storage(current: &Value, value: f64) -> Result<Value, Runti
         Value::Word(_) => Value::Word(unsigned(value, 65_536.0)? as u16),
         Value::DWord(_) => Value::DWord(unsigned(value, 4_294_967_296.0)? as u32),
         Value::LWord(_) => Value::LWord(unsigned(value, 18_446_744_073_709_551_616.0)? as u64),
+        Value::Bool(_) if value == 0.0 || value == 1.0 => Value::Bool(value == 1.0),
         _ => return Err(RuntimeError::TypeMismatch),
     })
 }

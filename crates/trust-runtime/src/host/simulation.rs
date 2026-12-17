@@ -341,7 +341,9 @@ impl SimulationController {
             .physics
             .as_ref()
             .filter(|physics| physics.enabled && !physics.joints.is_empty())
-            .map(PhysicsController::new);
+            .map(|physics| {
+                PhysicsController::new(physics, config.plant_system.max_substeps_per_cycle)
+            });
         let plants = PlantSystem::new(&config.plant_system);
         Self {
             disturbances: config.disturbances.clone(),
@@ -369,11 +371,15 @@ impl SimulationController {
     /// so that a cold and a warm restart do not carry plant state across. The plants start at
     /// `origin`, the process time the restarted runtime continues from (§6.1 item 4), so that its
     /// first cycle finds them in their initial state and they integrate no time from before the
-    /// restart: a restart and a fresh start give the same trace.
+    /// restart: a restart and a fresh start give the same trace. The physics joints start at angle
+    /// zero and at `origin` too (specification 11 §6.9.4).
     #[must_use]
     pub fn recreated_at(&self, origin: Duration) -> Self {
         let mut fresh = Self::new(self.config.clone());
         fresh.plants.start_at(origin);
+        if let Some(physics) = fresh.physics.as_mut() {
+            physics.start_at(origin);
+        }
         match &self.active_configuration_revision {
             Some(revision) => fresh.with_active_configuration_revision(revision.clone()),
             None => fresh,
@@ -591,9 +597,19 @@ pub fn file_content_revision(path: impl AsRef<Path>) -> Result<String, RuntimeEr
     Ok(format!("sha256:{}", hex::encode(Sha256::digest(bytes))))
 }
 
+/// The physics joints, which advance with simulation time in whole fixed steps, as the plants do
+/// (specification 11 §6.9.4; specification 46 §6.2, §6.3).
 #[derive(Debug, Clone)]
 struct PhysicsController {
     step: Duration,
+    /// The most steps that the time after one cycle may require: the simulation's
+    /// `max_plant_substeps_per_cycle`.
+    max_steps_per_cycle: usize,
+    /// The simulation time of the last post-cycle boundary, from which the next one's elapsed time
+    /// counts.
+    last_time: Duration,
+    /// The elapsed simulation time, in nanoseconds, that no whole step has taken yet.
+    accumulator_nanos: i64,
     joints: Vec<PhysicsJointState>,
 }
 
@@ -611,7 +627,7 @@ struct PhysicsEffect {
 }
 
 impl PhysicsController {
-    fn new(config: &PhysicsConfig) -> Self {
+    fn new(config: &PhysicsConfig, max_steps_per_cycle: usize) -> Self {
         match config.backend {
             PhysicsBackend::InTreeRapier => {}
         }
@@ -623,25 +639,49 @@ impl PhysicsController {
             .collect();
         Self {
             step: config.step,
+            max_steps_per_cycle,
+            last_time: Duration::ZERO,
+            accumulator_nanos: 0,
             joints,
         }
     }
 
+    /// Starts physics' time at `origin`, the process time a restarted runtime continues from, so
+    /// that its next advance takes only the time after it.
+    fn start_at(&mut self, origin: Duration) {
+        self.last_time = origin;
+    }
+
+    /// Advances through the simulation time from the last post-cycle boundary to `now`: one fixed
+    /// step for each whole step that the elapsed time and the remainder kept from earlier cycles
+    /// hold, each enabled joint turning in every step as its enable source reads after the cycle.
+    /// Gives the encoder of each enabled joint.
     fn step(
         &mut self,
-        _now: Duration,
+        now: Duration,
         runtime: &CompiledRuntime,
     ) -> Result<Vec<PhysicsEffect>, RuntimeError> {
-        let dt_s = self.step.as_nanos() as f64 / 1_000_000_000.0;
+        let elapsed = now.as_nanos().saturating_sub(self.last_time.as_nanos());
+        self.last_time = now;
+        self.accumulator_nanos = self.accumulator_nanos.saturating_add(elapsed.max(0));
+        let step_nanos = self.step.as_nanos();
+        let steps = self.accumulator_nanos.checked_div(step_nanos).unwrap_or(0);
+        if !usize::try_from(steps).is_ok_and(|steps| steps <= self.max_steps_per_cycle) {
+            return Err(simulation_fault("physics exceeded substep limit"));
+        }
+        self.accumulator_nanos -= steps * step_nanos;
+        let dt_s = step_nanos as f64 / 1_000_000_000.0;
         let mut effects = Vec::new();
         for joint in &mut self.joints {
             if !joint.enabled(runtime)? {
                 continue;
             }
-            let encoder = joint.step_revolute(dt_s);
+            for _ in 0..steps {
+                joint.turn(dt_s);
+            }
             effects.push(PhysicsEffect {
                 target: joint.config.feedback_target.clone(),
-                value: Value::Word(encoder),
+                value: Value::Word(joint.encoder()),
             });
         }
         Ok(effects)
@@ -674,9 +714,15 @@ impl PhysicsJointState {
             })
     }
 
-    fn step_revolute(&mut self, dt_s: f64) -> u16 {
+    /// One fixed step of `dt_s` seconds: the angle turns by the joint's velocity and stays within its
+    /// limits.
+    fn turn(&mut self, dt_s: f64) {
         self.angle_rad = (self.angle_rad + self.config.velocity_rad_per_s * dt_s)
             .clamp(self.config.lower_rad, self.config.upper_rad);
+    }
+
+    /// The encoder counts of the joint's angle, bounded to a `WORD`.
+    fn encoder(&self) -> u16 {
         let base = rotation_from_angle(AngVector::new(0.0, 0.0, 0.0));
         let rotated = rotation_from_angle(AngVector::new(0.0, self.angle_rad as f32, 0.0));
         let measured_rad = f64::from(self.rapier_joint.angle(&base, &rotated));

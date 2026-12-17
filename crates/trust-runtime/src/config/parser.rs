@@ -207,13 +207,15 @@ struct RuntimeSection {
 #[serde(deny_unknown_fields)]
 struct ControlSection {
     /// Where the runtime listens for control requests: `unix:///absolute/path` on Linux and macOS,
-    /// or `tcp://127.0.0.1:port` on a loopback address. A `tcp://` endpoint needs `auth_token`.
-    /// Absent: a socket in the project's `.trust-runtime` folder; on Windows, a loopback port
-    /// chosen at each start.
+    /// or `tcp://127.0.0.1:port` on a loopback address, for clients on this computer; or
+    /// `tls://<address>:<port>` on any address, for clients on other computers, which needs
+    /// `[runtime.tls]` with a certificate and a key. A `tcp://` or `tls://` endpoint needs
+    /// `auth_token`. Absent: a socket in the project's `.trust-runtime` folder; on Windows, a
+    /// loopback port chosen at each start.
     endpoint: Option<String>,
-    /// The secret that clients send with control requests. Needed for a `tcp://` endpoint and for
-    /// `[runtime.web] auth = "token"`. Absent: no token, except that the default endpoint on
-    /// Windows generates one at each start.
+    /// The secret that clients send with control requests. Needed for a `tcp://` or `tls://`
+    /// endpoint and for `[runtime.web] auth = "token"`. Absent: no token, except that the default
+    /// endpoint on Windows generates one at each start.
     auth_token: Option<String>,
     /// Turns the debug surface on: attach a debugger, pause, resume, step, evaluate, set and force
     /// variables. Absent: `true` when `mode` is `debug`, otherwise `false`.
@@ -529,7 +531,8 @@ struct OpenOtSection {
     /// collectors open the same file. Needed when `enabled` is `true`. A relative path is in the
     /// project folder.
     path: Option<String>,
-    /// The size of the ring, in bytes. At least 1. Absent: `4096`.
+    /// The size of the ring, in bytes. 1 to 4294967295, the most that the ring's header records.
+    /// Absent: `4096`.
     capacity: Option<usize>,
     /// The fence mode of the telemetry. Absent: `fenced`.
     #[schemars(extend("oneOf" = choices::one_of(&values::OPENOT_FENCE)))]
@@ -789,7 +792,8 @@ struct AdsServerSection {
     max_sumup_items: Option<usize>,
     /// The largest single write the server accepts, in bytes. At least 1. Absent: `8192`.
     max_write_bytes: Option<usize>,
-    /// The longest string the server publishes or accepts, in bytes. At least 1. Absent: `4096`.
+    /// The longest `STRING` the server publishes, in characters: a global declared longer is not
+    /// published. At least 1. Absent: `4096`.
     max_string_bytes: Option<usize>,
     /// How long the server waits for data on a client's socket, in milliseconds. At least 1.
     /// Absent: `5000`.

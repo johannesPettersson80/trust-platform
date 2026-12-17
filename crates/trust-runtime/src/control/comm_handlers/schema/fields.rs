@@ -1,7 +1,7 @@
 use serde_json::json;
 use trust_runtime_services::io_drivers::modbus::ModbusTcpParams;
 
-use super::CommFieldSchema;
+use super::{CommFieldSchema, OPENOT_RING_MAX_BYTES};
 
 mod modbus_identity;
 mod mqtt;
@@ -521,11 +521,12 @@ pub(super) fn openot_fields() -> Vec<CommFieldSchema> {
         ),
         number_field(
             "capacity",
-            "Record capacity",
+            "Ring size (bytes)",
             4096,
             1,
-            1_000_000,
-            "Maximum records kept before older entries are overwritten.",
+            OPENOT_RING_MAX_BYTES,
+            "The size of the shared-memory ring, in bytes. When it is full, the newest records take \
+             the place of the oldest.",
         ),
         enum_field(
             "fence_mode",

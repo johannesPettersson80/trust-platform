@@ -94,13 +94,23 @@ pub struct Simulator {
 
 impl Simulator {
     pub fn start(project: &Path) -> Self {
+        Self::spawn(project, Stdio::inherit())
+    }
+
+    /// The simulator of `project`, as `start` starts it, with its standard error, its log, in a
+    /// pipe that `child.stderr` reads.
+    pub fn start_logging(project: &Path) -> Self {
+        Self::spawn(project, Stdio::piped())
+    }
+
+    fn spawn(project: &Path, log: Stdio) -> Self {
         let mut child = trust_runtime()
             .arg("simulate")
             .arg("--project")
             .arg(project)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(log)
             .spawn()
             .expect("start trust-runtime simulate");
         let input = child.stdin.take();

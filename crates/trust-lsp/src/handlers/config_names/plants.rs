@@ -21,8 +21,8 @@ pub(super) fn value_refusal(
     let value = starting_value(&paths.declaration_types(), paths.type_of(full)?)?;
     (!plant_converts(&value)).then(|| {
         format!(
-            "A plant converts only an integer, a bit string, `REAL` or `LREAL`, and `{text}` is \
-             none."
+            "A plant converts only a `BOOL`, an integer, a bit string, `REAL` or `LREAL`, and \
+             `{text}` is none."
         )
     })
 }

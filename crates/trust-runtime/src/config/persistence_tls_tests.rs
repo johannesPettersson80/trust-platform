@@ -16,7 +16,7 @@ fn parse_with_tls(backend: &str, value: &str) -> Result<RuntimeConfig, RuntimeEr
     };
     let text = format!(
         "{}\n[runtime.openot]\nenabled = true\npath = \"openot.shm\"\n[runtime.openot.persistence]\nenabled = true\nbackend = \"{backend}\"\n\
-         \n[runtime.openot.persistence.{backend}]\nconnection_url_env = \"TRUST_OPENOT_DATABASE_URL\"\n{name} = \"trust_logging\"\ntls = \"{value}\"\n",
+         \n[runtime.openot.persistence.{backend}]\nconnection_url_env = \"TRUST_OPENOT_DATABASE_URL\"\n{name} = \"trust_logging\"\ntls = \"{value}\"\nca_cert_path = \"certs/openot-database-ca.pem\"\n",
         runtime_toml()
     );
     parse_runtime_toml_from_text(&text, "runtime.toml")

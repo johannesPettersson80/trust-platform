@@ -2,6 +2,8 @@
 //! in a simulation), and tutorial 18 (simulation with `simulation.toml`), its project's schedule on
 //! the simulation clock, which `trust-runtime simulate` moves, and its Try-its.
 
+use std::path::Path;
+
 use super::runtime_process::hold_for;
 use super::simulator_support::Simulator;
 use super::*;
@@ -213,6 +215,149 @@ fn read_header(runtime: &Runtime) -> (u64, u64) {
             .unwrap_or_else(|| panic!("no {key} in the header `{header}`"))
     };
     (field("scan="), field("time_ns="))
+}
+
+/// Tutorial 18's files with `seed = "random"` in place of `seed = 42`, as its Try-it writes it.
+fn tutorial_18_random_seed_files() -> Vec<(String, String)> {
+    tutorial_18_files()
+        .into_iter()
+        .map(|(file, text)| {
+            let text = if file == "simulation.toml" {
+                text.replace("seed = 42", "seed = \"random\"")
+            } else {
+                text
+            };
+            (file, text)
+        })
+        .collect()
+}
+
+/// The request `plant.status` with the ID `id` for the project at `project`, which the plant
+/// contract names by the SHA-256 of its canonical path.
+fn plant_status(id: u64, project: &Path) -> Value {
+    use sha2::Digest as _;
+    let canonical = std::fs::canonicalize(project).expect("the project's canonical path");
+    let digest = sha2::Sha256::digest(canonical.to_string_lossy().as_bytes());
+    json!({
+        "id": id,
+        "type": "plant.status",
+        "params": {
+            "contract": "trust.plant",
+            "schema_version": 1,
+            "project_id": format!("project:sha256:{}", super::simulator_support::hex(&digest)),
+        },
+    })
+}
+
+/// The `effective_seed` of a `plant.status` answer: a decimal 64-bit integer, never the word
+/// `random`.
+fn effective_seed(status: &Value) -> String {
+    let seed = status["result"]["effective_seed"]
+        .as_str()
+        .unwrap_or_else(|| panic!("an effective seed: {status}"));
+    assert!(seed.parse::<u64>().is_ok(), "{status}");
+    seed.to_string()
+}
+
+/// The lines of `log` whose `event` is `simulation_seed`.
+fn seed_lines(log: &str) -> Vec<Value> {
+    log.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line["event"] == json!("simulation_seed"))
+        .collect()
+}
+
+#[test]
+fn tutorial_18_try_it_a_run_logs_the_seed_that_a_random_seed_chose() {
+    // The README's Try-it (specification 46 §3.1: before the first PLC cycle, the runtime exposes
+    // and logs the effective seed that `seed = "random"` chose, at each activation): `trust-runtime
+    // run` logs one line `simulation_seed` at `info`, whose `effective_seed` is the seed that its
+    // plant status reports; a shutdown and a cold restart load the program again, whose simulation
+    // chose a new seed, and log a second line with it. Catches no such line (checklist G610), the
+    // word `random` in it, a seed that is not the one that the simulation draws from, or a reload
+    // that logs nothing, so that the run after it could not be replayed.
+    let readme = tutorial_readme("18_simulation_toml_fault_injection");
+    assert!(
+        readme.contains("Set `seed = \"random\"`") && readme.contains("`simulation_seed`"),
+        "the README's Try-it names the line"
+    );
+    let runtime =
+        ExampleRuntime::written("tutorial-18-random-seed", tutorial_18_random_seed_files()).start();
+    let seed = effective_seed(&runtime.control_request(plant_status(1, runtime.project())));
+    let logged: Vec<Value> = runtime
+        .logged_events()
+        .into_iter()
+        .filter(|line| line["event"] == json!("simulation_seed"))
+        .collect();
+    assert_eq!(logged.len(), 1, "{}", runtime.diagnostics());
+    assert_eq!(logged[0]["level"], json!("info"), "{}", logged[0]);
+    assert_eq!(
+        logged[0]["data"],
+        json!({"effective_seed": seed}),
+        "{}",
+        logged[0]
+    );
+
+    runtime.ctl_ok(&["shutdown"]);
+    runtime.wait_until(STEP, "the stopped program", || {
+        runtime.status().state == "stopped"
+    });
+    runtime.ctl_ok(&["restart", "cold"]);
+    runtime.wait_until(STEP, "the reloaded program", || {
+        runtime.status().state == "running"
+    });
+    let reloaded = effective_seed(&runtime.control_request(plant_status(2, runtime.project())));
+    assert_ne!(reloaded, seed, "the reload chose a new seed");
+    let logged: Vec<Value> = runtime
+        .logged_events()
+        .into_iter()
+        .filter(|line| line["event"] == json!("simulation_seed"))
+        .map(|line| line["data"].clone())
+        .collect();
+    assert_eq!(
+        logged,
+        [
+            json!({"effective_seed": seed}),
+            json!({"effective_seed": reloaded})
+        ],
+        "{}",
+        runtime.diagnostics()
+    );
+}
+
+#[test]
+fn tutorial_18_try_it_the_simulator_logs_its_seed_on_its_standard_error() {
+    // The README's Try-it for `trust-runtime simulate` (specification 11 §6.8.1: its standard output
+    // carries only its answers and its log goes to its standard error; specification 46 §3.1): its
+    // standard error has one line `simulation_seed` with the seed that its plant status reports.
+    // Catches no such line (checklist G610), or the line on standard output, where the test would
+    // read it in place of the answer to its request.
+    let project = built_project(&tutorial_18_random_seed_files());
+    let mut simulator = Simulator::start_logging(&project);
+    let status = simulator.call(&plant_status(1, &project));
+    assert_eq!(
+        status["id"],
+        json!(1),
+        "the first line answers the request: {status}"
+    );
+    let seed = effective_seed(&status);
+    drop(simulator.input.take());
+    let mut log = String::new();
+    std::io::Read::read_to_string(
+        &mut simulator
+            .child
+            .stderr
+            .take()
+            .expect("the simulator's standard error"),
+        &mut log,
+    )
+    .expect("read the simulator's log");
+    let ended = simulator.child.wait().expect("the simulator ends");
+    let _ = std::fs::remove_dir_all(&project);
+    assert!(ended.success(), "{ended}\n{log}");
+    let logged = seed_lines(&log);
+    assert_eq!(logged.len(), 1, "{log}");
+    assert_eq!(logged[0]["data"], json!({"effective_seed": seed}), "{log}");
 }
 
 #[test]

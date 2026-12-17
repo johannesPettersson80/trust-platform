@@ -115,3 +115,46 @@ d = [[0.0]]
         assert_eq!(read_feedback(&runtime), output, "step {steps}");
     }
 }
+
+/// A discrete plant names its model `discrete_state_space` wherever the plant is named
+/// (specification 46 §16): in its status, in each row of its trace and in the text of a fault. A
+/// validity maximum of 1 faults the first step with the command 4, x1 = 0.5*0 + 4 = 4. Wrong
+/// behaviour caught (checklist G615): the name `state_space`, of the model whose matrices the
+/// discrete plant keeps, which reads A and B as derivatives.
+#[test]
+fn a_discrete_plant_is_named_discrete_state_space_in_its_status_trace_and_faults() {
+    let traced = one_state(100).replace(
+        "plant_step_ms = 100\n",
+        "plant_step_ms = 100\nplant_trace_capacity = 4\n",
+    );
+    let (mut plants, mut runtime) = system(&traced);
+    write_command(&mut runtime, 0.5);
+    plants
+        .advance(Duration::from_millis(100), &runtime)
+        .unwrap();
+    assert_eq!(plants.statuses()[0].model, "discrete_state_space");
+    let rows = plants.trace_rows();
+    assert_eq!(rows.len(), 1, "one row for the one step");
+    assert_eq!(rows[0].model, "discrete_state_space");
+
+    let bounded = format!(
+        "{}[plants.validity]\nstate_minimum = [-1.0]\nstate_maximum = [1.0]\n",
+        one_state(100)
+    );
+    let (mut plants, mut runtime) = system(&bounded);
+    write_command(&mut runtime, 4.0);
+    let fault = plants
+        .advance(Duration::from_millis(100), &runtime)
+        .expect_err("the state 4 leaves the validity range");
+    assert!(
+        fault
+            .to_string()
+            .contains("plant 'sampled' model 'discrete_state_space' at "),
+        "{fault}"
+    );
+    let status = &plants.statuses()[0];
+    assert_eq!(
+        status.last_fault.as_deref(),
+        Some(fault.to_string().as_str())
+    );
+}
