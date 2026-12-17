@@ -26,7 +26,7 @@ fn the_first_runtime_toml_reaches_the_network_over_tls_with_the_token() {
     // the runtime's name as the resource. Catches a loopback endpoint, which no other computer
     // reaches, a certificate path that `tls generate` does not write, and a missing token.
     let token = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
-    let file = table(&runtime_toml("plc", token, 9901));
+    let file = table(&runtime_toml("plc", token, 9901, 8080));
     assert_eq!(get(&file, &["resource", "name"]).as_str(), Some("plc"));
     assert_eq!(
         get(&file, &["runtime", "control", "endpoint"]).as_str(),
@@ -48,6 +48,11 @@ fn the_first_runtime_toml_reaches_the_network_over_tls_with_the_token() {
         get(&file, &["runtime", "tls", "key_path"]).as_str(),
         Some("/var/opt/trust/plc/.trust-runtime/tls/key.pem")
     );
+    // The web interface on 8080, its default, for the first runtime (review of #1243).
+    assert_eq!(
+        get(&file, &["runtime", "web", "listen"]).as_str(),
+        Some("0.0.0.0:8080")
+    );
     assert_eq!(
         get(&file, &["runtime", "discovery", "enabled"]).as_bool(),
         Some(true)
@@ -63,7 +68,7 @@ fn the_first_runtime_toml_reaches_the_network_over_tls_with_the_token() {
         Some("file")
     );
     // A further runtime of the computer listens on the port the install chose for it.
-    let second = table(&runtime_toml("line2", token, 9902));
+    let second = table(&runtime_toml("line2", token, 9902, 8081));
     assert_eq!(
         get(&second, &["runtime", "control", "endpoint"]).as_str(),
         Some("tls://0.0.0.0:9902")
@@ -72,6 +77,46 @@ fn the_first_runtime_toml_reaches_the_network_over_tls_with_the_token() {
         get(&second, &["runtime", "tls", "cert_path"]).as_str(),
         Some("/var/opt/trust/line2/.trust-runtime/tls/cert.pem")
     );
+    assert_eq!(
+        get(&second, &["runtime", "web", "listen"]).as_str(),
+        Some("0.0.0.0:8081")
+    );
+}
+
+#[test]
+fn the_first_project_loads_with_the_runtimes_own_loaders() {
+    // TARGET-11, "Reaching the runtime": the service runs `trust-runtime run` on these two files,
+    // so the runtime's loaders must take them as they are. Catches a `runtime.toml` without a
+    // section that every `runtime.toml` holds (`[runtime.log]`, `[runtime.watchdog]` and
+    // `[runtime.fault]` were missing on 17 December 2026, so the service could never start), and
+    // a setting that loads as another value than the one written.
+    let token = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
+    let folder = trust_test_support::unique_temp_path("trust-computer-install-files");
+    std::fs::create_dir_all(&folder).expect("a test folder");
+    std::fs::write(
+        folder.join("runtime.toml"),
+        runtime_toml("plc", token, 9902, 8081),
+    )
+    .expect("runtime.toml");
+    std::fs::write(folder.join("io.toml"), io_toml()).expect("io.toml");
+    let runtime = crate::config::RuntimeConfig::load(folder.join("runtime.toml"));
+    let io = crate::config::IoConfig::load(folder.join("io.toml"));
+    let _ = std::fs::remove_dir_all(&folder);
+    let runtime = runtime.expect("the runtime's loader takes the first runtime.toml");
+    io.expect("the runtime's loader takes the first io.toml");
+    assert_eq!(runtime.resource_name.as_str(), "plc");
+    assert_eq!(
+        runtime.control_endpoint.as_deref(),
+        Some("tls://0.0.0.0:9902")
+    );
+    assert_eq!(runtime.control_auth_token.as_deref(), Some(token));
+    assert_eq!(runtime.web.listen.as_str(), "0.0.0.0:8081");
+    assert!(runtime.discovery.enabled && runtime.discovery.advertise);
+    // As `trust-runtime new` writes them.
+    assert_eq!(runtime.log_level.as_str(), "info");
+    assert_eq!(runtime.retain_mode, crate::watchdog::RetainMode::File);
+    assert!(!runtime.watchdog.enabled);
+    assert_eq!(runtime.fault_policy, crate::watchdog::FaultPolicy::Halt);
 }
 
 #[test]

@@ -375,6 +375,9 @@ fn a_further_runtime_takes_the_lowest_free_port_above_9901() {
         String::from_utf8(computer.files["/home/debian/.trust-install/runtime.toml"].clone())
             .unwrap();
     assert!(runtime_toml.contains("endpoint = \"tls://0.0.0.0:9902\""));
+    // `plc` names no web listener, so it listens on 8080, the default, and the second runtime
+    // takes 8081 (review of #1243: both on 8080, the second runtime never started).
+    assert!(runtime_toml.contains("listen = \"0.0.0.0:8081\""));
 }
 
 #[test]
@@ -556,6 +559,38 @@ fn an_update_whose_runtime_does_not_answer_goes_back_to_the_previous_release() {
         .root_scripts
         .iter()
         .all(|(_, script)| !script.contains("rm -rf -- '/opt/trust/releases/0")));
+}
+
+#[test]
+fn an_update_whose_switch_fails_goes_back_to_the_previous_release() {
+    // TARGET-11, "Update": a switch that fails, here a service that `systemctl` does not start,
+    // goes back as a runtime that does not answer does. Catches an update that ends at the failed
+    // switch and leaves `plc` stopped on the new release (review of #1243).
+    let mut computer = on_0_45();
+    computer.answers.push((
+        "systemctl start",
+        VecDeque::from([
+            failed(1, "Job for trust-runtime@plc.service failed."),
+            ok(""),
+        ]),
+    ));
+    let mut connector = connector(computer);
+    let mut tools = FakeTools::new();
+    let failure = update(&mut connector, &mut tools, &mut person(), &target()).unwrap_err();
+    assert_eq!(
+        failure,
+        Failure {
+            step: Step::Service,
+            error: String::from(
+                "switch ended with status 1 on 192.168.7.2: Job for trust-runtime@plc.service \
+                 failed.; 192.168.7.2 runs truST 0.45.0 again"
+            ),
+        }
+    );
+    let computer = connector.computer.borrow();
+    let back = &computer.root_scripts.last().unwrap().1;
+    assert!(back.contains("ln -sfn '/opt/trust/releases/0.45.0'/trust-runtime"));
+    assert!(back.contains("systemctl start trust-runtime@plc.service"));
 }
 
 #[test]

@@ -13,6 +13,10 @@ pub const DEFAULT_RUNTIME: &str = "plc";
 /// connection on the network (TARGET-02).
 pub const CONTROL_PORT: u16 = 9901;
 
+/// The port of the first runtime's web interface, the default of `[runtime.web] listen`
+/// (specification 11).
+pub const WEB_PORT: u16 = 8080;
+
 /// Who signs in where: `<user>@<computer>[:<port>]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshTarget {

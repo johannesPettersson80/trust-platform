@@ -56,10 +56,12 @@ pub fn listen_endpoint(port: u16) -> String {
 
 /// The runtime's first `runtime.toml`: its name; the control endpoint on the network at `port`, with the
 /// certificate that `trust-runtime tls generate` writes into the project's `.trust-runtime/tls/`
-/// (specification 11 §6.8.0b); the control token; discovery announced; and retained values kept
-/// in a file, so that the service's warm restart keeps them.
+/// (specification 11 §6.8.0b); the control token; the web interface at `web_port`; discovery
+/// announced; and the settings that every `runtime.toml` holds, as `trust-runtime new` writes them:
+/// the log at `info`, retained values kept in a file, so that the service's warm restart keeps them,
+/// the watchdog off and the fault policy `halt`.
 #[must_use]
-pub fn runtime_toml(runtime: &str, token: &str, port: u16) -> String {
+pub fn runtime_toml(runtime: &str, token: &str, port: u16, web_port: u16) -> String {
     let project = project_folder(runtime);
     let endpoint = listen_endpoint(port);
     format!(
@@ -83,14 +85,28 @@ pub fn runtime_toml(runtime: &str, token: &str, port: u16) -> String {
          cert_path = \"{project}/.trust-runtime/tls/cert.pem\"\n\
          key_path = \"{project}/.trust-runtime/tls/key.pem\"\n\
          \n\
+         [runtime.web]\n\
+         listen = \"0.0.0.0:{web_port}\"\n\
+         \n\
          [runtime.discovery]\n\
          enabled = true\n\
          advertise = true\n\
          \n\
+         [runtime.log]\n\
+         level = \"info\"\n\
+         \n\
          [runtime.retain]\n\
          mode = \"file\"\n\
          path = \"retain.bin\"\n\
-         save_interval_ms = 1000\n"
+         save_interval_ms = 1000\n\
+         \n\
+         [runtime.watchdog]\n\
+         enabled = false\n\
+         timeout_ms = 5000\n\
+         action = \"halt\"\n\
+         \n\
+         [runtime.fault]\n\
+         policy = \"halt\"\n"
     )
 }
 

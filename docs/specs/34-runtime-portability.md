@@ -2879,11 +2879,18 @@ step's progress and result (specification 25 §5.12).
   `loopback` driver, as `trust-runtime new` writes it, and a `runtime.toml` with the runtime's name; a
   control endpoint on the network, `tls://0.0.0.0:9901`, the port of a chip's control connection on the
   network (TARGET-02), for the computer's first runtime, and the lowest port above it that no runtime
-  of the computer names for each further one; the certificate that `trust-runtime tls generate` makes on the computer for its
+  of the computer names for each further one; its web interface (specification 11, `[runtime.web]`) at
+  `0.0.0.0:8080`, the default, for the computer's first runtime, and at the lowest port above 8080 that
+  no runtime of the computer names in its `[runtime.web] listen` for each further one, a runtime that
+  names none counting as 8080, so that two runtimes never take one port and the second one starts (16
+  December 2026, review of #1243); the certificate that `trust-runtime tls generate` makes on the computer for its
   addresses (specification 11 §6.8.0b; `[runtime.tls] mode = "self-managed"`); a control token, which
   grants Admin, made by the tools from their secure random source as a pairing token is, 32 bytes in
   unpadded URL-safe base64 (specification 11 §6.9.6); and discovery announced (`[runtime.discovery]
-  enabled = true`, `advertise = true`). The runtime runs without a program until the tools deploy
+  enabled = true`, `advertise = true`). Its other settings are those that `trust-runtime new` writes,
+  which the runtime's loader needs in every `runtime.toml`: the log at `info`, retained values in
+  `retain.bin`, saved every second, the watchdog off and the fault policy `halt` (17 December 2026).
+  The runtime runs without a program until the tools deploy
   one, as a chip does (§9, §11.2). The install hands the certificate's SHA-256 sum and the token to the
   tools: the panel keeps the token in VS Code's secret storage (specification 25 §5.2) and trusts that
   certificate for that runtime alone, so the first connection has no certificate warning. The install
@@ -2906,7 +2913,11 @@ step's progress and result (specification 25 §5.12).
   points back to the previous release, starts the services again and fails with both versions and the
   runtime's journal, `the runtime <name> did not answer on truST <new version>, so <computer> runs truST
   <previous version> again; its journal ends:` and the lines, the computer's counterpart of a chip's
-  two firmware slots (TARGET-04). The newest release and the one before it are kept. The
+  two firmware slots (TARGET-04). A switch that fails, such as a service that `systemctl` does not
+  start, goes back the same way and fails with `switch ended with status <status> on <computer>: <its
+  error output>; <computer> runs truST <previous version> again`, so that an update never leaves the
+  runtimes stopped on the new release (16 December 2026, review of #1243); when the way back fails too,
+  the failure names both. The newest release and the one before it are kept. The
   projects and their retained values stay as they are, and each program starts as after any restart
   (STATE-08).
 - **Removal.** `Remove truST` stops and disables every runtime instance and removes the unit, the
