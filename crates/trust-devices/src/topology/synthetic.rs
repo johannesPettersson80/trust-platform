@@ -206,8 +206,8 @@ fn local_connection(device: &ConfiguredDevice, simulator: &Simulator) -> Option<
     })
 }
 
-/// Marks every runtime that is a managed runtime, matched by control endpoint or else by name,
-/// with the managed runtime and its lifecycle state, which also decides its health and detail.
+/// Matches managed runtimes by control endpoint, using the name only when either endpoint is
+/// missing. The managed lifecycle state decides the runtime's health and detail.
 /// A managed runtime that no runtime shows joins this computer's host. While no report draws that
 /// host, as while the project's runtime runs on a board, it is drawn with this computer's host ID
 /// when one is known, so that it keeps one identity whether or not the board answers.
@@ -233,10 +233,10 @@ pub(super) fn inject_managed(
                     .find(|local| local.control_endpoint.as_deref() == Some(endpoint))
             })
             .or_else(|| {
-                managed
-                    .iter()
-                    .rev()
-                    .find(|local| local.name == runtime.name)
+                managed.iter().rev().find(|local| {
+                    let address = local.control_endpoint.as_deref().unwrap_or_default();
+                    local.name == runtime.name && (endpoint.is_none() || address.trim().is_empty())
+                })
             });
         if let Some(local) = local {
             mark_managed(runtime, local);

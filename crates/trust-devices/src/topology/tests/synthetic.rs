@@ -155,6 +155,44 @@ fn managed_runtime_not_duplicated_and_stays_owned() {
     runtime_never_also_appears_as_an_external_system();
 }
 
+/// Catches a remote namesake taking local controls or hiding the local node (25 §§5.1, 5.6).
+#[test]
+fn a_remote_runtime_named_like_a_local_one_keeps_its_own_controls() {
+    let remote = "tls://192.0.2.7:9901";
+    let local = managed("Line runtime", CELL1, ManagedState::Running);
+    let merged = topology::merge(&TopologyInputs {
+        peers: vec![answered(remote, fleet_topology())],
+        managed: vec![local.clone()],
+        ..TopologyInputs::default()
+    });
+    let at = |endpoint| merged.runtimes().find(|r| r.control_endpoint == endpoint);
+    let peer = at(Some(remote.to_owned())).expect("remote runtime");
+    assert_eq!(peer.name, local.name);
+    assert_eq!(peer.managed, None);
+    let node = at(Some(CELL1.to_owned())).expect("local runtime");
+    assert_eq!(node.origin, RuntimeOrigin::Managed);
+    assert_eq!(node.managed, Some(local));
+}
+
+/// Catches lost ownership or a duplicate node when either control endpoint is missing (§5.6).
+/// `managed_runtime_on_the_canvas_is_annotated` covers two matching endpoints.
+#[test]
+fn a_missing_control_endpoint_still_allows_a_managed_match_by_name() {
+    for (reported, endpoint) in [(None, Some(CELL1)), (Some(CELL1), None)] {
+        let mut project = cell1_report("connected", "");
+        project["hosts"][0]["runtimes"][0]["control_endpoint"] = json!(reported);
+        let mut local = managed("cell1", CELL1, ManagedState::Running);
+        local.control_endpoint = endpoint.map(str::to_owned);
+        let merged = topology::merge(&TopologyInputs {
+            project: Some(project),
+            managed: vec![local.clone()],
+            ..TopologyInputs::default()
+        });
+        assert_eq!(merged.runtimes().count(), 1);
+        assert_managed_cell(&merged, local);
+    }
+}
+
 /// Without a configuration that names this computer, the host of the simulator's own report is
 /// this computer, and the managed runtimes share it.
 fn managed_runtimes_join_the_simulators_computer() {
@@ -192,36 +230,25 @@ fn managed_runtimes_join_the_simulators_computer() {
     assert_eq!(names, ["RESOURCE", "cell3"]);
 }
 
-/// A managed runtime already shown by a report is not doubled, and the node that shows it keeps
-/// managed ownership.
+/// Catches duplicate nodes or missing ownership for a peer at the managed endpoint.
 fn managed_runtime_on_the_canvas_is_annotated() {
+    let local = managed("cell1", CELL1, ManagedState::Running);
     let merged = topology::merge(&TopologyInputs {
         peers: vec![answered(CELL1, cell1_report("connected", ""))],
-        managed: vec![managed("cell1", CELL1, ManagedState::Running)],
+        managed: vec![local.clone()],
         ..TopologyInputs::default()
     });
-    assert!(
-        !merged
-            .hosts
-            .iter()
-            .any(|host| host.id == "host:managed-local"),
-        "no duplicate managed node for an endpoint already on the canvas"
-    );
-    assert_eq!(
-        merged
-            .runtimes()
-            .filter(|runtime| runtime.name == "cell1")
-            .count(),
-        1
-    );
     let cell = runtime(&merged, "cell1");
     assert_eq!(cell.control_endpoint.as_deref(), Some(CELL1));
     assert_eq!(cell.origin, RuntimeOrigin::Answered);
-    assert_eq!(
-        cell.managed,
-        Some(managed("cell1", CELL1, ManagedState::Running)),
-        "the surviving node is marked managed (owned lifecycle)"
-    );
+    assert_managed_cell(&merged, local);
+}
+
+fn assert_managed_cell(merged: &topology::Topology, local: ManagedRuntime) {
+    assert!(!merged.hosts.iter().any(|h| h.id == "host:managed-local"));
+    let mut cells = merged.runtimes().filter(|r| r.name == "cell1");
+    assert_eq!(cells.next().expect("cell1").managed, Some(local));
+    assert!(cells.next().is_none(), "no duplicate cell1");
 }
 
 fn managed_status_overrides_reported_health() {
