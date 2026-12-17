@@ -1,77 +1,54 @@
 # truST Runtime Installation
 
-This guide covers production installation paths for Linux, macOS, Windows, and
-Raspberry Pi. Choose the path that fits your environment.
+This bundle holds `trust-runtime`, the runtime and its command line, `trust-dev`, for tests, docs
+and agent workflows, and `trust-bundle-gen`. A Linux bundle holds the systemd unit
+`trust-runtime.service` too.
 
-## Linux / Raspberry Pi (recommended)
+The full guide is Install On Target:
+<https://johannespettersson80.github.io/trust-platform/operate/install-on-target/>
 
-Build and install from source:
+## Linux Computer, Over SSH (Recommended)
+
+truST installs itself on a Linux computer, such as a Raspberry Pi, a BeagleBone or an industrial
+PC, over SSH: in VS Code with **truST: Install truST on a Computer over SSH…**, or with this
+bundle's `trust-runtime` on your own computer:
 
 ```
-git clone <repo> trust-platform
-cd trust-platform
-cargo build -p trust-runtime --release
-sudo install -m 0755 target/release/trust-runtime /usr/local/bin/trust-runtime
-sudo install -m 0755 target/release/trust-dev /usr/local/bin/trust-dev
+trust-runtime computer install --ssh <user>@<computer>
 ```
 
-Optional system I/O setup (GPIO / hardware drivers):
+It checks the computer, sends it the runtime package of this release, installs it in `/opt/trust`
+and starts the runtime as the service `trust-runtime@plc`, with its control endpoint
+`tls://<computer>:9901`. `trust-runtime computer update` and `trust-runtime computer remove` update
+and remove it later. A computer without the internet needs nothing more: your computer sends the
+package. When your computer has no internet either, download the package and the release's
+`SHA256SUMS` beforehand and add `--from trust-runtime-<platform>.tar.gz`.
+
+## Linux Computer, By Hand
+
+On the computer, unpack this bundle and put the binaries on `PATH`:
+
 ```
-sudo trust-runtime setup
+sudo mkdir -p /opt/trust/releases/runtime
+sudo tar -xzf trust-runtime-<platform>.tar.gz -C /opt/trust/releases/runtime
+sudo install -m 0755 /opt/trust/releases/runtime/trust-runtime /usr/local/bin/trust-runtime
+sudo install -m 0755 /opt/trust/releases/runtime/trust-bundle-gen /usr/local/bin/trust-bundle-gen
 ```
 
-Non-interactive system I/O setup (writes `/etc/trust/io.toml`):
-```
-sudo trust-runtime setup --force
-```
+Then place your project in `/opt/trust/current` and install the bundle's `trust-runtime.service`,
+as "Install By Hand" in the guide shows. A computer set up by hand is not managed by
+`trust-runtime computer`, which refuses to install over a `trust-runtime` it did not put there.
 
-Start the PLC (zero‑config):
-```
-trust-runtime
-```
+## macOS And Windows
 
-## macOS
-
-Build and install:
-```
-cargo build -p trust-runtime --release
-sudo install -m 0755 target/release/trust-runtime /usr/local/bin/trust-runtime
-sudo install -m 0755 target/release/trust-dev /usr/local/bin/trust-dev
-```
-
-## Windows
-
-Build and install:
-```
-cargo build -p trust-runtime --release
-```
-
-Copy `target\\release\\trust-runtime.exe` and `target\\release\\trust-dev.exe`
-into a folder on your PATH.
-
-## Offline Install (USB/SD Card)
-
-1) Build `trust-runtime` on a connected machine.
-2) Copy the binary and service template to removable media:
-   - `target/release/trust-runtime`
-   - `target/release/trust-dev`
-   - `docs/deploy/systemd/trust-runtime.service`
-3) On the target device:
-   - Copy `trust-runtime` to `/usr/local/bin/`
-   - Copy `trust-dev` to `/usr/local/bin/` if developer/workbench commands are
-     needed on the target
-   - Copy the service file to `/etc/systemd/system/`
-   - Run `sudo trust-runtime setup --force`
-   - Enable and start the service:
-     ```
-     sudo systemctl daemon-reload
-     sudo systemctl enable trust-runtime
-     sudo systemctl start trust-runtime
-     ```
+Copy `trust-runtime` and `trust-dev` (`trust-runtime.exe` and `trust-dev.exe` on Windows) into a
+folder on your `PATH`. The VS Code extension carries its own copies.
 
 ## Next Steps
 
-- Build your project folder: `trust-runtime build --project /path/to/project`
-- Deploy (versioned project folder): `trust-runtime deploy --project /path/to/project --root /opt/trust`
-- Start runtime: `trust-runtime run --project /opt/trust/current` (the service unit adds
+- Build your project folder: `trust-runtime build --project /path/to/project`, with
+  `--target x86_64|aarch64|armv7` for a computer of another CPU
+- Install it on a runtime: `trust-runtime ctl --endpoint <endpoint> --token <token> install
+  /path/to/project/build/install.<triple>.bin --restart cold`
+- Start a runtime by hand: `trust-runtime run --project /opt/trust/current` (the service unit adds
   `--restart warm`, so that retained values come back from the retain file after a power loss)
