@@ -9,6 +9,7 @@
   sum the one that truST's known runtimes, `tls/known_runtimes` in truST's data folder, record for
   it.
 - A client that signs in as Admin on a runtime's `tls://` control endpoint can send a
+- A runtime that listens over TLS on one of its computer's addresses announces that control endpoint, so that Discover on another computer shows where to connect.
   communication connection's password, as a client on the runtime's own computer can, so VS Code
   on another computer adds an MQTT, OPC UA or database connection with a password to that runtime.
   A client with another role sends none (specification 11 §6.9.5).
