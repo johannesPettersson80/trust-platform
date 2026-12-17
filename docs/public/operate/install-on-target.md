@@ -13,15 +13,24 @@ set up yourself.
 
 - Linux with systemd and an SSH server, on x86-64, 64-bit ARM or 32-bit ARMv7 with the 32
   double-precision registers of VFPv3-D32 (every ARMv7 CPU with NEON has them), and glibc 2.28 or
-  newer, as on every Raspberry Pi from the Pi 2 on and on a BeagleBone Black; the ARMv6 Raspberry
-  Pi 1, Zero and Zero W have no such CPU.
-- A user who may use `sudo`, or the root account. On Raspberry Pi OS, turn SSH on in Raspberry Pi
-  Imager or with `sudo raspi-config`.
+  newer. [Raspberry Pi And BeagleBone Black](#raspberry-pi-and-beaglebone-black) says what this
+  means for those boards.
+- A user who may use `sudo`, or the root account.
 - 256 MiB free under `/opt`, 64 MiB under `/var` and 128 MiB in the signing-in user's home folder.
 - The computer needs no internet connection: your computer gets the runtime package and sends it
   over SSH.
 
 The install checks all of this before it writes anything, and says what is missing.
+
+## Raspberry Pi And BeagleBone Black
+
+- **Raspberry Pi**, from the Pi 2 on: turn SSH on in Raspberry Pi Imager, where you also choose the
+  user and its password, or later with `sudo raspi-config`. The install chooses the runtime by
+  itself: the 64-bit one for 64-bit Raspberry Pi OS, and the ARMv7 one for the 32-bit edition, also
+  where that edition runs on a 64-bit kernel. The ARMv6 Pi 1, Zero and Zero W cannot run truST.
+- **BeagleBone Black**: connected to your computer by USB, it has the address `192.168.7.2` on its
+  USB network, and the computer list shows it as soon as its SSH server answers there. Its Debian
+  image's user is `debian`.
 
 ## Install From VS Code
 
