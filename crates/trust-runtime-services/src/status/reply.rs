@@ -94,6 +94,7 @@ pub(super) struct DebugHold {
 
 /// The `status` result.
 #[derive(Serialize)]
+#[allow(clippy::struct_excessive_bools)] // Each flag is a key of the protocol's `status` reply.
 pub(super) struct Status<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) access: Option<AccessCapabilities>,
@@ -116,8 +117,18 @@ pub(super) struct Status<'a> {
     pub(super) resource: &'a str,
     pub(super) runtime_id: &'a str,
     pub(super) signature: &'static str,
+    /// The target's kind (specification 35, A2.4): simulation enabled and only simulated I/O.
+    pub(super) simulated: bool,
+    /// The achieved speed (specification 46 §6.1 item 3), null until one second is measured.
+    pub(super) simulation_achieved_time_scale: Option<f64>,
     pub(super) simulation_enabled: bool,
     pub(super) simulation_mode: &'a str,
+    /// Whether every I/O driver touches no real I/O (specification 46 §6.1 item 5).
+    pub(super) simulation_only_io: bool,
+    /// Whether the achieved speed is behind the configured one (specification 35, B9.2).
+    pub(super) simulation_speed_behind: bool,
+    /// The speed words after the simulation's name (specification 35, B9.2).
+    pub(super) simulation_speed_text: String,
     pub(super) simulation_time_scale: u32,
     pub(super) simulation_warning: &'a str,
     pub(super) state: String,

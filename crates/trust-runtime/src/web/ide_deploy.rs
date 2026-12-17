@@ -132,28 +132,6 @@ impl RuntimeState {
     }
 }
 
-/// The build target of a runtime on `platform` (specification 11, `status`): a device's board name,
-/// or the `<arch>` of a computer's `<os>-<arch>`, when the build knows it (specification 44 §4.4),
-/// where `arm`, Rust's name of 32-bit ARM, names the ARMv7 target; `None` for any other platform.
-/// `host` names the IDE server's own CPU, never the runtime's.
-fn target_of(platform: &str) -> Option<&str> {
-    let known = |name: &str| {
-        !name.eq_ignore_ascii_case("host") && crate::native::target_named(name).is_some()
-    };
-    if known(platform) {
-        return Some(platform);
-    }
-    let (_, arch) = platform.split_once('-')?;
-    // The only computer target of 32-bit ARM is ARMv7's, which no name `arm` gives: on its own,
-    // `arm` could as well mean the STM32U5A9's Cortex-M33.
-    let arch = if arch.eq_ignore_ascii_case("arm") {
-        "armv7"
-    } else {
-        arch
-    };
-    known(arch).then_some(arch)
-}
-
 /// Carries out a deployment to `target` (specification 11, "Unified Web IDE deploy contract"), which
 /// accepts the bindings of the runtime's HMI that the new program breaks when
 /// `accept_broken_bindings` is set: `build` builds the project for the build target it is given,
@@ -178,7 +156,7 @@ pub(super) fn run_deploy(
         .map_err(|error| format!("the runtime did not report its status: {error}"))?;
     let platform = status["platform"].as_str().unwrap_or_default();
     let before = RuntimeState::of(&status);
-    let target_name = target_of(platform).ok_or_else(|| {
+    let target_name = crate::native::target_of_platform(platform).ok_or_else(|| {
         format!("the runtime runs on '{platform}', whose programs the IDE does not build")
     })?;
     // A runtime whose `shutdown` ends its process could not start a program again (specification

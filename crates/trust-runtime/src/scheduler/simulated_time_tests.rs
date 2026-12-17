@@ -435,3 +435,99 @@ fn simulation_warning_states_the_speed_in_force() {
     assert!(simulation_warning(7).contains("time scale x7"));
     assert!(simulation_warning(1).contains("Not for live hardware"));
 }
+
+/// The process time that a free-running resource's cycle sees when it starts `wall_ms` into the program's time.
+fn free_run_cycle(timing: &mut CycleTiming, wall_ms: i64) -> i64 {
+    timing
+        .begin_cycle(Duration::from_millis(wall_ms), Duration::ZERO)
+        .process_time
+        .as_nanos()
+}
+
+/// Specification 46 §6.1 items 1 and 5: a free-running resource (cycle interval 0) has no step to take, so its process
+/// time advances with the wall clock at the speed in force, and a change of speed applies from the next cycle and never
+/// moves it. Worked by hand: cycles at 0 and 100 s of wall time at speed 1 see 0 and 100 s; after a change to speed 2, the
+/// cycle at 100.001 s sees 100.001 s, the millisecond before it having run at speed 1, and the cycle at 100.002 s sees
+/// 100.003 s, one millisecond at speed 2. Catches the whole program time multiplied by the new speed: 200.002 s.
+#[test]
+fn a_speed_change_never_moves_the_time_of_a_free_running_resource() {
+    let speed = SimulationSpeed::new(1);
+    let mut timing = CycleTiming::simulated(speed.clone(), None);
+    assert_eq!(free_run_cycle(&mut timing, 0), 0);
+    assert_eq!(free_run_cycle(&mut timing, 100_000), 100_000 * NANOS_PER_MS);
+    speed.set(2);
+    assert_eq!(
+        free_run_cycle(&mut timing, 100_001),
+        100_001 * NANOS_PER_MS,
+        "the change applies from this cycle: the millisecond before it ran at speed 1"
+    );
+    assert_eq!(
+        free_run_cycle(&mut timing, 100_002),
+        100_003 * NANOS_PER_MS,
+        "one millisecond at speed 2"
+    );
+}
+
+/// Specification 46 §6.1 item 4: while the resource is paused, simulation time does not advance. Worked by hand for a
+/// free-running resource at speed 2: cycles at 0 and 1 s of wall time see 0 and 2 s; it is paused until 5 s, and its
+/// cycles at 5 s and 6 s see 2 s and 4 s. Catches the paused 4 s counted at speed 2: 10 s and 12 s.
+#[test]
+fn pausing_holds_the_time_of_a_free_running_resource() {
+    let mut timing = CycleTiming::simulated(SimulationSpeed::new(2), None);
+    assert_eq!(free_run_cycle(&mut timing, 0), 0);
+    assert_eq!(free_run_cycle(&mut timing, 1_000), 2_000 * NANOS_PER_MS);
+    // The pause and the resume each restart the schedule, as the resource loop does for them.
+    timing.restart_schedule();
+    timing.restart_schedule();
+    assert_eq!(
+        free_run_cycle(&mut timing, 5_000),
+        2_000 * NANOS_PER_MS,
+        "no simulation time passes while the resource is paused"
+    );
+    assert_eq!(free_run_cycle(&mut timing, 6_000), 4_000 * NANOS_PER_MS);
+}
+
+/// Specification 46 §6.1 item 4: a warm or cold restart continues simulation time from its last value, and the plants
+/// and the tasks' timing begin again at that time (`restart_time`). Worked by hand for a free-running resource at speed
+/// 2: cycles at 0 and 3 s of wall time see 0 and 6 s, so the restart continues from 6 s, and its cycles at 4 s and 5 s
+/// see 6 s and 8 s. Catches a restart that begins the plants and the tasks at zero, as for a resource that never
+/// stepped, while its process time goes on from 6 s.
+#[test]
+fn a_restart_continues_a_free_running_resource_from_its_last_time() {
+    let mut timing = CycleTiming::simulated(SimulationSpeed::new(2), None);
+    assert_eq!(free_run_cycle(&mut timing, 0), 0);
+    assert_eq!(free_run_cycle(&mut timing, 3_000), 6_000 * NANOS_PER_MS);
+    assert_eq!(
+        timing.restart_time(Duration::from_millis(3_500)).as_nanos(),
+        6_000 * NANOS_PER_MS,
+        "the restart continues from the last simulation time"
+    );
+    timing.restart_schedule();
+    assert_eq!(free_run_cycle(&mut timing, 4_000), 6_000 * NANOS_PER_MS);
+    assert_eq!(free_run_cycle(&mut timing, 5_000), 8_000 * NANOS_PER_MS);
+}
+
+/// Specification 46 §6.1 items 3 and 6: the achieved speed of a free-running resource is measured as for any other,
+/// once one second of wall time is measured. Worked by hand at speed 3: cycles every 250 ms of wall time see 750 ms more
+/// simulation time each; at 750 ms nothing is reported yet, and at 1 s, 3 s of simulation time in 1 s is speed 3.
+/// Catches a free-running resource whose achieved speed stays unreported.
+#[test]
+fn the_achieved_speed_of_a_free_running_resource_is_measured() {
+    let sink = Arc::new(Mutex::new(RuntimeMetrics::new()));
+    let mut timing = CycleTiming::simulated(SimulationSpeed::new(3), Some(Arc::clone(&sink)));
+    let achieved = || {
+        sink.lock()
+            .expect("metrics")
+            .simulation_achieved_time_scale()
+    };
+    for wall_ms in [0, 250, 500, 750] {
+        free_run_cycle(&mut timing, wall_ms);
+    }
+    assert_eq!(
+        achieved(),
+        None,
+        "750 ms of wall time is not yet one second"
+    );
+    free_run_cycle(&mut timing, 1_000);
+    assert_eq!(achieved(), Some(3.0));
+}

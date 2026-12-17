@@ -87,21 +87,26 @@ fn registrations(folder: &Path, names: &mut Vec<String>) {
 #[test]
 fn malformed_requests_are_refused() {
     for arguments in [vec![], vec![json!({}), json!({})], vec![json!("text")]] {
-        let answer = execute(RUN_TARGETS_COMMAND, arguments);
+        let answer = execute(&ServerState::new(), RUN_TARGETS_COMMAND, arguments);
         assert_eq!(answer["ok"], false, "{answer}");
         assert_eq!(
             answer["error"],
             "trust-lsp.runTargets expects one argument object."
         );
     }
-    let answer = execute(RUN_TARGETS_COMMAND, vec![json!({})]);
+    let answer = execute(&ServerState::new(), RUN_TARGETS_COMMAND, vec![json!({})]);
     assert_eq!(answer["error"], "trust-lsp.runTargets needs an action.");
-    let answer = execute(RUN_TARGETS_COMMAND, vec![json!({ "action": "launch" })]);
+    let answer = execute(
+        &ServerState::new(),
+        RUN_TARGETS_COMMAND,
+        vec![json!({ "action": "launch" })],
+    );
     assert_eq!(
         answer["error"],
         "trust-lsp.runTargets has no action launch."
     );
     let answer = execute(
+        &ServerState::new(),
         RUNTIME_REQUEST_COMMAND,
         vec![json!({ "action": "request" })],
     );

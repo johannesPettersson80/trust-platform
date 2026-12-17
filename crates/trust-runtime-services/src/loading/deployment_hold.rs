@@ -2,8 +2,8 @@
 //! deployment's requests, its stop, its install and its start, on a runtime.
 //!
 //! A client takes the hold with `deployment.hold` and names it in the `hold` member of its
-//! `program.install`, `firmware.install`, `restart` and `device.reset`, and of the web interface's
-//! deployment and rollback. While the hold lasts, every other such request is refused with
+//! `program.install`, `firmware.install`, `restart`, `device.reset` and `bytecode.reload`, and of the
+//! web interface's deployment and rollback. While the hold lasts, every other such request is refused with
 //! `deployment_held` once its parameters are read, before the state of the resource is checked, so
 //! that it takes and writes nothing; `shutdown` is never refused for a hold. An install, a
 //! deployment or a rollback that names no hold while none is in force takes the hold for itself

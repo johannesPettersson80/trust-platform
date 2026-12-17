@@ -266,6 +266,35 @@ impl DevicesEngine {
         browse::open(shared.session(now), request)
     }
 
+    /// The runtimes that the open panels show, each once by its control endpoint, with the name it has
+    /// there before the place that tells two of one name apart: the controller bar names a runtime as
+    /// Devices & Connections does (specification 25 §5.1). Empty while no panel is open.
+    #[must_use]
+    pub fn runtime_names(&self) -> Vec<(String, String)> {
+        let panels: Vec<Arc<Mutex<Panel>>> = lock(&self.panels)
+            .values()
+            .map(|handle| Arc::clone(&handle.panel))
+            .collect();
+        let mut names: Vec<(String, String)> = Vec::new();
+        for panel in panels {
+            let panel = lock(&panel);
+            for runtime in panel.sessions.runtimes() {
+                let Some(endpoint) = runtime
+                    .control_endpoint
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|endpoint| !endpoint.is_empty())
+                else {
+                    continue;
+                };
+                if !names.iter().any(|(known, _)| known == endpoint) {
+                    names.push((endpoint.to_owned(), runtime.base_name.clone()));
+                }
+            }
+        }
+        names
+    }
+
     /// Ends a session and the searches it started (design §1.4.1).
     #[must_use]
     pub fn close(&self, session: &str) -> CloseReply {
@@ -552,8 +581,9 @@ fn refresh_delay_ms(refresh: Refresh) -> Option<u64> {
 /// §1.4.1).
 fn running_text(action: &str) -> &'static str {
     match action {
-        "runtime.managed_start" => "Starting…",
-        "runtime.managed_stop" => "Stopping…",
+        "runtime.managed_start" | "runtime.program_start" => "Starting…",
+        "runtime.program_resume" => "Resuming…",
+        "runtime.managed_stop" | "runtime.program_stop" => "Stopping…",
         _ => "Working…",
     }
 }

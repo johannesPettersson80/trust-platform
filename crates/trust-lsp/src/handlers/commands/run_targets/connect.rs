@@ -27,16 +27,18 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use trust_runtime_client::AuthFailure;
 
+use super::super::runtime_controller::keep;
 use super::endpoint::sentence_label;
 use super::request::{reachable, send, Outcome};
 use super::{decode, non_blank};
+use crate::state::ServerState;
 
 /// The wait of Connect's `status` request.
 const STATUS_TIMEOUT: Duration = Duration::from_millis(1000);
 /// The wait of Connect's probe.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(400);
 /// The remedy of a runtime that does not answer: Devices & Connections, to start or diagnose it.
-const OPEN_DEVICES: &str = "openDevices";
+pub(in crate::handlers::commands) const OPEN_DEVICES: &str = "openDevices";
 /// The remedy of a runtime that refuses the token: a token stored for its endpoint.
 const SET_AUTH_TOKEN: &str = "setAuthToken";
 /// What Live Values and the graph say of a runtime that keeps debugging disabled.
@@ -46,7 +48,7 @@ const IO_STATE: &str = "ioState";
 /// The message of an I/O state request with no session to ask, or whose session is gone.
 const NO_SESSION: &str = "No active Structured Text debug session.";
 /// What Live Values says when the connection under its I/O state request failed.
-const CONNECTION_LOST: &str =
+pub(in crate::handlers::commands) const CONNECTION_LOST: &str =
     "Live Values lost connection to the runtime. Restart or reconnect the runtime, then retry.";
 /// What a simulator Start says when its debug session ends while it settles.
 const SIMULATOR_STOPPED: &str =
@@ -69,17 +71,19 @@ const TRANSPORT_WORDS: [&str; 14] = [
     "disconnected",
 ];
 
+/// What a Connect is given: the endpoint and its token, trust-runtime's reason why the
+/// workspace's own runtime has no endpoint, and the name to give the runtime.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ConnectArgs {
+pub(in crate::handlers::commands) struct ConnectArgs {
     #[serde(default)]
-    endpoint: Option<String>,
+    pub(super) endpoint: Option<String>,
     #[serde(default)]
-    auth_token: Option<String>,
+    pub(in crate::handlers::commands) auth_token: Option<String>,
     #[serde(default)]
     problem: Option<String>,
     #[serde(default)]
-    target_label: Option<String>,
+    pub(in crate::handlers::commands) target_label: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -94,7 +98,7 @@ struct FailureArgs {
 }
 
 /// The answer of the action `action`.
-pub(super) fn answer(action: &str, argument: Value) -> Result<Value, String> {
+pub(super) fn answer(state: &ServerState, action: &str, argument: Value) -> Result<Value, String> {
     if action == "failure" {
         let args: FailureArgs = decode(argument)?;
         if args.session_ended {
@@ -118,18 +122,19 @@ pub(super) fn answer(action: &str, argument: Value) -> Result<Value, String> {
         return Ok(json!({ "ok": true, "failure": failure }));
     }
     let args: ConnectArgs = decode(argument)?;
-    Ok(connect(&args, &Network))
+    Ok(connect(state, &args, &Network))
 }
 
 /// The runtime a Connect asks: the network, or a test's stand-in.
-pub(super) trait Contact {
+pub(in crate::handlers::commands) trait Contact {
     /// Whether `endpoint` accepts a connection.
     fn reachable(&self, endpoint: &str) -> bool;
     /// The `status` request at `endpoint` with `token`.
     fn status(&self, endpoint: &str, token: Option<&str>) -> Outcome;
 }
 
-struct Network;
+/// The network, which a Connect asks outside the tests.
+pub(in crate::handlers::commands) struct Network;
 
 impl Contact for Network {
     fn reachable(&self, endpoint: &str) -> bool {
@@ -143,81 +148,14 @@ impl Contact for Network {
     }
 }
 
-fn connect(args: &ConnectArgs, contact: &dyn Contact) -> Value {
-    let endpoint = args
-        .endpoint
-        .as_deref()
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
-    if endpoint.is_empty() {
-        // The workspace's runtime that trust-runtime reports as not running is stale, not unset.
-        let failure = match non_blank(args.problem.as_deref()) {
-            Some(problem) => failure_json("stale_runtime", &problem, None, None),
-            None => failure_json("failed_spawn", "Runtime endpoint not set.", None, None),
-        };
-        return json!({ "ok": true, "outcome": "failed", "failure": failure });
-    }
-    let failed = |kind: &str, message: String, detail: Option<&str>, remedy: Option<&str>| {
-        let mut failure = failure_json(kind, &message, detail, Some(&endpoint));
-        if let Some(remedy) = remedy {
-            failure["remedy"] = json!(remedy);
-        }
-        json!({ "ok": true, "outcome": "failed", "failure": failure })
+fn connect(state: &ServerState, args: &ConnectArgs, contact: &dyn Contact) -> Value {
+    let (endpoint, status) = match authenticate(args, contact) {
+        Ok(answered) => answered,
+        Err(failed) => return failed,
     };
-    if !contact.reachable(&endpoint) {
-        return failed(
-            "stale_runtime",
-            not_reachable(&endpoint),
-            Some(&endpoint),
-            Some(OPEN_DEVICES),
-        );
-    }
-    let token = non_blank(args.auth_token.as_deref());
-    let status = match contact.status(&endpoint, token.as_deref()) {
-        Outcome::Result(status) => status,
-        Outcome::Refused {
-            auth: Some(auth), ..
-        } => {
-            let message = if auth == AuthFailure::Missing || token.is_none() {
-                "No auth token provided — this runtime requires one."
-            } else {
-                "Auth token rejected — check it and try again."
-            };
-            return failed(
-                "workspace_permission",
-                message.to_owned(),
-                None,
-                Some(SET_AUTH_TOKEN),
-            );
-        }
-        Outcome::Refused { error, code, .. } => {
-            let text = code.map_or(error.clone(), |code| format!("{code}: {error}"));
-            return failed(
-                "stale_runtime",
-                format!("Runtime status check failed: {text}"),
-                None,
-                None,
-            );
-        }
-        // A runtime that does not answer is not reachable; one whose answer does not read did answer.
-        Outcome::Transport(error) => {
-            return failed(
-                "stale_runtime",
-                format!("Runtime status check failed: {error}"),
-                None,
-                Some(OPEN_DEVICES),
-            );
-        }
-        Outcome::Malformed(error) => {
-            return failed(
-                "stale_runtime",
-                format!("Runtime status check failed: {error}"),
-                None,
-                None,
-            );
-        }
-    };
+    // A runtime that answered is the window's connection, as the controller bar's Connect makes
+    // it, whether or not a debug session attaches (§6.1).
+    keep(state, &endpoint, &status, args.auth_token.as_deref());
     let target_label = non_blank(args.target_label.as_deref());
     if debug_disabled(&status) {
         // The runtime answered, so it is the target; Live Values says why it has no session. The
@@ -236,9 +174,98 @@ fn connect(args: &ConnectArgs, contact: &dyn Contact) -> Value {
     })
 }
 
+/// Checks that the runtime at the Connect's endpoint accepts a connection and answers `status`
+/// with the endpoint's token: the endpoint and that `status`, or the answer of the failed Connect,
+/// with its kind, message and remedy. It changes nothing on the runtime.
+pub(in crate::handlers::commands) fn authenticate(
+    args: &ConnectArgs,
+    contact: &dyn Contact,
+) -> Result<(String, Value), Value> {
+    let endpoint = args
+        .endpoint
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    if endpoint.is_empty() {
+        // The workspace's runtime that trust-runtime reports as not running is stale, not unset.
+        let failure = match non_blank(args.problem.as_deref()) {
+            Some(problem) => failure_json("stale_runtime", &problem, None, None),
+            None => failure_json("failed_spawn", "Runtime endpoint not set.", None, None),
+        };
+        return Err(json!({ "ok": true, "outcome": "failed", "failure": failure }));
+    }
+    let failed = |kind: &str, message: String, detail: Option<&str>, remedy: Option<&str>| {
+        let mut failure = failure_json(kind, &message, detail, Some(&endpoint));
+        if let Some(remedy) = remedy {
+            failure["remedy"] = json!(remedy);
+        }
+        json!({ "ok": true, "outcome": "failed", "failure": failure })
+    };
+    if !contact.reachable(&endpoint) {
+        return Err(failed(
+            "stale_runtime",
+            not_reachable(&endpoint),
+            Some(&endpoint),
+            Some(OPEN_DEVICES),
+        ));
+    }
+    let token = non_blank(args.auth_token.as_deref());
+    let status = match contact.status(&endpoint, token.as_deref()) {
+        Outcome::Result(status) => status,
+        Outcome::Refused {
+            auth: Some(auth), ..
+        } => {
+            let message = if auth == AuthFailure::Missing || token.is_none() {
+                "No auth token provided — this runtime requires one."
+            } else {
+                "Auth token rejected — check it and try again."
+            };
+            return Err(failed(
+                "workspace_permission",
+                message.to_owned(),
+                None,
+                Some(SET_AUTH_TOKEN),
+            ));
+        }
+        Outcome::Refused { error, code, .. } => {
+            let text = code.map_or(error.clone(), |code| format!("{code}: {error}"));
+            return Err(failed(
+                "stale_runtime",
+                format!("Runtime status check failed: {text}"),
+                None,
+                None,
+            ));
+        }
+        // A runtime that does not answer is not reachable; one whose answer does not read did answer.
+        Outcome::Transport(error) => {
+            return Err(failed(
+                "stale_runtime",
+                format!("Runtime status check failed: {error}"),
+                None,
+                Some(OPEN_DEVICES),
+            ));
+        }
+        Outcome::Malformed(error) => {
+            return Err(failed(
+                "stale_runtime",
+                format!("Runtime status check failed: {error}"),
+                None,
+                None,
+            ));
+        }
+    };
+    Ok((endpoint, status))
+}
+
 /// A failure: its kind and message, and the text it was read from and the endpoint it belongs to
 /// when there are such.
-fn failure_json(kind: &str, message: &str, detail: Option<&str>, endpoint: Option<&str>) -> Value {
+pub(in crate::handlers::commands) fn failure_json(
+    kind: &str,
+    message: &str,
+    detail: Option<&str>,
+    endpoint: Option<&str>,
+) -> Value {
     let mut failure = Map::new();
     failure.insert("kind".into(), json!(kind));
     failure.insert("message".into(), json!(message));
@@ -253,7 +280,7 @@ fn failure_json(kind: &str, message: &str, detail: Option<&str>, endpoint: Optio
 
 /// Whether the `status` answer says that the runtime keeps debugging disabled: `debug_enabled`
 /// false at its top or in its `control_status`.
-fn debug_disabled(status: &Value) -> bool {
+pub(in crate::handlers::commands) fn debug_disabled(status: &Value) -> bool {
     status.get("debug_enabled").and_then(Value::as_bool) == Some(false)
         || status
             .get("control_status")

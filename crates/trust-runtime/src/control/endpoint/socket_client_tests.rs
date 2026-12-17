@@ -35,9 +35,11 @@ fn answering_after(delay: Duration) -> (ControlEndpoint, std::thread::JoinHandle
 
 #[test]
 fn the_reply_to_a_reload_is_awaited_longer_than_the_reply_to_another_request() {
-    // Specification 11, 6.8.1: a client waits 750 milliseconds for a reply, and 70 seconds for the
-    // reply to `bytecode.reload`, which the runtime gives within 65 seconds (6.7.1). A runtime that
-    // answers two seconds after the request is too late for `status` and in time for a reload.
+    // Specification 11, 6.8.1: a client waits 750 milliseconds for a reply, and 190 seconds for the
+    // reply to `bytecode.reload`, which the runtime gives within 65 seconds and, on a computer with
+    // a program store, after the install of the change, as long as `program.install` may take
+    // (6.7.1). A runtime that answers two seconds after the request is too late for `status` and
+    // in time for a reload.
     // Wrong behaviour: a reload that the runtime may still apply reported as failed after 750
     // milliseconds, or every request waiting as long as a reload.
     let delay = Duration::from_secs(2);
@@ -61,17 +63,17 @@ fn the_reply_to_a_reload_is_awaited_longer_than_the_reply_to_another_request() {
 
     // The waits themselves, as the specification gives them.
     assert_eq!(reply_wait("status"), Duration::from_millis(750));
-    assert_eq!(reply_wait("bytecode.reload"), Duration::from_secs(70));
+    assert_eq!(reply_wait("bytecode.reload"), Duration::from_secs(190));
 }
 
 #[test]
 fn on_a_kept_connection_only_the_reload_waits_a_reloads_time() {
-    // Specification 11, 6.8.1: the reply to `bytecode.reload` is awaited 70 seconds and every
+    // Specification 11, 6.8.1: the reply to `bytecode.reload` is awaited 190 seconds and every
     // other reply 750 milliseconds, on a connection that the caller keeps for several requests, as
     // the `trust-runtime ui` console keeps its own. A runtime answers each request two seconds
     // after it read it: the reload's reply is taken, and the `status` after it on the same
     // connection is given up on. Wrong behaviour: a connection left with the reload's wait for every
-    // later request, which then waits 70 seconds for a runtime that stopped answering.
+    // later request, which then waits 190 seconds for a runtime that stopped answering.
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
     let endpoint = ControlEndpoint::Tcp(listener.local_addr().expect("local address"));
     let server = std::thread::spawn(move || {

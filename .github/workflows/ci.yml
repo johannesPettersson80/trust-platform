@@ -72,14 +72,19 @@ jobs:
             board_adapter: trust-platform-esp32
           - target: thumbv8m.main-none-eabihf
             board_adapter: trust-platform-stm32u5
+          # The runtime as a WebAssembly module, whose host interface compiles only for this
+          # target (specification 44 §8.10).
+          - target: wasm32-unknown-unknown
+            board_adapter: trust-platform-wasm
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
           components: clippy, rustfmt, rust-src
           targets: ${{ matrix.target }}
-      # Clippy, with warnings denied, on the code that compiles only for a chip's target: the
-      # Linux Clippy job never compiles it (specification 22, CI reliability).
+      # Clippy, with warnings denied, on the code that compiles only for a chip's target or for
+      # the WebAssembly runtime's: the Linux Clippy job never compiles it (specification 22, CI
+      # reliability).
       - name: Lint isolated no_std core and value layout
         run: cargo clippy --locked -p trust-runtime-core --no-default-features --target ${{ matrix.target }} -- -D warnings
       - name: Record resolved target features
@@ -376,9 +381,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
           # llvm-tools: native_aarch64_registers and native_armv7_module read a module's machine code with
-          # llvm-objdump.
+          # llvm-objdump. wasm32-unknown-unknown: wasm_runtime builds the WebAssembly runtime's module and
+          # hosts it (specification 44 NX-19).
           components: clippy, rustfmt, rust-src, llvm-tools
-          targets: riscv32imac-unknown-none-elf,thumbv8m.main-none-eabihf,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf,wasm32v1-none
+          targets: riscv32imac-unknown-none-elf,thumbv8m.main-none-eabihf,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf,wasm32v1-none,wasm32-unknown-unknown
+      # Node.js: wasm_runtime also runs the module under the JavaScript host that truST ships
+      # (specification 44 NX-21).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.21.0"
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -1455,6 +1466,7 @@ jobs:
             --run "${RUN}" \
             --required-gate gate-portable-core-riscv32imac-unknown-none-elf \
             --required-gate gate-portable-core-thumbv8m.main-none-eabihf \
+            --required-gate gate-portable-core-wasm32-unknown-unknown \
             --required-gate gate-firmware-esp32c6 \
             --required-gate gate-firmware-stm32u5a9 \
             --required-gate gate-fmt \
@@ -1509,6 +1521,7 @@ jobs:
             --full-tier-job editor-expansion \
             --full-tier-gate gate-portable-core-riscv32imac-unknown-none-elf \
             --full-tier-gate gate-portable-core-thumbv8m.main-none-eabihf \
+            --full-tier-gate gate-portable-core-wasm32-unknown-unknown \
             --full-tier-gate gate-firmware-esp32c6 \
             --full-tier-gate gate-firmware-stm32u5a9 \
             --full-tier-gate gate-test-macos-latest-1 \

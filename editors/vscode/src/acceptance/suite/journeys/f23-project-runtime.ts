@@ -1,17 +1,20 @@
 // The workspace project's runtime runs on this computer, started from the command line as its README says (`trust-runtime
-// build`, `trust-runtime run`), and VS Code opens the project folder it runs in. The side panel's Target picker offers it as
-// "This project's runtime" while it answers (specification 25, section 5.1); choosing it and pressing Connect connects to it
-// with the endpoint and token that trust-runtime reports for the project, the side panel's Target and the status bar name it,
-// and when the runtime stops its status says it is not running. Choosing the Simulator puts every surface back on the
-// Simulator. E2E_RUNTIME_PID is the runtime's process, which the journey stops as the user would stop it outside VS Code.
+// build`, `trust-runtime run`), and VS Code opens the project folder it runs in. The side panel's Target picker offers it by
+// its own name, the resource name of its runtime.toml, while it answers (specification 25, section 5.1); choosing it and
+// pressing Connect connects to it
+// with the endpoint and token that trust-runtime reports for the project, and the side panel's controller bar and the status
+// bar show it running (sections 6.1 and 6.9); when the runtime stops the bar says it is not running. Choosing the Simulator puts
+// every surface back on the Simulator. E2E_RUNTIME_PID is the runtime's process, which the journey stops as the user would
+// stop it outside VS Code.
 import * as vscode from "vscode";
 
 import * as cdp from "../cdp";
 import { assertNoFailedStep, describe as describeScreen, expect, open, openScreen, pressHome, Session, step } from "../session";
 
-const PROJECT = "This project's runtime";
+/** The tank example's runtime, by the resource name of its runtime.toml. */
+const PROJECT = "Cpu";
 
-type Panel = { panel: string; status: string[] };
+type Panel = { panel: string; buttons: string[]; status: string[] };
 
 /** Reads `read` until `holds` or `ms` pass, and gives the last value. */
 async function until<T>(read: () => Promise<T>, holds: (value: T) => boolean, ms: number): Promise<T> {
@@ -35,7 +38,12 @@ async function openPicker(s: Session): Promise<{ opened: string; question: cdp.Q
 }
 
 async function panel(s: Session): Promise<Panel> {
-  return { panel: (await describeScreen(s, s.home ?? "")).body.slice(0, 400), status: await cdp.statusBar(s.wb) };
+  const shown = await describeScreen(s, s.home ?? "");
+  return {
+    panel: shown.body.slice(0, 400),
+    buttons: Array.isArray(shown.buttons) ? shown.buttons.map(String) : [],
+    status: await cdp.statusBar(s.wb),
+  };
 }
 
 const offers = (question: cdp.QuickInput | null, label: string) => (question?.items ?? []).some((item) => item.includes(label));
@@ -61,14 +69,15 @@ suite("F23: the project's own runtime in the Target picker", () => {
     });
     await step(s, "connected", async () => {
       const clicked = await pressHome(s, "^Connect$");
-      // The tank example keeps debugging disabled (`debug_enabled = false`), so Connect reaches the runtime and the status bar
-      // says so instead of attaching (specification 25, section 4.4); a runtime that allows debugging attaches and the side
-      // panel offers Disconnect.
-      const answered = (p: Panel) => names(p.status, `${PROJECT} · debugging disabled`) || /Disconnect/.test(p.panel);
+      // Connect connects without a debug session (specification 25, section 6.1): the button beside the Target becomes
+      // Disconnect, and the status bar names the runtime and its state (section 6.9). The tank example keeps debugging
+      // disabled (`debug_enabled = false`), which the bar's Debug says.
+      const answered = (p: Panel) =>
+        names(p.status, `${PROJECT} running`) && p.buttons.some((button) => /^Disconnect$/.test(button));
       const shown = await until(() => panel(s), answered, 20_000);
       const notes = await cdp.notifications(s.wb).catch(() => [] as string[]);
       expect(!notes.some((note) => /Could not connect/.test(note)), `Connect reached the runtime: ${JSON.stringify(notes)}`);
-      expect(answered(shown), `the status bar or the side panel names the runtime Connect reached: ${JSON.stringify(shown.status)} ${shown.panel}`);
+      expect(answered(shown), `the status bar and the side panel show the runtime Connect reached: ${JSON.stringify(shown.status)} ${JSON.stringify(shown.buttons)} ${shown.panel}`);
       return { clicked, ...shown };
     });
     await step(s, "live-values", async () => {

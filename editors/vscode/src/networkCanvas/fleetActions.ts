@@ -2,12 +2,12 @@ import * as vscode from "vscode";
 
 import { getTrustConfiguration } from "../configuration";
 import { setControlAuthToken } from "../runtimeAuth";
+import { getRuntimeLabels, storeRuntimeLabels } from "../runtimeLabels";
 import { presentCanvasReply, requestCanvasAct, type CanvasReply } from "./canvasCommands";
 import { offlineFleetRuntimeAdd } from "./offlineComm";
 
 export interface FleetActionDependencies {
   readonly extensionContext: () => vscode.ExtensionContext | undefined;
-  readonly endpointLabels: Map<string, string>;
   readonly focusEndpoint: (nodeId: string) => void;
   readonly refresh: () => Promise<void>;
 }
@@ -17,18 +17,17 @@ export class NetworkCanvasFleetActions {
 
   /**
    * `Add runtime` of `Connect existing runtime`: `trust-lsp.devicesCanvasAct` normalizes the typed
-   * address and answers the fleet's endpoints with it (specification 25 §5.2); this stores the
-   * typed token and label for the endpoint, focuses the runtime the answer names, and writes the
-   * fleet setting.
+   * address and answers the fleet's endpoints with it, and the workspace's saved runtime names with
+   * the typed name (specification 25 §5.1, §5.2); this stores the typed token and those names,
+   * focuses the runtime the answer names, and writes the fleet setting.
    */
   async addHost(message: Record<string, unknown>): Promise<void> {
     const authToken =
       typeof message.authToken === "string" ? message.authToken.trim() : "";
-    const label =
-      typeof message.label === "string" ? message.label.trim() : "";
     const reply = await requestAddHost(
       typeof message.endpoint === "string" ? message.endpoint : "",
-      authToken.length > 0
+      authToken.length > 0,
+      typeof message.label === "string" ? message.label : ""
     );
     const added = addedHost(reply);
     const endpoint = typeof added?.endpoint === "string" ? added.endpoint : undefined;
@@ -36,8 +35,8 @@ export class NetworkCanvasFleetActions {
       if (authToken) {
         await setControlAuthToken(endpoint, authToken);
       }
-      if (label) {
-        this.dependencies.endpointLabels.set(endpoint, label);
+      if (isRecord(added?.endpoint_labels)) {
+        await storeRuntimeLabels(added.endpoint_labels as Record<string, string>);
       }
       if (typeof added?.focus === "string") {
         this.dependencies.focusEndpoint(added.focus);
@@ -95,9 +94,15 @@ export async function joinFleet(endpoint: string, token: boolean): Promise<Canva
   return reply;
 }
 
-/** Asks `add_host` to add `endpoint` to the fleet that the setting holds. */
-async function requestAddHost(endpoint: string, token: boolean): Promise<CanvasReply> {
+/**
+ * Asks `add_host` to add `endpoint` to the fleet that the setting holds. With the name typed for the runtime, `label`,
+ * the request carries the workspace's saved runtime names, which the reply hands back with that name (specification 25
+ * §5.1, §5.2).
+ */
+async function requestAddHost(endpoint: string, token: boolean, label?: string): Promise<CanvasReply> {
+  const names = label === undefined ? {} : { label, endpoint_labels: getRuntimeLabels() };
   return requestCanvasAct("add_host", {
+    ...names,
     endpoint,
     fleet_endpoints: trustConfig().get<string[]>("runtime.fleetEndpoints", []) ?? [],
     token,

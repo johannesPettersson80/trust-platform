@@ -3,8 +3,9 @@ import * as vscode from "vscode";
 
 import { probeRuntimeControlEndpoint } from "../runtimeControlClient";
 import { getControlAuthToken } from "../runtimeAuth";
-import { resolveProjectEndpoint, resolveRuntimeConnection } from "../runtimeConnection";
+import { resolveProjectEndpoint, resolveRuntimeConnection, resourceProjectDir } from "../runtimeConnection";
 import { projectRequest } from "../projectRequest";
+import { getRuntimeLabels } from "../runtimeLabels";
 import { summarizeAdsStatus, type AdsStatusReport } from "../adsStatusSummary";
 import type { RuntimeStatusPayload } from "./types";
 
@@ -45,6 +46,8 @@ export async function runtimeStatusPayload(
   }
   // The project's own endpoint is asked of trust-runtime at each refresh too, whatever the mode.
   const projectEndpoint = (await resolveProjectEndpoint(target)) ?? "";
+  // The project's runtime folder, whose runtime the language server names (specification 25 §5.1).
+  const projectFolder = await resourceProjectDir(target);
   const endpointEnabled = config.get<boolean>("runtime.controlEndpointEnabled", true);
   const inlineValuesEnabled = config.get<boolean>("runtime.inlineValuesEnabled", true);
   const configuration = deps.getStructuredTextSession()?.configuration;
@@ -69,6 +72,8 @@ export async function runtimeStatusPayload(
       inlineValuesEnabled,
       session,
       projectEndpoint,
+      projectFolder,
+      endpointLabels: getRuntimeLabels(),
     },
     { wait: false }
   );

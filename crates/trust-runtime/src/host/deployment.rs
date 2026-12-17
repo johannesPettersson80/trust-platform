@@ -21,6 +21,9 @@ mod configuration;
 #[path = "deployment/configuration_apply.rs"]
 pub(crate) mod configuration_apply;
 
+#[path = "deployment/install.rs"]
+pub mod install;
+
 #[path = "program_store.rs"]
 pub mod program_store;
 

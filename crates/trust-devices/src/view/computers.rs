@@ -23,10 +23,19 @@ use crate::topology::{self, Host, HostOrigin, Topology};
 
 /// Every computer of the topology, in its order: the project's own first.
 pub(crate) fn computers(topology: &Topology, facts: &Facts, now_ms: u64) -> Vec<Computer> {
+    let shared = runtimes::SharedNames::of(topology, facts);
     topology
         .hosts
         .iter()
-        .map(|host| computer(host, topology.this_computer.as_deref(), facts, now_ms))
+        .map(|host| {
+            computer(
+                host,
+                topology.this_computer.as_deref(),
+                facts,
+                now_ms,
+                &shared,
+            )
+        })
         .collect()
 }
 
@@ -66,7 +75,13 @@ fn chip_model(host: &Host, facts: &Facts) -> Option<String> {
         .find_map(chips::model)
 }
 
-fn computer(host: &Host, this_computer: Option<&str>, facts: &Facts, now_ms: u64) -> Computer {
+fn computer(
+    host: &Host,
+    this_computer: Option<&str>,
+    facts: &Facts,
+    now_ms: u64,
+    shared: &runtimes::SharedNames,
+) -> Computer {
     let id = computer_id(host);
     let chip = chip_model(host, facts);
     let heading = heading(host, this_computer, chip.as_deref());
@@ -82,7 +97,7 @@ fn computer(host: &Host, this_computer: Option<&str>, facts: &Facts, now_ms: u64
         .running()
     });
     let reachability = health::reachability_pill(health::host_reachable(host, running));
-    let (cards, containers) = cards(host, &heading, facts);
+    let (cards, containers) = cards(host, &heading, facts, shared);
     let counts = (
         cards.len(),
         host.all_runtimes()
@@ -149,11 +164,17 @@ fn computer(host: &Host, this_computer: Option<&str>, facts: &Facts, now_ms: u64
 
 /// The cards of every runtime on the host, side by side: those outside containers, then those in
 /// each container, and the containers.
-fn cards(host: &Host, heading: &str, facts: &Facts) -> (Vec<Runtime>, Vec<Container>) {
+fn cards(
+    host: &Host,
+    heading: &str,
+    facts: &Facts,
+    shared: &runtimes::SharedNames,
+) -> (Vec<Runtime>, Vec<Container>) {
     let bare = Place {
         computer: heading,
         container: None,
         container_framed: false,
+        shared,
     };
     let mut cards: Vec<Runtime> = host
         .runtimes
@@ -167,6 +188,7 @@ fn cards(host: &Host, heading: &str, facts: &Facts) -> (Vec<Runtime>, Vec<Contai
             computer: heading,
             container: Some(container.name.as_str()),
             container_framed: framed,
+            shared,
         };
         cards.extend(
             container

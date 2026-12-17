@@ -1,10 +1,15 @@
 //! The rules of a simulation that every runtime applies (specification 46 §6.1; specification 35, A2.4
-//! and B9.2): the permitted speeds and their messages, the achieved speed over the recent cycles, the
-//! drivers that touch no real I/O, and the speed facts a status answer reports.
+//! and B9.2): the schedule of a simulated resource, the permitted speeds and their messages, the achieved
+//! speed over the recent cycles, the drivers that touch no real I/O, and the speed facts a status answer
+//! reports.
 
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
+
+mod schedule;
+
+pub use schedule::{paced_interval, ScheduledCycle, SimulationSchedule, WAIT_FLOOR_NANOS};
 
 #[cfg(test)]
 #[path = "simulation_tests.rs"]

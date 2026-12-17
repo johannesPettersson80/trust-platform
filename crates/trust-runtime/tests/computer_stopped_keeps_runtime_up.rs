@@ -917,5 +917,7 @@ mod hmi_after_restart;
 mod hmi_installed_program;
 #[path = "computer_stopped_keeps_runtime_up/ide_deploy.rs"]
 mod ide_deploy;
+#[path = "computer_stopped_keeps_runtime_up/online_change.rs"]
+mod online_change;
 #[path = "computer_stopped_keeps_runtime_up/project_configuration.rs"]
 mod project_configuration;

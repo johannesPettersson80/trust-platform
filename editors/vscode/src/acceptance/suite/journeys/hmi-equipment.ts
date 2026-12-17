@@ -11,6 +11,9 @@ import {
 } from "../hmi";
 import { assertNoFailedStep, expect, open, Session, step } from "../session";
 
+/** The equipment example's runtime, by the resource name of its runtime.toml (specification 25, section 5.1). */
+const EQUIPMENT_RUNTIME = "Cpu";
+
 const POPUP = '[data-part="popup"]';
 
 /** The level as the Overview's tank gauge shows it, in metres. */
@@ -45,7 +48,7 @@ suite("HMI equipment: operating the equipment panels in Live mode", () => {
       return readings;
     };
 
-    await step(s, "connected", () => connectProjectRuntime(s));
+    await step(s, "connected", () => connectProjectRuntime(s, EQUIPMENT_RUNTIME));
     await step(s, "live", async () => {
       builder = await openBuilder(s, "overview.toml");
       const shown = await goLive(s, builder, "p-101");

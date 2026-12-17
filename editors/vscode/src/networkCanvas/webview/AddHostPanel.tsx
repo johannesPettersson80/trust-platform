@@ -13,13 +13,14 @@ export function AddHostPanel({
   onSaved?: () => void;
 }) {
   const [endpoint, setEndpoint] = useState("");
+  const [label, setLabel] = useState("");
   const [authToken, setAuthToken] = useState("");
+  const addButton = React.useRef<HTMLButtonElement>(null);
+  const onEnter = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") addButton.current?.click();
+  };
   const submit = () => {
-    const value = endpoint.trim();
-    if (!value) {
-      return;
-    }
-    post({ type: "addHost", endpoint: value, authToken: authToken.trim() });
+    post({ type: "addHost", endpoint, label, authToken });
     onSaved?.();
     onClose();
   };
@@ -46,11 +47,7 @@ export function AddHostPanel({
             id="runtime-endpoint"
             value={endpoint}
             onChange={(e) => setEndpoint(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                submit();
-              }
-            }}
+            onKeyDown={onEnter}
             placeholder="10.0.0.5:5680"
             className="trust-input"
             autoFocus
@@ -60,16 +57,26 @@ export function AddHostPanel({
           </div>
         </div>
         <div className="trust-field">
+          <label htmlFor="runtime-name">Runtime name (optional)</label>
+          <input
+            id="runtime-name"
+            className="trust-input"
+            placeholder="Conveyor PLC"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            onKeyDown={onEnter}
+          />
+          <div className="trust-field__message">
+            This name appears in the Target list for this workspace.
+          </div>
+        </div>
+        <div className="trust-field">
           <label htmlFor="runtime-auth-token">Runtime auth token (optional)</label>
           <input
             id="runtime-auth-token"
             value={authToken}
             onChange={(e) => setAuthToken(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                submit();
-              }
-            }}
+            onKeyDown={onEnter}
             placeholder="Optional"
             className="trust-input"
             type="password"
@@ -84,6 +91,7 @@ export function AddHostPanel({
       </div>
       <div className="trust-section" style={{ display: "flex", gap: 8 }}>
         <button
+          ref={addButton}
           onClick={submit}
           disabled={!endpoint.trim()}
           className="trust-button trust-button--primary"

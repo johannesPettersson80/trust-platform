@@ -17,6 +17,8 @@ import {
   type RuntimeTarget,
 } from "../runtimeTarget";
 import { getControlAuthToken } from "../runtimeAuth";
+import { getRuntimeLabels } from "../runtimeLabels";
+import { projectRequest } from "../projectRequest";
 import { RuntimeControlError } from "../runtimeControlClient";
 import { localSimControl } from "../simControl";
 import {
@@ -140,7 +142,6 @@ let pinnedNodeId: string | undefined;
 let pendingFocusNodeId: string | undefined;
 let quickAddOpen = false;
 let runtimeSetupMessage: string | undefined;
-const fleetEndpointLabels = new Map<string, string>();
 let getLanguageClient:
   | (() => { sendRequest(method: string, params: unknown): Promise<unknown> } | undefined)
   | undefined;
@@ -165,7 +166,6 @@ const protocolActions = new NetworkCanvasProtocolActions({
 });
 const fleetActions = new NetworkCanvasFleetActions({
   extensionContext: () => extensionContext,
-  endpointLabels: fleetEndpointLabels,
   focusEndpoint: (nodeId) => {
     pendingFocusNodeId = nodeId;
     pinnedNodeId = nodeId;
@@ -567,6 +567,7 @@ async function currentPlantEditorTables(
 // §12.10 hybrid source: the primary runtime plus any configured fleet peers, each probed.
 // Peers that don't resolve to a reachable online runtime contribute nothing to the merge.
 async function resolveFleetTargets(primary: RuntimeTarget): Promise<RuntimeTarget[]> {
+  const fleetEndpointLabels = new Map(Object.entries(getRuntimeLabels()));
   const extra = trustConfig().get<string[]>("runtime.fleetEndpoints", []);
   const endpoints = [
     ...new Set(
@@ -903,9 +904,12 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
       await refreshNetworkCanvasPanel();
       break;
     case "runtimeDisconnect":
-      // Disconnect drops OUR connection (ends the attach session) — it never kills a remote we
-      // don't own.
+      // Disconnect drops OUR connection (ends the attach session, and the window's connection to this runtime that the
+      // controller bar shows, specification 25 §6.1) — it never kills a remote we don't own.
       await runtimeLifecycleService.stopRuntime();
+      if (typeof message.endpoint === "string" && message.endpoint.trim()) {
+        await projectRequest("trust-lsp.runTargets", { action: "controllerDisconnect", endpoint: message.endpoint });
+      }
       lastFailure = undefined;
       await refreshNetworkCanvasPanel();
       break;

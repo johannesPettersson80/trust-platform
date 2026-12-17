@@ -382,11 +382,22 @@ pub(super) fn project(
     // take its words (specification 25 §5.15).
     let panel = computers::computers(topology, facts, now_ms);
     let graph = devices::graph(topology, &panel, now_ms);
+    let shared = runtimes::SharedNames::of(topology, facts);
     let hosts: Vec<FleetHostView> = topology
         .hosts
         .iter()
         .zip(&panel)
-        .map(|(host, computer)| host_view(host, computer, facts, &search, auth_endpoint, catalog))
+        .map(|(host, computer)| {
+            host_view(
+                host,
+                computer,
+                facts,
+                &search,
+                auth_endpoint,
+                catalog,
+                &shared,
+            )
+        })
         .collect();
     let runtime_count: usize = hosts.iter().map(|host| host.runtime_count).sum();
     let endpoint_count: usize = hosts.iter().map(|host| host.endpoint_count).sum();
@@ -443,6 +454,7 @@ fn host_view(
     search: &Search,
     auth_endpoint: Option<&str>,
     catalog: Option<&Catalog>,
+    shared: &runtimes::SharedNames,
 ) -> FleetHostView {
     // The panel's heading, which names a chip by its model (specification 25 §5.12).
     let heading = computer.heading.clone();
@@ -451,6 +463,7 @@ fn host_view(
         computer: &heading,
         container: None,
         container_framed: true,
+        shared,
     };
     let bare: Vec<FleetRuntimeView> = host
         .runtimes
@@ -612,10 +625,10 @@ fn runtime_view(
         control_endpoint,
         auth_token_required,
     });
-    let name = runtimes::display_name(runtime, owner);
     // The node's band and inspector word its state and rows as the panel's card does
-    // (specification 25 §5.2 and §5.15).
+    // (specification 25 §5.2 and §5.15), and it has the card's name.
     let card = runtimes::card_for(runtime, place, facts, owner);
+    let name = card.name.clone();
     // Its connections are the open project's when it is the project's own runtime (§5.9).
     let endpoints: Vec<FleetEndpointView> = runtime
         .endpoints

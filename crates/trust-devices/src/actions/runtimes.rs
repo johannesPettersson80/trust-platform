@@ -419,7 +419,7 @@ pub(crate) fn add_host(request: &ActRequest) -> ActReply {
 /// `runtime.add_local`: checks the name with the fleet's own rule and scaffolds the runtime
 /// (`fleetActions.ts:54-93`, J22).
 #[must_use]
-pub(crate) fn add_local(request: &ActRequest, fleet: &dyn Fleet) -> ActReply {
+pub(crate) fn add_local(session: &Session, request: &ActRequest, fleet: &dyn Fleet) -> ActReply {
     let pane = super::pane(request);
     let name = request
         .values
@@ -429,6 +429,15 @@ pub(crate) fn add_local(request: &ActRequest, fleet: &dyn Fleet) -> ActReply {
         .trim();
     if let Err(error) = validate_runtime_name(name) {
         return super::field_error(&pane, "name", &error.to_string());
+    }
+    // Names are unique in Devices & Connections (specification 25 §5.1): no runtime that the panel
+    // shows may have the new runtime's name, whatever the case of its letters.
+    if session
+        .runtimes()
+        .iter()
+        .any(|known| known.base_name.eq_ignore_ascii_case(name))
+    {
+        return super::field_error(&pane, "name", &texts::runtime_name_taken(name));
     }
     let template = if value_text(request, "template").as_deref() == Some("empty") {
         "empty"

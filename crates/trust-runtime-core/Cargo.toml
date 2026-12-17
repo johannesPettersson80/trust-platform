@@ -14,6 +14,9 @@ hir = ["std", "dep:trust-hir"]
 # Helpers that only tests of other crates use: an instance created without its fallible path, and
 # the next instance identity moved so that the exhaustion path is reachable.
 test-support = []
+# The checks of a program's WebAssembly module (specification 44 NX-18), shared by the build and
+# the runtime of a WebAssembly host so that the two cannot drift.
+wasm-module = ["dep:wasmparser"]
 
 [dependencies]
 crc32fast = { workspace = true, optional = true }
@@ -37,6 +40,8 @@ thiserror.workspace = true
 trust-hir = { workspace = true, optional = true }
 # The interface of compiled programs, which the kernel fills and calls (specification 44 §8.2).
 trust-plc-abi = { workspace = true }
+# The reader of a program's WebAssembly module, for its checks (feature `wasm-module`).
+wasmparser = { version = "0.228.0", default-features = false, optional = true }
 
 [dev-dependencies]
 crc32fast.workspace = true
@@ -44,3 +49,6 @@ crc32fast.workspace = true
 # implementation independent of the kernel's own verification.
 slh-dsa = { version = "0.2.0", default-features = false }
 verification-cases.workspace = true
+# The tests of the WebAssembly module checks confirm that each module they build is valid
+# WebAssembly.
+wasmparser = { version = "0.228.0", default-features = false, features = ["validate", "features"] }

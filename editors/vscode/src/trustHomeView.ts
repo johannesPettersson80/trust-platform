@@ -1,22 +1,7 @@
 import { affectsTrustConfiguration } from "./configuration";
 import * as vscode from "vscode";
 
-import {
-  runtimeLifecycleService,
-  type RuntimeLifecycleResult,
-  type RuntimeLifecycleSnapshot,
-} from "./runtimeLifecycle";
-import {
-  resolveRunTargets,
-  toModelSnapshot,
-  withPrimaryActionGate,
-  type RunTargets,
-  type SelectedRuntime,
-} from "./trustHomeModel";
-import {
-  getSelectedRuntimeId,
-  onDidChangeSelectedRuntime,
-} from "./selectedRuntime";
+import { runtimeLifecycleService } from "./runtimeLifecycle";
 import { selectRunTarget } from "./runTargetSelection";
 import { CHECK_PROGRAM_COMMAND, onDidCheckProgram } from "./checkProgram";
 import { onDidDebugReload } from "./debug";
@@ -30,25 +15,17 @@ import {
   summarizeCheck,
   type CheckProgramResponse,
 } from "./checkProgramModel";
-import {
-  listManagedRuntimes,
-  onDidChangeManagedRuntimes,
-  startManagedRuntime,
-  stopManagedRuntime,
-} from "./localRuntime";
-import {
-  attachManagedRuntimeAfterStart,
-  disconnectManagedRuntimeAfterStop,
-} from "./managedRuntimeSession";
-import { onDidChangeSimulationSpeed, shownSimulatorSpeed } from "./simulationSpeed";
+import { controllerModel, displayProjectName, type ControllerControl } from "./controllerBar";
+import { performControl, type ControlHooks, type ControlOutcome } from "./controllerActions";
+import { CONTROLLER_BAR_MARKUP, CONTROLLER_BAR_SCRIPT, CONTROLLER_BAR_STYLE } from "./controllerBarView";
+import { onDidChangeSimulationSpeed } from "./simulationSpeed";
 import { getWorkspaceProjectState } from "./workspaceProject";
 
 // The ONE truST sidebar (WebviewView `trust.home`). It keeps one fixed layout:
 //   • No project open  → Examples-first onboarding; no transport controls.
-//   • Project open     → project label, Target picker, compact Compile/Run/Debug/Deploy actions,
-//                        then visible truST destinations.
-// Target selection is select-only (no Add/Connect sentinel). A remote NEVER renders Stop; it renders
-// Disconnect because we only own our attach session.
+//   • Project open     → project label, then the controller bar of the selected target (specification 25 §6.1:
+//                        the language server's answer, drawn by controllerBarView), then the truST destinations.
+// Target selection is select-only (no Add/Connect sentinel).
 
 type CompileState =
   | { readonly kind: "unknown" }
@@ -77,8 +54,8 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
   // confirmed successful Apply.
   // This is honest save-based change detection — never claim "changed" without an actual save.
   private sourceChanged = false;
-  private applyMessage = "";
-  private applyMessageKind: "success" | "error" | "" = "";
+  /** The outcome of the last control, shown under the bar until the next control or another target is selected. */
+  private controlMessage: { readonly text: string; readonly failed: boolean; readonly target: string } | undefined;
   private compileState: CompileState = { kind: "unknown" };
 
   constructor(private readonly context: vscode.ExtensionContext) {
@@ -92,21 +69,27 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
       onDidDebugReload(async (result) => {
         if (result.ok) {
           this.sourceChanged = false;
-          this.applyMessage = "Running simulation updated.";
-          this.applyMessageKind = "success";
+          this.show({ message: "Running simulation updated.", failed: false });
         } else if (this.sourceChanged) {
-          this.applyMessage = `Update failed: ${reloadFailureMessage(result, (await compileGate()).validity)}`;
-          this.applyMessageKind = "error";
+          this.show({
+            message: `Update failed: ${reloadFailureMessage(result, (await compileGate()).validity)}`,
+            failed: true,
+          });
         }
         void this.render();
       })
     );
+    this.context.subscriptions.push(controllerModel.onDidChange(() => void this.render()));
+  }
+
+  /** Shows a control's outcome under the bar, for the target selected now. */
+  private show(outcome: ControlOutcome | undefined): void {
+    const target = controllerModel.current()?.targets.selected.id ?? "";
+    this.controlMessage = outcome?.message ? { text: outcome.message, failed: outcome.failed, target } : undefined;
   }
 
   markSourceChanged(): void {
     this.sourceChanged = true;
-    this.applyMessage = "";
-    this.applyMessageKind = "";
     if (this.compileState.kind === "clean" || this.compileState.kind === "failed") {
       this.compileState = { kind: "dirty" };
     }
@@ -135,86 +118,38 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
     void this.render();
   }
 
-  /** The run targets and the selected one, as the language server answers them for the one shared selection (§0.5.11),
-   * written by this sidebar and by the Devices & Connections nodes. */
-  private async runTargets(snapshot: RuntimeLifecycleSnapshot): Promise<RunTargets> {
-    return await resolveRunTargets({
-      snapshot: toModelSnapshot(snapshot),
-      managed: await listManagedRuntimes(this.context),
-      selectedId: getSelectedRuntimeId(),
-    });
-  }
-
   private async render(): Promise<void> {
     if (!this.view) {
       return;
     }
     const workspaceState = await getWorkspaceProjectState();
     const projectOpen = workspaceState.kind === "trust";
-    const snapshot = await runtimeLifecycleService.snapshot();
-    const { options, selected: selectedRaw } = await this.runTargets(snapshot);
-    const gate = await compileGate(this.gateState(), selectedRaw.status);
-    // The compile gate blocks the action the language server names gateable, an enabled Start (specification 25 §6.6).
-    const selected = withPrimaryActionGate(selectedRaw, { reason: gate.reasons.start ?? "" });
-    // Update running simulation is SIMULATOR-ONLY and only when the running sim's source changed.
-    // Remote apply/restart/deploy lives on the runtime node, never here.
-    const canApply =
-      selected.kind === "simulator" &&
-      selected.status === "running" &&
-      this.sourceChanged;
-    const updateGate = canApply ? gate.reasons.update ?? undefined : undefined;
-    // A connected runtime that keeps debugging disabled is not a failed simulator Start.
-    const lifecycleFailureMessage =
-      snapshot.failure &&
-      snapshot.failure.kind !== "debug_disabled" &&
-      selected.kind === "simulator" &&
-      selected.status === "stopped"
-        ? actionFailureMessage(selected, { ok: false, failure: snapshot.failure })
-        : "";
-    const applyMessage = updateGate
-      ? updateGate
-      : this.applyMessageKind === "error" ||
-          (selected.kind === "simulator" && selected.status === "running")
-        ? this.applyMessage
-        : lifecycleFailureMessage;
-    const applyMessageKind =
-      updateGate ? "error" : this.applyMessageKind || (lifecycleFailureMessage ? "error" : "");
-    const visibleApplyMessage =
-      updateGate ||
-      applyMessageKind === "error" ||
-      (selected.kind === "simulator" && selected.status === "running")
-        ? applyMessage
-        : "";
-    const compile = compileButtonState(this.compileState, gate);
-    const buttons = {
-      compile,
-      action: runtimeActionButtonState(selected),
-      debug: debugButtonState(gate),
-      deploy: deployButtonState(selected, this.compileState),
-    };
-    const actionHint = !buttons.action.enabled ? buttons.action.title : selected.primary.hint ?? "";
-    // "Speed ×N" beside the Simulator target (specification 35, B9.2): the running speed's words from the runtime, or the saved speed
-    // that the next start uses.
-    const speedLine = selected.kind === "simulator"
-      ? `Speed ${(await shownSimulatorSpeed(snapshot, selected)).text || "×1"}`
-      : "";
+    const gate = await compileGate(this.gateState());
+    // The bar's rules take in the compile gate and a saved change for the Simulator's update (§6.6, §6.3).
+    controllerModel.setGate(gate.reasons);
+    controllerModel.setSavedChange(this.sourceChanged);
+    const view = controllerModel.current();
+    const selected = view?.targets.selected;
+    if (this.controlMessage && this.controlMessage.target !== (selected?.id ?? "")) {
+      this.controlMessage = undefined;
+    }
     void this.view.webview.postMessage({
       type: "state",
-      speed: speedLine,
       projectOpen,
       workspaceKind: workspaceState.kind,
       workspaceName: displayProjectName(workspaceState.folder?.name ?? ""),
       workspaceIssue: workspaceState.issue ?? "",
-      options,
-      selectedId: selected.id,
-      selected,
-      buttons,
-      actionHint,
-      canApply,
-      applyEnabled: canApply && !updateGate,
-      applyTitle: updateGate || "Update running simulation",
-      applyMessage: visibleApplyMessage,
-      applyMessageKind,
+      // The selection the bar is drawn for (§5.1), and the bar (§6.1).
+      options: view?.targets.options ?? [],
+      selectedId: selected?.id ?? "",
+      selected: selected ?? null,
+      bar: view?.bar ?? null,
+      message: this.controlMessage
+        ? { text: this.controlMessage.text, failed: this.controlMessage.failed }
+        : view?.error
+          ? { text: view.error, failed: true }
+          : null,
+      compile: compileButtonState(this.compileState, gate),
     });
   }
 
@@ -238,19 +173,8 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
       case "compile":
         await this.compileProject();
         return;
-      case "action":
-        await this.runAction();
-        return;
-      case "debug":
-        await vscode.commands.executeCommand("trust-lsp.debug.start");
-        return;
-      case "deploy":
-        void vscode.window.showInformationMessage(
-          "Deploy is not available for this target yet."
-        );
-        return;
-      case "applyChanges":
-        await this.applyChanges();
+      case "control":
+        await this.control(String(message.id ?? ""));
         return;
       // No-project welcome
       case "createProject":
@@ -298,16 +222,22 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
   private async onSelect(id: string): Promise<void> {
     if (id) {
       // The language server names the endpoint that selecting the target points the runtime settings at.
-      const { options } = await this.runTargets(await runtimeLifecycleService.snapshot());
+      await controllerModel.refresh();
+      const options = controllerModel.current()?.targets.options ?? [];
       await selectRunTarget(id, options.find((option) => option.id === id)?.runEndpoint);
     }
-    this.applyMessage = "";
-    this.applyMessageKind = "";
+    this.controlMessage = undefined;
+    await controllerModel.refresh();
     await this.render();
   }
 
   private async chooseTarget(): Promise<void> {
-    const { options, selected } = await this.runTargets(await runtimeLifecycleService.snapshot());
+    await controllerModel.refresh();
+    const targets = controllerModel.current()?.targets;
+    if (!targets) {
+      return;
+    }
+    const { options, selected } = targets;
     const items: Array<vscode.QuickPickItem & { id?: string }> = [];
     for (const group of [
       { label: "Simulator", kind: "simulator" },
@@ -374,154 +304,70 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private async runAction(): Promise<void> {
-    const { selected: selectedRaw } = await this.runTargets(await runtimeLifecycleService.snapshot());
-    const gate = await compileGate(this.gateState(), selectedRaw.status);
-    const selected = withPrimaryActionGate(selectedRaw, { reason: gate.reasons.start ?? "" });
-    if (!selected.primary.enabled && selected.primary.hint) {
-      this.applyMessage = selected.primary.hint;
-      this.applyMessageKind = "error";
-      await this.render();
-      return;
-    }
-    // A managed local runtime is OURS — Start/Stop via the fleet lifecycle, not the debug simulator.
-    if (selected.kind === "local") {
-      await this.runManagedAction(selected);
-      await this.render();
-      return;
-    }
-    if (selected.primary.action === "start") {
-      const compile = await vscode.commands.executeCommand<
-        CheckProgramResponse | undefined
-      >(CHECK_PROGRAM_COMMAND);
-      if (compile) {
-        this.setCompileState(compile);
-        if (!compile.ok) {
-          const summary = compileSummary(compile);
-          this.applyMessage = summary;
-          this.applyMessageKind = "error";
-          await this.render();
-          void this.showWarning(summary);
-          return;
-        }
-      }
-    }
-    const dispatched = this.dispatch(selected);
-    const result = await dispatched;
-    if (result && !result.ok) {
-      const failureMessage = actionFailureMessage(selected, result);
-      this.applyMessage = failureMessage;
-      this.applyMessageKind = "error";
-      await this.render();
-      if (selected.primary.action === "connect") {
-        const choices = connectFailureChoices(result);
-        const choice = await this.showWarning(
-          failureMessage,
-          ...choices
-        );
-        if (choice === SET_AUTH_TOKEN_ACTION) {
-          await vscode.commands.executeCommand("trust-lsp.runtime.setAuthToken", {
-            endpoint: selected.id,
-          });
-        } else if (choice === OPEN_DEVICES_ACTION) {
-          await vscode.commands.executeCommand("trust-lsp.networkCanvas.open");
-        }
-      } else {
-        void this.showWarning(failureMessage);
-      }
-    } else if (result?.ok) {
-      this.applyMessage = "";
-      this.applyMessageKind = "";
-      if (selected.primary.action === "start") {
-        // A fresh Start compiles current source — nothing pending to apply.
-        this.sourceChanged = false;
-      }
-      if (
-        selected.primary.action === "start" ||
-        selected.primary.action === "connect"
-      ) {
-        // Auto-reveal Live Values when the user starts the sim or connects a remote (§0.5.5).
-        void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
-      }
-    }
+  /** Performs the bar's control `id` and shows its outcome under the bar. */
+  private async control(id: string): Promise<void> {
+    this.controlMessage = undefined;
+    await this.render();
+    this.show(await performControl(this.context, id, this.hooks()));
     await this.render();
   }
 
-  private async runManagedAction(selected: SelectedRuntime): Promise<void> {
-    const result =
-      selected.primary.action === "stop"
-        ? await stopManagedRuntime(this.context, selected.id)
-        : await startManagedRuntime(this.context, selected.id);
-    if (!result.ok) {
-      // Honest: the backend can report "starting"/"stopping" (didn't reach the target state) — surface
-      // its message, don't pretend it worked, and don't auto-open Live Values.
-      const reason =
-        result.message ||
-        `Could not ${selected.primary.action} ${selected.label}.`;
-      void this.showWarning(
-        `${reason} Check it in Devices & Connections.`
-      );
-      return;
-    }
-    // Auto-reveal Live Values only when Start actually reached "running".
-    if (selected.primary.action === "start") {
-      const attach = await attachManagedRuntimeAfterStart(selected.id, result);
-      if (!attach.ok) {
-        void this.showWarning(
-          attach.message || `Could not connect Live Values for ${selected.label}.`
-        );
-        return;
-      }
-      void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
-    } else if (selected.primary.action === "stop") {
-      await disconnectManagedRuntimeAfterStop(selected.id, result);
-    }
+  private hooks(): ControlHooks {
+    return {
+      confirm: async (question, action) => (await this.ask(question, action)) === action,
+      pick: (control) => this.pick(control),
+      offer: (message, actions) => this.showWarning(message, ...actions),
+      startSimulator: () => this.startSimulator(),
+      updateSimulator: () => this.applyChanges(),
+    };
   }
 
-  private async applyChanges(): Promise<void> {
-    // Sim-only update (§0.6.6). The button is only shown when canApply, but guard anyway.
-    const gateReason = (await compileGate(this.gateState())).reasons.update;
-    if (gateReason) {
-      this.applyMessage = gateReason;
-      this.applyMessageKind = "error";
-      await this.render();
-      return;
+  /** A modal question with its one action. */
+  private ask(question: string, action: string): Thenable<string | undefined> {
+    return vscode.window.showWarningMessage(question, { modal: true }, action);
+  }
+
+  /** The menu of `control`, such as Restart's warm and cold restarts. */
+  private async pick(control: ControllerControl): Promise<ControllerControl | undefined> {
+    const items = (control.items ?? []).map((item) => ({
+      label: item.label,
+      detail: item.enabled ? item.confirm : item.reason,
+      item,
+    }));
+    return (await vscode.window.showQuickPick(items, { title: control.label }))?.item;
+  }
+
+  /** The Simulator's Start: Compile, then the launch with the saved project (§6.5), then Live Values. */
+  private async startSimulator(): Promise<ControlOutcome | undefined> {
+    const compile = await vscode.commands.executeCommand<CheckProgramResponse | undefined>(CHECK_PROGRAM_COMMAND);
+    if (compile) {
+      this.setCompileState(compile);
+      if (!compile.ok) {
+        const summary = compileSummary(compile);
+        void this.showWarning(summary);
+        return { message: summary, failed: true };
+      }
     }
+    // A failed start is the lifecycle's failure, which the bar shows while the Simulator stays stopped (§6.1).
+    const result = await runtimeLifecycleService.startLocalSimulator();
+    if (!result.ok) {
+      return undefined;
+    }
+    // A fresh Start compiles the saved source: nothing waits for an update (§6.3).
+    this.sourceChanged = false;
+    void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+    return undefined;
+  }
+
+  /** The Simulator's Online Change: the update of the running simulation (§6.3). */
+  private async applyChanges(): Promise<ControlOutcome> {
     const result = await vscode.commands.executeCommand<unknown>("trust-lsp.debug.reload");
     if (isReloadSuccess(result)) {
       this.sourceChanged = false;
-      this.applyMessage = "Running simulation updated.";
-      this.applyMessageKind = "success";
-    } else {
-      const reason = reloadFailureMessage(result, (await compileGate()).validity);
-      this.sourceChanged = true;
-      this.applyMessage = `Update failed: ${reason}`;
-      this.applyMessageKind = "error";
+      return { message: "Running simulation updated.", failed: false };
     }
-    await this.render();
-  }
-
-  private dispatch(
-    selected: SelectedRuntime
-  ): Promise<RuntimeLifecycleResult> | undefined {
-    switch (selected.primary.action) {
-      case "start":
-        return runtimeLifecycleService.startLocalSimulator();
-      case "stop":
-        return runtimeLifecycleService.stopRuntime();
-      case "connect":
-        // The project's own runtime names no endpoint: its Connect asks trust-runtime for it (specification 25, section
-        // 5.1). Its id is not an endpoint.
-        return selected.runEndpoint
-          ? runtimeLifecycleService.connectRemote(selected.runEndpoint, selected.label)
-          : runtimeLifecycleService.connectProjectRuntime(selected.label);
-      case "disconnect":
-        // Disconnect ends our attach session — it does NOT kill a remote we don't own.
-        return runtimeLifecycleService.stopRuntime();
-      case "none":
-      default:
-        return undefined;
-    }
+    this.sourceChanged = true;
+    return { message: `Update failed: ${reloadFailureMessage(result, (await compileGate()).validity)}`, failed: true };
   }
 
   private html(webview: vscode.Webview): string {
@@ -601,8 +447,6 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
     .primary-start,
     .secondary-start,
     .target-button,
-    .action-button,
-    .update-button,
     .nav-button {
       border-radius: var(--trust-radius);
       cursor: pointer;
@@ -651,92 +495,15 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
       padding: 6px 8px;
       width: 100%;
     }
-    .speed-line {
-      align-items: center;
-      display: flex;
-      font-size: 12px;
-      gap: 6px;
-      opacity: 0.85;
-    }
-    .speed-line[hidden] {
-      display: none;
-    }
-    .speed-change {
-      background: none;
-      border: none;
-      color: var(--vscode-textLink-foreground);
-      cursor: pointer;
-      font: inherit;
-      padding: 0;
-    }
-    .speed-change:hover {
-      text-decoration: underline;
-    }
     .target-button .value {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .action-row {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 5px;
-      margin-top: 8px;
-    }
-    .action-button {
-      align-items: center;
-      background: transparent;
-      border: 1px solid var(--trust-border);
-      color: var(--trust-text);
-      display: inline-flex;
-      flex-direction: column;
-      gap: 2px;
-      justify-content: center;
-      min-height: 42px;
-      padding: 5px 3px;
-    }
-    .action-button .icon {
-      font-size: 14px;
-      line-height: 1;
-    }
-    .action-button .codicon {
-      font-size: 15px;
-    }
-    .action-button .label {
-      font-size: 10.5px;
-      line-height: 1.1;
-      max-width: 100%;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .action-button.label-clipped .label { display: none; }
-    .action-button[data-variant="filled"] {
-      background: var(--trust-action-primary-bg);
-      border-color: var(--trust-action-primary-bg);
-      color: var(--trust-action-primary-fg);
-      font-weight: 700;
-    }
-    .action-button[data-tone="success"] {
-      border-color: color-mix(in srgb, var(--trust-ok) 55%, var(--trust-border));
-      color: var(--trust-ok);
-    }
-    .action-button[data-tone="danger"] {
-      border-color: color-mix(in srgb, var(--trust-danger) 58%, var(--trust-border));
-      color: var(--trust-danger);
-    }
-    .action-button[data-tone="warning"] {
-      border-color: color-mix(in srgb, var(--trust-warn) 58%, var(--trust-border));
-      color: var(--trust-warn);
-    }
-    .action-button[data-tone="disabled"] {
-      color: var(--trust-text-subtle);
-    }
     button:hover:not(:disabled) {
       background: var(--trust-selected-bg);
       border-color: var(--trust-accent);
     }
-    .action-button[data-variant="filled"]:hover:not(:disabled),
     .primary-start:hover:not(:disabled) {
       background: var(--trust-action-primary-hover-bg);
       border-color: var(--trust-action-primary-hover-bg);
@@ -746,33 +513,6 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
       color: var(--trust-text-subtle);
       cursor: not-allowed;
       opacity: 0.62;
-    }
-    .update-button {
-      background: var(--trust-action-primary-bg);
-      border: 1px solid var(--trust-action-primary-bg);
-      color: var(--trust-action-primary-fg);
-      display: none;
-      font-size: 12px;
-      font-weight: 650;
-      margin-top: 7px;
-      min-height: 30px;
-      width: 100%;
-    }
-    .message {
-      color: var(--trust-text-muted);
-      display: none;
-      font-size: 11px;
-      line-height: 1.4;
-      margin-top: 7px;
-    }
-    .message.success { color: var(--trust-ok); }
-    .message.error { color: var(--trust-danger); }
-    .hint-line {
-      color: var(--trust-warn);
-      display: none;
-      font-size: 11px;
-      line-height: 1.35;
-      margin-top: 7px;
     }
     .nav {
       display: flex;
@@ -811,10 +551,7 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
       line-height: 1.25;
       margin: -1px 0 4px 26px;
     }
-    @media (max-width: 245px) {
-      .action-button .label { display: none; }
-      .action-button { min-height: 32px; }
-    }
+${CONTROLLER_BAR_STYLE}
 	  .hidden { display: none; }
 	</style>
 	</head>
@@ -829,15 +566,15 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
         <button id="openProject" class="secondary-start">Open project</button>
       </div>
       <nav class="nav" aria-label="truST destinations disabled until a project is open">
-        <button class="nav-button" disabled><span class="nav-icon">▤</span><span>Devices &amp; Connections</span></button>
+        <button class="nav-button" disabled><span class="nav-icon codicon codicon-server-environment" aria-hidden="true"></span><span>Devices &amp; Connections</span></button>
         <div class="disabled-reason">Open a project to use this.</div>
         <button class="nav-button" disabled><span class="nav-icon codicon codicon-device-desktop" aria-hidden="true"></span><span>HMI</span></button>
         <div class="disabled-reason">Open a project to use this.</div>
         <button class="nav-button" disabled><span class="nav-icon codicon codicon-graph-line" aria-hidden="true"></span><span>Control Studio</span></button>
         <div class="disabled-reason">Open a project to use this.</div>
-        <button class="nav-button" disabled><span class="nav-icon">◉</span><span>Live Values</span></button>
+        <button class="nav-button" disabled><span class="nav-icon codicon codicon-pulse" aria-hidden="true"></span><span>Live Values</span></button>
         <div class="disabled-reason">Start a project to watch values.</div>
-        <button class="nav-button" disabled><span class="nav-icon">▦</span><span>Libraries</span></button>
+        <button class="nav-button" disabled><span class="nav-icon codicon codicon-library" aria-hidden="true"></span><span>Libraries</span></button>
         <div class="disabled-reason">Open a project to use this.</div>
       </nav>
 	  </section>
@@ -849,37 +586,14 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
           <span class="codicon codicon-root-folder-opened project-identity__icon" aria-hidden="true"></span>
           <div class="project-name" id="projectName">Project</div>
         </div>
-        <div class="target-label">Target</div>
-        <button id="targetButton" class="target-button" type="button">
-          <span class="value" id="targetValue">Simulator</span>
-          <span aria-hidden="true">▾</span>
-        </button>
-        <div class="speed-line" id="speedLine" hidden><span id="speedText"></span><button id="speedChange" class="speed-change" type="button">Change…</button></div>
-        <div class="action-row" aria-label="Run controls">
-          <button id="compile" class="action-button" type="button" title="Compile project">
-            <span class="icon codicon codicon-tools" id="compileIcon" aria-hidden="true"></span><span class="label" id="compileLabel">Compile</span>
-          </button>
-          <button id="action" class="action-button" type="button" disabled title="Selected target action">
-            <span class="icon codicon codicon-play" id="actionIcon" aria-hidden="true"></span><span class="label" id="actionLabel">Run</span>
-          </button>
-          <button id="debug" class="action-button" type="button" title="Debug">
-            <span class="icon codicon codicon-debug-alt" id="debugIcon" aria-hidden="true"></span><span class="label" id="debugLabel">Debug</span>
-          </button>
-          <button id="deploy" class="action-button" type="button" disabled title="Deploy is not available for this target yet">
-            <span class="icon codicon codicon-rocket" id="deployIcon" aria-hidden="true"></span><span class="label" id="deployLabel">Deploy</span>
-          </button>
-        </div>
-        <button id="apply" class="update-button" type="button">Update running simulation</button>
-        <div class="message" id="applyMessage"></div>
-        <div class="hint-line" id="hint"></div>
-      </div>
+${CONTROLLER_BAR_MARKUP}      </div>
 
       <nav class="nav" aria-label="truST destinations">
-        <button class="nav-button" id="navDevices"><span class="nav-icon">▤</span><span>Devices &amp; Connections</span></button>
+        <button class="nav-button" id="navDevices"><span class="nav-icon codicon codicon-server-environment" aria-hidden="true"></span><span>Devices &amp; Connections</span></button>
         <button class="nav-button" id="navHmiBuilder" title="Open the project's screens in the HMI Builder"><span class="nav-icon codicon codicon-device-desktop" aria-hidden="true"></span><span>HMI</span></button>
         <button class="nav-button" id="navControlStudio"><span class="nav-icon codicon codicon-graph-line" aria-hidden="true"></span><span>Control Studio</span></button>
-        <button class="nav-button" id="navLiveValues"><span class="nav-icon">◉</span><span>Live Values</span></button>
-        <button class="nav-button" id="navLibraries"><span class="nav-icon">▦</span><span>Libraries</span></button>
+        <button class="nav-button" id="navLiveValues"><span class="nav-icon codicon codicon-pulse" aria-hidden="true"></span><span>Live Values</span></button>
+        <button class="nav-button" id="navLibraries"><span class="nav-icon codicon codicon-library" aria-hidden="true"></span><span>Libraries</span></button>
       </nav>
 	  </section>
 	<script nonce="${nonce}">
@@ -892,85 +606,25 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
     const projectNameEl = document.getElementById("projectName");
     const targetButton = document.getElementById("targetButton");
     const targetValue = document.getElementById("targetValue");
-    const speedLine = document.getElementById("speedLine");
-    const speedText = document.getElementById("speedText");
     const speedChange = document.getElementById("speedChange");
     const compileEl = document.getElementById("compile");
     const compileIcon = document.getElementById("compileIcon");
     const compileLabel = document.getElementById("compileLabel");
-	  const actionEl = document.getElementById("action");
-    const actionIcon = document.getElementById("actionIcon");
-    const actionLabel = document.getElementById("actionLabel");
-    const debugEl = document.getElementById("debug");
-    const debugIcon = document.getElementById("debugIcon");
-    const debugLabel = document.getElementById("debugLabel");
-    const deployEl = document.getElementById("deploy");
-    const deployIcon = document.getElementById("deployIcon");
-    const deployLabel = document.getElementById("deployLabel");
-	  const applyEl = document.getElementById("apply");
-	  const applyMessageEl = document.getElementById("applyMessage");
-	  const hintEl = document.getElementById("hint");
 
 	  function post(type) { return () => vscode.postMessage({ type }); }
-    function setButton(button, icon, label, view) {
-      button.disabled = !view.enabled;
-      button.title = view.title;
-      button.dataset.baseTitle = view.title || "";
-      button.dataset.state = view.state;
-      button.dataset.tone = view.tone;
-      button.dataset.variant = view.variant;
-      label.textContent = view.label;
-      icon.className = "icon codicon " + view.icon;
+${CONTROLLER_BAR_SCRIPT}
+    function setCompile(view) {
+      compileEl.disabled = !view.enabled;
+      compileEl.title = view.title;
+      compileEl.dataset.state = view.state;
+      compileEl.dataset.tone = view.tone;
+      compileLabel.textContent = view.label;
+      compileEl.setAttribute("aria-label", view.label);
+      compileIcon.className = "codicon " + view.icon;
     }
-    // CROSS-09: collapse an action label to icon-only (with the full label in the tooltip) when it would
-    // clip in its 1/4 column, so "Disconnect"/"Connecting…" never render as "Disconn…".
-    function measureLabelTextWidth(label) {
-      const text = label.textContent || "";
-      if (!text) { return 0; }
-      const probe = document.createElement("span");
-      const style = getComputedStyle(label);
-      probe.textContent = text;
-      probe.style.position = "absolute";
-      probe.style.visibility = "hidden";
-      probe.style.whiteSpace = "nowrap";
-      probe.style.font = style.font;
-      probe.style.letterSpacing = style.letterSpacing;
-      document.body.appendChild(probe);
-      const width = probe.getBoundingClientRect().width;
-      probe.remove();
-      return width;
-    }
-    function fitActionLabels() {
-      document.querySelectorAll(".action-row .action-button").forEach((btn) => {
-        const label = btn.querySelector(".label");
-        if (!label) { return; }
-        btn.classList.remove("label-clipped");
-        const base = btn.dataset.baseTitle || "";
-        const buttonStyle = getComputedStyle(btn);
-        const available = btn.clientWidth -
-          parseFloat(buttonStyle.paddingLeft || "0") -
-          parseFloat(buttonStyle.paddingRight || "0");
-        const measuredText = measureLabelTextWidth(label);
-        // Chromium can still apply text-overflow ellipsis when measured text is only
-        // fractionally below the content box. Keep a small reserve so long transport
-        // labels collapse before they visibly truncate in the four-column action row.
-        if (measuredText > Math.max(0, available - 4)) {
-          btn.classList.add("label-clipped");
-          const text = label.textContent || "";
-          btn.title = text ? (base && base !== text ? text + " — " + base : text) : base;
-        } else if (base) {
-          btn.title = base;
-        }
-      });
-    }
-    window.addEventListener("resize", fitActionLabels);
     targetButton.addEventListener("click", post("chooseTarget"));
     speedChange.addEventListener("click", post("changeSpeed"));
     compileEl.addEventListener("click", post("compile"));
-	  actionEl.addEventListener("click", () => { if (!actionEl.disabled) { vscode.postMessage({ type: "action" }); } });
-      debugEl.addEventListener("click", post("debug"));
-    deployEl.addEventListener("click", () => { if (!deployEl.disabled) { vscode.postMessage({ type: "deploy" }); } });
-	  applyEl.addEventListener("click", () => vscode.postMessage({ type: "applyChanges" }));
 	  createProjectEl.addEventListener("click", post("createProject"));
 	  document.getElementById("openProject").addEventListener("click", post("openProject"));
 	  document.getElementById("startExample").addEventListener("click", post("startExample"));
@@ -1006,25 +660,12 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
 
       projectNameEl.textContent = msg.workspaceName || "truST project";
       projectNameEl.title = msg.workspaceName || "truST project";
-      targetValue.textContent = msg.selected.label;
-      speedLine.hidden = !msg.speed;
-      speedText.textContent = msg.speed || "";
-      targetButton.title = "Target: " + msg.selected.label + " — " + msg.selected.statusLabel;
-      setButton(compileEl, compileIcon, compileLabel, msg.buttons.compile);
-      setButton(actionEl, actionIcon, actionLabel, msg.buttons.action);
-      setButton(debugEl, debugIcon, debugLabel, msg.buttons.debug);
-      setButton(deployEl, deployIcon, deployLabel, msg.buttons.deploy);
-      fitActionLabels();
-	    applyEl.style.display = msg.canApply ? "block" : "none";
-	    applyEl.disabled = !msg.applyEnabled;
-	    applyEl.title = msg.applyTitle || "Update running simulation";
-	    const applyMessage = msg.applyMessage || "";
-	    applyMessageEl.textContent = applyMessage;
-	    applyMessageEl.className = "message " + (msg.applyMessageKind || "");
-	    applyMessageEl.style.display = applyMessage ? "block" : "none";
-	    const hint = msg.actionHint || msg.selected.primary.hint || "";
-	    hintEl.textContent = hint ? "⚠ " + hint : "";
-	    hintEl.style.display = hint ? "block" : "none";
+      const targetLabel = msg.selected ? msg.selected.label : "Simulator";
+      targetValue.textContent = targetLabel;
+      targetButton.title = "Target: " + targetLabel + (msg.bar && msg.bar.location ? " — " + msg.bar.location : "");
+      setCompile(msg.compile);
+      drawBar(msg.bar, msg.message);
+      fitTransferLabel();
 	  });
 
   vscode.postMessage({ type: "ready" });
@@ -1056,25 +697,15 @@ export function registerTrustHome(context: vscode.ExtensionContext): void {
       { webviewOptions: { retainContextWhenHidden: true } }
     )
   );
+  // The controller model follows the lifecycle, the shared selection and the managed runtimes, and draws the sidebar
+  // when the bar changes (constructor). A speed change (Simulation Speed… or Change…) updates the speed row.
   context.subscriptions.push(
-    runtimeLifecycleService.onDidChange(() => provider.refresh())
-  );
-  // Reflect run-target changes made on a graph node (Connect / Set as run target) in the dropdown.
-  context.subscriptions.push(
-    onDidChangeSelectedRuntime(() => provider.refresh())
-  );
-  // A managed local runtime starting/stopping (from here or a graph node) updates its Run-bar state.
-  context.subscriptions.push(
-    onDidChangeManagedRuntimes(() => provider.refresh())
-  );
-  // A speed change (Simulation Speed… or Change…) updates the Run section's speed line.
-  context.subscriptions.push(
-    onDidChangeSimulationSpeed(() => provider.refresh())
+    onDidChangeSimulationSpeed(() => void controllerModel.refresh())
   );
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (affectsTrustConfiguration(event, "runtime.fleetEndpoints")) {
-        provider.refresh();
+        void controllerModel.refresh();
       }
     })
   );
@@ -1098,24 +729,6 @@ export function registerTrustHome(context: vscode.ExtensionContext): void {
       }
     })
   );
-}
-
-function displayProjectName(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) {
-    return "";
-  }
-  if (/^network[_-]+canvas[_-]+demo$/i.test(trimmed)) {
-    return "Conveyor Demo";
-  }
-  if (!/[_-]/.test(trimmed)) {
-    return trimmed;
-  }
-  return trimmed
-    .split(/[_-]+/)
-    .filter((part) => part.length > 0)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
 }
 
 function compileButtonState(
@@ -1179,93 +792,6 @@ function compileButtonState(
   }
 }
 
-function runtimeActionButtonState(selected: SelectedRuntime): SidebarButtonState {
-  const action = selected.primary.action;
-  const enabled = selected.primary.enabled;
-  const title = selected.primary.hint || selected.statusLabel || selected.primary.label;
-  switch (action) {
-    case "start":
-      return {
-        state: "start",
-        label: selected.primary.label,
-        title,
-        icon: "codicon-play",
-        tone: enabled ? "primary" : "disabled",
-        variant: enabled ? "filled" : "outline",
-        enabled,
-      };
-    case "connect":
-      return {
-        state: enabled ? "connect" : "connect-disabled",
-        label: selected.primary.label,
-        title,
-        icon: "codicon-remote",
-        tone: enabled ? "primary" : "disabled",
-        variant: enabled ? "filled" : "outline",
-        enabled,
-      };
-    case "stop":
-      return {
-        state: "stop",
-        label: selected.primary.label,
-        title,
-        icon: "codicon-stop",
-        tone: "neutral",
-        variant: "outline",
-        enabled,
-      };
-    case "disconnect":
-      return {
-        state: "disconnect",
-        label: selected.primary.label,
-        title,
-        icon: "codicon-debug-disconnect",
-        tone: "neutral",
-        variant: "outline",
-        enabled,
-      };
-    case "none":
-    default:
-      return {
-        state: selected.status === "starting" ? "busy" : "disabled",
-        label: selected.primary.label,
-        title,
-        icon: selected.status === "starting" ? "codicon-loading codicon-modifier-spin" : "codicon-circle-slash",
-        tone: "disabled",
-        variant: "outline",
-        enabled: false,
-      };
-  }
-}
-
-function debugButtonState(gate: CompileGate): SidebarButtonState {
-  const enabled = gate.debug.enabled;
-  return {
-    state: enabled ? "ready" : "disabled",
-    label: "Debug",
-    title: gate.debug.title,
-    icon: "codicon-debug-alt",
-    tone: enabled ? "neutral" : "disabled",
-    variant: "outline",
-    enabled,
-  };
-}
-
-function deployButtonState(
-  _selected: SelectedRuntime,
-  _compileState: CompileState
-): SidebarButtonState {
-  return {
-    state: "unsupported",
-    label: "Deploy",
-    title: "Deploy is not available for this target yet.",
-    icon: "codicon-rocket",
-    tone: "disabled",
-    variant: "outline",
-    enabled: false,
-  };
-}
-
 function compileSummary(response: CheckProgramResponse): string {
   return summarizeCheck(response);
 }
@@ -1285,45 +811,6 @@ async function newDiagramMenu(): Promise<void> {
   }
 }
 
-
-function actionFailureMessage(
-  selected: SelectedRuntime,
-  result: RuntimeLifecycleResult & { ok: false }
-): string {
-  const reason = result.failure.message;
-  switch (selected.primary.action) {
-    case "start":
-      return `Could not start the simulator: ${reason}`;
-    case "stop":
-      return `Could not stop: ${reason}`;
-    case "connect":
-      if (result.failure.remedy === "openDevices") {
-        return `Could not connect to ${selected.label}. Runtime is not reachable. Open Devices & Connections to start or diagnose this runtime.`;
-      }
-      return `Could not connect to ${selected.label}: ${reason}`;
-    case "disconnect":
-      return `Could not disconnect: ${reason}`;
-    default:
-      return reason;
-  }
-}
-
-const SET_AUTH_TOKEN_ACTION = "Set auth token";
-const OPEN_DEVICES_ACTION = "Open Devices & Connections";
-
-// The language server names a failed Connect's remedy (specification 25 §5.1); the notice offers its action.
-function connectFailureChoices(
-  result: RuntimeLifecycleResult & { ok: false }
-): string[] {
-  switch (result.failure.remedy) {
-    case "openDevices":
-      return [OPEN_DEVICES_ACTION];
-    case "setAuthToken":
-      return [SET_AUTH_TOKEN_ACTION];
-    default:
-      return [];
-  }
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;

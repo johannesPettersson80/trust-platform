@@ -50,3 +50,37 @@ fn the_manifest_names_canonical_folders_as_cargo_reads_them() {
     }
     assert!(!text.contains("?"), "{text}");
 }
+
+#[test]
+fn the_webassembly_module_is_a_library_that_a_host_instantiates() {
+    // Specification 44 §4.4 and specification 48 RU-82: the WebAssembly target's module is a
+    // library that a host instantiates, as the module of a project without a crate is, and a CPU's
+    // module an executable; the WebAssembly module, as a chip's, takes no trust-plc-mem (§4.5).
+    // Catches a WebAssembly build that links an executable, whose entries no host could reach.
+    let project = ProjectCrate {
+        folder: PathBuf::from("/project/rust"),
+        label: "rust".to_owned(),
+        package: "line".to_owned(),
+        bindings: None,
+        debug: false,
+    };
+    let wasm = manifest(Target::Wasm, Path::new("/sdk"), &[], &project);
+    assert!(
+        wasm.contains(
+            "[lib]\nname = \"trust_module\"\npath = \"module.rs\"\ncrate-type = [\"cdylib\"]\n"
+        ),
+        "{wasm}"
+    );
+    assert!(
+        !wasm.contains("[[bin]]") && !wasm.contains("trust-plc-mem"),
+        "{wasm}"
+    );
+    assert_eq!(module_selection(Target::Wasm), ["--lib"]);
+    let cpu = manifest(Target::X86_64, Path::new("/sdk"), &[], &project);
+    assert!(
+        cpu.contains("[[bin]]\nname = \"trust_module\"\npath = \"module.rs\"\n"),
+        "{cpu}"
+    );
+    assert!(!cpu.contains("[lib]"), "{cpu}");
+    assert_eq!(module_selection(Target::X86_64), ["--bin", "trust_module"]);
+}

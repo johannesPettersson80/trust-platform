@@ -240,14 +240,17 @@ fn a_project_whose_declarations_are_out_of_date_does_not_build() {
 }
 
 #[test]
-fn a_project_with_rust_pous_does_not_build_for_webassembly() {
-    // Specification 48 RU-04: Rust in the scan is native code only, and WebAssembly in any form is
-    // refused, so the WebAssembly target (specification 44 §4.4) refuses a project with Rust POUs
-    // before it compiles the crate. Catches a build that compiles the crate into the module.
+fn a_project_with_rust_pous_builds_for_webassembly() {
+    // Specification 48 RU-04 and §9.3, specification 44 §4.4: the WebAssembly target's module is
+    // WebAssembly, and the project's crate compiles into it as into a CPU's module, under the same
+    // rules of Rust in the scan. The image's crate table lists the scan crate graph the module was
+    // built from, without the project's own crate (specification 44 §5.12): the SDK's `trust-plc`
+    // among it. Catches a build that refuses the crate on the WebAssembly target or builds the
+    // module without its graph. The WebAssembly runtime runs such an image in `wasm_runtime`.
     let root = project("rust-pous-wasm", LINE);
     let toolchain =
         Toolchain::find().expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
-    let error = build_project(
+    let build = build_project(
         &root,
         &sources(&root),
         &[],
@@ -259,12 +262,17 @@ fn a_project_with_rust_pous_does_not_build_for_webassembly() {
         &toolchain,
         &root.join("build/native"),
     )
-    .err()
-    .expect("the build is refused")
-    .to_string();
+    .unwrap_or_else(|error| panic!("the build: {error}"));
+    let image = trust_runtime_core::native::image::Image::parse(&build.image).expect("the image");
+    assert_eq!(image.header().target, Target::Wasm as u32);
+    let names: Vec<&str> = build
+        .crates
+        .iter()
+        .map(|krate| krate.name.as_str())
+        .collect();
     assert!(
-        error.contains("does not build for wasm32v1-none") && error.contains("RU-04"),
-        "{error}"
+        names.contains(&"trust-plc") && !names.contains(&"rust-line"),
+        "the crate table lists the graph without the project's crate: {names:?}"
     );
 }
 

@@ -1,7 +1,8 @@
 //! The decision rules of `bytecode.reload` (specification 11 section 6.7.1), shared by every runtime:
 //! the params, the resource rule, the check of the bindings of the HMI that the runtime serves
 //! (specification 39 §16.4 item 6), the bound on the wait for a boundary and the reply to each way a
-//! queued reload ends.
+//! queued reload ends, with what became of the applied program: installed by the program store,
+//! refused by it, or held in memory (specification 34 §11.3).
 //!
 //! The platform queues the reload and waits for its outcome, because the waits need its threads and
 //! its clock. [`admit`] decides a request before it is queued, and [`reply`] answers it once the wait
@@ -21,9 +22,10 @@ use serde_json::json;
 use trust_runtime_core::native::signature::Prehash;
 use trust_runtime_core::scheduler::ResourceState;
 
+use super::deployment_hold;
 use super::hmi_bindings::{self, Change};
 use crate::dispatch::transfers::{take_complete, transfer_member};
-use crate::ports::{BrokenBinding, ControlHost};
+use crate::ports::{BrokenBinding, ControlHost, ProgramIdentity};
 use crate::protocol::ControlResponse;
 use crate::resource::replies::{hung_refusal, resource_not_running, RESOURCE_NOT_RUNNING};
 use crate::status::{check_number_members, invalid_params, MemberKind};
@@ -52,6 +54,9 @@ pub struct AdmittedChange {
     pub program: ReloadImage,
     /// The bindings that the change breaks, which the request accepted; empty when it breaks none.
     pub broken: Vec<BrokenBinding>,
+    /// The deployment hold that the request names, which a platform that installs the change
+    /// keeps until it has been answered (specification 34 §11.2, "The deployment hold").
+    pub hold: Option<String>,
 }
 
 /// How long a reload request waits for the resource to take it, on every runtime: five seconds
@@ -80,9 +85,11 @@ enum Source {
 ///
 /// The first failing check is the reply. The params come first (`missing params`,
 /// `invalid params: <reason>`, `invalid bytecode: <base64 error>`, then an `accept_broken_bindings`
-/// that is not true or false), then a hung resource (`hung_refusal`), then a stopped resource,
-/// which is named with its state. A `transfer` is taken only after those checks pass, so a refused
-/// request leaves the transfer open; a transfer that is incomplete or unknown is refused with the
+/// that is not true or false, then a `hold` that is not a string), then another client's deployment
+/// hold (`deployment_held`, specification 34 §11.2), which a request that names the hold in force
+/// passes, then a hung resource (`hung_refusal`), then a stopped resource, which is named with its
+/// state. A `transfer` is taken only after those checks pass, so a refused request leaves the
+/// transfer open; a transfer that is incomplete or unknown is refused with the
 /// session's own message. Last, on a runtime that serves an HMI, the active bundle's bindings are
 /// checked against the program (specification 39 §16.4 item 6): a program that breaks one is
 /// refused with `hmi_bindings_broken`, unless the request has `accept_broken_bindings: true`, and
@@ -100,8 +107,13 @@ pub fn admit<H: ControlHost>(
     let accept = params
         .as_ref()
         .and_then(|params| params.get("accept_broken_bindings").cloned());
+    let hold = deployment_hold::named_hold(id, params.as_ref()).map(|n| n.map(String::from));
     let source = decode(id, params)?;
     let accept_broken_bindings = hmi_bindings::accepted(id, accept.as_ref())?;
+    let hold = hold?;
+    // An online change changes the program that runs, and a computer installs it (specification 34
+    // §11.3): another client's deployment refuses it before the resource is checked.
+    deployment_hold::admit(id, hold.as_deref(), host)?;
     if host.is_hung() {
         return Err(hung_refusal(id));
     }
@@ -125,7 +137,11 @@ pub fn admit<H: ControlHost>(
         host.broken_hmi_bindings(&program.bytes),
         accept_broken_bindings,
     )?;
-    Ok(AdmittedChange { program, broken })
+    Ok(AdmittedChange {
+        program,
+        broken,
+        hold,
+    })
 }
 
 /// Reads the params: `bytes` or `transfer`, and not both.
@@ -172,18 +188,45 @@ pub enum ReloadOutcome<M> {
     Unknown,
 }
 
+/// What became of the program of an online change that committed (specification 34 §11.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    /// The program store installed it: it is the installed program, with this identity, which
+    /// `program.active` reports and a start after a stop runs.
+    Installed(ProgramIdentity),
+    /// The program store refused it, for this reason: the change runs, and the installed program
+    /// is the one before it.
+    NotInstalled(String),
+    /// The runtime holds it in memory only: it has no program store, or it is a chip, whose loop
+    /// writes no flash while a program runs (specification 44 §12.3).
+    InMemory,
+}
+
 /// The reply to an applied online change: `reloaded`, with the bindings of the HMI that it
 /// accepted as broken (`broken`, each with file, line and message) when there are any
-/// (specification 39 §16.4 item 6).
+/// (specification 39 §16.4 item 6), and what became of its program (`kept`): `installed`, the
+/// identity the program store gave it as `program.install` reports one, or `install_error`, the
+/// store's refusal; a program held in memory adds neither (specification 34 §11.3).
 #[must_use]
 #[allow(
     clippy::missing_panics_doc,
     reason = "the serde_json::json! conversion of this value cannot fail"
 )]
-pub fn reloaded(id: u64, broken: &[BrokenBinding]) -> ControlResponse {
+pub fn reloaded(id: u64, broken: &[BrokenBinding], kept: &Kept) -> ControlResponse {
     let mut result = json!({ "status": "reloaded" });
     if !broken.is_empty() {
         result["broken"] = hmi_bindings::listed(broken);
+    }
+    match kept {
+        Kept::Installed(identity) => {
+            result["installed"] = json!({
+                "sequence": identity.sequence,
+                "program_sha256": crate::transfer::wire::hex_text(&identity.program_sha256),
+                "bytes": identity.bytes,
+            });
+        }
+        Kept::NotInstalled(reason) => result["install_error"] = json!(reason),
+        Kept::InMemory => {}
     }
     ControlResponse::ok(id, result)
 }
@@ -193,18 +236,19 @@ pub fn reloaded(id: u64, broken: &[BrokenBinding]) -> ControlResponse {
 /// lists ([`reloaded`]).
 ///
 /// An applied reload calls `publish` once, before the reply, with the new metadata: the platform
-/// stores that metadata and refreshes what depends on it there. An error from `publish` is the
-/// reply, so the reload is not reported as `reloaded`. The other outcomes do not call `publish`.
+/// stores that metadata, refreshes what depends on it there, and keeps the program as it can
+/// ([`Kept`]). An error from `publish` is the reply, so the reload is not reported as `reloaded`.
+/// The other outcomes do not call `publish`.
 #[must_use]
 pub fn reply<M>(
     id: u64,
     outcome: ReloadOutcome<M>,
     broken: &[BrokenBinding],
-    publish: impl FnOnce(M) -> Result<(), String>,
+    publish: impl FnOnce(M) -> Result<Kept, String>,
 ) -> ControlResponse {
     match outcome {
         ReloadOutcome::Applied(metadata) => match publish(metadata) {
-            Ok(()) => reloaded(id, broken),
+            Ok(kept) => reloaded(id, broken, &kept),
             Err(error) => ControlResponse::error(id, error),
         },
         ReloadOutcome::Failed(error) => ControlResponse::error(id, error),

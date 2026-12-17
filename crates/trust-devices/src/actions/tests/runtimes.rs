@@ -406,6 +406,61 @@ fn add_local_refuses_a_name_the_fleet_refuses() {
 }
 
 #[test]
+fn add_local_refuses_a_name_that_a_runtime_of_the_panel_has() {
+    // Specification 25 §5.1: names are unique in Devices & Connections. Catches a second runtime
+    // added under the name of one the panel shows, whatever the case of its letters, which the
+    // picker and the panel could then not tell apart by name.
+    use crate::request::RunMode;
+    use crate::targets::TargetOrigin;
+    use crate::view::tests::fixtures as fx;
+
+    let report = fx::answered(
+        TargetOrigin::Configured,
+        "tcp://192.168.10.31:5680",
+        None,
+        fx::status("running", "admin"),
+        fx::report(
+            "host:cell",
+            "cell",
+            &["192.168.10.31"],
+            vec![fx::runtime("line", "Line_3", "connected", Vec::new())],
+        ),
+    );
+    let gathered = fx::gathered(fx::no_project(), vec![report]);
+    let view = crate::view::project(
+        &gathered,
+        &fx::request(fx::host(RunMode::Online, "")),
+        None,
+        fx::NOW_MS,
+    );
+    let mut panel = Sessions::default();
+    let session = panel.session("dc-test", Instant::now());
+    session.remember(&gathered, &view);
+    let mut act_request = request("runtime.add_local", json!({ "form": "runtime.local" }));
+    act_request
+        .values
+        .insert("name".to_owned(), json!("LINE_3"));
+    act_request.project = Some(PathBuf::from("/fleet"));
+    act_request.host.runtime_executable = Some(PathBuf::from(TRUST_RUNTIME));
+
+    let reply = act_with(session, &act_request, &FakeFleet::default());
+
+    assert!(!reply.ok);
+    assert_eq!(
+        reply
+            .notice
+            .as_ref()
+            .map(|notice| notice.field_errors.clone()),
+        Some(vec![FieldError {
+            field: "name".to_owned(),
+            message: "A runtime named \"LINE_3\" is already in Devices & Connections. Choose \
+                      another name."
+                .to_owned(),
+        }])
+    );
+}
+
+#[test]
 fn adopt_keeps_the_found_label_and_selects_it() {
     // Specification 25:89-90 "Adopting a discovered runtime MUST retain its discovered label,
     // refresh the fleet topology, and select and focus the adopted runtime node"; design §3.2 J36.

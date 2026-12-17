@@ -4,6 +4,7 @@
 use serde_json::{json, Value};
 
 use super::super::{execute, RUN_TARGETS_COMMAND};
+use crate::state::ServerState;
 
 fn snapshot(
     mode: &str,
@@ -25,6 +26,7 @@ fn snapshot(
 
 fn target_of(snapshot: Value) -> Value {
     let answer = execute(
+        &ServerState::new(),
         RUN_TARGETS_COMMAND,
         vec![json!({ "action": "hmiTarget", "snapshot": snapshot })],
     );
@@ -104,10 +106,11 @@ fn a_runtime_without_a_session_has_the_status_bar_name() {
     let mut own = snapshot("online", "stopped", project, true, None);
     own["projectEndpoint"] = json!(project);
     own["projectReachable"] = json!(true);
+    own["projectLabel"] = json!("Tank PLC");
     own["failure"] = json!({ "kind": "debug_disabled", "endpoint": project, "label": "Cpu" });
     assert_eq!(
         target_of(own),
-        json!({ "endpoint": project, "label": "This project's runtime", "simulator": false })
+        json!({ "endpoint": project, "label": "Tank PLC", "simulator": false })
     );
 }
 

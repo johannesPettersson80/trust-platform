@@ -55,8 +55,9 @@ test("capture Compile and Start in the truST view", async ({ page }, testInfo) =
   await expect(view.locator("#compileIcon.codicon-check")).toBeVisible({ timeout: 7_000 });
   await page.screenshot({ path: compiled, ...FINISHED_ANIMATIONS });
 
-  // Start runs it on the simulator in a debug session, which opens Live Values on the program's values.
-  await view.getByRole("button", { name: "Start" }).click();
+  // Start runs it on the simulator in a debug session, which opens Live Values on the program's values. The controller
+  // bar's Restart also has "start" in its name.
+  await view.getByRole("button", { name: "Start", exact: true }).click();
   await expect(statusBar).toContainText("truST: Simulator running", { timeout: 120_000 });
   const liveValues = await webview(page, "P1.Counter");
   await expect(liveValues.getByText("Running", { exact: true })).toBeVisible({ timeout: 60_000 });

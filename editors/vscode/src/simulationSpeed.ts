@@ -8,6 +8,8 @@ import {
   type RuntimeControlRequestOptions,
 } from "./runtimeControlClient";
 import { projectRequest } from "./projectRequest";
+import { controllerModel } from "./controllerBar";
+import { changeControllerSpeed } from "./controllerActions";
 import {
   resolveRunTargets,
   SIMULATOR_RUNTIME_ID,
@@ -230,21 +232,31 @@ export async function changeSimulationSpeed(context: vscode.ExtensionContext): P
     void vscode.window.showErrorMessage("The simulation speed cannot be read: the truST language server is not running.");
     return;
   }
+  // A runtime that the window connects to takes the speed at once, when its bar's speed row offers a change; the
+  // language server reads it again before it sends the speed (specification 25 §6.1).
+  await controllerModel.refresh();
+  const view = controllerModel.current();
+  if (view?.bar && view.target.owner === "session") {
+    const row = view.bar.speed;
+    if (!row || row.reason) {
+      void vscode.window.showWarningMessage(row?.reason ?? "This runtime has no simulation speed.");
+      return;
+    }
+    const chosen = await chooseSpeed(row.scale ?? 1, offered.speeds);
+    if (!chosen) {
+      return;
+    }
+    const outcome = await changeControllerSpeed(view, chosen.speed);
+    if (outcome.failed) {
+      void vscode.window.showErrorMessage(outcome.message);
+    }
+    announceSpeedChange();
+    return;
+  }
   const snapshot = await runtimeLifecycleService.snapshot();
   const selected = await selectedTarget(context, snapshot);
   const current = (await shownSimulatorSpeed(snapshot, selected)).configured;
-  const pick = await vscode.window.showQuickPick(
-    speedChoices(current, offered.speeds).map((choice) => ({
-      label: choice.label,
-      description: choice.description,
-      detail: choice.detail,
-      speed: choice.speed,
-    })),
-    {
-      title: "Simulation speed",
-      placeHolder: "How fast the simulation runs against the wall clock. 1× is real time.",
-    }
-  );
+  const pick = await chooseSpeed(current, offered.speeds);
   if (!pick) {
     return;
   }
@@ -272,6 +284,22 @@ export async function changeSimulationSpeed(context: vscode.ExtensionContext): P
       `The runtime did not accept ${pick.speed}×: ${message} The saved speed in simulation.toml is kept.`
     );
   }
+}
+
+/** The speed chooser, with `current` marked. */
+function chooseSpeed(current: number, speeds: readonly number[]): Thenable<{ speed: number } | undefined> {
+  return vscode.window.showQuickPick(
+    speedChoices(current, speeds).map((choice) => ({
+      label: choice.label,
+      description: choice.description,
+      detail: choice.detail,
+      speed: choice.speed,
+    })),
+    {
+      title: "Simulation speed",
+      placeHolder: "How fast the simulation runs against the wall clock. 1× is real time.",
+    }
+  );
 }
 
 export function registerSimulationSpeedCommand(context: vscode.ExtensionContext): vscode.Disposable {
