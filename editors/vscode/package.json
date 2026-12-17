@@ -40,6 +40,9 @@
     "onCommand:trust-lsp.plcopen.export",
     "onCommand:trust-lsp.debug.openIoPanel",
     "onCommand:trust-lsp.networkCanvas.open",
+    "onCommand:trust-lsp.computer.install",
+    "onCommand:trust-lsp.computer.update",
+    "onCommand:trust-lsp.computer.remove",
     "onCommand:trust-lsp.controlStudio.open",
     "onCommand:trust-lsp.controlStudio.configure",
     "onCommand:trust-lsp.libraries.open",
@@ -4818,6 +4821,21 @@
         "title": "Open Devices & Connections",
         "category": "truST",
         "icon": "$(circuit-board)"
+      },
+      {
+        "command": "trust-lsp.computer.install",
+        "title": "Install truST on a Computer over SSH…",
+        "category": "truST"
+      },
+      {
+        "command": "trust-lsp.computer.update",
+        "title": "Update truST on a Computer over SSH…",
+        "category": "truST"
+      },
+      {
+        "command": "trust-lsp.computer.remove",
+        "title": "Remove truST from a Computer over SSH…",
+        "category": "truST"
       },
       {
         "command": "trust-lsp.controlStudio.configure",
