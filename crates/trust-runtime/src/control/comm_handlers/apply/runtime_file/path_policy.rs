@@ -104,6 +104,20 @@ pub(super) fn project_sidecar_path(
     Ok(candidate)
 }
 
+/// The path by which `runtime.toml` names `sidecar`, a path that [`project_sidecar_path`] gave
+/// below `project_root`: its segments relative to the project joined by `/` on every system, so
+/// that a project saved on Windows names the same sidecar on Linux and macOS (specification 11,
+/// "Communication apply mutation and security").
+pub(super) fn stored_sidecar_path(project_root: &Path, sidecar: &Path) -> String {
+    sidecar
+        .strip_prefix(project_root)
+        .expect("a sidecar path below the project, as project_sidecar_path gives it")
+        .components()
+        .map(|segment| segment.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// The refusal of a sidecar path that names the project's `runtime.toml`.
 const RUNTIME_TOML_REFUSAL: &str =
     "Sidecar path must not name the project's runtime.toml, which holds the runtime sections.";
@@ -118,3 +132,7 @@ fn names_runtime_toml(relative: &Path) -> bool {
             if name.to_string_lossy().eq_ignore_ascii_case("runtime.toml")
     )
 }
+
+#[cfg(test)]
+#[path = "path_policy_tests.rs"]
+mod tests;

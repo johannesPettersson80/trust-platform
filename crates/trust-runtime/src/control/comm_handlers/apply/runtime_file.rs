@@ -260,11 +260,7 @@ fn apply_opcua_client_protocol(
             )
         }
     };
-    let normalized_config_path = opcua_client_path
-        .strip_prefix(project_root)
-        .expect("project-confined OPC UA client path")
-        .to_string_lossy()
-        .into_owned();
+    let normalized_config_path = path_policy::stored_sidecar_path(project_root, &opcua_client_path);
     params.insert(
         "config_path".to_string(),
         toml::Value::String(normalized_config_path),
@@ -477,11 +473,7 @@ fn apply_ads_protocol(
             )
         }
     };
-    let normalized_config_path = ads_path
-        .strip_prefix(project_root)
-        .expect("project-confined ADS path")
-        .to_string_lossy()
-        .into_owned();
+    let normalized_config_path = path_policy::stored_sidecar_path(project_root, &ads_path);
     params.insert(
         "config_path".to_string(),
         toml::Value::String(normalized_config_path),
