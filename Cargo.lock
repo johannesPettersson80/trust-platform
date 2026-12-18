@@ -8150,6 +8150,7 @@ dependencies = [
  "tracing-subscriber",
  "trust-hir",
  "trust-runtime",
+ "trust-runtime-client",
  "trust-test-support",
 ]
 
@@ -8647,6 +8648,9 @@ dependencies = [
 name = "trust-test-support"
 version = "0.45.0"
 dependencies = [
+ "rustls",
+ "serde_json",
+ "sha2 0.11.0",
  "socket2 0.6.5",
 ]
 

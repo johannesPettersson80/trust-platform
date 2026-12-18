@@ -7,10 +7,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use serde::Serialize;
-use trust_runtime_client::ControlError;
-
-use crate::control::endpoint::socket_client::{self, ConnectFailed};
-use crate::control::ControlEndpoint;
+use trust_runtime_client::{ControlClient, ControlError};
 
 use super::{
     lifecycle_paths, read_control_auth_token, runtime_project_path, FleetManifestRuntime,
@@ -158,33 +155,48 @@ pub fn request_control_with_params(
     }
 }
 
-/// Sends one request over a new connection of the shared control client of a runtime's socket,
-/// with its waits, its response limit and its checks of a response (specification 11, 6.8.1). A
-/// connection that nothing accepts is `Unreachable`, not an error.
+/// Sends one request over a new connection of the one control client, with the waits of the
+/// runtime's endpoint, its response limit and its checks of a response (specification 11, 6.8.0b
+/// and 6.8.1). The endpoint reads as the manifest's validation reads it, a relative `unix://` path
+/// included; a `tls://` endpoint goes to the client as it is written, which reaches the unspecified
+/// address at loopback (6.8.0b). A managed runtime at a `tls://` endpoint is trusted by the sum that truST's known
+/// runtimes record for it. A connection that nothing accepts is `Unreachable`, not an error (spec
+/// 11, section 6.8.0a); any other failed connection, a certificate that is not the runtime's among
+/// them, is an error, so that a stop never takes a runtime that still answers for one that stopped.
 fn exchange_control(
     endpoint: &str,
     auth_token: Option<&str>,
     request_type: &str,
     params: Option<serde_json::Value>,
 ) -> anyhow::Result<ControlExchange> {
-    let endpoint = ControlEndpoint::parse(endpoint).map_err(anyhow::Error::msg)?;
-    let mut client = match socket_client::connect(&endpoint, auth_token) {
+    let endpoint =
+        match crate::control::ControlEndpoint::parse(endpoint).map_err(anyhow::Error::msg)? {
+            crate::control::ControlEndpoint::Tls(_) => {
+                trust_runtime_client::ControlEndpoint::parse(endpoint.trim())
+                    .ok_or_else(|| anyhow::anyhow!("{endpoint} is not a tls endpoint"))?
+            }
+            other => other.client_endpoint(),
+        };
+    let mut client = match ControlClient::open(&endpoint, auth_token, None) {
         Ok(client) => client,
-        Err(error) => {
-            return match error.downcast_ref::<ConnectFailed>() {
-                Some(failed) => Ok(ControlExchange::Unreachable(format!(
-                    "failed to connect to {}: {}",
-                    failed.endpoint, failed.error
-                ))),
-                None => Err(error),
-            };
+        Err(failed) if crate::control::endpoint::nothing_listens(&failed.error) => {
+            return Ok(ControlExchange::Unreachable(format!(
+                "failed to connect to {}: {}",
+                failed.endpoint, failed.error
+            )));
+        }
+        // The client's error stays in the chain, so that a stop asks again after a transport
+        // failure of a runtime that listens (`interrupted_stop_probe`, 6.8.3).
+        Err(failed) => {
+            return Err(anyhow::Error::new(failed.error)
+                .context(format!("connect control endpoint {}", failed.endpoint)));
         }
     };
     let mut request = serde_json::json!({ "type": request_type });
     if let Some(params) = params {
         request["params"] = params;
     }
-    let response = socket_client::exchange(&mut client, &request)?;
+    let response = client.send(&request)?;
     if response
         .get("ok")
         .and_then(serde_json::Value::as_bool)

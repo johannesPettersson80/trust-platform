@@ -1,5 +1,7 @@
 use super::*;
-use crate::control::endpoint::{project_control_endpoint_text, remove_endpoint_file_of};
+use crate::control::endpoint::{
+    project_control_endpoint_text, remove_endpoint_file_of, resolve_client_target, ClientTarget,
+};
 
 struct ConfigUiManagedRuntimeProcess {
     listen: String,
@@ -21,36 +23,17 @@ fn config_ui_lifecycle_manager() -> &'static Mutex<ConfigUiLifecycleManagerState
     CONFIG_UI_LIFECYCLE_MANAGER.get_or_init(|| Mutex::new(ConfigUiLifecycleManagerState::default()))
 }
 
-fn control_endpoint_online(endpoint: &str) -> bool {
-    let trimmed = endpoint.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    if let Some(rest) = trimmed.strip_prefix("tcp://") {
-        let mut socket_addrs = match rest.to_socket_addrs() {
-            Ok(value) => value,
-            Err(_) => return false,
-        };
-        if let Some(addr) = socket_addrs.next() {
-            return std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok();
-        }
-        return false;
-    }
-    #[cfg(unix)]
-    if let Some(path) = trimmed.strip_prefix("unix://") {
-        if path.trim().is_empty() {
-            return false;
-        }
-        return std::os::unix::net::UnixStream::connect(path).is_ok();
-    }
-    false
+/// Whether the runtime's control endpoint accepts a connection of the one control client (spec 11,
+/// 6.8.0b). The endpoint is the one a client would use: the endpoint file, else the configured
+/// endpoint, else the platform default (spec 11, 6.8.0a); a `tls://` runtime is trusted by the sum
+/// that its endpoint file names. The probe connects and sends nothing.
+fn runtime_endpoint_online(root: &Path) -> bool {
+    accepts_connection(resolve_client_target(Some(root), None, None, None))
 }
 
-/// Whether the runtime's control endpoint answers. The endpoint is the one a client would use:
-/// the endpoint file, else the configured endpoint, else the platform default (spec 11, 6.8.0a).
-fn runtime_endpoint_online(runtime: &WorkspaceRuntime) -> bool {
-    project_control_endpoint_text(&runtime.root, runtime.runtime.control_endpoint.as_deref())
-        .is_some_and(|endpoint| control_endpoint_online(&endpoint))
+/// Whether the one control client connects to `target`.
+fn accepts_connection(target: anyhow::Result<ClientTarget>) -> bool {
+    target.is_ok_and(|target| target.open().is_ok())
 }
 
 fn prune_managed_runtime_processes(manager: &mut ConfigUiLifecycleManagerState) {
@@ -78,7 +61,7 @@ fn runtime_lifecycle_item(
         .as_ref()
         .map(|value| value.to_string())
         .unwrap_or_default();
-    let externally_running = runtime_endpoint_online(runtime);
+    let externally_running = runtime_endpoint_online(&runtime.root);
     let (managed, managed_running, pid, started_at_ns, listen) = if let Some(process) = process {
         (
             true,
@@ -192,7 +175,7 @@ pub(super) fn config_ui_runtime_lifecycle_apply(
     })?;
     prune_managed_runtime_processes(&mut guard);
 
-    let externally_running = runtime_endpoint_online(runtime);
+    let externally_running = runtime_endpoint_online(&runtime.root);
     let managed_present = guard.managed.contains_key(runtime_id.as_str());
     let result = match action.as_str() {
         "start" => {

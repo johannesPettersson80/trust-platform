@@ -447,7 +447,7 @@ fn a_launch_on_port_0_connects_to_the_port_its_control_server_bound() {
         .endpoint()
         .clone();
     assert!(
-        matches!(connected, crate::adapter::remote::RemoteEndpoint::Tcp(at) if at == addr),
+        matches!(connected, crate::adapter::remote::RemoteEndpoint::Tcp(ref at) if *at == addr.to_string()),
         "the adapter is connected to {addr}: {connected:?}"
     );
     assert_eq!(

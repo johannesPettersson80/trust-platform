@@ -142,11 +142,16 @@ fn runtime_root_attaches_through_the_endpoint_file_with_its_token() {
     let args = attach_args(json!({"runtimeRoot": project.path()}));
 
     let target = resolve_attach_target(&args, None).expect("resolve attach target");
-    assert_eq!(target.source, EndpointSource::EndpointFile);
-    assert_eq!(target.endpoint_text, format!("tcp://{}", runtime.address));
+    assert_eq!(
+        target.local.as_ref().map(|local| local.source),
+        Some(EndpointSource::EndpointFile)
+    );
+    assert_eq!(target.endpoint_text(), format!("tcp://{}", runtime.address));
 
     let (session, _) = attach_with_env_token(&args, None).expect("attach");
-    assert!(matches!(session.endpoint(), RemoteEndpoint::Tcp(addr) if *addr == runtime.address));
+    assert!(
+        matches!(session.endpoint(), RemoteEndpoint::Tcp(addr) if *addr == runtime.address.to_string())
+    );
     drop(session);
 
     let auth = runtime.finish();
@@ -217,8 +222,11 @@ fn runtime_root_without_an_endpoint_file_uses_the_configured_endpoint_and_token(
     let target = resolve_attach_target(&attach_args(json!({"runtimeRoot": project.path()})), None)
         .expect("resolve attach target");
 
-    assert_eq!(target.source, EndpointSource::Configured);
-    assert_eq!(target.endpoint_text, "tcp://127.0.0.1:9123");
+    assert_eq!(
+        target.local.as_ref().map(|local| local.source),
+        Some(EndpointSource::Configured)
+    );
+    assert_eq!(target.endpoint_text(), "tcp://127.0.0.1:9123");
     assert_eq!(target.auth_token.as_deref(), Some("configured-token"));
 }
 
@@ -238,8 +246,11 @@ fn an_explicit_endpoint_is_used_with_the_project_token() {
     )
     .expect("resolve attach target");
 
-    assert_eq!(target.source, EndpointSource::Explicit);
-    assert_eq!(target.endpoint_text, "tcp://127.0.0.1:9124");
+    assert_eq!(
+        target.local.as_ref().map(|local| local.source),
+        Some(EndpointSource::Explicit)
+    );
+    assert_eq!(target.endpoint_text(), "tcp://127.0.0.1:9124");
     assert_eq!(target.auth_token.as_deref(), Some("configured-token"));
 }
 
@@ -261,4 +272,70 @@ fn an_endpoint_file_whose_runtime_does_not_answer_means_the_runtime_is_not_runni
     assert!(error.starts_with("runtime is not running"), "{error}");
     assert!(error.contains(&address.to_string()), "{error}");
     drop(published);
+}
+
+#[test]
+fn attach_reaches_a_tls_runtime_by_its_endpoint_file_and_refuses_another_certificate() {
+    // Specification 11, 6.8.0b "One control client" and specification 13 attach: the debug adapter
+    // attaches to a runtime at a `tls://` endpoint through the one client, trusting the sum that
+    // the project's endpoint file names, and refuses a runtime that presents another certificate
+    // before a request is written. Wrong behaviour: the adapter's `unsupported endpoint` for
+    // `tls://`, as it refused before, or an attach to any certificate.
+    use trust_test_support::tls_control::{other_sum, runtime_sum, TlsControlRuntime};
+    for (sum, reached) in [(runtime_sum(), true), (other_sum(), false)] {
+        let runtime =
+            TlsControlRuntime::serve(1, |_| json!({"paused": false, "stops": [], "logs": []}));
+        let address: SocketAddr = runtime
+            .endpoint
+            .trim_start_matches("tls://")
+            .parse()
+            .expect("the runtime's address");
+        let project = ScratchProject::new("tls");
+        let published = PublishedEndpoint::publish_certified(
+            project.path(),
+            &ControlEndpoint::Tls(address),
+            Some("file-token"),
+            Some(&sum),
+        )
+        .expect("publish the endpoint file");
+        let args = attach_args(json!({"runtimeRoot": project.path()}));
+        match (reached, attach_with_env_token(&args, None)) {
+            (true, Ok((session, _))) => {
+                assert_eq!(session.endpoint().to_string(), runtime.endpoint);
+                assert_eq!(session.cert_sha256(), Some(sum.as_str()));
+            }
+            (false, Err(error)) => assert!(
+                error.contains(&format!("not the expected {sum}; check the computer")),
+                "{error}"
+            ),
+            (reached, outcome) => panic!("reached {reached}: {:?}", outcome.err()),
+        }
+        let requests = runtime.requests();
+        if reached {
+            assert!(!requests.is_empty(), "attach sends its first requests");
+            assert!(
+                requests
+                    .iter()
+                    .all(|request| request["auth"] == "file-token"),
+                "{requests:?}"
+            );
+        } else {
+            assert!(requests.is_empty(), "no request reaches it: {requests:?}");
+        }
+        drop(published);
+    }
+}
+
+#[test]
+fn attach_takes_a_tls_endpoint_by_host_name() {
+    // Specification 11, 6.8.0b "One control client": no tool refuses an endpoint kind that the
+    // client reaches. An install over SSH records `tls://<computer>:<port>` with the computer's
+    // name, which the attach takes as it is, with the token that VS Code passes. Wrong behaviour:
+    // `unsupported endpoint`, or a host name refused because a runtime's own endpoint takes a
+    // numeric address.
+    let args = attach_args(json!({"endpoint": "tls://plc.example:9901", "authToken": "t"}));
+    let target = resolve_attach_target(&args, None).expect("a tls endpoint by host name");
+    assert_eq!(target.endpoint_text(), "tls://plc.example:9901");
+    assert_eq!(target.auth_token.as_deref(), Some("t"));
+    assert!(target.local.is_none());
 }

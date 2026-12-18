@@ -1,8 +1,7 @@
 //! Remote control client helpers for attach sessions.
 
-use std::io;
-use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -12,11 +11,9 @@ use crate::protocol::{
     EvaluateResponseBody, IoStateEventBody, Scope, Source, StackFrame, Variable,
     VariablesArguments,
 };
-use trust_runtime::control::endpoint::socket_client::{self, ConnectFailed};
 use trust_runtime::control::endpoint::{
-    control_token_from_env, resolve_control_target, ControlTarget, ControlTargetError,
+    control_token_from_env, resolve_client_target, ClientTarget, ControlTargetError,
 };
-use trust_runtime::control::ControlEndpoint;
 
 #[cfg(test)]
 mod client_tests;
@@ -24,26 +21,9 @@ pub(in crate::adapter) mod writes;
 
 type RemoteResult<T> = std::result::Result<T, String>;
 
-#[derive(Debug, Clone)]
-pub enum RemoteEndpoint {
-    Tcp(SocketAddr),
-    #[cfg(unix)]
-    Unix(PathBuf),
-}
-
-impl RemoteEndpoint {
-    pub fn parse(text: &str) -> RemoteResult<Self> {
-        if let Some(rest) = text.strip_prefix("tcp://") {
-            let addr = rest.parse::<SocketAddr>().map_err(|err| err.to_string())?;
-            return Ok(Self::Tcp(addr));
-        }
-        #[cfg(unix)]
-        if let Some(rest) = text.strip_prefix("unix://") {
-            return Ok(Self::Unix(PathBuf::from(rest)));
-        }
-        Err(format!("unsupported endpoint '{text}'"))
-    }
-}
+/// The endpoint of a session: the one control client's, any kind that the client reaches
+/// (specification 11, 6.8.0b "One control client").
+pub use trust_runtime_client::ControlEndpoint as RemoteEndpoint;
 
 #[derive(Debug, Deserialize)]
 struct ControlResponse {
@@ -86,40 +66,77 @@ pub struct RemoteDebugState {
 pub struct RemoteSession {
     endpoint: RemoteEndpoint,
     token: Option<String>,
-    client: ControlClient,
+    /// The certificate sum by which a `tls://` runtime is trusted, when the session was given one:
+    /// the sum that the runtime's endpoint file names. The adapter's other connections to the
+    /// runtime trust the same certificate (specification 11, 6.8.0b).
+    cert_sha256: Option<String>,
+    /// The session's one connection, which [`Self::share`] lends to the adapter's pollers: a
+    /// runtime that serves one client at a time, as a chip does on its serial port or its network
+    /// link, answers them on it (specification 11, 6.8.0b).
+    client: Arc<Mutex<ControlClient>>,
 }
 
 impl RemoteSession {
+    /// Connects to `endpoint` through the one control client; every request carries `token`.
     pub fn connect(endpoint: RemoteEndpoint, token: Option<String>) -> RemoteResult<Self> {
-        let client =
-            ControlClient::connect(&endpoint, token.as_deref(), |error| error.to_string())?;
+        Self::open(endpoint, token, None)
+    }
+
+    /// Connects to `endpoint` as [`Self::connect`] does, trusting a `tls://` runtime by
+    /// `cert_sha256` when there is one (specification 11, 6.8.0b).
+    pub fn open(
+        endpoint: RemoteEndpoint,
+        token: Option<String>,
+        cert_sha256: Option<String>,
+    ) -> RemoteResult<Self> {
+        let client = trust_runtime_client::ControlClient::open(
+            &endpoint,
+            token.as_deref(),
+            cert_sha256.as_deref(),
+        )
+        .map_err(|failed| failed.to_string())?;
         Ok(Self {
             endpoint,
             token,
-            client,
+            cert_sha256,
+            client: Arc::new(Mutex::new(ControlClient(Some(client)))),
         })
     }
 
     /// Connects to a resolved target. Nothing listening at the endpoint file's endpoint or at the
     /// platform default means that the runtime is not running (spec 11, section 6.8.0a).
-    fn connect_target(target: &ControlTarget) -> RemoteResult<Self> {
-        let endpoint = to_remote_endpoint(target.endpoint.clone())?;
-        let client = ControlClient::connect(&endpoint, target.auth_token.as_deref(), |error| {
-            target.connect_error(error)
-        })?;
+    fn connect_target(target: &ClientTarget) -> RemoteResult<Self> {
+        let client = target.open().map_err(|error| error.to_string())?;
         Ok(Self {
-            endpoint,
+            endpoint: target.endpoint.clone(),
             token: target.auth_token.clone(),
-            client,
+            cert_sha256: target.cert_sha256.clone(),
+            client: Arc::new(Mutex::new(ControlClient(Some(client)))),
         })
     }
 
+    /// A session on this session's connection, for the adapter's stop and I/O pollers
+    /// (specification 11, 6.8.0b): each request holds the connection for its own exchange only, so
+    /// that a runtime that serves one client at a time answers the pollers too.
+    #[must_use]
+    pub fn share(&self) -> Self {
+        Self {
+            endpoint: self.endpoint.clone(),
+            token: self.token.clone(),
+            cert_sha256: self.cert_sha256.clone(),
+            client: Arc::clone(&self.client),
+        }
+    }
+
+    #[cfg(test)]
     pub fn endpoint(&self) -> &RemoteEndpoint {
         &self.endpoint
     }
 
-    pub fn token(&self) -> Option<&str> {
-        self.token.as_deref()
+    /// The certificate sum by which the session trusts a `tls://` runtime, when it was given one.
+    #[cfg(test)]
+    pub fn cert_sha256(&self) -> Option<&str> {
+        self.cert_sha256.as_deref()
     }
 
     pub fn debug_state(&mut self) -> RemoteResult<RemoteDebugState> {
@@ -381,8 +398,23 @@ impl RemoteSession {
     }
 
     /// Sends the request `kind` with `params` and reads the runtime's response.
+    ///
+    /// After an exchange that failed, the next request opens a new connection, since a reply that
+    /// came too late may still wait on the old one; the failed request is not sent again
+    /// (specification 11, 6.8.1). A request whose thread panicked leaves the connection to the
+    /// others, which take it as it is.
     fn exchange(&mut self, kind: &str, params: Option<Value>) -> RemoteResult<ControlResponse> {
-        self.client.request(kind, params)
+        let mut connection = self.client.lock().unwrap_or_else(PoisonError::into_inner);
+        if connection.0.is_none() {
+            let client = trust_runtime_client::ControlClient::open(
+                &self.endpoint,
+                self.token.as_deref(),
+                self.cert_sha256.as_deref(),
+            )
+            .map_err(|failed| failed.to_string())?;
+            connection.0 = Some(client);
+        }
+        connection.request(kind, params)
     }
 }
 
@@ -458,14 +490,11 @@ pub(super) fn attach_with_env_token(
 pub(super) fn resolve_attach_target(
     args: &AttachArguments,
     env_token: Option<String>,
-) -> RemoteResult<ControlTarget> {
+) -> RemoteResult<ClientTarget> {
     let explicit = args
         .additional
         .get("endpoint")
-        .and_then(|value| value.as_str())
-        .map(RemoteEndpoint::parse)
-        .transpose()?
-        .map(to_control_endpoint);
+        .and_then(|value| value.as_str());
     let project = args
         .additional
         .get("runtimeRoot")
@@ -477,63 +506,39 @@ pub(super) fn resolve_attach_target(
         .and_then(|value| value.as_str())
         .map(str::to_string)
         .or(env_token);
-    resolve_control_target(project.as_deref(), explicit, token.as_deref()).map_err(|error| {
-        match error {
-            ControlTargetError::NoTarget => "attach requires endpoint or runtimeRoot".to_string(),
-            other => other.to_string(),
+    resolve_client_target(project.as_deref(), explicit, token.as_deref(), None).map_err(|error| {
+        match error.downcast_ref::<ControlTargetError>() {
+            Some(ControlTargetError::NoTarget) => {
+                "attach requires endpoint or runtimeRoot".to_string()
+            }
+            _ => format!("{error:#}"),
         }
     })
 }
 
-fn to_control_endpoint(endpoint: RemoteEndpoint) -> ControlEndpoint {
-    match endpoint {
-        RemoteEndpoint::Tcp(addr) => ControlEndpoint::Tcp(addr),
-        #[cfg(unix)]
-        RemoteEndpoint::Unix(path) => ControlEndpoint::Unix(path),
-    }
-}
-
-fn to_remote_endpoint(endpoint: ControlEndpoint) -> RemoteResult<RemoteEndpoint> {
-    match endpoint {
-        ControlEndpoint::Tcp(addr) => Ok(RemoteEndpoint::Tcp(addr)),
-        // The adapter attaches over a socket of this computer; a runtime at a `tls://` endpoint is
-        // reached by `trust-runtime ctl`, which pins its certificate (specification 11, 6.8.0b).
-        ControlEndpoint::Tls(_) => Err(format!("unsupported endpoint '{endpoint}'")),
-        #[cfg(unix)]
-        ControlEndpoint::Unix(path) => Ok(RemoteEndpoint::Unix(path)),
-    }
-}
-
-/// The session's connection to a runtime's socket: the shared control client, with its waits, its
-/// response limit and its checks of a response (specification 11, 6.8.1). The reply to
-/// `bytecode.reload` is awaited as long as the runtime may take to answer it, every other reply 750
-/// milliseconds.
+/// The session's connection to a runtime: the one control client, with the waits of the runtime's
+/// endpoint, its response limit and its checks of a response (specification 11, 6.8.0b and
+/// 6.8.1). The reply to `bytecode.reload` is awaited as long as the runtime may take to answer it,
+/// every other reply as long as the endpoint's wait.
+///
+/// `None` after an exchange that failed, until the next request opens a new connection.
 #[derive(Debug)]
-struct ControlClient(socket_client::ControlClient);
+struct ControlClient(Option<trust_runtime_client::ControlClient>);
 
 impl ControlClient {
-    /// Connects to `endpoint`; every request of the connection carries `token`. A failed connection
-    /// is worded by `connect_failed` from the operating system's error, so that a caller can tell a
-    /// runtime that is not running from another failure.
-    fn connect(
-        endpoint: &RemoteEndpoint,
-        token: Option<&str>,
-        connect_failed: impl FnOnce(&io::Error) -> String,
-    ) -> RemoteResult<Self> {
-        socket_client::connect(&to_control_endpoint(endpoint.clone()), token)
-            .map(Self)
-            .map_err(|error| match error.downcast_ref::<ConnectFailed>() {
-                Some(failed) => connect_failed(&failed.error),
-                None => format!("{error:#}"),
-            })
-    }
-
-    /// Sends the request `kind` with `params` and reads the runtime's response.
+    /// Sends the request `kind` with `params` and reads the runtime's response. A failed exchange
+    /// closes the connection.
     fn request(&mut self, kind: &str, params: Option<Value>) -> RemoteResult<ControlResponse> {
-        let response =
-            socket_client::exchange(&mut self.0, &json!({"type": kind, "params": params}))
-                .map_err(|error| format!("{error:#}"))?;
-        serde_json::from_value(response).map_err(|error| error.to_string())
+        let Some(client) = self.0.as_mut() else {
+            return Err("the connection to the runtime is closed".to_string());
+        };
+        match client.send(&json!({"type": kind, "params": params})) {
+            Ok(response) => serde_json::from_value(response).map_err(|error| error.to_string()),
+            Err(error) => {
+                self.0 = None;
+                Err(error.to_string())
+            }
+        }
     }
 }
 

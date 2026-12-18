@@ -74,18 +74,19 @@ fn own_web_server(topology: &Value) -> Option<(String, bool)> {
 
 /// The web server's base URL: `http(s)://<host>:<port>`, the host the listen address's own, or
 /// the control endpoint's when the listen address is `0.0.0.0` or `::`; an IPv6 host in brackets.
+/// `None` when the listen address does not read, or when the control endpoint names no host.
 fn web_address(control_endpoint: &str, listen: &str, tls: bool) -> Option<String> {
     let (listen_host, port) = host_and_port(listen.trim())?;
     let any_host = matches!(listen_host, "0.0.0.0" | "::" | "");
     let host = if any_host {
-        control_host(control_endpoint)
+        control_host(control_endpoint)?
     } else {
-        listen_host
+        listen_host.to_owned()
     };
     let host = if host.contains(':') {
         format!("[{host}]")
     } else {
-        host.to_owned()
+        host
     };
     let scheme = if tls { "https" } else { "http" };
     Some(format!("{scheme}://{host}:{port}"))
@@ -107,16 +108,17 @@ fn host_and_port(listen: &str) -> Option<(&str, &str)> {
     (digits && !host.is_empty() && !port.contains(':')).then_some((host, port))
 }
 
-/// The host of a control endpoint; a local socket or pipe is this machine.
-fn control_host(endpoint: &str) -> &str {
-    let Some(rest) = endpoint.trim().strip_prefix("tcp://") else {
-        return "127.0.0.1";
-    };
-    let host = match rest.strip_prefix('[') {
-        Some(bracketed) => bracketed.split_once(']').map(|(host, _)| host),
-        None => rest.split([':', '/']).next(),
-    };
-    host.filter(|host| !host.is_empty()).unwrap_or("127.0.0.1")
+/// The host of a `tcp://` or `tls://` control endpoint as the client reaches it, a runtime on every
+/// interface at loopback (specification 11, 6.8.0b), or `None` when the endpoint names no host and
+/// port; any other endpoint, a local socket or pipe, is this machine.
+fn control_host(endpoint: &str) -> Option<String> {
+    let endpoint = endpoint.trim();
+    if !(endpoint.starts_with("tcp://") || endpoint.starts_with("tls://")) {
+        return Some("127.0.0.1".to_owned());
+    }
+    let reached =
+        trust_runtime_client::ControlEndpoint::parse(endpoint)?.reached_from_this_computer();
+    reached.host_and_port().map(|(host, _)| host.to_owned())
 }
 
 #[cfg(test)]

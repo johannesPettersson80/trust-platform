@@ -11,10 +11,9 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use trust_devices::texts::controller as texts;
-use trust_runtime::control::endpoint::socket_client::RELOAD_REPLY_WAIT;
 use trust_runtime::deployment::install;
 use trust_runtime::native;
-use trust_runtime_client::{ControlClient, ControlEndpoint};
+use trust_runtime_client::{ControlClient, ControlEndpoint, RELOAD_REPLY_WAIT};
 
 use super::super::run_targets::{decode, non_blank};
 use super::{enabled_control, observe, Target};
