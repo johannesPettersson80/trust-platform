@@ -14,7 +14,8 @@ to specification 07 §2.10. A conversion policy alone cannot choose language
 rules.
 
 The initial tables preserve the existing IEC and CODESYS behavior, including
-the recorded [deviations](../IEC_DEVIATIONS.md). In particular, IEC §6.6.1.4.2
+the recorded [deviations](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md).
+In particular, IEC §6.6.1.4.2
 governs formal binding, §6.6.3.2 governs block members, §6.6.4 governs program
 instances and §6.6.6.6.2 governs inherited interface prototypes. See also 04,
 10 §4.8 and 44 §6 for lifecycle and storage. This organization adds no syntax,
