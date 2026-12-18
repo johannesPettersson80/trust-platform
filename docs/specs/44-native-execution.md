@@ -510,6 +510,8 @@ Toolchain from File" install it at any time.
 
 ## 5. The program image
 
+**Specification 52.** Its step 2 adds the section of the image's needs (RC-42).
+
 ### 5.1 General
 
 The image is one file, `TRSTI001`, little-endian, every section aligned to 8 bytes, at most the
@@ -573,6 +575,8 @@ section's start: the task table's program list (4-byte entry indexes) and the ty
 | 19 | `SERVICES` | no | The service table (§5.14), in an image whose project's `trust.toml` lets a service write variables (specification 48 RU-63). |
 
 ### 5.4 Entry table
+
+**Specification 52.** Its step 2 adds the entries of library code, its operation, exchange and lifecycle (RC-21), and writes their binary contract here first (RC-10).
 
 One 16-byte record per entry point: kind (4: 1 program body, 2 cold-init, 3 warm-init, 4 method for
 tools, 5 exit, 6 change exit, 7 change init, 8 change reinit, 9 change start), index (4: the program
@@ -1509,6 +1513,8 @@ monitoring (§13), the control link and protocol (11 §6.8, 34 PORT-05) and the 
 A chip's firmware composes it as today (specification 34 Appendix H.3 components).
 
 ### 8.2 The kernel interface
+
+**Specification 52.** Its step 2 makes this interface version 10: the system interface's tables, given only to library code outside the scans (RC-10). It writes the binary contract here before its code.
 
 The interface is the `trust-plc-abi` crate: what a module sees of the kernel. It is versioned by
 one integer, raised whenever a record or function below changes; the image header carries it and

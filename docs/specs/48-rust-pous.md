@@ -197,6 +197,8 @@ package with `rust/Cargo.toml` and its sources in `rust/src/`. In a Rust-first p
 project folder itself, `Cargo.toml` and `src/` beside `trust.toml` (§14.1). A project has at most
 one such crate; a project without one has no Rust and builds as today.
 
+**Specification 52.** Its step 2 rewrites RU-06, RU-43 and RU-79 to cover the crates of the libraries a project selects and their locks (RC-20).
+
 **RU-07.** `trust.toml` at the project's root names the crate and the project's Rust settings. In a
 Structured Text project it is optional and holds only `[rust]` and `[services]`; in a Rust-first
 project it is required and holds the configuration too (§14.2). Its schema is Appendix B.
