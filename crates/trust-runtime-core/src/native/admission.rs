@@ -74,6 +74,9 @@ pub enum Refusal {
     },
     /// An entry point the platform cannot reach.
     Entry(u32),
+    /// The image holds library code (specification 44 §8.11), which this kernel does not run yet:
+    /// the kernel interface version 10 brings it (§8.2).
+    LibraryCode,
 }
 
 impl fmt::Display for Refusal {
@@ -121,6 +124,10 @@ impl fmt::Display for Refusal {
                 "insufficient stack: the program needs {needs} bytes, the task stack has {has}"
             ),
             Self::Entry(offset) => write!(f, "the entry point at code offset {offset} cannot be reached"),
+            Self::LibraryCode => write!(
+                f,
+                "the program holds library code, which this runtime does not run: rebuild the project with this release's toolchain"
+            ),
         }
     }
 }
@@ -194,6 +201,11 @@ fn admit_with<'i>(
     .map_err(Refusal::Signature)?;
     image.check_tables().map_err(Refusal::Image)?;
     check_bindings(&image)?;
+    // After step 5, whose checks name their own reasons first: a program whose block families never
+    // ran would run without the code it needs.
+    if image.has_library_code() {
+        return Err(Refusal::LibraryCode);
+    }
     let figure = image.memory_figure();
     if figure.total > device.program_memory {
         return Err(Refusal::Memory {

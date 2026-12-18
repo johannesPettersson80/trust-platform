@@ -368,6 +368,48 @@ fn a_device_names_the_header_before_the_sections() {
     );
 }
 
+/// This kernel does not run library code (specification 44 §8.11), which the kernel interface
+/// version 10 brings: a device refuses an image with library code's tables, whose block families
+/// would never run, and says to rebuild the project. The refusal follows step 5, whose checks name
+/// a broken table first, and an image of a later interface is refused for that at step 2. Catches a
+/// program admitted without the code it needs, and a refusal that hides the reason of another step.
+#[test]
+fn a_device_refuses_library_code_that_it_does_not_run() {
+    let device = device();
+    let all = [SectionId::Families, SectionId::Kinds, SectionId::Instances];
+    // The image with these tables of no record each: their count and the reserved word.
+    let with_tables = |tables: &[SectionId]| {
+        let mut writer = writer_with(0, 100, 50, device.target, output_bit(), 0, 0);
+        for &id in tables {
+            writer.section(id, vec![0; 8]);
+        }
+        writer.finish().unwrap()
+    };
+    let refusal = admit(&with_tables(&all), &device).err();
+    assert_eq!(refusal, Some(Refusal::LibraryCode));
+    assert_eq!(
+        alloc::format!("{}", refusal.unwrap()),
+        "the program holds library code, which this runtime does not run: rebuild the project with \
+         this release's toolchain"
+    );
+    assert_eq!(
+        admit(&with_tables(&all[..1]), &device).err(),
+        Some(Refusal::Image(ImageError::MissingSection(SectionId::Kinds)))
+    );
+    // The header's interface one later, and its CRC over the header and the section table again.
+    let mut later = with_tables(&all);
+    let next = u16::try_from(trust_plc_abi::INTERFACE_VERSION + 1).unwrap();
+    later[18..20].copy_from_slice(&next.to_le_bytes());
+    let table = u32::from_le_bytes(later[116..120].try_into().unwrap()) as usize;
+    let count = u32::from_le_bytes(later[112..116].try_into().unwrap()) as usize;
+    let crc = crate::crc32::checksum(&later[12..table + 16 * count]);
+    later[8..12].copy_from_slice(&crc.to_le_bytes());
+    assert_eq!(
+        admit(&later, &device).err(),
+        Some(Refusal::Interface { image: next })
+    );
+}
+
 /// Specification 44 §10.2, step 2: an image that links another program library is refused with
 /// both hashes, and the message says to rebuild with this release's toolchain; an image that the
 /// tests write links this kernel's. Catches a header whose library is never compared.
