@@ -260,19 +260,17 @@ folder, named in its `trust-lsp.toml` as `[native] crate = "<folder>"`.
 - **Resolution:** the build resolves the whole graph of library crates under specification 14's rules
   for dependencies ("Dependency graph, trust, and lock integrity"). A library that a selected library depends on is
   selected with it, as SysSocket selects Comm.
-- **Sources:** truST's own libraries' crates ship in the toolchain bundle, so a build needs no
-  network (specification 48 §16).
-- **Locks:** truST's own libraries' crates come with their lock in the toolchain bundle, and
-  another library's crate comes with the `Cargo.lock` in its folder.
-  - A project with its own crate locks the whole graph in its `Cargo.lock` (specification 48
-    RU-10).
-  - Without one, the build uses the libraries' locks as they lie, and resolves no version itself. It
-    refuses a graph whose locks disagree on a crate, naming the crate, and the project then adds a
-    crate of its own whose lock settles the graph.
+- **Sources:** a library's crate, truST's own libraries' included, comes with its `Cargo.lock` and
+  the sources of the crates it uses in its folder, so a build needs no network (specification 48
+  RU-91). The crate is versioned and pinned with the library's Structured Text.
+- **Locks:** the build uses the libraries' locks as they lie, and resolves no version itself
+  (specification 48 RU-92). It refuses a graph whose locks disagree on a crate, naming the crate,
+  unless the project's own crate pins it; the project then settles the graph with a crate of its
+  own that depends on that crate at the version it chooses.
 - **Records:** every crate appears in the audit and the image's crate table (specification 44
   §5.12, specification 48 RU-79).
-- **Specification 48** RU-06, RU-43 and RU-79 gain this in step 2: a project without a crate of its
-  own still compiles its libraries' crates.
+- **Specification 48** RU-06, RU-41 to RU-44, RU-79 and RU-90 to RU-92 write this: a project
+  without a crate of its own still compiles its libraries' crates.
 - **Entries:** the build generates entries only for the block families the program instantiates.
   So a program with `Comm.TcpClient` alone links no UDP or server code, and a program without Comm
   links none.
@@ -590,7 +588,8 @@ and that step, so that no specification contradicts this one until the step land
   - §5.1.1's requirements section follows RC-42 (step 2).
 - **42 §4:** `Comm.Link` stays the core's, and its commands reach the drivers (step 5).
 - **44:** §5, §5.4 and §8.2, interface version 10 (step 2).
-- **48:** RU-06, RU-43 and RU-79, the libraries' crates and their locks (step 2).
+- **48:** RU-06, RU-41 to RU-44, RU-79 and RU-90 to RU-92, the libraries' crates, their sources and
+  their lock (step 2, written).
 - **49:**
   - the status's "The runtime" bullet, §2 item 2 and §10 items 1 and 2 (steps 3 and 4);
   - §14, SysSocket's mapping (step 3).
@@ -633,6 +632,16 @@ In plain words, for the owner to read and object to:
     fault at a stop, a restart, a replacement or another step of the lifecycle, such as a start, is
     reported at once, at that step. A fault while an online change is prepared only refuses that
     change.
+13. **A library's Rust code is part of the library,** as its Structured Text is: its crate lies in
+    the library's folder, with its lock and the sources of what it uses, and a project pins it as
+    it pins the library today. So a build of the same project gives the same library code, and a
+    fix to a library reaches a project when the project updates that library, as a vendor's library
+    manager updates a library reference. A truST release changes only the SDK and the kernel under
+    it.
+14. **A library's crate is built by every release that its `trust-plc` requirement accepts,** such
+    as every 0.46 release for `"0.46"`, so a patch release breaks no library.
+15. **When two libraries' locks disagree on a version,** the build refuses and names the crate, and
+    the project settles it with its own crate's lock, as a Rust workspace does.
 
 ## Appendix A — Codex's first review and where it is settled
 
