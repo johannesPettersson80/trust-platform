@@ -73,6 +73,8 @@ name: `modbus-tcp` and `modbus_tcp` are `modbus_tcp`, `modbus-rtu` and `modbus_r
 
 ## 4. The `Comm.Link` block
 
+**Specification 52.** `Comm.Link` stays the core's (RC-06). Its step 5, the drivers' contract, says how its commands reach a driver whose protocol code is library code.
+
 The Comm library (`libraries/comm`) holds the block:
 
 | Member | Kind | Meaning |
