@@ -1348,7 +1348,8 @@ The requirements:
    advances the logical generation.
 3. **Exact admission.** A generation's figure is the exact length of its run, computed by one checked Rust layout
    from the validated image, the target's layout facts and every effective setting that changes the generation's
-   storage, the retain mode among them; an online change uses the installed settings. The native task stack is
+   storage, the retain mode among them, and the safe outputs, for which the output image keeps room past the
+   program's outputs (specification 11 §6.6); an online change uses the installed settings. The native task stack is
    computed and checked separately (specification 44 §8.5). The device computes the figure itself before construction
    and does not trust a figure that an image carries. Construction places the generation in its run and in no other
    storage, and a native test compares the figure with the run that construction used, for every program of the
