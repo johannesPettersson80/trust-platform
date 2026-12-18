@@ -114,7 +114,9 @@ Each step of §10 rewrites the sections it changes in those specifications, befo
   - The operation does the communication work, outside the scans.
   - The exchange moves data between the operation's state and the blocks, at the cycle's exchange
     point.
-  - The lifecycle prepares, stops and carries the library through online change.
+  - The lifecycle stops the library and carries it through online change.
+  - A library whose blocks are links may add a fourth part, the diagnosis of its links (RC-26),
+    which answers a tool's request outside the cycle.
 - **Needs:** what an image requires of a runtime: the system families and their versions, and the
   services (RC-42).
 
@@ -289,9 +291,10 @@ folder, named in its `trust-lsp.toml` as `[native] crate = "<folder>"`.
   are read and before the tasks run (specification 49 §4 item 2). It works through the kernel's
   exchange interface (RC-23). The order of the cycle's phases stays as it is today; each step that
   moves a part keeps its place in that order.
-- **The lifecycle** prepares the library when its program is loaded and starts. It carries it
-  through stop and start, the debugger's hold and online change, by the rules of specification 49
-  (§4 items 6 and 7, §5 items 5 and 6, §6 items 4 and 5), and RC-24.
+- **The lifecycle** carries the library through a stop, a restart, a removal and an online change,
+  by the rules of specification 49 (§4 items 6 and 7, §5 items 5 and 6, §6 items 4 and 5), and
+  RC-24. A start needs no call: the library's state starts at zero, and the operation's first call
+  does what a start needs (specification 44 NX-29).
 
 **Waking the operation.** The kernel also runs an operation in these cases:
 - when its exchange hands it new work, such as a block's first `Enable` or a send request;
@@ -352,9 +355,13 @@ library's own area, laid out by the build. Examples are a connection's handle, i
 timers. That state is not retained, a scan cannot see it, and it counts in the image's memory figure
 (specification 44 §5). The kernel keeps a registry of the handles, by runtime and by installed
 program.
-- **Online change:** the kernel matches a surviving instance by its path, its kind and the endpoint
-  that specification 49 names: the same `Host` and `Port` for a client, and the same `LocalHost`
-  and `Port`, or `LocalPort`, for a server or a UDP socket.
+- **Online change:** the kernel matches a surviving instance by its block family, its kind and its
+  path. The endpoint that specification 49 names then decides, as today, at the first exchange after
+  the change, on the inputs that the change carried into the block: the same `Host` and `Port` for
+  a client, and the same `LocalHost` and `Port`, or `LocalPort`, for a server or a UDP socket, keep
+  the connection, and another closes it (specification 44 NX-29). The block's next call binds its
+  buffers again; only then are its sends taken, its received bytes delivered and its outputs
+  written, and a send already accepted goes on.
   - It prepares the move of the matched handles without touching the running connections.
   - It moves them when the change commits, and closes the handles of instances that are gone after
     the commit.
@@ -382,9 +389,10 @@ library code, so they reach a device only with the library.
 specification 49 §8 item 4 defines, with the same steps, results and cause. So a program without
 Comm carries no diagnosis.
 
-**RC-27. One consistent picture.** The operation and `net` stage what they produce, in order: the
-results for the blocks, the links' states, the events and the traffic. At the exchange point, the
-kernel publishes them as one snapshot: first the socket blocks and their links, then `Comm.Link` is
+**RC-27. One consistent picture.** The operation keeps what it produces in its state, and `net`
+stages the traffic. At the exchange point, the exchange writes the results into the blocks and
+stages the links' states and the events, and the kernel publishes them with the traffic as one
+snapshot (specification 44 NX-28): first the socket blocks and their links, then `Comm.Link` is
 filled. Three things stay as they are today:
 - the limits on what may wait;
 - the debugger's hold, during which nothing is published;
@@ -510,9 +518,9 @@ network and sends nothing.
   as specification 48 RU-60 says.
 - A library fault outside a cycle, at a stop, a restart or a transition of the lifecycle, is
   reported at that boundary. The trace invents no cycle for it.
-- The trace's format stays as it is (specification 48 Appendix C). Step 2 shows that its fault
-  record tells a library fault from a scan fault. If it cannot, step 2 specifies the addition
-  before any code.
+- The trace keeps its format for a program without library code. For a program with library code
+  it is format version 2 (specification 48 Appendix C): its fault record tells a library fault from
+  a scan fault, and it keeps the tables that name the library, the block and the instance.
 
 ## 9. Sizes
 

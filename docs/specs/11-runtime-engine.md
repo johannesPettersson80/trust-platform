@@ -2629,7 +2629,10 @@ execution model, not an IEC deviation.
 - The scan thread publishes the active-execution deadline of the cycle it is
   running and withdraws it when the cycle ends. A debugger hold suspends the
   deadline exactly as it suspends the watchdog, so operator dwell time never
-  counts.
+  counts. The scan thread publishes a deadline the same way for each call of
+  library code that it makes outside a cycle, and the runtime's communication
+  worker for each call it makes; a hold suspends neither (specification 44
+  NX-33).
 - The supervisor checks the published deadline at least every
   `clamp(timeout / 4, 1 ms, 100 ms)`. A cycle still running one check interval
   after its deadline is hung. The supervisor then sets the resource to Faulted,
@@ -4517,9 +4520,13 @@ as the image's file table names it, and `"line"`, the statement's first line, fo
 runtime names it from the image's statement, symbol and file tables when it replies. A fault
 from outside the program, such as a watchdog's, a fault of an image without a statement table
 (a release image, specification 44 §13.2), and a fault of an image that a restart or an online
-change has replaced name no place. The `runtime_fault` line of `trust-runtime run`'s log names
-the same place with the same members, `pou`, `file` and `line`, beside its `error` and
-`time_ms`.
+change has replaced name no place. A fault of library code (specification 44 §8.11, NX-32)
+names its place, in a release image too, by `"library"`, the library's name, `"family"`, the
+block family's name, and `"part"`, `exchange`, `operation` or `lifecycle`, and for a
+fault that concerns an instance by `"block"`, its type, and `"instance"`, its path, in place of
+`pou`, `file` and `line`. The `runtime_fault` line of `trust-runtime run`'s log names
+the same place with the same members, `pou`, `file` and `line`, or a library fault's `library`,
+`family`, `part`, `block` and `instance`, beside its `error` and `time_ms`.
 
 The event store keeps the newest `runtime.events.capacity` events, 1,000 when
 the project sets none on a computer; a device without an operating system takes
