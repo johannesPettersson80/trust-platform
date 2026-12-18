@@ -6,6 +6,35 @@ in `IEC_DECISIONS.md`; PLCopen profile decisions belong in
 `PLCOPEN_DECISIONS.md`. Product behavior recorded here MUST NOT be copied to an
 IEC or PLCopen deviation log merely because truST owns the behavior.
 
+## 2026-12-17 - Warm and cold restart in the side panel's title menu
+
+- Area: VS Code side panel, controller bar
+- Decision:
+  - The controller bar's toolbar keeps the places that the owner approved on 13 and 14 December 2026:
+    Compile, Start or Stop, Debug, and Download or Online Change. The language server's Restart menu,
+    `Warm restart` and `Cold restart`, is in the side panel's title menu (More Actions) as
+    `Warm Restart` and `Cold Restart`. Both are disabled while Restart is not available, and the
+    Command Palette does not offer them: a lifecycle action's route is the side panel
+    (specification 25 §1.2).
+  - Each asks the language server's confirmation, which names the target and what the restart resets,
+    and then sends `restart` with its mode, which starts the program again (specification 34
+    STATE-08). Before, a cold start was reachable only as `trust-runtime ctl restart cold`.
+- Authority:
+  - `docs/specs/25-vscode-product-contract.md` §1.2, §5.1 and §6.1
+- Reason:
+  - The owner, 17 December 2026: "Do whats most professional and compare to other vendors".
+  - CODESYS has Reset Warm, Reset Cold and Reset Origin in its Online menu and Start in its Debug
+    menu; each reset asks "whether you really want to execute the command" and leaves the application
+    in STOP until Start (CODESYS help, "Resetting Applications",
+    https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_reset_application.html,
+    and https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_cmd_reset_cold.html).
+  - TwinCAT 3 has Reset cold in its PLC menu and in its PLC toolbar options, where Start and Stop are
+    too; "A query appears, asking if you really want to execute the command" (Beckhoff Infosys,
+    https://infosys.beckhoff.com/content/1033/tc3_plc_intro/2527625355.html).
+  - Both keep a reset a separate command that asks first. The side panel's toolbar is narrow, and its
+    places are the owner's approved design, so the restarts take VS Code's place for a view's further
+    commands, its title menu, as CODESYS keeps its resets in a menu.
+
 ## 2026-10-24 - Compiled programs replace the bytecode engine
 
 - Area: Runtime execution, project build, and tooling

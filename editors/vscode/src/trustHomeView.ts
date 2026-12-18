@@ -304,8 +304,9 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Performs the bar's control `id` and shows its outcome under the bar. */
-  private async control(id: string): Promise<void> {
+  /** Performs the bar's control `id` and shows its outcome under the bar: a button's, or a restart of the side panel's
+   * title menu. */
+  async control(id: string): Promise<void> {
     this.controlMessage = undefined;
     await this.render();
     this.show(await performControl(this.context, id, this.hooks()));
@@ -690,6 +691,13 @@ export function registerTrustHome(context: vscode.ExtensionContext): void {
       newDiagramMenu()
     )
   );
+  // The bar's Restart menu in the side panel's title menu, as CODESYS has its resets in its Online menu (specification
+  // 25 §6.1): available exactly when the language server's Restart is.
+  context.subscriptions.push(
+    vscode.commands.registerCommand("trust-lsp.controller.warmRestart", () => provider.control("warmRestart")),
+    vscode.commands.registerCommand("trust-lsp.controller.coldRestart", () => provider.control("coldRestart")),
+    controllerModel.onDidChange(updateRestartAvailable)
+  );
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(
       TrustHomeProvider.viewType,
@@ -842,4 +850,17 @@ function makeNonce(): string {
     nonce += chars.charAt(Math.floor(Math.random() * chars.length));
   }
   return nonce;
+}
+
+/** Whether Warm Restart and Cold Restart can run, as their context key last said; unset, it is false. */
+let restartAvailable = false;
+
+/** Sets whether Warm Restart and Cold Restart can run, when it changed: the language server's Restart of the selected
+ * target's bar. */
+function updateRestartAvailable(): void {
+  const available = controllerModel.current()?.bar?.restart.enabled === true;
+  if (available !== restartAvailable) {
+    restartAvailable = available;
+    void vscode.commands.executeCommand("setContext", "trust-lsp.controller.restartAvailable", available);
+  }
 }

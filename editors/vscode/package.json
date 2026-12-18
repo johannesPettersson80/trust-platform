@@ -4905,6 +4905,18 @@
         "icon": "$(type-hierarchy)"
       },
       {
+        "command": "trust-lsp.controller.warmRestart",
+        "title": "Warm Restart",
+        "category": "truST",
+        "enablement": "trust-lsp.controller.restartAvailable"
+      },
+      {
+        "command": "trust-lsp.controller.coldRestart",
+        "title": "Cold Restart",
+        "category": "truST",
+        "enablement": "trust-lsp.controller.restartAvailable"
+      },
+      {
         "command": "trust-lsp.statechart.new",
         "title": "New UML Statechart",
         "category": "truST"
@@ -4995,6 +5007,14 @@
           "when": "false"
         },
         {
+          "command": "trust-lsp.controller.warmRestart",
+          "when": "false"
+        },
+        {
+          "command": "trust-lsp.controller.coldRestart",
+          "when": "false"
+        },
+        {
           "command": "trust-lsp.debug.start",
           "when": "false"
         },
@@ -5026,6 +5046,16 @@
           "group": "navigation@1"
         },
         {
+          "command": "trust-lsp.controller.warmRestart",
+          "when": "view == trust.home",
+          "group": "1_runtime@1"
+        },
+        {
+          "command": "trust-lsp.controller.coldRestart",
+          "when": "view == trust.home",
+          "group": "1_runtime@2"
+        },
+        {
           "command": "trust-lsp.visual.newDiagram",
           "when": "view == trust.home",
           "group": "2_modification@1"
@@ -5046,6 +5076,11 @@
         }
       ]
     },
+    "breakpoints": [
+      {
+        "language": "structured-text"
+      }
+    ],
     "debuggers": [
       {
         "type": "structured-text",
