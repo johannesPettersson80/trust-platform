@@ -14,6 +14,7 @@ import { projectRequest } from "./projectRequest";
 import { getControlAuthToken } from "./runtimeAuth";
 import { resolveProjectConnection } from "./runtimeConnection";
 import { runtimeLifecycleService, type RuntimeLifecycleResult } from "./runtimeLifecycle";
+import { getSelectedRuntimeId } from "./selectedRuntime";
 import { ensureToolchain } from "./toolchain";
 
 // What a control of the controller bar does (specification 25 §6.1). The language server decides whether it is
@@ -59,12 +60,28 @@ function controls(bar: ControllerBar): ControllerControl[] {
 export async function performControl(
   context: vscode.ExtensionContext,
   id: string,
-  hooks: ControlHooks
+  hooks: ControlHooks,
+  shown = controllerModel.current()
 ): Promise<ControlOutcome | undefined> {
-  // A control acts on the target as it is now: the bar is read again first (§6.1).
+  // Keep the click bound to the target that drew the control (§6.1), even across a
+  // confirmation. The Simulator's Stop is a local dispatch to the launch Rust named.
+  const selection = shown?.selectionId ?? getSelectedRuntimeId();
+  if (selection !== getSelectedRuntimeId()) return undefined;
+  if (id === "stop" && shown?.target.owner === "simulator") {
+    const stop = shown.bar?.stop;
+    const sessionId = shown.targets.selected.controller?.simulatorSessionId;
+    if (!stop?.enabled || !sessionId) {
+      return { message: stop?.reason ?? shown.error ?? "The Simulator session has ended.", failed: true };
+    }
+    const result = await runtimeLifecycleService.stopSimulatorSession(sessionId);
+    return result.ok ? undefined : { message: result.failure.message, failed: true };
+  }
   await controllerModel.refresh();
   const view = controllerModel.current();
-  if (!view?.bar) {
+  if (selection !== getSelectedRuntimeId() || (shown && shown.targets.selected.id !== view?.targets.selected.id)) {
+    return undefined;
+  }
+  if (view?.error || !view?.bar) {
     return view?.error ? { message: view.error, failed: true } : undefined;
   }
   let control = controls(view.bar).find((candidate) => candidate.id === id);
@@ -84,6 +101,7 @@ export async function performControl(
   if (control.confirm && !(await hooks.confirm(control.confirm, control.label))) {
     return undefined;
   }
+  if (selection !== getSelectedRuntimeId()) return undefined;
   const outcome = await perform(context, view, control, control.confirm !== undefined, hooks);
   await controllerModel.refresh();
   return outcome;
@@ -265,10 +283,6 @@ async function own(
   if (target.owner === "simulator") {
     if (control.id === "start") {
       return hooks.startSimulator();
-    }
-    if (control.id === "stop") {
-      const result = await runtimeLifecycleService.stopRuntime();
-      return result.ok ? undefined : { message: result.failure.message, failed: true };
     }
     return undefined;
   }

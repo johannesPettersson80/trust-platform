@@ -70,12 +70,23 @@ pub(super) fn window_connection(
     endpoint: Option<&str>,
     project_endpoint: Option<&str>,
 ) -> Option<(String, Option<String>)> {
+    window_link(state, mode, endpoint, project_endpoint)
+        .map(|connection| (connection.endpoint, connection.auth_token))
+}
+
+/// The same connection with its generation, for discarding late running-value replies.
+pub(super) fn window_link(
+    state: &ServerState,
+    mode: Option<&str>,
+    endpoint: Option<&str>,
+    project_endpoint: Option<&str>,
+) -> Option<crate::state::controller::Connection> {
     if mode != Some("online") {
         return None;
     }
     let target = non_blank(endpoint).or_else(|| non_blank(project_endpoint))?;
     let connection = state.controller.connection.read().clone()?;
-    (connection.endpoint == target).then_some((connection.endpoint, connection.auth_token))
+    (connection.endpoint == target).then_some(connection)
 }
 
 /// The window's connection to `target`, if it has one.

@@ -2,11 +2,10 @@ import * as assert from "assert";
 import * as vscode from "vscode";
 
 import type { ProjectAnswer } from "../../projectRequest";
-import { RunningValues, type RunningValuesAnswer, type RunningValuesStatus } from "../../runningValues";
+import { frameTracker, RunningValues, type RunningValuesAnswer, type RunningValuesStatus } from "../../runningValues";
 
-// Running values in the editor (specification 14 §7.1.3): while the window is connected and no debug session runs, the
-// active Structured Text editor asks the language server for its visible lines at Live Values' pace and draws each
-// answered text after its variable; it asks nothing otherwise, and clears what it drew when it stops or the text changes.
+// Running decorations (specification 14 §7.1.3) follow the visible source while its PLC runs.
+// They yield to the debugger's frame at a stop and discard late reads across lifecycle events.
 
 const CONNECTED: RunningValuesStatus = {
   runtimeMode: "online",
@@ -80,8 +79,8 @@ suite("Running values", () => {
     assert.deepStrictEqual(drawn[drawn.length - 1].values, [], "a stop clears what was drawn");
   });
 
-  // Catches values read during a debug session, whose inline values are the stopped frame's, or without Connect.
-  test("asks nothing while debugging, without the connection, with inline values off or for another language", async () => {
+  // Catches a request while the debugger frame owns the inline values or no connection exists.
+  test("asks nothing while paused, without the connection, with inline values off or for another language", async () => {
     const source = await openSource();
     const text = await openSource("plaintext");
     const { running, asked } = harness();
@@ -111,5 +110,125 @@ suite("Running values", () => {
     await answer();
     assert.strictEqual(drawn.length, drawnBefore, "the answer to the text before the edit is not drawn");
     running.stop();
+  });
+
+  test("a running launch is monitored and a paused frame suppresses late replies until Continue", async () => {
+    const source = await openSource();
+    const { running, asked, drawn, answer } = harness();
+    const controller = {
+      owner: "simulator" as const,
+      process: "running",
+      expected: { state: "running", held: false },
+      simulatorSessionId: "launch-2",
+      session: { id: "launch-2", request: "launch", controlEndpoint: "tcp://127.0.0.1:3100" },
+    };
+    const status = { runtimeMode: "simulate", endpoint: "", controller };
+    const tracker = frameTracker((held) => running.follow(status, source, held));
+    try {
+      running.follow(status, source, false);
+      await wait(20);
+      assert.deepStrictEqual((asked[0] as { controller: object }).controller, controller);
+      await answer();
+      assert.strictEqual(drawn[0].values.length, 1);
+      await wait(20);
+      tracker.onDidSendMessage?.({ type: "event", event: "stopped", body: { reason: "breakpoint" } });
+      assert.deepStrictEqual(drawn[1].values, [], "the paused frame owns inline values");
+      await answer();
+      tracker.onDidSendMessage?.({ type: "response", command: "continue", success: false });
+      await wait(20);
+      assert.strictEqual(drawn.length, 2, "a late answer cannot paint over a breakpoint");
+      assert.strictEqual(asked.length, 2, "nothing is read while stopped");
+      tracker.onDidSendMessage?.({ type: "response", command: "continue", success: true });
+      await wait(20);
+      await answer();
+      assert.strictEqual(drawn[2].values.length, 1, "Continue resumes monitoring");
+    } finally {
+      running.stop();
+    }
+  });
+
+  test("Live Values focus keeps the visible source, closing or replacing it drops pending draws", async () => {
+    const other = await openSource("plaintext");
+    const source = await openSource();
+    const { running, drawn, answer } = harness();
+    try {
+      running.followVisible(CONNECTED, source, [source], false);
+      await wait(20);
+      running.followVisible(CONNECTED, undefined, [source], false);
+      await answer();
+      assert.strictEqual(drawn[0].editor, source);
+      assert.strictEqual(drawn[0].values.length, 1);
+      await wait(20);
+      running.followVisible(CONNECTED, undefined, [], false);
+      assert.deepStrictEqual(drawn[1].values, [], "closing the visible file clears its decorations");
+      running.followVisible(CONNECTED, source, [source], false);
+      await answer();
+      assert.strictEqual(drawn.length, 2, "the previous view must not paint after reopening");
+      await wait(20);
+      running.followVisible(CONNECTED, other, [source, other], false);
+      await answer();
+      assert.strictEqual(drawn.length, 2, "an unrelated editor must not inherit running values");
+    } finally {
+      running.stop();
+    }
+  });
+
+  test("persisting the same selection drops old draws and resumes without another controller event", async () => {
+    const source = await openSource();
+    const { running, asked, drawn, answer } = harness();
+    const changed = new vscode.EventEmitter<void>();
+    let selected: RunningValuesStatus | undefined = CONNECTED;
+    const follow = () => running.follow(selected, source, false);
+    const watch = running.watchSelection(changed.event, follow);
+    try {
+      follow();
+      await wait(20);
+      await answer();
+      await wait(20);
+      changed.fire();
+      assert.deepStrictEqual(drawn[1].values, [], "the notification clears old annotations immediately");
+      await answer();
+      assert.strictEqual(drawn.length, 2, "the invalidated answer was dropped");
+      await wait(20);
+      await answer();
+      assert.strictEqual(drawn[2].values.length, 1, "the same view resumed monitoring");
+      selected = undefined;
+      changed.fire();
+      const stopped = asked.length;
+      await wait(20);
+      assert.strictEqual(asked.length, stopped, "a different target waits for its own controller view");
+    } finally {
+      watch.dispose();
+      changed.dispose();
+      running.stop();
+    }
+  });
+
+  test("replacing the attached session on the same endpoint invalidates its outstanding answer", async () => {
+    const source = await openSource();
+    const { running, drawn, answer } = harness();
+    const attached = (id: string): RunningValuesStatus => ({
+      ...CONNECTED,
+      windowConnection: false,
+      controller: {
+        owner: "session",
+        endpoint: CONNECTED.endpoint,
+        expected: { connected: true, state: "running", held: false, runtimeId: "line-3" },
+        session: { id, request: "attach", endpoint: CONNECTED.endpoint },
+      },
+    });
+    try {
+      running.follow(attached("first"), source, false);
+      await wait(20);
+      running.follow(attached("second"), source, false);
+      await wait(20);
+      await answer();
+      assert.strictEqual(drawn.length, 0, "an old session must not paint over a newer one");
+      await answer();
+      assert.strictEqual(drawn.length, 1);
+      assert.strictEqual(drawn[0].values.length, 1, "a running attach still shows values");
+    } finally {
+      running.stop();
+    }
   });
 });

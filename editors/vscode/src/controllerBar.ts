@@ -87,6 +87,8 @@ export interface ControllerTarget {
 /** The selected target, the facts the bar was read from, and the bar or why there is none. */
 export interface ControllerView {
   readonly targets: RunTargets;
+  /** Selection at the time of this read, including a stored id that fell back to the Simulator. */
+  readonly selectionId?: string;
   readonly target: ControllerTarget;
   readonly bar?: ControllerBar;
   /** What the bar was drawn from: a control acts only on the target it was drawn for. */
@@ -188,29 +190,40 @@ class ControllerModel {
 
   /** Reads the selection, the target's facts and its bar again; reads asked for while one runs come to one more. */
   refresh(): Promise<void> {
-    return this.refreshes.request(async () => {
+    this.refreshes.invalidate();
+    return this.refreshes.request(async ({ isCurrent }) => {
       const context = this.context;
       if (!context) {
         return;
       }
+      const selectionId = getSelectedRuntimeId();
       const snapshot = await runtimeLifecycleService.snapshot();
       const targets = await resolveRunTargets({
         snapshot: toModelSnapshot(snapshot),
         managed: await listManagedRuntimes(context),
-        selectedId: getSelectedRuntimeId(),
+        selectedId: selectionId,
       });
-      this.show(await this.read(targets, await this.target(targets)));
+      if (!isCurrent()) return;
+      const target = await this.target(targets);
+      if (!isCurrent()) return;
+      const view = targets.error
+        ? this.failed({ targets, target, selectionId }, snapshot.simulatorSessionId, targets.error)
+        : await this.read(targets, target, selectionId);
+      if (isCurrent()) this.show(view);
     });
   }
 
   /** Reads the bar of the target that the newest view shows again: what the extension knows of it changes only by the
    * events that `refresh` follows, the target's state by itself. */
   private followUp(): Promise<void> {
-    return this.refreshes.request(async () => {
-      const latest = this.latest;
-      if (latest) {
-        this.show(await this.read(latest.targets, latest.target));
-      }
+    // A tick never queues behind a read. Otherwise consecutive slow reads can keep the
+    // coordinator draining forever, or overwrite the session-ended update.
+    const latest = this.latest;
+    if (this.refreshes.busy || !latest) return Promise.resolve();
+    if (latest.error) return this.refresh();
+    return this.refreshes.request(async ({ isCurrent }) => {
+      const view = await this.read(latest.targets, latest.target, latest.selectionId);
+      if (isCurrent()) this.show(view);
     });
   }
 
@@ -224,15 +237,25 @@ class ControllerModel {
     }
   }
 
-  private async read(targets: RunTargets, target: ControllerTarget): Promise<ControllerView> {
+  private async read(targets: RunTargets, target: ControllerTarget, selectionId?: string): Promise<ControllerView> {
     const answer = await projectRequest<{ bar: ControllerBar; expected: unknown }>(
       CONTROLLER,
       { action: "controller", ...target },
       { wait: false }
     );
-    return answer.ok
-      ? { targets, target, bar: answer.bar, expected: answer.expected }
-      : { targets, target, error: answer.error };
+    if (answer.ok) return { targets, target, selectionId, bar: answer.bar, expected: answer.expected };
+    return this.failed({ targets, target, selectionId }, targets.selected.controller?.simulatorSessionId, answer.error);
+  }
+
+  /** Keep the last Rust controls only for the same live launch. Its Stop ends that session
+   * locally. Every controller request still goes through a fresh read and the server's checks. */
+  private failed(view: ControllerView, sessionId: string | undefined, error: string): ControllerView {
+    const previous = this.latest;
+    if (sessionId && previous?.selectionId === view.selectionId &&
+      previous?.targets.selected.controller?.simulatorSessionId === sessionId) {
+      return { ...previous, error };
+    }
+    return { ...view, error };
   }
 
   /** What the extension knows of the selected target. */
@@ -241,7 +264,8 @@ class ControllerModel {
     const owner = selected.controller?.owner ?? "simulator";
     const endpoint = selected.controller?.endpoint ?? undefined;
     const process = selected.controller?.process ?? undefined;
-    const folder = runtimeLifecycleService.runtimeConfigTarget()?.fsPath;
+    const launch = owner === "simulator" ? runtimeLifecycleService.getSimulatorSession() : undefined;
+    const folder = (launch?.workspaceFolder?.uri ?? runtimeLifecycleService.runtimeConfigTarget())?.fsPath;
     const workspace = folder ? vscode.workspace.getWorkspaceFolder(vscode.Uri.file(folder)) : undefined;
     const session = owner === "simulator" ? undefined : debugSessionAt(endpoint);
     // A managed runtime's token was stored when it started, and a debug session's is the one it attached with; a
@@ -271,7 +295,8 @@ class ControllerModel {
 
   /** Follows a target that runs or is connected, as an online view follows a controller; stops for any other. */
   private followWhileLive(view: ControllerView): void {
-    const live = view.bar !== undefined && (view.bar.tone !== "neutral" || view.bar.session?.id === "disconnect");
+    const live = view.error !== undefined ||
+      (view.bar !== undefined && (view.bar.stop.enabled || view.bar.tone !== "neutral" || view.bar.session?.id === "disconnect"));
     if (live && this.follow === undefined) {
       this.follow = setInterval(() => void this.followUp(), FOLLOW_MS);
     } else if (!live) {

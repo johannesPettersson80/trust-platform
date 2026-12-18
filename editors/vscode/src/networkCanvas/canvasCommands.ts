@@ -48,6 +48,7 @@ export interface CanvasTopologyRequest extends CanvasGatheredReports {
   readonly discovered: readonly unknown[];
   /** The local simulator as the extension's lifecycle reports it. */
   readonly simulator?: {
+    readonly simulator_session_id?: string;
     readonly running: boolean;
     readonly runtime_state: string;
     readonly starting: boolean;

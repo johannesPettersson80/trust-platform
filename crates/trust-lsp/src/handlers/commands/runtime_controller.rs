@@ -274,6 +274,15 @@ pub(super) fn answer(state: &ServerState, argument: Value) -> Result<Value, Stri
     let observed = observe(state, &target)?;
     let mut bar = bar(&facts(&target, &observed));
     with_saved_speed(&mut bar, &target);
+    // A missing status cannot take away Stop of a launch. Tell the operator about the read
+    // while the controller bar keeps following the session.
+    if observed.owner == Owner::Simulator
+        && process(target.process.as_deref()) == Process::Running
+        && observed.status.is_none()
+        && reach(state, &target).endpoint.is_some()
+    {
+        bar.next = Some(texts::STATUS_UNAVAILABLE.to_owned());
+    }
     Ok(json!({ "ok": true, "bar": bar, "expected": observed.expected() }))
 }
 

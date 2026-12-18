@@ -1,13 +1,6 @@
-//! Running values without a debug session (specification 14 §7.1.3): the values that the running
-//! program holds of the variables that the visible part of a Structured Text source names, read
-//! over the window's connection with the token that Connect authenticated with, as CODESYS and
-//! TwinCAT monitor a source after Login without a debugger. The variables and their paths are
-//! `trust_ide::running_values`'; one `variables.read` reads them (specification 11 §6.8.1).
-//!
-//! - `runningValues` `{ uri, range, runtimeMode, endpoint, projectEndpoint }`: `{ ok: true,
-//!   connected: false }` when the window is not connected to the target; else `{ ok: true,
-//!   connected: true, values }`, each a `range` and its `text`, or `{ ok: true, connected: true,
-//!   failure }`, the failed read's kind and message.
+//! Running values (specification 14 §7.1.3). The selected controller determines which link may
+//! read a visible source. The program and its scan state come from one `variables.read`.
+//! A held frame has its own inline provider. No credentials leave the language server in an answer.
 
 use std::time::Duration;
 
@@ -19,7 +12,7 @@ use trust_ide::running_values::{running_targets, RunningTarget, Shown};
 use trust_runtime::runtime_core::value::st_literal;
 use trust_runtime::value as iec;
 
-use super::live_io::window_connection;
+use super::live_io::window_link;
 use super::run_targets::connect::failure_json;
 use super::run_targets::decode;
 use super::run_targets::request::{send, Outcome};
@@ -38,7 +31,7 @@ const CONNECTION_LOST: &str = "The running values lost the connection to the run
 
 /// The arguments of `runningValues`: the source's visible lines and the target as the runtime
 /// settings name it.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Args {
     uri: Url,
@@ -49,17 +42,121 @@ struct Args {
     endpoint: Option<String>,
     #[serde(default)]
     project_endpoint: Option<String>,
+    controller: Option<Controller>,
+}
+
+/// The controller bar's selected target and its last observation (§25.6.1), plus the debug
+/// session currently driving the editor. A launch never supplies its own token to this command.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Controller {
+    owner: String,
+    endpoint: Option<String>,
+    process: Option<String>,
+    auth_token: Option<String>,
+    expected: Value,
+    simulator_session_id: Option<String>,
+    session: Option<Session>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Session {
+    id: String,
+    request: String,
+    endpoint: Option<String>,
+    control_endpoint: Option<String>,
+}
+
+/// Include the connection generation: a disconnect and a new connection to the same endpoint
+/// while the read was outstanding must invalidate its answer.
+#[derive(PartialEq, Eq)]
+struct Link {
+    endpoint: String,
+    token: Option<String>,
+    connection: Option<u64>,
+}
+
+fn link(state: &ServerState, args: &Args) -> Option<Link> {
+    let endpoint = args
+        .endpoint
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| args.project_endpoint.as_deref().map(str::trim));
+    if let Some(target) = &args.controller {
+        let expected = &target.expected;
+        if expected["state"] != "running" || expected["held"] != false {
+            return None;
+        }
+        let selected = target.endpoint.as_deref().map(str::trim);
+        if target.owner == "simulator" {
+            let session = target.session.as_ref()?;
+            if target.process.as_deref() != Some("running")
+                || session.id.is_empty()
+                || target.simulator_session_id.as_ref() != Some(&session.id)
+                || session.request != "launch"
+            {
+                return None;
+            }
+            let source = args.uri.to_file_path().ok()?;
+            let control = state.simulator_controls().for_document(&source)?;
+            if session.control_endpoint.as_ref() != Some(&control.endpoint)
+                || selected.is_some_and(|name| name != control.endpoint)
+                || endpoint.is_some_and(|name| !name.is_empty() && name != control.endpoint)
+            {
+                return None;
+            }
+            return Some(Link {
+                endpoint: control.endpoint,
+                token: Some(control.auth_token),
+                connection: None,
+            });
+        }
+        let name = selected.filter(|name| !name.is_empty())?;
+        if endpoint != Some(name)
+            || target.session.as_ref().is_some_and(|session| {
+                session.request != "attach" || session.endpoint.as_deref() != Some(name)
+            })
+        {
+            return None;
+        }
+        if target.owner == "managed" && target.process.as_deref() == Some("running") {
+            let token = target.auth_token.as_deref()?.trim();
+            return (!token.is_empty()).then(|| Link {
+                endpoint: name.to_owned(),
+                token: Some(token.to_owned()),
+                connection: None,
+            });
+        }
+        if target.owner != "session" || expected["connected"] != true {
+            return None;
+        }
+    }
+    // A window connection is the only link available to an older editor that supplied no
+    // controller. A bare online endpoint is never sufficient.
+    let kept = window_link(
+        state,
+        args.runtime_mode.as_deref(),
+        args.endpoint.as_deref(),
+        args.project_endpoint.as_deref(),
+    )?;
+    if args.controller.as_ref().is_some_and(|target| {
+        target.expected["runtimeId"].as_str() != Some(kept.runtime_id.as_str())
+    }) {
+        return None;
+    }
+    Some(Link {
+        endpoint: kept.endpoint,
+        token: kept.auth_token,
+        connection: Some(kept.id),
+    })
 }
 
 /// `runningValues`: the running values of the variables that `range` of the source `uri` names.
 pub(super) fn read(state: &ServerState, argument: Value) -> Result<Value, String> {
     let args: Args = decode(argument)?;
-    let Some((endpoint, token)) = window_connection(
-        state,
-        args.runtime_mode.as_deref(),
-        args.endpoint.as_deref(),
-        args.project_endpoint.as_deref(),
-    ) else {
+    let Some(selected) = link(state, &args) else {
         return Ok(json!({ "ok": true, "connected": false }));
     };
     let document = state
@@ -74,7 +171,11 @@ pub(super) fn read(state: &ServerState, argument: Value) -> Result<Value, String
         }),
         _ => Vec::new(),
     };
-    Ok(match read_values(&endpoint, token.as_deref(), &targets) {
+    let result = read_values(&selected.endpoint, selected.token.as_deref(), &targets);
+    if link(state, &args).as_ref() != Some(&selected) {
+        return Ok(json!({ "ok": true, "connected": false }));
+    }
+    Ok(match result {
         Ok(shown) => {
             let values: Vec<Value> = shown
                 .into_iter()
@@ -114,7 +215,12 @@ fn read_values<'t>(
         }
         let params = json!({ "paths": paths });
         let error = match send(endpoint, token, "variables.read", Some(params), TIMEOUT) {
-            Outcome::Result(answer) => return Ok(shown(targets, &paths, &answer)),
+            Outcome::Result(answer) => {
+                if answer["state"] != "running" || answer["quality"] != "good" {
+                    return Ok(Vec::new());
+                }
+                return Ok(shown(targets, &paths, &answer));
+            }
             Outcome::Transport(detail) => {
                 return Err(failure_json(
                     "connection_lost",

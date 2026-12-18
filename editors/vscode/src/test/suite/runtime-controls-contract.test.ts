@@ -210,10 +210,11 @@ suite("truST sidebar — control surface contract", () => {
       source.indexOf("private async startOnlineRuntime(")
     );
     assert.ok(
-      stopBody.includes("catch (err)") &&
-        stopBody.includes("await this.waitForSessionGone(SESSION_WAIT_TIMEOUT_MS)") &&
-        stopBody.includes('return this.markStopped("Runtime stopped.");'),
-      "Stop must wait for the session to disappear even if the debug stop command throws Canceled"
+      stopBody.includes('await vscode.commands.executeCommand("trust-lsp.debug.stop", id)') &&
+        stopBody.includes("catch (err)") &&
+        stopBody.includes("if (this.sessions.has(id))") &&
+        source.includes("this.untrackStructuredTextSession(session)"),
+      "Stop checks the session that it asked to end even when VS Code throws Canceled"
     );
     assert.ok(
       /private markStopped\(message: string\): RuntimeLifecycleResult \{\s*if \(!this\.getStructuredTextSession\(\)\) this\.ioStates\.clear\(\);\s*this\.starting = false;\s*this\.failure = undefined;\s*this\.emitChanged\(\);\s*return \{ ok: true, message \};\s*\}/.test(source),
@@ -385,7 +386,7 @@ suite("truST sidebar — control surface contract", () => {
   test("Start compiles first and does not launch after a failed Compile", () => {
     const source = loadSource("trustHomeView.ts");
     const start = source.slice(
-      source.indexOf("private async startSimulator()"),
+      source.indexOf("private async startSimulator("),
       source.indexOf("private async applyChanges(")
     );
     const compileIndex = start.indexOf("CHECK_PROGRAM_COMMAND");
@@ -430,7 +431,7 @@ suite("truST sidebar — control surface contract", () => {
       source.indexOf("async stopRuntime()")
     );
     const requestIndex = startLocal.indexOf(
-      "const ioStateResult = await this.requestIoState({ persistFailure: true })"
+      "const ioStateResult = await this.requestIoState({ session })"
     );
     const failedProbeIndex = startLocal.indexOf("if (!ioStateResult.ok)");
     const clearFailureIndex = startLocal.indexOf(
@@ -468,12 +469,12 @@ suite("truST sidebar — control surface contract", () => {
     );
     const launchObserver = source.slice(
       source.indexOf("private async waitForStructuredTextSessionOrCommand("),
-      source.indexOf("private async waitForSessionGone(")
+      source.indexOf("private async waitForSessionStillPresent(")
     );
     assert.ok(
-      launchObserver.includes("this.getStructuredTextSession()") &&
+      launchObserver.includes("const session = launch.session") &&
         launchObserver.includes("commandOutcome.current") &&
-        launchObserver.indexOf("this.getStructuredTextSession()") <
+        launchObserver.indexOf("const session = launch.session") <
           launchObserver.indexOf("const outcome = commandOutcome.current"),
       "an observed simulator session must win even while VS Code's command promise is still settling"
     );
@@ -492,18 +493,15 @@ suite("truST sidebar — control surface contract", () => {
       source.indexOf("async startLocalSimulator()")
     );
     assert.ok(
-      requestBody.includes(
-        "options: { readonly persistFailure?: boolean; readonly afterScan?: number } = {}"
-      ),
-      "I/O refresh must distinguish background polling from the Start acceptance probe"
+      requestBody.includes("options.session ?? this.getStructuredTextSession()"),
+      "Start probes the launched session even with another session in front"
     );
     assert.ok(
-      requestBody.includes("if (options.persistFailure)") &&
-        requestBody.includes("this.failure = ioFailure"),
-      "only the Start acceptance probe may persist an I/O failure into the sidebar lifecycle state"
+      !requestBody.includes("this.failure ="),
+      "background I/O reads must never change the sidebar's lifecycle failure"
     );
     assert.ok(
-      source.includes("this.requestIoState({ persistFailure: true })"),
+      source.includes("this.requestIoState({ session })") && source.includes("this.failure = ioStateResult.failure"),
       "Start must still persist a failed I/O probe so startup cannot fake a running state"
     );
   });
@@ -523,7 +521,7 @@ suite("truST sidebar — control surface contract", () => {
         bar.includes('.next-line[data-tone="faulted"] { color: var(--trust-danger); }'),
       "the reason of a red state is drawn in red"
     );
-    const start = view.slice(view.indexOf("private async startSimulator()"), view.indexOf("private async applyChanges("));
+    const start = view.slice(view.indexOf("private async startSimulator("), view.indexOf("private async applyChanges("));
     assert.ok(
       start.includes("await runtimeLifecycleService.startLocalSimulator();") &&
         !view.includes("withSidebarActionTimeout") &&
@@ -532,7 +530,7 @@ suite("truST sidebar — control surface contract", () => {
       "sidebar Start must await the authoritative runtime lifecycle, with no shorter timeout of its own"
     );
     assert.ok(
-      /this\.controlMessage = undefined;\s*await this\.render\(\);\s*this\.show\(await performControl\(/.test(view),
+      /this\.controlMessage = undefined;\s*void this\.render\(\);\s*this\.show\(await performControl\(/.test(view),
       "a control clears the last control's message before it runs, so a stale failure cannot stay"
     );
   });
@@ -656,7 +654,7 @@ suite("truST sidebar — control surface contract", () => {
   test("stopRuntime is idempotent (a disappeared session after Stop is success, not a warning)", () => {
     const source = loadSource("runtimeLifecycle.ts");
     assert.ok(
-      source.includes("waitForSessionGone"),
+      source.includes("if (this.sessions.has(id))") && source.includes('return { ok: true, message: "Runtime stopped." }'),
       "stop must verify success by the session actually going away"
     );
     // Without a session the language server answers what Stop does; stopping an already-stopped runtime is a success

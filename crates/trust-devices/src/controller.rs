@@ -423,8 +423,10 @@ impl Phase {
     }
 
     /// The control that the toolbar's run place shows (specification 25 §6.1).
-    fn run(self) -> &'static str {
+    fn run(self, owner: Owner) -> &'static str {
         match self {
+            // Resume is a program control. A local launch still owns a process to stop.
+            Self::Paused if owner != Owner::Session => "stop",
             Self::Running | Self::Held | Self::Faulted | Self::Starting | Self::Stopping => "stop",
             Self::NotConnected | Self::Unknown | Self::NoProgram | Self::Stopped | Self::Paused => {
                 "start"
@@ -550,7 +552,7 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
             .map(|absent| absent.reason.to_owned())
             .or_else(|| failure.map(texts::start_failed))
             .or_else(|| next(facts, phase, status.as_ref())),
-        run: phase.run(),
+        run: phase.run(facts.owner),
         transfer: phase.transfer(),
         line,
         debugger,
@@ -724,14 +726,15 @@ fn start(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Con
 
 fn stop(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Control {
     let stop = Control::new("stop", texts::STOP);
+    // Stop ends a launched process even while its resource waits for the start gate.
+    if facts.owner != Owner::Session && facts.process == Process::Running {
+        return stop;
+    }
     if let Some(reason) = phase.blocked() {
         return stop.off(reason);
     }
     if !phase.live() {
         return stop.off(texts::IS_STOPPED);
-    }
-    if facts.owner != Owner::Session {
-        return stop;
     }
     if let Some(reason) = process_runtime(facts, status) {
         return stop.off(reason);

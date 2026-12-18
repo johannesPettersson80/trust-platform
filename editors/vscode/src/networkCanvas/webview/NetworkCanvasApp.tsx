@@ -233,6 +233,14 @@ function Canvas() {
     onApplyResult: setApplyResult,
   });
 
+  // Bind both the banner and inspector clicks to the graph React actually drew.
+  const postFromGraph = useCallback((message: unknown) => {
+    const type = (message as { type?: string } | null)?.type;
+    formRequests.post(type === "action" || type === "runtimeDisconnect"
+      ? { ...(message as object), controlRevision: graph.controlRevision }
+      : message);
+  }, [formRequests.post, graph.controlRevision]);
+
   const focusNode = useCallback(
     (nodeId: string) => {
       post({ type: "focus", nodeId });
@@ -809,7 +817,7 @@ function Canvas() {
       params: selectedNode.data.params as Record<string, unknown> | undefined,
       reachable,
       applyResult,
-      post: formRequests.post,
+      post: postFromGraph,
       busy: formRequests.busy,
       onFocus: focusNode,
       onBrowse,
@@ -981,7 +989,7 @@ function Canvas() {
           onNodeContextMenu={onNodeContextMenu}
           editMode={editModeValue}
           graph={graph}
-          post={post}
+          post={postFromGraph}
           onSelectNode={(node) => {
             equipment.setVisible(false);
             clearApplyResult();

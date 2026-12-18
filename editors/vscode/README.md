@@ -18,8 +18,11 @@ to install.
   PLC program library), and the first build installs it: no download and no Rust installation of
   your own, offline too.
 - **Run and debug.** Run on the built-in simulator or on a runtime, with breakpoints, stepping, call
-  stack and variables on the compiled program. Live Values reads, writes and forces inputs, outputs
-  and memory while the program runs.
+  stack and variables on the compiled program. Values update beside the source while the PLC runs.
+  Set a breakpoint with **F9** or a click in the gutter to inspect the paused frame. **Stop** ends
+  the selected simulation. **Live Values** reads, writes and forces inputs, outputs and memory.
+  The truST pane's **…** menu offers **Warm Restart** to keep retained values and **Cold Restart**
+  to reset them. Both ask for confirmation.
 - **Install on a computer.** Install, update or remove truST on a Linux computer over SSH, from the
   computers that Discover finds. Its runtime joins Devices & Connections, and VS Code controls it over
   TLS (`tls://`), checked against the runtime's recorded certificate.
