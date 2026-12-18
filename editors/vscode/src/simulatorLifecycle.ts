@@ -5,12 +5,13 @@ import type { RuntimeLifecycleResult, RuntimeStartFailure } from "./runtimeLifec
 
 type State = {
   readonly simulatorSessionId?: string;
+  readonly attachments?: Readonly<Record<string, string>>;
   readonly starting?: boolean;
   readonly failure?: RuntimeStartFailure;
 };
 
 type Event =
-  | { kind: "started"; sessionId: string; request: string; launchId?: string; existing?: boolean }
+  | { kind: "started"; sessionId: string; request: string; endpoint?: string; launchId?: string; existing?: boolean }
   | { kind: "ended"; sessionId: string }
   | { kind: "begin" | "ready" | "stable"; launchId: string }
   | { kind: "observe"; launchId: string; command: string; failure?: RuntimeStartFailure; timedOut: boolean; installing: boolean }

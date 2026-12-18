@@ -119,14 +119,7 @@ export function displayProjectName(name: string): string {
 
 /** The debug session of the extension that is attached to the runtime at `endpoint`, if any. */
 export function debugSessionAt(endpoint: string | undefined): vscode.DebugSession | undefined {
-  const session = runtimeLifecycleService.getStructuredTextSession();
-  const configuration = session?.configuration;
-  return endpoint &&
-    configuration?.request === "attach" &&
-    typeof configuration.endpoint === "string" &&
-    configuration.endpoint.trim() === endpoint.trim()
-    ? session
-    : undefined;
+  return runtimeLifecycleService.getAttachedSession(endpoint);
 }
 
 /** How many files of the project folder `folder` editors hold unsaved. */

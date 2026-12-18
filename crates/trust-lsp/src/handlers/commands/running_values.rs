@@ -116,7 +116,8 @@ fn link(state: &ServerState, args: &Args) -> Option<Link> {
         let name = selected.filter(|name| !name.is_empty())?;
         if endpoint != Some(name)
             || target.session.as_ref().is_some_and(|session| {
-                session.request != "attach" || session.endpoint.as_deref() != Some(name)
+                session.request != "attach"
+                    || session.endpoint.as_deref().map(str::trim) != Some(name)
             })
         {
             return None;

@@ -1119,7 +1119,12 @@ matching connection. A launch uses only the simulator assigned to that
 workspace folder (§7.1.2). A managed runtime uses its own authenticated link.
 A debugger attached to the target does not prevent reading a running PLC.
 A missing or mismatched session must never fall back to another controller.
-The active debug frame takes precedence when its scan is held.
+Only the debug frame of the selected controller takes precedence when its
+scan is held. A debugger focused or paused on a different controller cannot
+supply or hide the selected controller's values. For a managed or connected
+controller, Rust matches the attachment by its control endpoint. When there
+is no matching attachment, the controller's authenticated read link still
+supplies running values.
 
 The language server chooses the variables and the paths by which the runtime
 names them (specification 10 §11.1.2 and §11.1.3):

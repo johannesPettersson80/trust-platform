@@ -246,15 +246,22 @@ class RuntimeLifecycleService {
   }
 
   private started(session: vscode.DebugSession, existing = false): void {
-    const { request, simulatorLaunchId } = session.configuration;
+    const { request, simulatorLaunchId, endpoint } = session.configuration;
     this.lifecycle.notify({
       kind: "started", sessionId: session.id, request, existing,
+      endpoint: typeof endpoint === "string" ? endpoint : undefined,
       launchId: typeof simulatorLaunchId === "string" ? simulatorLaunchId : undefined,
     });
   }
 
   getSimulatorSession(): vscode.DebugSession | undefined {
     const id = this.lifecycle.current().simulatorSessionId;
+    return id ? this.sessions.get(id) : undefined;
+  }
+
+  /** Resolve the handle Rust named for this endpoint, independently of VS Code's focus. */
+  getAttachedSession(endpoint: string | undefined): vscode.DebugSession | undefined {
+    const id = endpoint && this.lifecycle.current().attachments?.[endpoint.trim()];
     return id ? this.sessions.get(id) : undefined;
   }
 

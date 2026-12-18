@@ -3,6 +3,7 @@ import * as vscode from "vscode";
 
 import type { ProjectAnswer } from "../../projectRequest";
 import { frameTracker, RunningValues, type RunningValuesAnswer, type RunningValuesStatus } from "../../runningValues";
+import { activateLifecycle, harness as lifecycleHarness } from "./runtime-lifecycle-observation.test";
 
 // Running decorations (specification 14 §7.1.3) follow the visible source while its PLC runs.
 // They yield to the debugger's frame at a stop and discard late reads across lifecycle events.
@@ -203,6 +204,56 @@ suite("Running values", () => {
       running.stop();
     }
   });
+
+  for (const owner of ["session", "managed"] as const) {
+    test(`a ${owner} controller follows only its own debugger hold and replacement`, async function () {
+      this.timeout(30_000);
+      await activateLifecycle();
+      const source = await openSource();
+      const h = lifecycleHarness();
+      const { running, asked, drawn, answer } = harness();
+      const status = {
+        ...CONNECTED,
+        controller: { owner, endpoint: CONNECTED.endpoint, process: "running", expected: { state: "running", held: false } },
+      };
+      const paused = new Set<string>();
+      const follow = () => running.followController(status, paused, h.service);
+      const askedSession = () => (asked[asked.length - 1] as RunningValuesStatus).controller?.session?.id;
+      const subscription = h.service.onDidChange(follow);
+      try {
+        const other = h.attach("other", "tcp://10.0.0.6:4840");
+        paused.add(other.id);
+        await h.idle();
+        await wait(20);
+        assert.strictEqual(askedSession(), undefined, "a different attachment cannot supply this read");
+        await answer();
+        assert.strictEqual(drawn[0].editor, source);
+        assert.strictEqual(drawn[0].values.length, 1, "an unrelated pause must not hide values");
+        await wait(20);
+        const selected = h.attach("selected", CONNECTED.endpoint);
+        const launch = h.start("unrelated-launch");
+        paused.add(launch.id);
+        await h.idle();
+        assert.strictEqual(h.service.getStructuredTextSession(), launch);
+        await answer();
+        assert.strictEqual(drawn[drawn.length - 1].values.length, 0, "discard the earlier pending reply");
+        await wait(20);
+        assert.strictEqual(askedSession(), selected.id, "the selected attachment owns the read");
+        await answer();
+        assert.strictEqual(drawn[drawn.length - 1].values.length, 1);
+        paused.add(selected.id);
+        follow();
+        assert.strictEqual(drawn[drawn.length - 1].values.length, 0, "the selected paused frame takes over");
+        const reads = asked.length;
+        await wait(20);
+        assert.strictEqual(asked.length, reads);
+      } finally {
+        subscription.dispose();
+        running.stop();
+        h.dispose();
+      }
+    });
+  }
 
   test("replacing the attached session on the same endpoint invalidates its outstanding answer", async () => {
     const source = await openSource();

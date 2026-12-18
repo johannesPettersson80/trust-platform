@@ -69,6 +69,27 @@ export class RunningValues {
     );
   }
 
+  /** Forward only the frame and session belonging to this controller, even if a different
+   * debug session has keyboard focus or stopped at a breakpoint. */
+  followController(
+    status: RunningValuesStatus | undefined,
+    paused: ReadonlySet<string>,
+    lifecycle: Pick<typeof runtimeLifecycleService, "getSimulatorSession" | "getAttachedSession"> = runtimeLifecycleService
+  ): void {
+    const controller = status?.controller;
+    const session = controller?.owner === "simulator"
+      ? lifecycle.getSimulatorSession()
+      : lifecycle.getAttachedSession(controller?.endpoint);
+    if (status && controller && session) {
+      const { request, endpoint, controlEndpoint } = session.configuration;
+      status = {
+        ...status,
+        controller: { ...controller, session: { id: session.id, request, endpoint, controlEndpoint } },
+      };
+    }
+    this.followVisible(status, vscode.window.activeTextEditor, vscode.window.visibleTextEditors, !!session && paused.has(session.id));
+  }
+
   /** A webview can take keyboard focus from a still visible source. Never pick an arbitrary other source. */
   followVisible(
     status: RunningValuesStatus | undefined,
@@ -215,11 +236,7 @@ export function registerRunningValues(context: vscode.ExtensionContext): void {
   const follow = (): void => {
     const view = controllerModel.current();
     const target = view?.selectionId === getSelectedRuntimeId() ? view?.target : undefined;
-    const session = target?.owner === "simulator"
-      ? runtimeLifecycleService.getSimulatorSession()
-      : runtimeLifecycleService.getStructuredTextSession();
-    const source = vscode.window.activeTextEditor;
-    const config = getTrustConfiguration(runtimeLifecycleService.runtimeConfigTarget());
+    const config = getTrustConfiguration(target?.folder ? vscode.Uri.file(target.folder) : runtimeLifecycleService.runtimeConfigTarget());
     const status: RunningValuesStatus | undefined = target && view?.bar?.tone === "running" ? {
       runtimeMode: config.get<string>("runtime.mode", "simulate"),
       endpoint: target.endpoint ?? "",
@@ -231,20 +248,15 @@ export function registerRunningValues(context: vscode.ExtensionContext): void {
         authToken: target.owner === "managed" ? target.authToken : undefined,
         expected: view.expected,
         simulatorSessionId: view.targets.selected.controller?.simulatorSessionId,
-        session: session && {
-          id: session.id,
-          request: session.configuration.request,
-          endpoint: session.configuration.endpoint,
-          controlEndpoint: session.configuration.controlEndpoint,
-        },
       },
     } : undefined;
-    running.followVisible(status, source, vscode.window.visibleTextEditors, !!session && paused.has(session.id));
+    running.followController(status, paused);
   };
   context.subscriptions.push(
     decoration,
     { dispose: () => running.stop() },
     controllerModel.onDidChange(follow),
+    runtimeLifecycleService.onDidChange(follow),
     running.watchSelection(onDidChangeSelectedRuntime, follow),
     vscode.window.onDidChangeActiveTextEditor(follow),
     vscode.window.onDidChangeVisibleTextEditors(follow),

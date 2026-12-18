@@ -66,8 +66,8 @@ export function harness(unavailableReplies = 0) {
   const service = load(filename).runtimeLifecycleService;
   load(path.resolve(__dirname, "../../debug.js")).registerDebugAdapter({ subscriptions });
   service.register({ subscriptions });
-  const start = (id: string, request = "launch", simulatorLaunchId?: string, customRequest: () => Promise<unknown> = async () => ({})) => {
-    const session = { id, type, configuration: { request, simulatorLaunchId }, customRequest };
+  const start = (id: string, request = "launch", simulatorLaunchId?: string, customRequest: () => Promise<unknown> = async () => ({}), endpoint?: string) => {
+    const session = { id, type, configuration: { request, simulatorLaunchId, endpoint }, customRequest };
     debug.activeDebugSession = session; callbacks.start(session); return session;
   };
   const end = (session: ReturnType<typeof start>) => {
@@ -77,15 +77,39 @@ export function harness(unavailableReplies = 0) {
   const send = (session: unknown, scan: number) => callbacks.io({ session, event: "stIoState",
     body: { scan, inputs: [{ address: "%IL0", value: String(scan) }], outputs: [], memory: [] } });
   const idle = (): Promise<void> => service.lifecycle.idle();
-  return { service, start, send, end, debug, commands, idle, dispose: () => subscriptions.forEach(subscription => subscription.dispose()) };
+  const attach = (id: string, endpoint: string) => start(id, "attach", undefined, undefined, endpoint);
+  return { service, start, attach, send, end, debug, commands, idle, dispose: () => subscriptions.forEach(subscription => subscription.dispose()) };
+}
+
+export async function activateLifecycle(): Promise<void> {
+  await vscode.extensions.getExtension("trust-platform.trust-lsp")!.activate();
+  const answer = await projectRequest("trust-lsp.runTargets", { action: "simulatorLifecycle", state: {}, event: { kind: "clearFailure" } });
+  assert.ok(answer.ok, "the running language server supports the lifecycle reducer");
 }
 
 suite("Runtime lifecycle I/O observations", () => {
   suiteSetup(async function () {
     this.timeout(60_000);
-    await vscode.extensions.getExtension("trust-platform.trust-lsp")!.activate();
-    const answer = await projectRequest("trust-lsp.runTargets", { action: "simulatorLifecycle", state: {}, event: { kind: "clearFailure" } });
-    assert.ok(answer.ok, "the running language server supports the lifecycle reducer");
+    await activateLifecycle();
+  });
+
+  test("the selected endpoint keeps its attachment when another session takes focus", async () => {
+    const h = harness();
+    try {
+      const target = "tcp://127.0.0.1:3100";
+      const first = h.attach("first", target);
+      const newest = h.attach("second", target);
+      const other = h.attach("other", "tcp://127.0.0.1:3101");
+      await h.idle();
+      assert.strictEqual(h.service.getStructuredTextSession(), other);
+      assert.strictEqual(h.service.getAttachedSession(target), newest);
+      h.end(newest);
+      await h.idle();
+      assert.strictEqual(h.service.getAttachedSession(target), first);
+      h.end(first);
+      await h.idle();
+      assert.strictEqual(h.service.getAttachedSession(target), undefined, "never substitute the focused attachment");
+    } finally { h.dispose(); }
   });
 
   test("a launch before the language server is ready survives two unavailable replies", async () => {

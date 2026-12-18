@@ -381,11 +381,16 @@ fn an_attached_controller_reads_between_breakpoints_and_only_on_its_own_link() {
     args["controller"]["expected"]["held"] = json!(true);
     assert_eq!(read_now(&args)["connected"], false);
     args["controller"]["expected"]["held"] = json!(false);
+    args["controller"]["session"]["endpoint"] = json!(format!("  {}\t", runtime.endpoint));
     assert_eq!(shown(&read_now(&args)), expected);
     args["controller"]["expected"]["runtimeId"] = json!("replacement");
     assert_eq!(read_now(&args)["connected"], false);
     args["controller"]["expected"]["runtimeId"] = json!("line-3");
     args["controller"]["session"]["endpoint"] = json!("tcp://127.0.0.1:99");
+    assert_eq!(read_now(&args)["connected"], false);
+    args["controller"]["session"]["endpoint"] = json!("  tcp://127.0.0.1:99\t");
+    assert_eq!(read_now(&args)["connected"], false);
+    args["controller"]["session"]["endpoint"] = json!("  ");
     assert_eq!(read_now(&args)["connected"], false);
     args["controller"] = attached(&runtime.endpoint);
     state.controller.connection.write().take();

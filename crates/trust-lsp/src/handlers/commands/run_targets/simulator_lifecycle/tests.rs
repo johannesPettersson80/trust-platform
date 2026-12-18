@@ -183,3 +183,45 @@ fn losing_a_session_during_start_differs_from_a_transient_io_failure() {
         "second"
     );
 }
+
+#[test]
+fn running_values_follow_the_attachment_of_each_endpoint_independently_of_focus() {
+    // Specification 14 §7.1.3. Neither another endpoint nor a launch at the same endpoint
+    // can displace an attachment. Only its own termination ends it.
+    let mut state = json!({});
+    let attach = |state: &mut Value, id: &str, endpoint: &str| {
+        step(
+            state,
+            json!({"kind":"started","request":"attach","sessionId":id,"endpoint":endpoint}),
+        );
+    };
+    attach(&mut state, "a", " tcp://line-a:9010 ");
+    attach(&mut state, "b", "tcp://line-b:9010");
+    attach(&mut state, "blank", "  ");
+    attach(&mut state, "", "tcp://line-a:9010");
+    step(
+        &mut state,
+        json!({
+            "kind":"started", "request":"launch", "sessionId":"local", "endpoint":"tcp://line-a:9010"
+        }),
+    );
+    step(&mut state, json!({"kind":"ended","sessionId":"unrelated"}));
+    assert_eq!(state["simulatorSessionId"], "local");
+    assert_eq!(
+        state["attachments"],
+        json!({"tcp://line-a:9010":"a","tcp://line-b:9010":"b"})
+    );
+    attach(&mut state, "new", "tcp://line-a:9010");
+    attach(&mut state, "a", "tcp://line-a:9010");
+    assert_eq!(state["attachments"]["tcp://line-a:9010"], "new");
+    step(&mut state, json!({"kind":"ended","sessionId":"new"}));
+    assert_eq!(state["attachments"]["tcp://line-a:9010"], "a");
+    attach(&mut state, "next", "tcp://line-a:9010");
+    step(&mut state, json!({"kind":"ended","sessionId":"a"}));
+    assert_eq!(state["attachments"]["tcp://line-a:9010"], "next");
+    step(&mut state, json!({"kind":"ended","sessionId":"next"}));
+    assert_eq!(state["attachments"], json!({"tcp://line-b:9010":"b"}));
+    step(&mut state, json!({"kind":"ended","sessionId":"b"}));
+    assert_eq!(state["attachments"], json!({}));
+    assert_eq!(state["simulatorSessionId"], "local");
+}

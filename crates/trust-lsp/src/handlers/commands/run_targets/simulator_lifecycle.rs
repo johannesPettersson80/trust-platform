@@ -21,6 +21,9 @@ struct State {
     failure: Option<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     stopping: Vec<String>,
+    /// Live attachments in start order, so ending the newest reveals the previous one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attached_sessions: Vec<(String, String)>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +50,7 @@ enum Event {
         session_id: String,
         #[serde(default)]
         request: String,
+        endpoint: Option<String>,
         launch_id: Option<String>,
         #[serde(default)]
         existing: bool,
@@ -95,6 +99,13 @@ pub(super) fn answer(argument: Value) -> Result<Value, String> {
     let mut reply = state.apply(event);
     reply["ok"] = json!(true);
     reply["state"] = json!(state);
+    // Derive the lookup from the ordered sessions. The editor never chooses by focus
+    // and the projection returned by a previous call is not a source of authority.
+    let mut attachments = json!({});
+    for (endpoint, session) in &state.attached_sessions {
+        attachments[endpoint] = json!(session);
+    }
+    reply["state"]["attachments"] = attachments;
     Ok(reply)
 }
 
@@ -113,9 +124,21 @@ impl State {
             Started {
                 session_id,
                 request,
+                endpoint,
                 launch_id,
                 existing,
             } => {
+                if request == "attach"
+                    && !session_id.trim().is_empty()
+                    && let Some(endpoint) = super::non_blank(endpoint.as_deref())
+                    && !self
+                        .attached_sessions
+                        .iter()
+                        .any(|(_, id)| id == &session_id)
+                {
+                    self.attached_sessions.push((endpoint, session_id));
+                    return json!({"operation":"none"});
+                }
                 // A manual launch has no marker. An extension reload may restore one
                 // already running. A late marked launch cannot claim an empty slot.
                 if request == "launch"
@@ -130,6 +153,7 @@ impl State {
                 }
             }
             Ended { session_id } => {
+                self.attached_sessions.retain(|(_, id)| id != &session_id);
                 self.stopping.retain(|id| id != &session_id);
                 if self.simulator_session_id.as_ref() == Some(&session_id) {
                     self.simulator_session_id = None;
