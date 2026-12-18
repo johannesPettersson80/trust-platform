@@ -109,7 +109,7 @@ fn endpoint_override_keeps_the_project_token() {
     )
     .expect("resolve target with endpoint override");
 
-    assert_eq!(target.endpoint_text, "tcp://127.0.0.1:9");
+    assert_eq!(target.endpoint_text(), "tcp://127.0.0.1:9");
     assert_eq!(target.auth_token.as_deref(), Some("project-token"));
 }
 
@@ -134,7 +134,7 @@ fn project_supplies_endpoint_and_token_without_an_override() {
     let target =
         resolve_control_target(Some(project.path()), None, None).expect("resolve project target");
 
-    assert_eq!(target.endpoint_text, "tcp://127.0.0.1:1");
+    assert_eq!(target.endpoint_text(), "tcp://127.0.0.1:1");
     assert_eq!(target.auth_token.as_deref(), Some("project-token"));
 }
 
@@ -143,7 +143,7 @@ fn endpoint_override_without_a_project_sends_no_token() {
     let target = resolve_control_target(None, Some("tcp://127.0.0.1:9".to_string()), None)
         .expect("resolve endpoint-only target");
 
-    assert_eq!(target.endpoint_text, "tcp://127.0.0.1:9");
+    assert_eq!(target.endpoint_text(), "tcp://127.0.0.1:9");
     assert!(target.auth_token.is_none());
 }
 
@@ -291,4 +291,56 @@ fn a_reload_reply_two_seconds_after_the_request_is_taken() {
     server.join().expect("the runtime");
     assert_eq!(reply.result, json!({"status": "reloaded"}));
     assert_eq!(reply.endpoint, endpoint);
+}
+
+#[test]
+fn an_agent_request_reaches_a_tls_runtime_by_its_endpoint_file_and_refuses_another_certificate() {
+    // Specification 11, 6.8.0b "One control client": trust-dev's agent requests reach a runtime
+    // at a `tls://` endpoint through the one client, trusting the sum that the project's endpoint
+    // file names, and refuse a runtime that presents another certificate before a request is
+    // written. Wrong behaviour: `unsupported endpoint` for `tls://`, or a request sent to any
+    // certificate.
+    use trust_test_support::tls_control::{other_sum, runtime_sum, TlsControlRuntime};
+    for (sum, reached) in [(runtime_sum(), true), (other_sum(), false)] {
+        let runtime = TlsControlRuntime::serve(1, |_| json!({"state": "running"}));
+        let address = runtime
+            .endpoint
+            .trim_start_matches("tls://")
+            .parse()
+            .expect("the runtime's address");
+        let project = ScratchProject::new();
+        let published = trust_runtime::control::endpoint::PublishedEndpoint::publish_certified(
+            &project.path(),
+            &trust_runtime::control::ControlEndpoint::Tls(address),
+            Some("file-token"),
+            Some(&sum),
+        )
+        .expect("publish the endpoint file");
+        let outcome = call_control_request(
+            Some(project.path()),
+            None,
+            Some("explicit-token".to_string()),
+            "status",
+            None,
+        );
+        match (reached, outcome) {
+            (true, Ok(reply)) => {
+                assert_eq!(reply.endpoint, runtime.endpoint);
+                assert_eq!(reply.result["state"], "running");
+            }
+            (false, Err(error)) => assert!(
+                error
+                    .to_string()
+                    .contains(&format!("not the expected {sum}; check the computer")),
+                "{error:#}"
+            ),
+            (reached, outcome) => panic!("reached {reached}: {:?}", outcome.map(|r| r.result)),
+        }
+        let requests = runtime.requests();
+        assert_eq!(requests.len(), usize::from(reached), "{requests:?}");
+        if reached {
+            assert_eq!(requests[0]["auth"], "explicit-token");
+        }
+        drop(published);
+    }
 }

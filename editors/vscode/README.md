@@ -11,7 +11,8 @@ to install.
 
 - **Language server.** Diagnostics as you type that name the IEC 61131-3 rule, completion, hover,
   go to definition, find references, rename across files, formatting and refactorings, for
-  Structured Text with classes, interfaces, methods and namespaces.
+  Structured Text with classes, interfaces, methods and namespaces, and hover, completion and checks
+  in the project's configuration files.
 - **Native execution.** Structured Text compiles through Rust into native code. The extension
   carries the compiler toolchain of its platform (`rustc`, `rust-lld`, the target libraries and the
   PLC program library), and the first build installs it: no download and no Rust installation of
@@ -19,16 +20,26 @@ to install.
 - **Run and debug.** Run on the built-in simulator or on a runtime, with breakpoints, stepping, call
   stack and variables on the compiled program. Live Values reads, writes and forces inputs, outputs
   and memory while the program runs.
+- **Install on a computer.** Install, update or remove truST on a Linux computer over SSH, from the
+  computers that Discover finds. Its runtime joins Devices & Connections, and VS Code controls it over
+  TLS (`tls://`), checked against the runtime's recorded certificate.
 - **HMI Builder.** Design operator screens with drag and drop, stored as TOML pages that diff and
-  review like code. The runtime serves them at `/hmi`, with trends and alarms.
+  review like code. The runtime serves them at `/hmi`, with trends and alarms. The display fits a
+  phone, and a link or a QR code on the machine opens a page or a piece of equipment directly.
 - **Devices & Connections.** Find and configure Modbus TCP, MQTT with Sparkplug B, OPC UA, Beckhoff
   ADS, EtherCAT and GPIO devices, and the runtimes of a project.
+- **Other PLCs and sockets.** The runtime talks to Siemens S7-300, S7-400, S7-1200 and S7-1500 CPUs
+  over S7 communication and to Logix controllers over EtherNet/IP, both tested against simulated
+  controllers so far. The program opens TCP and UDP connections of its own with `Comm.TcpClient`,
+  `Comm.TcpServer` and `Comm.UdpSocket`, and Devices & Connections shows each TCP connection's
+  traffic and latest error with its cause.
 - **Tests and interchange.** Structured Text tests in the Testing view and through CodeLens,
   PLCopen XML import and export, and visual editors for ladder, SFC, Blockly and statecharts that
   keep a Structured Text companion.
 - **Libraries and existing code.** OSCAT, PLCopen Motion and truST's control, plant, alarm, HMI and
   communication libraries from **truST: Open Libraries**, and vendor profiles that read the
-  Structured Text of CODESYS and TwinCAT, Siemens SCL and Mitsubishi GX Works3.
+  Structured Text of CODESYS and TwinCAT, Siemens SCL and Mitsubishi GX Works3. CODESYS socket code
+  (`SysSocket`) runs unchanged.
 - **Control Studio.** Identify a plant from experiments, tune and validate a controller against the
   model, apply it to a running loop with a bumpless transfer, and restore the previous settings
   when needed.
@@ -57,6 +68,7 @@ to install.
 | **truST: Open Live Values** | Shows and forces the program's I/O and memory. |
 | **truST: Open Control Studio** | Identifies, tunes, validates and applies controllers. |
 | **truST: Open Devices & Connections** | Finds and configures devices, runtimes and connections. |
+| **truST: Install truST on a Computer over SSH…** | Installs truST on a Linux computer and adds its runtime to Devices & Connections. |
 | **truST: New HMI Screen** | Adds an operator screen to the project. |
 | **truST: Import PLCopen XML** / **truST: Export PLCopen XML** | Exchanges projects with other PLC tools. |
 | **truST: Run All Tests** | Runs the project's Structured Text tests. |

@@ -7,7 +7,7 @@
 
 use std::fmt;
 use std::io;
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -22,6 +22,7 @@ use rustls::{
 };
 use sha2::{Digest, Sha256};
 
+use crate::connection::loopback_of_unspecified;
 use crate::{resolve_socket_addr, ByteStream, ControlError};
 
 /// The SHA-256 sum of the certificate whose DER bytes are `der`, as 64 lowercase hexadecimal
@@ -214,19 +215,42 @@ fn handshake_error(address: &str, timeout: Duration, error: &io::Error) -> Contr
         error.kind(),
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
     );
+    // Something accepted the connection, so the wait that ran out is a read that waited out, the
+    // kind that a read gives on Unix, and not the `TimedOut` of a connection that nothing accepted:
+    // only such a connection tells a runtime that is not running (specification 11, 6.8.0a), while
+    // a stop asks again after a read that waited out (6.8.3).
     if ran_out && error.get_ref().is_none() {
         return ControlError::Transport {
             message: format!(
                 "no response from tls://{address} within {} ms",
                 timeout.as_millis()
             ),
-            kind: Some(io::ErrorKind::TimedOut),
+            kind: Some(io::ErrorKind::WouldBlock),
         };
     }
     ControlError::Transport {
         message: format!("the TLS handshake with {address} failed: {error}"),
         kind: Some(error.kind()),
     }
+}
+
+/// Where `address` is dialled, and the name that its certificate is checked for: a runtime that
+/// listens on every interface at the loopback address of its family (specification 11, 6.8.0b);
+/// any other address as it is written, an IP address by itself and a host name by its name.
+/// Every message names `address` as it was given (6.8.1).
+pub(crate) fn dial_target(
+    address: &str,
+) -> Result<(ServerName<'static>, SocketAddr), ControlError> {
+    let host = host_of(address).ok_or_else(|| {
+        ControlError::transport(format!("{address} is not a host name and a port"))
+    })?;
+    if let Some(loopback) = loopback_of_unspecified(address) {
+        return Ok((ServerName::from(loopback.ip()), loopback));
+    }
+    let name = server_name(host)?;
+    let socket = resolve_socket_addr(address)
+        .ok_or_else(|| ControlError::transport(format!("{address} is not a socket address")))?;
+    Ok((name, socket))
 }
 
 /// Connects to `address` and completes the TLS handshake before it returns, so that a certificate
@@ -238,12 +262,7 @@ pub(crate) fn open(
     timeout: Duration,
     pin: Option<&str>,
 ) -> Result<Box<dyn ByteStream>, ControlError> {
-    let host = host_of(address).ok_or_else(|| {
-        ControlError::transport(format!("{address} is not a host name and a port"))
-    })?;
-    let name = server_name(host)?;
-    let socket = resolve_socket_addr(address)
-        .ok_or_else(|| ControlError::transport(format!("{address} is not a socket address")))?;
+    let (name, socket) = dial_target(address)?;
     let mut stream =
         TcpStream::connect_timeout(&socket, timeout).map_err(|e| ControlError::io(&e))?;
     stream

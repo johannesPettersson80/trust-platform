@@ -645,10 +645,12 @@ pub fn run_runtime(
             anyhow::bail!("interactive console requires a project bundle");
         }
         let endpoint = format_endpoint(&control_endpoint);
+        // The console trusts this runtime's own certificate (specification 11, 6.8.0b).
         trust_runtime::ui::run_ui(
             bundle_root,
             Some(endpoint),
             auth_token_value.clone(),
+            certificate_sum.clone(),
             250,
             false,
             beginner,

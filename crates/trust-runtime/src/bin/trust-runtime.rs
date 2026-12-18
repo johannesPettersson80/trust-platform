@@ -255,7 +255,9 @@ fn run() -> anyhow::Result<()> {
             refresh,
             no_input,
             beginner,
-        }) => trust_runtime::ui::run_ui(project, endpoint, token, refresh, no_input, beginner),
+        }) => {
+            trust_runtime::ui::run_ui(project, endpoint, token, None, refresh, no_input, beginner)
+        }
         Some(Command::Ctl {
             project,
             endpoint,

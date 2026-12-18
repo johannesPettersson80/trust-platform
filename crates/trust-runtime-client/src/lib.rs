@@ -33,6 +33,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::Value;
 
+mod connection;
 mod data_folder;
 mod long_reply;
 mod serial_port;
@@ -40,6 +41,9 @@ mod target_status;
 mod tls;
 mod transport;
 
+pub use connection::{
+    ConnectFailed, LOCAL_CONNECT_WAIT, LOCAL_REPLY_WAIT, RELOAD_REPLY_WAIT, REMOTE_WAIT,
+};
 pub use data_folder::data_folder;
 pub use serial_port::{SerialLine, SerialStream, SERIAL_FRAME_BYTES};
 pub use target_status::{probe, ProbeTimeouts, TargetProbe};
@@ -57,6 +61,8 @@ pub use version::VersionAdvice;
 
 #[cfg(test)]
 mod client_tests;
+#[cfg(test)]
+mod connection_tests;
 #[cfg(test)]
 mod diagnose_tests;
 #[cfg(test)]
@@ -312,9 +318,17 @@ impl ControlClient {
         timeout: Duration,
         known: Option<&std::path::Path>,
     ) -> Result<Self, ControlError> {
+        // The sum that known runtimes record for the endpoint as it was given; for a runtime on
+        // every interface, which is reached at loopback, else the sum that they record for the
+        // loopback endpoint (specification 11, 6.8.0b).
         let pinned = match (endpoint, known) {
             (ControlEndpoint::Tls(_), Some(file)) => {
-                known_runtimes::recorded_in(file, &endpoint.to_string())
+                known_runtimes::recorded_in(file, &endpoint.to_string()).or_else(|| {
+                    let reached = endpoint.reached_from_this_computer();
+                    (reached != *endpoint)
+                        .then(|| known_runtimes::recorded_in(file, &reached.to_string()))
+                        .flatten()
+                })
             }
             _ => None,
         };
@@ -497,18 +511,27 @@ impl ControlClient {
         let first_on_connection = !self.sent;
         self.sent = true;
         let mut response = self.send_line(&line, kind)?;
+        check_id(&response, kind, id)?;
         if first_on_connection && let Some((endpoint, timeout)) = self.endpoint.clone() {
             for wait in BUSY_WAITS {
-                if response.get("error_code").and_then(Value::as_str) != Some(SERVER_BUSY) {
+                if !refused_as_busy(&response) {
                     break;
                 }
                 std::thread::sleep(wait);
                 let pin = self.pinned_certificate.as_deref();
                 self.reader = BufReader::new(open_stream(&endpoint, timeout, pin)?);
+                // The new connection waits as long as the one that it replaces, for a reply that
+                // is awaited longer than the connection is opened (specification 11, 6.8.1).
+                if let Some(wait) = self.timeout.get() {
+                    self.reader
+                        .get_ref()
+                        .set_timeout(wait)
+                        .map_err(|error| ControlError::io(&error))?;
+                }
                 response = self.send_line(&line, kind)?;
+                check_id(&response, kind, id)?;
             }
         }
-        check_id(&response, kind, id)?;
         Ok(response)
     }
 
@@ -713,6 +736,13 @@ fn open_stream(
             })?
         }
     })
+}
+
+/// Whether `response` refuses its request because another client holds the device: `ok` false and
+/// the code `server_busy` (specification 34 PORT-06).
+fn refused_as_busy(response: &Value) -> bool {
+    response.get("ok") == Some(&Value::Bool(false))
+        && response.get("error_code").and_then(Value::as_str) == Some(SERVER_BUSY)
 }
 
 /// Checks that `response` answers request `id`. The runtime answers with the request's id (E0.1).

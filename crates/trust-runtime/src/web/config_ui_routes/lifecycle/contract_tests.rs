@@ -25,6 +25,17 @@ fn unix_control_socket_path(temp_root: &Path, nonce: u64) -> PathBuf {
     }
 }
 
+/// Whether `endpoint` accepts a connection of the one control client, as the probe of a runtime's
+/// endpoint asks it (spec 11, 6.8.0b).
+fn control_endpoint_online(endpoint: &str) -> bool {
+    accepts_connection(resolve_client_target(
+        None,
+        Some(endpoint.trim()),
+        None,
+        None,
+    ))
+}
+
 #[test]
 fn empty_control_endpoint_is_offline() {
     assert!(!control_endpoint_online(""));
@@ -145,3 +156,43 @@ fn stopping_a_managed_runtime_removes_the_endpoint_file_that_names_it() {
     assert!(!endpoint_file.exists());
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_tls_runtime_is_online_by_the_sum_that_its_endpoint_file_names() {
+    // Specification 11, 6.8.0a and 6.8.0b: the configuration page reaches a workspace runtime at
+    // the endpoint that its endpoint file names, through the one control client, which trusts a
+    // `tls://` runtime by the file's sum. A runtime that presents another certificate is not the
+    // project's. Wrong behaviour: every `tls://` runtime shown as stopped, as the page's own probe
+    // showed it, so that a second runtime may be started beside the running one.
+    use crate::control::endpoint::PublishedEndpoint;
+    use crate::control::ControlEndpoint;
+    use trust_test_support::tls_control::{other_sum, runtime_sum, TlsControlRuntime};
+    for (sum, online) in [(runtime_sum(), true), (other_sum(), false)] {
+        let runtime = TlsControlRuntime::serve(1, |_| serde_json::json!({}));
+        let address = runtime
+            .endpoint
+            .trim_start_matches("tls://")
+            .parse()
+            .expect("the runtime's address");
+        let root = trust_test_support::unique_temp_path(&format!(
+            "trust-config-ui-tls-{}-{}",
+            std::process::id(),
+            NEXT_TLS_ROOT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&root).expect("create the project folder");
+        let published = PublishedEndpoint::publish_certified(
+            &root,
+            &ControlEndpoint::Tls(address),
+            None,
+            Some(&sum),
+        )
+        .expect("publish the endpoint file");
+        assert_eq!(runtime_endpoint_online(&root), online, "sum {sum}");
+        drop(published);
+        let requests = runtime.requests();
+        assert!(requests.is_empty(), "the probe sends nothing: {requests:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+static NEXT_TLS_ROOT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);

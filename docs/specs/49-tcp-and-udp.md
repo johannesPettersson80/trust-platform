@@ -3,7 +3,9 @@
 Status: decided with the owner on 11 December 2026.
 - **The blocks:** a program reaches other systems over TCP and UDP through three blocks of the Comm
   library. They work as the big PLC brands' blocks for the same jobs work (§2).
-- **The runtime:** it does the network work, in Rust, between the scans.
+- **The runtime:** it does the network work, in Rust, between the scans. Specification 52 moves
+  this work into the Comm library's code, which the runtime runs outside the scans, in its steps 3
+  and 4; the blocks' behaviour stays as this specification defines it.
 - **The buffers:** the owner asked for the buffer size to be a setting. Each block works on buffers
   the program declares, of any size, which is how PLCs make it one.
 - **What a program may reach:** `runtime.toml` lists it, and nothing else is reached (§3). A
@@ -53,6 +55,8 @@ interface. Programs do the same on CODESYS, TwinCAT and Siemens controllers.
 - A replay gives the program what it received, without a network (§11).
 
 ## 2. The blocks
+
+**Specification 52.** Its step 3 rewrites item 2: the build's table of instances and the kernel's checked access replace the runtime's search (RC-23).
 
 The Comm library (`libraries/comm`, specification 42) holds them. An engineer who knows the blocks
 of the big PLC brands finds the same jobs in them:
@@ -1016,6 +1020,8 @@ Its state:
 
 ## 10. Every runtime
 
+**Specification 52.** Its steps 3 and 4 rewrite items 1 and 2: the runtime's communication scheduler runs the Comm library's operation on a computer's worker and in a chip's network poll (RC-21), on the runtime's `net` (RC-12, RC-17).
+
 1. **A computer** (Linux, Windows, macOS) does the network work on a worker thread of the
    runtime.
 2. **A chip** does it with its network (`trust-platform-net`), which it polls between the scans,
@@ -1246,6 +1252,8 @@ that CODESYS socket code compiles unchanged, was a later step too (owner, 12 Dec
 specified in §14.
 
 ## 14. The SysSocket layer
+
+**Specification 52.** Its step 3 moves SysSocket's mapping onto the blocks into the Comm library's code (RC-23).
 
 A CODESYS program reaches the network through the `SysSocket` library: `SysSockCreate`,
 `SysSockConnect`, `SysSockSend` and the calls that go with them. The SysSocket layer lets such a

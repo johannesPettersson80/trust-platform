@@ -23,7 +23,7 @@ fn remote_io_state_keeps_declared_enum_value_type_spelling() {
             .write_all(format!("{IO_READ_REPLY}\n").as_bytes())
             .expect("write io.read reply");
     });
-    let mut session = RemoteSession::connect(RemoteEndpoint::Tcp(addr), None)
+    let mut session = RemoteSession::connect(RemoteEndpoint::Tcp(addr.to_string()), None)
         .expect("connect to fake control server");
 
     let body = session.io_state().expect("io.read snapshot");

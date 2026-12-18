@@ -12,11 +12,11 @@ use std::path::Path;
 use anyhow::{anyhow, Context};
 use serde_json::{json, Value};
 
-use super::{ensure_control_response_ok, send_request, ResolvedControlTarget};
+use super::{ensure_control_response_ok, send_request, ClientTarget};
 use crate::cli::ControlAction;
 
 /// Runs one of the device actions against `target`.
-pub(super) fn run(target: &ResolvedControlTarget, action: &ControlAction) -> anyhow::Result<()> {
+pub(super) fn run(target: &ClientTarget, action: &ControlAction) -> anyhow::Result<()> {
     let auth = target.auth_token.as_deref();
     let request = match action {
         ControlAction::DeviceGet => json!({"id": 1, "type": "device.get", "auth": auth}),
@@ -27,7 +27,7 @@ pub(super) fn run(target: &ResolvedControlTarget, action: &ControlAction) -> any
         ControlAction::DeviceReset => json!({"id": 1, "type": "device.reset", "auth": auth}),
         _ => return Err(anyhow!("not a device action")),
     };
-    let response = send_request(&target.endpoint, &request)?;
+    let response = send_request(target, &request)?;
     ensure_control_response_ok(&response)?;
     let result = &response["result"];
     outln!("{}", render(action, result)?);

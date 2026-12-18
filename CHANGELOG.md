@@ -6,6 +6,1233 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-18
+
+### Added
+
+- VS Code installs truST on a Linux computer over SSH: **truST: Install truST on a Computer over SSH…**
+  lists the computers that the network search finds, or takes an address, asks for the user and the
+  runtime's name, and shows each step of `trust-runtime computer install` with its progress, the host
+  key to confirm and the password, in VS Code's own dialogs. The new runtime joins Devices &
+  Connections, with its control token kept in VS Code's secret storage and its certificate trusted.
+  **truST: Update truST on a Computer over SSH…** and **truST: Remove truST from a Computer over SSH…**
+  update and remove it, and the **Set up runtime…** wizard's **Install truST runtime** starts the
+  install (specification 25 §5.2).
+- `trust-runtime computer install --ssh <user>@<computer>` installs a truST runtime on a Linux
+  computer over SSH, such as a BeagleBone or a Raspberry Pi: it checks the computer, sends the
+  runtime package of the release (or the file that `--from` names), starts the runtime as a service
+  that starts at boot, and prints the runtime's `tls://` endpoint, certificate sum and control token.
+  The computer's host key is confirmed at the first connection, and truST's own key signs in after
+  the first password. The install records the certificate in truST's known runtimes, so that
+  `trust-runtime ctl --endpoint tls://…` trusts it without `--cert-sha256`. `computer update`
+  switches every runtime of the computer to the tools' release and goes back when a runtime does not
+  answer; a program runs only on the release that built it, so the update ends by saying to build
+  each project with the new release and download it again, and until then each runtime waits in
+  Stopped and keeps its retained values. `computer remove` removes truST and keeps the projects
+  unless `--delete-projects` is given. Each release is installed as root's, whoever packed it. With
+  `--json` each step is a JSON line, for VS Code (specification 34 TARGET-11). A computer that you
+  name by its IPv6 address gets a runtime that listens on its IPv6 addresses.
+- A runtime can be controlled from another computer over TLS: a `tls://<address>:<port>` control
+  endpoint, which needs `[runtime.tls]` and a control token (specification 11 §6.8.0b).
+  `trust-runtime tls generate --project <folder>` makes the runtime's self-signed certificate and
+  prints its SHA-256, and `trust-runtime ctl --endpoint tls://… --cert-sha256 <sum>` (or
+  `TRUST_CTL_CERT_SHA256`) trusts exactly that certificate. A client on the runtime's own computer
+  takes the sum from the project's endpoint file, and a client given a `tls://` endpoint without a
+  sum the one that truST's known runtimes, `tls/known_runtimes` in truST's data folder, record for
+  it.
+- A client that signs in as Admin on a runtime's `tls://` control endpoint can send a
+  communication connection's password, as a client on the runtime's own computer can, so VS Code
+  on another computer adds an MQTT, OPC UA or database connection with a password to that runtime.
+  A client with another role sends none (specification 11 §6.9.5).
+- A runtime that listens over TLS on one of its computer's addresses announces that control endpoint, so that Discover on another computer shows where to connect.
+- Discover finds the Linux computers that truST can be installed on over SSH, as the new source
+  Computers (`trust-runtime discover --only computer`; specification 11, "Computers"). It lists a
+  board on a USB cable that gives this computer a network, such as a BeagleBone Black, at the other
+  end of that two-host network; every computer on the local network that announces SSH over mDNS;
+  and, for the hosts and the subnet that you name, every SSH server that answers on port 22. Each
+  result shows its name, its address, how it was found and the identification line of its SSH
+  server, which the search only reads: it never signs in and sends nothing. A USB adapter on an
+  office or plant network is not taken for a board, and nothing behind it is probed. The search
+  runs Computers from This computer only: with a runtime as the origin, the choice is disabled
+  and says so (specification 25 §2).
+- A project with Rust POUs now builds for the WebAssembly runtime (`trust-runtime build --target
+  wasm32v1-none`), as for every other target: the crate compiles into the program's WebAssembly
+  module, and the build refuses the same Rust there as on a CPU (a panic, a `static` that changes,
+  a recursion), naming the POU or the `static`.
+- A host for the WebAssembly runtime in JavaScript, `crates/trust-platform-wasm/js`: `trust-host.mjs` hosts the
+  runtime in a browser worker, Node.js, Deno or Bun, and `trust-node.mjs` runs it as a device on this computer under
+  Node.js, with its storage in a folder and its control link on the standard streams, a local socket or TCP, so that
+  VS Code and `trust-runtime ctl` install, run and debug programs on it as on any runtime. A host refuses a runtime
+  that implements another version of the host interface, with both versions in the message.
+- A 32-bit target, a chip or a Linux ARMv7 computer, now keeps `__XINT`, `__UXINT` and `__XWORD`,
+  CODESYS's integers as wide as an address, within 32 bits, the width CODESYS gives them there (specification 02 §1,
+  "Address-Width Integers"; specification 07 §2.11; specification 44 §6.2). They held 64 bits on
+  every target before.
+  - An `__XINT` or a `__UXINT` that would leave 32 bits ends the cycle with the runtime error
+    `Overflow`: the result of `+`, `-`, `*`, `/`, `MOD`, a unary minus, `ADD` and `ABS`, a wider
+    value assigned, passed as an argument or copied from an output, a literal such as
+    `x < 4294967296`, and a `FOR` loop's bounds and increment.
+  - A `__XWORD` keeps the low-order 32 bits of a value, and `NOT`, `SHL`, `SHR`, `ROL` and `ROR` of
+    it work in 32 bits: `ROL(16#8000_0001, 1)` is `16#0000_0003`.
+  - A conversion into one of them goes into 32 bits as a conversion into `DINT`, `UDINT` or
+    `DWORD` does: under the IEC rules `LINT_TO___XINT(LINT#16#1_0000_0000)` is `Overflow`, under the
+    CODESYS rules it is 0, and `LWORD_TO___XWORD(16#1_0000_00FF)` is `16#FF` under both.
+  - A 64-bit computer is unchanged, the storage of the three stays 8 bytes on every target, and the
+    compiler writes the same code for every target: the library's checks decide by the address width
+    of the target the code is built for. The initial values and the `VAR_CONFIG` values of these
+    types are not checked against 32 bits yet.
+- While the controller bar is connected and no debug session runs, the Structured Text editor shows the running
+  value after each global and program variable on the visible lines, read over the connection with its token.
+- The truST runtime runs as a WebAssembly module that a host drives: a browser page, Node.js, a
+  co-simulation tool or a program with its own WebAssembly engine gives it a clock, storage, the
+  control link and the process image through version 1 of the host interface (specification 44
+  NX-19). Programs built with `trust-runtime build --target wasm32v1-none` install on it over the
+  control link as on a chip. See Run truST In A WebAssembly Host in the hardware guide.
+- A device's `status` reports the target's kind and the speed words as trust-runtime does:
+  `simulated`, `simulation_only_io`, `simulation_achieved_time_scale`, `simulation_speed_text` and
+  `simulation_speed_behind` (specification 46 §6.1 item 6).
+- The shared resource loop runs a program on simulation time when its platform asks for it, with
+  trust-runtime's rules: one exact step per scan, scans paced at the speed, time held through a
+  pause and continued by a restart, and the speed changed with `config.set` from the next scan
+  (specification 46 §6.1).
+- The side panel's `Simulation speed` row works for a runtime that VS Code does not start: the speed
+  changes at once on the connected runtime and is saved in the project's `simulation.toml`. Until
+  it can change, the row says what to do first: `Connect first`, `Download first` or `Start first`,
+  `Real time only` for a runtime with a real clock or real I/O, and the speed with the reason while
+  the program is paused, for example `1× · Paused` (specification 25 §6.1, §6.7).
+- The runtime display fits a phone (specification 39 §4 items 5 and 11). A window below 600 pixels
+  wide or below 480 pixels high, a phone held upright or sideways, folds the side bar and the tabs
+  into a **Menu** button at the start of the top bar, which opens a drawer over the page with the
+  pages, the clock, the language, the day or night button and the user. The page has the full width
+  of the screen, a margin of 16 pixels and scrolls vertically only: nothing scrolls sideways, neither the
+  page nor a block. Tables, trends, event logs, alarm lists, texts, panels and groups are as wide as
+  the screen less the margins and keep their text size; a panel or group without an arrangement lets
+  its objects flow in rows; a control stays at least 44 pixels high, gets narrower only and wraps its
+  label instead of cutting it; the process graphic scales as a whole, and every touch target in it
+  keeps a touch area of 44 × 44 pixels, a press going to the nearer drawing where areas overlap.
+  The alarm list has rows of two lines with a 44 × 44 pixel **Acknowledge** button, and its tabs, filters and page
+  buttons have touch areas 44 pixels high. The top bar keeps its title, a
+  shorter alarm counter and **Silence** in its row, with the SIMULATION badge and the newest alarm
+  in rows under it. Popups, equipment panels and dialogs are no wider or higher than the screen less
+  a margin, with their buttons at 44 pixels. The new word "Menu" is translated in the display's
+  eleven languages. From 600 pixels wide and 480 pixels high on the display is unchanged.
+- The HMI Builder's **Screen size** menu previews **Phone portrait 390 × 844** and **Phone landscape
+  844 × 390**, laid out as the phone display lays them out. The HMI agent's review of a viewport
+  below 600 × 480 pixels uses the same layout and the same touch areas.
+- The SysSocket layer lets CODESYS socket code run unchanged under the CODESYS profile
+  (specification 49 §14, `libraries/syssocket`). A project adds the `SysSocket` library, and its
+  program calls `SysSockCreate`, `SysSockConnect`, `SysSockSend`, `SysSockRecv`, `SysSockSendTo`,
+  `SysSockRecvFrom`, `SysSockBind`, `SysSockListen`, `SysSockAccept`, `SysSockSelect` and the other
+  calls with CODESYS's types, constants and result codes. Each socket the program creates is one of
+  `Comm.TcpClient`, `Comm.TcpServer` and `Comm.UdpSocket`, so `[runtime.sockets]` lists what it may
+  reach, a failure has the block's cause and text, and its link keeps the events and the traffic and
+  is diagnosed with `ctl diagnose`. `SysSockSendTo` sends through the socket's `UdpSocket`, so the
+  runtime decides its destination with the one rule of a block's send. A datagram that arrives
+  waits until `SysSockRecvFrom` takes it, oldest first, as in an operating system's socket: the
+  layer keeps up to 8 datagrams within 8,192 bytes, and the runtime keeps those that come
+  meanwhile. Sockets are non-blocking
+  only: a call that would wait on a blocking socket does nothing on the network and answers
+  `ERR_NOT_SUPPORTED`, with the reason in `SysSocket.Info[n].LastError`.
+- The layer reports a fault of its own to the program. A function of the library that meets a slot
+  of a kind it has no rule for does nothing else, and leaves `internal error: <function> met a slot
+  of a kind it does not take` in the slot's `SysSocket.Info[n].LastError`, counted in `Refusals`.
+  No call of a program brings such a slot.
+- The runtime writes two outputs into the blocks of the layer, `SockResult`, the CODESYS result code
+  of the block's state and latest error, and `SockWrites`, how often the runtime has written the
+  block. The mapping is in the portable core (`trust-runtime-core`, `sockets::codesys`).
+- The Comm library guide has a chapter on the layer, and the example project
+  `examples/communication/syssocket` runs a CODESYS weighing station against a simulated scale.
+- `dead_time_max_s` in the `[plants.parameters]` of a delayed plant: the longest dead time that its commands are kept
+  for, such as the longest that an uncertainty on a conveyor's dead time may reach. Where it is left out, it is the
+  longest dead time that the file sets, in `dead_time_s` or in an event. A dead time above it faults the plant, naming
+  both values, and an event above it refuses the file.
+- The runtime talks to Siemens S7-300, S7-400, S7-1200 and S7-1500 CPUs with S7 communication
+  (PUT/GET over port 102), with no add-on product. `[runtime.s7]` in `runtime.toml` switches the
+  driver on, and `s7.toml` names each CPU, with its rack and slot or its TSAPs, and the points to
+  exchange: the program's global, the address (`DB10.DBD4`, `M10.3`, `IW2`, `QB0`), the IEC type
+  and whether the runtime reads or writes it. Values reach the program before its scan and leave
+  after it, on a thread of each connection, so the scan never waits for the network. A
+  global named `<var>_quality` of the new type `Comm.S7Quality` tells `Stale`, `Good` or `Error`.
+  Each CPU is a link `s7:<name>` that `Comm.Link` reads with its state and a summary, `Comm.S7Error`
+  names 25 causes, such as the CPU not permitting PUT/GET or a data
+  block with optimized access, each with what to check, and the event store records `s7` events
+  (connected, closed, failed, point_failed, request_failed), recorded at once and then counted in
+  `repeats`, as for every link, so that a CPU that refuses all night leaves a few dozen; each
+  point and each block counts its own failures, and a stop or a runtime that shuts down records
+  what the connection counted and its end. The blocks `Comm.S7Get` and `Comm.S7Put` read and write
+  an address range on demand, as Siemens's `GET` and `PUT` do, with `Busy`, `Done`, `Error` and
+  `ErrorID` like the socket blocks. A connection whose worker thread stopped fails the requests it
+  held with `Other`, so that no block stays `Busy`, and starts a new worker after `retry_ms`. The
+  addresses to reach are those of `[runtime.sockets] connect`. A new crate, `trust-s7`, holds the
+  protocol's bytes without `std`, for the computer runtime and the chips' firmware alike
+  (specification 51).
+- A recording of cycles, on demand or the flight recorder's, keeps what the S7 driver writes into
+  the program: the outputs of each `Comm.S7Get` and `Comm.S7Put` that change, the bytes a get puts
+  into `Data`, and the values and qualities of a point's globals. A replay writes them back at
+  their cycles and needs no CPU.
+- `Comm.UdpSocket` exchanges UDP datagrams between a program and the hosts on its network
+  (specification 49 §6). The block opens a socket on a local address and port, which
+  `[runtime.sockets] listen` allows unless the port is 0, and sends the first `TxLength` bytes of
+  `TxBuffer` as one datagram to a host and port that `connect` allows. Each datagram that arrives is
+  written whole into `RxBuffer`, one per write, with the address and port it came from in
+  `FromHost` and `FromPort`, and `Truncated` says when it was cut. A socket with `LocalPort` 0 takes
+  only datagrams from hosts and ports that `connect` allows, and counts the others as dropped.
+  A send to the sender of a datagram that the socket took needs no entry of `connect`, as a TCP
+  server answers its client, so a UDP server answers clients whose ports the network chose; the
+  socket keeps its newest 64 senders until it closes.
+  A send above 65,507 bytes fails with the new cause `DatagramTooLarge`. The runtime opens and
+  keeps the socket on its network thread and opens it again after `RetryTime`, so a scan never
+  waits for the network.
+- A `UdpSocket` is a link named `udp:<instance path>` like the TCP blocks, with the same fault
+  tracing (specification 49 §8, §9): `LastError` names the cause and the entry to add, `ctl events`
+  records the socket's opening and closing and each datagram that `LocalPort` 0 dropped,
+  `ctl traffic` lists each datagram with the address and port it came from or went to, `--pcapng`
+  takes the datagrams as UDP packets with right checksums, `ctl diagnose` tests its route and gives
+  the cause, and the link's `Detail` and counters, with the datagrams dropped, show in Devices &
+  Connections as a `UDP socket` of role `PEER`.
+- A cycle trace keeps what the runtime wrote into a `UdpSocket` as it does for a `TcpClient`: the
+  bytes of each datagram, cut to `RxBuffer`, by the variable the buffer names, and the outputs that
+  changed, `FromHost` and `FromPort` among them. `trust-dev replay` writes them back in the same
+  cycles, so the program gets the same datagrams in the same scans, and its sends go nowhere.
+- The Comm library guide has a chapter on `UdpSocket`, and the example project
+  `examples/communication/udp_socket` teaches it with a tank that asks a simulated level
+  transmitter for its level.
+- An EtherNet/IP driver for Logix controllers, ControlLogix and CompactLogix (specification 50).
+  `enip.toml`, switched on by `[runtime.enip]` in `runtime.toml`, lists connections and their
+  points: each point binds a global of the program to a tag of the controller, which the runtime
+  reads or writes every `cycle_ms`, with a `<var>_quality` global that says whether the value is
+  `Good`, `Stale` or in `Error`. A connection that fails connects again by itself, and its link
+  shows in `Comm.Link` as `enip:<name>`.
+- `Comm.EnipMessage`, a message block that reads or writes one tag with an explicit EtherNet/IP
+  message, as the `MSG` instruction of a Logix program does. A rising edge of `Execute` starts the
+  message, `Data` carries the tag's bytes, and `Busy`, `Done`, `Error`, `ErrorID` and `LastError`
+  say how it came out, with the controller's CIP status in `Status` and `ExtStatus`. The host must
+  be in `[runtime.sockets] connect`.
+- Each failure has a named cause, `Comm.EnipError`, with the text and what to check: an empty
+  slot (`RouteFailed`), a tag the controller does not have (`TagNotFound`), a variable of another
+  type than the tag (`TypeMismatch`), a session the device refuses, a reply that does not come.
+  A message whose worker thread stopped fails with `Other` and does not stay `Busy`. The runtime
+  records the sessions and the failures of each connection and block as events of type `enip`,
+  which `trust-runtime ctl events` shows: an event of a kind at once, then the repeats of the next
+  minute counted in `repeats`, as for every link, so that a controller that is switched off does
+  not fill the history. Each point counts its own failures, and a runtime that shuts down records
+  what its connections counted and the end of their sessions.
+- A recording of cycles, on demand or the flight recorder's, keeps what the EtherNet/IP driver
+  writes into the program: the outputs of each `Comm.EnipMessage` that change, the bytes a read
+  puts into `Data`, and the values and qualities of a cyclic point's globals. A replay writes them
+  back at their cycles and needs no controller.
+- The `trust-enip` crate holds the protocol: the encapsulation, the CIP Unconnected Send through the
+  backplane and the Logix tag services, checked frame by frame against the specification.
+- CODESYS's pointer and type forms compile and run unchanged, so that existing CODESYS socket and
+  messaging code needs no rewrite (specification 02 §1, §4.2 and §4.4; specification 08 §1):
+  - `p[i]` indexes a `POINTER TO T` and gives the `i`-th `T` on from where the pointer points, or
+    back from it when `i` is negative. The index is bounded to the whole object the pointer points
+    into: an index outside it ends the cycle with the runtime error `IndexOutOfBounds`, and nothing
+    beside the object is read or written. The pointer of `ADR(a[k])` reaches the whole array, so
+    that `p[-1]` is the element before `a[k]`, and an online change keeps that reach.
+  - `__XINT`, `__UXINT` and `__XWORD` are CODESYS's integers as wide as an address, with its
+    conversions `DINT_TO___XINT`, `__XINT_TO_DINT`, `TO___UXINT` and the others. They compute as
+    `LINT`, `ULINT` and `LWORD`, and `SIZEOF` gives the address width. On a 32-bit target they
+    stay within 32 bits (see the entry on 32-bit targets).
+  - A `POINTER TO T` compared with `0` (`p = 0`, `p <> 0`), assigned `0` or given `0` as an
+    argument or initial value is `NULL`.
+  - `Standard.TON`, `Standard.CTU` and the other standard function blocks resolve through CODESYS's
+    library namespace `Standard`, in any case, unless the project declares its own `Standard`.
+  - Under the CODESYS profile, the address of an array binds a `POINTER TO BYTE` and reaches the
+    array's bytes (specification 02 §4.4, DEV-039).
+- `examples/codesys_frame_reader`: a frame reader in the style of a CODESYS program, which reads a
+  received byte frame through a `POINTER TO BYTE` and uses all five forms, with a README whose
+  values a test checks.
+- Links and QR codes to an HMI page or to equipment (specification 39 §11.2). The runtime display
+  opens `/hmi/<page>` at that page, and `/hmi?instance=<path>` at the panel of that equipment over
+  its page; `?focus=<object>` outlines an object and `?lang=<tag>` fixes the language. A link names
+  a page or a machine and nothing else: it carries no PLC address, no tag and no credential, and
+  writing still needs a login and a role. A link that is refused, or that names a page or
+  equipment the project does not have, shows the start page with a message at the top.
+- The HMI Builder's inspector has a **Link** section for the page being edited and for an object
+  that opens a panel for an instance: the runtime address (the selected run target's web server
+  until you type one), the link, **Copy link**, and the link's QR code with **Save QR code**, an
+  SVG file to print.
+- The editor shows the socket warning of `trust-runtime build` at the block's call while the
+  program is written: when the project's `runtime.toml`, as it is saved, does not allow the address
+  that a socket block's call gives as literals, the call is marked with the sentence `ctl diagnose`
+  gives for that refusal and the entry to add. The open sources are checked again when
+  `runtime.toml` changes on disk (specification 49 §8 item 5).
+- `trust-runtime build` warns when the project's `runtime.toml` does not allow a socket block's
+  address that the program writes as literals. The warning stands at the block's call and gives the
+  sentence `ctl diagnose` gives for that refusal, with the entry to add, such as
+  `[runtime.sockets] connect does not allow 10.0.0.7:4001; add "10.0.0.7:4001" to it.` The build
+  goes on. With `--json` each warning is an issue with the code `sockets`, the file and the call's
+  place (specification 49 §8 item 5).
+- Devices & Connections diagnoses a `Comm.TcpClient` or `Comm.TcpServer`: its inspector's
+  `Diagnose` tests the block's link step by step, as `trust-runtime ctl diagnose` does, and shows
+  in the drawer each step with its name, `ok` or `failed`, its time and its result, then the
+  sentence that names the cause (specification 25 §5.13, specification 49 §8 item 4).
+  `Diagnose again` tests once more. The block's runtime answers with the token stored for it, which
+  needs the Engineer role; a refusal, or a runtime that cannot be reached, shows in the drawer in
+  place of the steps.
+- `trust-runtime ctl diagnose <link>` tests a socket block's link step by step and names the
+  cause in one sentence, such as `Nothing listens on port 102 (S7 communication) of 10.0.1.7: the
+  host refused the test connection in 1 ms.` For a client it gives the addresses a host name
+  resolves to, the `[runtime.sockets]` entry that allows each, or the entry to add, the route
+  from this computer, a test connection to the port, closed at once, and the block's own
+  connection with its counters; for a server, its `listen` entry, its port and its client. It makes
+  no test connection to an address the lists do not allow, nor beside the block's open
+  connection, and it ends with 1 when a step failed. The control request is `comm.diagnose`
+  (Engineer; specification 49 §8 item 4).
+- Devices & Connections shows the counters of a socket block's link under its latest error: its
+  connections, its failures, the bytes its connections carried each way, and when bytes last went
+  each way, in UTC. They count from the program's start; when the program stops they take in what
+  the connections did until the stop closed them, as the traffic does, and then stay. The fleet
+  topology gives them in the block's `live` payload (specification 49 §8 item 7).
+- Devices & Connections shows the traffic of a `Comm.TcpClient` or `Comm.TcpServer`: its
+  inspector's `Traffic` lists the pieces that the block's runtime keeps, oldest first, each with
+  its time in UTC, `in` or `out`, its length and its bytes in hexadecimal and as text, and the
+  connection's events in their place (specification 25 §5.13, specification 49 §8 item 3).
+  `Refresh` reads the list again, and `Save capture…` saves the block's traffic as a pcapng file
+  for Wireshark, written by the language server from the runtime's capture. While the language
+  server's trace logs message parameters, the traffic, which may hold a protocol's passwords, is
+  not read.
+- Devices & Connections shows a socket block's latest error with its cause, such as `Refused`, and
+  what to check, such as `nothing listens on that port of the host: whether the device's server for
+  that protocol is switched on, and whether the port is right` (specification 49 §7). A block keeps
+  the cause of its latest error after it recovers, as it keeps the error's text, and
+  `fleet.topology` gives both in the block's `live` payload as `cause` and `check`.
+- Devices & Connections shows each `Comm.TcpClient` and `Comm.TcpServer` of a running program as a
+  connection of its runtime (specification 25 §5.13, specification 11 §6.8.1a): a `TCP client` or
+  `TCP server` with its address, its state (`Connecting`, `Connected`, `Error`, `Disabled`), the
+  link's `Detail`, such as `10.0.0.5:44818, attempt 37, next in 4 s`, and its link's name and
+  `LastError` in the inspector. A block in error is a fault in the issues list. Once the program
+  stops, its blocks stay listed as `Stopped`, so that a block whose communication failed can still
+  be found. `fleet.topology` lists the blocks as `tcp` clients and `tcp_server` services.
+- `trust-runtime ctl traffic <link> --pcapng [<file>]` saves the traffic that a `Comm.TcpClient`
+  or `Comm.TcpServer` keeps as a pcapng file for Wireshark (specification 49 §8 item 3). The
+  runtime rebuilds each piece as the TCP segments between the two ends of its connection, numbered
+  by the bytes each way, so that Wireshark reassembles the stream and decodes the protocol in it;
+  a connection's opening, close, reset and refused attempt become their packets, with each event
+  as a comment, an attempt to a host named by its name at the address the name resolved to. `comm.traffic` with `"format": "pcapng"` takes the capture, whose file a client
+  reads in parts with their CRC-32 and the file's SHA-256, as it reads a cycle trace.
+- In VS Code, each variable that a service may write, a text of its `writes` in `trust.toml`, links to the
+  variable's declaration: hover shows the declaration, Go to Definition opens it, and a rename in the program
+  renames the text. A text with which the build would refuse the project is underlined as an error with the
+  build's reason: a name that names nothing, a constant, an instance, a value that a service's write cannot give
+  as one value (a structure, a union, an array, a reference, a pointer or an interface), and a variable that the
+  service, or a service before it, gives already, also by another spelling or by another path into a
+  `STRUCT OVERLAP` that reaches the same storage with the same type, through a member, a structure's field
+  or an array's element (specification 25 §12.6).
+- Each `Comm.TcpClient` and `Comm.TcpServer` keeps its latest traffic (specification 49 §8 item 3):
+  the bytes each way, in the pieces the runtime read and wrote, each with its time in UTC, its
+  direction and its cycle, and the connection's events in their place among them: each opening and
+  end of a connection, even while the event store counts them, so that each connection's bytes lie
+  between its own, and the failed attempts as the event store records them. A computer
+  keeps the newest 64 KiB and 4,096 pieces of each block, and the traffic stays after the program
+  stops, so that the bytes of a fault can still be read. `comm.traffic` (Engineer) answers it part
+  by part and follows it with `after`; `trust-runtime ctl traffic <link>` prints it, a piece per
+  line.
+- In VS Code, a plant's command sources and feedback targets in `simulation.toml` that name a
+  program variable, and the controller after a feedback target's `pid:`, now show the hover of what
+  they name and go to its declaration (`F12`), and a rename in the program renames them
+  (specification 25 §12.6). Each one with which the plant would fault at its first publish is
+  underlined as an error: a name that names nothing, a variable whose value the plant does not
+  convert (only an integer, a bit string, `REAL` or `LREAL`), and after `pid:` what is no instance
+  of the Control library's `PID`, or a `PID` without the simulation members `HeldMeasurement` and
+  `MeasurementHeld`.
+- In VS Code, an HMI write rule's `path`, an alert's `variable` and the OpenOT producers of
+  `runtime.toml` now show the hover of what they name and go to its declaration (`F12`), and a rename
+  in the program renames them (specification 25 §12.6). A name that names nothing is underlined: a
+  write rule's `path` as a warning, ``Program instance `Main` has no variable `Sped`. The rule covers no
+  point.``; a producer as an error, as the runtime would fault at its first scan. An alert's
+  `variable` is underlined where the alert would never fire: where the historian records the value
+  as text, where no `include` entry records it in `allowlist` mode, where it differs from the
+  recorded name only in letter case, and where it names a structure or an array, whose values the
+  historian names each on its own.
+- In VS Code, hovering an `include` entry of `[runtime.observability]` in `runtime.toml` lists the
+  names that the historian records for it: hovering `"Main.Timer.*"` shows **Matches 4 of the 40
+  variables that the historian can record**, then `Main.Timer.ET`, `Main.Timer.IN`, `Main.Timer.PT`
+  and `Main.Timer.Q`. The names are each value that the historian records, a structure's and a
+  function block's members and an array's elements among them, named as the historian names them
+  (specification 25 §12.6). In `allowlist` mode an entry that records
+  nothing is underlined as a warning, such as ``No variable that the historian can record matches
+  `Main.Lvl*`: the historian records nothing for it.``; in `all` mode, the default, the hover says
+  that the historian records every variable, as `include` then chooses nothing.
+- In VS Code, hovering a glob pattern of `runtime.toml` that chooses what a server publishes lists
+  the names that it matches: `expose` in `[runtime.opcua]`, and `expose` and `writable` in
+  `[runtime.ads_server]` (specification 25 §12.6). The hover says how many names the pattern
+  matches of those that its server can publish, such as **Matches 3 of the 12 variables that the
+  OPC UA server can publish**, then lists them as the server names them, at most 20. A pattern that
+  matches nothing is underlined as a warning, such as ``No variable that the OPC UA server can
+  publish matches `Main.Spd*`: the server publishes nothing for it.``, and where a name differs
+  from the pattern only in letter case, the message names it. The names follow the servers' own
+  rules, and the list and the underline follow the program's sources as they are typed.
+- In VS Code, a variable's name in a configuration file follows a rename in the program's sources
+  (specification 25 §12.6): renaming a variable, a member, a program instance, a global or a
+  namespace renames each part of a name in `runtime.toml`, `io.toml`, `opcua_client.toml` and
+  `ads.toml` that names it, and nothing else in the file, so renaming the program instance `Main`
+  to `Line1` changes the mesh's `Main.Tank.Level` to `Line1.Tank.Level`. Find All References lists
+  these parts beside the references in the sources. The HMI Builder's renaming of equipment, which
+  renames as Rename Symbol does, follows as well.
+- The runtime and `trust-runtime validate` warn of each `[runtime.mesh]` name that takes nothing
+  (`mesh_name_unmatched`): a `publish` entry that names no variable, member or array element, or names an instance,
+  and a `subscribe` value that names nothing a sample can be written to, such as a misspelt name or a constant. The
+  runtime warns as it starts and again when a `restart` loads the program again. It published nothing for such an
+  entry and dropped the samples of such a value without a word.
+- The example `examples/communication/tcp_client` teaches `Comm.TcpClient` step by step: a weighing
+  station asks its scale for the weight, collects each reply from the stream of bytes, loses the
+  scale and finds it again, while `ErrorID`, `LastError`, the link's alarm and `ctl events` say what
+  happened. It runs with `trust-runtime` alone, as a second program plays the scale with a
+  `Comm.TcpServer` (specification 49 §12).
+- `Comm.TcpServer`, a TCP server for Structured Text programs (specification 49 §5). A program
+  listens on a local port that `[runtime.sockets] listen` allows and serves the device or computer
+  that connects, such as a barcode scanner or a camera, sending and receiving as `Comm.TcpClient`
+  does. Several blocks on one port serve as many clients, each new client going to the first block
+  without one; a client that finds every block busy is closed at once and recorded as
+  `turned_away`. `ClientHost` and `ClientPort` give the client, and `ErrorID` says why a port
+  cannot listen: `PortInUse`, `PortDenied` or `NotAllowed`.
+- In VS Code, a variable's name in a configuration file that names nothing in the program is
+  underlined, and Problems says why, such as ``Program instance `Main` has no variable `Sped`.``
+  (specification 25 §12.6). It is an error where the runtime would refuse to start, for an MQTT
+  `tag` in `io.toml` and a point's `var` in `opcua_client.toml` and `ads.toml`, and a warning in the
+  mesh's `publish` and `subscribe` in `runtime.toml`, which the runtime leaves out. A name of
+  something that its setting does not take, such as a global in an MQTT `tag`, or of an instance,
+  which holds no value of its own, is underlined too. The underline follows the program's sources
+  as they are typed. A program's `VAR_GLOBAL` is named by its own name, and a namespace's global
+  below its namespace, as the runtime names them.
+- In VS Code, a variable's name in a configuration file links to its Structured Text declaration:
+  hovering it shows what hovering the declaration shows, and Go to Definition opens the source at
+  the declaration (specification 25 §12.6). This works for each name of the mesh's `publish` and
+  each value of its `subscribe` in `runtime.toml`, the `tag` of an MQTT mapping in `io.toml`, and
+  the `var` of a point in `opcua_client.toml` and `ads.toml`, as the runtime reads each setting: an
+  MQTT `tag` names the program instance and its variable, `Main.Speed`, and a point's `var` names a
+  global. A name that names nothing in the program shows no hover and goes nowhere.
+- A cycle trace keeps what the runtime wrote into the program's `Comm.TcpClient` blocks: the bytes
+  each received, by the variable its `RxBuffer` names, and each output whose value changed
+  (specification 49 §11). `trust-dev replay` writes them back in the same cycles, so a program
+  that talks TCP replays on the engineering computer without a network.
+- The configuration files of the examples and tutorials say what they are: the first line of each names the file,
+  says what it holds and links its reference page, and a line above each section says what the section is, from the
+  same descriptions as the hover. They read so also without the hover: in a terminal, in the Web IDE and on GitHub.
+- `Comm.Link` shows each `Comm.TcpClient` of the program as the link `tcp:<instance path>`, like
+  any other link (specification 49 §9): its state, `LastError`, counters and alarm, and a `Detail`
+  that sums it up, such as `10.0.0.5:44818, open 2 h 13 min, 1.2 MB in, 380 kB out` or
+  `10.0.0.5:44818, attempt 37, next in 4 s`. A link whose block an online change removed reads
+  `Unknown`.
+- VS Code suggests what a project's configuration files take as you type, from the descriptions that their hover
+  shows (specification 25 §12.4): in `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml`, `opcua_client.toml`,
+  `fleet.toml`, `trust.toml` and `trust-lsp.toml`, a line that begins with `[` offers the file's sections, a key offers
+  the settings of its section that it does not give yet, each with its kind and description, and a setting's value
+  offers its fixed choices with what each means, `true` and `false`, and its default, selected first. In `io.toml`, a
+  driver's `params` offers the settings of the driver that its entry names. The language server gives the same
+  suggestions to other editors (specification 14 §6.6.12).
+- The runtime keeps a history of each `Comm.TcpClient` connection in its event store, which
+  `trust-runtime ctl events` prints (specification 49 §8 item 2): a `socket` event when a
+  connection opens, with how many attempts failed and how long the link was down before it; when it
+  ends, with its cause, how long it was open and the bytes each way; and when an attempt fails, with
+  the address that a host's name resolved to. A connection that keeps failing records each kind at
+  most once a minute, then less and less often, with how many it counted, so it never crowds the
+  faults out of the store.
+- While `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` is open in VS Code, the editor shows what the
+  runtime refuses in it as an error, in the runtime's own words, in the file and in Problems, and updates it as you
+  type (specification 25 §12.3). It is the check that Compile makes of the file: a misspelt setting is marked on its
+  name, a value of the wrong kind on the value, a setting that a section leaves out on the section's heading, and a
+  value that the runtime refuses on the setting that its message names, such as `cycle_interval_ms = 0` with
+  `resource.cycle_interval_ms must be >= 1`. Before, these showed only after Compile or Start, as one issue for the
+  whole file without its place. The language server gives the same error to other editors (specification 14
+  §6.6.12).
+- An Admin can change `[runtime.sockets]`, what the program's socket blocks may reach, while the
+  program runs: `ctl config-set sockets.connect` or `sockets.listen` with the whole list. Each
+  block's next attempt reads the new list, an open connection stays open, and `config-get` shows
+  the lists in use (specification 49 §3 item 5).
+- `Comm.TcpClient` shows a dead connection within 45 seconds (specification 49 §8 item 6). Its new
+  input `KeepAlive`, `T#30s` by default, sets how long a connection may carry nothing before the
+  runtime probes the peer. When the peer answers nothing for `KeepAlive` plus 15 s, the block loses
+  the connection with `PeerSilent`, and `LastError` says how long the peer was silent. Without it,
+  an operating system notices an idle dead connection after two hours, or never.
+- Each release publishes truST for Linux ARMv7, 32-bit ARM with hardware floating point
+  (`linux-armhf`): `trust-runtime-linux-armhf.tar.gz`, `trust-lsp-linux-armhf.tar.gz`, the VS Code
+  extension for `linux-armhf` and the toolchain bundle `trust-toolchain-linux-armhf.tar.gz`, with
+  which such a computer builds its own programs (specification 24; specification 44 §4.6). The
+  project CI image (`docker/ci/trust-runtime-ci.Dockerfile`) also builds for `linux/arm/v7`.
+- `Comm.TcpClient`, a TCP client for Structured Text programs (specification 49 §4). A program
+  connects to a host and a port, sends the bytes of one `ARRAY[*] OF BYTE` and receives into
+  another. `ErrorID` and `LastError` say why a connection failed: the peer, the protocol of a
+  well-known port such as 102 (S7 communication), and the operating system's error code. The
+  runtime runs the connections on a network thread of its own, so a scan never waits for the
+  network, and connects again after `RetryTime` when a connection fails.
+- `[runtime.sockets]` in `runtime.toml` lists what the program's socket blocks may reach, for
+  example `connect = ["10.0.1.7:102", "10.0.1.0/24:502", "plc7.plant.local:48898"]`. A block
+  refuses any other address with `NotAllowed`, and names the entry to add (specification 49 §3).
+- `trust-runtime` runs on Linux ARMv7, 32-bit ARM with hardware floating point
+  (`armv7-unknown-linux-gnueabihf`), with its compiled programs. Its CPU needs the 32
+  double-precision registers of VFPv3-D32, which every ARMv7-A CPU with NEON has (the Cortex-A7,
+  A8, A15 and A17, and the A9 with NEON), as does a 64-bit ARM CPU under a 32-bit Linux, such as a
+  Raspberry Pi 3, 4 or 5. On a CPU with only 16 of them, such as NVIDIA's Tegra 2, it ends at its
+  start with an error that names them, rather than with an illegal instruction.
+- `trust-runtime build --target armv7` builds a program for Linux on a 32-bit ARMv7 CPU with
+  hardware floating point (`armv7-unknown-linux-gnueabihf`), such as the TI AM335x of the
+  BeagleBone Black (specification 44 §4.4). Every toolchain bundle now carries this target. The
+  program runs on a CPU with the 32 double-precision registers of VFPv3-D32, as every ARMv7 CPU with
+  NEON has.
+- Hovering a heading or a setting in a project's `trust.toml` in VS Code shows what it is: the Rust crate's
+  folder, the timing profile, budgets and measurements, a service's settings and a Rust-first project's
+  resource, tasks, program instances, globals and bindings, each with what the build, the service or
+  `trust-dev` does with it, and a link to the file's new reference page.
+- Hovering a heading or a setting in a fleet root's `fleet.toml` in VS Code shows what it is: a runtime's name,
+  project folder, control endpoint and web port, each with what the `trust-runtime fleet` commands do with it,
+  and a link to the file's new reference page.
+- Hovering `[build] debug` or `embed_source`, `[signing] key` or `[project] vendor_profile` in `trust-lsp.toml`
+  in VS Code shows what the runtime does with it: the image that `trust-runtime build` compiles, the key that
+  program images are signed with, and the rules that a CODESYS or an IEC project is compiled with, after what
+  the editor does with a setting that both read.
+- The `trust-lsp.toml` reference describes `[signing]`.
+- Hovering a heading or a setting in `trust-lsp.toml` (also named `.trust-lsp.toml` or `trustlsp.toml`) in
+  VS Code shows what it does: the project's sources, dialect and standard functions, its packages, libraries
+  and targets, its warnings, indexing and telemetry, and the runtime that the editor reads values from, each
+  with whether the file must give it and its default. A package's settings are named below the name that you
+  give the package, such as `dependencies.MyLib.path`.
+- Hovering a heading or a setting in `opcua_client.toml` in VS Code shows what it does: a
+  connection's endpoint, security, login, intervals and points, and a point's node, type and
+  direction, each with whether the file must give it and its default.
+- The configuration reference has a page for `opcua_client.toml`, and the `runtime.toml` reference
+  describes `[runtime.opcua_client]`.
+- Hovering a heading or a setting in `ads.toml` in VS Code shows what it does: a connection's route
+  settings, its points' addresses, types, direction and update mode, and an array's bounds, each
+  with whether the file must give it and its default.
+- Hovering a setting inside a plant's `[[plants.uncertainties]]` in `simulation.toml` in VS Code
+  shows what it does: where the uncertainty acts, how it changes the value, and each generator with
+  the settings that it takes. Every setting of `simulation.toml` now has a hover.
+- The `simulation.toml` reference lists the settings of a plant's uncertainties and its generators.
+- Hovering a setting inside a plant's `[plants.actuator]`, `[[plants.actuators]]` or
+  `[plants.validity]` in `simulation.toml` in VS Code shows what it does: the actuator's limits,
+  rates, deadband, stiction, lag, installed characteristic and on-off switching, and the ranges in
+  which the plant's model holds.
+- The `simulation.toml` reference lists the settings of a plant's actuator and validity range.
+- Hovering a setting inside a `[[plants]]` or `[[plant_events]]` entry of `simulation.toml` in VS Code
+  shows what it is for: a plant's commands, feedback targets, scaling and initial values, each
+  parameter of `[plants.parameters]` with the models that take it, and what each plant event does.
+- The `simulation.toml` reference lists the settings of a plant, the parameters of each model, and
+  the settings of a plant event.
+- In VS Code, hovering a heading or a setting in `simulation.toml` shows what it is, as in `runtime.toml` and
+  `io.toml`: its full name, the kind of value it takes, whether the file must give it, what it does, its
+  default and allowed values, and a link to the file's reference page.
+- In VS Code, hovering a setting of a driver inside `params` in `io.toml`, such as `unit_id` of `modbus-tcp`,
+  `broker` or a point's `scale` of `mqtt`, a GPIO input's `debounce_ms`, an EtherCAT module's `model`, an
+  analog output's `initial`, a PWM output's `frequency_hz`, a counter's `mode` or a CAN bus's `bitrate`, shows
+  what it is: its full name, the kind of value it takes, whether the driver needs it, what it does, and its
+  default and allowed values. The driver that the setting's entry names describes it. Every driver that takes
+  settings describes them: `modbus-tcp`, `mqtt`, `gpio`, `ethercat`, `analog`, `pwm`, `counter` and `can`.
+- In VS Code, hovering a heading or a setting in `io.toml` shows what it is, as in `runtime.toml`: its full
+  name, the kind of value it takes, whether the file must give it, what it does, and a link to the file's
+  reference page.
+- In VS Code, hovering a heading or a setting in `runtime.toml` shows what it is: its full name, the kind of
+  value it takes, whether the file must give it, what it does, its default and allowed values, and a link to
+  the file's reference page. The descriptions come from the runtime itself, so they match what it reads.
+  truST adds nothing else to the file, so another extension's formatting or completion of TOML files keeps
+  working alone.
+- VS Code colours every `.toml` file, among them a project's `runtime.toml`, `io.toml` and `trust-lsp.toml`:
+  section headings stand out in bold, and setting names, text, numbers, `true` and `false`, and comments each
+  have their own colour from the colour theme. `Ctrl+/` comments a line in or out with `#`, and brackets and
+  quotes close as they are typed. VS Code has no TOML support of its own, so these files were plain grey text.
+- `GET /api/config-ui/io/config` also gives the runtime's I/O configuration as structured drivers,
+  `config`, and `POST /api/config-ui/io/config` takes `config` in place of the text.
+- The `io.toml` reference documents a driver's `enabled = false`, which keeps the driver configured
+  without starting it.
+
+### Changed
+
+- A program that you download to a computer, such as one that truST was installed on over SSH, now
+  brings its project's configuration with it, as CODESYS and TwinCAT do: the computer's
+  `runtime.toml` takes the project's resource name, cycle interval, tasks, debug and start-paused
+  settings, log level, event capacity, retain mode and save interval, watchdog, fault policy and
+  flight recorder, and its `io.toml` takes the project's I/O drivers with their parameters and its
+  safe state. The computer keeps everything else: its control endpoint and token, TLS, web,
+  discovery and mesh settings, its retain file and its comments. The files are written with the
+  program and brought back by a rollback, and a file that already holds the project's values is not
+  rewritten. A program that declares a resource other than the computer's therefore runs after the
+  next `restart` instead of being refused (specification 34 §11.2).
+- A `restart` of a stopped runtime on a computer now also takes the project's control mode, debug
+  switch, log level and event capacity, as a chip takes them from the program it loads; before, they
+  kept the values the runtime had started with until the runtime started again. A project downloaded
+  with `mode = "debug"` can therefore be debugged right after its `restart`. `start_paused` still
+  takes effect at the next start of the runtime (specification 34 §11.2 and STATE-08).
+- `trust-runtime run` of a project folder that holds no program starts the runtime without one, as a
+  chip without an installed program does, instead of refusing the folder (specification 11 §6.8;
+  specification 34, STATE-08). The control endpoint, the web interface and the other services run,
+  `status` reports `stopped` without a fault, `program.active` answers `null`, and no I/O driver is
+  built and no retain file is written. `restart` is refused with `resource_not_running` and `no
+  installed program: <reason>`: the reason names the missing `program.tpi` and says to run
+  `trust-runtime build`, or, for a project that holds only the bytecode engine's `program.stbc`,
+  says to rebuild the project. Once `program.install` has written `program.tpi`, the next `restart`
+  loads and starts it. A project folder whose program the computer refuses, such as a program
+  built with an earlier release that an update of truST left in it, starts the same way, with the
+  refusal as the reason; the program stays in the folder and `restart` stays refused until an
+  install writes another. A computer that truST was installed on over SSH can therefore run its
+  runtime service before its first deployment and after an update. `validate`, `deploy` and the registry still refuse
+  such a project with the same reason.
+- An Online Change on a runtime on a computer now also installs the changed program, as TwinCAT and
+  CODESYS keep an online change: a Stop and Start, or a restart of the runtime, runs the changed
+  program, and `program.active` reports it. The reply to `bytecode.reload` names the installed
+  program (`installed`), or the program store's reason when it could not write it
+  (`install_error`), and the controller bar's message says which. A client waits up to 190 seconds
+  for the reply, so that the install has time. A chip still keeps the change until the program
+  stops.
+- Live Values reads, writes, forces and releases the runtime the controller bar is connected to without
+  a debug session, with the token Connect used; the runtime's role decides what is allowed, and a
+  runtime that keeps debugging disabled shows its values too.
+- Runtime names are unique in Devices & Connections: Add a runtime refuses a name that a runtime of
+  the panel already has, in any letter case (specification 25 §5.1).
+- The side panel's target picker names a runtime as Devices & Connections names it. Two runtimes
+  that report the same name are each followed by where they run, such as
+  `Line 3 (192.168.0.10:18080)` or `Line 3 (this computer)`, in the picker and in the panel, and
+  never by a socket path.
+- Every runtime in the Target picker has its own name, since a project can have several: the
+  project's own runtime is no longer `This project's runtime` but has the name Devices &
+  Connections gives it, else the resource name of its `runtime.toml`, else its folder's name
+  (specification 25 §5.1).
+- `Connect existing runtime` in Devices & Connections has a `Runtime name (optional)` field again. The
+  name is kept for this workspace, so the Target picker shows it after VS Code restarts and while
+  Devices & Connections is closed (specification 25 §5.1).
+- The reference pages of `runtime.toml` list the settings of every section in a table written from
+  the descriptions that the VS Code hover shows: each setting's kind, its default or `required`, and
+  what it does, with its values. A test keeps the pages and the hover in step, and the pages now list
+  the settings that they had missed, such as every setting of `[runtime.realtime]`,
+  `[runtime.control] start_paused` and `[resource] max_statements_per_scan` (specification 25 §12.7).
+- The truST side panel has one controller bar for every target, the Simulator, a runtime that
+  VS Code starts and a runtime that runs elsewhere (specification 25 §6.1), drawn like VS Code's
+  own debug toolbar. A square plug button to the right of the Target connects to or disconnects
+  from a runtime that VS Code does not start. The status line says the state, for example
+  `Disconnected`, `Connected · Empty` or `Connected · Running`, with `Debugger attached` or
+  `Breakpoint` at its end, and its dot is green while VS Code is connected. A line under the bar
+  appears only when the target needs attention, such as a runtime that cannot be reached. One toolbar holds
+  Compile, Start or Stop in one place, Debug or End Debug, and Download or Online Change in one
+  labelled place. A control that cannot act now is disabled and says why in its tooltip, and Stop
+  and Download ask first. The language server decides each control from the target's own state.
+- Connect only connects: it no longer attaches a debug session, which armed every breakpoint of the
+  workspace on a runtime that may run a machine. Debug attaches one, and End Debug ends it. A
+  runtime that a debug session of the window is attached to is connected, and the Disconnect of
+  Devices & Connections ends the connection too.
+- The status bar shows the selected target and its state as the side panel's bar does, for example
+  `truST: Line 3 running · debugging` (specification 25 §6.9).
+- A Simulator whose last start failed stays stopped in red, and the side panel says why until the
+  next Start.
+- A simulated plant's uncertainty in `simulation.toml` that sets a key of another generator, such as
+  `standard_deviation` on `uniform_white` or `amplitude` on `constant`, is refused when the file
+  loads, naming the plant, the uncertainty, the key and the generator. Before, the key was ignored,
+  so the file could describe another uncertainty than the one that ran. Plant Properties saves the
+  keys of the chosen generator alone, as before.
+- Start in Devices & Connections, for a runtime that the extension does not launch and that stays
+  reachable after Stop, starts the program warm: the RETAIN variables keep the values they had when
+  the program stopped, as after a power cycle, and every other variable takes its initial value
+  (specification 25 §5.1). Before, Start was a cold start, so a Stop and a Start reset the RETAIN
+  variables while a power cycle kept them.
+- Compiled programs use kernel interface 9, whose reference gives a pointer the place of its
+  object's first byte, so that a pointer reaches the whole object it points into (specification 44
+  §7.3 and §8.2). Update the runtime and the board firmware together with the extension, then build
+  the project again and install it. A runtime or firmware of an earlier release refuses a program
+  that this release builds, with `kernel interface 9 required, this runtime has 8: rebuild the
+  project`; rebuilding does not help there, only the update does. This release's runtime refuses a
+  program that an earlier release built in the same way, and there rebuilding is the answer. Update
+  a computer by installing this release on it, a chip that runs truST with
+  `trust-runtime ctl --endpoint <endpoint> firmware <image>`, and a chip without truST with
+  `trust-runtime firmware install`.
+- An MQTT tag in `io.toml` that names a variable by its name alone, without its program instance, is now
+  refused at the start and by `trust-runtime validate`, as specification 32 §5 requires: `tag = "Green"` gives
+  `io.params.mappings[0].tag: 'Green' leaves out its program instance: write 'MainInstance.Green'`. The runtime
+  used to take the name where exactly one program instance declared it, so the same project stopped starting as
+  soon as a second program declared the name. Write each tag as `Instance.Variable`.
+- The toolchain bundle of Linux ARMv7 is the largest, about 282 MB to download and 831 MB installed,
+  as rustup's ARMv7 compiler links LLVM twice; the other platforms' bundles are about 185 to 240 MB
+  and 605 to 740 MB.
+- `trust-runtime toolchain bundle` refuses a toolchain folder whose compiler is for another
+  platform's computers, naming both, rather than writing a bundle that cannot run where it is
+  installed (specification 44 §4.6).
+- The toolchain bundle is about 18 MB larger, as it carries the ARMv7 target. The sizes that
+  `trust-runtime` gives before it installs the toolchain are now measured: the download is about 185
+  to 285 MB and the installed toolchain about 605 to 835 MB, depending on your computer; they said
+  195 to 225 MB and 680 MB.
+- In VS Code, hovering a heading in `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml`,
+  `opcua_client.toml`, `fleet.toml`, `trust.toml` or `trust-lsp.toml` lists the section's settings,
+  one line each, with each one's kind, whether it is required, its values or what it does, and its
+  default. A list of sections, such as `[[io.drivers]]`, and an entry that you name, such as
+  `[services.recipe]` or a package in `[dependencies]`, list the settings that an entry takes.
+- Hovering a setting of fixed choices, such as `[runtime.web] auth`, a driver's `on_error` or a
+  plant's `model`, lists its values, each with what it means and the other spellings that the file
+  accepts. The default stands on a line of its own, after the description, and a default that is a
+  number is shown as a value, such as `500`.
+- Hovering a diagnostic's code in `[diagnostics.severity_overrides]` of `trust-lsp.toml`, such as
+  `W003`, lists the severities that it may take.
+- The `ads.toml` reference says that `transport = "secure"`, the default, and `auto_add_route = true`
+  are reserved and do not connect yet, how the runtime derives `local_net_id` when it is left out,
+  that `string_len` is in bytes, and that `allow_retain_read` is needed to read into a retained
+  variable.
+- The `gpio` and `ethercat` I/O drivers refuse a setting in `io.toml` that they do not take, as the other
+  drivers do, and name it with the settings that its table takes, such as `io.params.inputs[0].debounce:
+  unknown key; a gpio input takes address, debounce_ms, invert, line and pin`. Before, they dropped a
+  misspelt setting without a word, such as `debounce` for `debounce_ms` or a module's `channel` for
+  `channels`. An `ethercat` driver still takes the `selected_channels` that Devices & Connections writes, and a
+  `gpio` driver's `chip` and `sysfs_base` must be text (specification 11 §6.5).
+- `POST /api/io/config`, `POST /api/ide/io/config`, the runtime-cloud I/O saves and `POST
+  /api/config-ui/io/config` refuse a driver that its own rules refuse (400), with the driver's
+  refusal, which names the driver first (`<driver>: <reason>`), and write nothing; a remote
+  plaintext MQTT broker, for one, needs `allow_insecure_remote = true`. The check reads no file
+  that the parameters name, such as an MQTT driver's TLS files. `POST /api/io/config` answered a
+  refused save with 200 before.
+
+### Fixed
+
+- Debug, Download, the `trust-runtime ui` console, the fleet's start, status and stop, and
+  trust-dev's agent commands now reach a runtime at a `tls://` endpoint, such as one installed over
+  SSH, through truST's one control client (specification 11, 6.8.0b). The debugger no longer refuses
+  a `tls://` endpoint, and a runtime given by its computer's name is reached as `trust-runtime ctl`
+  reaches it. Each tool trusts the runtime's certificate by the sum that truST's known runtimes or
+  the project's endpoint file record, so no sum is typed.
+- `trust-runtime ctl` waits as long for the reply to an online change over a `tls://` endpoint, a
+  chip's serial port or a computer elsewhere as it does on a runtime's socket on this computer, 190
+  seconds; it gave up after 5.
+- A tool given a runtime's own `tls://0.0.0.0` or `tls://[::]` endpoint, such as the console that a
+  runtime starts, reaches it at loopback, also on Windows, and trusts it by the sum recorded for the
+  loopback endpoint.
+- HMI deploy to a runtime reached at a `tls://` endpoint whose web server listens on every interface
+  goes to that runtime's computer; it went to this computer.
+- A fleet stop no longer takes a `tls://` runtime whose TLS handshake does not finish for a stopped
+  one; it asks again.
+- The debugger attached to a chip, over its serial port or its network link, reports the chip's
+  breakpoint stops and live I/O. Its stop and I/O pollers now ask on the attach's one connection,
+  which a chip that serves one client at a time answers; they opened connections of their own,
+  which the chip refused. After a request that gets no reply in time, the next one goes over a new
+  connection, so a late reply never answers it.
+- On macOS, truST now reports an S7 connection that the CPU closed or reset as closed or lost.
+  EtherNet/IP reports a lost connection when the controller resets it. Both could previously
+  report "Invalid argument".
+- In Devices & Connections, a remote runtime with the same name as a runtime that VS Code manages
+  on this computer no longer gets that runtime's Start and Stop controls.
+- On a computer whose browser hints its fonts, a long text on a phone page could run past the
+  screen's margins. The display now draws text at the font's exact letter widths, so a text ends
+  where the layout measured it (specification 39 §14.5 item 6).
+- On Windows, saving the ADS or OPC UA client's settings wrote the client file's path into
+  `runtime.toml` with backslashes, such as `configs\client.toml`, so that the project named another
+  file on Linux and macOS. The path is now written with `/` on every system (specification 11,
+  "Communication apply mutation and security").
+- Inline values no longer show a function block instance's type as its value (`Timer1 = TON`); the
+  instance's members keep their values.
+- Devices & Connections' `Start` and `Stop` of the program of a chip, or of another runtime that
+  stays reachable while its program is stopped, now act: they answered "The action
+  'runtime.program_start' is not available yet." They follow the sidebar's controller bar: a paused
+  program offers `Resume` in Start's place, `Stop` asks before the outputs take their stop state,
+  and a control that is not available says why. Before it sends, the panel reads the runtime's state
+  again and sends nothing when it changed, and it sends one request to a runtime at a time.
+- Runtime Cloud Profiles said that `[runtime.cloud] profile` must be given; the runtime takes `dev`
+  without it. It also said that only cross-site writes need an `allow_write` rule under the `wan`
+  profile, while every write to another runtime needs one.
+- The hover of `[runtime.ads_server] max_string_bytes` gave it in bytes, for what the server
+  publishes or accepts. It is the longest `STRING` that the server publishes, in characters: a
+  global declared longer is not published.
+- The OpenOT form of Devices & Connections called the ring's size a record capacity and refused
+  sizes above 1,000,000. It is **Ring size (bytes)** and takes every size from 1 to 4,294,967,295
+  bytes (specification 25 §5.9).
+- `trust-runtime validate` and `check`, and VS Code's check of an open `runtime.toml`, accepted an
+  OpenOT database table without `ca_cert_path`, which the runtime then refused to start. Reading
+  the file now refuses it (specification 33).
+- The runtime took an OpenOT ring larger than 4,294,967,295 bytes, the most that the ring's header
+  records, and created a ring that every reader refused. Reading `runtime.toml` now refuses such a
+  size, as `trust-runtime validate` and `check` show (specification 27 §12.4).
+- A free-running simulated resource (cycle interval 0) keeps its process time when its speed changes,
+  while it is paused and through a warm or cold restart, and reports its achieved speed: its time
+  advances with the wall clock at the speed in force instead of being the program's whole time
+  multiplied by the current speed (specification 46 §6.1).
+- A `[physics]` joint of `simulation.toml` turns at its `velocity_rad_per_s` in simulation time, whatever
+  the scan interval, and a `time_scale` above 1 speeds it up: each scan takes every whole `step_ms` step
+  of the time since the previous scan, as the plants do. Before, each scan took one step, so a joint
+  scanned every 100 ms with the default `step_ms` of 10 turned ten times slower than its velocity. More
+  steps after one scan than `max_plant_substeps_per_cycle` are a simulation fault, and a restarted
+  runtime turns its joints from the time that it continues from.
+- A popup or equipment panel that the browser window is too short for, such as the equipment panel
+  on a phone held sideways (390 pixels high), no longer leaves the screen with its title and
+  **Close** button out of reach. It keeps its size, scrolls under its header and stays within the
+  window less a margin.
+- Two forms that CODESYS code uses now build under the CODESYS profile, where the build refused them
+  with "not compiled yet": a pointer compared with another pointer (`hSocket = RTS_INVALID_HANDLE`
+  compares the addresses, as it does under the IEC rules), and an integer stored as a bit string of
+  its width or the other way (`sin_port := SysSockHtons(8080)` stores a `WORD` in a `UINT`, keeping
+  its bits). A store between an integer and a bit string of different widths, and the address of a
+  member of a `STRUCT OVERLAP`, still stop the build.
+- `trust-runtime run` and `trust-runtime simulate` log the seed that a simulation runs with, as the
+  line `simulation_seed` before the first cycle, so that a run with `seed = "random"` can be run
+  again with the seed that it chose. Before, only the plant status and the trace gave it.
+  `trust-runtime simulate` writes the line on its standard error, which carries its log.
+- A simulated `first_order_dead_time` or `integrator_dead_time` plant whose dead time a `set_parameter` event or a
+  `parameter` uncertainty raises now takes the commands of that dead time. The plant kept its commands only for the
+  dead time that `[plants.parameters]` gave, so once the run was longer than that, a longer dead time found no command
+  and the model took `initial_delayed_input` in its place, without an error.
+- A simulated `integrator_dead_time` plant needs its `dead_time_s`, as specification 46 says: a `simulation.toml` without
+  it is refused with the key's name. Such a plant ran as a plain integrator, with no dead time, so a delay left out by
+  mistake went unnoticed. Give the delay, or use the `integrator` model for none. A `first_order_dead_time` plant without
+  `dead_time_s` still has no dead time.
+- A simulated `discrete_state_space` plant is named so in the simulation's status, in its trace rows and in the text of
+  its faults. They named it `state_space`, the continuous model whose matrices it keeps.
+- A simulated `integrator` plant takes the `state_minimum` and `state_maximum` of specification 46 in its
+  `[plants.parameters]`, which Plant Properties offers as Minimum state and Maximum state: the runtime refused both
+  keys, so a project that set either did not load. The state that each plant step completes is now held within them,
+  so that a tank's level stops at its full height and falls again in the first step after its inflow turns. A minimum
+  above the maximum, or a first state outside them, is refused with what is wrong.
+- A plant in `simulation.toml` takes a `BOOL` program variable named by its path, such as a pump's
+  `Main.PumpOn`, as it takes a `BOOL` at an address: a command reads as 0 or 1, and a feedback
+  target takes 0 as `FALSE` and 1 as `TRUE`, any other value faulting the plant. Before, the plant
+  faulted at its first publish on such a variable, and the editor underlined it, while `%QX0.0`
+  worked.
+- A plant event in `simulation.toml` that sets a parameter outside the range that its model gives it, such as a
+  `time_constant_s` of 0, refuses the file when it loads, with the plant, the event's time, the parameter and its range.
+  Such a file loaded, and the plant faulted only when the event acted, partway through a run.
+- `io.toml` now refuses a `[[io.safe_state]]` entry whose address is no output: an input (`%I`), a
+  memory address (`%M`) or a wildcard (`%Q*`). Before, such an entry loaded, so a typo such as
+  `%IX0.0` for `%QX0.0` left the intended output at its last value on a stop or a fault.
+  `trust-runtime validate`, the start, a deployment and every save of `io.toml` name the entry and
+  its address.
+- Completion on the first line of a program, function block, function or method body, right after the last
+  `END_VAR`, now offers statements and the POU's variables, also while the body has no statement yet. Before, it
+  offered the keywords of a VAR block, so Ctrl+Space on the first line of a new body showed none of the variables.
+- Start, Update and Debug now wait for the fix of an error in `io.toml`, `simulation.toml`, `ads.toml`,
+  `opcua_client.toml`, `.trust-lsp.toml` or `trustlsp.toml`, as they did for `runtime.toml`, and their reason names
+  the file in error, such as `Fix io.toml to start.` or `Fix trust-lsp.toml to debug.`, instead of always
+  `runtime.toml`. A page of the HMI with such a name, such as `hmi/pages/io.toml`, does not count as the file.
+- In an editor that takes diagnostics as the language server publishes them, the underlines of an open configuration
+  file's variable names now follow a source that is renamed on disk, as they follow a source that changes there.
+- Saving, enabling, disabling or removing an I/O connection in Devices & Connections, or applying it to
+  the running runtime, no longer adds a safe state to an `io.toml` that has none. Before, it added
+  `%QX0.0 = FALSE`, so every stop and fault of the runtime wrote that output although nobody had
+  configured it. A stored safe state is now kept exactly as written, its comments among them.
+- In Devices & Connections, the forms of the ADS client and the OPC UA client show the client's settings in
+  `runtime.toml` as the project stores them, the file that holds its connections and how often it services them,
+  instead of their defaults, so that a Save keeps them. Before, a Save of an OPC UA client whose connections
+  another file holds wrote them to `opcua_client.toml`, pointed `runtime.toml` there and set its poll interval
+  to 250 ms.
+- The ADS server publishes a `STRING` global with its declared length, as TwinCAT does: a
+  `STRING[255]` is the type `STRING(255)` of 256 bytes, whatever text it holds (specification 11,
+  "ADS server runtime publication and lifecycle"). It was sized by the text that it held when the
+  symbol table was built, at least 80 characters, so once the program wrote a longer text, reads
+  of it failed until the table was rebuilt. An array of `STRING`s whose texts differed in length
+  past 80 characters was left out; it is now published. A `STRING` declared longer than
+  `max_string_bytes` is no longer published with its length cut to that limit; it is left out.
+- An ADS array symbol's type names its bounds, as `ARRAY [1..2] OF INT`, so that the data type
+  table gives each array its own bounds and size. Hovering a pattern of the ADS server's `expose`
+  in VS Code lists the globals that the server publishes by their declared types and the file's
+  `max_string_bytes`.
+- Tutorial 15 said that a runtime sends its mesh `publish` values at each cycle; it sends them once a
+  second, whatever the cycle time, as specification 11 now states.
+- The debugger's variables and the OPC UA server no longer show what truST keeps in a program
+  instance under an internal name: a program method's `VAR_STAT` variables
+  (`__STAT::Main::Tally::calls`) and the trigger of an `R_EDGE` or `F_EDGE` input (`__TRIG_start`)
+  (specification 44 §5.7).
+- **Apply to running runtime** in Devices & Connections no longer turns on a disabled I/O
+  connection. It now applies the form's values as an edit, which keeps the connection disabled, as
+  the form's Save does, and the form still offers **Enable** afterwards. Before, it enabled the connection, and the runtime started it at its next
+  start. Only **Enable** turns a disabled connection on.
+- In a configuration file, the name of a global that a program's `VAR_GLOBAL` declares inside a
+  namespace, such as `Cell.Shared` for `PROGRAM Filler` in `NAMESPACE Cell`, is no longer underlined
+  as a name of nothing, and Go to Definition on it leads to its declaration. The runtime
+  names it so. `Shared` alone, which names no variable of the runtime, is now underlined.
+- In Devices & Connections, **Apply to running runtime** now works for a connection whose password the project
+  stores, such as an MQTT connection's, at a runtime on another computer reached over plain TCP: the form's masked
+  password keeps the stored one there, and no secret travels. Before, the editor and the runtime both refused the
+  masked password as a secret. A password typed into the form is still never sent over plain TCP.
+- The OPC UA client keeps its key pair and the server certificates that it trusts in the project's
+  `security/opcua/client-connections/` folder, beside the project's other runtime files, instead of
+  the system's temporary folder, which a restart may empty. A restart, a deployment and a rollback
+  now keep the client's identity and the servers that it trusts. The folder holds a `.gitignore` of
+  `*`, so that git never takes the client's private key. Every session of the client, for a
+  connection, a connection test, browsing, or a one-shot read or write, presents the one application
+  URI `urn:trust:runtime:opcua:client`, which its certificate names; before, these sessions
+  presented four different URIs with one certificate, which a server may refuse. After the upgrade,
+  each server must trust the client's new certificate once. A store that
+  `TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR` names keeps its certificate, and every session presents the
+  application URI that an earlier truST put in it, so that the servers that trust it keep accepting
+  the client. `trust-runtime comm opcua-trust` takes
+  `--project`, and the VS Code command Clear Trusted OPC UA Server Certificates acts on the store of
+  the active file's runtime project (specification 11). Browsing in Devices & Connections uses that
+  runtime project too, also when the project keeps its files in a `bundle` folder; before, it used
+  the first workspace folder.
+- A member of a constant whose type holds members (a structure, a union, or an array of either), used where a value
+  is needed at compile time, is now refused with one error that says why: `'Limits.Count' is part of the constant
+  'Limits', which has no value at compile time: use an elementary constant here`. This covers an array's bound, a
+  subrange's limit, a string's length, a `CASE` label and an elementary initial value, whichever file of the project
+  declares the constant, with an initial value or without one. Before, the editor said
+  "undefined constant 'Count'", "case label must be a literal, enum value, or constant" or "undefined identifier
+  'High'", and a constant's own initial value had two errors (specification 03 §3).
+- Saving, disabling or removing an ADS or OPC UA client connection in Devices & Connections now
+  changes `runtime.toml` and the connection's sidecar file together or not at all, as specification
+  11 requires. Each file is written beside its target and synced, and only then renamed into place;
+  when any step fails, every file is put back as it was, with its permissions. Before, `runtime.toml`
+  was written first, so a sidecar that could not be written or removed left a `runtime.toml` that
+  named a missing or stale sidecar. The other protocols that `runtime.toml` holds are written the
+  same way, so a stop while saving them no longer leaves a partly written file.
+- Removing the ADS protocol now also removes its sidecar (`ads.toml` by default), as specification
+  11 says and as removing the OPC UA client already did.
+- A sidecar path that names the project's `runtime.toml`, in any letter case or through a link, is
+  refused on `config_path`. Before, a Save wrote the sidecar's text into `runtime.toml`, and a
+  Remove of the OPC UA client removed `runtime.toml` itself. A Remove now removes the sidecar that
+  `runtime.toml` names, whatever path the request gives, and succeeds when the sidecar's folder is
+  gone too.
+- A program's own `VAR CONSTANT` or `VAR_STAT CONSTANT` is now local to the program, as IEC
+  61131-3 §6.5.2.2 says. Before, it counted as a global: a program constant with the name of a global
+  constant was refused with `duplicate global declaration`, and a `VAR_EXTERNAL` could find a
+  program's local constant. The program now reads its own constant, and only a `VAR_GLOBAL`
+  declares a global.
+- A connection's tile in Devices & Connections is titled with its protocol's product name as the
+  language server words it, so a Rust service's tile reads `Rust service`, not `service`.
+- Compile (`trust-runtime check`) now reads `simulation.toml` as the runtime reads it when it
+  starts, so a project whose simulation the runtime refuses fails Compile with the code
+  `config.simulation`, instead of passing it and failing at Start. Such projects include a plant
+  whose command source is neither an address nor a variable's path, such as `Main.Levels[1]`, a
+  model given another number of signals than it takes, or a feedback target that two plants write.
+- While `simulation.toml` is open, VS Code now shows what the runtime refuses in it as an error, in
+  the runtime's own words, and updates it as you type, as it already did for `runtime.toml`,
+  `io.toml`, `ads.toml` and `opcua_client.toml`. A refused text in a list, such as a plant's command
+  source, is marked where it is written.
+- A `seed` of `-1` or `1.5` in `simulation.toml` is now refused with `simulation.seed must be an
+  integer from 0 to 18446744073709551615 or 'random'`, rather than a message that named a Rust type.
+- The `runtime.toml` reference documents `[runtime.web.hmi]`: how long a login to the runtime HMI
+  lasts, its users and their roles, and the write policy of `[[runtime.web.hmi.write]]`, which rule
+  decides for a point and how a page's controls narrow it, with the policy of the example
+  `hmi_tank_level`.
+- A `CONSTANT` of a structure type, or of an array of structures, now builds: the build refused
+  `VAR CONSTANT Limits : Range := (Low := 1.0, High := 9.0); END_VAR` with "expression is not a
+  compile-time constant", in a program, a function block, a function, a class and a global
+  variable list alike. The constant starts at its initial value, members left out at their own;
+  programs read its members as any variable's, and a write to it or a member is refused. Another
+  initial value may name it, as `Copy : Range := Limits;`.
+- A simulated plant takes a program variable of a bit-string type (`BYTE`, `WORD`, `DWORD`,
+  `LWORD`) as a symbolic command source or feedback target, as the unsigned integer of its width,
+  as it already did at an address; such a plant faulted at its first step (specification 46
+  §13.1–13.2).
+- A simulated plant no longer writes its feedback into a `CONSTANT` variable of the program: a
+  symbolic feedback target that names a constant now faults the plant at its first publish, naming
+  the target, as every other write refuses a constant (specification 46 §13.2; IEC 61131-3
+  §6.5.2.1).
+- In VS Code, a file's problems could vanish until its next change when the language server set a
+  pull of them aside for a newer request. The server answered such a pull with `ContentModified`,
+  which VS Code's language client takes for an empty list; it now answers with LSP's
+  `ServerCancelled` and `retriggerRequest`, and VS Code pulls the problems again (specification 14
+  §6.2.6).
+- The historian names an array's elements by their declared subscripts, as Structured Text writes
+  them: `Main.Levels[1]` is the first element of `Levels : ARRAY[1..3] OF REAL`, and
+  `Main.Grid[0,2]` an element of a two-dimensional array. It numbered them from 0 whatever their
+  bounds, so an HMI trend whose history came from the historian, and an alert on an element, read
+  the wrong element. Samples recorded before keep their old names.
+- An `include` entry of `[runtime.observability]` that names an element, such as
+  `Main.Levels[2]`, records it: an entry records the name that it equals as well as the names that
+  it matches as a glob pattern.
+- The `[runtime.observability]` examples in the `runtime.toml` reference name a program's variable
+  as `Main.Pressure`, as the historian records it.
+- Devices & Connections calls the mesh's `publish` "Published variables" and its `subscribe` "Subscriptions", with the
+  settings' own description: a published name is a variable of the program, such as `P1.LampOut`, a member or an array
+  element, not a topic. The form used to call them "Publish topics" and "Topic patterns this runtime publishes.".
+- A mesh subscription in `[runtime.mesh.subscribe]` now writes a member of the program, such as `Main.Tank.Level`,
+  or an array element, such as `Main.Levels[2]`, as specification 11 "Data sharing" says; each of its samples used
+  to be refused. A sample for a constant is now refused with a `write_rejected` event, and the constant keeps its
+  value; it used to be overwritten. In VS Code, a `subscribe` value that names a constant is underlined as a warning,
+  `` `Main.Limit` is a constant: the runtime refuses each sample for it. ``, and one that names an array element links to
+  its array, as in `publish`.
+- Adding an OPC UA server's nodes from the Devices & Connections browse pane keeps the OPC UA
+  client's other connections. The Add wrote `opcua_client.toml` with only the new connection, so
+  every saved connection, its points and its login were gone. Nodes added for a server that the
+  client already reads under the same name now go into that connection after its last point, and
+  its settings and login stay. A node bound to a variable that the client already binds to another
+  node, or a connection whose name the client uses for another server, is refused and changes
+  nothing.
+- `trust-dev replay` of a program with `Comm.Link` blocks filled them from the replaying computer's
+  own links instead of those the machine ran, so a program that reads its links' state replayed with
+  differences it never had. A cycle trace now keeps each output of the blocks whose value changed, and a replay
+  writes them back and fills no block itself (specification 42 §4 item 10).
+- Devices & Connections' Apply of ADS and OPC UA client connections edits `ads.toml` and
+  `opcua_client.toml` in place. The files keep their comments, blank lines and order: a connection
+  keeps the comments above it and its points, a removed point takes only its own comment, and a
+  new connection or point goes after the one before it. The Apply wrote the whole file again and
+  dropped every comment.
+- The ADS symbol import writes its connection in the place of the connection of its name, or after
+  the last connection, and keeps the other connections, lines and comments of `ads.toml` as they
+  are written. It wrote the whole file again, sorted by connection name and without its comments.
+- The `trust-runtime ui` console's settings menu persists a setting in `runtime.toml` again. It
+  answered "Failed to persist setting" for every setting, as it read the whole file as one TOML
+  value, and the runtime lost the change at its next start. It now writes the setting at its key,
+  and the file keeps its comments, blank lines and layout.
+- `trust-runtime fleet runtime add` writes the new runtime's `[[runtime]]` entry after the last one
+  of `fleet.toml`, and the file keeps its comments and the order of its runtimes. The command wrote
+  the whole file again, sorted by name and without its comments.
+- An online change of a program in which a function block takes an open array as an in-out
+  (`VAR_IN_OUT data : ARRAY[*] OF BYTE`), such as `Comm.TcpClient`'s buffers, was refused with
+  "invalid project folder 'the program image's type table does not read'". The change now carries
+  the block's values, and its next call binds the array again (specification 44 §5.8, §12.2).
+- The `trust-lsp.toml` reference no longer calls a library's `name` or a package's `version` required, and no
+  longer says that `[[targets]]` entries override the build settings, which nothing reads.
+- A `random_walk` or `colored_noise` uncertainty on a plant's `parameter` changes the parameter.
+  Before, it loaded and did nothing.
+- An uncertainty whose `parameter` the plant's model does not have is refused when
+  `simulation.toml` loads, naming the plant, the uncertainty and the parameter. Before, it loaded
+  and faulted the plant only once it became active.
+- A simulated plant's actuator with a `characteristic_exponent` other than 1, or of kind `on-off`,
+  is refused when it lacks `minimum` or `maximum`. Before, such a characteristic applied no number
+  (NaN), and an `on-off` actuator without `minimum` could switch to -1.8e308.
+- The `simulation.toml` reference said that `[simulation] enabled` defaults to `false`, that a disturbance
+  must give `kind`, and that a `fault` disturbance must give `message`. The simulation runs by itself when the
+  file has a coupling, a disturbance, an enabled plant, or enabled physics with a joint; `kind` defaults to
+  `set`, and `message` to `simulated fault injection`.
+- After a stop or a fault, a `can` driver on Linux sends the `[[io.safe_state]]` values in a frame of
+  every transmit at once and keeps sending them at each transmit's `period_ms` while the runtime
+  stays stopped or faulted (specification 11 §6.5). Before, only the transmits due at that moment
+  carried the safe values, once; a receiver without a timeout of its own kept the last running
+  values, while the stop reported the safe state as confirmed.
+- A frame that the CAN interface does not take is sent again at the `can` driver's next exchange
+  instead of a whole period later, and its failure stays in the driver's health until it goes out;
+  before, the health showed healthy at the next exchange while the frame was still missing
+  (specification 11 §6.5).
+- On a computer, a GPIO output with `invert = true` and the default `initial = false` no longer switches on
+  while the runtime starts. The driver made the line an output at its `initial` value without inverting it, so
+  an active-low relay was on from the driver's start until the first cycle wrote the output. `initial` is now
+  the output's value, which `invert` inverts like every value that the program writes, as on a
+  microcontroller: a project that set `initial = true` on an inverted output to hold its line high at the
+  start sets `initial = false` now. The sysfs backend also no longer drives a line low for a moment when it
+  makes it an output that starts high.
+- The simulated EtherCAT bus (`adapter = "mock"`) takes an empty frame of `mock_inputs` in turn like the other
+  frames, where it read it once and then dropped it from the turn. A frame with a character that is not a hex
+  digit is refused with its place: a frame such as `"aé1"`, whose `é` is not ASCII, made the driver panic when
+  it read its settings, and `"+1"` was read as the byte 1.
+- The `runtime.toml` reference no longer calls `[[resource.tasks]]` task overrides: the runtime checks those
+  entries but does not apply them, and a program's tasks come from the `TASK` declarations of its
+  `CONFIGURATION`.
+- Devices & Connections: a Save of the OPC UA client's form was refused for the `username_set` that the
+  form shows of each connection. A Save now writes the connections as the form shows them and keeps
+  each connection's saved user name and password, which the form never shows, while the connection
+  keeps its name and server. A connection whose security changes needs its password typed again, so
+  that a saved password never goes over weaker security than it was saved for.
+- Devices & Connections: the Mesh / Zenoh form of a project's mesh saves again. The fleet topology
+  gave the mesh's subscribe mappings and plugin versions as lists, which the form's fields, objects
+  as `runtime.toml` stores them, refused on Save with "Enter a JSON object.", with mappings or
+  without. The topology now gives both as the tables that `runtime.toml` stores.
+- Devices & Connections: saving the OPC UA server's form keeps the user name and password that
+  `runtime.toml` stores for the server. The form never shows them, and a Save deleted them where
+  anonymous access was on, or was refused until they were typed again where it was off. Fields left
+  empty now keep the saved values, a new password alone changes only the password, and the new
+  **Remove saved login** saves the server without its login. `trust-runtime comm apply` of the OPC
+  UA server keeps the stored login the same way (specification 11, communication apply mutation).
+- OPC UA server: when another program takes the server's port while the runtime starts, the error
+  gives the operating system's reason, such as `Address already in use (os error 98)`, as it does
+  when the port was taken before, instead of the server library's internal form
+  `Os { code: 98, kind: AddrInUse, ... }`.
+- Devices & Connections: saving an MQTT connection's form, or enabling it, keeps the password that
+  `io.toml` stores. The form shows a stored password as `<redacted>`, and a Save wrote that text as
+  the password, so the broker refused the runtime's login at its next start and the password was
+  lost. `trust-runtime comm apply` now keeps the stored value of a secret sent as `<redacted>`, as
+  the Web IDE's I/O configuration does, while the broker, TLS settings, user name and client ID stay
+  the same; otherwise it asks for the password again and writes nothing (specification 11,
+  communication apply mutation).
+- `trust-runtime comm apply --action validate` of a selected connection that is not configured, or
+  that changed since it was shown, answers with that refusal instead of `Configuration validated`.
+- In Devices & Connections, `Browse channels` of an EtherCAT bus on the canvas now lists the bus's
+  modules and channels. It listed nothing, because the canvas sent the bus's settings as the
+  browse's target, which the runtime refuses. The pane of an EtherCAT SubDevice that a search found
+  now lists the project's bus on that SubDevice's adapter, or says why there is none. A failed
+  browse is titled with what was browsed, such as `EtherCAT browse failed`, `OPC UA server browse
+  failed` or `ADS server browse failed`; each was titled `OPC UA browse failed`.
+- In Devices & Connections, exposing chosen globals through the OPC UA server or the ADS server no
+  longer rewrites the server's settings. With anonymous access on, Expose deleted the server's stored
+  OPC UA login. With it off, Expose was refused, so no global could be exposed through a server that
+  requires a login. Expose now adds the chosen globals to the server's lists in `runtime.toml` and
+  keeps every other setting, the login and whether the server is enabled among them. A disabled OPC
+  UA server that the project stores is no longer overwritten with the settings of the server that
+  the running runtime reports.
+- Devices & Connections' **Add channels** writes the chosen EtherCAT channels on the bus whose
+  **Browse channels** pane they were chosen in. With two EtherCAT buses, channels chosen on the
+  second bus used to overwrite the first bus with the second bus's settings and channels. The bus's
+  other settings, and whether it is enabled, stay as they were. A bus that another editor changed
+  after the canvas showed it is refused with nothing written, as the inspector's form refuses it.
+- The channels of an EtherCAT SubDevice that a search found go to the project's bus on that
+  SubDevice's adapter. They used to overwrite the first bus with the SubDevice's model, slot and
+  vendor. Where the project configures no bus on that adapter, or several, nothing is written and
+  the pane says why.
+- On the canvas, **Add channels** and **Expose selected** start from the settings that the project's
+  files hold, as the inspector's form does. They used to start from the running runtime's settings,
+  so that, while a runtime deployed from another folder ran, choosing globals wrote, for example,
+  its OPC UA port over the project's. A connection of another runtime than the open project's is
+  refused with the reason, and while the project's files cannot be read, Expose writes nothing and
+  says why.
+- Adding a module on the Web IDE's Hardware canvas, removing one and choosing a preset now change only
+  their driver in `io.toml`: the comments, the other drivers, `enabled = false` and the safe state
+  stay as they were written. Before, each saved the whole configuration rebuilt from the canvas's
+  modules: one driver of each name, so a second Modbus/TCP coupler was merged away, with a `FALSE`
+  safe value added for each output module, and removing the last module wrote the stored drivers
+  back. A module that you add starts with the values that `trust-runtime comm schema` gives a new
+  connection, as Devices & Connections shows one; the board's own GPIO, simulated or loopback driver
+  is added once. Removing a module removes its driver, with every module of it, as the inspector's
+  **Remove Driver** says where there are several; removing the last driver leaves the `loopback`
+  driver, since `io.toml` needs one. The OPC UA module is refused with the reason: the runtime's
+  OPC UA server is set in `runtime.toml`. The canvas now draws every driver, a second of one name
+  too, and an EtherCAT bus's slices show the bus's values with their model and slot instead of the
+  palette's defaults. `POST /api/ide/io/edit` and `POST /api/config-ui/io/edit` take the new `add`,
+  `remove` and `replace` edits (specification 11, I/O configuration routes).
+- The Devices & Connections canvas drew a runtime on a board or another computer that runs the open
+  project twice: once on its computer, and once as a stopped copy on this computer, and the board's
+  connections had no settings from the project's files, so that a **Save** of one, while the board
+  ran other settings, was refused as a changed connection. The project's configuration now joins its
+  runtime on whatever computer it runs, as it does on this computer: the canvas draws the runtime
+  once, and its connections' forms show and save the settings that the project's files hold
+  (specification 25 §5.6).
+- The Devices & Connections inspector's form of a connection now shows and edits the settings that
+  the project's files hold, not the ones that the running runtime reports. While a runtime deployed
+  from another folder ran other settings, a **Save** of one changed field wrote the runtime's values
+  of every other field into the project's files, over the project's changes not yet deployed,
+  without a word. The form now says so above its fields while the running runtime runs other
+  settings: **Save** writes the form into the project's files, and **Apply to running runtime**
+  applies it to the running runtime (specification 25 §5.9).
+- Devices & Connections no longer changes another connection from a form that is out of date.
+  After another window, a text editor or the Web IDE removed a connection from `io.toml`, a form
+  still open on it acted on the connection that took its place: a second **Remove** removed the
+  next connection of the protocol, and **Save** wrote the form over it. Each action of a
+  connection's form, in the canvas and in the panel, now names the connection's settings as the
+  form showed them from the place that it writes, the project's files or the running runtime,
+  and the runtime refuses the action and writes nothing when that connection has changed: "This
+  connection changed since it was shown; open it again." After its own **Apply to running
+  runtime**, **Enable** or **Disable**, the panel's form shows the connection as it was stored,
+  so that its next action acts on it (specification 11, communication apply mutation;
+  specification 25 §5.9).
+- A change of a module's field on the Web IDE's Hardware canvas now changes that value of the
+  module's driver in `io.toml` and nothing else: the comments, the other drivers (a second driver of
+  the same name among them), `enabled = false` and the safe state stay as they were written. Before,
+  the canvas saved the whole configuration rebuilt from its modules, which kept one driver of each
+  name. A field left empty now leaves the parameter out, so the driver's default applies, instead of
+  saving 0. The edits go through the new `POST /api/ide/io/edit` and, in the standalone IDE,
+  `POST /api/config-ui/io/edit` (specification 11, I/O configuration routes).
+- In Devices & Connections, the add form adds its device once. A double click on Save, or
+  `Apply to running runtime` followed by Save, added the device twice, and a double click on
+  `Confirm remove` also removed the next connection of the protocol. A form's actions now wait for
+  the answer of its request, and a successful `Apply to running runtime` closes the add form and
+  selects the added connection, as Save does (specification 25 §5.9).
+- In the Web IDE's Hardware tab, the communication graph fits the window: its canvas fills the tab
+  down to the status bar, and the list of components scrolls within the window. Before, the canvas
+  was at least 980 pixels tall and the list made the page about 1,240 pixels tall, so that in a
+  window of 1280 by 800 pixels the graph's runtime node and the status bar were cut off. The
+  inspector now opens beside the graph down to a window 1,161 pixels wide, and the graph is fitted
+  to its canvas from the first frame, where it showed for about half a second partly outside the
+  canvas (specification 11, Unified Web IDE hardware and settings interaction contract).
+- In the Web IDE, an error message stays on screen for 15 seconds, as in VS Code, so that the
+  reason of a refused save or action can be read. Before, every message went after 3.5 seconds,
+  also a refusal's reason of two lines, and the IDE kept no other copy of it. No message goes while
+  the pointer is over it, and its new close button (×) closes it at once (specification 11, Unified
+  Web IDE shell contract).
+- In the Web IDE, resting the mouse on a word shows that word's hover and leaves the keyboard in
+  the editor. A moment after the mouse came to rest, the IDE ran Show Hover, which shows the hover
+  at the text cursor: a hover still waiting for the runtime's answer was replaced by the text
+  cursor's, or by none on an empty line, and a hover that had appeared took the keyboard, so that
+  the next keys did not reach the editor. Show Hover (`Ctrl+K Ctrl+I`) still shows the hover at the
+  text cursor (specification 11, 6.8.1e).
+- The Web IDE's Hardware tab saves an MQTT, Modbus/TCP or EtherCAT link in the IDE that a runtime
+  serves: every such save was refused, with `Save failed: invalid json`.
+- A save of such a link no longer enables a driver that was disabled, as Devices & Connections'
+  Disable leaves one, and no longer writes `io.toml` in the browser. It goes through the I/O
+  configuration route, in a runtime's IDE and in the standalone IDE, which keeps each driver's
+  `enabled` and stored secrets and refuses an enabled driver whose values the runtime refuses, with
+  the driver's reason. A field left empty takes the driver's default, or is refused where the driver
+  needs it (specification 11, Unified Web IDE hardware and settings interaction contract).
+- The link editor saves only the fields that you change. A field that it only showed was written
+  as shown, so a Modbus/TCP unit 0 became 1, and an `mqtts://` broker without `tls` got
+  `tls = false`, which the runtime refuses. Settings shows the link's saved values, where it kept
+  the ones that it had read first and its next save was refused as a conflict, and a second press
+  of Save while the first save runs no longer reports a conflict.
+- The standalone IDE (`trust-runtime ide serve`) no longer deletes a runtime's I/O drivers. Its
+  Settings and Hardware tabs read `io.toml` in the browser and understood only a single `driver`
+  or a `drivers = [ … ]` list, not the `[[io.drivers]]` tables that Devices & Connections writes,
+  also for one driver, and that truST writes for a disabled driver or for several. For such a
+  file Hardware showed none of the runtime's modules, and a Settings save wrote a `simulated`
+  driver and the driver that it changed in place of the file's drivers. Settings and Hardware's
+  canvas now read and save structured drivers through Rust (specification 11, I/O configuration
+  routes).
+- A save from Settings, or of a module's settings on Hardware's canvas, in the standalone IDE no
+  longer enables a driver that was disabled, as Devices & Connections' Disable leaves one: the
+  configuration route keeps each driver's `enabled`.
+- The standalone IDE's Hardware tab saves a module's change in the `io.toml` of the runtime that it
+  shows. It saved through the IDE's own route, which in a workspace of several runtimes holds no
+  runtime's configuration.
+- Choosing a runtime in the Web IDE's Hardware tab no longer saves its I/O configuration. Drawing
+  the runtime's modules saved them, with each module's default values, 220 ms later.
+- A change made on Hardware's canvas just before another runtime is chosen is no longer lost: it is
+  saved to the runtime that it was made on before the canvas shows the other one.
+- A save of the I/O configuration through the Web IDE's routes replaces `io.toml` whole, through a
+  temporary file, so that a stop in the middle of a save no longer leaves the file cut short.
+- A refusal of a configuration route shows its message, such as `mqtt: allow_insecure_remote: …`,
+  instead of `request failed (400)`.
+- A lesson copied with **Copy to folder…** keeps showing **Opened** in the examples gallery after VS Code
+  opens the copy, and its **Open existing project** keeps offering the copy. The language server now
+  records each copy in the extension's storage before the window switches to it; VS Code could lose
+  the value that the extension wrote just before that switch. Progress and copies recorded by earlier
+  versions still count (specification 25 §3.1 and §11.6).
+- Devices & Connections writes the connection that its inspector shows. With two connections of
+  one protocol, such as two Modbus TCP devices, **Save**, **Enable** and **Apply to running
+  runtime** of the second wrote over the first, and **Disable** and **Remove** were refused.
+- Adding a device in Devices & Connections for a protocol that already had one, such as a second
+  Modbus TCP device, wrote the new device over the existing one. It is now added beside it.
+- The settings form of another runtime's connection in Devices & Connections no longer writes
+  into the open project's files. **Save** wrote that runtime's settings over a connection of the
+  open project, and **Apply to running runtime** sent them to the project's runtime. The form now
+  says that the connection belongs to another runtime and changes nothing.
+- Devices & Connections keeps an MQTT broker's empty client ID (`client_id = ""`, which asks the
+  broker to assign one) when a connection is saved with its client ID field empty, as the Web IDE's
+  saves do. Before, the save left it out, so the runtime named its session itself. A field that
+  holds only spaces keeps the empty client ID too.
+- An edit of a disabled I/O connection in `io.toml` (Modbus, MQTT and the other I/O drivers) from
+  the command line, `trust-runtime comm apply --action edit`, now keeps it disabled instead of
+  enabling it. Devices & Connections' **Enable** still turns a disabled connection back on
+  (specification 11, communication apply).
+- `trust-runtime comm apply` refuses an `--instance-id` that is not `<protocol>:<index>`. Before,
+  an edit with `--instance-id 1` changed the protocol's first connection.
+- A save of the I/O configuration from the Web IDE that a runtime serves (Settings, and a module's
+  settings on Hardware's canvas), through `POST /api/io/config` or from the runtime-cloud I/O page
+  no longer enables a driver that was disabled, as Devices & Connections' Disable leaves one: every
+  save wrote each driver enabled, so the runtime started the disabled driver at its next start. A read now gives each driver's
+  `enabled`, and a save keeps the flag of each driver that names none, also one that it names by
+  another of its names, such as `mqtt` for a stored `mqtt-tcp` (specification 11, I/O configuration
+  routes).
+- A save of an MQTT module in the Web IDE's Hardware tab no longer makes the project one that
+  `trust-runtime validate` and the runtime's start refuse: Hardware wrote the module's empty user
+  name and password into `io.toml`, and a user name may not be empty. A save of the I/O
+  configuration now leaves out a driver's empty optional values, as Devices & Connections does, so
+  the next save also repairs a file that Hardware wrote before (specification 11, I/O configuration
+  routes).
+- Settings can save the I/O configuration again after Hardware saved such a file: a redacted
+  password that stands for an empty stored one keeps no credential, so the save is no longer refused
+  as a changed authentication context.
+- Devices & Connections keeps an MQTT driver's empty password beside a user name, for a broker that
+  takes a user name alone, instead of leaving it out as an empty field, which left the user name
+  without its password and made the driver's rules refuse the connection.
+- Hardware can save an MQTT module with a user name and password whose `io.toml` has no
+  `client_id`: its empty client identifier field no longer counts as a changed authentication
+  context, which refused every such save. A save keeps an empty `client_id` that the file holds,
+  which asks the broker for an identifier, since the form cannot show it apart from an empty field.
+- The Web IDE's Settings tab no longer writes over `simulation.toml` when it could not read the file, as when the
+  runtime was busy: it wrote the one setting it saved over the whole file, which lost its plants and other settings.
+  Where Settings finds no `simulation.toml`, the runtime now creates the file, and refuses the save when a file is
+  there.
+- After a save of a simulation setting whose answer was lost, every later save of a simulation setting in the Settings
+  tab was refused as a conflict until the tab was loaded again. Settings now reads the file again after a save that
+  failed or got no answer.
+- A file created in the Web IDE no longer replaces a file that another writer created at the same path while the
+  create ran.
+
+### Security
+
+- The VS Code extension takes `semver` 7.8.6, which fixes the slow parsing of a crafted version range
+  (GHSA-rfgr-cjwv-66j6). Its development tools take `semver` 6.3.2.
+- The examples commit no token. Ten of them, `conveyor` among them, held
+  `[runtime.mesh] auth_token = "trust-example-token"`, which every truST user can read, so a project
+  made from one whose mesh you turned on accepted every runtime that knew it. If your project came
+  from an example, remove that line from its `runtime.toml`, or set a long random token of your own,
+  the same on every runtime of the mesh. The plant library's examples no longer name a TCP control
+  endpoint with a token but use the platform's default endpoint, and the Runtime Cloud profiles
+  say in a comment where your own mesh token goes instead of holding a placeholder (specification
+  11).
+- The source route `/api/source`, the setup and I/O configuration reads, and the standalone IDE's configuration and
+  source routes read a project file as the Web IDE does: a regular file of at most 256 KiB, checked before it opens, so
+  a named pipe no longer holds the request. They follow no symbolic link: the I/O configuration save no longer writes
+  through one, and a source route reads and writes only in `src`, so a folder link there no longer serves or saves a
+  file elsewhere. A refusal names the file and the reason, and a save of a text over the limit is refused.
+
 ## [0.45.0] - 2026-12-08
 
 ### Added

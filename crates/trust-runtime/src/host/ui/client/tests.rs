@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::{ConsoleTarget, ControlClient};
-use crate::control::endpoint::{ControlTarget, EndpointSource, PublishedEndpoint};
+use super::ConsoleTarget;
+use crate::control::endpoint::{ClientTarget, EndpointSource, PublishedEndpoint};
 use crate::control::ControlEndpoint;
 
 /// Resolves a console target once, as the console does before each connection attempt.
@@ -22,8 +22,8 @@ fn resolve_endpoint(
     bundle: Option<PathBuf>,
     endpoint: Option<String>,
     token: Option<String>,
-) -> anyhow::Result<(ControlTarget, Option<PathBuf>)> {
-    let target = ConsoleTarget::new(bundle, endpoint, token)?;
+) -> anyhow::Result<(ClientTarget, Option<PathBuf>)> {
+    let target = ConsoleTarget::new(bundle, endpoint, token, None)?;
     let project = target.project().map(std::path::Path::to_path_buf);
     Ok((target.resolve()?, project))
 }
@@ -121,11 +121,15 @@ fn endpoint_override_keeps_the_project_token() {
     )
     .expect("resolve console target with endpoint override");
 
-    assert!(
-        matches!(target.endpoint, ControlEndpoint::Tcp(addr) if addr.port() == 9),
+    assert_eq!(
+        target.endpoint,
+        trust_runtime_client::ControlEndpoint::Tcp("127.0.0.1:9".to_string()),
         "the override endpoint is used"
     );
-    assert_eq!(target.source, EndpointSource::Explicit);
+    assert_eq!(
+        target.local.as_ref().map(|local| local.source),
+        Some(EndpointSource::Explicit)
+    );
     assert_eq!(target.auth_token.as_deref(), Some("project-token"));
     assert_eq!(root, Some(project.path()));
 }
@@ -160,8 +164,11 @@ fn the_project_supplies_endpoint_and_token_without_an_override() {
     let (target, root) =
         resolve_endpoint(Some(project.path()), None, None).expect("resolve project target");
 
-    assert_eq!(target.endpoint_text, "tcp://127.0.0.1:1");
-    assert_eq!(target.source, EndpointSource::Configured);
+    assert_eq!(target.endpoint_text(), "tcp://127.0.0.1:1");
+    assert_eq!(
+        target.local.as_ref().map(|local| local.source),
+        Some(EndpointSource::Configured)
+    );
     assert_eq!(target.auth_token.as_deref(), Some("project-token"));
     assert_eq!(root, Some(project.path()));
 }
@@ -198,7 +205,8 @@ fn reached(listener: &std::net::TcpListener) -> bool {
 fn each_connection_attempt_follows_the_current_endpoint_file() {
     let project = ScratchProject::new();
     std::fs::write(project.0.join("runtime.toml"), runtime_toml("")).expect("write runtime.toml");
-    let target = ConsoleTarget::new(Some(project.path()), None, None).expect("console target");
+    let target =
+        ConsoleTarget::new(Some(project.path()), None, None, None).expect("console target");
 
     let (first, first_address) = listener();
     let published = PublishedEndpoint::publish(
@@ -236,7 +244,8 @@ fn a_refused_endpoint_from_the_endpoint_file_means_the_runtime_is_not_running() 
     drop(closed);
     let published = PublishedEndpoint::publish(&project.0, &ControlEndpoint::Tcp(address), None)
         .expect("publish a stale endpoint");
-    let target = ConsoleTarget::new(Some(project.path()), None, None).expect("console target");
+    let target =
+        ConsoleTarget::new(Some(project.path()), None, None, None).expect("console target");
 
     let Err(error) = target.connect() else {
         panic!("nothing listens at the published endpoint");
@@ -283,7 +292,7 @@ fn an_answer_without_its_requests_id_or_its_line_end_is_refused() {
         ),
     ] {
         let (endpoint, server) = answering(answer, Duration::ZERO);
-        let mut client = ControlClient::connect(endpoint, None).expect("connect");
+        let mut client = super::connect_to(endpoint).expect("connect");
         let Err(error) = client.request(json!({"type": "status"})) else {
             panic!("{refusal}: the answer was taken");
         };
@@ -314,8 +323,7 @@ fn a_runtime_that_does_not_answer_is_given_up_on() {
     });
     let (done, outcome) = mpsc::channel();
     let caller = std::thread::spawn(move || {
-        let mut client =
-            ControlClient::connect(ControlEndpoint::Tcp(address), None).expect("connect");
+        let mut client = super::connect_to(ControlEndpoint::Tcp(address)).expect("connect");
         let _ = done.send(client.request(json!({"type": "status"})).map(|_| ()));
     });
     let result = outcome.recv_timeout(Duration::from_secs(10));
@@ -336,10 +344,92 @@ fn a_reload_reply_two_seconds_after_the_request_is_taken() {
         b"{\"id\":1,\"ok\":true,\"result\":{\"status\":\"reloaded\"}}\n".to_vec(),
         Duration::from_secs(2),
     );
-    let mut client = ControlClient::connect(endpoint, None).expect("connect");
+    let mut client = super::connect_to(endpoint).expect("connect");
     let reply = client
         .request(json!({"type": "bytecode.reload", "params": {"bytes": ""}}))
         .unwrap_or_else(|error| panic!("a reload answered after two seconds: {error:#}"));
     server.join().expect("the runtime");
     assert_eq!(reply["result"], json!({"status": "reloaded"}));
+}
+
+#[test]
+fn the_console_reaches_a_tls_runtime_by_its_endpoint_file_and_refuses_another_certificate() {
+    // Specification 11, 6.8.0b "One control client": the console reaches a runtime at a `tls://`
+    // endpoint through the one client, trusting the sum that the project's endpoint file names,
+    // and refuses a runtime that presents another certificate. Wrong behaviour: the console's
+    // `unsupported endpoint` for `tls://`, or a console that trusts any certificate.
+    use trust_test_support::tls_control::{other_sum, runtime_sum, TlsControlRuntime};
+    for (sum, reached) in [(runtime_sum(), true), (other_sum(), false)] {
+        let runtime = TlsControlRuntime::serve(1, |_| json!({"state": "running"}));
+        let address = runtime
+            .endpoint
+            .trim_start_matches("tls://")
+            .parse()
+            .expect("the runtime's address");
+        let project = ScratchProject::new();
+        let published = PublishedEndpoint::publish_certified(
+            &project.0,
+            &ControlEndpoint::Tls(address),
+            Some("file-token"),
+            Some(&sum),
+        )
+        .expect("publish the endpoint file");
+        let target =
+            ConsoleTarget::new(Some(project.path()), None, None, None).expect("console target");
+        let outcome = target
+            .connect()
+            .and_then(|mut client| client.request(json!({"type": "status"})));
+        match (reached, outcome) {
+            (true, Ok(response)) => assert_eq!(response["result"]["state"], "running"),
+            (false, Err(error)) => assert!(
+                error.to_string().contains("the runtime's certificate is ")
+                    && error
+                        .to_string()
+                        .contains(&format!("not the expected {sum}")),
+                "{error:#}"
+            ),
+            (reached, outcome) => panic!("reached {reached}: {outcome:?}"),
+        }
+        let requests = runtime.requests();
+        assert_eq!(requests.len(), usize::from(reached), "{requests:?}");
+        drop(published);
+    }
+}
+
+#[test]
+fn the_console_a_runtime_starts_trusts_the_runtime_by_the_sum_it_is_given() {
+    // Specification 11, 6.8.0b: a runtime at a `tls://` endpoint starts its console with its own
+    // endpoint and the sum of its own certificate, which the console trusts; given another sum, it
+    // refuses the runtime before a request is written. Wrong behaviour: the console of a runtime
+    // with a self-signed certificate left to the known runtimes and roots, which do not know it, so
+    // that the runtime cannot start with its console.
+    use trust_test_support::tls_control::{other_sum, runtime_sum, TlsControlRuntime};
+    for (sum, reached) in [(runtime_sum(), true), (other_sum(), false)] {
+        let runtime = TlsControlRuntime::serve(1, |_| json!({"state": "running"}));
+        let target = ConsoleTarget::new(
+            None,
+            Some(runtime.endpoint.clone()),
+            Some("own-token".to_string()),
+            Some(sum.clone()),
+        )
+        .expect("console target");
+        let outcome = target
+            .connect()
+            .and_then(|mut client| client.request(json!({"type": "status"})));
+        match (reached, outcome) {
+            (true, Ok(response)) => assert_eq!(response["result"]["state"], "running"),
+            (false, Err(error)) => assert!(
+                error
+                    .to_string()
+                    .contains(&format!("not the expected {sum}")),
+                "{error:#}"
+            ),
+            (reached, outcome) => panic!("reached {reached}: {outcome:?}"),
+        }
+        let requests = runtime.requests();
+        assert_eq!(requests.len(), usize::from(reached), "{requests:?}");
+        if reached {
+            assert_eq!(requests[0]["auth"], "own-token");
+        }
+    }
 }

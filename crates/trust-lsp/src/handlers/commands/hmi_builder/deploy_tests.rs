@@ -48,6 +48,42 @@ fn the_address_is_the_listen_port_on_the_control_endpoints_host() {
         "a named pipe is this machine; the listen address is trimmed"
     );
     assert_eq!(
+        web_address("tls://plc.example:9901", "0.0.0.0:8080", true).as_deref(),
+        Some("https://plc.example:8080"),
+        "a runtime reached over TLS, as an install over SSH records it, is on its host \
+         (specification 11, 6.8.0b)"
+    );
+    assert_eq!(
+        web_address("tls://::ffff:192.0.2.1:9901", "0.0.0.0:8080", false).as_deref(),
+        Some("http://[::ffff:192.0.2.1]:8080"),
+        "an IPv6 host written without brackets keeps its colons"
+    );
+    assert_eq!(
+        web_address("tls://0.0.0.0:9901", "0.0.0.0:8080", false).as_deref(),
+        Some("http://127.0.0.1:8080"),
+        "a runtime on every interface is reached at loopback, as its control endpoint is"
+    );
+    assert_eq!(
+        web_address("tls://[::]:9901", "[::]:8080", false).as_deref(),
+        Some("http://[::1]:8080"),
+        "an IPv6 runtime on every interface is reached at the IPv6 loopback address"
+    );
+    for endpoint in [
+        "tls://",
+        "tcp://",
+        "tls://plc.example",
+        "tls://plc.example:",
+        "tls://[::1]",
+        "tls://[]:9901",
+    ] {
+        assert_eq!(
+            web_address(endpoint, "0.0.0.0:8080", true),
+            None,
+            "{endpoint}: a network endpoint without a host and a port names no host to deploy to, \
+             never this computer"
+        );
+    }
+    assert_eq!(
         web_address("tcp://plc.local:9000", "not an address", false),
         None
     );

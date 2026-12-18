@@ -326,9 +326,11 @@ fn a_condition_that_does_not_compile_leaves_its_breakpoint_unverified() {
 #[test]
 fn debug_stops_returns_the_logpoint_messages() {
     let (addr, _) = spawn_runtime();
-    let mut session =
-        super::remote::RemoteSession::connect(super::remote::RemoteEndpoint::Tcp(addr), None)
-            .expect("connect");
+    let mut session = super::remote::RemoteSession::connect(
+        super::remote::RemoteEndpoint::Tcp(addr.to_string()),
+        None,
+    )
+    .expect("connect");
     let (stops, logs) = session.debug_stops().expect("debug.stops");
     assert_eq!(stops.len(), 0);
     assert_eq!(

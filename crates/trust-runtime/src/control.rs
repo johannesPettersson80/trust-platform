@@ -323,6 +323,18 @@ impl ControlEndpoint {
             format!("unsupported endpoint '{text}'").into(),
         ))
     }
+
+    /// The endpoint as the one control client reaches it (specification 11, 6.8.0b, "One control
+    /// client").
+    #[must_use]
+    pub fn client_endpoint(&self) -> trust_runtime_client::ControlEndpoint {
+        match self {
+            Self::Tcp(address) => trust_runtime_client::ControlEndpoint::Tcp(address.to_string()),
+            Self::Tls(address) => trust_runtime_client::ControlEndpoint::Tls(address.to_string()),
+            #[cfg(unix)]
+            Self::Unix(path) => trust_runtime_client::ControlEndpoint::Unix(path.clone()),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
