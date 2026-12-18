@@ -1,0 +1,41 @@
+[
+  {
+    "name": "Main", "file": "src/Main.st", "span": {"start": 254, "end": 465},
+    "body": {
+      "status": "described",
+      "fields": [
+        {"name": "Counter", "ty": {"block":"FB_EdgeCounter"}, "storage": "instance", "span": {"start": 275, "end": 282}},
+        {"name": "Total", "ty": "DINT", "storage": "instance", "span": {"start": 305, "end": 310}},
+        {"name": "Pulse", "ty": "BOOL", "storage": "instance", "span": {"start": 323, "end": 328}},
+        {"name": "CountNonZero", "ty": "BOOL", "storage": "instance", "span": {"start": 341, "end": 353}}
+      ],
+      "statements": [
+        {
+          "op": "call", "instance": "Counter", "span": {"start": 371, "end": 398},
+          "inputs": [{
+            "parameter": "Enable", "span": {"start": 380, "end": 396},
+            "value": {"ty": "BOOL", "span": {"start": 390, "end": 396}, "operation": {"op": "read", "field": "Pulse"}}
+          }]
+        },
+        {
+          "op": "assign", "target": "Total", "target_span": {"start": 399, "end": 405}, "span": {"start": 399, "end": 424},
+          "value": {
+            "ty": "DINT", "span": {"start": 409, "end": 423},
+            "operation": {"op": "output", "instance": "Counter", "field": "Count"}
+          }
+        },
+        {
+          "op": "assign", "target": "CountNonZero", "target_span": {"start": 425, "end": 438}, "span": {"start": 425, "end": 453},
+          "value": {
+            "ty": "BOOL", "span": {"start": 442, "end": 452},
+            "operation": {
+              "op": "greater",
+              "left": {"ty": "DINT", "span": {"start": 442, "end": 448}, "operation": {"op": "read", "field": "Total"}},
+              "right": {"ty": "DINT", "span": {"start": 451, "end": 452}, "operation": {"op": "dint", "value": 0}}
+            }
+          }
+        }
+      ]
+    }
+  }
+]

@@ -142,6 +142,8 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         })
         .collect();
 
+    let function_blocks = body::function_blocks(&front)?;
+    let programs = body::programs(&front, &function_blocks)?;
     Ok(Application {
         version: Version::V1,
         source_hash: sources_hash(&sources),
@@ -156,6 +158,7 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         tasks,
         background,
         bindings,
-        function_blocks: Some(body::project(&front)?),
+        function_blocks: Some(function_blocks),
+        programs: Some(programs),
     })
 }

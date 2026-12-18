@@ -48,6 +48,8 @@ what the `siemens` vendor profile changes, and what the Siemens export writes an
     `Enable`, its output is `Count` and its instance state is `LastEnable`.
     The conditional write to `Count` precedes the write to `LastEnable`.
     Reversing those writes would hide every rising edge.
+    In `application.programs` check that `Main` calls the instance `Counter`
+    before it copies `Counter.Count` to `Total` and updates `CountNonZero`.
     The preview writes no files. The expected `incomplete` status and `missing_target`
     issue mean that the command has checked the source without assessing a TIA project.
 
