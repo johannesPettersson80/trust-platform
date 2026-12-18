@@ -51,6 +51,11 @@ Adapter diagnostics are deterministic migration guidance checks, including:
 - Retentive-state usage checks (`RETAIN`).
 - Cross-vendor alias checks where detected.
 
+On Siemens and Schneider exports an unqualified `TONR` call or type use
+prompts a manual check of the timer declaration and retention behaviour.
+The spelling alone does not identify a vendor. Comments, strings, qualified
+members and names such as `TONR_TIME` do not trigger this warning.
+
 These diagnostics are advisory migration evidence, not semantic-equivalence proof.
 
 ## Manual Steps by Target

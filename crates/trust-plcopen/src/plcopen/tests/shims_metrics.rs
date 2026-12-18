@@ -43,6 +43,22 @@
     }
 
     #[test]
+    fn rockwell_timer_origin_and_import_shim_survive() {
+        // Import has independent origin information. Neutral export warnings must not disable it.
+        let xml = r#"<project><fileHeader productName="Rockwell Studio 5000"/></project>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let vendor = detect_vendor_ecosystem(doc.root_element(), xml);
+        assert_eq!(vendor, "rockwell-studio5000");
+        let body = "t : TONR; tonr(); t.TONR(); // TONR";
+        let (mapped, applications) = apply_vendor_library_shims(body, &vendor);
+        assert_eq!(mapped, "t : TON; TON(); t.TONR(); // TONR");
+        assert_eq!(applications.len(), 1);
+        assert_eq!(applications[0].vendor, vendor);
+        assert_eq!(applications[0].occurrences, 2);
+        assert_eq!(apply_vendor_library_shims(body, "siemens-tia").0, body);
+    }
+
+    #[test]
     fn shims_metrics_vendor_ecosystem_detection_uses_reviewed_precedence_and_fallback() {
         let cases = [
             ("TwinCAT Beckhoff", "beckhoff-twincat"),

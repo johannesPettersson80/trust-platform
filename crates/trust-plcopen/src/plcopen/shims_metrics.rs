@@ -83,23 +83,20 @@ fn match_library_shim<'a>(
 
     let previous = previous_non_trivia_token_kind(tokens, index);
     let next = next_non_trivia_token_kind(tokens, index);
-    if previous == Some(TokenKind::Dot) {
-        return None;
-    }
+    is_library_shim_position(previous, next).then_some(shim)
+}
 
-    let type_position = matches!(
+fn is_library_shim_position(previous: Option<TokenKind>, next: Option<TokenKind>) -> bool {
+    if previous == Some(TokenKind::Dot) {
+        return false;
+    }
+    matches!(
         previous,
         Some(TokenKind::Colon)
             | Some(TokenKind::KwOf)
             | Some(TokenKind::KwExtends)
             | Some(TokenKind::KwRefTo)
-    );
-    let call_position = next == Some(TokenKind::LParen);
-    if type_position || call_position {
-        Some(shim)
-    } else {
-        None
-    }
+    ) || next == Some(TokenKind::LParen)
 }
 
 fn previous_non_trivia_token_kind(

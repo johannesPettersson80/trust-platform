@@ -36,6 +36,10 @@ corresponding ecosystem is detected.
 | `mitsubishi-gxworks3` | `DIFU` | `R_TRIG` | Differential-up alias mapped to IEC R_TRIG. |
 | `mitsubishi-gxworks3` | `DIFD` | `F_TRIG` | Differential-down alias mapped to IEC F_TRIG. |
 
+The Rockwell `TONR` mapping requires a detected Rockwell import. On export
+the Siemens and Schneider adapters ask for a review of unqualified `TONR`
+uses without attributing them to a vendor or changing the source.
+
 ## Report Contract
 
 `interop/plcopen-migration-report.json` and `plcopen import --json` include:

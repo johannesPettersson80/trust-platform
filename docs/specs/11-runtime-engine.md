@@ -7220,6 +7220,15 @@ parameters.
 
 ##### PLCopen CLI surface contract
 
+The Siemens and Schneider adapters flag an unqualified `TONR` in a call or
+type position for timer review (`PLCO7SI3` and `PLCO7SC3` respectively).
+IEC 61131-3 §6.1.2 and Table 46 provide identifier and timer context. A name
+alone cannot establish a vendor or retentive behaviour. The warning asks the
+engineer to verify the declaration and retention semantics. Ignore comments,
+strings, longer names, qualified members, explicit `#` locals and declarations
+of a symbol named `TONR`. Preserve the existing import mapping when the
+source ecosystem is known. The returned diagnostics and adapter report agree.
+
 `trust-runtime plcopen export` accepts an optional project, optional output
 path, optional export target, and JSON-output selection. An omitted export
 target selects `generic`. The canonical targets are `generic`, `ab`, `siemens`,
