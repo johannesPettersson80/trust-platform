@@ -113,18 +113,19 @@ pub trait ProgramMemory {
     /// another size than the address's.
     fn write_image(&mut self, address: &IoAddress, value: Value) -> Result<(), RuntimeError>;
 
-    /// Writes the variable at `place` out to each input or marker image that binds it, where the
-    /// next sample reads it, so that a write or a force of the variable reaches the program
-    /// (specification 44 §5.6, §13.3; [`NativeProgram::hold_bound`]). The default holds nothing:
-    /// a memory whose images no sample reads, such as a held scan's, which sampled its inputs
-    /// before it stopped.
+    /// Writes the variable of type `type_index` at `place` out to each input or marker image that
+    /// binds it, where the next sample reads it, so that a write or a force of the variable
+    /// reaches the program, and to its outputs while they are held ([`Self::hold_outputs`];
+    /// specification 44 §5.6, §13.3; [`NativeProgram::hold_bound`]). The default holds nothing: a
+    /// memory whose images no sample reads, such as a held scan's, which sampled its inputs before
+    /// it stopped.
     ///
     /// # Errors
     ///
     /// As [`NativeProgram::hold_bound`].
     ///
     /// [`NativeProgram::hold_bound`]: super::program::NativeProgram::hold_bound
-    fn hold_bound(&mut self, _place: Place) -> Result<(), RuntimeError> {
+    fn hold_bound(&mut self, _place: Place, _type_index: u32) -> Result<(), RuntimeError> {
         Ok(())
     }
 
@@ -144,6 +145,17 @@ pub trait ProgramMemory {
     ) -> Result<(), RuntimeError> {
         Ok(())
     }
+
+    /// Holds the outputs while `hold` is true: a write of a variable bound to an output then also
+    /// writes its value out to that output, its area and the output image the drivers take, or its
+    /// slot of the hierarchical image, and a variable bound to an input is not written out to it
+    /// ([`hold_bound`](Self::hold_bound)). Live Values hold them while they apply the variable
+    /// forces after the scan, which has published its outputs, so that a forced variable bound to
+    /// an output reaches the output whatever the program wrote (specification 10 §4.7, step 6;
+    /// specification 11 §6.9.2), while the input image keeps what the inputs and their forces gave
+    /// the scan. Between scans and while the program runs they are not held, so that the output
+    /// image holds what the last scan published. The default holds nothing.
+    fn hold_outputs(&mut self, _hold: bool) {}
 }
 
 fn read_bytes<M: ProgramMemory + ?Sized>(memory: &M, place: Place, out: &mut [u8]) -> bool {
