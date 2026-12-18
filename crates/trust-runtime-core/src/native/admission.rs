@@ -7,7 +7,7 @@ use core::fmt;
 use smol_str::SmolStr;
 use trust_plc_abi::INTERFACE_VERSION;
 
-use super::image::{Image, ImageError, IoBindRecord, Target};
+use super::image::{Header, Image, ImageError, IoBindRecord, Target};
 use super::library::{library_hash, PROGRAM_LIBRARY};
 use super::signature::{self, Prehash, SignatureError, TrustedKey};
 use crate::error::RuntimeError;
@@ -165,8 +165,9 @@ fn admit_with<'i>(
     device: &Device,
     prehash: Option<Prehash>,
 ) -> Result<Image<'i>, Refusal> {
-    let image = Image::parse(bytes).map_err(Refusal::Image)?;
-    let header = *image.header();
+    // Step 2 in full before step 3: an image of another target, interface or program library is
+    // refused for that, also when its section table holds a section that this kernel does not know.
+    let header = Header::parse(bytes).map_err(Refusal::Image)?;
     if Target::from_raw(header.target) != Some(device.target) {
         return Err(Refusal::Target {
             image: header.target,
@@ -185,6 +186,7 @@ fn admit_with<'i>(
             kernel,
         });
     }
+    let image = Image::parse(bytes).map_err(Refusal::Image)?;
     match prehash {
         Some(prehash) => signature::check_prehashed(&image, device.trusted_keys, prehash),
         None => signature::check(&image, device.trusted_keys),
