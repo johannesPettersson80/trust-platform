@@ -117,8 +117,8 @@ Each step of §10 rewrites the sections it changes in those specifications, befo
   - The lifecycle stops the library and carries it through online change.
   - A library whose blocks are links may add a fourth part, the diagnosis of its links (RC-26),
     which answers a tool's request outside the cycle.
-- **Needs:** what an image requires of a runtime: the system families and their versions, and the
-  services (RC-42).
+- **Needs:** what a program requires of a runtime: the system families that its code calls, with
+  their versions, and the board I/O and the services that its configuration uses (RC-42).
 
 ## 3. What the runtime holds and what the program holds
 
@@ -441,21 +441,24 @@ contract settles:
 **RC-40. Three different things.**
 - **The image's contents:** the libraries and the drivers whose code the image holds, which its
   crate table names.
-- **The needs:** what the program requires of the runtime, the system families and services.
+- **The needs:** what the program requires of the runtime: the system families that its code calls,
+  and the board I/O and the services that its configuration uses.
 - **The effective configuration:** which services the runtime's own configuration switches on,
   which stays the runtime's at an install. For example, a computer keeps its own web settings.
 
-The checks compare the needs with what the runtime implements. They do not look at the contents or
-at the configuration.
+The checks compare the needs with what the runtime implements. They do not look at the contents,
+nor at the runtime's own service settings.
 
 **RC-41. A runtime declares its components.** Each runtime declares the components it implements,
 each with a stable name and a version.
-- `status` reports them (specification 11 §6.8).
+- `capabilities` reports them with the rest of the device's descriptor (specification 11, the
+  runtime device capabilities contract): exactly the components compiled into that runtime.
 - A chip file lists them (specification 34 ARCH-14 and Appendix H.3).
 - A computer build lists those its features hold.
 
-**The catalogue** replaces specification 34 Appendix H.3's list.
-- The core, and the system components `net`, `serial`, `can`, `ethernet-frames` and `opcua-stack`.
+**The catalogue** is specification 34 Appendix H.3's list:
+- `engine`, the core, and the system components `net`, `serial`, `can`, `ethernet-frames` and
+  `opcua-stack`.
 - The board I/O: `gpio`, `analog`, `counter`, `pwm`.
 - The services:
   - `control`, `live-values`, `debug`, `deploy`, `access`, `traces`, `identify`;
@@ -467,26 +470,38 @@ each with a stable name and a version.
 implements every function of versions 1 to *n* unchanged. A change that is not an addition gets a
 new family name.
 
-**RC-42. An image declares its needs.** The build writes the needs into a new signed section of the
-image and into a requirements section of the deployment record, version 5 (specification 34
-§5.1.1). Both must agree.
-- **What the needs list:**
-  - the system families, with the lowest version each one needs;
-  - the board I/O that the configuration uses, such as `gpio`, `analog`, `counter` or `pwm`;
-  - the services that the program's own configuration requires of the runtime.
+**RC-42. An image declares its needs.** The image's signed section `NEEDS` (specification 44 §5.15)
+and section 11 of the deployment record, version 5 (specification 34 §5.1.1), list only the system
+families and their lowest versions; admission adds the needs that it derives from the configuration
+that the runtime loads.
+- **The image** lists the system families that its library code calls, each with the lowest version
+  it needs, as the block families that the program instantiates declare them (specification 48
+  RU-93). They are needs of the code itself: the signature covers them, and every path that admits
+  the image checks them, the kernel's own checks included (specification 44 §10.2), whether a
+  record comes with the image or not.
+- **The record** lists the same system families, which must agree with the image's.
+- **The configuration's needs** are the board I/O that its drivers use, such as `gpio`, `analog`,
+  `counter` or `pwm`, and the services that it switches on, `debug` when it enables debugging and
+  `traces` when it keeps a flight recorder. They follow from the configuration that the runtime
+  loads, at each admission, so no stored copy can go stale: a chip's comes in its record, and a
+  computer reads its own at each start.
 - **What stays:** the Contracts section and its capability bits remain, so a program that needs the
   wall clock for `CURRENT_DT` is refused as it is today (specification 34 §5.1.1, specification 44
   §5.2).
-- **Where they are checked:** at an install, at boot, at a restart and at an online change, including
-  the path that admits an image alone.
+- **Where they are checked:** at an install, at boot, at a restart and at an online change
+  (specification 34 §5.1.1 admission step 5; specification 44 §10.2 step 5).
 
 **RC-43. The checks.**
-- **The build** checks the needs against its target, that is a chip's file or the released runtime
-  of a computer target. It refuses a project that needs a component the target does not implement,
-  naming the component and the targets that implement it (ARCH-14).
+- **The build** checks the needs against its target: a chip's file, the released runtime of a
+  computer target, or for `wasm` (`wasm32v1-none`) the released WebAssembly module's versioned
+  component list, identical to its `capabilities.components`, which the toolchain bundle carries
+  (specification 44 §4.6). It refuses a project that needs a component the target does not
+  implement, naming the component and the targets that implement it (ARCH-14).
 - **The device** checks the needs, as RC-42 says, and refuses the same way. Its check is the last
   word, because a runtime may be built with fewer components (RC-45).
-- **VS Code** shows the same refusal, from the device's `status`, before a download.
+- **The tools that install a program,** `trust-runtime ctl install` and VS Code's download through
+  `trust-lsp`, run the device's own check against its `capabilities` before the upload begins, and
+  show its refusal (specification 34 §5.1.1).
 - **A network that is absent, or that loses its connectivity, is not a missing component:** the
   blocks report what RC-18 says.
 
@@ -582,13 +597,15 @@ The size reports of §9 start with step 2.
 This step adds a note to each section that a later step rewrites. The note names this specification
 and that step, so that no specification contradicts this one until the step lands:
 - **11 §6.5:** the drivers, except the board I/O, `simulated` and `loopback` (steps 5 to 8).
+- **11, the runtime device capabilities contract:** `components` (step 2, written).
 - **32:** the MQTT driver (step 7).
 - **34:**
   - §3.3 names this specification, and the table above it loses the parts that steps 3 to 8 move;
-  - ARCH-14's and Appendix H.3's components follow RC-41, with Bluetooth under `discovery`;
-  - §5.1.1's requirements section follows RC-42 (step 2).
+  - ARCH-14, Appendix H.3 with RC-41's catalogue (Bluetooth under `discovery`), and §5.1.1's
+    section 11 with admission step 5: the needs and their checks (step 2, written).
 - **42 §4:** `Comm.Link` stays the core's, and its commands reach the drivers (step 5).
-- **44:** §5, §5.4 and §8.2, interface version 11 (step 2).
+- **44:** §5, §5.4 and §8.2, interface version 11 (step 2); §5.15 and §10.2 step 5, the needs
+  (step 2, written).
 - **48:** RU-06, RU-41 to RU-44, RU-79 and RU-90 to RU-92, the libraries' crates, their sources and
   their lock; RU-93 to RU-97, library code in Rust (step 2, written).
 - **49:**
@@ -647,6 +664,13 @@ In plain words, for the owner to read and object to:
     type with one method for each of the kernel's calls, and the build checks the members its code
     reads and writes against the library's Structured Text. A library whose code and declarations
     disagree is refused at the build, not found at run time.
+17. **The image's signed needs are what its code calls,** the system families, so that no path can
+    run the code on a runtime that lacks them. What the configuration needs, its board I/O and its
+    services, is worked out from the configuration that the runtime loads, at each admission, so it
+    can never disagree with that configuration.
+18. **A service that the configuration switches on is a need.** A program that enables debugging or
+    a flight recorder is refused, with the reason, by a runtime without them, instead of running
+    without what its project asks for.
 
 ## Appendix A — Codex's first review and where it is settled
 

@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.88 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.89 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -427,6 +427,10 @@ for each platform the release builds the tools for: `linux-x64`, `linux-arm64`, 
   `vendor/<crate>/`, with `vendor/build-scripts.toml`, the output of their build scripts for each
   module target. The build's `cargo` keeps its home in the installed folder's `cargo-home/`, which
   is not part of the bundle (specification 48 RU-75);
+- `lib/wasm32v1-none/COMPONENTS`: the components of the release's WebAssembly module (specification
+  34 Appendix D.6), one `<name> <version>` per line, ordered by name, the list that the module
+  reports in its `capabilities`, against which the build checks a `--target wasm` project's needs
+  (specification 34 §5.1.1);
 - `manifest.json`: `format` (1), `trust` (the truST version, the kernel's), `platform`, `rustc`
   (the pinned version), `program_library` (`trust-plc-lib <version>`), `targets`, and `files`,
   every other file of the bundle with its `path` (with `/`), `bytes`, `sha256` (lowercase
@@ -547,7 +551,7 @@ a 64-byte boundary of the image, the largest alignment a module's code or data n
 §4.4, and a container keeps the image at such a boundary in its slot.
 
 A table section (`ENTRY`, `AREAS`, `TASKS`, `IOBIND`, `SYMBOLS`, `TYPES`, `STMTS`, `RETAIN`,
-`FILES`, `CRATES`, `RUSTPOUS`, `SERVICES`, `FAMILIES`, `KINDS`, `INSTANCES`) starts with its record count (4) and a reserved word (4), then holds that many records of
+`FILES`, `CRATES`, `RUSTPOUS`, `SERVICES`, `FAMILIES`, `KINDS`, `INSTANCES`, `NEEDS`) starts with its record count (4) and a reserved word (4), then holds that many records of
 its fixed size; data its records name follows the records and is named by offsets from the
 section's start: the task table's program list (4-byte entry indexes) and the type table's details.
 `STRINGS` starts with the empty string, at offset 0.
@@ -576,6 +580,7 @@ section's start: the task table's program list (4-byte entry indexes) and the ty
 | 20 | `FAMILIES` | no | The family table (§8.11, NX-23), in an image whose module holds library code (specification 52). |
 | 21 | `KINDS` | no | The kinds of the block families (§8.11, NX-24), present with `FAMILIES`. |
 | 22 | `INSTANCES` | no | The instances of the block families (§8.11, NX-24), present with `FAMILIES`. |
+| 23 | `NEEDS` | no | The needs (§5.15): the system families that the module's library code calls, in an image whose library code needs one (specification 52 RC-42). |
 
 ### 5.4 Entry table
 
@@ -957,6 +962,19 @@ program list does: the string offset of each path (4 bytes each), each service's
 (§13.3): a global, a program instance's variable, a member at any depth or an array element with
 constant indices, whose type is elementary, an enumeration, a subrange or a string. An image without
 the table lets no service write a variable.
+### 5.15 Needs
+
+`NEEDS` lists the system families that the module's library code calls (specification 52 RC-42),
+as the block families that the program instantiates declare them, a declaration for one kind
+counting only when the program has an instance of that kind (specification 48 RU-93). One
+8-byte record per system family: the offset of its name in the string pool (4), its component's
+name in specification 34 Appendix H.3, such as `net`, and the lowest version of it that the program
+needs (4), the highest that any of those families declares. The records are ordered by the bytes of
+the name, each once. An image whose library code needs no system family has no `NEEDS`. The table
+lies before `SIGN`, so the signature covers it: a signed image says what it needs of the runtime.
+The deployment record's section 11 lists the same system families, and admission adds what the
+configuration needs (specification 34 §5.1.1).
+
 ## 6. Code generation
 
 ### 6.1 Principle
@@ -2659,7 +2677,21 @@ Before an image runs, on every device, in this order, and the first failure name
    value that is no constant (§5.14). The
    process image is the device's to bound: the image's deployment record requests the bytes of its
    three process images as its `max_process_image_bytes`, which step 1 compares with the device's
-   maximum. With library code, this step also checks §8.11's tables (NX-34).
+   maximum. With library code, this step also checks §8.11's tables (NX-34). On every image, with
+   library code or not, it checks:
+    - the needs (§5.15): an absent `NEEDS` is an empty list, and one that is present but empty, or
+      present without `FAMILIES`, is refused; each record's name is a string of the pool that names
+      a system family of specification 34 Appendix H.3, its version is above 0, and the records are
+      in their order, each once; the device implements each, at that version or a later one (`the
+      program needs <name> version <n>, this runtime implements version <m>`, or `the program needs
+      <name>, which this runtime does not implement`); and a deployment record that comes with the
+      image lists exactly these names and versions in its section 11, one of version 1 to 4 none
+      (specification 34 §5.1.1);
+    - the wall clock: when the header's flag bit 1 is set, the device supplies the wall clock
+      (`wall_clock`), and a deployment record that comes with the image requires it exactly when the
+      flag is set (its Contracts' bit 0, specification 34 §5.1.1), so that a path that admits an
+      image without its record, such as an online change, refuses a program that reads the clock on
+      a device without one.
 6. The memory figure (§10.4), with the library area (§8.11), against the device's program memory, and the stack bound (§8.5)
    against the task stack.
 7. For an install while a program is held: the retained-value check of specification 34 §11.2
@@ -3394,6 +3426,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.86 | 22 December 2026 | §6.2, §7.3: a member of a `STRUCT OVERLAP`, or an element of an array in one, has an address (`ADR`, `REF`, `REF=`, a `VAR_IN_OUT`), which the build refused before, so that `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))` builds: the backing is aligned to the largest power of two, 8 at most, that divides its bytes, and the member is the variable at its bytes (specification 02 §3.6). `SIZEOF`, the members' offsets in the backing and the layout on a wire stay. An array of texts, of unions or of packed structures no longer binds a `POINTER TO BYTE`, which reached the bytes of its storage, the texts' lengths and the padding among them, instead of the bytes that `SIZEOF` counts; `ADR` of a structure binds one, a pointer to an integer or a bit string binds one of the same size, and a pointer to a pointer gives the pointer behind it where that is wanted (specification 02 §4.4). A pointer to a `STRING` given as one to bytes names the string's bytes and no longer its length, and a pointer to bytes taken from a row of an array of arrays reaches the whole array. |
 | 0.87 | 22 December 2026 | §13.3: the forces are applied once more after the runtime's links have written what they received into the program, before its tasks run, so that a force holds over a link as it holds over a physical input (specification 10 §4.7, step 2: the runtime's inputs, then the forces). Before, the links wrote after the forces: every tool showed the forced value of an MQTT tag, of an ADS, OPC UA, S7 or EtherNet/IP point or of an output of a block of the Comm library, while the program ran on the link's. |
 | 0.88 | 22 December 2026 | §5.12: the crate table lists the crates of the selected libraries too, and an image has one whenever the project or a library it selects has a crate; the checksums come from the build's lock of specification 48 RU-92. |
+| 0.89 | 22 December 2026 | §5.15 `NEEDS` (section 23): the system families that the module's library code calls, signed with it; §10.2 step 5 checks them on every image against the device's components and the deployment record's section 11, and the wall clock against the header's flag (specification 52 RC-42, step 2, decided under the owner's delegation of 18 December). |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |
