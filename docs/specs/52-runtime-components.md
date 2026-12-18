@@ -320,7 +320,8 @@ refuses the change (RC-24); the swap runs no library code (specification 44 NX-2
 - **Library faults are told apart from the scan's faults.** The trace records a library fault at
   its boundary (RC-50).
 
-**RC-22. Its rules.** Library code follows the rules of Rust in the scan (specification 48 §5):
+**RC-22. Its rules.** Library code is written with the SDK of specification 48 §4.5 (RU-93 to
+RU-97) and follows the rules of Rust in the scan (specification 48 §5):
 - `core` only;
 - no heap;
 - no `unsafe`;
@@ -589,7 +590,7 @@ and that step, so that no specification contradicts this one until the step land
 - **42 §4:** `Comm.Link` stays the core's, and its commands reach the drivers (step 5).
 - **44:** §5, §5.4 and §8.2, interface version 11 (step 2).
 - **48:** RU-06, RU-41 to RU-44, RU-79 and RU-90 to RU-92, the libraries' crates, their sources and
-  their lock (step 2, written).
+  their lock; RU-93 to RU-97, library code in Rust (step 2, written).
 - **49:**
   - the status's "The runtime" bullet, §2 item 2 and §10 items 1 and 2 (steps 3 and 4);
   - §14, SysSocket's mapping (step 3).
@@ -642,6 +643,10 @@ In plain words, for the owner to read and object to:
     as every 0.46 release for `"0.46"`, so a patch release breaks no library.
 15. **When two libraries' locks disagree on a version,** the build refuses and names the crate, and
     the project settles it with its own crate's lock, as a Rust workspace does.
+16. **Library code is written in safe Rust with the SDK of Rust POUs.** Each block family is one
+    type with one method for each of the kernel's calls, and the build checks the members its code
+    reads and writes against the library's Structured Text. A library whose code and declarations
+    disagree is refused at the build, not found at run time.
 
 ## Appendix A — Codex's first review and where it is settled
 
