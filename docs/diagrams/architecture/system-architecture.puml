@@ -392,7 +392,7 @@ package "Deployment" as deploy #LightGray {
     component "Modbus TCP Driver" as modbusDriver
     component "Beckhoff TwinCAT PLC\n(ADS server)" as twincatPlc
     component "ADS External Clients\n(TwinCAT/pyads/.NET)" as adsExternalClients
-    component "CLI Control Client\n(trust-runtime ctl)" as ctlClient
+    component "One Control Client\n(trust-runtime-client: ctl, console, fleet,\ntrust-dev and the debug adapter;\nunix/tcp/tls/serial, spec 11 6.8.0b)" as ctlClient
     component "Rust Service\n(trust-service SDK, own process)" as rustService
     component "OS Service Manager\n(systemd unit / launchd daemon\ntrust-service-<name>)" as osServiceManager
     component "Browser UI\n(Local/Remote)" as browserUi
@@ -449,7 +449,7 @@ mqttDriver --> mqttBroker : MQTT\nplain local or TLS/mTLS remote
 adsClient --> twincatPlc : ADS/AMS\nplain now, secure reserved
 adsOnboarding --> twincatPlc : ADS UDP identify/discover\nroute planning/add-route
 adsExternalClients --> adsServerCrate : ADS/AMS browse/read/write/notify\nplain now, secure reserved
-ctlClient --> controlServer : JSON IPC\nshutdown acknowledgement precedes stop signal
+ctlClient --> controlServer : JSON lines, TLS trusted by its sum\nshutdown acknowledgement precedes stop signal
 rustService --> controlServer : service token\nvariables.read / variables.write /\nservice.heartbeat (trust-runtime-client)
 rustService --> endpointFile : reads the published endpoint when\n[services.<name>] names none\n(trust-runtime-client's reader)
 serviceInstall --> osServiceManager : installs + starts (root)\nrelease binary as the project folder's owner

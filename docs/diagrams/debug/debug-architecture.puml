@@ -81,8 +81,9 @@ package "trust-debug crate" as stdebug #LightGreen {
         component "dispatch_request()" as dispatch <<core.rs>>
         component "LaunchState" as launchState <<mod.rs>>
         component "SessionMode\n(launch/attach)" as sessionMode
-        component "RemoteSession\n(control client)" as remoteSession
+        component "RemoteSession\n(attach, remote.rs)" as remoteSession
         component "RemoteStopPoller" as remoteStop
+        component "RemoteIoPoller\n(io_poller.rs)" as remoteIo
         component "VariableHandles" as varHandles <<mod.rs>>
         component "ThreadMapper" as threadMap <<threads.rs>>
         component "StopCoordinator" as stopCoord
@@ -138,6 +139,7 @@ package "trust-debug crate" as stdebug #LightGreen {
     simulator --> remoteSession : debugs the program\nas an attach does
     sessionMode --> remoteSession : attach
     remoteSession --> remoteStop : stop polling
+    remoteSession --> remoteIo : I/O polling
 
     handlers --> session
     variables --> session
@@ -224,6 +226,16 @@ note right of lineIndex
     The source text only projects those
     positions to byte offsets.
 end note
+}
+
+' ============================================================
+' ONE CONTROL CLIENT (trust-runtime-client, specification 11 6.8.0b)
+' Every connection to a runtime's control endpoint, the debugger's included.
+' ============================================================
+package "trust-runtime-client\n(the one control client, spec 11 6.8.0b)" as oneClient #PaleTurquoise {
+    component "ControlClient::open / send\n(waits of 6.8.1, strict response id,\nversion check as request 0)" as controlClient
+    component "Transports: a local socket,\ntcp, tls (the certificate trusted\nby its sum) and a serial port" as clientTransports
+    controlClient --> clientTransports
 }
 
 ' ============================================================
@@ -331,12 +343,18 @@ note right of debugReplies
     Instances list in ascending instance identifier.
 end note
 
-remoteSession -down-> controlServer : JSON IPC (debug.*)
+remoteSession -down-> controlClient : attach: one connection
+remoteStop -down-> controlClient : its own connection
+remoteIo -down-> controlClient : its own connection
+clientTransports -down-> controlServer : JSON lines (debug.*)
 controlBridge -down-> controlServer : JSON IPC (debug.*)
 
 note right of remoteSession
     Attach mode bypasses DebugRuntime and
-    uses the control IPC (debug.*) directly.
+    uses the control IPC (debug.*) through
+    the one control client: a local socket,
+    a tcp or tls endpoint, or a chip's
+    serial port.
 end note
 
 note right of controlBridge
