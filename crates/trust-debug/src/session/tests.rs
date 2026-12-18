@@ -66,6 +66,7 @@ mod tests {
     // the IEC rules instead of refusing it.
     #[test]
     fn session_reload_uses_the_conversion_rules_of_the_project_vendor_profile() {
+        use trust_hir::Dialect;
         use trust_runtime::stdlib::conversions::ConversionProfile;
 
         let root = temp_project_root("vendor_profile");
@@ -84,24 +85,24 @@ mod tests {
             let mut session = DebugSession::new();
             session
                 .launch_sources(path.to_string_lossy().as_ref())
-                .map(|_| session.conversion_profile())
+                .map(|_| (session.language_profile(), session.conversion_profile()))
         };
 
         assert_eq!(
             profile_after_reload("codesys").unwrap(),
-            ConversionProfile::Codesys
+            (Dialect::Codesys, ConversionProfile::Codesys)
         );
         assert_eq!(
             profile_after_reload("twincat").unwrap(),
-            ConversionProfile::Codesys
+            (Dialect::Codesys, ConversionProfile::Codesys)
         );
         assert_eq!(
             profile_after_reload("beckhoff").unwrap(),
-            ConversionProfile::Codesys
+            (Dialect::Codesys, ConversionProfile::Codesys)
         );
         assert_eq!(
             profile_after_reload("mitsubishi").unwrap(),
-            ConversionProfile::Iec
+            (Dialect::Iec, ConversionProfile::Iec)
         );
         let error = profile_after_reload("codesis").unwrap_err();
         assert!(

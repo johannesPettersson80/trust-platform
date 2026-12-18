@@ -993,8 +993,13 @@ dependencies = [
  "smol_str",
  "text-size",
  "tracing",
+ "trust-language",
  "trust-syntax",
 ]
+
+[[package]]
+name = "trust-language"
+version = "0.46.0"
 
 [[package]]
 name = "trust-plc-abi"
@@ -1016,6 +1021,7 @@ dependencies = [
  "smol_str",
  "thiserror",
  "trust-hir",
+ "trust-language",
  "trust-plc-abi",
 ]
 

@@ -9,8 +9,8 @@ use super::super::worker::BuildSetting;
 use super::IsolatedProgram;
 use crate::harness::SourceFile;
 use crate::native::Toolchain;
-use crate::stdlib::conversions::ConversionProfile;
 use crate::value::{Duration, Value};
+use trust_hir::Dialect;
 
 const CRATE: &str = "#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -113,7 +113,7 @@ fn an_isolated_run_builds_the_projects_rust_crate() {
         toolchain: None,
         temporary_folder: Some(trust_test_support::unique_temp_path("isolated-rust-work")),
     };
-    let mut program = IsolatedProgram::compile(&files, &snapshot, ConversionProfile::Iec, &build)
+    let mut program = IsolatedProgram::compile(&files, &snapshot, Dialect::Iec, &build)
         .unwrap_or_else(|error| panic!("the crate's project builds isolated: {error}"));
     for ms in [0, 10] {
         program

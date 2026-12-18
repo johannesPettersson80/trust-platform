@@ -12,10 +12,10 @@ use crate::boundary::BoundaryError;
 use crate::error::RuntimeError;
 use crate::io::IoAddress;
 use crate::memory::IoArea;
-use crate::native::{build_with_conversions, Options, Target, Toolchain};
-use crate::stdlib::conversions::ConversionProfile;
+use crate::native::{build_with_language, Options, Target, Toolchain};
 use crate::value::{read_partial_access, write_partial_access, Duration, Value};
 use crate::CompiledRuntime;
+use trust_hir::Dialect;
 
 use super::places::{self, Place};
 use super::types::{CompileError, CycleResult};
@@ -30,9 +30,9 @@ const RESOURCE_NAME: &str = "RESOURCE";
 pub struct TestHarness {
     runtime: CompiledRuntime,
     cycle_count: u64,
-    /// The conversion rules the program is built with, which a reload keeps (specification 07
+    /// The language rules the program is built with, which a reload keeps (specification 07
     /// §2.10).
-    conversions: ConversionProfile,
+    language: Dialect,
     /// The program's `VAR_ACCESS` declarations (specification 10 §4.1.2).
     access: Vec<NamedAccess>,
     /// The variables bound to process-image addresses with [`Self::bind_direct`].
@@ -152,28 +152,28 @@ impl TestHarness {
     }
 
     /// Creates a new test harness from a compile session: its sources, its program instances
-    /// registered at build time and its conversion rules (docs/specs/07-standard-functions.md
+    /// registered at build time and its language rules (docs/specs/07-standard-functions.md
     /// 2.10), which a reload keeps.
     pub fn from_session(session: CompileSession) -> Result<Self, CompileError> {
-        let (sources, tests, conversions) = session.build_inputs()?;
-        Self::built(sources, tests, conversions)
+        let (sources, tests, language) = session.build_inputs()?;
+        Self::built(sources, tests, language)
     }
 
-    /// The program of `sources`, built with the IEC conversion rules.
+    /// The program of `sources`, built with the IEC language rules.
     fn from_source_files(sources: &[SourceFile]) -> Result<Self, CompileError> {
-        Self::built(sources, &[], ConversionProfile::Iec)
+        Self::built(sources, &[], Dialect::Iec)
     }
 
-    /// The program of `sources`, with the program instances `tests` and the conversion rules
-    /// `conversions`, started as `trust-runtime` starts a program it loads: a cold restart gives
+    /// The program of `sources`, with the program instances `tests` and the language rules
+    /// `language`, started as `trust-runtime` starts a program it loads: a cold restart gives
     /// every variable its starting value (specification 44 §6.7), and the tasks count their
     /// activations from time zero.
     fn built(
         sources: &[SourceFile],
         tests: &[smol_str::SmolStr],
-        conversions: ConversionProfile,
+        language: Dialect,
     ) -> Result<Self, CompileError> {
-        let built = build_image(sources, tests, conversions)?;
+        let built = build_image(sources, tests, language)?;
         // A program's `RESOURCE` is the runtime's identity (specification 10 §11.1.3).
         let resource = built.resource.unwrap_or_else(|| RESOURCE_NAME.into());
         let mut runtime = CompiledRuntime::load(built.image, resource)
@@ -185,7 +185,7 @@ impl TestHarness {
         Ok(Self {
             runtime,
             cycle_count: 0,
-            conversions,
+            language,
             access: access_declarations(sources)?,
             direct: Vec::new(),
             own: OwnImages::default(),
@@ -393,7 +393,7 @@ impl TestHarness {
 
     /// Changes the running program online to the program of `source` (specification 44 §12): the
     /// new program takes the running program's values, its task schedule and its logical time, and
-    /// is built with the running program's conversion rules (specification 07 §2.10).
+    /// is built with the running program's language rules (specification 07 §2.10).
     pub fn reload_source(&mut self, source: &str) -> Result<(), CompileError> {
         self.reload_source_files(&[SourceFile::new(source)])
     }
@@ -410,7 +410,7 @@ impl TestHarness {
     }
 
     fn reload_source_files(&mut self, sources: &[SourceFile]) -> Result<(), CompileError> {
-        let image = build_image(sources, &[], self.conversions)?.image;
+        let image = build_image(sources, &[], self.language)?.image;
         let access = access_declarations(sources)?;
         self.runtime
             .apply_online_change_bytes(&image)
@@ -472,13 +472,13 @@ fn bound_place(program: &CompiledRuntime, binding: &DirectBinding) -> Result<Pla
         .map_err(|_| RuntimeError::UndefinedVariable(binding.name.as_str().into()))
 }
 
-/// The program image of `sources` with the program instances `tests` and the conversion rules
-/// `conversions`, built for this computer with statement hooks, with the toolchain of
+/// The program image of `sources` with the program instances `tests` and the language rules
+/// `language`, built for this computer with statement hooks, with the toolchain of
 /// specification 44 §4.6.
 fn build_image(
     sources: &[SourceFile],
     tests: &[smol_str::SmolStr],
-    conversions: ConversionProfile,
+    language: Dialect,
 ) -> Result<crate::native::Build, CompileError> {
     static BUILDS: AtomicU64 = AtomicU64::new(0);
     let toolchain = Toolchain::find().map_err(|error| CompileError::new(error.to_string()))?;
@@ -489,14 +489,14 @@ fn build_image(
         std::process::id(),
         BUILDS.fetch_add(1, Ordering::Relaxed)
     ));
-    let built = build_with_conversions(
+    let built = build_with_language(
         sources,
         tests,
         &Options {
             target,
             hooks: true,
         },
-        conversions,
+        language,
         &toolchain,
         &work,
     );

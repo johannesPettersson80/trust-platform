@@ -4,6 +4,7 @@ members = [
     "xtask",
     "crates/trust-debug",
     "crates/trust-syntax",
+    "crates/trust-language",
     "crates/trust-hir",
     "crates/trust-ide",
     "crates/trust-lsp",
@@ -177,6 +178,7 @@ espflash = { version = "4.7.0", default-features = false, features = ["serialpor
 
 # Internal crates
 trust-syntax = { path = "crates/trust-syntax" }
+trust-language = { path = "crates/trust-language" }
 trust-hir = { path = "crates/trust-hir" }
 trust-ide = { path = "crates/trust-ide" }
 trust-lsp = { path = "crates/trust-lsp" }

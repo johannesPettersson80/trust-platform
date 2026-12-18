@@ -85,6 +85,42 @@ fn host_projection_matches_target_fixture() {
 }
 
 #[test]
+fn preview_does_not_change_project_rounding() {
+    use trust_runtime::harness::{CompileSession, TestHarness};
+    use trust_runtime::value::Value;
+
+    // Specifications 07 §2.10 and 53 §4. A destination cannot change a
+    // CODESYS tie (3) to the IEC nearest even integer (2). Reload only the
+    // settings between runs so stale language or source caches are visible.
+    let demo = Demo::new();
+    let main = MAIN
+        .replace(
+            "Total : DINT;",
+            "Total : DINT; Half : REAL := 2.5; Rounded : INT;",
+        )
+        .replace("END_PROGRAM", "Rounded := REAL_TO_INT(Half);\nEND_PROGRAM");
+    fs::write(demo.0.join("src/Main.st"), &main).unwrap();
+    let run = || {
+        let language = trust_runtime::native::language_profile(&demo.0).unwrap();
+        let session = CompileSession::from_source(format!("{main}\n{CONFIG}"))
+            .with_language_profile(language);
+        let mut harness = TestHarness::from_session(session).unwrap();
+        harness.cycle();
+        harness.try_get_output("P1.Rounded").unwrap()
+    };
+    for (profile, expected) in [("codesys", 3), ("siemens", 2)] {
+        fs::write(
+            demo.0.join("trust-lsp.toml"),
+            format!("[project]\nvendor_profile = '{profile}'\n"),
+        )
+        .unwrap();
+        assert_eq!(run(), Value::Int(expected));
+        assert_eq!(demo.report()["application"]["vendor_profile"], profile);
+        assert_eq!(run(), Value::Int(expected));
+    }
+}
+
+#[test]
 fn siemens_preview_keeps_declared_call_order() {
     // Sorting the XML view would incorrectly put P1 first. Sharing a type must not merge roots.
     let demo = Demo::new();

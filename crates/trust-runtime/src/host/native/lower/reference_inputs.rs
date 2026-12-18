@@ -109,7 +109,7 @@ impl Lowerer<'_, '_> {
     /// Whether the registry type `type_id`, its aliases followed, is a `REFERENCE TO` under the
     /// CODESYS profile.
     pub(super) fn is_codesys_reference_to(&self, type_id: TypeId) -> bool {
-        if !crate::harness::dialect_of(self.model.conversions).is_codesys() {
+        if !self.model.language.is_codesys() {
             return false;
         }
         let registry = self.model.types.registry();

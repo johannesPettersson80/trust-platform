@@ -29,38 +29,27 @@ pub enum ConversionProfile {
     Codesys,
 }
 
-/// The accepted `vendor_profile` names: the vendor profiles of `trust-lsp.toml`
-/// (docs/public/reference/config/vendor-profiles.md) and `iec`.
-pub const VENDOR_PROFILES: [&str; 7] = [
-    "beckhoff",
-    "codesys",
-    "gxworks3",
-    "iec",
-    "mitsubishi",
-    "siemens",
-    "twincat",
-];
+/// The accepted `vendor_profile` names, which `trust_language` resolves.
+pub use trust_language::VENDOR_PROFILES;
+
+/// The conversion rules of the language rules a project selected: the CODESYS rules for the
+/// CODESYS language rules, the IEC rules for the IEC ones (specification 07 §2.10).
+impl From<trust_language::Dialect> for ConversionProfile {
+    fn from(language: trust_language::Dialect) -> Self {
+        match language {
+            trust_language::Dialect::Iec => Self::Iec,
+            trust_language::Dialect::Codesys => Self::Codesys,
+        }
+    }
+}
 
 impl ConversionProfile {
-    /// The conversion rules of a `vendor_profile` name (trimmed, any case): `codesys`,
-    /// `beckhoff` and `twincat` (TwinCAT is built on CODESYS) select the CODESYS rules;
-    /// `iec`, `siemens`, `mitsubishi` and `gxworks3` select the IEC rules; `None` for a name
-    /// that is not in [`VENDOR_PROFILES`].
+    /// The conversion rules of a `vendor_profile` name (trimmed, any case): those of the
+    /// language rules the name selects (`trust_language::Dialect::from_profile_name`); `None` for
+    /// an empty name and for a name that is not in [`VENDOR_PROFILES`].
     #[must_use]
     pub fn from_vendor_profile(name: &str) -> Option<Self> {
-        let name = name.trim();
-        let named = |candidates: &[&str]| {
-            candidates
-                .iter()
-                .any(|candidate| name.eq_ignore_ascii_case(candidate))
-        };
-        if named(&["codesys", "beckhoff", "twincat"]) {
-            Some(Self::Codesys)
-        } else if named(&["iec", "siemens", "mitsubishi", "gxworks3"]) {
-            Some(Self::Iec)
-        } else {
-            None
-        }
+        trust_language::Dialect::from_profile_name(name).map(Self::from)
     }
 
     /// The name of the rules: `iec` or `codesys`.

@@ -24,7 +24,7 @@ const MAX_DURATION_MILLIS: i64 = i64::MAX / 1_000_000;
 pub struct HarnessAutomation {
     harness: Option<TestHarness>,
     /// The conversion rules the following loads build with (specification 07 §2.10).
-    conversion_profile: crate::stdlib::conversions::ConversionProfile,
+    language: trust_hir::Dialect,
 }
 
 /// Basic harness state summary.
@@ -127,7 +127,12 @@ impl HarnessAutomation {
         &mut self,
         profile: crate::stdlib::conversions::ConversionProfile,
     ) {
-        self.conversion_profile = profile;
+        self.set_language_profile(super::build::legacy_language(profile));
+    }
+
+    /// Apply a resolved language to subsequent loads.
+    pub fn set_language_profile(&mut self, language: trust_hir::Dialect) {
+        self.language = language;
     }
 
     /// Return whether a harness is currently loaded.
@@ -149,7 +154,7 @@ impl HarnessAutomation {
                 .map(super::SourceFile::new)
                 .collect(),
         )
-        .with_conversion_profile(self.conversion_profile);
+        .with_language_profile(self.language);
         let mut harness = TestHarness::from_session(session)
             .map_err(|error| HarnessAutomationError::Compile(error.to_string()))?;
         let cycle = harness.cycle();
