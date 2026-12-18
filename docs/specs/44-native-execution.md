@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.87 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.88 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -570,7 +570,7 @@ section's start: the task table's program list (4-byte entry indexes) and the ty
 | 14 | `SOURCE` | no | The text of each source file as written, before the build adds anything to it, so that its SHA-256 is the file's and the header's hash (§5.2) is of these texts: the texts one after another in the order of `FILES`, whose records name where each lies. Present when the project's `[build] embed_source` in `trust-lsp.toml` (specification 14) is true, which is its default on a computer, false on a chip; a build without a project takes its target's default. With it a tool can tell which of a project's files differ from the program a runtime runs, and read that program's sources without the project. |
 | 15 | `MEMFIG` | yes | The memory figure (§10.4): 8-byte fields as `build.json` names them, the ninth the bytes of one call level (§8.5). |
 | 16 | `SIGN` | no | The signature (§5.11). Always the last section. |
-| 17 | `CRATES` | no | The crate table (§5.12), in an image whose module holds the project's Rust crate (specification 48). |
+| 17 | `CRATES` | no | The crate table (§5.12), present whenever the project or a library it selects has a Rust crate (specification 48). |
 | 18 | `RUSTPOUS` | no | The Rust POU table (§5.13), in a debug image whose module holds the project's Rust crate. |
 | 19 | `SERVICES` | no | The service table (§5.14), in an image whose project's `trust.toml` lets a service write variables (specification 48 RU-63). |
 | 20 | `FAMILIES` | no | The family table (§8.11, NX-23), in an image whose module holds library code (specification 52). |
@@ -915,12 +915,13 @@ optional sources keep the program readable on the device.
 
 `CRATES` lists the Rust code the module holds (specification 48 RU-79): every crate of the scan crate
 graph of the image's target as the build reads it, from cargo's metadata of its package, except the
-project's own crate and the packages the build generates, the crates `trust-dev rust audit` checks.
-An image whose project has no Rust crate has no `CRATES`. One 44-byte record per crate: the offset of
+project's own crate and the packages the build generates, the crates `trust-dev rust audit` checks:
+the crates of the libraries the project selects and the crates they are built from included. An
+image whose project has no Rust crate and selects no library with a crate has no `CRATES`. One 44-byte record per crate: the offset of
 its name in the string pool (4), the offset of its version there (4), its source (4: 1 a registry, 2
 a path, 3 a git repository) and its checksum (32): for a registry crate the SHA-256 of its archive
-that the project's `Cargo.lock` pins (RU-10), for a git crate the 20 bytes of the commit that its
-`Cargo.lock` source names followed by 12 zero bytes, and for a path crate 32 zero bytes, since
+that the build's lock pins (specification 48 RU-92), for a git crate the 20 bytes of the commit that
+its source in that lock names followed by 12 zero bytes, and for a path crate 32 zero bytes, since
 `Cargo.lock` pins no checksum for it. The SDK's crates and the crates.io crates the toolchain
 carries for them (specification 48 RU-74, RU-75) are path crates to the build, which takes them from
 the toolchain's folders; the program library hash of §5.2 names that toolchain's release. The
@@ -3392,6 +3393,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.85 | 22 December 2026 | §7.3: references to a call's own variables, which IEC 61131-3 §6.6.1.4.1 (a `VAR_IN_OUT` given a variable of `VAR` or `VAR_TEMP`) and `ADR`, `REF=` and a `REFERENCE TO` input take and which ended the scan with `ReferenceLifetime` before: they hold from the start of the call to its end, and a dereference after it is that fault. The reference's area is 8, its number is given once in 2^48, and the module finds the variable through the call records in `Cx::frame`, which a release image links for such a call too. `Cx::next_number` holds the next number, so the kernel interface is version 10, and that of library code, not built yet, becomes version 11. §6.4, §6.5, §7.1, §8.2, §8.11, §12.2, §12.3 and §13.2 follow. `p[i]` moves by the bytes that an element takes, as it always did; the text said `SIZEOF(T)`, which is less for a string (specification 29 §1). |
 | 0.86 | 22 December 2026 | §6.2, §7.3: a member of a `STRUCT OVERLAP`, or an element of an array in one, has an address (`ADR`, `REF`, `REF=`, a `VAR_IN_OUT`), which the build refused before, so that `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))` builds: the backing is aligned to the largest power of two, 8 at most, that divides its bytes, and the member is the variable at its bytes (specification 02 §3.6). `SIZEOF`, the members' offsets in the backing and the layout on a wire stay. An array of texts, of unions or of packed structures no longer binds a `POINTER TO BYTE`, which reached the bytes of its storage, the texts' lengths and the padding among them, instead of the bytes that `SIZEOF` counts; `ADR` of a structure binds one, a pointer to an integer or a bit string binds one of the same size, and a pointer to a pointer gives the pointer behind it where that is wanted (specification 02 §4.4). A pointer to a `STRING` given as one to bytes names the string's bytes and no longer its length, and a pointer to bytes taken from a row of an array of arrays reaches the whole array. |
 | 0.87 | 22 December 2026 | §13.3: the forces are applied once more after the runtime's links have written what they received into the program, before its tasks run, so that a force holds over a link as it holds over a physical input (specification 10 §4.7, step 2: the runtime's inputs, then the forces). Before, the links wrote after the forces: every tool showed the forced value of an MQTT tag, of an ADS, OPC UA, S7 or EtherNet/IP point or of an output of a block of the Comm library, while the program ran on the link's. |
+| 0.88 | 22 December 2026 | §5.12: the crate table lists the crates of the selected libraries too, and an image has one whenever the project or a library it selects has a crate; the checksums come from the build's lock of specification 48 RU-92. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

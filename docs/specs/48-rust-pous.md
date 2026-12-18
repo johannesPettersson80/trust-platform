@@ -40,7 +40,9 @@
   specification 44 §4.4 builds a project with Rust POUs as every other target does, under the same
   checks (RU-04, RU-45, RU-82), after the owner's decision of that day that the WebAssembly runtime
   is generic, decided under the owner's delegation of that day ("Do whats best and most
-  professional").
+  professional"). 0.20, 18 December 2026: the crates of the libraries a project selects, their
+  sources and their lock (RU-06, RU-20, RU-41 to RU-44, RU-79, RU-90 to RU-92), as specification 52
+  RC-20 asks, decided under the owner's delegation of that day.
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -142,8 +144,10 @@ is Rust too, which IEC §4.3 rule 4 does not allow; DEV-048 records the deviatio
   Structured Text by a generated declaration (§6.1).
 - **The project's crate:** the Cargo package that holds a project's Rust POUs (§4). It is compiled
   into the program's module; it is not a module of its own.
-- **The scan crate graph:** the project's crate and every crate it depends on, which all run in the
-  scan and keep the rules of §5.
+- **The scan crate graph:** the crates that generated layer 3 depends on for the module's target,
+  as cargo resolves them without development dependencies: the project's crate when there is one,
+  the crates of the selected libraries (§4.4), layer 1, the SDK and every crate these depend on,
+  which all run in the scan and keep the rules of §5.
 - **SDK:** `trust-plc` and `trust-plc-macros`, the crates a Rust POU is written with; `trust-service`
   for services; `trust-sim` for machine tests.
 - **Generated declarations:** the Structured Text declarations the build writes for the project's
@@ -180,8 +184,10 @@ The build of specification 44 §3 gains three steps, numbered here into its six:
    trust-hir then checks the project, the generated Structured Text with it, as today.
 2. **Layers.** The generator splits the project's Structured Text into layer 1, the POUs that Rust
    code calls and what they call, and layer 3, the rest (§9.2), and writes each as a crate.
-3. **Compilation.** The pinned compiler compiles layer 1, then the project's crate against it and
-   the SDK, then layer 3 against both, and links one module with link-time optimization
+3. **Compilation.** The pinned compiler compiles layer 1, then the project's crate when there is
+   one against layer 1 and the SDK, and the crates of the libraries the project selects (§4.4),
+   then layer 3 against them,
+   and links one module with link-time optimization
    (specification 44 §4.5). The checks of §9.4 run on the linked module before the image is built.
 
 Everything after that is specification 44's: the image, the deployment record, the loader, the
@@ -195,9 +201,8 @@ table's language mark (§6.4).
 **RU-06.** In a Structured Text project the crate lies in the folder `rust/` of the project, a Cargo
 package with `rust/Cargo.toml` and its sources in `rust/src/`. In a Rust-first project it is the
 project folder itself, `Cargo.toml` and `src/` beside `trust.toml` (§14.1). A project has at most
-one such crate; a project without one has no Rust and builds as today.
-
-**Specification 52.** Its step 2 rewrites RU-06, RU-43 and RU-79 to cover the crates of the libraries a project selects and their locks (RC-20).
+one such crate. A project without one has no Rust of its own, and the crates of the libraries it
+selects are built all the same (RU-90); a project with neither builds as today, without cargo.
 
 **RU-07.** `trust.toml` at the project's root names the crate and the project's Rust settings. In a
 Structured Text project it is optional and holds only `[rust]` and `[services]`; in a Rust-first
@@ -223,8 +228,9 @@ the toolchain bundle carries their sources, reviewed with each release (§16), a
 `unsafe` is the interface crate's (specification 44 §6.9). A crate that does not build for one of
 the project's targets fails the build for that target (§18).
 
-**RU-10. The lock.** The build uses `Cargo.lock` as it lies (`--locked`): it never changes the lock
-and never resolves a version on its own. A build without network uses the vendored sources or the
+**RU-10. The lock.** The build uses `Cargo.lock` as it lies: it never changes the lock and never
+resolves a version on its own. It pins the graph to the project's lock and the libraries' locks and
+then compiles with `--frozen` (RU-92). A build without network uses the vendored sources or the
 cargo cache; a build that would need to download and cannot fails, naming the crate and
 `cargo vendor`.
 
@@ -267,6 +273,82 @@ written as a project writes it (through `trust_plc::prelude`) and called as a un
 `trust-runtime-client` show how a program reaches a runtime. CI runs the documentation examples of
 every crate RU-12 publishes (`cargo test --doc`), so that no example drifts from the API it shows. An
 example that needs a running runtime or service is compiled and not run (`no_run`).
+
+### 4.4 The crates of libraries
+
+**RU-90. A library's crate.** A library carries its code as a Cargo crate in its own folder, which
+its `trust-lsp.toml` names, relative to the library's root, as `[native] crate = "<folder>"`
+(specification 52 RC-20). The crate is part of the library: it is versioned, copied and pinned with
+the library's Structured Text (specification 14, "Dependency graph, trust, and lock integrity").
+- **Which crates the build compiles:** the crate of every library the project selects, the libraries
+  its `[dependencies]` name and the libraries they depend on, whether or not the project has a crate
+  of its own. A library without `[native]` has no Rust.
+- **Its manifest:** as RU-08 asks of the project's crate: a library (`rlib`), edition 2024, without
+  a `[[bin]]`, with `#![cfg_attr(not(test), no_std)]` and `#![forbid(unsafe_code)]` at its root. It
+  depends on `trust-plc` with a requirement that the version of the truST release building it meets,
+  such as `trust-plc = "0.46"` for every 0.46 release, so that a patch release breaks no library.
+  The build refuses a crate that breaks one of these, naming the library, the crate and the rule,
+  and for `trust-plc` the version it has.
+- **What it holds:** the block families of the library (specification 44 §8.11), which generated
+  layer 3 calls (RU-42). It calls no Structured Text, and it is no Rust POU. RU-09 holds for its
+  dependencies.
+- **The order:** the project's dependencies list the libraries (specification 44 NX-23) in the order
+  of their names in lower case, compared byte by byte, each library once, whether the project names
+  it or another library depends on it.
+
+**RU-91. Sources.** A build needs no network for a library's crate (RU-75). Its folder holds,
+beside the crate's `Cargo.toml`, the crate's `Cargo.lock` and, in `vendor/`, the sources of every
+crate that lock pins from a registry or a git repository, as `cargo vendor` writes them, with their
+checksum files.
+- **One replacement for each source:** the build assembles in its own folder one directory of
+  sources for crates.io and one for each git repository and reference, from the project's vendored
+  sources (RU-10) and the libraries', holding each version of each crate once, and one replacement
+  configuration that every cargo command of the build uses. A crate that the project's lock pins
+  and no vendored folder holds is taken from the cache of the build's own cargo home (RU-75) when it
+  is there: a registry crate's archive checked against the pinned checksum, a git crate's sources
+  taken at the pinned full commit. Else the build fails as RU-10 says. A library's
+  crates always come from its own folder.
+- **One content for each version:** two copies of one version of one crate from one source whose
+  checksum files differ fail the build, naming the crate, the version and both folders, whichever
+  lock settles that crate (RU-92).
+- **The bundle's crates:** the SDK's crates and the crates.io crates the bundle carries for it
+  (RU-74) are always the bundle's: the build never takes them from a vendored folder.
+
+**RU-92. One lock for the graph.** The build never changes a lock of the project or of a library
+(RU-10). It makes the lock of the scan crate graph in its own folder (RU-43) in two stages.
+1. **The pins.** It reads the project's `Cargo.lock`, when the project has a crate, and each
+   library crate's `Cargo.lock`, leaving out development dependencies and the crates that are always
+   the bundle's (RU-91). A pin is a crate's name, source and version, with its checksum from a
+   registry or its full commit from a git repository, whose source is its address and the reference
+   the manifest asks for.
+    - Two pins of one crate from a registry whose versions cargo treats as one (they agree up to
+      their leftmost nonzero number, as `1.2.0` and `1.5.3`, or `0.4.1` and `0.4.7`, do) disagree
+      when they differ in version or checksum.
+    - All crates of one git repository and reference come from one commit, whatever their names
+      and versions: two pins from such a source with different commits disagree.
+    - When the project's lock pins that crate in that range, or that git source, its pin is taken
+      for the whole graph, if it meets every requirement whose locked selection it replaces, together
+      with the requirements that already select it, and for a git source supplies every crate the
+      graph needs from it. Otherwise the build refuses, naming the
+      crate or the source, both pins and the libraries whose locks name them, and says that a crate
+      of the project that depends on the crate at the version it chooses settles it (RU-06).
+    - Each lock's selections are kept: the crate that each non-development dependency of a locked
+      crate resolves to, replaced only by the project's pin that settles a disagreement.
+2. **The graph.** It writes a lock of the chosen pins and lets the bundle's cargo complete it,
+   offline, in its own folder for the generated package, which adds the generated and path packages
+   and the dependencies between them. It then compares the completed lock with the chosen pins:
+    - a crate from a registry or a git repository that no pin names, or with another version,
+      checksum or commit than its pin, fails the build, naming the crate and the crate of the graph
+      that needs it, and so does a crate of the bundle resolved to another copy than the bundle's;
+    - a dependency of a locked crate that resolves to another crate than its lock's selection (kept
+      or replaced as stage 1 says) fails the build the same way, before anything compiles;
+    - the accepted lock is then fixed: every later cargo command of the build, the compilation and
+      the audit's reading included, runs with `--frozen`, so none can change it.
+
+The image's crate table holds each crate once, by its name, version and kind of source
+(specification 44 §5.12). The build refuses a graph with two crates that the table cannot tell
+apart, such as the crates of two libraries with one name and version, naming both crates and the
+libraries they come from.
 
 ## 5. The rules of Rust in the scan
 
@@ -357,8 +439,9 @@ module, naming the crate. A crate's own tests may use `std` (`#![cfg_attr(not(te
 ### 5.8 No `unsafe`
 
 **RU-20.** No crate of the scan crate graph holds `unsafe` code, except the SDK's
-interface crate (specification 44 §6.9). The project's crate forbids it at its root (RU-08), and the
-build refuses every other crate of the graph whose sources hold it (§9.3). A Rust POU reaches the
+interface crate (specification 44 §6.9). The project's crate and each library's crate forbid it at
+their root (RU-08, RU-90), and the build refuses every other crate of the graph whose sources hold
+it (§9.3). A Rust POU reaches the
 program's memory, its references and the kernel only through the SDK's safe types. A crate of the
 graph outside the SDK depends on the SDK through the crates RU-12 publishes for projects
 (`trust-plc`, `trust-plc-macros`, `trust-service`, `trust-sim`), never on the crates they are built
@@ -864,15 +947,17 @@ its task and through variables, which the cycle's rules keep consistent (specifi
 ### 9.1 Steps
 
 **RU-41.** `trust-runtime build` (and every command that builds: `play`, `run`, `trust-dev test`, the
-extension's Compile) builds a project with a crate in these steps, before specification 44's image:
+extension's Compile) builds a project with a crate, or one that selects a library with a crate
+(RU-90), in these steps, before specification 44's image:
 
-1. **Declarations** (RU-24) and, in a Rust-first project, the configuration (§14.3): written, and
-   compared with the committed files; a difference fails the build, naming the command.
+1. **Declarations** (RU-24) of the project's crate and, in a Rust-first project, the configuration
+   (§14.3): written, and compared with the committed files; a difference fails the build, naming
+   the command. A project without a crate has none.
 2. **Check:** trust-hir checks the whole project, the generated Structured Text with it.
 3. **Layers** (§9.2): the generator writes layer 1 and layer 3 as crates in the build folder.
-4. **Compilation** (§9.3): the bundle's `cargo`, with the project's `Cargo.lock`, compiles layer 1,
-   the project's crate and layer 3 for each target of the deployment, with specification 44 §4.5's
-   flags, and links the module.
+4. **Compilation** (§9.3): the bundle's `cargo`, with the lock of RU-92, compiles layer 1, the
+   project's crate when there is one, the libraries' crates and layer 3 for each target of the deployment, with
+   specification 44 §4.5's flags, and links the module.
 5. **Checks** on the linked module (§9.4), then specification 44's image.
 
 ### 9.2 Layers
@@ -880,35 +965,44 @@ extension's Compile) builds a project with a crate in these steps, before specif
 **RU-42.** Layer 1 is every Structured Text POU, data type and global a Rust POU reaches (RU-40),
 with everything those reach; the project's crate depends on it as the crate `trust_st`. Layer 3 is
 the rest: the Structured Text POUs that call Rust POUs or nothing of Rust, the programs, the
-configuration, the entry points and the areas' types; it depends on the project's crate and on
-layer 1. A project in which Rust calls no Structured Text has an empty layer 1. Every global and
+configuration, the entry points and the areas' types; it depends on layer 1, on the project's crate
+when there is one, and on the crate of each library the project selects (below). A project in which Rust calls no Structured Text has an empty layer 1. Every global and
 every area type lies in layer 1 when a Rust POU names one (§11.2), so that both layers see one
 definition of each.
+
+Layer 3 calls the block families of each library's crate (RU-90, specification 44 §8.11). It generates entries only for the families the program
+instantiates, and it gives each family's code the kinds the program instantiates as constants of the
+build, so that a kind without an instance links none of its code: a program with `Comm.TcpClient`
+alone links no server or UDP code, and a program without Comm's blocks links none of Comm's
+(specification 52 RC-20). How a library's crate declares its families and receives those kinds is
+the SDK's (§4.3), which the next part of step 2 of specification 52 writes before its code.
 
 ### 9.3 Compilation
 
 **RU-43.** The build compiles the scan crate graph with the bundle's `cargo` and `rustc`, offline
 when the sources are vendored or cached (RU-10), every crate with specification 44 §4.5's flags.
-Before it compiles, the build checks the project's crate (RU-08) and the graph as cargo resolves it
-for the module's target: a crate outside the SDK and the crates the SDK is built from that has a
-build script or is a procedural macro (RU-09), or whose sources hold the token `unsafe` (RU-20), is
-refused, naming the crate, and for `unsafe` the file and the line. The check reads the sources as
-the compiler reads them, so a comment or a string that says "unsafe" is none; since no procedural
-macro of the graph writes code, a crate's code is its source text, so the check sees every `unsafe`
-a crate could compile. (A compiler flag cannot do this: cargo caps the lint levels of every crate
-from a registry.) The user's own `cargo` and toolchain are never used (§16). The generated crate of layer 3
-is a cargo package that depends on the project's crate, with the SDK's crates patched to the
-toolchain's sources whatever version the project's manifest names (RU-12), and the build starts
-from the project's `Cargo.lock`. The package and cargo's target folder lie in the build's folder of
-the target, `build/native/<target>/` in the project, which `.gitignore` lists, so a second build
-compiles only what changed.
+Before it compiles, the build checks the project's crate when there is one (RU-08), each library's
+crate (RU-90) and
+the graph as cargo resolves it for the module's target: a crate outside the SDK and the crates the
+SDK is built from that has a build script or is a procedural macro (RU-09), or whose sources hold
+the token `unsafe` (RU-20), is refused, naming the crate, and for `unsafe` the file and the line.
+The check reads the sources as the compiler reads them, so a comment or a string that says "unsafe"
+is none; since no procedural macro of the graph writes code, a crate's code is its source text, so
+the check sees every `unsafe` a crate could compile. (A compiler flag cannot do this: cargo caps the
+lint levels of every crate from a registry.) The user's own `cargo` and toolchain are never used
+(§16). The generated crate of layer 3 is a cargo package that depends on the project's crate when
+there is one and on the libraries' crates, with the SDK's crates patched to the toolchain's sources whatever version a
+manifest names (RU-12), and the build compiles from the lock of RU-92. The package and cargo's
+target folder lie in the build's folder of the target, `build/native/<target>/` in the project,
+which `.gitignore` lists, so a second build compiles only what changed.
 
 **RU-44. Diagnostics.** A Rust compiler error or warning of the project's crate is reported by the
 build with its `.rs` file, line, column and message (`rustc`'s JSON diagnostics), and the VS Code
 extension shows it in the Problems panel at that place, with the source `truST (rustc)`. A crate
 warning does not fail the build; a `-D warnings` of the crate's own does. The build reports no
 warning of the crates.io crates that the bundle vendors (RU-74), as cargo reports none of a crate it
-takes from crates.io.
+takes from crates.io. A compiler error of a library's crate is reported as the project's crate's
+are, naming the library too; its warnings are not reported, as a dependency's are not.
 
 ### 9.4 Checks on the linked module
 
@@ -1784,8 +1878,9 @@ truST's data folder, the folder `cargo-home` of the installed bundle (of the fol
 cargo settings: without `CARGO` and the `CARGO_` variables, which cargo reads as configuration,
 and without `RUSTFLAGS`, `RUSTDOCFLAGS`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` and
 `RUSTC_BOOTSTRAP`. The bundle's copies of the SDK and of the
-crates.io crates it is built from are all such a build takes from outside the project, so its
-`cargo` needs no registry.
+crates.io crates it is built from are all such a build takes from outside the project and its
+libraries, but for the crates of the project's lock that the cache of its own cargo home holds
+(RU-91), so its `cargo` needs no registry.
 
 ### 16.2 Without the user's own Rust
 
@@ -1814,14 +1909,16 @@ service is built apart from the program (RU-61).
 
 **RU-79. Supply.** `Cargo.lock` pins every crate with its checksum (RU-10); the program image's
 crate table (specification 44 §5.12), which its signature covers, and its deployment record
-(specification 34 §5.1.1, section 9) list the scan crate graph, every crate's name, version, source
-and checksum (none for a path crate, for which `Cargo.lock` pins none), so a deployed image says which
-Rust code it holds. The list holds the crates the audit below checks. `trust-dev rust audit` checks the graph against the
-RustSec advisory database when the computer can reach it, and against a copy of it otherwise.
+(specification 34 §5.1.1, section 9) list the scan crate graph, the crates of the selected libraries
+and the crates they are built from included, every crate's name, version, source and checksum (none
+for a path crate, for which `Cargo.lock` pins none), so a deployed image says which Rust code it
+holds. The list holds the crates the audit below checks. `trust-dev rust audit` checks the graph
+against the RustSec advisory database when the computer can reach it, and against a copy of it
+otherwise.
 
 The audit reads the scan crate graph as the build reads it, from cargo's metadata of the build's
-package (RU-20), for each module target (specification 44 §4.4), and checks every crate of it but the
-project's crate and the packages the build generates, by its name and version, against each
+package (RU-20), for each module target (specification 44 §4.4), and checks every crate of it but
+the project's crate and the packages the build generates, by its name and version, against each
 advisory of the database for a crate of that name. An advisory names a version that matches none of
 its `patched` and none of its `unaffected` requirements, which are semantic versioning's
 requirements as cargo reads them; a withdrawn advisory names none. For each advisory that names a
@@ -1829,12 +1926,12 @@ crate of the graph, the command prints the advisory's id, the crate's name and v
 advisory's title and its patched versions, and, for an informational advisory, its kind
 (`unmaintained`, `unsound` or `notice`). It fails when a vulnerability, an advisory that is not
 informational, names a crate of the graph; an informational one is a warning. A project without a
-crate has nothing to check. The database is the repository `rustsec/advisory-db` on GitHub: the
-command downloads its current state and keeps it in `advisory-db/` of truST's data folder
-(specification 44 §4.6), in place of the copy it kept before. When the download fails, it checks
-against the kept copy and says when that copy was downloaded; without one it fails. `--db <folder>`
-checks against a copy of the repository in a folder, as a computer that never reaches GitHub is
-given it, and downloads nothing.
+crate of its own and without a library crate has nothing to check. The database is the repository
+`rustsec/advisory-db` on GitHub: the command downloads its current state and keeps it in
+`advisory-db/` of truST's data folder (specification 44 §4.6), in place of the copy it kept before.
+When the download fails, it checks against the kept copy and says when that copy was downloaded;
+without one it fails. `--db <folder>` checks against a copy of the repository in a folder, as a
+computer that never reaches GitHub is given it, and downloads nothing.
 
 **RU-80. The image.** A program with Rust POUs is one image, signed as every image is (specification
 44 §5.11); a device installs and runs it only as specification 44 §10.2 allows any image. Nothing of

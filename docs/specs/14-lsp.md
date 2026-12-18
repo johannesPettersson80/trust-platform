@@ -1322,6 +1322,7 @@ program execution or an IEC 61131-3 deviation.
 - `stdlib` profiles: `full` (default), `iec` (IEC standard functions/FBs only; Tables 22–36, 43–46), `none` (no standard library completions/hover), or an explicit allow-list array.
 - When `vendor_profile` is set and no explicit stdlib allow-list/profile is provided, the server defaults to the IEC profile for completions/hover.
 - `[[libraries]]` entries include `name`, `path`, and optional `version` for external library indexing.
+- `[native]` (a library's): `crate = "<folder>"` names the folder, relative to the library's root, of the Cargo crate that holds the library's code (specification 52 RC-20, specification 48 RU-90). The build reads it for each library that the project selects; a project's own crate is its `rust/` folder (specification 48 RU-06).
 - `[dependencies]` supports local and git package references:
   - local: `Name = "path"` or `Name = { path = "...", version? = "..." }`
   - git: `Name = { git = "<url-or-local-repo>", rev? = "...", tag? = "...", branch? = "...", version? = "..." }`

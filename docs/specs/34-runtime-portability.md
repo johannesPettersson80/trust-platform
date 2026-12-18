@@ -782,10 +782,10 @@ holds no driver parameters`.
 
 Section 9 lists the Rust code the program holds (specification 48 RU-79): the crates of the program
 image's crate table, each with its name, its version, where it comes from and its checksum, the
-SHA-256 that `Cargo.lock` pins for a registry crate and the commit of a git crate (specification 44
-§5.12). The record takes them from the image, as it takes the image's other tables, so every tool
-that writes a record from an image writes the same list, and a program without a Rust crate has
-none (count 0). A name and a version are each 1 to 255 bytes. Version 3 added this section
+SHA-256 that the build's lock pins for a registry crate and the commit of a git crate
+(specification 44 §5.12, specification 48 RU-92). The record takes them from the image, as it takes
+the image's other tables, so every tool that writes a record from an image writes the same list,
+and a program whose project has no Rust crate and selects no library with one has none (count 0). A name and a version are each 1 to 255 bytes. Version 3 added this section
 (decision of 18 November 2026: a section added after those of version 2, as the rule below has a
 later version do); a runtime that reads only versions 1 and 2 refuses a record of version 3 as an
 unknown version, as it refuses an image of that release by its format version (specification 44
@@ -4027,6 +4027,7 @@ Additional modernization and Rust design sources consulted on 9 October 2026:
 | 0.89 | 17 December 2026 | STATE-08: a computer starts without the program that its deployment record or its admission refuses, such as one built with an earlier release before an update, Stopped without a fault, as a chip's boot does (§5.1; checklist G768). TARGET-11: the install puts each release in place as root's, mode 0755, without the package's owners and modes (checklist G767). |
 | 0.90 | 17 December 2026 | TARGET-11, "Reaching the runtime": the control endpoint and the web server listen on every IPv6 address when the tools name the computer by an IPv6 address. §11.2 and STATE-08: a `restart` of a stopped computer takes the project's control mode and debug surface, log level and event store's capacity, as a chip takes the record of the program it loads; `runtime.control.start_paused` takes effect at the next start of the runtime (review of #1247). |
 | 0.91 | 18 December 2026 | MEM-05: a fault of library code has the block family, the part and the instance as its site (specification 44 NX-32), named from the image's tables, which a release image keeps too. |
+| 0.92 | 18 December 2026 | Section 9 of the deployment record: the crates of the selected libraries count too, with the checksums of the build's lock (specification 48 RU-92). |
 
 Version 0.8 divides aggregate Scope A into A1–A4, with one final batch per explicitly
 bounded scope, and adds the implementation checklist/current-checkpoint pointer.
