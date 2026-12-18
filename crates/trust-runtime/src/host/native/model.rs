@@ -122,6 +122,8 @@ pub(super) struct BlockTask {
 pub(super) struct Binding {
     /// The path of the variable's symbol: a global's name, or the program instance first.
     pub(super) path: Vec<SmolStr>,
+    /// Full engineering name, including any VAR_CONFIG member and array subscripts.
+    pub(super) leaf_path: SmolStr,
     pub(super) address: IoAddress,
     /// The offset of the bound leaf within the variable.
     pub(super) leaf: u32,

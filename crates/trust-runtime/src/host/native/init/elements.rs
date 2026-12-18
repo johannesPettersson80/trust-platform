@@ -127,7 +127,7 @@ fn integer(value: &Value) -> Option<i128> {
 
 /// The subscripts of the element at row-major position `position` of an array of `dims`, as an
 /// IEC subscript list: `[2]`, `[1, 3]`.
-pub(super) fn subscripts(dims: &[(i64, i64)], position: usize) -> String {
+pub(in super::super) fn subscripts(dims: &[(i64, i64)], position: usize) -> String {
     let mut rest = position;
     let mut indices = vec![0i64; dims.len()];
     for (at, (lower, upper)) in dims.iter().enumerate().rev() {

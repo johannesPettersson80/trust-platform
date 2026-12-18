@@ -9,6 +9,7 @@ members = [
     "crates/trust-lsp",
     "crates/trust-dev",
     "crates/trust-plcopen",
+    "crates/trust-tia",
     "crates/trust-ads-core",
     "crates/trust-ads-server",
     "crates/verification-cases",
@@ -181,6 +182,7 @@ trust-ide = { path = "crates/trust-ide" }
 trust-lsp = { path = "crates/trust-lsp" }
 trust-dev = { path = "crates/trust-dev" }
 trust-plcopen = { path = "crates/trust-plcopen" }
+trust-tia = { path = "crates/trust-tia" }
 trust-ads-core = { path = "crates/trust-ads-core" }
 trust-ads-server = { path = "crates/trust-ads-server" }
 verification-cases = { path = "crates/verification-cases" }
