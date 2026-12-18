@@ -2985,19 +2985,30 @@ compiled program's instance identity, resolved in the generation the request nam
 queued variable writes are applied at the cycle start, before the program runs, in arrival order,
 and then every active variable force; after the drivers read the inputs, before the program samples
 them, the queued image writes, then every active variable force again, then the forces of the input
-and marker images, so that a forced input holds over the physical one; and the forces of the marker
-and output images again after the scan, with the variable forces, before the outputs reach the
-drivers and the snapshot, so that a forced marker reads its forced value between scans
-(specification 11 §6.9.2). A variable that the program binds to an input or a marker address (§5.6;
+and marker images, so that a forced input holds over the physical one; and after the scan, before
+the outputs reach the drivers and the snapshot, every active variable force again, which writes a
+forced variable bound to an output out to that output as well, its area and the output image the
+scan published, so that it reaches the output whatever the program wrote to it during the scan,
+every leaf of it but a `TIME` that whole unsigned 32-bit milliseconds cannot hold, whose output
+keeps what the scan published, while the input image keeps what the inputs and their forces gave
+the scan; then the forces of the
+marker and output images, which hold over it and so that a forced marker
+reads its forced value between scans (specification 10 §4.7, step 6; specification 11 §6.9.2). A
+write between scans or while the program runs does not reach the output image before a scan
+publishes it. A variable that the program binds to an input or a marker address (§5.6;
 IEC 61131-3 §6.5.5.3: the declared name and the address name one location) takes that address's
 value when the sample copies it in. A write of such a variable, by Live Values, a protocol or the
 HMI (`CompiledVariables`), therefore also writes its value where the sample reads it: the input
-image the drivers fill, the marker area, or its slot of the hierarchical image
-(`NativeProgram::hold_bound`). A forced variable bound to an input holds over the physical input and
+image the drivers fill, the marker area, or its slot of the hierarchical image, at every bound leaf
+of it, such as each backing byte of a `STRUCT OVERLAP` member, and of a `BOOL` member that takes one
+bit of its byte (§5.8) at that bit alone, so that the other bits of the address keep what the
+variables bound there gave them (`NativeProgram::hold_bound`). A
+forced variable bound to an input holds over the physical input and
 over a one-shot write of its address, and a force of the address, applied after it, holds over it; a
 written marker keeps its value; and a written input keeps it until a driver's next input read
-replaces it, as an I/O update replaces a written input. A `TIME` bound in whole milliseconds that its
-address cannot hold is refused, and the variable takes back its address's value. A write at a hold
+replaces it, as an I/O update replaces a written input. A `TIME` bound in whole milliseconds to an input
+or a marker that its address cannot hold is refused, after the scan as well, before any binding of
+the written variable is written out, and each such `TIME` of it takes back its address's value. A write at a hold
 reaches its variable for the rest of the held scan, which sampled its inputs before it stopped
 (§13.2). A write at an output address, a queued write or a force, also writes the program's
 output area there and every variable bound to the bytes or the bit it writes, through its binding's

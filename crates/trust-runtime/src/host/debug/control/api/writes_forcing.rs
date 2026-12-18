@@ -444,21 +444,12 @@ impl DebugControl {
                     time,
                     &mut sink,
                 ),
-                // The variable forces again after the scan, then the marker and output forces,
-                // before the outputs reach the drivers (specification 10 §4.7, step 6).
-                CompiledAccessPoint::BeforeOutputs => apply::compiled_forces(
+                // The variable forces again after the scan, with the outputs held, then the marker
+                // and output forces, before the outputs reach the drivers (specification 10 §4.7,
+                // step 6).
+                CompiledAccessPoint::BeforeOutputs => apply::compiled_before_outputs(
                     queues, generation, variables, time, &mut sink,
-                )
-                .and_then(|()| {
-                    apply::compiled_images(
-                        queues,
-                        generation,
-                        &[IoArea::Memory, IoArea::Output],
-                        variables,
-                        time,
-                        &mut sink,
-                    )
-                }),
+                ),
                 // Live Values reach the program at the cycle's boundaries only (specification 44
                 // §13.3); a task's boundaries belong to the services that commit there.
                 CompiledAccessPoint::TaskStart(_) | CompiledAccessPoint::TaskEnd(_) => Ok(()),
