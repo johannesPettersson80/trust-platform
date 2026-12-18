@@ -153,6 +153,9 @@ shared value into their own `Seen` before calling their own counter.
 The task call list determines the order. Reversing P1 and Zeta changes
 the first value P1 sees to zero (11 §6.8.1). The source preview reports
 these operations without allocating a Siemens DB or proving target execution.
+The text view gives the shared name, type and initial value once, and
+summarizes each described program or FB by its field count and top-level
+statement count. The JSON view retains the individual operations.
 
 ## 7. Scheduling and process images
 

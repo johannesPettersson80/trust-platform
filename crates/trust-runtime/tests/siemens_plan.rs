@@ -36,14 +36,17 @@ impl Demo {
         Self(root)
     }
 
-    fn command(&self) -> Command {
+    fn text_command(&self) -> Command {
         let runtime = std::env::var_os("CARGO_BIN_EXE_trust-runtime")
             .expect("Cargo provides trust-runtime to its integration tests");
         let mut command = Command::new(runtime);
+        command.args(["siemens", "plan", "--project"]).arg(&self.0);
         command
-            .args(["siemens", "plan", "--project"])
-            .arg(&self.0)
-            .arg("--json");
+    }
+
+    fn command(&self) -> Command {
+        let mut command = self.text_command();
+        command.arg("--json");
         command
     }
 

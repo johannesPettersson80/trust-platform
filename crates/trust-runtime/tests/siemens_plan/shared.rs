@@ -68,6 +68,38 @@ fn zeta_writes_the_same_declaration_both_roots_read_before_their_calls() {
 }
 
 #[test]
+fn text_preview_counts_top_level_statements_and_lists_the_shared_value_once() {
+    let demo = project();
+    let result = demo.text_command().output().unwrap();
+    assert!(result.status.success());
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(text.matches("Shared SharedDint : DINT = 0").count(), 1);
+    assert!(
+        text.contains("PROGRAM Producer (0 fields, 1 top-level statement)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("FB FB_EdgeCounter (3 fields, 2 top-level statements)"),
+        "{text}"
+    );
+    fs::write(
+        demo.0.join("src/Shared.st"),
+        PRODUCER.replace(
+            "PROGRAM Producer",
+            "PROGRAM Producer\nVAR Entries : DINT; END_VAR\nEntries := Entries + 1;",
+        ),
+    )
+    .unwrap();
+    let result = demo.text_command().output().unwrap();
+    assert!(result.status.success());
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        text.contains("PROGRAM Producer (1 field, 2 top-level statements)"),
+        "{text}"
+    );
+}
+
+#[test]
 fn changing_the_declaration_only_does_not_change_the_source_operation() {
     let demo = project();
     fs::write(

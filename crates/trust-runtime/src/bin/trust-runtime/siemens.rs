@@ -70,11 +70,13 @@ pub fn run(action: SiemensAction) -> anyhow::Result<()> {
         {
             match &block.body {
                 trust_tia::body::Body::Described { fields, statements } => outln!(
-                    "{} {} ({} fields, {} top-level statements)",
+                    "{} {} ({} field{}, {} top-level statement{})",
                     kind,
                     block.name,
                     fields.len(),
-                    statements.len()
+                    if fields.len() == 1 { "" } else { "s" },
+                    statements.len(),
+                    if statements.len() == 1 { "" } else { "s" }
                 ),
                 trust_tia::body::Body::Unsupported { reason, span } => outln!(
                     "{} {} unsupported at {} bytes {}..{} ({})",
