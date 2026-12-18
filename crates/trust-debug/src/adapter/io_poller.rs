@@ -1,7 +1,7 @@
 //! The process image of a running session, sent as it changes (specification 13, "I/O state";
-//! specification 25 §4.4): the adapter reads the runtime's I/O on its own connection and sends
-//! `stIoState` whenever the image differs from the one it sent last, at most every 150 ms, so that
-//! Live Values and Control Studio follow the scans without asking for each one.
+//! specification 25 §4.4): the adapter reads the runtime's I/O on the attach session's connection
+//! and sends `stIoState` whenever the image differs from the one it sent last, at most every
+//! 150 ms, so that Live Values and Control Studio follow the scans without asking for each one.
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -13,7 +13,7 @@ use std::time::Duration;
 use crate::protocol::{Event, IoStateEventBody, MessageType};
 
 use super::protocol_io::write_protocol_log;
-use super::remote::{RemoteEndpoint, RemoteSession};
+use super::remote::RemoteSession;
 
 /// How often the image is read: as often as the adapter sent it before compiled programs, so a
 /// trend of a 100 ms task still shows most of its scans.
@@ -25,10 +25,8 @@ pub struct RemoteIoPoller {
 }
 
 pub struct RemoteIoPollerConfig {
-    pub endpoint: RemoteEndpoint,
-    pub token: Option<String>,
-    /// The certificate sum by which the session trusts a `tls://` runtime, when it was given one.
-    pub cert_sha256: Option<String>,
+    /// The attach session, whose connection the poller shares (specification 11, 6.8.0b).
+    pub session: RemoteSession,
     pub writer: Arc<Mutex<BufWriter<std::io::Stdout>>>,
     pub logger: Option<Arc<Mutex<BufWriter<File>>>>,
     pub seq: Arc<AtomicU32>,
@@ -41,14 +39,7 @@ impl RemoteIoPoller {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
         let handle = thread::spawn(move || {
-            let mut session = match RemoteSession::open(
-                config.endpoint.clone(),
-                config.token.clone(),
-                config.cert_sha256.clone(),
-            ) {
-                Ok(session) => session,
-                Err(_) => return,
-            };
+            let mut session = config.session.share();
             while !stop_flag.load(Ordering::Relaxed) {
                 if let Ok(body) = session.io_state()
                     && changed(&config.last_io_state, &body)

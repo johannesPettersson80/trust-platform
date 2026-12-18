@@ -1,6 +1,7 @@
 //! Remote control client helpers for attach sessions.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -69,7 +70,10 @@ pub struct RemoteSession {
     /// the sum that the runtime's endpoint file names. The adapter's other connections to the
     /// runtime trust the same certificate (specification 11, 6.8.0b).
     cert_sha256: Option<String>,
-    client: ControlClient,
+    /// The session's one connection, which [`Self::share`] lends to the adapter's pollers: a
+    /// runtime that serves one client at a time, as a chip does on its serial port or its network
+    /// link, answers them on it (specification 11, 6.8.0b).
+    client: Arc<Mutex<ControlClient>>,
 }
 
 impl RemoteSession {
@@ -95,7 +99,7 @@ impl RemoteSession {
             endpoint,
             token,
             cert_sha256,
-            client: ControlClient(client),
+            client: Arc::new(Mutex::new(ControlClient(Some(client)))),
         })
     }
 
@@ -107,19 +111,30 @@ impl RemoteSession {
             endpoint: target.endpoint.clone(),
             token: target.auth_token.clone(),
             cert_sha256: target.cert_sha256.clone(),
-            client: ControlClient(client),
+            client: Arc::new(Mutex::new(ControlClient(Some(client)))),
         })
     }
 
+    /// A session on this session's connection, for the adapter's stop and I/O pollers
+    /// (specification 11, 6.8.0b): each request holds the connection for its own exchange only, so
+    /// that a runtime that serves one client at a time answers the pollers too.
+    #[must_use]
+    pub fn share(&self) -> Self {
+        Self {
+            endpoint: self.endpoint.clone(),
+            token: self.token.clone(),
+            cert_sha256: self.cert_sha256.clone(),
+            client: Arc::clone(&self.client),
+        }
+    }
+
+    #[cfg(test)]
     pub fn endpoint(&self) -> &RemoteEndpoint {
         &self.endpoint
     }
 
-    pub fn token(&self) -> Option<&str> {
-        self.token.as_deref()
-    }
-
     /// The certificate sum by which the session trusts a `tls://` runtime, when it was given one.
+    #[cfg(test)]
     pub fn cert_sha256(&self) -> Option<&str> {
         self.cert_sha256.as_deref()
     }
@@ -383,8 +398,23 @@ impl RemoteSession {
     }
 
     /// Sends the request `kind` with `params` and reads the runtime's response.
+    ///
+    /// After an exchange that failed, the next request opens a new connection, since a reply that
+    /// came too late may still wait on the old one; the failed request is not sent again
+    /// (specification 11, 6.8.1). A request whose thread panicked leaves the connection to the
+    /// others, which take it as it is.
     fn exchange(&mut self, kind: &str, params: Option<Value>) -> RemoteResult<ControlResponse> {
-        self.client.request(kind, params)
+        let mut connection = self.client.lock().unwrap_or_else(PoisonError::into_inner);
+        if connection.0.is_none() {
+            let client = trust_runtime_client::ControlClient::open(
+                &self.endpoint,
+                self.token.as_deref(),
+                self.cert_sha256.as_deref(),
+            )
+            .map_err(|failed| failed.to_string())?;
+            connection.0 = Some(client);
+        }
+        connection.request(kind, params)
     }
 }
 
@@ -490,17 +520,25 @@ pub(super) fn resolve_attach_target(
 /// endpoint, its response limit and its checks of a response (specification 11, 6.8.0b and
 /// 6.8.1). The reply to `bytecode.reload` is awaited as long as the runtime may take to answer it,
 /// every other reply as long as the endpoint's wait.
+///
+/// `None` after an exchange that failed, until the next request opens a new connection.
 #[derive(Debug)]
-struct ControlClient(trust_runtime_client::ControlClient);
+struct ControlClient(Option<trust_runtime_client::ControlClient>);
 
 impl ControlClient {
-    /// Sends the request `kind` with `params` and reads the runtime's response.
+    /// Sends the request `kind` with `params` and reads the runtime's response. A failed exchange
+    /// closes the connection.
     fn request(&mut self, kind: &str, params: Option<Value>) -> RemoteResult<ControlResponse> {
-        let response = self
-            .0
-            .send(&json!({"type": kind, "params": params}))
-            .map_err(|error| error.to_string())?;
-        serde_json::from_value(response).map_err(|error| error.to_string())
+        let Some(client) = self.0.as_mut() else {
+            return Err("the connection to the runtime is closed".to_string());
+        };
+        match client.send(&json!({"type": kind, "params": params})) {
+            Ok(response) => serde_json::from_value(response).map_err(|error| error.to_string()),
+            Err(error) => {
+                self.0 = None;
+                Err(error.to_string())
+            }
+        }
     }
 }
 

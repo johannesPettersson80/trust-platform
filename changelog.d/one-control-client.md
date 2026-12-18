@@ -16,3 +16,8 @@
   goes to that runtime's computer; it went to this computer.
 - A fleet stop no longer takes a `tls://` runtime whose TLS handshake does not finish for a stopped
   one; it asks again.
+- The debugger attached to a chip, over its serial port or its network link, reports the chip's
+  breakpoint stops and live I/O. Its stop and I/O pollers now ask on the attach's one connection,
+  which a chip that serves one client at a time answers; they opened connections of their own,
+  which the chip refused. After a request that gets no reply in time, the next one goes over a new
+  connection, so a late reply never answers it.

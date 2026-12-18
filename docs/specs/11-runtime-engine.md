@@ -3925,7 +3925,12 @@ whose bound runs out fails as `no response from <endpoint> within <n> ms`, with
 the endpoint as it was given (`tcp://127.0.0.1:5500`), and on a chip's serial
 port as `no response from serial port <name> within <n> ms`, on every system:
 the operating system's own words differ, and Unix gives such a read as
-`Resource temporarily unavailable`. A client that sends
+`Resource temporarily unavailable`. A tool that keeps a connection for several
+requests, such as the debugger, whose stop and I/O pollers ask on its attach
+session's one connection so that a runtime that serves one client at a time
+answers them too, opens a new connection for the request after one whose
+exchange failed: a reply that came too late may still wait on the old one. It
+does not send the failed request again. A client that sends
 `bytecode.reload` waits at most 190 seconds for its reply: the runtime answers a
 reload within 65 seconds and then installs the committed change on a computer
 with a program store, which may take as long as `program.install` (section

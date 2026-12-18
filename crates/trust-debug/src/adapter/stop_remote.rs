@@ -12,7 +12,7 @@ use std::time::Duration;
 use crate::protocol::{Event, MessageType, OutputEventBody, Source, StoppedEventBody};
 
 use super::protocol_io::write_protocol_log;
-use super::remote::{client_source_path, RemoteEndpoint, RemoteLog, RemoteSession, RemoteStop};
+use super::remote::{client_source_path, RemoteLog, RemoteSession, RemoteStop};
 use super::{CoordinateConverter, StopGate};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -23,10 +23,8 @@ pub struct RemoteStopPoller {
 }
 
 pub struct RemoteStopPollerConfig {
-    pub endpoint: RemoteEndpoint,
-    pub token: Option<String>,
-    /// The certificate sum by which the session trusts a `tls://` runtime, when it was given one.
-    pub cert_sha256: Option<String>,
+    /// The attach session, whose connection the poller shares (specification 11, 6.8.0b).
+    pub session: RemoteSession,
     pub stop_gate: StopGate,
     pub pause_expected: Arc<AtomicBool>,
     pub writer: Arc<Mutex<BufWriter<std::io::Stdout>>>,
@@ -44,14 +42,7 @@ impl RemoteStopPoller {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
         let handle = thread::spawn(move || {
-            let mut session = match RemoteSession::open(
-                config.endpoint.clone(),
-                config.token.clone(),
-                config.cert_sha256.clone(),
-            ) {
-                Ok(session) => session,
-                Err(_) => return,
-            };
+            let mut session = config.session.share();
             while !stop_flag.load(Ordering::Relaxed) {
                 if let Ok((stops, logs)) = session.debug_stops() {
                     // A logpoint's messages, which stop nothing (specification 11 §6.13.2).
