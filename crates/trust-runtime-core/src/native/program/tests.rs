@@ -12,9 +12,9 @@ use trust_plc_abi::{Cx, Fault, FaultCode, AREA_INSTANCES};
 
 use super::*;
 use crate::native::image::{
-    type_kind, AreaRecord, CodeImage, FileRecord, ImageWriter, IoBindRecord, MemoryFigure,
-    RetainRecord, SectionId, StmtRecord, StringPool, Target, TaskRecord, TypeRecord, AREA_HAS_INIT,
-    BACKGROUND_PRIORITY, SYMBOL_PROGRAM,
+    type_kind, AreaRecord, CodeImage, FileRecord, ImageError, ImageWriter, IoBindRecord,
+    MemoryFigure, RetainRecord, SectionId, StmtRecord, StringPool, Target, TaskRecord, TypeRecord,
+    AREA_HAS_INIT, BACKGROUND_PRIORITY, SYMBOL_PROGRAM,
 };
 
 const MS: i64 = 1_000_000;
@@ -313,6 +313,59 @@ fn a_device_refuses_what_it_cannot_run() {
         Some(Refusal::Interface { image: 1 })
     );
     assert!(admit(&image(0, 100, 50, device.target), &device).is_ok());
+}
+
+/// Specification 44 §10.2 checks the header (step 2) before the section table (step 3), and the
+/// first failure names its reason. A later toolchain's image, of the next interface version and
+/// with a section that this kernel does not know (id 99 here), is refused for its interface, with
+/// step 2's message; one for another CPU is refused for its target, and one that links another
+/// program library for its library. Catches an admission that reads the section table before the
+/// header's numbers, which answered each with "image has unknown section 99".
+#[test]
+fn a_device_names_the_header_before_the_sections() {
+    let device = device();
+    let other = if device.target == Target::Rv32imac {
+        Target::X86_64
+    } else {
+        Target::Rv32imac
+    };
+    // The image with its first section's id set to 99 and its CRC written again.
+    let unknown_section = |mut bytes: Vec<u8>| {
+        let table = u32::from_le_bytes(bytes[116..120].try_into().unwrap()) as usize;
+        let count = u32::from_le_bytes(bytes[112..116].try_into().unwrap()) as usize;
+        bytes[table..table + 4].copy_from_slice(&99u32.to_le_bytes());
+        let crc = crate::crc32::checksum(&bytes[12..table + 16 * count]);
+        bytes[8..12].copy_from_slice(&crc.to_le_bytes());
+        bytes
+    };
+    let mut later = image(0, 100, 50, device.target);
+    let next = u16::try_from(trust_plc_abi::INTERFACE_VERSION + 1).unwrap();
+    later[18..20].copy_from_slice(&next.to_le_bytes());
+    let refusal = admit(&unknown_section(later), &device).err();
+    assert_eq!(refusal, Some(Refusal::Interface { image: next }));
+    assert_eq!(
+        alloc::format!("{}", refusal.unwrap()),
+        alloc::format!(
+            "kernel interface {next} required, this runtime has {}: rebuild the project",
+            trust_plc_abi::INTERFACE_VERSION
+        )
+    );
+    let foreign = unknown_section(image(0, 100, 50, other));
+    assert!(matches!(
+        admit(&foreign, &device),
+        Err(Refusal::Target { .. })
+    ));
+    let mut library = image(0, 100, 50, device.target);
+    library[96] ^= 0xFF;
+    assert!(matches!(
+        admit(&unknown_section(library), &device),
+        Err(Refusal::Library { .. })
+    ));
+    // With the header right, the unknown section is the reason (step 3).
+    assert_eq!(
+        admit(&unknown_section(image(0, 100, 50, device.target)), &device).err(),
+        Some(Refusal::Image(ImageError::UnknownSection(99)))
+    );
 }
 
 /// Specification 44 §10.2, step 2: an image that links another program library is refused with
