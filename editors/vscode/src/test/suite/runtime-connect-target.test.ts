@@ -901,11 +901,34 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
 
   test("changing the target during Compile cancels the pending Simulator Start", async () => {
     await setSelectedRuntimeId(SIMULATOR_RUNTIME_ID);
+    // §6.6 counts every file in the window's Problems, including invalid sources opened by other suites.
+    // Isolate only that editor input and exercise both answers of the real Rust gate before clicking.
+    const getDiagnostics = vscode.languages.getDiagnostics;
+    const previousGate = controllerModel.current()?.target.gate;
+    const source = vscode.Uri.joinPath(folder.uri, "src", "StartDuringCompile.st");
+    const error = new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), "Unfinished declaration", vscode.DiagnosticSeverity.Error);
+    const problems: [vscode.Uri, vscode.Diagnostic[]][] = [[source, [error]]];
+    (vscode.languages as any).getDiagnostics = (uri?: vscode.Uri) => uri ? getDiagnostics(uri) : problems;
+    cleanups.push(async () => {
+      (vscode.languages as any).getDiagnostics = getDiagnostics;
+      if (previousGate) controllerModel.setGate(previousGate);
+      await controllerModel.refresh();
+    });
     const sidebar = openSidebar();
     cleanups.push(() => sidebar.dispose());
-    await controllerModel.refresh();
-    await sidebar.redraw();
-    const shown = sidebar.states().pop()!;
+    const drawAfterGate = async () => {
+      // The first render requests a refresh when the gate changes. Draw its resulting controls.
+      await sidebar.redraw();
+      await controllerModel.refresh();
+      await sidebar.redraw();
+      return sidebar.states().pop()!;
+    };
+    const blocked = await drawAfterGate();
+    assert.strictEqual(blocked.bar?.start.enabled, false);
+    assert.strictEqual(blocked.bar?.start.reason, "Fix 1 error to start.");
+    problems.length = 0;
+    const shown = await drawAfterGate();
+    assert.strictEqual(shown.selectedId, SIMULATOR_RUNTIME_ID);
     assert.ok(shown.bar?.start.enabled, shown.bar?.start.reason);
     const execute = vscode.commands.executeCommand;
     const start = runtimeLifecycleService.startLocalSimulator;
