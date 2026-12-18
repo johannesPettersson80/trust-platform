@@ -327,19 +327,18 @@ async function createPath(kind) {
   if (kind === "file") {
     payload.content = "";
   }
-  await apiJson("/api/ide/fs/create", {
+  const created = await apiJson("/api/ide/fs/create", {
     method: "POST",
     headers: apiHeaders(),
     body: JSON.stringify(payload),
   });
-  setStatus(`${kind === "directory" ? "Folder" : "File"} created: ${payload.path}`);
+  setStatus(`${kind === "directory" ? "Folder" : "File"} created: ${created.path}`);
   await bootstrapFiles();
+  selectPath(created.path);
   if (kind === "file") {
-    selectPath(payload.path);
-    await openFile(payload.path);
+    await openFile(created.path);
   } else {
-    selectPath(payload.path);
-    state.expandedDirs.add(payload.path);
+    state.expandedDirs.add(created.path);
     renderFileTree();
   }
 }

@@ -16,11 +16,11 @@ async function start(page) {
 }
 
 /** Creates a file in the project's folder with the New File action; the IDE opens it. */
-async function createFile(page, name) {
+async function createFile(page, name, openedPath = name) {
   await page.locator("#newFileBtn").click();
   await page.locator("#inputModalField").fill(name);
   await page.locator("#inputModalOk").click();
-  await expect(page.locator("#editorTitle")).toHaveText(`Editor - ${name}`);
+  await expect(page.locator("#editorTitle")).toHaveText(`Editor - ${openedPath}`);
 }
 
 /** Types `text` into the active editor, as a user does. */
@@ -41,8 +41,9 @@ function api(page, path, body) {
 test("a mixed-case POU opens as Structured Text and a backup stays plain text", async ({ page }) => {
   await start(page);
   for (const [path, language] of [["Source.PoU", "trust-st"], ["Backup.st.bak", "plaintext"]]) {
-    await createFile(page, path);
+    await createFile(page, `./${path}`, path);
     try {
+      expect(await page.evaluate(() => state.activePath)).toBe(path);
       await expect.poll(() => page.evaluate(() => state.editorView.getModel().getLanguageId())).toBe(language);
     } finally {
       await api(page, "/api/ide/fs/delete", { path });
