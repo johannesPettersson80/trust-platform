@@ -24,17 +24,29 @@ fn analyze_export_sources(sources: &[LoadedSource]) -> ExportSourceAnalysis {
 
 // Unlike an import, ST export has no vendor provenance for a bare timer name.
 fn has_unqualified_tonr_use(source: &str) -> bool {
-    let tokens = lex(source);
+    let mut tokens = lex(source);
+    tokens.retain(|token| !token.kind.is_trivia());
+    let text = |token: &trust_syntax::lexer::Token| {
+        &source[usize::from(token.range.start())..usize::from(token.range.end())]
+    };
     tokens.iter().enumerate().any(|(index, token)| {
-        if token.kind != TokenKind::Ident
-            || !source[usize::from(token.range.start())..usize::from(token.range.end())]
-                .eq_ignore_ascii_case("TONR")
-        {
+        if token.kind != TokenKind::Ident || !text(token).eq_ignore_ascii_case("TONR") {
             return false;
         }
-        let previous = previous_non_trivia_token_kind(&tokens, index);
-        previous != Some(TokenKind::Hash)
-            && is_library_shim_position(previous, next_non_trivia_token_kind(&tokens, index))
+        let before = &tokens[..index];
+        let previous = before.last().map(|t| t.kind);
+        let next = tokens.get(index + 1).map(|t| t.kind);
+        if previous == Some(TokenKind::Hash) || next == Some(TokenKind::Dot) {
+            return false;
+        }
+        // TO alone can introduce a FOR bound. REFERENCE is a contextual keyword.
+        if let [.., constructor, to] = before
+            && to.kind == TokenKind::KwTo
+            && (constructor.kind == TokenKind::KwPointer || text(constructor).eq_ignore_ascii_case("REFERENCE"))
+        {
+            return true;
+        }
+        is_library_shim_position(previous, next)
     })
 }
 

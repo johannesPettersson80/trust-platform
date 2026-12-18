@@ -247,6 +247,8 @@ END_CONFIGURATION
             "VAR timer : TONR_TIME; END_VAR",
             "VAR TONR : BOOL; END_VAR",
             "timer. (* member *) toNr();",
+            "VAR t : POINTER TO Library.TONR; END_VAR",
+            "FOR i := 1 TO TONR DO END_FOR;",
             "#TONR();",
         ] {
             let diagnostics = timer_export_diagnostics(
@@ -263,6 +265,8 @@ END_CONFIGURATION
         for source in [
             "PROGRAM Main\ntOnR (* call *) ();\nEND_PROGRAM",
             "PROGRAM Main\nVAR\ntimer : TONR;\nEND_VAR\nEND_PROGRAM",
+            "PROGRAM Main\nVAR\np : POINTER (* type *) TO TONR;\nEND_VAR\nEND_PROGRAM",
+            "PROGRAM Main\nVAR\nr : reference TO (* type *) tonr;\nEND_VAR\nEND_PROGRAM",
             "FUNCTION_BLOCK TONR\nEND_FUNCTION_BLOCK\nPROGRAM Main\nTONR();\nEND_PROGRAM",
         ] {
             let diagnostics = timer_export_diagnostics(PlcopenExportTarget::Siemens, source);
@@ -284,6 +288,8 @@ END_CONFIGURATION
         for (body, expected) in [
             ("// TONR", false),
             ("TONR();", true),
+            ("VAR p : POINTER TO TONR; END_VAR", true),
+            ("VAR r : REFERENCE TO TONR; END_VAR", true),
             ("SFB4();", true),
             ("SFB4(); TONR();", true),
         ] {

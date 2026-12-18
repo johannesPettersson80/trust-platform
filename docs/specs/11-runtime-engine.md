@@ -7222,6 +7222,8 @@ parameters.
 
 The Siemens and Schneider adapters flag an unqualified `TONR` in a call or
 type position for timer review (`PLCO7SI3` and `PLCO7SC3` respectively).
+This includes `POINTER TO` and `REFERENCE TO` targets, but a loop bound
+after `TO` alone is not a type use.
 IEC 61131-3 §6.1.2 and Table 46 provide identifier and timer context. A name
 alone cannot establish a vendor or retentive behaviour. The warning asks the
 engineer to verify the declaration and retention semantics. Ignore comments,
