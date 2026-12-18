@@ -38,6 +38,18 @@ function api(page, path, body) {
   );
 }
 
+test("a mixed-case POU opens as Structured Text and a backup stays plain text", async ({ page }) => {
+  await start(page);
+  for (const [path, language] of [["Source.PoU", "trust-st"], ["Backup.st.bak", "plaintext"]]) {
+    await createFile(page, path);
+    try {
+      await expect.poll(() => page.evaluate(() => state.editorView.getModel().getLanguageId())).toBe(language);
+    } finally {
+      await api(page, "/api/ide/fs/delete", { path });
+    }
+  }
+});
+
 /** The text of the open tab `path`. */
 function tabText(page, path) {
   return page.evaluate((path) => state.openTabs.get(path).content, path);

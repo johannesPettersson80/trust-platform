@@ -44,7 +44,7 @@ pub(in crate::web::ide) fn collect_source_files(
     let mut files = Vec::new();
     collect_workspace_files(root, relative, &mut files)?;
     for path in files {
-        if path.to_ascii_lowercase().ends_with(".st") {
+        if trust_syntax::source_kind::is_structured_text(Path::new(&path)) {
             out.push(path);
         }
     }
@@ -85,6 +85,7 @@ pub(in crate::web::ide) fn collect_workspace_tree(
                 name: name.clone(),
                 path: rel.to_string_lossy().replace('\\', "/"),
                 kind: "directory".to_string(),
+                structured_text: false,
                 children,
             });
             continue;
@@ -94,6 +95,7 @@ pub(in crate::web::ide) fn collect_workspace_tree(
                 name,
                 path: rel.to_string_lossy().replace('\\', "/"),
                 kind: "file".to_string(),
+                structured_text: trust_syntax::source_kind::is_structured_text(&rel),
                 children: Vec::new(),
             });
         }

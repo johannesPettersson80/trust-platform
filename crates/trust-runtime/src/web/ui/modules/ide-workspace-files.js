@@ -190,7 +190,7 @@ async function formatActiveDocument() {
     return;
   }
   if (!isStructuredTextPath(tab.path)) {
-    setStatus("Format document is available for .st files.");
+    setStatus("Format document is available for Structured Text files.");
     return;
   }
   // The answer formats the text sent. It goes into the editor only while the editor still shows

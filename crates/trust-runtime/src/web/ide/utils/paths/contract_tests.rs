@@ -88,12 +88,16 @@ fn hidden_workspace_components_are_forbidden() {
 }
 
 #[test]
-fn source_path_requires_st_extension_case_insensitively() {
+fn source_path_accepts_both_structured_text_extensions() {
     assert_eq!(
         normalize_source_path("nested/Main.ST").expect("source"),
         "nested/Main.ST"
     );
-    for raw in ["main", "main.txt", "main.st.bak", "nested/"] {
+    assert_eq!(
+        normalize_source_path("nested/Pump.PoU").unwrap(),
+        "nested/Pump.PoU"
+    );
+    for raw in ["main", "main.txt", "main.st.bak", "main.scl", "nested/"] {
         let error = normalize_source_path(raw).expect_err(raw);
         assert_eq!(error.kind(), IdeErrorKind::InvalidInput, "{raw}");
     }

@@ -2,6 +2,10 @@
 title ST source selection for Simulator and tests
 skinparam componentStyle rectangle
 component "Delivered ST project" as project
+component "trust_syntax::source_kind\n.st and .pou, any ASCII case" as kind
+component "Web IDE tree and browse" as web
+component "Editor language and navigation" as editor
+component "Build and interchange readers" as build
 component "Simulator source selection\ntrust_runtime::runtime_sources" as simulator
 component "Debug adapter\nlaunch / reload" as adapter
 component "Language server\ntrust-lsp.runEntry check" as entry
@@ -11,11 +15,15 @@ component "VS Code Testing view\ntrust-lsp.testDiscovery" as testing
 component "Native runtime compilation" as compiler
 component "Selected test cases" as selected
 component "Cold restart and invoke\nper-case execution deadline" as execution
-project --> simulator : ordinary sources\nignore test-only header
+project --> kind : candidate names
+kind --> simulator : apply roots, filters and pragmas
+kind --> build : apply source roots and path checks
+kind --> web : validate workspace paths
+web --> editor : structured_text
 simulator --> adapter : the program's sources
 simulator --> entry : the same sources
 adapter --> compiler : PLC bindings
-project --> discovery : retain test declarations
+kind --> discovery : retain test declarations
 discovery --> devtest : namespace-qualified tests
 discovery --> testing : the same tests and lines
 devtest --> compiler : register all test programs\nincluding filtered-out siblings

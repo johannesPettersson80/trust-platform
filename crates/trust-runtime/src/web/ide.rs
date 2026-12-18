@@ -113,6 +113,7 @@ pub struct IdeTreeNode {
     pub name: String,
     pub path: String,
     pub kind: String,
+    pub structured_text: bool,
     pub children: Vec<IdeTreeNode>,
 }
 
@@ -210,6 +211,7 @@ pub struct IdeBrowseEntry {
     pub name: String,
     pub path: String,
     pub kind: String,
+    pub structured_text: bool,
     pub size: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub st_count: Option<u32>,
