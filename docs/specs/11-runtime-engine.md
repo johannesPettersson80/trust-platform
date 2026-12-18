@@ -4238,8 +4238,11 @@ that drives it, on a clock that only the test moves: the simulator of a machine 
   still moves to the duration's end. A restart that a `restart` request queued, which answers
   before the restart runs, takes effect before the advance's cycles: the advance waits until the
   resource has run it, so that its cycles are the restarted program's, after a halting fault too.
-  A
-  runtime on the wall clock, every runtime but a simulator, refuses it as `clock_not_manual`, so
+  Before answering, the simulator publishes the I/O snapshot of the last completed
+  scan, including any safe-state update. An immediate `io.read` or `io.list`
+  needs no wait or retry to see it. An advance without a completed scan does
+  not invent a snapshot (IEC 61131-3 §6.8.2, specification 10 §§4.3–4.7).
+  A runtime on the wall clock refuses the advance as `clock_not_manual`, so
   that every runtime answers it alike (specification 34 STATE-08).
 
 ###### Calling a method (`method.call`)

@@ -10,7 +10,7 @@ impl DebugControl {
     pub fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(DebugState {
-                io_tx: None,
+                io_delivery: None,
                 latest_io_snapshot: None,
                 recordings: recording::IoRecordingRegistry::default(),
                 parameters: parameters::ParameterRegistry::default(),
