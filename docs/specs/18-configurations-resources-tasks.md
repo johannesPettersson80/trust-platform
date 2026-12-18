@@ -186,6 +186,14 @@ bindings. Registration samples the current Boolean `SINGLE` value so an input
 that is already high does not create a false initial rising edge. Holding the
 input high does not retrigger; a later low-to-high transition does.
 
+PLCopen export preserves the declaration order of tasks and of program
+instances within each configuration and resource (IEC 61131-3 §6.8.2,
+Tables 62–63, specification 10 §§4.3–4.4). This preserves the tie breaker
+when tasks have the same priority and due time and the order of stores
+within a task. If Zeta writes 7 to an initially zero global and P1 reads it
+in the same activation, P1 sees 7 in that order and 0 in the reverse order,
+including after export and re-import.
+
 ## 4. Runtime Contract
 
 Validated configuration/resource/task metadata is lowered by the build and
