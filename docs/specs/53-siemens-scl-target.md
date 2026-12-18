@@ -132,6 +132,28 @@ Report a gap for an unrepresented argument form, an unresolved or unsupported
 callee, or an unrepresented output read. Never substitute a block of the
 same spelling or discard a call. No part of this preview emits SCL.
 
+### 4.3 Shared value in the two-instance control
+
+The application preview distinguishes the reference program's shared
+DINT from each root's private fields (IEC 61131-3 §§6.5.6.2, 6.6.4 and
+6.8.2, Tables 47 and 63). `application.shared_dints` lists the supported
+top-level declarations in source order, with name, file, declaration
+range and initial value. Omit the list when empty. The control uses
+ordinary mutable, unlocated DINTs with default or literal initialization
+and no explicit retention settings. This list is not a global inventory.
+
+Use the compiler-resolved declaration for each program read or write.
+`write_global` and `read_global` name the same declaration across source
+files. A local of the same name stays local. A `#` fallback to a global
+or a reference to unrepresented storage leaves the program unsupported.
+Do not silently rebind or change existing source-language lookup.
+
+Starting from zero, Zeta's Producer writes 7. P1 and P2 each copy the
+shared value into their own `Seen` before calling their own counter.
+The task call list determines the order. Reversing P1 and Zeta changes
+the first value P1 sees to zero (11 §6.8.1). The source preview reports
+these operations without allocating a Siemens DB or proving target execution.
+
 ## 7. Scheduling and process images
 
 The host reads the project with the deployment parser (34 §5.1.1). Report

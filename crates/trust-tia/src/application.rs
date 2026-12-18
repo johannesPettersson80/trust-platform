@@ -28,6 +28,9 @@ pub struct Application {
     /// Program definitions, independent of how many roots instantiate each one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub programs: Option<Vec<crate::body::Block>>,
+    /// Top-level shared DINT declarations supported by the preview.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_dints: Vec<crate::body::SharedDint>,
 }
 
 /// A program declaration can have multiple independently stateful roots.

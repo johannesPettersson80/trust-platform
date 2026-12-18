@@ -11,6 +11,8 @@ const CONFIG: &str = include_str!("../../../examples/siemens_scl_v1/src/Configur
 
 #[path = "siemens_plan/blocks.rs"]
 mod blocks;
+#[path = "siemens_plan/shared.rs"]
+mod shared;
 
 struct Demo(PathBuf);
 

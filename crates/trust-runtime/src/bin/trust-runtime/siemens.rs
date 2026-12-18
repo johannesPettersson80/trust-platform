@@ -52,6 +52,9 @@ pub fn run(action: SiemensAction) -> anyhow::Result<()> {
         for binding in &application.bindings {
             outln!("{} AT {}", binding.path, binding.address);
         }
+        for shared in &application.shared_dints {
+            outln!("Shared {} : DINT = {}", shared.name, shared.initial);
+        }
         for (kind, block) in application
             .function_blocks
             .iter()

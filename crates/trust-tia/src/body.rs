@@ -10,6 +10,15 @@ pub struct Span {
     pub end: u32,
 }
 
+/// One unqualified project global of the reference application's DINT subset.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedDint {
+    pub name: String,
+    pub file: String,
+    pub span: Span,
+    pub initial: i32,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Block {
     pub name: String,
@@ -75,6 +84,12 @@ pub struct Input {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Statement {
+    WriteGlobal {
+        global: String,
+        target_span: Span,
+        value: Expression,
+        span: Span,
+    },
     Call {
         instance: String,
         inputs: Vec<Input>,
@@ -104,6 +119,9 @@ pub struct Expression {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Operation {
+    ReadGlobal {
+        global: String,
+    },
     Output {
         instance: String,
         field: String,

@@ -880,6 +880,8 @@ writes. An unsupported block reports a source byte range and a reason.
 `application.programs` shows the calls and assignments inside each program
 type. The example calls `Counter` with `Enable` bound to `Pulse`, reads
 `Counter.Count` into `Total` and then tests whether `Total` is positive.
+For a shared DINT, follow `write_global` and `read_global` to the declaration
+in `application.shared_dints`. A local with the same spelling stays separate.
 The preview describes the original ST. Export to TIA remains pending.
 
 Add `--target FILE` to compare the declared and configured schedule with a
