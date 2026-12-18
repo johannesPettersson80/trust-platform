@@ -212,6 +212,7 @@ fn sample(spec: &Sample) -> Vec<u8> {
         [vat, batches, state],
         [vat_display, batches_display, state_display],
         spec,
+        library.as_ref().map_or(&[][..], |library| &library.globals),
     );
     writer.table(&symbols, &[]);
     writer.table(
@@ -373,11 +374,18 @@ fn service_table(writer: &mut ImageWriter, strings: &mut StringPool, services: &
     writer.section(SectionId::Sign, vec![0; 100]);
 }
 
-/// The sample's symbols, by their canonical and display names' string offsets: the program `Vat`, its
-/// retained `Batches` and its `State` at `spec.state_offset`, in canonical-name order unless
-/// `spec.sorted` is false.
-fn sample_symbols(canonical: [u32; 3], display: [u32; 3], spec: &Sample) -> Vec<SymbolRecord> {
-    let mut symbols = vec![
+/// The sample's symbols, by their canonical and display names' string offsets: `globals` first, then
+/// the program `Vat`, its retained `Batches` and its `State` at `spec.state_offset`, in canonical-name
+/// order unless `spec.sorted` is false.
+fn sample_symbols(
+    canonical: [u32; 3],
+    display: [u32; 3],
+    spec: &Sample,
+    globals: &[SymbolRecord],
+) -> Vec<SymbolRecord> {
+    let vat = u32::try_from(globals.len()).unwrap();
+    let mut symbols = globals.to_vec();
+    symbols.extend([
         SymbolRecord {
             canonical: canonical[0],
             display: display[0],
@@ -403,7 +411,7 @@ fn sample_symbols(canonical: [u32; 3], display: [u32; 3], spec: &Sample) -> Vec<
             owner: 0,
             offset: 0,
             size: 4,
-            parent: 0,
+            parent: vat,
             pou: 0,
         },
         SymbolRecord {
@@ -417,12 +425,12 @@ fn sample_symbols(canonical: [u32; 3], display: [u32; 3], spec: &Sample) -> Vec<
             owner: 0,
             offset: spec.state_offset,
             size: 2,
-            parent: 0,
+            parent: vat,
             pou: 0,
         },
-    ];
+    ]);
     if !spec.sorted {
-        symbols.swap(1, 2);
+        symbols.swap(globals.len() + 1, globals.len() + 2);
     }
     symbols
 }

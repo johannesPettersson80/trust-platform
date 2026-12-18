@@ -16,6 +16,7 @@ mod families;
 mod records;
 mod rust_pous;
 mod services;
+mod walk;
 mod writer;
 
 use core::fmt;

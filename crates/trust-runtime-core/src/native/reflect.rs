@@ -16,8 +16,10 @@ use super::memory::{symbol_place, Place};
 use super::values::Types;
 use crate::error::RuntimeError;
 
-/// The deepest nesting a path or a walk follows, past which the image is taken as damaged.
-const MAX_DEPTH: usize = 32;
+/// The deepest nesting a path or a walk follows, and the most type records it reads through an alias
+/// chain; past them the image is taken as damaged. The image's walk check (`image::walk`) follows
+/// the same bounds.
+pub(crate) const MAX_DEPTH: usize = 32;
 
 /// A variable, a member or an element of a compiled program: where it lies and its type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

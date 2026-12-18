@@ -93,6 +93,33 @@ impl<'i> Types<'i> {
         self.records.get(index).ok_or_else(|| damaged("type table"))
     }
 
+    /// Type `type_index` through its aliases, with its record, reading at most `records` type
+    /// records; `None` for a type outside the table, an alias whose detail does not read, and a
+    /// longer chain, which only a cycle or a damaged table has. It reads in place and allocates
+    /// nothing.
+    pub(crate) fn resolved_within(
+        &self,
+        type_index: u32,
+        records: usize,
+    ) -> Option<(u32, TypeRecord)> {
+        let mut index = type_index;
+        for _ in 0..records {
+            let record = self.records.get(index)?;
+            if record.kind != kind::ALIAS {
+                return Some((index, record));
+            }
+            let start = usize::try_from(record.detail).ok()?;
+            index = u32_at(self.section.get(start..start.checked_add(4)?)?, 0);
+        }
+        None
+    }
+
+    /// Type `type_index` through at most [`MAX_TYPE_NESTING`] aliases, as §5.8 bounds a type's
+    /// nesting ([`Self::resolved_within`]).
+    pub(crate) fn resolved(&self, type_index: u32) -> Option<(u32, TypeRecord)> {
+        self.resolved_within(type_index, MAX_TYPE_NESTING + 1)
+    }
+
     /// The number of types in the table.
     pub(crate) fn len(&self) -> u32 {
         self.records.len()
