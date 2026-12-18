@@ -6846,6 +6846,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "trust-enip"
+version = "0.46.0"
+
+[[package]]
 name = "trust-fuzz"
 version = "0.0.0"
 dependencies = [
@@ -6858,10 +6862,6 @@ dependencies = [
  "trust-runtime-core",
  "trust-syntax",
 ]
-
-[[package]]
-name = "trust-enip"
-version = "0.46.0"
 
 [[package]]
 name = "trust-hir"
@@ -7072,6 +7072,7 @@ dependencies = [
  "trust-signer",
  "trust-syntax",
  "trust-tcads-native",
+ "trust-tia",
  "trust-wasm-analysis",
  "tungstenite",
  "ureq",
@@ -7161,6 +7162,13 @@ name = "trust-tcads-native"
 version = "0.46.0"
 dependencies = [
  "libloading 0.9.0",
+]
+
+[[package]]
+name = "trust-tia"
+version = "0.46.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

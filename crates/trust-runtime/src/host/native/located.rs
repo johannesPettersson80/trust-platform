@@ -31,12 +31,19 @@ pub(super) fn bindings(
     let mut bindings = Vec::new();
     for (path, address) in declared {
         let (symbol, offset, ty) = resolve(types, &path, globals, instances, program_types)?;
+        // The image refers to a root symbol and offset. Keep the actual leaf name
+        // while walking its type, before the member and index choices are lost.
+        let mut name = symbol.join(".");
+        for member in &path[symbol.len()..] {
+            name.push('.');
+            name.push_str(member);
+        }
+        let mut leaves = Vec::new();
+        walk(types, ty, 0, offset, &mut leaves, &name)?;
         // A hierarchical address (`%IX1.2.3`, IEC §6.5.5.2) binds one elementary variable, whose
         // value lies in a slot of the kernel's hierarchical image, not in a flat image
         // (specification 44 §5.6).
         if address.path.len() > 1 {
-            let mut leaves = Vec::new();
-            walk(types, ty, 0, offset, &mut leaves, &path)?;
             let [leaf] = leaves.as_slice() else {
                 return Err(NativeError::unsupported(format!(
                     "the located variable {} at a hierarchical address, which is no elementary \
@@ -46,17 +53,16 @@ pub(super) fn bindings(
             };
             bindings.push(Binding {
                 path: symbol,
+                leaf_path: leaf.name.clone(),
                 address,
                 leaf: leaf.offset,
                 codec: leaf.codec,
             });
             continue;
         }
-        let mut leaves = Vec::new();
-        walk(types, ty, 0, offset, &mut leaves, &path)?;
         for leaf in leaves {
             let bits = u64::from(address.byte) * 8 + u64::from(address.bit) + leaf.wire_bit;
-            let byte = u32::try_from(bits / 8).map_err(|_| too_far(&path))?;
+            let byte = u32::try_from(bits / 8).map_err(|_| too_far(&name))?;
             let leaf_address = IoAddress {
                 area: address.area,
                 size: leaf.size,
@@ -73,6 +79,7 @@ pub(super) fn bindings(
             }
             bindings.push(Binding {
                 path: symbol.clone(),
+                leaf_path: leaf.name,
                 address: leaf_address,
                 leaf: leaf.offset,
                 codec: leaf.codec,
@@ -191,6 +198,7 @@ fn resolve(
 /// One leaf on the wire: its bit from the binding's address, its size and codec, and its offset
 /// within the variable.
 struct Leaf {
+    name: SmolStr,
     wire_bit: u64,
     size: IoSize,
     codec: u32,
@@ -205,11 +213,10 @@ fn walk(
     bit: u64,
     offset: u32,
     leaves: &mut Vec<Leaf>,
-    path: &[SmolStr],
+    path: &str,
 ) -> Result<u64, NativeError> {
-    let refused = |what: &str| {
-        NativeError::unsupported(format!("the located variable {} of {what}", path.join(".")))
-    };
+    let refused =
+        |what: &str| NativeError::unsupported(format!("the located variable {path} of {what}"));
     let info = types.info(ty);
     let elem = match &info.kind {
         Kind::Elem(elem) | Kind::Enum { base: elem, .. } | Kind::Subrange { base: elem, .. } => {
@@ -229,7 +236,9 @@ fn walk(
                     .ok()
                     .and_then(|element| offset.checked_add(element))
                     .ok_or_else(|| too_far(path))?;
-                let end = walk(types, *elem, start, element_offset, leaves, path)?;
+                let position = usize::try_from(index).map_err(|_| too_far(path))?;
+                let element = format!("{path}{}", super::init::subscripts(dims, position));
+                let end = walk(types, *elem, start, element_offset, leaves, &element)?;
                 if index == 0 {
                     stride = if matches!(types.info(*elem).kind, Kind::Struct { .. }) {
                         (end - start).div_ceil(8) * 8
@@ -259,7 +268,7 @@ fn walk(
                     member_bit,
                     offset.saturating_add(member.offset),
                     leaves,
-                    path,
+                    &format!("{path}.{}", member.name),
                 )?;
                 at = member_end;
                 end = end.max(member_end);
@@ -276,6 +285,7 @@ fn walk(
             let start = bit.div_ceil(8) * 8;
             for index in 0..info.size {
                 leaves.push(Leaf {
+                    name: format!("{path}[%B{index}]").into(),
                     wire_bit: start + u64::from(index) * 8,
                     size: IoSize::Byte,
                     codec: BIND_RAW,
@@ -310,15 +320,15 @@ fn walk(
                 _ => ("DT", "LDT"),
             };
             return Err(NativeError::Compile(format!(
-                "the located variable {}: {name} has no fixed direct-address width; declare it \
-                 {long}",
-                path.join(".")
+                "the located variable {path}: {name} has no fixed direct-address width; declare it \
+                 {long}"
             )));
         }
     };
     // Every leaf but a bit starts at a whole byte.
     let start = if bits == 1 { bit } else { bit.div_ceil(8) * 8 };
     leaves.push(Leaf {
+        name: path.into(),
         wire_bit: start,
         size,
         codec,
@@ -328,9 +338,8 @@ fn walk(
 }
 
 /// The error of a located variable whose leaves lie beyond what an image can address.
-fn too_far(path: &[SmolStr]) -> NativeError {
+fn too_far(path: &str) -> NativeError {
     NativeError::unsupported(format!(
-        "the located variable {}, which reaches past 4 GiB",
-        path.join(".")
+        "the located variable {path}, which reaches past 4 GiB"
     ))
 }
