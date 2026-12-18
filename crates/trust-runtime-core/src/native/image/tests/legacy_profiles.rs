@@ -11,7 +11,8 @@ fn legacy_container(flags: u32) -> [u8; 384] {
     bytes[..8].copy_from_slice(b"TRSTI001");
     bytes[12..16].copy_from_slice(&384u32.to_le_bytes());
     bytes[16..18].copy_from_slice(&6u16.to_le_bytes());
-    bytes[18..20].copy_from_slice(&10u16.to_le_bytes());
+    // Interface 9 introduced the reference layout of §7.3 in format 6.
+    bytes[18..20].copy_from_slice(&9u16.to_le_bytes());
     bytes[20..24].copy_from_slice(&3u32.to_le_bytes());
     bytes[112..116].copy_from_slice(&14u32.to_le_bytes());
     bytes[116..120].copy_from_slice(&128u32.to_le_bytes());
