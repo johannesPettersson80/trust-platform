@@ -2535,6 +2535,9 @@ stopped (§5.1; specification 34 STATE-08).
   to Stop and Download.
 - `Debug` attaches a debug session to the running, paused or faulted program, through the
   connection; `End Debug` ends that session and keeps the connection and the program's state.
+  With VS Code's default settings, the editor gutter and Toggle Breakpoint (F9) set and clear
+  Structured Text breakpoints, including after attach (specification 13, Breakpoints). The
+  extension declares `structured-text` in `contributes.breakpoints`.
 
 | State (status words) | Start | Stop | Restart | Download | Online Change | Debug |
 | --- | --- | --- | --- | --- | --- | --- |

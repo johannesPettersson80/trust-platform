@@ -5076,6 +5076,11 @@
         }
       ]
     },
+    "breakpoints": [
+      {
+        "language": "structured-text"
+      }
+    ],
     "debuggers": [
       {
         "type": "structured-text",
