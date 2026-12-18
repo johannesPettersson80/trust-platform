@@ -906,8 +906,18 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
 
     answer = "Cold restart";
     await sidebar.command("trust-lsp.controller.coldRestart");
+    assert.deepStrictEqual(
+      sidebar.states().reverse().find((state) => state.message)?.message,
+      { text: "Cold restart queued.", failed: false },
+      "the reply acknowledges a queued cold restart",
+    );
     answer = "Warm restart";
     await sidebar.command("trust-lsp.controller.warmRestart");
+    assert.deepStrictEqual(
+      sidebar.states().reverse().find((state) => state.message)?.message,
+      { text: "Warm restart queued.", failed: false },
+      "the reply acknowledges a queued warm restart",
+    );
     assert.deepStrictEqual(asked[2].actions, ["Warm restart"]);
     assert.ok(
       /RETAIN variables keep their values/.test(asked[2].question),

@@ -2504,8 +2504,10 @@ stopped (§5.1; specification 34 STATE-08).
   §6.5.6.1 and correspond to CODESYS's "Reset Warm: All variables are reset, except RETAIN and
   PERSISTENT variables. Reset Cold: All variables are reset, except PERSISTENT variables."
   (https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_reset_application.html),
-  with the program started again. There is no Reset
-  Origin: no runtime request removes the installed program.
+  with the program started again. When the runtime accepts the request, the bar says
+  `Warm restart queued.` or `Cold restart queued.` A debugger hold delays the restart until
+  the held scan finishes (specification 11 §6.9). There is no Reset Origin: no runtime request
+  removes the installed program.
 - `Download` installs the saved project's program while the program is stopped, and
   `Online Change` changes the running program at a cycle boundary without stopping it
   (specification 34 §11.2 and §11.3). Both confirm the target and the project first, with

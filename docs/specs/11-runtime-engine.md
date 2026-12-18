@@ -8543,9 +8543,9 @@ when enabled:
   cold initialization first (specification 34 STATE-06).
 - `restart` takes the mode `cold` or `warm`. A new trust-runtime process starts
   `cold` unless it is launched with `--restart warm` (`trust-runtime run` and
-  `trust-runtime play`), so a tool that starts a stopped program with `restart`
-  sends `cold`, the mode of a new process; Devices & Connections does so for a
-  runtime that keeps control after `shutdown` (specification 25 §5.1).
+  `trust-runtime play`). On a runtime that keeps control after `shutdown`,
+  `Start` in Devices & Connections and the controller bar sends `restart` with
+  mode `warm` (specification 25 §5.1 and §6.1).
 - `shutdown` stops the program by the ordinary stop path below and leaves the
   runtime running in the Stopped state on every runtime: the control server, the
   web UI and the other services stay up, `status` reports the state `stopped`,

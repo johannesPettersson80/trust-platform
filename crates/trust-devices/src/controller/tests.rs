@@ -268,6 +268,26 @@ fn a_debugger_hold_leaves_resume_to_the_debug_toolbar() {
 }
 
 #[test]
+fn a_restart_accepted_during_a_debugger_hold_is_queued() {
+    // Catches a report that the program already restarted while the debugger still holds the
+    // scan (specification 11 §6.9, specification 25 §6.1).
+    let mut answer = status("paused", "admin");
+    answer["debug_hold"] = json!({ "reason": "breakpoint" });
+    let bar = bar(&Facts {
+        debugging: true,
+        ..session(&answer, installed())
+    });
+    for (id, message) in [
+        ("warmRestart", "Warm restart queued."),
+        ("coldRestart", "Cold restart queued."),
+    ] {
+        let control = bar.control(id).expect("restart menu item");
+        assert!(control.enabled);
+        assert_eq!(super::texts::done(control.id), message);
+    }
+}
+
+#[test]
 fn an_empty_store_points_to_download() {
     // Catches a Start offered with nothing installed, and a store that `program.active` reports
     // empty shown as a stopped program.
