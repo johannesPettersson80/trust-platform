@@ -508,6 +508,8 @@ blocks are (specification 49 §11):
 
 ## 11. Every runtime
 
+**Specification 52.** Its step 6 moves `Comm.EnipMessage` and the cyclic driver into library code under its drivers' contract, with their traffic framing and diagnosis (RC-06, RC-14).
+
 The protocol crate builds for every target. On a chip, the cyclic exchange and the message block
 come with the chip step, which specifies first how its deployment record carries `enip.toml` and
 the allow list, and how many connections and blocks a chip file gives (build step 4).

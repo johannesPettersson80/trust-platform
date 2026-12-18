@@ -69,7 +69,7 @@ A HAL is necessary, but is not the whole migration. The reviewed code still conn
 | ARCH-12 | A runtime is reached over whatever link its hardware has: a local socket or TCP on a computer, TCP over Ethernet or Wi-Fi and Bluetooth on a board that has them, and USB on a board on a cable. The control protocol is the same on every link; the platform adapter supplies the link. A runtime on the network, a board included, is found by the same discovery as any trust-runtime and can be used at once. |
 | ARCH-13 | No target has limits of its own: functionality is never reduced to fit a board. When a board lacks the memory or the hardware for a service, for example a network port, this is reported, and the owner decides on the board. |
 | ARCH-15 | Several runtimes on every host (owner, 17 October 2026: "every host shall be able to have several runtimes"). A computer runs several trust-runtime instances, each with its own project, as today. A chip's firmware runs several runtimes in the same way: each has its own installed project, resource state, control connection, retain and diagnostics, and Stop, Start and faults of one do not change another; they share the chip's processor, memory and I/O, and each I/O point belongs to one runtime only. How many fit is measured per chip and reported (ARCH-13); the tools show each runtime of a host as its own runtime. |
-| ARCH-14 | Chips and components (owner, 16 October 2026). The truST runtime is a set of components: the engine (`trust-runtime-core`) and the runtime service components above it (ARCH-11), the same code on every target. Linux, macOS and Windows run every component. Each supported chip gets one firmware, released ready-made, that holds every component the chip can hold, as measured; its chip file lists those components (TARGET-03). The tools read the list, offer what the device has, and refuse a project that needs a component the device lacks, naming the chips that have it (ARCH-13). Development boards are examples, for the bench and the documentation; they are neither components nor files of truST. |
+| ARCH-14 | Chips and components (owner, 16 October 2026). The truST runtime is a set of components: the engine (`trust-runtime-core`) and the runtime service components above it (ARCH-11), the same code on every target. Linux, macOS and Windows run every component. Each supported chip gets one firmware, released ready-made, that holds every component the chip can hold, as measured; its chip file lists those components (TARGET-03). The tools read the list, offer what the device has, and refuse a project that needs a component the device lacks, naming the chips that have it (ARCH-13). Development boards are examples, for the bench and the documentation; they are neither components nor files of truST. Step 2 of specification 52 replaces the components of Appendix H.3 with those of its RC-41. |
 
 The research supports this separation of responsibilities, not a universal claim that interpretation is smaller or faster than native compilation. The first implementation shall retain STBC and the existing Rust executor. Native compilation, replacing STBC with WebAssembly, or a generalized multi-backend framework shall require a separate, measurement-led decision; none is a prerequisite for this migration. Existing validated internal execution optimizations may remain within the shared semantic implementation. [D02, E05–E09]
 
@@ -226,7 +226,7 @@ Do not introduce a crate for every trait. Define the portable interfaces in `tru
 | Fault decision | Common policy |
 | Actual fault-output actuation and reset/watchdog mechanism | Platform/board |
 
-Application-level libraries—alarm managers, motor/valve blocks, plant sequences, and equipment models—shall remain PLC/application libraries, not mandatory runtime components. Only portable primitives genuinely required by VM execution or admitted library imports belong in the runtime dependency set. Optional implementations shall be linked only when needed.
+Application-level libraries—alarm managers, motor/valve blocks, plant sequences, and equipment models—shall remain PLC/application libraries, not mandatory runtime components. Only portable primitives genuinely required by VM execution or admitted library imports belong in the runtime dependency set. Optional implementations shall be linked only when needed. Specification 52 carries this out. Its steps 3 to 8 move the Comm sockets, S7, EtherNet/IP and the drivers, except the board I/O, `simulated` and `loopback`, from the shared runtime components of the table above into the program image (RC-06, RC-32). Until each step lands, the table holds.
 
 The architecture layer supplies processor-level mechanisms, the MCU HAL handles peripherals, and the BSP describes the actual board. “Cortex-M4” alone does not describe an STM32 timer, and “STM32F401” alone does not describe a controller's external I/O wiring. H7-specific memory/cache mechanisms shall not become assumptions of the shared engine or F401 adapter.
 
@@ -695,6 +695,8 @@ A writer writes the container in one order: the payloads, then the header fields
 **A first flash.** The container that the bench packer writes holds install sequence 1, the sequence that the first commit into an empty store gives, and is otherwise the container `program.install` commits for the same program and record: for them the two are the same bytes. Written into slot A by a flasher (`application_a` of the chip file), it is therefore a committed container, and the first `program.install` after it writes slot B with sequence 2. A flasher does not write in the order of a commit, with the magic last, so a flash that stops part-way can leave a good header over missing payload bytes; the boot then refuses the container as damaged (above), and it is flashed again. A first flash is a bring-up path (DEPLOY-02), not the interruption-safe install of §11.2.
 
 ### 5.1.1 The deployment record
+
+**Specification 52.** Its step 2 adds a requirements section in version 5 of this record, beside the Contracts section and its capability bits, which stay (RC-42).
 
 The record of §5.1 is one binary file, `deployment-record.bin`, next to `program.stbc`: a sidecar,
 so STBC is unchanged. It is the same record on every target. It describes one STBC 2.0 or 3.0
@@ -4881,6 +4883,8 @@ offsets in `memory.spi_flash`. The pins are those of the chip's largest package;
 may have fewer, and its `io.toml` names only pins it has.
 
 ### H.3 Components
+
+**Specification 52.** Its step 2 replaces this catalogue with RC-41's: `communication`, `modbus-rtu` and `ethercat` give way to the system components `net`, `serial`, `can` and `ethernet-frames`, and Bluetooth devices move to `discovery`.
 
 The component names are a closed list. Each is one runtime service of ARCH-11, the same code on
 every target (ARCH-14):

@@ -468,6 +468,8 @@ handling after the resulting cycle fault is a separate policy boundary.
 
 #### 6.5 I/O Drivers
 
+**Specification 52.** Its steps 5 to 8 move the protocol code of the drivers into the program image under its drivers' contract, except the board I/O, `simulated` and `loopback` (RC-30 to RC-32). This section describes the drivers until those steps rewrite it.
+
 I/O exchange is explicit and deterministic: inputs are read into the input image at the start of each resource cycle, and outputs are written after all ready tasks complete.
 Marker bindings (`%M`) are synchronized with program storage at both cycle boundaries:
 - Start of cycle: `%M` process image -> bound variables (same phase as `%I` input latch).
