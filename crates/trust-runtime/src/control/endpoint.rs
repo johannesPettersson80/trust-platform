@@ -5,20 +5,21 @@
 //! where it is in `<project>/.trust-runtime/control.json`. A client resolves an endpoint in this
 //! order: an explicit endpoint, the endpoint file, the configured endpoint, and the platform
 //! default. Every client uses this one module, so the order and the meaning of a failed connection
-//! are defined in one place.
+//! are defined in one place; a tool resolves its target with [`resolve_client_target`] and connects
+//! through the one control client (specification 11, 6.8.0b).
 
+mod client_target;
 mod defaults;
 mod file;
 mod gitignore;
-pub mod socket_client;
 mod token_file;
 
+#[cfg(test)]
+mod client_target_tests;
 #[cfg(test)]
 mod defaults_tests;
 #[cfg(test)]
 mod publication_tests;
-#[cfg(test)]
-mod socket_client_tests;
 #[cfg(test)]
 mod store_files_tests;
 #[cfg(test)]
@@ -40,6 +41,7 @@ use crate::error::RuntimeError;
 
 use super::ControlEndpoint;
 
+pub use client_target::{resolve_client_target, ClientTarget};
 pub use defaults::{generate_control_token, platform_default_endpoint};
 // The folder of a project's runtime files, and the project-path hash that names a fallback
 // socket, a per-user token file and a runtime ID kept for the user (spec 11, section 6.8.0a and
@@ -150,23 +152,16 @@ impl ControlTarget {
 
     /// The message for a connection to this target that failed with `error` (spec 11, section
     /// 6.8.0a). When the endpoint came from the endpoint file or is the platform default and
-    /// nothing listens there, the project's runtime is not running. Nothing listens when the
-    /// connection is refused or times out, or the socket does not exist: these endpoints are
-    /// loopback ports and local sockets, where a listening runtime answers at once (Windows
-    /// retries a refused loopback connection until a short connect timeout ends). Any other
+    /// nothing listens there ([`nothing_listens`]), the project's runtime is not running. Any other
     /// failure, such as a socket that belongs to another user, is reported as it is. A skipped
     /// endpoint file is named in both cases.
     #[must_use]
-    pub fn connect_error(&self, error: &io::Error) -> String {
-        let nothing_listens = matches!(
-            error.kind(),
-            io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound | io::ErrorKind::TimedOut
-        );
+    pub fn connect_error(&self, error: &trust_runtime_client::ControlError) -> String {
         let project_runtime = matches!(
             self.source,
             EndpointSource::EndpointFile | EndpointSource::Default
         );
-        let mut message = if nothing_listens && project_runtime {
+        let mut message = if nothing_listens(error) && project_runtime {
             format!(
                 "runtime is not running: nothing listens at {} from {} ({error})",
                 self.endpoint_text,
@@ -542,6 +537,21 @@ pub fn project_control_endpoint_text(
     }
     let endpoint = platform_default_endpoint(project_root).ok()?;
     (!is_unbound_default(&endpoint)).then(|| endpoint.to_string())
+}
+
+/// Whether a connection to a runtime's socket on this computer that failed with `error` found
+/// nothing listening there, so that the runtime is not running (spec 11, section 6.8.0a): the
+/// connection was refused or timed out, or the socket does not exist. These endpoints are loopback
+/// ports and local sockets, where a listening runtime answers at once (Windows retries a refused
+/// loopback connection until a short connect timeout ends). Any other failure, such as a socket
+/// that belongs to another user or a certificate that is not the runtime's, means that something
+/// answers.
+#[must_use]
+pub fn nothing_listens(error: &trust_runtime_client::ControlError) -> bool {
+    matches!(
+        error.io_kind(),
+        Some(io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound | io::ErrorKind::TimedOut)
+    )
 }
 
 /// The control token a client gives a device over its link (spec 11, section 6.8.1; spec 34

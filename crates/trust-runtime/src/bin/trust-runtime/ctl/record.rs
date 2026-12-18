@@ -19,7 +19,7 @@ use trust_runtime_client::ControlClient;
 use trust_runtime_services::live_values::value_grammar::literal::{parse_literal, Literal};
 
 use super::install::{connect, step_failed};
-use super::ResolvedControlTarget;
+use super::ClientTarget;
 
 /// How often the recording's state is asked while it runs.
 const STATE_POLL: Duration = Duration::from_millis(100);
@@ -41,7 +41,7 @@ enum Goal {
 /// task's runs, or the cycles of the logical time `duration`, and saves the trace in `out`, by
 /// default `trace-<UTC date and time>.trusttrace` in the current folder.
 pub(super) fn run(
-    target: &ResolvedControlTarget,
+    target: &ClientTarget,
     cycles: Option<u64>,
     duration: Option<&str>,
     task: Option<&str>,
@@ -49,7 +49,7 @@ pub(super) fn run(
 ) -> anyhow::Result<()> {
     let goal = goal(cycles, duration)?;
     let interrupted = interrupt_flag()?;
-    let (mut client, _) = connect(&target.endpoint, target.auth_token.as_deref())?;
+    let (mut client, _) = connect(target)?;
     let (trace, reserved) = start(&mut client, goal, task)?;
     eprintln!("recording trace {trace}, {reserved} bytes reserved; Ctrl+C ends it");
     let ended = wait_for_end(&mut client, trace, &interrupted)?;
@@ -75,8 +75,8 @@ pub(super) fn run(
 ///
 /// A runtime that keeps no fault's trace, a trace that cannot be read whole, and a file that
 /// cannot be written.
-pub(super) fn run_fault(target: &ResolvedControlTarget, out: Option<&Path>) -> anyhow::Result<()> {
-    let (mut client, _) = connect(&target.endpoint, target.auth_token.as_deref())?;
+pub(super) fn run_fault(target: &ClientTarget, out: Option<&Path>) -> anyhow::Result<()> {
+    let (mut client, _) = connect(target)?;
     let Some((ended, file)) =
         trace::fault_trace(&mut client).map_err(|error| step_failed("trace.read", &error))?
     else {

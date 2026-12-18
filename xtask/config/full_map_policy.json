@@ -19,6 +19,14 @@
       "rationale": "debug/runtime split tracked by architecture program"
     },
     {
+      "from": "trust-debug",
+      "to": "trust-runtime-client",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "runtime/debug",
+      "rationale": "the debug adapter reaches runtimes through the one shared control client (specification 11, 6.8.0b)"
+    },
+    {
       "from": "trust-dev",
       "to": "verification-cases",
       "kind": "dev",

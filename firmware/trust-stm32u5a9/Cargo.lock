@@ -576,11 +576,11 @@ dependencies = [
 
 [[package]]
 name = "trust-modbus"
-version = "0.45.0"
+version = "0.46.0"
 
 [[package]]
 name = "trust-platform-memory"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "allocator-api2",
  "crc32fast",
@@ -590,11 +590,11 @@ dependencies = [
 
 [[package]]
 name = "trust-platform-stm32"
-version = "0.45.0"
+version = "0.46.0"
 
 [[package]]
 name = "trust-platform-stm32u5"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -611,11 +611,11 @@ dependencies = [
 
 [[package]]
 name = "trust-plc-abi"
-version = "0.45.0"
+version = "0.46.0"
 
 [[package]]
 name = "trust-runtime-core"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "allocator-api2",
  "critical-section",
@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "trust-runtime-services"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "base64",
  "serde",

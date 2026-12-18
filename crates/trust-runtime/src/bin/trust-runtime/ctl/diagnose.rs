@@ -6,7 +6,7 @@
 use trust_runtime_client::diagnose;
 
 use super::install::{connect, step_failed};
-use super::ResolvedControlTarget;
+use super::ClientTarget;
 
 /// Prints the diagnosis of the block whose link is `link`, of the runtime at `target`, and ends
 /// the process with 1 when a step failed.
@@ -15,8 +15,8 @@ use super::ResolvedControlTarget;
 ///
 /// A request the runtime refuses, such as for a link that no TCP or UDP block has, and an answer
 /// that is no diagnosis.
-pub(super) fn run(target: &ResolvedControlTarget, link: &str) -> anyhow::Result<()> {
-    let (mut client, _) = connect(&target.endpoint, target.auth_token.as_deref())?;
+pub(super) fn run(target: &ClientTarget, link: &str) -> anyhow::Result<()> {
+    let (mut client, _) = connect(target)?;
     client.set_timeout(diagnose::REPLY_TIMEOUT)?;
     let diagnosis =
         diagnose::run(&mut client, link).map_err(|error| step_failed(diagnose::REQUEST, &error))?;

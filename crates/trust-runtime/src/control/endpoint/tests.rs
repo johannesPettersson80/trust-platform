@@ -580,7 +580,9 @@ fn nothing_listening_at_the_endpoint_file_or_the_default_means_not_running() {
             std::io::ErrorKind::NotFound,
             std::io::ErrorKind::TimedOut,
         ] {
-            let message = target_from(source, None).connect_error(&std::io::Error::from(kind));
+            let message = target_from(source, None).connect_error(
+                &trust_runtime_client::ControlError::io(&std::io::Error::from(kind)),
+            );
             assert!(
                 message.starts_with("runtime is not running"),
                 "{source:?} {kind:?}: {message}"
@@ -593,8 +595,10 @@ fn nothing_listening_at_the_endpoint_file_or_the_default_means_not_running() {
 #[test]
 fn a_refused_explicit_or_configured_endpoint_is_reported_as_it_is() {
     for source in [EndpointSource::Explicit, EndpointSource::Configured] {
-        let message = target_from(source, None)
-            .connect_error(&std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
+        let message =
+            target_from(source, None).connect_error(&trust_runtime_client::ControlError::io(
+                &std::io::Error::from(std::io::ErrorKind::ConnectionRefused),
+            ));
         assert!(
             message.starts_with("connect control endpoint tcp://127.0.0.1:9"),
             "{source:?}: {message}"
@@ -604,8 +608,11 @@ fn a_refused_explicit_or_configured_endpoint_is_reported_as_it_is() {
 
 #[test]
 fn another_connection_failure_at_the_endpoint_file_is_reported_as_it_is() {
-    let message = target_from(EndpointSource::EndpointFile, None)
-        .connect_error(&std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    let message = target_from(EndpointSource::EndpointFile, None).connect_error(
+        &trust_runtime_client::ControlError::io(&std::io::Error::from(
+            std::io::ErrorKind::PermissionDenied,
+        )),
+    );
 
     assert!(
         message.starts_with("connect control endpoint tcp://127.0.0.1:9"),
@@ -616,7 +623,9 @@ fn another_connection_failure_at_the_endpoint_file_is_reported_as_it_is() {
 #[test]
 fn a_skipped_endpoint_file_is_named_in_the_connection_failure() {
     let message = target_from(EndpointSource::Default, Some("read x/control.json: denied"))
-        .connect_error(&std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        .connect_error(&trust_runtime_client::ControlError::io(
+            &std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        ));
 
     assert!(
         message.ends_with("; the endpoint file was skipped: read x/control.json: denied"),

@@ -25,7 +25,6 @@ use ratatui::{
 use crate::bundle::detect_bundle_path;
 use crate::bundle_builder::build_program_image;
 use crate::control::endpoint::control_token_from_env;
-use crate::control::ControlEndpoint;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use serde_json::json;
@@ -56,15 +55,24 @@ const COLOR_CYAN: Color = Color::Rgb(64, 212, 255);
 const COLOR_MAGENTA: Color = Color::Rgb(191, 90, 242);
 const COLOR_PROMPT_BG: Color = Color::Rgb(24, 24, 24);
 
+/// Runs the console against the runtime at `endpoint`, else the project's runtime. A `tls://`
+/// runtime is trusted by `cert_sha256` when the caller gives one, as a runtime gives the sum of its
+/// own certificate to the console that it starts; else by the client's rules (spec 11, 6.8.0b).
 pub fn run_ui(
     bundle: Option<PathBuf>,
     endpoint: Option<String>,
     token: Option<String>,
+    cert_sha256: Option<String>,
     refresh_ms: u64,
     no_input: bool,
     beginner: bool,
 ) -> anyhow::Result<()> {
-    let target = ConsoleTarget::new(bundle, endpoint, token.or_else(control_token_from_env))?;
+    let target = ConsoleTarget::new(
+        bundle,
+        endpoint,
+        token.or_else(control_token_from_env),
+        cert_sha256,
+    )?;
     let bundle_root = target.project().map(Path::to_path_buf);
     let console_config = bundle_root
         .as_ref()

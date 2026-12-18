@@ -8,6 +8,11 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+# A runtime's `tls://` control endpoint for the tools' tests (specification 11, 6.8.0b): rustls
+# with the aws-lc-rs provider that the runtime and the client use.
+rustls = "0.23.45"
+serde_json.workspace = true
+sha2.workspace = true
 socket2.workspace = true
 
 [lints]

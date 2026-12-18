@@ -3729,7 +3729,8 @@ nothing listening there reports that the runtime is not running and does not fal
 endpoint. Nothing listening means that the connection is refused or times out, or that the socket
 does not exist; these endpoints are loopback ports and local sockets, where a listening runtime
 answers at once. Any other connection failure, such as a socket that belongs to another user, is
-reported as it is. A failure message names a skipped endpoint file and its reason.
+reported as it is; so is a connection that a `tls://` runtime accepted and whose TLS handshake does
+not finish within its wait, since that runtime listens. A failure message names a skipped endpoint file and its reason.
 
 Credentials keep the precedence of 6.8.1, with the endpoint file's token between
 `TRUST_CTL_TOKEN` and the configured `auth_token`. On Windows the endpoint file's token is the
@@ -3834,18 +3835,33 @@ tools reach it as they reach a chip on the network (specification 34 ARCH-12 and
   with `the runtime's certificate is <sum>, not the expected <sum>; check the computer before you
   trust it`. Without a sum, the client pins the sum that truST's known runtimes record for the
   endpoint (below), and without that too it verifies the certificate against the computer's trusted
-  root certificates and the host name, as HTTPS does. The token is sent as on `tcp://`. Every tool
-  of truST reaches a `tls://` runtime through this one client, so the language server, VS Code's
-  panels, the debugger and Control Studio pin the recorded sum as `ctl` does, and a runtime that an
-  install over SSH recorded is reached without its sum being typed (17 December 2026).
+  root certificates and the host name, as HTTPS does. The token is sent as on `tcp://`.
+- **One control client.** truST has one control client, the crate `trust-runtime-client`. Every
+  connection of truST to a runtime's control endpoint is opened through it, for `unix://`, `tcp://`
+  and `tls://` alike, a simulated runtime's included: `trust-runtime ctl`; the runtime's own startup
+  console; the fleet's start, status and stop; the language server, and through it VS Code's
+  panels, Download and Online Change; the debug adapter; Control Studio; Devices & Connections;
+  trust-dev's agent commands; and the Rust service SDK. No other code of truST opens a control
+  connection or keeps a copy of the client's rules, and no tool refuses an endpoint kind that the
+  client reaches. Each connection trusts a `tls://` runtime's certificate by the client's rules:
+  the sum it was given; else, for an endpoint taken from a runtime's endpoint file, that file's sum
+  (below); else the sum that truST's known runtimes record for the endpoint; else the computer's
+  trusted root certificates and the host name. No tool passes a sum on that the client finds
+  itself, so a runtime that an install over SSH recorded is reached from every tool without its
+  sum being typed (owner, 17 December 2026: one connection path, with no leftover).
 - **On the runtime's own computer.** The endpoint file (6.8.0a) of a runtime at a `tls://`
   endpoint also names its certificate's SHA-256 sum as `cert_sha256`, 64 lowercase hexadecimal
   digits; the file keeps `schema_version` 1, whose readers pass over a field they do not know.
   `ctl endpoint --json` prints `"cert_sha256"`, `null` for another endpoint. A client that takes its
   endpoint from the endpoint file pins that sum, and where the endpoint names the unspecified
   address it connects to the loopback address of the same family: `127.0.0.1` for `0.0.0.0`,
-  `[::1]` for `[::]`. Its requests come from a loopback address, so they are on the same host
-  (6.9.5).
+  `[::1]` for `[::]`. The client does the same for a `tls://` endpoint on the unspecified address
+  that any tool is given, such as the startup console of a runtime for its own endpoint or the
+  fleet for a managed runtime's (6.8.3), names it as it was given (6.8.1), and trusts the sum
+  that known runtimes record (below) for it as it was given, else the sum that they record for the
+  loopback endpoint. Any other endpoint is reached, and its recorded sum looked up, as it
+  is written. A request over a loopback connection comes from a loopback address, so it is on the
+  same host (6.9.5).
 - **Known runtimes.** truST keeps the certificates of the runtimes that the user trusts in
   `tls/known_runtimes` of truST's data folder (specification 44 §4.6), as SSH keeps host keys in
   `known_hosts` and CODESYS the certificates of its devices in its certificate store: one runtime
@@ -3909,7 +3925,12 @@ whose bound runs out fails as `no response from <endpoint> within <n> ms`, with
 the endpoint as it was given (`tcp://127.0.0.1:5500`), and on a chip's serial
 port as `no response from serial port <name> within <n> ms`, on every system:
 the operating system's own words differ, and Unix gives such a read as
-`Resource temporarily unavailable`. A client that sends
+`Resource temporarily unavailable`. A tool that keeps a connection for several
+requests, such as the debugger, whose stop and I/O pollers ask on its attach
+session's one connection so that a runtime that serves one client at a time
+answers them too, opens a new connection for the request after one whose
+exchange failed: a reply that came too late may still wait on the old one. It
+does not send the failed request again. A client that sends
 `bytecode.reload` waits at most 190 seconds for its reply: the runtime answers a
 reload within 65 seconds and then installs the committed change on a computer
 with a program store, which may take as long as `program.install` (section
