@@ -1,12 +1,13 @@
 //! The generator's facts and the shared preparation of specification 44 §3.1: the calling
-//! convention and the memory functions follow the output, and one preparation keeps the project's
-//! layout and its initial values.
+//! convention and the memory functions follow the output, the rules follow the source, and one
+//! preparation keeps the project's layout and its initial values.
 
 use super::super::front::Front;
 use super::generate;
 use super::Generation;
 use crate::harness::SourceFile;
 use crate::stdlib::conversions::ConversionProfile;
+use trust_hir::Dialect;
 use trust_runtime_core::native::image::Target;
 
 /// A project of two instances of one program type in one task. `count` starts at 5, an INT of two
@@ -41,8 +42,7 @@ END_CONFIGURATION
 /// `trust_plc_mem`, and a computer's output omitting it.
 #[test]
 fn generated_entry_abi_and_memory_follow_the_output() {
-    let front =
-        Front::analyze(&source(), &[], ConversionProfile::Iec).expect("the test project checks");
+    let front = Front::analyze(&source(), &[], Dialect::Iec).expect("the test project checks");
     let targets = [
         (Target::Rv32imac, "C", false),
         (Target::ThumbV8mMainHf, "C", false),
@@ -52,14 +52,8 @@ fn generated_entry_abi_and_memory_follow_the_output() {
         (Target::Wasm, "C", false),
     ];
     for (target, abi, memory) in targets {
-        let prepared = generate(
-            &front,
-            &[],
-            ConversionProfile::Iec,
-            Generation::for_target(target),
-            false,
-        )
-        .expect("the test project generates");
+        let prepared = generate(&front, &[], Generation::for_target(target), false)
+            .expect("the test project generates");
         let source = &prepared.generated.source;
         assert_eq!(
             source.contains("extern crate trust_plc_mem;\n"),
@@ -81,7 +75,6 @@ fn generated_entry_abi_and_memory_follow_the_output() {
     let prepared = generate(
         &front,
         &[],
-        ConversionProfile::Iec,
         Generation {
             entry_abi: "C",
             needs_mem: false,
@@ -108,12 +101,10 @@ fn generated_entry_abi_and_memory_follow_the_output() {
 /// dropped between preparation and the tables.
 #[test]
 fn prepared_program_preserves_layout_and_initial_values() {
-    let front =
-        Front::analyze(&source(), &[], ConversionProfile::Iec).expect("the test project checks");
+    let front = Front::analyze(&source(), &[], Dialect::Iec).expect("the test project checks");
     let mut prepared = generate(
         &front,
         &[],
-        ConversionProfile::Iec,
         Generation {
             entry_abi: "C",
             needs_mem: false,
@@ -143,4 +134,72 @@ fn prepared_program_preserves_layout_and_initial_values() {
         .starting_memory()
         .expect("the initial values fit their places");
     assert_eq!(memory.instances, vec![5, 0, 5, 0]);
+}
+
+/// A program that converts a text to an integer, which the CODESYS rules parse by their one rule
+/// and the IEC rules strictly (specification 07 §2.10, §2.7).
+fn converting() -> [SourceFile; 1] {
+    [SourceFile::with_path(
+        "src/main.st",
+        r#"
+PROGRAM Main
+VAR
+    text : STRING := '123abc';
+    number : INT;
+END_VAR
+number := STRING_TO_INT(text);
+END_PROGRAM
+
+CONFIGURATION Cell
+RESOURCE Station ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM M WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+"#,
+    )]
+}
+
+/// The output never changes the rules of the source (specification 07 §2.10, specification 44
+/// §3.1): a front checked under the CODESYS language rules prepares, for every target, a model
+/// under the CODESYS language and conversion rules whose `STRING_TO_INT` takes the CODESYS parse,
+/// and an IEC front the strict parse of §2.7 for every target alike. Catches a chip's or the
+/// WebAssembly output building a CODESYS project under the IEC rules, and rules taken from the
+/// output instead of from the checked source.
+#[test]
+fn target_does_not_change_source_profile() {
+    let cases = [
+        (
+            Dialect::Codesys,
+            ConversionProfile::Codesys,
+            "lib::parse_int_codesys(",
+            "lib::parse_int(cx, ",
+        ),
+        (
+            Dialect::Iec,
+            ConversionProfile::Iec,
+            "lib::parse_int(cx, ",
+            "lib::parse_int_codesys(",
+        ),
+    ];
+    let targets = [
+        Target::Rv32imac,
+        Target::ThumbV8mMainHf,
+        Target::X86_64,
+        Target::Aarch64,
+        Target::Armv7,
+        Target::Wasm,
+    ];
+    for (language, conversions, parse, other) in cases {
+        let front = Front::analyze(&converting(), &[], language).expect("the project checks");
+        for target in targets {
+            let prepared = generate(&front, &[], Generation::for_target(target), false)
+                .expect("the test project generates");
+            assert_eq!(prepared.model.language, language, "{target:?}");
+            assert_eq!(prepared.model.conversions(), conversions, "{target:?}");
+            let source = &prepared.generated.source;
+            assert!(source.contains(parse), "{language:?} {target:?}: {source}");
+            assert!(!source.contains(other), "{language:?} {target:?}: {source}");
+        }
+    }
 }

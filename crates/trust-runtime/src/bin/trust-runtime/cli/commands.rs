@@ -238,6 +238,11 @@ pub enum Command {
         #[command(subcommand)]
         action: PlcopenAction,
     },
+    /// Preview a Structured Text application for Siemens migration.
+    Siemens {
+        #[command(subcommand)]
+        action: SiemensAction,
+    },
     /// Beckhoff ADS symbol import and validation workflows.
     Ads {
         #[command(subcommand)]

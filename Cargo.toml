@@ -4,11 +4,13 @@ members = [
     "xtask",
     "crates/trust-debug",
     "crates/trust-syntax",
+    "crates/trust-language",
     "crates/trust-hir",
     "crates/trust-ide",
     "crates/trust-lsp",
     "crates/trust-dev",
     "crates/trust-plcopen",
+    "crates/trust-tia",
     "crates/trust-ads-core",
     "crates/trust-ads-server",
     "crates/verification-cases",
@@ -176,11 +178,13 @@ espflash = { version = "4.7.0", default-features = false, features = ["serialpor
 
 # Internal crates
 trust-syntax = { path = "crates/trust-syntax" }
+trust-language = { path = "crates/trust-language" }
 trust-hir = { path = "crates/trust-hir" }
 trust-ide = { path = "crates/trust-ide" }
 trust-lsp = { path = "crates/trust-lsp" }
 trust-dev = { path = "crates/trust-dev" }
 trust-plcopen = { path = "crates/trust-plcopen" }
+trust-tia = { path = "crates/trust-tia" }
 trust-ads-core = { path = "crates/trust-ads-core" }
 trust-ads-server = { path = "crates/trust-ads-server" }
 verification-cases = { path = "crates/verification-cases" }

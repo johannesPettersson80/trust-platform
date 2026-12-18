@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use trust_hir::Dialect;
 use trust_hir::{db::FileId, SourceKey, SourceRegistry};
 use trust_runtime::bundle_builder::find_project_manifest;
 use trust_runtime::config::IoConfig;
@@ -11,7 +12,6 @@ use trust_runtime::control::SourceFile as ControlSourceFile;
 use trust_runtime::debug::HitCondition;
 use trust_runtime::harness::{CompileError, CompileSession, SourceFile as HarnessSourceFile};
 use trust_runtime::simulation::{file_content_revision, SimulationConfig};
-use trust_runtime::stdlib::conversions::ConversionProfile;
 use trust_runtime::RuntimeMetadata;
 
 use crate::protocol::Source;
@@ -116,7 +116,7 @@ pub struct DebugSession {
     source_options: SourceOptions,
     /// The conversion rules of the launched project's `vendor_profile`
     /// (docs/specs/07-standard-functions.md 2.10).
-    conversion_profile: ConversionProfile,
+    language_profile: Dialect,
 }
 
 impl DebugSession {
@@ -235,16 +235,17 @@ impl DebugRuntime for DebugSession {
 
     fn launch_sources(&mut self, path: &str) -> Result<Vec<(String, String)>, CompileError> {
         let sources = collect_sources(path, &self.source_options)?;
-        // The build takes the conversion rules of the project's vendor_profile; one that names no
+        // The build takes the language rules of the project's vendor_profile; one that names no
         // profile fails the launch or the reload before anything changes, so a misspelled profile
         // cannot run the project under other rules (docs/specs/07-standard-functions.md 2.10).
-        self.conversion_profile = project_conversion_profile_for(path, &self.source_options)?;
+        self.language_profile = project_language_profile_for(path, &self.source_options)?;
         self.replace_sources(&sources);
         let files = sources
             .iter()
             .map(|(path, text)| HarnessSourceFile::with_path(path.clone(), text.clone()))
             .collect();
         self.metadata = CompileSession::from_sources(files)
+            .with_language_profile(self.language_profile)
             .declarations()
             .map(|declarations| declarations.metadata().clone())
             .unwrap_or_default();
@@ -254,6 +255,7 @@ impl DebugRuntime for DebugSession {
     fn load_project(&mut self) -> Result<(), CompileError> {
         let files = self.project_files()?;
         self.metadata = CompileSession::from_sources(files)
+            .with_language_profile(self.language_profile)
             .declarations()?
             .metadata()
             .clone();
@@ -273,9 +275,9 @@ impl DebugRuntime for DebugSession {
         ),
         CompileError,
     > {
-        trust_runtime::harness::project_expression_types(
+        trust_runtime::harness::expression_types_with_language(
             &self.project_files()?,
-            self.conversion_profile,
+            self.language_profile,
         )
     }
 
@@ -291,8 +293,12 @@ impl DebugRuntime for DebugSession {
         DebugSession::source_text_for_file_id(self, file_id)
     }
 
-    fn conversion_profile(&self) -> ConversionProfile {
-        self.conversion_profile
+    fn conversion_profile(&self) -> trust_runtime::stdlib::conversions::ConversionProfile {
+        self.language_profile.into()
+    }
+
+    fn language_profile(&self) -> Dialect {
+        self.language_profile
     }
 
     fn control_sources(&self) -> Vec<ControlSourceFile> {

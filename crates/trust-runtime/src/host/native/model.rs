@@ -122,6 +122,8 @@ pub(super) struct BlockTask {
 pub(super) struct Binding {
     /// The path of the variable's symbol: a global's name, or the program instance first.
     pub(super) path: Vec<SmolStr>,
+    /// Full engineering name, including any VAR_CONFIG member and array subscripts.
+    pub(super) leaf_path: SmolStr,
     pub(super) address: IoAddress,
     /// The offset of the bound leaf within the variable.
     pub(super) leaf: u32,
@@ -198,9 +200,9 @@ pub(super) struct Model<'a> {
     pub(super) stack: u32,
     /// Whether a body reads the platform's wall clock, `CURRENT_DT` (specification 44 §5.2).
     pub(super) wall_clock: bool,
-    /// The conversion rules the program is built with, its project's `vendor_profile`
-    /// (specification 07 §2.10); the image's header records them (specification 44 §5.2).
-    pub(super) conversions: crate::stdlib::conversions::ConversionProfile,
+    /// The language rules the program is built under, its project's `vendor_profile`
+    /// (specification 07 §2.10), which [`Model::conversions`] follow.
+    pub(super) language: trust_hir::Dialect,
     /// The access paths the configuration declares (`VAR_ACCESS`, IEC §6.5.2.2), which a body may
     /// name as the variables they name (specification 03 §2).
     pub(super) access: Vec<crate::harness::AccessDecl>,
@@ -309,12 +311,18 @@ impl<'a> Model<'a> {
             images,
             stack: 0,
             wall_clock: false,
-            conversions: crate::stdlib::conversions::ConversionProfile::Iec,
+            language: lowered.language,
             access: configuration.access.clone(),
             program_access: lowered.program_access.clone(),
             refused: Vec::new(),
             rust_places: std::collections::BTreeSet::new(),
         })
+    }
+
+    /// The conversion rules the program is built with: those of its language rules (specification
+    /// 07 §2.10); the image's header records them (specification 44 §5.2).
+    pub(super) fn conversions(&self) -> crate::stdlib::conversions::ConversionProfile {
+        self.language.into()
     }
 
     /// The global named `name`, compared without case.

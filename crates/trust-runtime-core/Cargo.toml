@@ -19,6 +19,7 @@ test-support = []
 wasm-module = ["dep:wasmparser"]
 
 [dependencies]
+trust-language.workspace = true
 crc32fast = { workspace = true, optional = true }
 # A chip's store of the wall clock's readings that a cycle trace records, one scan thread without
 # the standard library (specification 48 RU-59); the chip's platform provides the critical section.

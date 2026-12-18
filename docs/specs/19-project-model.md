@@ -32,9 +32,10 @@ project/
 
 ## 3. Separation of Concerns
 
-- `trust-lsp.toml` defines authoring and semantic context; its `[project]
-  vendor_profile` also selects the conversion rules with which every tool that
-  runs the project executes it (`trust-runtime build`/`check`/`run`,
+- `trust-lsp.toml` defines authoring and semantic context. Its `[project]
+  vendor_profile` selects the source language. That language determines the
+  conversion rules (IEC 61131-3 §6.6.2.5.2, Tables 22–27) used by every tool that
+  runs the project (`trust-runtime build`/`check`/`run`,
   `trust-dev test`, debug sessions, `trust-harness --project`; see
   `docs/specs/07-standard-functions.md` section 2.10)
 - `runtime.toml` defines execution and exposed control surfaces

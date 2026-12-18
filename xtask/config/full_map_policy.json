@@ -92,6 +92,14 @@
     },
     {
       "from": "trust-hir",
+      "to": "trust-language",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "HIR",
+      "rationale": "analysis consumes the common source dialect and vendor profile names (specification 07 section 2.10)"
+    },
+    {
+      "from": "trust-hir",
       "to": "verification-cases",
       "kind": "dev",
       "status": "allowed",
@@ -180,6 +188,14 @@
     },
     {
       "from": "trust-runtime",
+      "to": "trust-tia",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "runtime/engineering",
+      "rationale": "the full host projects checked application facts for Siemens migration (specification 53)"
+    },
+    {
+      "from": "trust-runtime",
       "to": "trust-plcopen",
       "kind": "normal",
       "status": "allowed",
@@ -241,6 +257,14 @@
       "status": "allowed",
       "owner": "verification",
       "rationale": "runtime tests consume the shared digest-bound verification case artifact contract"
+    },
+    {
+      "from": "trust-runtime-core",
+      "to": "trust-language",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "runtime/core",
+      "rationale": "portable conversions derive from the same source dialect without HIR or std (specification 07 section 2.10)"
     },
     {
       "from": "trust-runtime-core",
@@ -1103,6 +1127,12 @@
       "rationale": "managed and remote runtime fleet command surface"
     },
     {
+      "name": "Siemens",
+      "class": "product",
+      "owner": "runtime",
+      "rationale": "Siemens application preview"
+    },
+    {
       "name": "Plcopen",
       "class": "product",
       "owner": "runtime",
@@ -1313,6 +1343,12 @@
       "class": "infrastructure",
       "owner": "runtime CLI",
       "rationale": "shared runtime lifecycle helper used by product command modules"
+    },
+    {
+      "name": "siemens",
+      "class": "product",
+      "owner": "runtime",
+      "rationale": "Siemens command"
     },
     {
       "name": "plcopen",
@@ -1567,6 +1603,12 @@
       "class": "product",
       "owner": "runtime/communication",
       "rationale": "OPC UA trust-store management subcommands"
+    },
+    {
+      "name": "SiemensAction",
+      "class": "product",
+      "owner": "runtime",
+      "rationale": "Siemens subcommands"
     },
     {
       "name": "PlcopenAction",

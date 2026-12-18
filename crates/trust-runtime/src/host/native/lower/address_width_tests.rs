@@ -13,7 +13,7 @@ use trust_runtime_core::native::image::Target;
 use super::super::front::Front;
 use super::super::prepare::{generate, Generation};
 use crate::harness::SourceFile;
-use crate::stdlib::conversions::ConversionProfile;
+use trust_hir::Dialect;
 
 /// The POUs of every test program: a function that takes the three types, and a function block that
 /// takes one and gives a `LINT`.
@@ -78,7 +78,7 @@ const VARIABLES: &str = "
 ";
 
 /// The Rust of the project whose program has the statements `body`, generated for a computer.
-fn generated(profile: ConversionProfile, pous: &str, variables: &str, body: &str) -> String {
+fn generated(profile: Dialect, pous: &str, variables: &str, body: &str) -> String {
     let text = format!(
         "{pous}\nPROGRAM Main\nVAR\n{variables}\nEND_VAR\n{body}\nEND_PROGRAM\n\n\
          CONFIGURATION Cell\nRESOURCE Station ON PLC\n    \
@@ -88,14 +88,8 @@ fn generated(profile: ConversionProfile, pous: &str, variables: &str, body: &str
     let sources = [SourceFile::with_path("src/main.st", text.as_str())];
     let front = Front::analyze(&sources, &[], profile)
         .unwrap_or_else(|error| panic!("the test project checks: {error:?}\n{text}"));
-    let prepared = generate(
-        &front,
-        &[],
-        profile,
-        Generation::for_target(Target::X86_64),
-        false,
-    )
-    .unwrap_or_else(|error| panic!("the test project generates: {error:?}\n{text}"));
+    let prepared = generate(&front, &[], Generation::for_target(Target::X86_64), false)
+        .unwrap_or_else(|error| panic!("the test project generates: {error:?}\n{text}"));
     prepared.generated.source.clone()
 }
 
@@ -118,7 +112,7 @@ fn plain(text: &str) -> String {
 }
 
 /// Each statement of `cases` in a program of its own: the checks its generated code calls.
-fn assert_checks(profile: ConversionProfile, cases: &[(&str, &[&str])]) {
+fn assert_checks(profile: Dialect, cases: &[(&str, &[&str])]) {
     for (statement, expected) in cases {
         let source = generated(profile, POUS, VARIABLES, statement);
         assert_eq!(checks(&source), *expected, "{statement}\n{source}");
@@ -136,7 +130,7 @@ fn assert_checks(profile: ConversionProfile, cases: &[(&str, &[&str])]) {
 fn an_operators_result_is_checked_as_the_type_of_its_operands() {
     let int = &["address_int"][..];
     assert_checks(
-        ConversionProfile::Iec,
+        Dialect::Iec,
         &[
             ("a := b + c;", int),
             ("a := b - c;", int),
@@ -161,7 +155,7 @@ fn an_operators_result_is_checked_as_the_type_of_its_operands() {
     // A `__XWORD` keeps the low-order bits of an arithmetic result, which the CODESYS rules allow
     // for bit strings; its bit operators need no check.
     assert_checks(
-        ConversionProfile::Codesys,
+        Dialect::Codesys,
         &[
             ("x := y + z;", &["address_bits"]),
             ("x := y * 3;", &["address_bits"]),
@@ -183,7 +177,7 @@ fn an_assignment_is_checked_as_the_type_it_stores_into() {
     let uint = &["address_uint"][..];
     let bits = &["address_bits"][..];
     assert_checks(
-        ConversionProfile::Iec,
+        Dialect::Iec,
         &[
             ("a := big;", int),
             ("a := 5;", &[]),
@@ -214,19 +208,14 @@ fn an_assignment_is_checked_as_the_type_it_stores_into() {
 /// same on every target and is left as it is.
 #[test]
 fn a_literal_beyond_32_bits_is_checked_where_it_is_compared() {
-    let source = generated(
-        ConversionProfile::Iec,
-        POUS,
-        VARIABLES,
-        "flag := a < 4294967296;",
-    );
+    let source = generated(Dialect::Iec, POUS, VARIABLES, "flag := a < 4294967296;");
     assert_eq!(checks(&source), ["address_int"], "{source}");
     assert!(
         source.contains("lib::address_int(cx, 4294967296i64)"),
         "the literal is the one checked: {source}"
     );
     assert_checks(
-        ConversionProfile::Iec,
+        Dialect::Iec,
         &[
             ("flag := a < 5;", &[]),
             ("flag := u > 4294967295;", &[]),
@@ -242,7 +231,7 @@ fn a_literal_beyond_32_bits_is_checked_where_it_is_compared() {
 #[test]
 fn an_argument_and_an_output_are_checked_as_the_type_they_become() {
     assert_checks(
-        ConversionProfile::Iec,
+        Dialect::Iec,
         &[
             (
                 "flag := Take(big, ubig, lw);",
@@ -269,7 +258,7 @@ fn an_argument_and_an_output_are_checked_as_the_type_they_become() {
 #[test]
 fn a_conversion_into_the_type_goes_into_32_bits_by_the_projects_rules() {
     assert_checks(
-        ConversionProfile::Iec,
+        Dialect::Iec,
         &[
             ("a := TO___XINT(big);", &["address_int"]),
             ("a := LINT_TO___XINT(big);", &["address_int"]),
@@ -285,7 +274,7 @@ fn a_conversion_into_the_type_goes_into_32_bits_by_the_projects_rules() {
         ],
     );
     assert_checks(
-        ConversionProfile::Codesys,
+        Dialect::Codesys,
         &[
             ("a := TO___XINT(big);", &["address_int_cut"]),
             ("a := REAL_TO___XINT(r);", &["address_int_cut"]),
@@ -303,7 +292,7 @@ fn a_conversion_into_the_type_goes_into_32_bits_by_the_projects_rules() {
 #[test]
 fn the_bit_functions_of_an_xword_work_in_the_address_width() {
     assert_checks(
-        ConversionProfile::Iec,
+        Dialect::Iec,
         &[
             ("x := NOT y;", &["address_not"]),
             ("x := SHL(y, 3);", &["address_shl"]),
@@ -325,7 +314,7 @@ fn the_bit_functions_of_an_xword_work_in_the_address_width() {
 #[test]
 fn an_arithmetic_function_is_checked_as_the_operators_are() {
     assert_checks(
-        ConversionProfile::Iec,
+        Dialect::Iec,
         &[
             ("a := ADD(b, c);", &["address_int"]),
             ("a := SUB(b, 1);", &["address_int"]),
@@ -347,7 +336,7 @@ fn an_arithmetic_function_is_checked_as_the_operators_are() {
 #[test]
 fn a_for_loop_over_the_type_keeps_its_variable_in_the_type() {
     assert_checks(
-        ConversionProfile::Iec,
+        Dialect::Iec,
         &[
             ("FOR a := 0 TO 7 DO flag := TRUE; END_FOR", &["address_int"]),
             (
@@ -374,7 +363,7 @@ fn a_function_result_is_checked_as_the_type_it_returns() {
     let pous = format!("{POUS}{RESULTS}");
     // A function that nothing calls is not generated, so the program calls both.
     let source = generated(
-        ConversionProfile::Codesys,
+        Dialect::Codesys,
         &pous,
         VARIABLES,
         "a := Wide(big);\na := Early(big);",
@@ -407,6 +396,6 @@ u := ubig;
 x := lw;
 a := TO_LINT(d);
 FOR a := 0 TO big DO flag := TRUE; END_FOR";
-    let source = generated(ConversionProfile::Codesys, &pous, &variables, body);
+    let source = generated(Dialect::Codesys, &pous, &variables, body);
     assert_eq!(checks(&source), Vec::<&str>::new(), "{source}");
 }

@@ -36,6 +36,17 @@ what the `siemens` vendor profile changes, and what the Siemens export writes an
     `src/Main.st` holds the program, `src/Configuration.st` its task and its I/O, and
     `trust-lsp.toml` the profile, `vendor_profile = "siemens"`.
 
+    To check the declarations before exporting, run this from the example folder.
+
+    ```bash
+    trust-runtime siemens plan --project . --json
+    ```
+
+    Look for `P1` of `Main` on `Cycle` every 50,000,000 ns (50 ms) at priority 1.
+    `P1.Pulse` reads `%IX0.0` and `P1.CountNonZero` writes `%QX0.0`.
+    The preview writes no files. The expected `incomplete` status and `missing_target`
+    issue mean that the command has checked the source without assessing a TIA project.
+
 2. Read `src/Main.st`. The function block `FB_EdgeCounter` counts the rising edges of its input
     `Enable`, and names its own variables as SCL does, with `#`:
 

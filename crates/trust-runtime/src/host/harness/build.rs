@@ -24,6 +24,8 @@ use crate::stdlib::conversions::ConversionProfile;
 /// The program image's build reads them with the sources' syntax trees (specification 44 §3), and the
 /// declarations view constructs the starting values from them for the tools.
 pub(crate) struct LoweredApplication {
+    /// Language used to check these declarations and to generate their bodies.
+    pub(crate) language: Dialect,
     pub(crate) builder: RuntimeBuilder,
     pub(crate) program_defs: IndexMap<SmolStr, ProgramDef>,
     pub(crate) globals: Vec<super::compiler::GlobalInit>,
@@ -45,24 +47,24 @@ pub(crate) fn lower_application(
     sources: &[SourceFile],
     label_errors: bool,
 ) -> Result<LoweredApplication, CompileError> {
-    lower_application_with(sources, label_errors, ConversionProfile::Iec)
+    lower_application_with(sources, label_errors, Dialect::Iec)
 }
 
-/// [`lower_application`] for a project with the conversion rules `conversions`, checked under the
-/// language rules of the same vendor profile.
+/// Lower a session using the same language as its semantic checks.
 pub(crate) fn lower_application_with(
     sources: &[SourceFile],
     label_errors: bool,
-    conversions: ConversionProfile,
+    language: Dialect,
 ) -> Result<LoweredApplication, CompileError> {
-    lower_application_and_frontend(sources, label_errors, true, conversions)
+    lower_application_and_frontend(sources, label_errors, true, language)
         .map(|(lowered, _)| lowered)
 }
 
-/// The language rules of the vendor profile whose conversion rules are `conversions`: the
-/// project's `vendor_profile` selects both (specification 07 §2.10, specification 14), so a
-/// program is never checked under one profile and converted under the other.
-pub fn dialect_of(conversions: ConversionProfile) -> Dialect {
+/// Compatibility for callers supplying just the historical IEC or CODESYS
+/// conversion preset. For a project, use [`crate::native::language_profile`]
+/// directly. Conversion rules cannot identify an arbitrary source language.
+#[must_use]
+pub fn legacy_language(conversions: ConversionProfile) -> Dialect {
     match conversions {
         ConversionProfile::Iec => Dialect::Iec,
         ConversionProfile::Codesys => Dialect::Codesys,
@@ -152,23 +154,24 @@ fn analyze_source_files(
 
 /// The lowered declarations of `sources` together with the semantic model they were lowered from,
 /// which the compiled-program generator reads the statements' types and resolved names from
-/// (specification 44 §3). The POUs' statements are lowered only when `lower_bodies` is set: the
-/// compiled-program build generates them from the syntax tree.
+/// (specification 44 §3), checked under the language rules `language`. The POUs' statements are
+/// lowered only when `lower_bodies` is set: the compiled-program build generates them from the
+/// syntax tree.
 pub(crate) fn lower_application_and_frontend(
     sources: &[SourceFile],
     label_errors: bool,
     lower_bodies: bool,
-    conversions: ConversionProfile,
+    language: Dialect,
 ) -> Result<(LoweredApplication, AnalyzedSourceFiles), CompileError> {
-    let frontend = analyze_source_files(sources, label_errors, dialect_of(conversions))?;
+    let frontend = analyze_source_files(sources, label_errors, language)?;
 
     let _lowering =
         trust_hir::timing::CompilerStage::new("compiler.lower_and_initialize", sources.len());
     let mut builder = RuntimeBuilder::new();
-    // The declarations' initial values convert by the program's rules through the builder's
-    // standard library (specification 07 §2.10); a body converts by them in the generator
-    // (specification 44 §6.8).
-    builder.set_conversion_profile(conversions);
+    // The declarations' initial values convert by the conversion rules of the program's language
+    // rules through the builder's standard library (specification 07 §2.10); a body converts by
+    // them in the generator (specification 44 §6.8).
+    builder.set_conversion_profile(language.into());
     let mut statement_locations: Vec<Vec<SourceLocation>> = vec![Vec::new(); sources.len()];
     let (compile_time_consts, root_globals_per_file) =
         lower_project_types(&frontend, &mut builder, &mut statement_locations)?;
@@ -198,6 +201,7 @@ pub(crate) fn lower_application_and_frontend(
     let test_programs = test_program_names(&frontend.syntaxes)?;
     Ok((
         LoweredApplication {
+            language,
             builder,
             program_defs: lowered_programs.program_defs,
             globals: lowered_programs.globals,

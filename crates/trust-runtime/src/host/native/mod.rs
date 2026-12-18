@@ -8,6 +8,7 @@
 //! the starting memory (`init`); the toolchain compiles and links the crate (`toolchain`), the
 //! module is checked (`module`) and the image is written (`tables`).
 
+mod application;
 mod bindings;
 mod build_lock;
 pub mod bundle;
@@ -15,6 +16,7 @@ mod call_graph;
 mod cargo_build;
 mod check;
 mod classes;
+mod conversion_api;
 mod crate_graph;
 mod declared_shape;
 mod dispatch;
@@ -55,15 +57,23 @@ mod wasm;
 
 use std::path::Path;
 
+use trust_hir::Dialect;
+
 use crate::harness::SourceFile;
-use crate::stdlib::conversions::ConversionProfile;
-pub use bindings::write_bindings;
+pub use application::project_application;
+pub use bindings::write_bindings_with_language;
 pub use build_lock::{lock_project_build, BUILD_LOCK_FILE};
-pub use check::check_project;
+pub use check::check_project_with_language;
+pub use conversion_api::{
+    build_project, build_with_conversions, check_project, generate_source_with_conversions,
+    write_bindings,
+};
 pub use declared_shape::declared_shape;
 pub use run::{load, load_kept, read_wall_clock_from, HostCode};
 pub use rust_messages::{RustDiagnostic, RustSeverity};
-pub use settings::{conversion_profile, debug_hooks, settings_file_schema, signing_key_setting};
+pub use settings::{
+    conversion_profile, debug_hooks, language_profile, settings_file_schema, signing_key_setting,
+};
 pub use signing::{
     computer_trusted_keys, config_folder, create_key, project_key, read_key, sign,
     trusted_key_text, trusted_keys_in, user_key,
@@ -398,26 +408,25 @@ pub struct Build {
 ///
 /// [`NativeError`] for sources with errors or a construct the generator does not compile.
 pub fn generate_source(sources: &[SourceFile], options: &Options) -> Result<String, NativeError> {
-    generate_source_with_conversions(sources, options, ConversionProfile::Iec)
+    generate_source_with_language(sources, options, Dialect::Iec)
 }
 
-/// The generated crate of `sources` as [`generate_source`] writes it, with the conversion rules
-/// `conversions`, the project's `vendor_profile` (specification 07 §2.10).
+/// The generated crate of `sources` as [`generate_source`] writes it, with the rules of
+/// `language`, selected by the project's `vendor_profile` (specification 07 §2.10).
 ///
 /// # Errors
 ///
 /// As [`generate_source`].
-pub fn generate_source_with_conversions(
+pub fn generate_source_with_language(
     sources: &[SourceFile],
     options: &Options,
-    conversions: ConversionProfile,
+    language: trust_hir::Dialect,
 ) -> Result<String, NativeError> {
-    let front = front::Front::analyze(sources, &[], conversions)?;
-    init::check_declared_conversions(&front, conversions)?;
+    let front = front::Front::analyze(sources, &[], language)?;
+    init::check_declared_conversions(&front)?;
     let prepared = prepare::generate(
         &front,
         &[],
-        conversions,
         prepare::Generation::for_target(options.target),
         options.hooks,
     )?;
@@ -472,28 +481,21 @@ pub fn build_with_tests(
     toolchain: &Toolchain,
     work: &Path,
 ) -> Result<Build, NativeError> {
-    build_with_conversions(
-        sources,
-        tests,
-        options,
-        ConversionProfile::Iec,
-        toolchain,
-        work,
-    )
+    build_with_language(sources, tests, options, Dialect::Iec, toolchain, work)
 }
 
-/// Builds the program image of `sources` as [`build_with_tests`] does, with the conversion rules
-/// `conversions`, the project's `vendor_profile` (specification 07 §2.10), which the image's header
+/// Builds the program image of `sources` as [`build_with_tests`] does, with the rules of
+/// `language`, selected by the project's `vendor_profile` (specification 07 §2.10), which the image's header
 /// records (specification 44 §5.2).
 ///
 /// # Errors
 ///
 /// [`NativeError`] naming the step that failed.
-pub fn build_with_conversions(
+pub fn build_with_language(
     sources: &[SourceFile],
     tests: &[smol_str::SmolStr],
     options: &Options,
-    conversions: ConversionProfile,
+    language: trust_hir::Dialect,
     toolchain: &Toolchain,
     work: &Path,
 ) -> Result<Build, NativeError> {
@@ -501,7 +503,7 @@ pub fn build_with_conversions(
         sources,
         tests,
         options,
-        conversions,
+        language,
         toolchain,
         work,
         ProjectParts::default(),
@@ -599,7 +601,7 @@ struct CrateBuild {
 }
 
 /// Builds the program image of the project in folder `project` from `sources`, its Structured
-/// Text, as [`build_with_conversions`] does, with the project's Rust crate when it declares Rust
+/// Text, as [`build_with_language`] does, with the project's Rust crate when it declares Rust
 /// POUs (specification 48 §9.1): the committed declarations must be what the crate's sources
 /// declare (RU-24), and the toolchain's cargo builds the program's module with the crate (§9.3).
 /// Every project's committed heartbeats of its services must be what its `trust.toml` declares
@@ -608,13 +610,13 @@ struct CrateBuild {
 /// # Errors
 ///
 /// [`NativeError`] naming the step that failed: the crate's errors where they are, generated files
-/// that are out of date, and those of [`build_with_conversions`].
-pub fn build_project(
+/// that are out of date, and those of [`build_with_language`].
+pub fn build_project_with_language(
     project: &Path,
     sources: &[SourceFile],
     tests: &[smol_str::SmolStr],
     options: &Options,
-    conversions: ConversionProfile,
+    language: trust_hir::Dialect,
     toolchain: &Toolchain,
     work: &Path,
 ) -> Result<Build, NativeError> {
@@ -625,7 +627,7 @@ pub fn build_project(
         sources,
         tests,
         options,
-        conversions,
+        language,
         toolchain,
         work,
         ProjectParts {
@@ -693,7 +695,6 @@ fn crate_build(project: &Path, options: &Options) -> Result<Option<CrateBuild>, 
 fn write_layer_one(
     front: &front::Front,
     tests: &[smol_str::SmolStr],
-    conversions: ConversionProfile,
     options: &Options,
     generated: &emit::Generated,
     project: Option<&cargo_build::ProjectCrate>,
@@ -708,7 +709,7 @@ fn write_layer_one(
     else {
         return Ok(());
     };
-    let other = generated_as(front, tests, conversions, options.target, !options.hooks)?;
+    let other = generated_as(front, tests, options.target, !options.hooks)?;
     let other = other
         .layer_one
         .map(|other| other.module)
@@ -722,13 +723,13 @@ fn write_layer_one(
     cargo_build::write_layer_one(folder, &library)
 }
 
-/// The checked and lowered `sources` with the project's crate `krate`, when there is one: how the
-/// generated code calls its Rust POUs, builds its structures and which Structured Text it calls
-/// (specification 48 §9).
+/// The `sources` checked and lowered under the language rules `language`, with the project's crate
+/// `krate`, when there is one: how the generated code calls its Rust POUs, builds its structures
+/// and which Structured Text it calls (specification 48 §9).
 fn front_of(
     sources: &[SourceFile],
     tests: &[smol_str::SmolStr],
-    conversions: ConversionProfile,
+    language: Dialect,
     krate: Option<&rust_pous::RustCrate>,
 ) -> Result<front::Front, NativeError> {
     // The OpenOT authoring of annotated variables is compiled with the program, and a build whose
@@ -737,12 +738,12 @@ fn front_of(
     let instrumented = crate::openot_authoring::try_instrument_source_files(sources)
         .map_err(|error| NativeError::Compile(format!("OpenOT authoring: {error}")))?;
     let links = krate.map(rust_pous::links).unwrap_or_default();
-    let mut front = front::Front::analyze_with_rust(&instrumented, tests, conversions, links)?;
+    let mut front = front::Front::analyze_with_rust(&instrumented, tests, language, links)?;
     if let Some(krate) = krate {
         front.rust_structures = rust_pous::structure_paths(krate);
         front.structured_text.clone_from(&krate.structured_text);
     }
-    init::check_declared_conversions(&front, conversions)?;
+    init::check_declared_conversions(&front)?;
     Ok(front)
 }
 
@@ -751,26 +752,20 @@ fn front_of(
 fn generated_as(
     front: &front::Front,
     tests: &[smol_str::SmolStr],
-    conversions: ConversionProfile,
     target: Target,
     hooks: bool,
 ) -> Result<emit::Generated, NativeError> {
-    let prepared = prepare::generate(
-        front,
-        tests,
-        conversions,
-        prepare::Generation::for_target(target),
-        hooks,
-    )?;
-    Ok(prepared.generated)
+    let generation = prepare::Generation::for_target(target);
+    Ok(prepare::generate(front, tests, generation, hooks)?.generated)
 }
 
-/// Builds the program image of `sources`, with the Rust crate `crate_build` when there is one.
+/// Builds the program image of `sources` under the language rules `language`, with the Rust crate
+/// `crate_build` when there is one.
 fn build_sources(
     sources: &[SourceFile],
     tests: &[smol_str::SmolStr],
     options: &Options,
-    conversions: ConversionProfile,
+    language: Dialect,
     toolchain: &Toolchain,
     work: &Path,
     parts: ProjectParts,
@@ -790,18 +785,16 @@ fn build_sources(
         }) => (Some(project), Some(krate), Some((timing, root))),
         None => (None, None, None),
     };
-    let front = front_of(sources, tests, conversions, krate.as_ref())?;
+    let front = front_of(sources, tests, language, krate.as_ref())?;
     let mut prepared = prepare::generate(
         &front,
         tests,
-        conversions,
         prepare::Generation::for_target(options.target),
         options.hooks,
     )?;
     write_layer_one(
         &front,
         tests,
-        conversions,
         options,
         &prepared.generated,
         project.as_ref(),
@@ -984,7 +977,7 @@ fn image_writer(
     // A program that reads the wall clock needs a device that has one (§5.2).
     writer.wall_clock = model.wall_clock;
     // The conversion rules the program was built with, which a running program keeps (§5.2).
-    writer.conversion_profile = model.conversions;
+    writer.conversion_profile = model.conversions();
     writer.build_time = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());

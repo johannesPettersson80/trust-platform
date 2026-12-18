@@ -401,7 +401,7 @@ pub(super) fn start_simulator(
     let sources = session
         .launch_sources(&program)
         .expect("the project's sources");
-    let image = super::simulator::build_image(root, &sources, session.conversion_profile())
+    let image = super::simulator::build_image(root, &sources, session.language_profile())
         .expect("the project builds");
     let simulator =
         super::simulator::Simulator::start(image, &program, root, &session, endpoint, auth_token)
@@ -567,7 +567,7 @@ mod display_read_tests {
         let image = super::super::simulator::build_image(
             &root,
             &sources,
-            crate::runtime::DebugRuntime::conversion_profile(&session),
+            crate::runtime::DebugRuntime::language_profile(&session),
         )
         .unwrap();
         let (sender, receiver) = std::sync::mpsc::channel();
