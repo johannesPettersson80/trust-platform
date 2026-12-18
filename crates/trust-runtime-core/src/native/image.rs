@@ -12,6 +12,7 @@
 //! (specification 44 §10.2, steps 2, 3 and 5); neither copies or allocates.
 
 mod crates;
+mod families;
 mod records;
 mod rust_pous;
 mod services;
@@ -28,6 +29,7 @@ use crate::error::RuntimeError;
 use crate::stdlib::conversions::ConversionProfile;
 
 pub use crates::{CrateRecord, CrateSource};
+pub use families::{FamilyRecord, InstanceRecord, KindRecord};
 pub use records::{
     type_kind, AreaRecord, EntryKind, EntryRecord, FileRecord, IoBindRecord, MemberDetail,
     MemoryFigure, Record, RetainRecord, StmtRecord, SymbolRecord, TaskRecord, TypeRecord,
@@ -117,6 +119,12 @@ pub enum SectionId {
     /// The services that may write variables, with the paths of those variables, optional, before
     /// the signature (specification 44 §5.14).
     Services = 19,
+    /// The family table of library code (§8.11, NX-23).
+    Families = 20,
+    /// The kinds of the block families (§8.11, NX-24).
+    Kinds = 21,
+    /// The instances of the block families (§8.11, NX-24).
+    Instances = 22,
 }
 
 /// The number of sections an image can have.
@@ -124,7 +132,7 @@ const SECTION_KINDS: usize = SectionId::ALL.len();
 
 impl SectionId {
     /// Every section, in the order of their ids.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 22] = [
         Self::Code,
         Self::Rodata,
         Self::Entry,
@@ -144,6 +152,9 @@ impl SectionId {
         Self::Crates,
         Self::RustPous,
         Self::Services,
+        Self::Families,
+        Self::Kinds,
+        Self::Instances,
     ];
 
     /// The section numbered `raw`.
@@ -157,7 +168,14 @@ impl SectionId {
     pub fn required(self) -> bool {
         !matches!(
             self,
-            Self::Source | Self::Sign | Self::Crates | Self::RustPous | Self::Services
+            Self::Source
+                | Self::Sign
+                | Self::Crates
+                | Self::RustPous
+                | Self::Services
+                | Self::Families
+                | Self::Kinds
+                | Self::Instances
         )
     }
 
@@ -184,6 +202,9 @@ impl SectionId {
             Self::Crates => "CRATES",
             Self::RustPous => "RUSTPOUS",
             Self::Services => "SERVICES",
+            Self::Families => "FAMILIES",
+            Self::Kinds => "KINDS",
+            Self::Instances => "INSTANCES",
         }
     }
 
@@ -894,6 +915,7 @@ impl<'a> Image<'a> {
         self.check_crates()?;
         self.check_rust_pous()?;
         self.check_services()?;
+        self.check_families()?;
         if self.section_bytes(SectionId::MemFig).len() < MemoryFigure::BYTES {
             return Err(ImageError::Table(SectionId::MemFig));
         }

@@ -623,10 +623,40 @@ fn class_detail<'i>(
 pub fn type_base(image: &Image<'_>, type_index: u32) -> Result<Option<u32>, RuntimeError> {
     let types = Types::of(image)?;
     let (_, record) = unaliased(&types, type_index)?;
+    class_base(&types, &record)
+}
+
+/// The type that the function block's or class's record `record` names as its base (§5.8), read in
+/// place, its list of interfaces inside the type table and each of their names a string of the
+/// pool; `None` for another type and for a block without a base. The base may be an alias.
+///
+/// # Errors
+///
+/// [`RuntimeError::InvalidBundle`] for a detail outside the type table or an interface's name
+/// outside the string pool.
+pub(crate) fn class_base(
+    types: &Types<'_>,
+    record: &TypeRecord,
+) -> Result<Option<u32>, RuntimeError> {
     if !matches!(record.kind, kind::FUNCTION_BLOCK | kind::CLASS) {
         return Ok(None);
     }
-    let (base, _) = class_detail(&types, &record)?;
+    let at = usize::try_from(record.count)
+        .ok()
+        .and_then(|members| members.checked_mul(super::image::MEMBER_BYTES))
+        .ok_or(RuntimeError::Overflow)?;
+    let head = types.detail(record, at.checked_add(8).ok_or(RuntimeError::Overflow)?)?;
+    let word = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+    let count = usize::try_from(word(at + 4)).map_err(|_| RuntimeError::Overflow)?;
+    let length = count
+        .checked_mul(4)
+        .and_then(|names| names.checked_add(at + 8))
+        .ok_or(RuntimeError::Overflow)?;
+    let all = types.detail(record, length)?;
+    for name in all[at + 8..].as_chunks::<4>().0 {
+        types.string(u32::from_le_bytes(*name))?;
+    }
+    let base = word(at);
     Ok((base != NONE).then_some(base))
 }
 

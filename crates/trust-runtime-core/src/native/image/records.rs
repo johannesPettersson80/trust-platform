@@ -73,6 +73,13 @@ pub enum EntryKind {
     /// The start of the new program of an online change: the cold-init entry's reference
     /// initializers without its `FB_init` calls (specification 44 §12.3).
     ChangeStart = 9,
+    /// The exchange of a block family, whose index is the family's in `FAMILIES` (specification 44
+    /// §8.11, NX-26).
+    LibraryExchange = 10,
+    /// The operation of a block family, on the communication worker (NX-27).
+    LibraryOperation = 11,
+    /// The lifecycle of a block family: Stop, Retire and Convert (NX-29).
+    LibraryLifecycle = 12,
 }
 
 impl EntryKind {
@@ -89,6 +96,9 @@ impl EntryKind {
             Self::ChangeInit,
             Self::ChangeReinit,
             Self::ChangeStart,
+            Self::LibraryExchange,
+            Self::LibraryOperation,
+            Self::LibraryLifecycle,
         ]
         .into_iter()
         .find(|kind| *kind as u32 == raw)
