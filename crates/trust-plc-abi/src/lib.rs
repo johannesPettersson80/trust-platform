@@ -4,7 +4,9 @@
 //! every device runs. This crate is what the two share: the context the kernel fills before it calls
 //! an entry point ([`Cx`]), the memory areas a program reads and writes ([`Area`]), the faults a
 //! program ends a scan with ([`FaultCode`]), the layout of a reference ([`RefValue`]) and of a
-//! string ([`Str`], [`WStr`]), and the functions a scan may call in the kernel ([`KernelApi`]).
+//! string ([`Str`], [`WStr`]), and the functions a scan may call in the kernel ([`KernelApi`]). Its
+//! [`library`] module is the interface of library code, the code of the block families that a
+//! program instantiates (specification 44 §8.11).
 //!
 //! The crate is compiled into every module (the [`module`] side) and into every kernel (the
 //! [`kernel`] side). It is the only crate of a module with `unsafe` code: the casts between the
@@ -117,6 +119,9 @@ pub type WallClockFn = abi_fn!(*mut Cx, *mut i64 => u32);
 /// of a Rust POU (specification 44 §8.2; specification 48 RU-49): nanoseconds from an origin the
 /// kernel chooses, which no change of the wall clock moves, go to `out`. It returns 0.
 pub type ClockFn = abi_fn!(*mut Cx, *mut i64 => u32);
+
+// After `abi_fn!`, which its function types use.
+pub mod library;
 
 /// The functions a scan may call in the kernel (specification 44 §8.2). Everything else a program
 /// needs, its time, inputs, outputs and variables, is memory that the kernel prepared before the
@@ -242,6 +247,9 @@ pub struct Frame {
     /// The instance the POU runs on; null for a function.
     pub instance: *const u8,
 }
+
+#[cfg(test)]
+mod library_tests;
 
 #[cfg(test)]
 mod tests;
