@@ -1,0 +1,62 @@
+//! Ordered declaration facts shared by the engineering host and the TIA target.
+
+use serde::{Deserialize, Serialize};
+
+/// A reader must recognize the wire version before interpreting any facts.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Version {
+    #[serde(rename = "1")]
+    V1,
+}
+
+/// The application as declared, before any deployment override or target mapping.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Application {
+    pub version: Version,
+    pub source_hash: [u8; 32],
+    pub vendor_profile: String,
+    pub conversion_profile: String,
+    pub configuration: Option<String>,
+    pub resource: Option<String>,
+    pub instances: Vec<Instance>,
+    pub tasks: Vec<Task>,
+    pub background: Vec<String>,
+    pub bindings: Vec<Binding>,
+}
+
+/// A program declaration can have multiple independently stateful roots.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Instance {
+    pub name: String,
+    pub program: String,
+}
+
+/// Activation runs these programs in order, then the separately assigned function blocks.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    pub name: String,
+    pub interval_ns: u64,
+    pub priority: u32,
+    pub single: Option<String>,
+    pub programs: Vec<String>,
+    pub blocks: Vec<String>,
+}
+
+/// IEC process-image area, independent of the compiler's internal memory layout.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Area {
+    Input,
+    Output,
+    Memory,
+}
+
+/// One resolved leaf. The full IEC address retains its size and any hierarchical path.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Binding {
+    pub path: String,
+    pub area: Area,
+    pub address: String,
+    pub byte: u32,
+    pub bit: Option<u8>,
+}
