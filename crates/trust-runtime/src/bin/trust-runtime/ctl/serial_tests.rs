@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use trust_runtime_client::ByteStream;
 
@@ -80,12 +81,14 @@ fn the_cli_accepts_a_serial_endpoint() {
         Some("secret".to_string()),
     )
     .unwrap_or_else(|error| panic!("a serial endpoint resolves: {error:#}"));
-    assert!(
-        matches!(
-            &target.endpoint,
-            CtlEndpoint::Serial(ClientEndpoint::Serial(port)) if port == "/dev/ttyACM0"
-        ),
+    assert_eq!(
+        target.endpoint,
+        trust_runtime_client::ControlEndpoint::Serial("/dev/ttyACM0".to_string()),
         "a serial endpoint stays a serial target"
+    );
+    assert!(
+        target.local.is_none(),
+        "a chip is not the project's runtime"
     );
     assert_eq!(target.auth_token.as_deref(), Some("secret"));
 }
@@ -165,7 +168,8 @@ fn ctl_over_a_serial_stream_sends_the_actions_request_and_returns_the_whole_resp
     };
     let request = build_request(&action, Some("secret"));
 
-    let response = exchange_with(&mut client, &request)
+    let response = client
+        .send(&request)
         .unwrap_or_else(|error| panic!("the chip answers the write: {error:#}"));
 
     assert_eq!(
@@ -237,7 +241,7 @@ fn ctl_over_a_serial_stream_refuses_a_response_without_the_requests_id() {
     let mut client = ControlClient::from_stream(stream, None);
     let request = build_request(&ControlAction::Health, None);
 
-    let Err(error) = exchange_with(&mut client, &request) else {
+    let Err(error) = client.send(&request) else {
         panic!("an answer without an id is a protocol failure");
     };
 
@@ -280,17 +284,30 @@ fn a_tcp_endpoint_on_another_host_is_reached_through_the_shared_client() {
     // Wrong behaviour: a chip's address refused as `tcp endpoint must be loopback`, which leaves a
     // chip on the network unreachable from `ctl`, or a computer's own loopback socket sent through
     // the chip's client with its longer waits.
-    match CtlEndpoint::parse("tcp://192.168.4.23:9901").expect("a chip's endpoint parses") {
-        CtlEndpoint::Network(ClientEndpoint::Tcp(host)) => assert_eq!(host, "192.168.4.23:9901"),
-        other => panic!("a chip on the network is reached through the client: {other:?}"),
+    let resolved = |text: &str| resolve_control_target(None, Some(text.to_string()), None);
+    for (text, host) in [
+        ("tcp://192.168.4.23:9901", "192.168.4.23:9901"),
+        ("tcp://bench-c6.local:9901", "bench-c6.local:9901"),
+    ] {
+        let target = resolved(text).unwrap_or_else(|error| panic!("{text}: {error:#}"));
+        assert_eq!(
+            target.endpoint,
+            trust_runtime_client::ControlEndpoint::Tcp(host.to_string())
+        );
+        assert!(
+            target.local.is_none(),
+            "{text} is reached through the client"
+        );
+        assert_eq!(target.endpoint.waits().1, std::time::Duration::from_secs(5));
     }
-    match CtlEndpoint::parse("tcp://bench-c6.local:9901").expect("a host name parses") {
-        CtlEndpoint::Network(ClientEndpoint::Tcp(host)) => assert_eq!(host, "bench-c6.local:9901"),
-        other => panic!("a host name is reached through the client: {other:?}"),
-    }
-    assert!(matches!(
-        CtlEndpoint::parse("tcp://127.0.0.1:9901").expect("a loopback endpoint parses"),
-        CtlEndpoint::Socket(ControlEndpoint::Tcp(_))
-    ));
-    assert!(CtlEndpoint::parse("tcp://").is_err());
+    let loopback = resolved("tcp://127.0.0.1:9901").expect("a loopback endpoint parses");
+    assert!(
+        loopback.local.is_some(),
+        "a loopback socket is this computer's"
+    );
+    assert_eq!(
+        loopback.endpoint.waits().1,
+        std::time::Duration::from_millis(750)
+    );
+    assert!(resolved("tcp://").is_err());
 }

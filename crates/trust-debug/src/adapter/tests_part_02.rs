@@ -97,7 +97,7 @@ fn attach_set_expression_forwards_remote_io_force_and_release() {
     let mut adapter = DebugAdapter::new(DebugSession::new());
     adapter.remote_session = Some(
         super::super::remote::RemoteSession::connect(
-            super::super::remote::RemoteEndpoint::Tcp(addr),
+            super::super::remote::RemoteEndpoint::Tcp(addr.to_string()),
             Some("token".to_string()),
         )
         .expect("remote session should connect"),
@@ -188,7 +188,7 @@ fn attach_st_io_force_and_release_forward_remote_io_force_and_release() {
     let mut adapter = DebugAdapter::new(DebugSession::new());
     adapter.remote_session = Some(
         super::super::remote::RemoteSession::connect(
-            super::super::remote::RemoteEndpoint::Tcp(addr),
+            super::super::remote::RemoteEndpoint::Tcp(addr.to_string()),
             Some("token".to_string()),
         )
         .expect("remote session should connect"),

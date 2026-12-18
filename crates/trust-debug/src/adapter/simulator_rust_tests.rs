@@ -211,8 +211,11 @@ fn a_launch_builds_the_projects_rust_crate_and_runs_its_pous() {
         .expect("the program runs compiled")
         .control_server()
         .tcp_addr();
-    let mut client = RemoteSession::connect(RemoteEndpoint::Tcp(addr), Some(TOKEN.to_string()))
-        .expect("connect");
+    let mut client = RemoteSession::connect(
+        RemoteEndpoint::Tcp(addr.to_string()),
+        Some(TOKEN.to_string()),
+    )
+    .expect("connect");
     // The first launch compiles the SDK, so the hold may take a while on a slow computer.
     let deadline = Instant::now() + WallDuration::from_secs(60);
     while !client.debug_state().expect("debug.state").paused {
@@ -409,8 +412,11 @@ fn a_launch_of_a_rust_first_project_runs_its_crate_and_takes_its_inputs() {
         .expect("the program runs compiled")
         .control_server()
         .tcp_addr();
-    let mut client = RemoteSession::connect(RemoteEndpoint::Tcp(addr), Some(TOKEN.to_string()))
-        .expect("connect");
+    let mut client = RemoteSession::connect(
+        RemoteEndpoint::Tcp(addr.to_string()),
+        Some(TOKEN.to_string()),
+    )
+    .expect("connect");
     // The first launch compiles the SDK, so the first scan may take a while on a slow computer.
     wait_for_output(&mut client, "%QX0.2", WallDuration::from_secs(60));
     assert!(

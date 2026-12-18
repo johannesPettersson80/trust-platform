@@ -6,10 +6,10 @@
 use anyhow::Context;
 use serde_json::{json, Value as Json};
 
-use super::{ensure_control_response_ok, send_request, ResolvedControlTarget};
+use super::{ensure_control_response_ok, send_request, ClientTarget};
 
 /// Sends the writes of `assignments` to `target` and prints the reply.
-pub(super) fn run(target: &ResolvedControlTarget, assignments: &[String]) -> anyhow::Result<()> {
+pub(super) fn run(target: &ClientTarget, assignments: &[String]) -> anyhow::Result<()> {
     let writes = assignments
         .iter()
         .map(|text| assignment(text))
@@ -20,7 +20,7 @@ pub(super) fn run(target: &ResolvedControlTarget, assignments: &[String]) -> any
         "auth": target.auth_token.as_deref(),
         "params": { "writes": writes },
     });
-    let response = send_request(&target.endpoint, &request)?;
+    let response = send_request(target, &request)?;
     ensure_control_response_ok(&response)?;
     outln!("{}", serde_json::to_string(&response)?);
     Ok(())

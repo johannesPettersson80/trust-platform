@@ -8,22 +8,27 @@ use crate::protocol::{AttachArguments, Breakpoint, BreakpointEventBody};
 use serde_json::json;
 use std::io::{BufRead, Write};
 use std::net::{SocketAddr, TcpListener};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 /// A runtime's control endpoint that answers every connection, as a runtime serves the adapter's
 /// requests and its stop poller: `debug.state` (running), `debug.stops` (none) and
 /// `breakpoints.set`, which resolves each zero-based line up to 20 to itself at column 0 and skips
 /// a later one, as a runtime skips a line after the file's last statement. It records every
 /// request.
-fn spawn_runtime() -> (SocketAddr, Arc<Mutex<Vec<Value>>>) {
+fn spawn_runtime() -> (SocketAddr, Arc<Mutex<Vec<Value>>>, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("address");
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&requests);
+    let connections = Arc::new(AtomicUsize::new(0));
+    let accepted = Arc::clone(&connections);
     thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { return };
+            accepted.fetch_add(1, Ordering::SeqCst);
             let seen = Arc::clone(&seen);
             thread::spawn(move || {
                 let mut writer = stream.try_clone().expect("clone stream");
@@ -56,7 +61,7 @@ fn spawn_runtime() -> (SocketAddr, Arc<Mutex<Vec<Value>>>) {
             });
         }
     });
-    (addr, requests)
+    (addr, requests, connections)
 }
 
 fn request(seq: u32, command: &str, arguments: Value) -> Request<Value> {
@@ -121,7 +126,7 @@ fn breakpoints_set_while_an_attach_is_pending_reach_the_runtime_once_it_connects
     // id 2 is verified at line 12, column 1, and id 1 is unverified with `no statement at or
     // after this line`. Catches breakpoints dropped by the attach, events without the pending
     // answer's ids, a line sent one-based, and a skipped line given another breakpoint's result.
-    let (addr, requests) = spawn_runtime();
+    let (addr, requests, _) = spawn_runtime();
     let mut adapter = DebugAdapter::new(crate::DebugSession::new());
     let initialized = adapter.dispatch_request(request(1, "initialize", json!({})));
     assert_eq!(initialized.responses.len(), 1);
@@ -195,4 +200,53 @@ fn breakpoints_set_while_an_attach_is_pending_reach_the_runtime_once_it_connects
         .map(|request| request["params"].clone())
         .collect();
     assert_eq!(sets, [json!({"source": PATH, "lines": [11, 29]})]);
+}
+
+#[test]
+fn an_attach_polls_its_runtime_on_its_own_connection() {
+    // Specification 11, 6.8.0b: a runtime that serves one client at a time, as a chip does on its
+    // serial port or on its network link, answers the debugger only on the connection that the
+    // attach holds, so the stop poller (`debug.stops`) and the I/O poller (`io.read`) ask on that
+    // connection. The attach asks `debug.stops` once itself, so a second one is the poller's.
+    // Wrong behaviour: a poller that opens a connection of its own, which such a runtime refuses,
+    // so that breakpoint stops and live I/O are lost after a successful attach.
+    let (addr, requests, connections) = spawn_runtime();
+    let mut adapter = DebugAdapter::new(crate::DebugSession::new());
+    adapter.dap_writer = Some(Arc::new(Mutex::new(std::io::BufWriter::new(
+        std::io::stdout(),
+    ))));
+    adapter.dispatch_request(request(1, "initialize", json!({})));
+    let attach = AttachArguments {
+        additional: [("endpoint".to_string(), json!(format!("tcp://{addr}")))]
+            .into_iter()
+            .collect(),
+    };
+    adapter.dispatch_request(request(
+        2,
+        "attach",
+        serde_json::to_value(attach).expect("attach arguments"),
+    ));
+    adapter.dispatch_request(request(3, "configurationDone", json!({})));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let polled = |kind: &str| {
+        requests
+            .lock()
+            .expect("requests")
+            .iter()
+            .filter(|request| request["type"] == kind)
+            .count()
+    };
+    while !(polled("debug.stops") >= 2 && polled("io.read") >= 1) {
+        assert!(
+            Instant::now() < deadline,
+            "the pollers asked nothing within 10 s"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    adapter.stop_remote_polling();
+    assert_eq!(
+        connections.load(Ordering::SeqCst),
+        1,
+        "the attach and both pollers share one connection"
+    );
 }

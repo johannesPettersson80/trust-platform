@@ -101,7 +101,7 @@ fn scripted_client(
                 .expect("write command response");
         }
     });
-    let client = ControlClient::connect(ControlEndpoint::Tcp(address), None)
+    let client = super::super::client::connect_to(crate::control::ControlEndpoint::Tcp(address))
         .expect("connect command client");
     (client, requests, server)
 }

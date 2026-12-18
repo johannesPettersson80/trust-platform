@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use trust_runtime::control::ControlEndpoint;
+use trust_runtime_client::ControlEndpoint;
 
 use super::decode;
 use crate::state::ServerState;
@@ -40,15 +40,35 @@ pub(super) fn answer(state: &ServerState, argument: Value) -> Result<Value, Stri
     let endpoint = endpoint
         .map(|text| text.trim().to_string())
         .filter(|text| !text.is_empty());
-    if let Some(text) = &endpoint {
-        ControlEndpoint::parse(text)
-            .map_err(|error| format!("{text} is not a control endpoint: {error}"))?;
+    if let Some(text) = &endpoint
+        && !is_control_endpoint(text)
+    {
+        return Err(format!(
+            "{text} is not a control endpoint (tcp:// or tls:// with a host and a port, serial:// \
+             with a port, or unix:// with a path)"
+        ));
     }
     state
         .simulator_controls()
         .attached()
         .record(folder, session.trim(), endpoint);
     Ok(json!({ "ok": true }))
+}
+
+/// Whether `text` names an endpoint that the one control client reaches (specification 11, 6.8.0a
+/// and 6.8.0b): an endpoint that the runtime reads, a relative `unix://` path included; a `tcp://`
+/// or `tls://` endpoint with a host and a port, a host name included; or a `serial://` port.
+fn is_control_endpoint(text: &str) -> bool {
+    if trust_runtime::control::ControlEndpoint::parse(text).is_ok() {
+        return true;
+    }
+    match ControlEndpoint::parse(text) {
+        Some(endpoint @ (ControlEndpoint::Tcp(_) | ControlEndpoint::Tls(_))) => {
+            endpoint.host_and_port().is_some()
+        }
+        Some(ControlEndpoint::Serial(port)) => !port.is_empty(),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
