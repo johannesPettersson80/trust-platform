@@ -202,6 +202,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             breakpoints,
             armed: false,
             scanning: false,
+            holds_outputs: false,
             rust_times,
             rust_reported: None,
             inputs,

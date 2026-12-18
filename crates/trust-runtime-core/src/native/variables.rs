@@ -6,17 +6,17 @@ use alloc::format;
 use alloc::vec;
 use core::fmt;
 
-use super::image::{Image, SymbolRecord, NONE, SYMBOL_PROGRAM};
+use super::image::{Image, SymbolRecord, BIND_TIME_MILLIS, NONE, SYMBOL_PROGRAM};
 use super::literal;
 use super::memory::{
     member_symbol, read_place, read_place_bytes, retained_place, symbol_place, type_name,
     write_by_symbol, write_place, Place, ProgramMemory,
 };
-use super::program::{slot, Binding, ModuleCode, NativeProgram};
+use super::program::{slot, whole_millis, Binding, ModuleCode, NativeProgram};
 use super::reflect::{
     is_instance_type, path_of, resolve_for_write, resolve_path, symbol_constant, Located, PathError,
 };
-use super::values::damaged;
+use super::values::{damaged, Types};
 use smol_str::SmolStr;
 
 use crate::error::RuntimeError;
@@ -148,28 +148,43 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         }
     }
 
-    /// Writes the variable at `place` out to each input or marker image that binds it, where the
-    /// next sample reads it (specification 44 §5.6, §13.3): the input image the drivers fill, the
-    /// marker area, or its slot of the hierarchical image. The sample, which copies such a variable
-    /// in from its address before the tasks run, then hands the program the value a write or a
-    /// force gave it, until a driver's input read replaces an input. A place that no input or
-    /// marker binding holds is left as it is.
+    /// Writes the variable of type `type_index` at `place` out to each input or marker image that
+    /// binds it, where the next sample reads it (specification 44 §5.6, §13.3): the input image the
+    /// drivers fill, the marker area, or its slot of the hierarchical image, at every bound leaf of
+    /// it, such as each backing byte of a `STRUCT OVERLAP` member, and of a `BOOL` member that takes
+    /// one bit of its byte (§5.8) that bit alone, so that the other bits of the address keep what
+    /// the variables bound there gave them. The sample, which copies such a
+    /// variable in from its address before the tasks run, then hands the program the value a write
+    /// or a force gave it, until a driver's input read replaces an input. While the outputs are
+    /// held after the scan ([`ProgramMemory::hold_outputs`]), the variable is written out to each
+    /// output and marker that binds it instead, and its inputs keep what the inputs and their
+    /// forces gave the scan. A place that no such binding holds is left as it is.
     ///
     /// # Errors
     ///
-    /// [`RuntimeError::Overflow`] for a `TIME` that whole unsigned 32-bit milliseconds cannot
-    /// hold: its image keeps its bytes, and the variable takes back the value they hold, as the
-    /// next sample would give it, so that the refused write leaves the variable as its address has
-    /// it.
-    pub fn hold_bound(&mut self, place: Place) -> Result<(), RuntimeError> {
+    /// [`RuntimeError::Overflow`] for a `TIME` bound to an input or a marker that whole unsigned
+    /// 32-bit milliseconds cannot hold, whether the outputs are held or not: no binding is written
+    /// out, and every such `TIME` the hold
+    /// covers takes back the value its image holds, as the next sample would give it, so that the
+    /// refused write leaves those variables as their addresses have them. A `TIME` bound to an
+    /// output that they cannot hold is not written out, and its output keeps what the scan
+    /// published.
+    pub fn hold_bound(&mut self, place: Place, type_index: u32) -> Result<(), RuntimeError> {
         let Place::Area { area, offset } = place else {
             return Ok(());
         };
-        self.hold_bound_bytes(area, offset, 1)
+        let (size, bit) = {
+            let image = self.image();
+            let types = Types::of(&image)?;
+            let record = types.get(type_index)?;
+            (record.size, types.bit(&record)?)
+        };
+        self.hold_leaves(area, offset, size.max(1), bit)
     }
 
     /// Writes the variables bound among the `length` bytes from `offset` of area `area` out to
-    /// their input or marker images, as [`Self::hold_bound`] writes one variable's: each bound leaf
+    /// their input or marker images, and to their outputs while the outputs are held, as
+    /// [`Self::hold_bound`] writes one variable's: each bound leaf
     /// that starts among them, such as each element of a located `ARRAY OF BYTE` (specification
     /// 49 §2 item 5).
     ///
@@ -182,20 +197,82 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         offset: u32,
         length: u32,
     ) -> Result<(), RuntimeError> {
+        self.hold_leaves(area, offset, length, None)
+    }
+
+    /// Writes the leaves bound among the `length` bytes from `offset` of area `area` out, as
+    /// [`Self::hold_bound`] describes: of each, bit `bit` of its first byte alone when `bit` is
+    /// given, the bit a `BOOL` member of a `STRUCT OVERLAP` takes, else the whole leaf.
+    fn hold_leaves(
+        &mut self,
+        area: u8,
+        offset: u32,
+        length: u32,
+        bit: Option<u8>,
+    ) -> Result<(), RuntimeError> {
         let bytes = offset..offset.saturating_add(length);
-        // By index: holding allocates nothing, as the sample does.
+        // A `TIME` at an input or a marker that its address cannot hold refuses the hold before
+        // any binding is written out, whether the outputs are held or not. By index: holding
+        // allocates nothing, as the sample does.
+        let refused = self.bindings.iter().any(|binding| {
+            binding.image != 2
+                && Self::covers(binding, area, &bytes)
+                && self.exceeds_millis(binding)
+        });
+        if refused {
+            for index in 0..self.bindings.len() {
+                let binding = self.bindings[index];
+                if binding.image != 2
+                    && binding.codec == BIND_TIME_MILLIS
+                    && Self::covers(&binding, area, &bytes)
+                {
+                    self.resample_millis(binding);
+                }
+            }
+            return Err(RuntimeError::Overflow);
+        }
         for index in 0..self.bindings.len() {
             let binding = self.bindings[index];
-            if binding.image != 2
-                && binding.area == area
-                && bytes.contains(&binding.offset)
-                && let Err(error) = self.publish_binding(binding)
-            {
-                self.resample_millis(binding);
-                return Err(error);
+            // An output that cannot hold its `TIME` keeps what the scan published.
+            if !self.holds(&binding, area, &bytes) || self.exceeds_millis(&binding) {
+                continue;
+            }
+            match bit {
+                Some(bit) if binding.width > 0 => self.publish_bit(binding, bit),
+                _ => self.publish_binding(binding)?,
+            }
+            // A held output reaches the output image, which the scan has published.
+            if binding.image == 2 && !binding.hierarchical {
+                self.output_binding_to_image(&binding);
             }
         }
         Ok(())
+    }
+
+    /// Whether a hold of the bytes `bytes` of area `area` writes `binding` out: a binding of a leaf
+    /// among them, an input or a marker, or, while the outputs are held after the scan, an output or
+    /// a marker.
+    fn holds(&self, binding: &Binding, area: u8, bytes: &core::ops::Range<u32>) -> bool {
+        let image = match binding.image {
+            1 => !self.holds_outputs,
+            2 => self.holds_outputs,
+            _ => true,
+        };
+        image && Self::covers(binding, area, bytes)
+    }
+
+    /// Whether `binding` binds a leaf that starts among the bytes `bytes` of area `area`.
+    fn covers(binding: &Binding, area: u8, bytes: &core::ops::Range<u32>) -> bool {
+        binding.area == area && bytes.contains(&binding.offset)
+    }
+
+    /// Whether `binding` binds a `TIME` in whole milliseconds that whole unsigned 32-bit
+    /// milliseconds cannot hold, which its publication would refuse.
+    fn exceeds_millis(&self, binding: &Binding) -> bool {
+        let mut nanos = [0u8; 8];
+        binding.codec == BIND_TIME_MILLIS
+            && self.read(binding.area, binding.offset as usize, &mut nanos)
+            && whole_millis(i64::from_le_bytes(nanos)).is_none()
     }
 
     /// Copies the whole milliseconds of the image of `binding` back into its `TIME` variable, as the
@@ -365,6 +442,13 @@ pub trait CompiledVariables {
     ///
     /// The error of a value the place's type refuses.
     fn write_located(&mut self, at: &Located, value: &Value) -> Result<(), RuntimeError>;
+
+    /// Holds the outputs while `hold` is true, as [`ProgramMemory::hold_outputs`] does: Live
+    /// Values hold them while they apply the variable forces after the scan. The default, a program
+    /// without outputs, holds nothing.
+    fn hold_outputs(&mut self, hold: bool) {
+        let _ = hold;
+    }
 }
 
 /// The bytes that a write of `value` gives the flat process image at `address` (specification 48
@@ -403,12 +487,16 @@ impl<C: ModuleCode> ProgramMemory for NativeProgram<'_, C> {
         self.write_address(address, value)
     }
 
-    fn hold_bound(&mut self, place: Place) -> Result<(), RuntimeError> {
-        NativeProgram::hold_bound(self, place)
+    fn hold_bound(&mut self, place: Place, type_index: u32) -> Result<(), RuntimeError> {
+        NativeProgram::hold_bound(self, place, type_index)
     }
 
     fn hold_bound_bytes(&mut self, area: u8, offset: u32, length: u32) -> Result<(), RuntimeError> {
         NativeProgram::hold_bound_bytes(self, area, offset, length)
+    }
+
+    fn hold_outputs(&mut self, hold: bool) {
+        self.holds_outputs = hold;
     }
 }
 
@@ -499,6 +587,10 @@ impl<M: ProgramMemory + ?Sized> CompiledVariables for M {
     fn write_located(&mut self, at: &Located, value: &Value) -> Result<(), RuntimeError> {
         write_admitted(self, at.place, at.type_index, value)
     }
+
+    fn hold_outputs(&mut self, hold: bool) {
+        ProgramMemory::hold_outputs(self, hold);
+    }
 }
 
 /// What a named write reaches: a variable the symbol table names, which is written through its
@@ -545,13 +637,17 @@ fn write_symbol_admitted<M: ProgramMemory + ?Sized>(
     index: u32,
     value: &Value,
 ) -> Result<(), RuntimeError> {
-    let (place, typed) = {
+    let (place, type_index, typed) = {
         let image = memory.image();
         let (place, type_index) = symbol_place(&image, index)?;
-        (place, literal::for_variable(&image, type_index, value)?)
+        (
+            place,
+            type_index,
+            literal::for_variable(&image, type_index, value)?,
+        )
     };
     write_by_symbol(memory, index, typed.as_ref().unwrap_or(value))?;
-    memory.hold_bound(place)
+    memory.hold_bound(place, type_index)
 }
 
 /// Writes `value`, an integer literal typed for the variable first, at `place`, and holds the
@@ -568,7 +664,7 @@ fn write_admitted<M: ProgramMemory + ?Sized>(
         Some(typed) => write_place(memory, place, type_index, &typed)?,
         None => write_place(memory, place, type_index, value)?,
     }
-    memory.hold_bound(place)
+    memory.hold_bound(place, type_index)
 }
 
 /// The boundaries of a compiled program's scan at which Live Values reach its variables
@@ -584,8 +680,10 @@ pub enum CompiledAccessPoint {
     /// input, and a forced variable that the program binds to an input or a marker address, hold
     /// over the physical input.
     AfterInputs,
-    /// After the scan, before the outputs reach the drivers and the snapshot: the forces of the
-    /// output image.
+    /// After the scan, before the outputs reach the drivers and the snapshot: the variable forces
+    /// again, with the outputs held ([`ProgramMemory::hold_outputs`]), so that a forced variable
+    /// bound to an output reaches its output whatever the program wrote; then the forces of the
+    /// marker and output images (specification 10 §4.7, step 6; specification 11 §6.9.2).
     BeforeOutputs,
     /// A debugger's hold of the scan ends, before the held statement runs: the variable writes
     /// queued during the hold and the variable forces, as at a cycle start (specification 44

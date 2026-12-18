@@ -213,6 +213,100 @@ END_CONFIGURATION
         let _ = std::fs::remove_dir_all(project);
     }
 
+    fn timer_export_diagnostics(
+        target: PlcopenExportTarget,
+        source: &str,
+    ) -> Vec<PlcopenExportAdapterDiagnostic> {
+        let project = temp_dir("timer-export");
+        write(&project.join("src/main.st"), source);
+        let report = export_project_to_xml_with_target(
+            &project,
+            &project.join("out/timer.xml"),
+            target,
+        )
+        .expect("export timer fixture");
+        let saved = std::fs::read(report.adapter_report_path.expect("adapter path")).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(
+            json["diagnostics"],
+            serde_json::to_value(&report.adapter_diagnostics).unwrap()
+        );
+        std::fs::remove_dir_all(project).unwrap();
+        report.adapter_diagnostics
+    }
+
+    #[test]
+    fn siemens_ignores_tonr_in_trivia_and_longer_names() {
+        // A substring match misattributes unrelated text or an instance member to Rockwell.
+        for body in [
+            "// TONR",
+            "(* ToNr(); *)",
+            "VAR s : STRING := 'TONR()'; END_VAR",
+            "VAR s : WSTRING := \"TONR\"; END_VAR",
+            "VAR MyTonrLabel : BOOL; END_VAR",
+            "VAR timer : TONR_TIME; END_VAR",
+            "VAR TONR : BOOL; END_VAR",
+            "timer. (* member *) toNr();",
+            "VAR t : POINTER TO Library.TONR; END_VAR",
+            "FOR i := 1 TO TONR DO END_FOR;",
+            "#TONR();",
+        ] {
+            let diagnostics = timer_export_diagnostics(
+                PlcopenExportTarget::Siemens,
+                &format!("PROGRAM Main\n{body}\nEND_PROGRAM\n"),
+            );
+            assert!(!diagnostics.iter().any(|d| d.code == "PLCO7SI3"), "{body}");
+        }
+    }
+
+    #[test]
+    fn unknown_tonr_call_keeps_migration_review() {
+        // Spelling alone cannot establish provenance, even when a user block has this name.
+        for source in [
+            "PROGRAM Main\ntOnR (* call *) ();\nEND_PROGRAM",
+            "PROGRAM Main\nVAR\ntimer : TONR;\nEND_VAR\nEND_PROGRAM",
+            "PROGRAM Main\nVAR\np : POINTER (* type *) TO TONR;\nEND_VAR\nEND_PROGRAM",
+            "PROGRAM Main\nVAR\nr : reference TO (* type *) tonr;\nEND_VAR\nEND_PROGRAM",
+            "FUNCTION_BLOCK TONR\nEND_FUNCTION_BLOCK\nPROGRAM Main\nTONR();\nEND_PROGRAM",
+        ] {
+            let diagnostics = timer_export_diagnostics(PlcopenExportTarget::Siemens, source);
+            let warning = diagnostics
+                .iter()
+                .find(|d| d.code == "PLCO7SI3")
+                .expect("timer review");
+            assert_eq!(warning.severity, "warning");
+            assert!(warning.message.contains("TONR"));
+            assert!(warning.action.contains("retention"));
+            assert!(!warning.message.contains("Rockwell"));
+            assert!(!warning.action.contains("Rockwell"));
+        }
+    }
+
+    #[test]
+    fn schneider_alias_report_survives() {
+        // The shared flag must preserve real warnings without treating comments as aliases.
+        for (body, expected) in [
+            ("// TONR", false),
+            ("TONR();", true),
+            ("VAR p : POINTER TO TONR; END_VAR", true),
+            ("VAR r : REFERENCE TO TONR; END_VAR", true),
+            ("SFB4();", true),
+            ("SFB4(); TONR();", true),
+        ] {
+            let diagnostics = timer_export_diagnostics(
+                PlcopenExportTarget::Schneider,
+                &format!("PROGRAM Main\n{body}\nEND_PROGRAM"),
+            );
+            let mut warnings = diagnostics.iter().filter(|d| d.code == "PLCO7SC3");
+            let warning = warnings.next();
+            assert_eq!(warning.is_some(), expected, "{body}");
+            assert!(warnings.next().is_none(), "{body}");
+            if body.ends_with("TONR();") {
+                assert!(warning.unwrap().message.contains("TONR"));
+            }
+        }
+    }
+
     #[test]
     fn profile_declares_strict_subset_contract() {
         let profile = supported_profile();
