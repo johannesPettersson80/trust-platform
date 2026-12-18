@@ -311,7 +311,7 @@ counts in the cycle, under the watchdog.
 
 **Faults.** A fault in library code is the program's fault (specification 11 §6.6), naming the
 library, the part and the place. Only the preparation of an online change differs: a failure there
-refuses the change (RC-24).
+refuses the change (RC-24); the swap runs no library code (specification 44 NX-29).
 - **In an exchange,** it takes effect at once, before the tasks run.
 - **In an operation,** the kernel holds it. It takes effect at the next exchange point, where that
   cycle's tasks do not run, or at an earlier stop, restart or replacement, before the program that
@@ -395,8 +395,8 @@ stages the links' states and the events, and the kernel publishes them with the 
 snapshot (specification 44 NX-28): first the socket blocks and their links, then `Comm.Link` is
 filled. Three things stay as they are today:
 - the limits on what may wait;
-- the debugger's hold, during which nothing is published;
-- the final drain at a stop, a restart and a removal.
+- the debugger's hold, during which only a drain publishes (specification 44 NX-28);
+- the final drain at a stop, a restart, a removal and an online change's swap.
 
 ## 6. Drivers
 

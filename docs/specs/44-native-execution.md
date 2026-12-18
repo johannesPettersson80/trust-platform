@@ -2072,7 +2072,7 @@ pub struct LibCx {
     pub more: u32,              // the operation writes not 0 when it has work left that it can do at once
     pub wake: u32,              // the exchange writes not 0 when it gave the operation work
     pub api: *const LibApi,     // the kernel's functions for library code
-    pub systems: *const System, // the system families: for the operation, Stop and Retire; null otherwise
+    pub systems: *const System, // the system families: for the operation and a stop's Stop; null otherwise
     pub system_count: u32,      // the records at `systems`
     pub kernel: *mut c_void,    // the kernel's own pointer, which only its functions read
     pub fault: FaultRecord,     // the fault that ended the call, which library code writes (§8.2)
@@ -2106,7 +2106,7 @@ pub struct LibApi {
 | `answer` | the answer and its length | Kept for the diagnosis (NX-31) | no part |
 
 - **What each part receives** (specification 52 RC-10): the system families go only to the
-  operation and to the lifecycle's Stop and Retire. `systems` lists the system
+  operation and to Stop at a stop, a restart or a removal (NX-29). `systems` lists the system
   families that the runtime implements, each with its id, its version and its table. The step that
   brings a system family gives them (specification 52 RC-12: `net` in step 3). No scan,
   initialization or tool entry receives a `LibCx`, and no part of library code receives a `Cx`.
@@ -2120,7 +2120,7 @@ pub struct LibApi {
   - 256 and above: a cause of a system family, as the step that brings the family lists them.
 - **Misuse:** `0xFFFF_FFFF` means misuse and nothing else. It answers a call that only faulty library
   code makes: one that names an instance, a member, a form, a `Buffer` or a handle that the calling
-  family or call does not have; gives a length other than the member's, or bytes past a `Buffer`'s
+  family or call does not have (a record of form 4 excepted, NX-30); gives a length other than the member's, or bytes past a `Buffer`'s
   end; writes an input, an in-out member or a constant; calls a function that its part may not call
   (the table above); stages a record that its form refuses or that does not fit its
   queue (NX-28); or passes a null pointer with a length that is not 0. The kernel then ends the
@@ -2152,8 +2152,14 @@ after its TCP and UDP blocks (NX-23), so the order stays. At the exchange point 
 The exchange serves its instances in their order (NX-24): it reads their inputs, writes their
 results and moves their bytes as its library's specification says (specification 49 §4 to §6). Its
 `call` holds bit 0 at the first exchange since the program started, and bit 1 at the first since an
-online change (NX-29); bit 2 is kept for an online change (NX-29). The exchange works on the blocks
-only through `LibApi`:
+online change (NX-29). Bit 2 marks the call of its own that the preparation of an online change makes on the new
+program's state (NX-29): the exchange then only renumbers that state. It rebuilds, in the new order
+of its instances and with `continues`, what its shared record holds about them, such as the servers
+that share a listener, and drops what concerns instances that nothing continues. It stages, in form
+4 (NX-28), each handle of the family's own that no continued instance needs any more, for the kernel
+to close at the swap (NX-29). In that call every function of `LibApi` but `continues`, and `stage`
+in form 4, is misuse. The exchange works on the blocks only through
+`LibApi`:
 - **Writes.** `write` writes an output or an internal variable of the instance, never an input, an
   in-out member or a constant. When it changes the member's bytes, the kernel records the change
   while a trace records (specification 48 RU-59): a change of kind 1 from source 8, with the
@@ -2185,8 +2191,8 @@ program, or while the program is faulted, no scan starts, so no exchange runs.
 
 **NX-27. The operation.** The kernel's communication scheduler calls a family's operation outside
 the scans while its program is installed and started: its first call, with reason bit 3, comes after
-the program's first exchange point (the next part of step 2 writes when it first runs after an
-online change, NX-29), and it runs
+the program's first exchange point, and after an online change right after the swap (NX-29), also
+while the debugger holds the program, and it runs
 until the family's Stop, through the debugger's hold and through a fault of the program, as today's
 engine keeps its connections through them (specification 49 §4 item 7).
 - **Where:** on a computer, on the runtime's communication worker, a thread whose stack is as large
@@ -2218,37 +2224,47 @@ engine keeps its connections through them (specification 49 §4 item 7).
 **NX-28. Staging and publication.**
 - **Forms:** a staged record has a form: 1 a link's state, for the link registry (specification 42;
   specification 52 RC-15); 2 an event, for the event store (specification 11; specification 52
-  RC-16); 3 the removal of a link. The step that first stages a form writes its layout here before
+  RC-16); 3 the removal of a link; 4, staged only by the renumbering call of an online change, a handle
+  of the family's own that the kernel closes at the swap: its number, 4 bytes (NX-26, NX-29). The step that first stages a form writes its layout here before
   its code: for Comm, step 3 of specification 52. The traffic is `net`'s, which queues it beside the
   records, with its pieces' own times and its order among the events, as that step specifies
   (specification 52 RC-14).
 - **The queue:** the kernel keeps a family's records in its staging queue in the order they were
   staged, each taking its length rounded up to 8, and 8 bytes more. The build sizes each family's queue, from the
   program's instances and what its library declares, for the most that one exchange point stages,
-  also when it faults, together with every Retire call and the Stop that may follow it; the next
-  part of step 2 writes their order at an online change (NX-29). A record that does not fit is
-  misuse (NX-25).
+  also when it faults, together with every Retire call and the Stop that may follow it while
+  an online change is prepared (NX-29); Stop does not stage again the last records of an instance
+  already retired. A new program's queue also holds the records of form 4 that its renumbering call
+  stages, one for each handle of the family's own. A record that does not fit is misuse (NX-25).
   So nothing staged is lost (specification 49 §8 item 2), and nothing becomes visible before its
   publication.
 - **Publication** is one step, step 3 of the exchange point (NX-26): the kernel makes visible each
   family's records in their order, the families in the order of `FAMILIES`, with the traffic: the links' states in the
   registry, the events in the event store. An event's `time_ns` is the logical time of the cycle at
-  whose exchange point the kernel publishes it, or of the stop or the restart at whose drain it does
-  (at an online change, NX-29)
-  (specification 49 §8 item 2). Nothing is published while no exchange runs: while the debugger
-  holds the program or the program is faulted. What was staged before an exchange's fault, and the
+  whose exchange point the kernel publishes it, or of the stop, the restart or the swap at whose drain
+  it does
+  (specification 49 §8 item 2). Outside a drain, nothing is published while no exchange runs:
+  while the debugger holds the program or the program is faulted. A drain (below) publishes also
+  while the debugger holds the program, and the hold stays. What was staged before an exchange's fault, and the
   traffic, wait for the drain.
 - **A program's first exchange point:** at its first exchange since it started or since an online
-  change, each family stages the state of every link it serves. At the first since it started, the
-  kernel removes the links that families staged before and that none staged again, with their
+  change, each family stages the state of every link it serves. At the first since it started or since
+  an online change, the kernel removes the links that families staged before and that none staged again, with their
   traffic, whether the program has library code or not. So another program's links do not outlive
   it.
 - **The drain:** at a stop, a restart and the removal of the program, once every family's Stop has
   returned, the kernel publishes everything that the program's families still hold queued, in the
   order of `FAMILIES`, with the traffic, at the resource's logical time at the stop, the restart or
   the removal.
-- **At an online change,** the next part of step 2 writes what the running program's queues and
-  traffic publish, and when (NX-29).
+- **At an online change's swap** (NX-29), the kernel publishes the same way what the running program's families hold queued, with
+  the traffic that those records cover, at the resource's logical time at the swap: an online change
+  removes the running program, so its queues end with it (specification 52 RC-27). All traffic of a
+  continued instance that the running program's staged records do not cover passes with the
+  instance, sent or received, whether its handle is open or has closed, whenever it closed. It keeps
+  its order and its own times through any further change until it is published with the records
+  that stage it, at an exchange point or a drain, and the kernel reclaims the running program's
+  queues only after that transfer. So bytes never appear before the event that opened
+  their connection.
 
 **NX-29. The lifecycle.** The kernel calls a family's lifecycle with its transition in `call`, by
 its number in this list. A program's start calls none: its library area is zero, every family's
@@ -2264,25 +2280,84 @@ starting state, and the operations' first calls do what a start needs (NX-27).
    says for a stop (for Comm, specification 49 §4 item 7, §5 item 6, §6 item 5 and §8 item 2). At a
    stop, a restart or a removal of the program, after the last Stop the kernel closes every handle that the families still own (NX-30) and drains
    (NX-28). A driver's handles follow the drivers' contract instead (specification 52 RC-31).
-2. **Retire:** at an online change, for an instance of the running program that no instance of the
-   new program continues, with `instance` naming it (below).
-3. **Convert:** at an online change, for a family whose state has another version than the running
-   program's (below).
+2. **Retire:** while an online change is prepared, once for each instance of the running program
+   that no instance of the new program continues, with `instance` naming it (below). It stages what
+   its specification says an instance that an online change removes ends with (specification 49 §8
+   item 2), and the removal of its link (form 3). For a connection that the swap closes, it stages
+   the connection's opening time and what its last record needs, and the kernel completes the
+   closing time and the duration at the swap, with one instant for the event and its traffic
+   (NX-28); step 3 of specification 52 writes that record's layout.
+3. **Convert:** while an online change is prepared, for a family of the new program whose state has
+   another version than the running program's (below).
 
 A fault of the program calls no lifecycle: its scans end, and the operations keep their connections
 until the resource stops or restarts, as today. Nor does the debugger's hold, during which the
 connections stay open (specification 49 §4 item 7).
 
-**An online change** carries the families through §12.3 as specification 52 RC-24 says. A block of
-the new program continues the running program's block of the same family, kind and path; it keeps
-its connection and its state when its library keeps its state's version, and has it converted
-otherwise; a change that cannot carry them is refused before anything that the network or the tools
-can see has changed; an instance that the change removes ends at its commit; and the endpoint
-decides at the first exchange after the change. The next part of step 2 of specification 52 writes
-here, before its code, how the kernel does it: which instance continues which, the copy and Convert
-at step 4 of §12.3, Retire and Stop at the swap, how handles, staged records and traffic pass or
-drain, how the new program renumbers its state, and the faults of these calls. Interface version 10
-is complete, and a kernel implements it, only with that text.
+**An online change** carries the families through §12.3. Library code runs only while the change is
+prepared, and only to prepare it; the swap runs none. So a fault of library code refuses the change,
+and none can fail the swap.
+- **Which instance continues which:** an instance of the new program continues the running program's
+  instance of the same library, family, kind (NX-24) and path. The others start from zero. The
+  endpoint then decides at the exchange, as specification 49 §4 item 6 says and today's engine does:
+  the first exchange after the change acts on the inputs that the change carried into a continued
+  block, its `Enable` and its endpoint (a client's `Host` and `Port`, a server's `LocalHost` and
+  `Port`, a UDP socket's `LocalHost` and `LocalPort`), and later exchanges on what the new program's
+  calls give, so a changed endpoint closes the connection as in any cycle. Only what needs the
+  program's next call of the block waits for it: binding its buffers again, taking the sends it asks
+  for, delivering the bytes it received and writing its outputs. A send already accepted goes on.
+  At its first ordinary exchange, an instance that continues none, such as a block whose kind the
+  change changed, takes the call and request counters that the change carried into it as its
+  starting point: no earlier call or request is its own. An instance that has not yet taken its
+  starting point keeps that through every further online change that continues it, a conversion
+  included, and its first ordinary exchange takes it once. A continued instance keeps apart the requests
+  already taken and those still waiting. Step 3 of specification 52 writes both rules for Comm.
+- **At step 4 of §12.3,** once the new module is placed and before its change entries, the kernel
+  quiesces the running program's operations (NX-27), notes how far each of their queues is filled,
+  and then:
+  1. for each family of the new program that the running program has too, by library and name:
+     with the same version, it copies the shared record and the record of each continued instance,
+     and records of another size or alignment refuse the change, since the state's layout changed
+     without a new version; with another version, the change needs a version that the new family
+     converts from (NX-23), and it calls the new family's Convert, which writes the new shared
+     record and the record of each continued instance from `previous`, may call only `continues`
+     and stages nothing. A family that the running program does not have starts from zero;
+  2. it calls each of those new families' exchange with `call` bit 2, which renumbers its state for
+     the new program and stages the family's own handles that no continued instance needs any more
+     (NX-26); a handle that the running family does not own as its own is misuse, which refuses the change
+     (NX-30);
+  3. it calls the running program's Retire for each instance that nothing continues: first those
+     whose path the new program holds with another kind, in the order of the new program's
+     instances, then those whose path it does not hold, in the order of their paths compared byte by
+     byte, as today's runtime ends them;
+  4. it calls the running program's Stop for each family that the new program does not have, in the
+     order of `FAMILIES`.
+
+  These calls change nothing outside the new program's area and the running program's queues:
+  Retire and Stop read `state` only, and none of them receives a system family. A refusal here, for
+  a record of the wrong layout, a missing conversion, a fault of one of these calls, also one that
+  its deadline makes (NX-33), or an operation's fault that the quiescing held, names the family and
+  the reason (specification 52 RC-24). The kernel then drops the new program (§12.3) and what these
+  calls staged, without changing the running program or its connections. A held operation fault
+  belongs to the running program apart from the refusal: it takes effect before the program runs
+  again, with the fault policy and the clearing rules of specification 11, and only the operations
+  that NX-32 still allows run again. A refusal without such a fault or a declared hang leaves the
+  running program's fault and status as they were.
+- **At the swap** (§12.3 step 5), the kernel, without calling library code:
+  1. publishes what the running program's queues hold, Retire's and Stop's records included, with
+     the traffic that those records cover (NX-28);
+  2. closes every handle of a retired instance, of a family that the new program does not have,
+     and that a renumbering call staged (NX-30);
+  3. passes each handle of a continued instance to the instance that continues it, with the traffic
+     that no record covers (NX-28), and the running family's own handles to the new family of the
+     same library and name;
+  4. retires the running program's code and library area with it (§12.3 step 5).
+
+  The new program's operations then run at once, with reason bit 3, also while the debugger holds
+  the program. The new program's first exchange runs with `call` bit 1, and the running program's
+  operations never run again. So an instance that a change removes ends at the change, a further
+  change starts from the new program's numbering, and a refusal leaves the running installation and
+  its connections as they were, but for the fault and hang rules above.
 
 **NX-30. Handles.** A system family that opens something for library code, such as a socket, gives
 it a handle: a number that no other open handle of the runtime has.
@@ -2291,7 +2366,11 @@ it a handle: a number that no other open handle of the runtime has.
   family and the instance, or with no instance for a family's own handle, such as a listener that
   several servers share. The registry is the system family's
   memory, as its sockets are (specification 52 RC-17).
-- **Ownership:** a call with a handle that the caller does not own is misuse (NX-25). The owner
+- **Ownership:** a call with a handle that the caller does not own is misuse (NX-25). The
+  only exception is `stage` in form 4 during the renumbering call of an online change (NX-26): the
+  kernel checks that the running program's family of the same library and name owns the handle as
+  the family's own, with no instance, and staging it neither moves the handle nor allows any other
+  use of it. The owner
   changes only at an online change's swap (NX-29).
 - **Readiness:** when a handle becomes ready, its system family tells the scheduler, which calls its
   owner's operation with reason bit 0.
@@ -2307,8 +2386,8 @@ and a call of `answer` is misuse (NX-25).
 
 **NX-32. Faults of library code.** An entry that ends with a fault returns its code and writes
 `fault`: the code, the number of the instance that the fault concerns in `stmt` (`0xFFFF_FFFF` for
-none), and up to three numbers of detail. A fault of the exchange, the operation or a lifecycle call
-outside an online change is the program's fault (specification 11 §6.6; specification 52 RC-21):
+none), and up to three numbers of detail. A fault of the exchange in a cycle, the operation or a
+lifecycle call outside an online change is the program's fault (specification 11 §6.6; specification 52 RC-21):
 - **The exchange's** takes effect at once: the cycle ends before the tasks run, as a scan's fault
   ends it before any output is driven (§8.7). What the exchanges wrote before it stays, and is
   recorded, as a scan's stores stay.
@@ -2317,9 +2396,9 @@ outside an online change is the program's fault (specification 11 §6.6; specifi
   or at an earlier stop, restart, removal or online change, which an online change then refuses. The
   kernel calls that family's operation no more for the program.
 - **The lifecycle's:** at Stop outside an online change, the stop goes on and the kernel closes the
-  family's handles; the fault is a failure of the stop (specification 34 STATE-08). A failure while an online change is
-  prepared refuses the change (specification 52 RC-24); the next part of step 2 writes how the
-  kernel handles the faults and hangs of Retire, Convert and Stop during an online change (NX-29).
+  family's handles; the fault is a failure of the stop (specification 34 STATE-08). At an online change, a fault of any of its
+  library calls refuses the change: they all run while it is prepared, and the swap runs none
+  (NX-29).
 - **The first fault is the program's.** A fault that comes after the program faulted, such as a second
   operation's held fault or a fault in Stop, is recorded as an event and changes nothing else: the
   root fault stays (specification 34 STATE-08). Of several faults of operations that one quiescing
@@ -2340,15 +2419,16 @@ outside an online change is the program's fault (specification 11 §6.6; specifi
 
 **NX-33. Time and stacks.**
 - **The scan thread:** the exchange runs inside the cycle, under its watchdog (specification 11
-  §6.6), and the lifecycle on the same thread outside the cycles. For each lifecycle call the thread
-  publishes a deadline, the call's start plus the watchdog's timeout, and withdraws it when the call
+  §6.6), and the lifecycle and the exchange's renumbering call (NX-26) on the same thread outside the
+  cycles. For each such call the thread publishes a deadline, the call's start plus the watchdog's timeout, and withdraws it when the call
   returns, as for a cycle; a debugger's hold does not suspend it. A call that does not return is that
   thread's hang, which specification 11's hosted hang supervision detects and handles, its
   `hang_action` included. Such a call that returns after its deadline, before the supervisor declares
   the thread hung, is a watchdog fault of its part (NX-32). One that returns
   after that declaration keeps the supervisor's fault, and the configured watchdog action applies
-  (specification 11); a Stop that had begun is completed, without rollback. During an online
-  change, the next part of step 2 writes both (NX-29).
+  (specification 11); a Stop that had begun is completed, without rollback, and an online
+  change that was being prepared is refused. A late call while an online change is prepared
+  refuses it (NX-29).
 - **The communication worker:** it publishes a deadline for each call it makes, the call's start plus
   the watchdog's timeout; a debugger's hold does not suspend it, since the operations run through the
   hold. The same supervisor checks it as it checks the cycle's: a call still running one check
@@ -2731,7 +2811,8 @@ program in its place. At the boundary the device:
    other memory;
 3. builds the new program: its areas with `INIT`, its bindings checked against the running
    program's lines and its safe state, as specification 34 §11.3 checks a candidate;
-4. places the new module where the CPU runs it; carries its library code's state (§8.11, NX-29),
+4. places the new module where the CPU runs it; carries its library code's state and lets the running program's library
+    code prepare the end of what the new program does not continue (§8.11, NX-29),
     which can still refuse the change; then starts the new program and
     carries the running program's values into its areas (§12.2). An image without change entries (kinds 6 to 9: built
     under the IEC profile, or one whose types declare no `FB_init`, `FB_exit`, `FB_reinit` or
@@ -2759,9 +2840,10 @@ program in its place. At the boundary the device:
 
 5. continues the running program's task schedule in the new program's tasks of the same names
    (decision OC-2), swaps the programs, hands the new one the lines and the checkpoint store
-   (specification 34 §11.3), and retires the running program with its areas, once its library code has retired the
-   instances that the new program does not continue, stopped the block families that it does not
-   have, and closed or passed their handles (§8.11, NX-29); an image that an
+   (specification 34 §11.3), and retires the running program with its areas, once the kernel has published what that
+   library code staged, closed the handles of what the new program does not continue and the
+   shared handles that renumbering staged, and passed the remaining handles to their new owners
+   (§8.11, NX-29); an image that an
    earlier change brought into the program region is freed with it.
 
 The scan that follows runs the new program with the running program's values (specification 34
@@ -3197,6 +3279,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.81 | 16 December 2026 | §4.4: a project with Rust POUs builds for the WebAssembly target as for every other, checked by specification 48 §9.4 (specification 48 0.19, RU-04, RU-82). |
 | 0.82 | 17 December 2026 | NX-19, §8.10: `unbind` releases a module's table slots for a later `bind`, which takes released slots, also those of a `bind` that failed, before it grows the table, so that loading programs and changing them online keep the table at the slots of the programs bound at once; the JavaScript host of NX-21 does so. NX-18: a stopped program stays bound, as specification 34 STATE-08 restarts it in place; its module is released when the program is dropped, at the load of another program or at the commit or refusal of an online change (the text said at a stop too). |
 | 0.83 | 18 December 2026 | §8.11 (NX-22 to NX-34): library code, interface version 10 (specification 52 §10 step 2): the block families, kinds and instances in `FAMILIES`, `KINDS` and `INSTANCES` and the walk that finds them; the library area; `LibCx` and the kernel's functions; the exchange point, its recorded writes and buffer checks; the operation on the communication worker or the chip's loop; staging and publication; Stop; handles; faults and their report and trace; hangs, budgets and stacks; the checks. The next part of step 2 completes the online-change contract that interface version 10 needs (NX-29); step 3 specifies the kept diagnosis entry before its use (NX-31). §5.3, §5.4, §7.1, §8.2, §8.3, §10.2, §10.4 and §12.3 refer to it. |
+| 0.84 | 18 December 2026 | §8.11 NX-29: how an online change carries library code. Library code runs only while the change is prepared: the copy of the same version's state or Convert, the new exchange's renumbering call (bit 2), Retire of the instances that nothing continues and Stop of the families that the new program lacks, which change nothing outside the new program and the running program's queues, so that any fault refuses the change. The swap runs no library code: the kernel publishes what was staged with the traffic it covers, closes the handles of what nothing continues and the shared handles that renumbering staged, and passes the others to their new owners. NX-25, NX-26, NX-27, NX-28, NX-32 and NX-33 follow. With it, interface version 10 is complete. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

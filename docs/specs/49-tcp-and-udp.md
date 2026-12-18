@@ -626,7 +626,8 @@ to trace a block's communication in the runtime, always, for every block, on eve
      the order it happened, so a piece is in the traffic from the next scan on. A client that a
      server's port turned away sits in its place among the bytes of the connection of the block
      that records it (§5 item 1). While the debugger holds the program, the pieces wait for the
-     scan after it; a stop adds them at once, as it records the events (item 2).
+     scan after it; a stop adds them at once, as it records the events (item 2), and so does
+     an online change for the blocks that it removes (specification 44 NX-28).
      - What waits is bounded as the traffic is. Once what waits for a block holds what its
        traffic keeps, on a computer 4,096 pieces or 64 KiB of bytes, the block's connection makes
        no new attempt, and its port takes no client and makes no new attempt to listen, until a
