@@ -47,7 +47,7 @@ surfaces --> commands : controllerDisconnect of one endpoint
 surfaces --> panelprogram : devicesAct runtime.program_start |\n_resume | _stop, with the state it showed
 panelprogram --> sending : takes the runtime's right
 panelprogram --> rules : the bar's Start or Resume and Stop\nof the state read again
-panelprogram --> runtime : status;\nrestart warm | resume | shutdown
+panelprogram --> runtime : status, program.active when stopped;\nrestart warm | resume | shutdown
 commands --> sending : takes the runtime's right\nbefore it reads the target again
 deploy --> sending
 commands --> connect : controllerConnect

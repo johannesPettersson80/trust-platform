@@ -84,7 +84,7 @@ fn connect_reads_status_and_changes_nothing() {
             "runtimeId": "runtime-1",
             "state": "stopped",
             "held": false,
-            "installed": 3,
+            "installed": { "sequence": 3, "program_sha256": "0123456789abcdef0123" },
         })
     );
     // Devices & Connections' Disconnect of another runtime leaves this connection as it was.

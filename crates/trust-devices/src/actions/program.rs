@@ -9,7 +9,7 @@ use std::time::Duration;
 use trust_runtime_client::ControlError;
 
 use super::write;
-use crate::controller::{self, Sending};
+use crate::controller::{self, Installed, Sending};
 use crate::request::{ActRequest, Token};
 use crate::session::Session;
 use crate::texts::controller as texts;
@@ -46,10 +46,18 @@ pub(crate) fn act(session: &Session, request: &ActRequest, control: &str) -> Act
         Ok(client) => client,
         Err(error) => return read_again(&pane, &error),
     };
-    let status = match client.request("status", None) {
+    let mut status = match client.request("status", None) {
         Ok(status) => RuntimeStatus::read(&status),
         Err(error) => return read_again(&pane, &write::error_text(error)),
     };
+    if status.needs_program() {
+        match client.request("program.active", None) {
+            Ok(program) => status.installed = Installed::read(program.get("active")),
+            // A runtime without a store refuses this read (specification 34 §11.2).
+            Err(ControlError::Refused { .. }) => {}
+            Err(error) => return read_again(&pane, &write::error_text(error)),
+        }
+    }
     if controller::program_expected(&status) != request.op.payload["expected"] {
         return read_again(&pane, texts::CHANGED);
     }

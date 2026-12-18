@@ -56,9 +56,10 @@ pub enum Process {
 }
 
 /// What `program.active` answered about the installed program.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Installed {
     /// No answer: the runtime does not report its program store, or the read failed.
+    #[default]
     Unknown,
     /// The store holds no program.
     Empty,
@@ -72,6 +73,19 @@ pub enum Installed {
 }
 
 impl Installed {
+    /// Identity checked again before acting (specification 25 §6.1). A plain project folder
+    /// reports sequence zero even when another client replaces its program (34 §11.2).
+    #[must_use]
+    pub fn identity(&self) -> Value {
+        match self {
+            Self::Program { sequence, sha256 } => {
+                json!({ "sequence": sequence, "program_sha256": sha256 })
+            }
+            Self::Empty => json!("empty"),
+            Self::Unknown => Value::Null,
+        }
+    }
+
     /// Reads the `active` member of a `program.active` result: `null` is an empty store.
     #[must_use]
     pub fn read(active: Option<&Value>) -> Self {
@@ -570,9 +584,8 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
 /// The program's `Start` (or `Resume`) and `Stop` of a runtime that the extension does not launch
 /// and that answered `status` with its endpoint's credential, as Devices & Connections offers them
 /// (specification 25 §5.1): the bar's own two controls, decided from that answer as the bar decides
-/// them for a connected runtime, so that the panel and the bar follow one rule set. The installed
-/// program is not read: a stopped runtime offers `Start`, and a runtime without a program refuses it
-/// with its own reason.
+/// them for a connected runtime. A stopped runtime's `program.active` distinguishes a program
+/// that can start from an empty store.
 #[must_use]
 pub(crate) fn program_controls(name: &str, status: &RuntimeStatus) -> [Control; 2] {
     let facts = Facts {
@@ -582,7 +595,7 @@ pub(crate) fn program_controls(name: &str, status: &RuntimeStatus) -> [Control; 
         process: Process::Unavailable,
         connected: true,
         status: None,
-        installed: Installed::Unknown,
+        installed: status.installed.clone(),
         debugging: false,
         saved_change: false,
         project: "",
@@ -599,14 +612,17 @@ pub(crate) fn program_controls(name: &str, status: &RuntimeStatus) -> [Control; 
     ]
 }
 
-/// What the program controls of [`program_controls`] were decided from: the program's state and
-/// whether a debugger holds it. A control acts only while the runtime still answers the same.
+/// A control acts only while the runtime reports the same state, hold and installed program.
 #[must_use]
 pub(crate) fn program_expected(status: &RuntimeStatus) -> Value {
-    json!({
+    let mut expected = json!({
         "state": status.state.map(ProgramState::word),
         "held": status.hold.is_some(),
-    })
+    });
+    if status.installed != Installed::Unknown {
+        expected["installed"] = status.installed.identity();
+    }
+    expected
 }
 
 /// `control`, disabled with the compile gate's `reason` when it would run.

@@ -55,6 +55,27 @@ fn runtime(
     keeps_program: bool,
     change: Change,
 ) -> FakeRuntime {
+    with_active(
+        state,
+        platform,
+        started,
+        keeps_program,
+        change,
+        4,
+        || json!({ "sequence": 3, "program_sha256": EARLIER_SHA256, "bytes": 9 }),
+    )
+}
+
+/// As `runtime`, with the active program before our install supplied by the test.
+fn with_active(
+    state: &'static str,
+    platform: &'static str,
+    started: &Arc<AtomicBool>,
+    keeps_program: bool,
+    change: Change,
+    install_sequence: u64,
+    active: impl Fn() -> Value + Send + Sync + 'static,
+) -> FakeRuntime {
     let started = Arc::clone(started);
     let installed = AtomicBool::new(false);
     FakeRuntime::start(move |request| {
@@ -81,11 +102,11 @@ fn runtime(
                 "simulation_enabled": false,
             }),
             "program.active" if installed.load(Ordering::SeqCst) && !keeps_program => json!({
-                "active": { "sequence": 4, "program_sha256": PROGRAM_SHA256, "bytes": 15 }
+                "active": {
+                    "sequence": install_sequence, "program_sha256": PROGRAM_SHA256, "bytes": 15
+                }
             }),
-            "program.active" => json!({
-                "active": { "sequence": 3, "program_sha256": EARLIER_SHA256, "bytes": 9 }
-            }),
+            "program.active" => json!({ "active": active() }),
             "transfer.begin" => {
                 json!({ "transfer": TRANSFER, "part_bytes": 4096, "next_offset": 0 })
             }
@@ -94,7 +115,7 @@ fn runtime(
                 installed.store(true, Ordering::SeqCst);
                 json!({
                     "status": "installed",
-                    "sequence": 4,
+                    "sequence": install_sequence,
                     "program_sha256": PROGRAM_SHA256,
                     "bytes": PROGRAM.len(),
                 })
@@ -448,6 +469,58 @@ fn a_target_that_changed_during_the_build_gets_nothing() {
         "The target or its program changed since this was shown. Check it and try again."
     );
     assert!(sent(&runtime).is_empty());
+}
+
+/// A plain folder reports sequence zero for every program (specification 34 §11.2).
+/// The replacement differs only in the last digit, beyond the part shown in a notice.
+fn plain_folder(state: &'static str, replaced: Arc<AtomicBool>) -> FakeRuntime {
+    with_active(
+        state,
+        "linux-x86_64",
+        &Arc::default(),
+        false,
+        Change::InMemory,
+        0,
+        move || {
+            let hash = if replaced.load(Ordering::SeqCst) {
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdee"
+            } else {
+                EARLIER_SHA256
+            };
+            json!({ "sequence": 0, "program_sha256": hash, "bytes": 9 })
+        },
+    )
+}
+
+#[test]
+fn replacing_the_program_in_a_plain_folder_during_a_build_cancels_the_transfer() {
+    // Specification 25 §6.1: comparing only the sequence would overwrite another client's work.
+    for (phase, control) in [("stopped", "download"), ("running", "onlineChange")] {
+        let state = ServerState::new();
+        let replaced = Arc::new(AtomicBool::new(false));
+        let runtime = plain_folder(phase, Arc::clone(&replaced));
+        let args = args(&state, &runtime, control, true);
+        let refused = transfer(&state, &args, |_, _, _| {
+            replaced.store(true, Ordering::SeqCst);
+            Ok(PROGRAM.to_vec())
+        })
+        .expect_err("the program changed while the runtime state stayed the same");
+        assert_eq!(
+            refused,
+            "The target or its program changed since this was shown. Check it and try again."
+        );
+        assert!(sent(&runtime).is_empty());
+    }
+}
+
+#[test]
+fn an_unchanged_plain_folder_allows_the_confirmed_download() {
+    // Sequence zero is a valid identity with a digest, not a reason to block every transfer.
+    let state = ServerState::new();
+    let runtime = plain_folder("stopped", Arc::default());
+    let args = args(&state, &runtime, "download", true);
+    transfer(&state, &args, recorded(&Asked::default())).expect("the program stayed the same");
+    assert_eq!(sent(&runtime)[2]["type"], "program.install");
 }
 
 #[test]

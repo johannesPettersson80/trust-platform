@@ -165,17 +165,12 @@ impl Observed {
     /// program. A control acts only on the target it was drawn for.
     fn expected(&self) -> Value {
         let status = self.status.as_ref();
-        let installed = match &self.installed {
-            Installed::Program { sequence, .. } => json!(sequence),
-            Installed::Empty => json!("empty"),
-            Installed::Unknown => Value::Null,
-        };
         json!({
             "connected": self.connected,
             "runtimeId": status.map_or(Value::Null, |status| status["runtime_id"].clone()),
             "state": status.map_or(Value::Null, |status| status["state"].clone()),
             "held": status.is_some_and(|status| !status["debug_hold"].is_null()),
-            "installed": installed,
+            "installed": self.installed.identity(),
         })
     }
 }

@@ -166,6 +166,23 @@ fn start_reads_the_state_again_and_sends_one_warm_restart() {
 }
 
 #[test]
+fn an_empty_store_at_the_second_read_prevents_a_warm_restart() {
+    // A stale Start must not send a restart just because the runtime still reports stopped.
+    let runtime = runtime(
+        "stopped",
+        "program.active",
+        Reply::Result(json!({"active": null})),
+    );
+    let reply = press(&runtime, "stopped", "program_start");
+    assert!(!reply.ok);
+    assert_eq!(reply.refresh, Refresh::Now);
+    let reads = sent(&runtime, "program.active");
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0]["auth"], json!(TOKEN));
+    assert_eq!(sent(&runtime, "restart"), Vec::<Value>::new());
+}
+
+#[test]
 fn stop_sends_shutdown_and_resume_sends_resume() {
     // Specification 25 §6.1: Stop of a running program sends `shutdown` once and says `The
     // program stopped. The runtime stays connected.`; Resume of a paused program sends `resume`
@@ -186,6 +203,7 @@ fn stop_sends_shutdown_and_resume_sends_resume() {
             "The program stopped. The runtime stays connected."
         )
     );
+    assert_eq!(sent(&running, "program.active"), Vec::<Value>::new());
     assert_eq!(sent(&running, "shutdown").len(), 1);
     assert_eq!(sent(&running, "restart"), Vec::<Value>::new());
 
@@ -197,6 +215,7 @@ fn stop_sends_shutdown_and_resume_sends_resume() {
     let reply = press(&paused, "paused", "program_resume");
     assert!(reply.ok, "{reply:?}");
     assert_eq!(notice(&reply), (Tone::Ok, "The program continues."));
+    assert_eq!(sent(&paused, "program.active"), Vec::<Value>::new());
     assert_eq!(sent(&paused, "resume").len(), 1);
     assert_eq!(sent(&paused, "restart"), Vec::<Value>::new());
 }

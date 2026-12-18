@@ -8,6 +8,8 @@ use trust_runtime_client::TargetProbe;
 
 use super::fixtures::{action, host, keeps_control, probed, runtime_named, status};
 use super::runtimes::{ids, lifecycle, remote, view, CELL};
+use crate::fake_runtime::{FakeRuntime, Reply, Script};
+use crate::gather::{gather, Budget, Cache};
 use crate::request::RunMode;
 use crate::targets::TargetOrigin;
 use crate::view::types::{Action, Confirm, Emphasis, Op};
@@ -100,6 +102,41 @@ fn the_panel_offers_the_bars_start_and_stop_in_every_state() {
                 assert_eq!(shown.emphasis, Emphasis::Quiet, "{state}: {id}");
             }
         }
+    }
+}
+
+#[test]
+fn the_panel_disables_start_only_for_an_explicitly_empty_store() {
+    // Spec 25 §§5.1 and 6.1: a stopped runtime with no program must not offer Start.
+    // A runtime without a store refuses the query, which is not an empty store (34 §11.2).
+    let installed = json!({ "active": { "sequence": 0, "program_sha256": "1234" } });
+    for (reply, reason) in [
+        (
+            Reply::Result(json!({ "active": null })),
+            Some("No program is installed. Download one first."),
+        ),
+        (Reply::Result(installed), None),
+        (Reply::Refuse("unsupported request"), None),
+    ] {
+        let cell = super::fixtures::runtime("cell", "cell", "connected", Vec::new());
+        let topology = super::fixtures::report("host:cell", "cell", &["127.0.0.1"], vec![cell]);
+        let runtime = FakeRuntime::start(
+            Script::running()
+                .answer(
+                    "status",
+                    Reply::Result(keeps_control(status("stopped", "admin"))),
+                )
+                .answer("fleet.topology", Reply::Result(topology))
+                .answer("program.active", reply),
+        );
+        let request = super::fixtures::request(host(RunMode::Online, &runtime.endpoint));
+        let gathered = gather(&request, None, &mut Cache::default(), &Budget::default());
+        let shown = crate::view::project(&gathered, &request, None, super::fixtures::NOW_MS);
+        let cell = runtime_named(&shown, "cell");
+        let start = action(&cell.inspector.primary, "program_start");
+        assert_eq!(runtime.count("program.active"), 1);
+        assert_eq!(start.enabled, reason.is_none());
+        assert_eq!(start.reason.as_deref(), reason);
     }
 }
 

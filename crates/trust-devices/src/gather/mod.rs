@@ -136,6 +136,8 @@ pub struct ManagedStatus {
 /// What a reachable runtime answered after its status. A request that was not sent is `None`.
 #[derive(Debug, Clone, Default)]
 pub struct LiveData {
+    /// `program.active`, read for a stopped runtime that offers program controls.
+    pub program: Option<Reply>,
     /// `fleet.topology`.
     pub topology: Option<Reply>,
     /// `connectors.status`.
