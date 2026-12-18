@@ -405,7 +405,8 @@ fn launch_uses_only_the_named_simulator_of_the_visible_document() {
     let online = runtime_holding(&[]);
     let (state, old_uri) = connected_to(&online.endpoint);
     state.close_document(&old_uri);
-    let folder = std::env::temp_dir().join("running-values-project");
+    let root = trust_test_support::unique_temp_path("running-values");
+    let folder = root.join("project");
     let uri = Url::from_file_path(folder.join("line.st")).expect("file URI");
     state.open_document(uri.clone(), 1, SOURCE.to_owned());
     let mut args = ask(&uri, "", 20, 20);
@@ -428,7 +429,7 @@ fn launch_uses_only_the_named_simulator_of_the_visible_document() {
         pairs(&[("Level", " = 1.5"), ("Level", " = 1.5")])
     );
     let mut other = args.clone();
-    other["uri"] = json!(Url::from_file_path(std::env::temp_dir().join("other.st")).unwrap());
+    other["uri"] = json!(Url::from_file_path(root.join("other.st")).unwrap());
     assert_eq!(read_now(&other)["connected"], false);
     let mut stale = args.clone();
     stale["controller"]["session"]["id"] = json!("launch-1");
