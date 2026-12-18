@@ -766,3 +766,76 @@ fn plcopen_import_fails_for_missing_input() {
 
     let _ = std::fs::remove_dir_all(project);
 }
+
+#[test]
+fn export_conflict_decision_is_rust_owned() -> anyhow::Result<()> {
+    // Specifications 22 and 25 §11.3. Asking cannot truncate the XML, update a
+    // sidecar or treat confirmation as authority to replace a Siemens bundle.
+    let root = unique_temp_dir("plcopen-confirm");
+    std::fs::create_dir_all(root.join("src"))?;
+    std::fs::write(root.join("src/Main.st"), "PROGRAM Main\nEND_PROGRAM\n")?;
+    let xml = root.join("out/demo.xml");
+    let map = xml.with_extension("source-map.json");
+    let run = |policy: &str, target: &str| {
+        Command::new(std::env::var_os("CARGO_BIN_EXE_trust-runtime").unwrap())
+            .current_dir(&root)
+            .args([
+                "plcopen",
+                "export",
+                "--project",
+                ".",
+                "--output",
+                "out/demo.xml",
+                "--json",
+                "--target",
+                target,
+                "--if-exists",
+                policy,
+            ])
+            .output()
+    };
+    let first = run("ask", "generic")?;
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&first.stdout)?;
+    assert_eq!(result["status"], "exported");
+    assert_eq!(result["output_path"], serde_json::json!(xml));
+    assert_eq!(result["source_map_path"], serde_json::json!(map));
+    assert!(result["adapter_report_path"].is_null());
+    std::fs::write(&xml, "original")?;
+    std::fs::write(&map, "original map")?;
+    let conflict = run("ask", "generic")?;
+    assert!(conflict.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&conflict.stdout)?,
+        serde_json::json!({"status":"confirm_overwrite","output_path":xml})
+    );
+    assert_eq!(std::fs::read_to_string(&xml)?, "original");
+    assert_eq!(std::fs::read_to_string(&map)?, "original map");
+    let bundle = root.join("out/demo.xml.scl");
+    std::fs::create_dir(&bundle)?;
+    assert!(!run("replace", "siemens")?.status.success());
+    assert_eq!(std::fs::read_to_string(&xml)?, "original");
+    assert_eq!(std::fs::read_to_string(&map)?, "original map");
+    let replaced = run("replace", "schneider")?;
+    assert!(
+        replaced.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replaced.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&replaced.stdout)?;
+    assert_eq!(result["status"], "exported");
+    let adapter = PathBuf::from(result["adapter_report_path"].as_str().unwrap());
+    assert!(adapter.is_absolute() && adapter.is_file());
+    assert!(std::fs::read_to_string(&xml)?.contains("<project"));
+    std::fs::remove_file(&xml)?;
+    std::fs::create_dir(&xml)?;
+    for policy in ["ask", "replace"] {
+        assert!(!run(policy, "generic")?.status.success());
+    }
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

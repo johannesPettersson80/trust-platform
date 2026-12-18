@@ -17,6 +17,9 @@ pub enum PlcopenAction {
         /// Target vendor adapter profile (`generic`, `ab`, `siemens`, `schneider`).
         #[arg(long = "target", value_enum, default_value_t = PlcopenExportTargetArg::Generic)]
         target: PlcopenExportTargetArg,
+        /// Interactive JSON response. Ask before replacing an XML file or confirm replacement.
+        #[arg(long, value_enum, requires = "json")]
+        if_exists: Option<PlcopenExistingArg>,
         /// Print machine-readable JSON report.
         #[arg(long, action = ArgAction::SetTrue)]
         json: bool,
@@ -33,6 +36,12 @@ pub enum PlcopenAction {
         #[arg(long, action = ArgAction::SetTrue)]
         json: bool,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum PlcopenExistingArg {
+    Ask,
+    Replace,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

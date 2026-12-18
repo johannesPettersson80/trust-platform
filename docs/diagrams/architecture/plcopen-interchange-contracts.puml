@@ -6,7 +6,7 @@ skinparam linetype ortho
 skinparam nodesep 40
 skinparam ranksep 35
 
-title truST PLCopen Interchange: Public Contract Ownership
+title truST PLCopen Interchange and Export Confirmation
 
 package "Reviewed Product Authority" {
   artifact "ST-complete profile" as profileInvariant
@@ -48,10 +48,16 @@ migrationContracts --> importImpl
 migrationContracts --> migrationImpl
 shimContracts --> migrationImpl
 
+package "Interactive export" {
+  component "VS Code\nFile selection and confirmation" as editor
+  component "trust-runtime plcopen export\nPrompt or artifact paths" as cli
+  editor -down-> cli : ask or replace
+}
+cli -down-> exportImpl
+
 note bottom
 The files are flattened into the trust-plcopen crate with include!.
-The split changes source ownership only; public Rust names and execution
-flow remain unchanged.
+The library owns path checks. A declined prompt ends before publication.
 end note
 
 @enduml

@@ -10,7 +10,7 @@ use trust_runtime::plcopen::{
     PlcopenExportReport, PlcopenExportTarget, PlcopenImportReport,
 };
 
-use crate::cli::{PlcopenAction, PlcopenExportTargetArg};
+use crate::cli::{PlcopenAction, PlcopenExistingArg, PlcopenExportTargetArg};
 use crate::style;
 
 pub fn run_plcopen(action: PlcopenAction) -> anyhow::Result<()> {
@@ -58,8 +58,9 @@ pub fn run_plcopen(action: PlcopenAction) -> anyhow::Result<()> {
             project,
             output,
             target,
+            if_exists,
             json,
-        } => run_export(project, output, target, json),
+        } => run_export(project, output, target, if_exists, json),
         PlcopenAction::Import {
             input,
             project,
@@ -72,11 +73,38 @@ fn run_export(
     project: Option<PathBuf>,
     output: Option<PathBuf>,
     target: PlcopenExportTargetArg,
+    if_exists: Option<PlcopenExistingArg>,
     json: bool,
 ) -> anyhow::Result<()> {
     let project_root = resolve_project(project)?;
     let target = to_export_target(target);
     let output_path = output.unwrap_or_else(|| default_export_output_path(&project_root, target));
+    if let Some(policy) = if_exists {
+        let output = std::path::absolute(output_path)?;
+        let report = match policy {
+            PlcopenExistingArg::Ask => {
+                trust_runtime::plcopen::export_project_to_new_xml(&project_root, &output, target)?
+            }
+            PlcopenExistingArg::Replace => Some(export_project_to_xml_with_target(
+                &project_root,
+                &output,
+                target,
+            )?),
+        };
+        let response = match report {
+            None => serde_json::json!({"status": "confirm_overwrite", "output_path": output}),
+            Some(report) => serde_json::json!({
+                "status": "exported",
+                "summary": format!("PLCopen export complete ({}): {} POU(s) from {} source file(s).",
+                    report.target, report.pou_count, report.source_count),
+                "output_path": report.output_path,
+                "source_map_path": report.source_map_path,
+                "adapter_report_path": report.adapter_report_path,
+            }),
+        };
+        outln!("{}", serde_json::to_string(&response)?);
+        return Ok(());
+    }
     let report = export_project_to_xml_with_target(&project_root, &output_path, target)?;
     if json {
         outln!("{}", serde_json::to_string_pretty(&report)?);

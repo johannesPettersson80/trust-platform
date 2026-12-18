@@ -29,14 +29,19 @@ fn ensure_publish_target_is_not_directory_or_symlink(
     path: &Path,
     label: &str,
 ) -> anyhow::Result<()> {
-    let Ok(metadata) = std::fs::symlink_metadata(path) else {
-        return Ok(());
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).with_context(|| format!("inspect {}", path.display())),
     };
     if metadata.file_type().is_symlink() {
         anyhow::bail!("symbolic link is not allowed for {label}: {}", path.display());
     }
     if metadata.is_dir() {
         anyhow::bail!("{label} is a directory, expected a file: {}", path.display());
+    }
+    if !metadata.is_file() {
+        anyhow::bail!("{label} is not a regular file: {}", path.display());
     }
     Ok(())
 }
@@ -52,6 +57,32 @@ pub fn export_project_to_xml_with_target(
     project_root: &Path,
     output_path: &Path,
     target: PlcopenExportTarget,
+) -> anyhow::Result<PlcopenExportReport> {
+    export_xml(project_root, output_path, target, true)
+}
+
+/// A conditional export (specification 25 §11.3). Only a regular XML file
+/// warrants a confirmation prompt. Reject unsafe paths before prompting.
+pub fn export_project_to_new_xml(
+    project_root: &Path,
+    output_path: &Path,
+    target: PlcopenExportTarget,
+) -> anyhow::Result<Option<PlcopenExportReport>> {
+    resolve_existing_source_root(project_root)?;
+    match std::fs::symlink_metadata(output_path) {
+        Ok(metadata) if metadata.is_file() => return Ok(None),
+        Ok(_) => anyhow::bail!("PLCopen XML output is not a regular file: {}", output_path.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).with_context(|| format!("inspect {}", output_path.display())),
+    }
+    export_xml(project_root, output_path, target, false).map(Some)
+}
+
+fn export_xml(
+    project_root: &Path,
+    output_path: &Path,
+    target: PlcopenExportTarget,
+    replace: bool,
 ) -> anyhow::Result<PlcopenExportReport> {
     let sources_root = resolve_existing_source_root(project_root)?;
 
@@ -510,8 +541,14 @@ pub fn export_project_to_xml_with_target(
         })?;
     }
 
-    std::fs::write(output_path, xml)
-        .with_context(|| format!("failed to write '{}'", output_path.display()))?;
+    if replace {
+        std::fs::write(output_path, xml)
+    } else {
+        // A destination can appear while the semantic preflight runs. A new
+        // export must not borrow overwrite permission from the earlier check.
+        use std::io::Write;
+        std::fs::File::create_new(output_path).and_then(|mut file| file.write_all(xml.as_bytes()))
+    }.with_context(|| format!("failed to write '{}'", output_path.display()))?;
 
     std::fs::write(&source_map_path, format!("{}\n", source_map_json)).with_context(|| {
         format!(

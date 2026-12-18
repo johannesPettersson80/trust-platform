@@ -179,5 +179,24 @@ suite("PLCopen export command (VS Code)", function () {
 
     assert.strictEqual(exported, false, "Expected overwrite=false to stop export.");
     assert.strictEqual(await readText(outputUri), "do-not-overwrite");
+    const cancelled = await vscode.commands.executeCommand<boolean>(
+      PLCOPEN_EXPORT_COMMAND,
+      { projectUri, outputUri, simulateCancelAt: "overwrite" }
+    );
+    assert.strictEqual(cancelled, false);
+    assert.strictEqual(await readText(outputUri), "do-not-overwrite");
+    assert.strictEqual(await pathExists(sourceMapUriFor(outputUri)), false);
+
+    const replaced = await vscode.commands.executeCommand<boolean>(
+      PLCOPEN_EXPORT_COMMAND,
+      { projectUri, outputUri, overwrite: true, openOutput: true }
+    );
+    assert.strictEqual(replaced, true);
+    assert.strictEqual(
+      vscode.window.activeTextEditor?.document.uri.fsPath,
+      outputUri.fsPath
+    );
+    assert.ok((await readText(outputUri)).includes("<project"));
+    assert.strictEqual(await pathExists(sourceMapUriFor(outputUri)), true);
   });
 });

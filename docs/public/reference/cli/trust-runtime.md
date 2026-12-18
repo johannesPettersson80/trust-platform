@@ -861,6 +861,13 @@ Current subcommands:
 - `export`
 - `import`
 
+For an interactive export, add `--json --if-exists ask`. An existing
+regular XML file returns `confirm_overwrite` with its absolute path and
+writes nothing. After the user confirms, repeat with `--if-exists replace`.
+Success returns `exported`, a summary and absolute artifact paths. The
+Siemens adapter still refuses an existing SCL bundle. Omitting `--if-exists`
+keeps the original CLI export and JSON report.
+
 ### Control
 
 ```text

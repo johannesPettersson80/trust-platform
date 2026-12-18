@@ -1,5 +1,4 @@
 import * as fs from "fs";
-import * as path from "path";
 import { spawn } from "child_process";
 import * as vscode from "vscode";
 import { getBinaryPath } from "./binary";
@@ -27,14 +26,15 @@ type RuntimeCommandResult = {
   stderr: string;
 };
 
-type PlcopenExportJson = {
-  target?: string;
-  output_path?: string;
-  source_map_path?: string;
-  adapter_report_path?: string | null;
-  pou_count?: number;
-  source_count?: number;
-};
+type PlcopenExportReply =
+  | { status: "confirm_overwrite"; output_path: string }
+  | {
+      status: "exported";
+      summary: string;
+      output_path: string;
+      source_map_path: string;
+      adapter_report_path: string | null;
+    };
 
 export const PLCOPEN_EXPORT_COMMAND = "trust-lsp.plcopen.export";
 
@@ -52,24 +52,6 @@ function toUri(value?: vscode.Uri | string): vscode.Uri | undefined {
     return vscode.Uri.file(value);
   } catch {
     return undefined;
-  }
-}
-
-async function pathExists(uri: vscode.Uri): Promise<boolean> {
-  try {
-    await vscode.workspace.fs.stat(uri);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function isDirectory(uri: vscode.Uri): Promise<boolean> {
-  try {
-    const stat = await vscode.workspace.fs.stat(uri);
-    return (stat.type & vscode.FileType.Directory) !== 0;
-  } catch {
-    return false;
   }
 }
 
@@ -132,6 +114,8 @@ function runRuntimeCommand(
     let stdout = "";
     let stderr = "";
 
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: Buffer | string) => {
       stdout += chunk.toString();
     });
@@ -149,32 +133,34 @@ function runRuntimeCommand(
   });
 }
 
-function extractJsonPayload(stdout: string): string {
-  const start = stdout.indexOf("{");
-  const end = stdout.lastIndexOf("}");
-  if (start < 0 || end <= start) {
-    return stdout.trim();
+async function requestExport(
+  binary: string,
+  args: string[],
+  cwd: string,
+  policy: "ask" | "replace"
+): Promise<PlcopenExportReply | undefined> {
+  let result: RuntimeCommandResult;
+  try {
+    result = await runRuntimeCommand(binary, [...args, "--if-exists", policy], cwd);
+  } catch (error) {
+    void vscode.window.showErrorMessage(formatPlcopenLaunchError("export", error));
+    return undefined;
   }
-  return stdout.slice(start, end + 1);
-}
-
-function parseExportJson(stdout: string): PlcopenExportJson | undefined {
-  const jsonPayload = extractJsonPayload(stdout);
-  if (!jsonPayload) {
+  if (result.exitCode !== 0) {
+    const detail = (result.stderr || result.stdout).trim();
+    void vscode.window.showErrorMessage(
+      formatPlcopenCommandFailure("export", result.exitCode, detail)
+    );
     return undefined;
   }
   try {
-    return JSON.parse(jsonPayload) as PlcopenExportJson;
+    return JSON.parse(result.stdout) as PlcopenExportReply;
   } catch {
+    void vscode.window.showErrorMessage(
+      "PLCopen export completed but JSON report could not be parsed."
+    );
     return undefined;
   }
-}
-
-function toProjectPathUri(filePath: string, projectUri: vscode.Uri): vscode.Uri {
-  if (path.isAbsolute(filePath)) {
-    return vscode.Uri.file(filePath);
-  }
-  return vscode.Uri.file(path.join(projectUri.fsPath, filePath));
 }
 
 async function openDocument(uri: vscode.Uri): Promise<void> {
@@ -196,19 +182,6 @@ export function registerPlcopenExportCommand(
         if (!projectUri) {
           return false;
         }
-        if (!(await pathExists(projectUri))) {
-          vscode.window.showErrorMessage(
-            `Export project folder does not exist: ${projectUri.fsPath}`
-          );
-          return false;
-        }
-        if (!(await isDirectory(projectUri))) {
-          vscode.window.showErrorMessage(
-            `Export project path is not a directory: ${projectUri.fsPath}`
-          );
-          return false;
-        }
-
         if (args?.simulateCancelAt === "output") {
           return false;
         }
@@ -217,28 +190,6 @@ export function registerPlcopenExportCommand(
         if (!outputUri) {
           return false;
         }
-
-        const outputExists = await pathExists(outputUri);
-        if (outputExists) {
-          if (await isDirectory(outputUri)) {
-            vscode.window.showErrorMessage(
-              `Export output path is a directory, expected a file: ${outputUri.fsPath}`
-            );
-            return false;
-          }
-          if (args?.simulateCancelAt === "overwrite") {
-            return false;
-          }
-          const overwrite =
-            args?.overwrite ?? (await confirmOverwrite(outputUri));
-          if (!overwrite) {
-            return false;
-          }
-        }
-
-        await vscode.workspace.fs.createDirectory(
-          vscode.Uri.file(path.dirname(outputUri.fsPath))
-        );
 
         const binary = resolveRuntimeBinary(context);
         const workspaceRoot =
@@ -256,45 +207,26 @@ export function registerPlcopenExportCommand(
           runtimeArgs.push("--target", args.target);
         }
 
-        let result: RuntimeCommandResult;
-        try {
-          result = await runRuntimeCommand(binary, runtimeArgs, workspaceRoot);
-        } catch (error) {
-          vscode.window.showErrorMessage(
-            formatPlcopenLaunchError("export", error)
-          );
+        let reply = await requestExport(binary, runtimeArgs, workspaceRoot, "ask");
+        if (reply?.status === "confirm_overwrite") {
+          if (args?.simulateCancelAt === "overwrite") {
+            return false;
+          }
+          const overwrite =
+            args?.overwrite ?? (await confirmOverwrite(vscode.Uri.file(reply.output_path)));
+          if (!overwrite) {
+            return false;
+          }
+          reply = await requestExport(binary, runtimeArgs, workspaceRoot, "replace");
+        }
+        if (reply?.status !== "exported") {
           return false;
         }
-
-        if (result.exitCode !== 0) {
-          const detail = (result.stderr || result.stdout).trim();
-          vscode.window.showErrorMessage(
-            formatPlcopenCommandFailure("export", result.exitCode, detail)
-          );
-          return false;
-        }
-
-        const exportJson = parseExportJson(result.stdout);
-        if (!exportJson) {
-          vscode.window.showErrorMessage(
-            "PLCopen export completed but JSON report could not be parsed."
-          );
-          return false;
-        }
-
-        const outputPath = exportJson.output_path ?? outputUri.fsPath;
-        const sourceMapPath = exportJson.source_map_path;
-        const adapterReportPath = exportJson.adapter_report_path ?? undefined;
-        const exportedOutputUri = toProjectPathUri(outputPath, projectUri);
-        const sourceMapUri = sourceMapPath
-          ? toProjectPathUri(sourceMapPath, projectUri)
+        const exportedOutputUri = vscode.Uri.file(reply.output_path);
+        const sourceMapUri = vscode.Uri.file(reply.source_map_path);
+        const adapterReportUri = reply.adapter_report_path
+          ? vscode.Uri.file(reply.adapter_report_path)
           : undefined;
-        const adapterReportUri = adapterReportPath
-          ? toProjectPathUri(adapterReportPath, projectUri)
-          : undefined;
-        const target = exportJson.target ?? args?.target ?? "generic";
-        const pouCount = exportJson.pou_count ?? 0;
-        const sourceCount = exportJson.source_count ?? 0;
 
         if (args?.openOutput) {
           await openDocument(exportedOutputUri);
@@ -303,23 +235,17 @@ export function registerPlcopenExportCommand(
           await openDocument(adapterReportUri);
         }
 
-        const actions: string[] = ["Open Export XML"];
-        if (sourceMapUri) {
-          actions.push("Open Source Map");
-        }
+        const actions = ["Open Export XML", "Open Source Map"];
         if (adapterReportUri) {
           actions.push("Open Adapter Report");
         }
         void vscode.window
-          .showInformationMessage(
-            `PLCopen export complete (${target}): ${pouCount} POU(s) from ${sourceCount} source file(s).`,
-            ...actions
-          )
+          .showInformationMessage(reply.summary, ...actions)
           .then(async (selection) => {
             if (selection === "Open Export XML") {
               await openDocument(exportedOutputUri);
             }
-            if (selection === "Open Source Map" && sourceMapUri) {
+            if (selection === "Open Source Map") {
               await openDocument(sourceMapUri);
             }
             if (selection === "Open Adapter Report" && adapterReportUri) {
