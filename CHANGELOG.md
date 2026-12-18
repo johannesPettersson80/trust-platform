@@ -6,6 +6,40 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 
 ## [Unreleased]
 
+## [0.46.1] - 2026-12-18
+
+### Added
+
+- The truST side panel's More Actions menu (**…**) offers **Warm Restart** and **Cold Restart** of the
+  selected runtime. Each names the runtime, says what it resets and asks first; a cold restart also
+  gives the RETAIN variables their initial values. Both are greyed out while the runtime cannot be
+  restarted, for example before you connect (specification 25 §6.1).
+
+### Changed
+
+- The README and the extension's Marketplace page describe what 0.46.0 brought: installing truST on a
+  Linux computer over SSH and controlling it over TLS, the WebAssembly runtime, the Siemens S7 and
+  EtherNet/IP drivers, the program's TCP and UDP sockets, CODESYS socket code, the runtime display on
+  a phone with its links and QR codes, and hover and completion in the configuration files.
+
+### Fixed
+
+- PLCopen export preserves task and program instance order so a round trip keeps the original execution sequence.
+- Siemens and Schneider PLCopen exports ignore incidental `TONR` text and ask for a timer review without guessing the vendor of an unqualified call or type.
+- A forced variable located at an output address (`Speed AT %QW2 : INT`) now drives its output with the forced value.
+  Before, the variable read its forced value but the output kept the value the program wrote in the scan, so the
+  drivers got the program's value.
+- A forced or written member of a `STRUCT OVERLAP` located at an input or an output (`whole AT %B0 : WORD`) now holds
+  every byte of it, and a `BOOL` member that takes one bit of its byte only that bit. Before, an input held the first
+  byte alone, so the program read the rest from the input.
+- A slow status refresh can no longer delay Simulator Stop or restore a stale Running state.
+  Stop ends the session that Start launched and leaves other debug sessions alone.
+- The Structured Text editor shows live values while the PLC runs, including on the Simulator
+  and while a debugger is attached. At a breakpoint it shows the paused frame's values.
+  Continue resumes live updates.
+- VS Code now accepts Structured Text breakpoints from the editor gutter and F9 with the default
+  settings, including when you attach the debugger to a running program.
+
 ## [0.46.0] - 2026-12-18
 
 ### Added
