@@ -86,7 +86,7 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         .map(|binding| {
             let address = &binding.address;
             Binding {
-                path: binding.path.join("."),
+                path: binding.leaf_path.to_string(),
                 area: match address.area {
                     IoArea::Input => Area::Input,
                     IoArea::Output => Area::Output,

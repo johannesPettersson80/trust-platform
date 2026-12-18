@@ -32,7 +32,9 @@ impl Demo {
     }
 
     fn preview(&self) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_trust-runtime"))
+        let runtime = std::env::var_os("CARGO_BIN_EXE_trust-runtime")
+            .expect("Cargo provides trust-runtime to its integration tests");
+        Command::new(runtime)
             .args(["siemens", "plan", "--project"])
             .arg(&self.0)
             .arg("--json")
@@ -100,6 +102,55 @@ fn siemens_preview_keeps_declared_call_order() {
             {"name":"P1","program":"Main"},
             {"name":"P2","program":"Main"}
         ])
+    );
+}
+
+#[test]
+fn preview_names_each_located_leaf() {
+    // A symbol path alone collapses the fields of each pair. A flat element number
+    // loses the declared lower bound. Each pair starts at the next byte (10 §2.5).
+    let demo = Demo::new();
+    fs::write(
+        demo.0.join("src/Main.st"),
+        "TYPE Pair : STRUCT Left : BOOL; Right : BOOL; END_STRUCT;
+         Shared : STRUCT OVERLAP
+             Raw AT %B0 : ARRAY[0..1] OF BYTE;
+             WordValue AT %B0 : WORD;
+         END_STRUCT; END_TYPE
+         PROGRAM Main
+         VAR
+             Pairs AT %IB0 : ARRAY[2..3] OF Pair;
+             View AT %QB2 : Shared;
+             Signal : Pair;
+         END_VAR
+         END_PROGRAM",
+    )
+    .unwrap();
+    fs::write(
+        demo.0.join("src/Configuration.st"),
+        CONFIG
+            .replace("P1.Pulse AT %IX0.0", "P1.Signal.Right AT %IX4.3")
+            .replace("P1.CountNonZero AT %QX0.0", "P1.Signal.Left AT %QX0.1"),
+    )
+    .unwrap();
+    let report = demo.report();
+    let bindings = report["application"]["bindings"].as_array().unwrap();
+    let names = bindings
+        .iter()
+        .map(|b| (b["path"].as_str().unwrap(), b["address"].as_str().unwrap()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            ("P1.Signal.Right", "%IX4.3"),
+            ("P1.Signal.Left", "%QX0.1"),
+            ("P1.Pairs[2].Left", "%IX0.0"),
+            ("P1.Pairs[2].Right", "%IX0.1"),
+            ("P1.Pairs[3].Left", "%IX1.0"),
+            ("P1.Pairs[3].Right", "%IX1.1"),
+            ("P1.View[%B0]", "%QB2"),
+            ("P1.View[%B1]", "%QB3"),
+        ]
     );
 }
 

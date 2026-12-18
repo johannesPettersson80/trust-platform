@@ -13,6 +13,7 @@ mod elements;
 mod instance_path;
 mod values;
 
+pub(super) use elements::subscripts;
 use values::{encode, put};
 pub(super) use values::{scalar, value_bytes};
 

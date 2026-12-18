@@ -6,6 +6,7 @@ This increment provides a read-only preview of the source application for
 Siemens migration. Existing IEC and CODESYS language rules and the PLCopen
 migration adapter stay independent. The preview makes no claim about
 generated code, scheduling equivalence, TIA acceptance or an actual device.
+The contract in §§3–4 covers both the host projection and its CLI representation.
 The Siemens-authored dialect and checked export remain planned.
 
 ## 2. Qualification
@@ -59,7 +60,12 @@ The application schema is `"1"`. Readers reject other versions. It reports:
   background work separately without manufacturing a periodic task.
 - Resolved process image bindings including VAR_CONFIG. Each gives the path,
   area, IEC address, byte and optional bit (IEC §6.5.5, Table 16). Preserve
-  the compiler's leaf order without exposing internal offsets.
+  the compiler's leaf order without exposing internal offsets. Each path names
+  the selected member and each declared array subscript, including nonzero
+  lower bounds. For example, `P1.Pairs[2].Left` and `P1.Pairs[2].Right`
+  are distinct leaves. A whole overlapping structure maps its shared backing
+  bytes in wire order, identified by zero-based byte index (`View[%B0]`,
+  `View[%B1]`). These display names do not imply an IEC operand syntax.
 
 For IEC §6.8.2 and Tables 62–63 the source order Zeta, P1, P2 stays in that
 order. The unmodified Siemens v1 example has P1 of Main on Cycle, 50,000,000 ns,
