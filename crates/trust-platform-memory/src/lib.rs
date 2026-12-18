@@ -2,7 +2,11 @@
 //! measured allocator, the main-stack window, and the measurement interfaces a board
 //! supplies. A board composition owns its memory map and wiring. The fixed-size reset
 //! record a chip keeps in its persistent memory lives in [`reset`].
+//! The program area that holds a program's generations, each in a run of exactly its figure,
+//! lives in [`run`].
 #![no_std]
+
+extern crate alloc;
 
 /// Measurement interfaces a board composition provides to the shared runtime. The
 /// board owns its memory map; these carry only the heap and stack observations.
@@ -40,4 +44,5 @@ pub mod c_heap;
 pub mod memory;
 pub mod program_region;
 pub mod reset;
+pub mod run;
 pub mod stack;

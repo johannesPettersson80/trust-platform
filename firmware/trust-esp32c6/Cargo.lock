@@ -1745,6 +1745,7 @@ dependencies = [
 name = "trust-platform-memory"
 version = "0.46.0"
 dependencies = [
+ "allocator-api2",
  "crc32fast",
  "critical-section",
  "embedded-alloc",

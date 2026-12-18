@@ -1,6 +1,6 @@
 [package]
 name = "trust-platform-memory"
-description = "Bounded heap and stack measurement shared by the truST board compositions"
+description = "Bounded heap, program area and stack measurement shared by the truST board compositions"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 embedded-alloc = { version = "=0.7.0", default-features = false, features = ["llff"] }
+allocator-api2 = { version = "=0.3.1", default-features = false, features = ["alloc"] }
 critical-section = "1.2.0"
 # The reset record's CRC-32/ISO-HDLC, the workspace's no_std build (default features off), as
 # trust-runtime-core uses for the same wire algorithm.

@@ -4593,6 +4593,78 @@
         "review_date": "2026-10-25"
       },
       {
+        "path": "crates/trust-platform-memory/src/run.rs",
+        "line": 105,
+        "owner": "runtime portability MEM-15 stage 1 (specification 34)",
+        "invariant": "The area's span is its own (over takes an exclusive 'static borrow of MaybeUninit words, with_capacity leaks a fresh allocation) and the area only computes addresses in it; each block is handed out once and written only through the container that took it, so moving the area to another thread moves no shared access to the span.",
+        "test_evidence": "cargo test -p trust-platform-memory --lib run:: (the_first_run_lies_at_the_low_end_and_the_second_at_the_high_end, an_area_over_a_span_set_aside_places_its_runs_in_that_span, a_third_run_waits_until_an_end_is_free, admission_takes_exactly_the_free_bytes_and_names_both_numbers, a_figure_whose_rounding_overflows_is_refused, blocks_are_whole_eight_byte_units_one_after_another, a_block_beyond_its_run_is_refused_and_takes_nothing, a_type_aligned_beyond_eight_bytes_is_refused_and_takes_nothing, a_run_is_free_only_when_its_owner_and_every_block_are_gone, a_handle_keeps_its_run_alive, a_value_of_no_bytes_neither_takes_nor_ends_a_claim, shrinking_to_no_bytes_ends_the_block_s_claim, a_block_of_no_bytes_is_aligned_and_counted_nowhere, a_block_neither_grows_nor_moves_and_shrinks_in_place, a_block_never_moves, both_runs_keep_their_counts_when_two_tasks_take_blocks_from_each_at_once)",
+        "review_date": "2026-12-18"
+      },
+      {
+        "path": "crates/trust-platform-memory/src/run.rs",
+        "line": 107,
+        "owner": "runtime portability MEM-15 stage 1 (specification 34)",
+        "invariant": "Every shared access to the two runs' bookkeeping goes through critical_section::with on a critical_section::Mutex; the span is reached only through blocks that are each handed out once.",
+        "test_evidence": "cargo test -p trust-platform-memory --lib run:: (the_first_run_lies_at_the_low_end_and_the_second_at_the_high_end, an_area_over_a_span_set_aside_places_its_runs_in_that_span, a_third_run_waits_until_an_end_is_free, admission_takes_exactly_the_free_bytes_and_names_both_numbers, a_figure_whose_rounding_overflows_is_refused, blocks_are_whole_eight_byte_units_one_after_another, a_block_beyond_its_run_is_refused_and_takes_nothing, a_type_aligned_beyond_eight_bytes_is_refused_and_takes_nothing, a_run_is_free_only_when_its_owner_and_every_block_are_gone, a_handle_keeps_its_run_alive, a_value_of_no_bytes_neither_takes_nor_ends_a_claim, shrinking_to_no_bytes_ends_the_block_s_claim, a_block_of_no_bytes_is_aligned_and_counted_nowhere, a_block_neither_grows_nor_moves_and_shrinks_in_place, a_block_never_moves, both_runs_keep_their_counts_when_two_tasks_take_blocks_from_each_at_once)",
+        "review_date": "2026-12-18"
+      },
+      {
+        "path": "crates/trust-platform-memory/src/run.rs",
+        "line": 253,
+        "owner": "runtime portability MEM-15 stage 1 (specification 34)",
+        "invariant": "Only an area made by with_capacity frees its span, once, in Drop, as the Box<[MaybeUninit<u64>]> that with_capacity leaked, with the same pointer and length, so no byte is assumed initialized; every container holding a block holds the area through its RunAlloc, so no block outlives the span.",
+        "test_evidence": "cargo test -p trust-platform-memory --lib run:: (the_first_run_lies_at_the_low_end_and_the_second_at_the_high_end, an_area_over_a_span_set_aside_places_its_runs_in_that_span, a_third_run_waits_until_an_end_is_free, admission_takes_exactly_the_free_bytes_and_names_both_numbers, a_figure_whose_rounding_overflows_is_refused, blocks_are_whole_eight_byte_units_one_after_another, a_block_beyond_its_run_is_refused_and_takes_nothing, a_type_aligned_beyond_eight_bytes_is_refused_and_takes_nothing, a_run_is_free_only_when_its_owner_and_every_block_are_gone, a_handle_keeps_its_run_alive, a_value_of_no_bytes_neither_takes_nor_ends_a_claim, shrinking_to_no_bytes_ends_the_block_s_claim, a_block_of_no_bytes_is_aligned_and_counted_nowhere, a_block_neither_grows_nor_moves_and_shrinks_in_place, a_block_never_moves, both_runs_keep_their_counts_when_two_tasks_take_blocks_from_each_at_once)",
+        "review_date": "2026-12-18"
+      },
+      {
+        "path": "crates/trust-platform-memory/src/run.rs",
+        "line": 371,
+        "owner": "runtime portability MEM-15 stage 1 (specification 34)",
+        "invariant": "Each block of bytes lies inside its run of the area's span and starts on an 8-byte boundary (the span is made of u64 words and every run and block is a whole number of 8-byte units); a layout aligned beyond 8 is refused; a block is never handed out twice; a block of no bytes is an aligned dangling block, never counted; a handle and each clone hold a claim that keeps the run, and so the span, valid; growing is refused and shrinking keeps the block in place, so no block moves.",
+        "test_evidence": "cargo test -p trust-platform-memory --lib run:: (the_first_run_lies_at_the_low_end_and_the_second_at_the_high_end, an_area_over_a_span_set_aside_places_its_runs_in_that_span, a_third_run_waits_until_an_end_is_free, admission_takes_exactly_the_free_bytes_and_names_both_numbers, a_figure_whose_rounding_overflows_is_refused, blocks_are_whole_eight_byte_units_one_after_another, a_block_beyond_its_run_is_refused_and_takes_nothing, a_type_aligned_beyond_eight_bytes_is_refused_and_takes_nothing, a_run_is_free_only_when_its_owner_and_every_block_are_gone, a_handle_keeps_its_run_alive, a_value_of_no_bytes_neither_takes_nor_ends_a_claim, shrinking_to_no_bytes_ends_the_block_s_claim, a_block_of_no_bytes_is_aligned_and_counted_nowhere, a_block_neither_grows_nor_moves_and_shrinks_in_place, a_block_never_moves, both_runs_keep_their_counts_when_two_tasks_take_blocks_from_each_at_once)",
+        "review_date": "2026-12-18"
+      },
+      {
+        "path": "crates/trust-platform-memory/src/run.rs",
+        "line": 382,
+        "owner": "runtime portability MEM-15 stage 1 (specification 34)",
+        "invariant": "take returns an offset inside the area's span: a block lies within its run's length and the run within the area's capacity, so the pointer stays inside the same allocation.",
+        "test_evidence": "cargo test -p trust-platform-memory --lib run:: (the_first_run_lies_at_the_low_end_and_the_second_at_the_high_end, an_area_over_a_span_set_aside_places_its_runs_in_that_span, a_third_run_waits_until_an_end_is_free, admission_takes_exactly_the_free_bytes_and_names_both_numbers, a_figure_whose_rounding_overflows_is_refused, blocks_are_whole_eight_byte_units_one_after_another, a_block_beyond_its_run_is_refused_and_takes_nothing, a_type_aligned_beyond_eight_bytes_is_refused_and_takes_nothing, a_run_is_free_only_when_its_owner_and_every_block_are_gone, a_handle_keeps_its_run_alive, a_value_of_no_bytes_neither_takes_nor_ends_a_claim, shrinking_to_no_bytes_ends_the_block_s_claim, a_block_of_no_bytes_is_aligned_and_counted_nowhere, a_block_neither_grows_nor_moves_and_shrinks_in_place, a_block_never_moves, both_runs_keep_their_counts_when_two_tasks_take_blocks_from_each_at_once)",
+        "review_date": "2026-12-18"
+      },
+      {
+        "path": "crates/trust-platform-memory/src/run.rs",
+        "line": 386,
+        "owner": "runtime portability MEM-15 stage 1 (specification 34)",
+        "invariant": "Ends one block's claim on its run, a counter under the critical section, for a block of bytes only; it reads and writes no memory of the block.",
+        "test_evidence": "cargo test -p trust-platform-memory --lib run:: (the_first_run_lies_at_the_low_end_and_the_second_at_the_high_end, an_area_over_a_span_set_aside_places_its_runs_in_that_span, a_third_run_waits_until_an_end_is_free, admission_takes_exactly_the_free_bytes_and_names_both_numbers, a_figure_whose_rounding_overflows_is_refused, blocks_are_whole_eight_byte_units_one_after_another, a_block_beyond_its_run_is_refused_and_takes_nothing, a_type_aligned_beyond_eight_bytes_is_refused_and_takes_nothing, a_run_is_free_only_when_its_owner_and_every_block_are_gone, a_handle_keeps_its_run_alive, a_value_of_no_bytes_neither_takes_nor_ends_a_claim, shrinking_to_no_bytes_ends_the_block_s_claim, a_block_of_no_bytes_is_aligned_and_counted_nowhere, a_block_neither_grows_nor_moves_and_shrinks_in_place, a_block_never_moves, both_runs_keep_their_counts_when_two_tasks_take_blocks_from_each_at_once)",
+        "review_date": "2026-12-18"
+      },
+      {
+        "path": "crates/trust-platform-memory/src/run.rs",
+        "line": 392,
+        "owner": "runtime portability MEM-15 stage 1 (specification 34)",
+        "invariant": "Refuses every growth with AllocError, so a block never moves and no run's bytes are taken twice; it touches no memory.",
+        "test_evidence": "cargo test -p trust-platform-memory --lib run:: (the_first_run_lies_at_the_low_end_and_the_second_at_the_high_end, an_area_over_a_span_set_aside_places_its_runs_in_that_span, a_third_run_waits_until_an_end_is_free, admission_takes_exactly_the_free_bytes_and_names_both_numbers, a_figure_whose_rounding_overflows_is_refused, blocks_are_whole_eight_byte_units_one_after_another, a_block_beyond_its_run_is_refused_and_takes_nothing, a_type_aligned_beyond_eight_bytes_is_refused_and_takes_nothing, a_run_is_free_only_when_its_owner_and_every_block_are_gone, a_handle_keeps_its_run_alive, a_value_of_no_bytes_neither_takes_nor_ends_a_claim, shrinking_to_no_bytes_ends_the_block_s_claim, a_block_of_no_bytes_is_aligned_and_counted_nowhere, a_block_neither_grows_nor_moves_and_shrinks_in_place, a_block_never_moves, both_runs_keep_their_counts_when_two_tasks_take_blocks_from_each_at_once)",
+        "review_date": "2026-12-18"
+      },
+      {
+        "path": "crates/trust-platform-memory/src/run.rs",
+        "line": 401,
+        "owner": "runtime portability MEM-15 stage 1 (specification 34)",
+        "invariant": "Refuses every growth with AllocError, as grow; it touches no memory.",
+        "test_evidence": "cargo test -p trust-platform-memory --lib run:: (the_first_run_lies_at_the_low_end_and_the_second_at_the_high_end, an_area_over_a_span_set_aside_places_its_runs_in_that_span, a_third_run_waits_until_an_end_is_free, admission_takes_exactly_the_free_bytes_and_names_both_numbers, a_figure_whose_rounding_overflows_is_refused, blocks_are_whole_eight_byte_units_one_after_another, a_block_beyond_its_run_is_refused_and_takes_nothing, a_type_aligned_beyond_eight_bytes_is_refused_and_takes_nothing, a_run_is_free_only_when_its_owner_and_every_block_are_gone, a_handle_keeps_its_run_alive, a_value_of_no_bytes_neither_takes_nor_ends_a_claim, shrinking_to_no_bytes_ends_the_block_s_claim, a_block_of_no_bytes_is_aligned_and_counted_nowhere, a_block_neither_grows_nor_moves_and_shrinks_in_place, a_block_never_moves, both_runs_keep_their_counts_when_two_tasks_take_blocks_from_each_at_once)",
+        "review_date": "2026-12-18"
+      },
+      {
+        "path": "crates/trust-platform-memory/src/run.rs",
+        "line": 410,
+        "owner": "runtime portability MEM-15 stage 1 (specification 34)",
+        "invariant": "Keeps the block where it is with the smaller length, or, for a new length of no bytes, ends the old block's claim and returns the aligned empty block, as allocator-api2's vector gives back nothing of capacity 0; it touches no memory.",
+        "test_evidence": "cargo test -p trust-platform-memory --lib run:: (the_first_run_lies_at_the_low_end_and_the_second_at_the_high_end, an_area_over_a_span_set_aside_places_its_runs_in_that_span, a_third_run_waits_until_an_end_is_free, admission_takes_exactly_the_free_bytes_and_names_both_numbers, a_figure_whose_rounding_overflows_is_refused, blocks_are_whole_eight_byte_units_one_after_another, a_block_beyond_its_run_is_refused_and_takes_nothing, a_type_aligned_beyond_eight_bytes_is_refused_and_takes_nothing, a_run_is_free_only_when_its_owner_and_every_block_are_gone, a_handle_keeps_its_run_alive, a_value_of_no_bytes_neither_takes_nor_ends_a_claim, shrinking_to_no_bytes_ends_the_block_s_claim, a_block_of_no_bytes_is_aligned_and_counted_nowhere, a_block_neither_grows_nor_moves_and_shrinks_in_place, a_block_never_moves, both_runs_keep_their_counts_when_two_tasks_take_blocks_from_each_at_once)",
+        "review_date": "2026-12-18"
+      },
+      {
         "path": "crates/trust-platform-esp32/src/hardware/emergency.rs",
         "line": 69,
         "owner": "runtime portability T1 (C6 I/O drivers)",
@@ -5018,6 +5090,15 @@
         "invariant": "A critical_section::Mutex guards the block list; every allocation and free of the region runs inside one critical section, as the other regions' LlffHeap does, on the single core.",
         "test_evidence": "trust-platform-memory program_region::tests and memory::tests (24 October 2026).",
         "review_date": "2026-10-24"
+      },
+      {
+        "path_prefix": "crates/trust-platform-memory/src/run.rs",
+        "primitive": "Mutex",
+        "owner": "runtime portability MEM-15 stage 1 (specification 34)",
+        "shared_state": "the program area's two runs (stamp, length, next block, owner claim, live blocks), shared through Arc<ProgramArea> by every run handle",
+        "invariant": "A critical_section::Mutex guards the runs; every reservation, block and release runs inside one critical section, and the span itself is reached only through blocks that are each handed out once.",
+        "test_evidence": "cargo test -p trust-platform-memory --lib run:: (the_first_run_lies_at_the_low_end_and_the_second_at_the_high_end, an_area_over_a_span_set_aside_places_its_runs_in_that_span, a_third_run_waits_until_an_end_is_free, admission_takes_exactly_the_free_bytes_and_names_both_numbers, a_figure_whose_rounding_overflows_is_refused, blocks_are_whole_eight_byte_units_one_after_another, a_block_beyond_its_run_is_refused_and_takes_nothing, a_type_aligned_beyond_eight_bytes_is_refused_and_takes_nothing, a_run_is_free_only_when_its_owner_and_every_block_are_gone, a_handle_keeps_its_run_alive, a_value_of_no_bytes_neither_takes_nor_ends_a_claim, shrinking_to_no_bytes_ends_the_block_s_claim, a_block_of_no_bytes_is_aligned_and_counted_nowhere, a_block_neither_grows_nor_moves_and_shrinks_in_place, a_block_never_moves, both_runs_keep_their_counts_when_two_tasks_take_blocks_from_each_at_once)",
+        "review_date": "2026-12-18"
       },
       {
         "path_prefix": "crates/trust-platform-memory/src/memory.rs",
