@@ -22,6 +22,9 @@ pub struct Application {
     pub tasks: Vec<Task>,
     pub background: Vec<String>,
     pub bindings: Vec<Binding>,
+    /// Absent in older v1 reports. An examined source with no FBs gives an empty list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function_blocks: Option<Vec<crate::body::Block>>,
 }
 
 /// A program declaration can have multiple independently stateful roots.

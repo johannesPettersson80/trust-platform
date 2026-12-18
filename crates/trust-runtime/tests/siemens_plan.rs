@@ -9,6 +9,9 @@ use std::process::{Command, Output};
 const MAIN: &str = include_str!("../../../examples/siemens_scl_v1/src/Main.st");
 const CONFIG: &str = include_str!("../../../examples/siemens_scl_v1/src/Configuration.st");
 
+#[path = "siemens_plan/blocks.rs"]
+mod blocks;
+
 struct Demo(PathBuf);
 
 impl Demo {
@@ -156,10 +159,12 @@ fn host_projection_matches_target_fixture() {
     // reordered names, a period in milliseconds, or a leaked host offset.
     let demo = Demo::new();
     let report = demo.report();
-    let expected: Value = serde_json::from_str(include_str!(
+    let mut expected: Value = serde_json::from_str(include_str!(
         "../../trust-tia/tests/fixtures/siemens_demo.json"
     ))
     .unwrap();
+    expected["function_blocks"] =
+        serde_json::from_str(include_str!("../../trust-tia/tests/fixtures/counter.json")).unwrap();
     assert_eq!(report["application"], expected);
     assert_eq!(report["status"], "incomplete");
     assert_eq!(report["issues"], json!(["missing_target"]));

@@ -4,6 +4,7 @@
 
 mod application;
 mod assess;
+pub mod body;
 mod inventory;
 
 pub use application::{Application, Area, Binding, Instance, Task, Version};

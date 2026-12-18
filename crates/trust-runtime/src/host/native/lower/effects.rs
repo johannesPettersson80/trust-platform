@@ -9,7 +9,7 @@ use super::{call, Frame, Lowerer};
 use crate::native::types::{Elem, Kind};
 
 /// The operator of the unary or binary expression `node`: its first token that is not trivia.
-pub(super) fn operator(node: &SyntaxNode) -> Option<SyntaxKind> {
+pub(in crate::native) fn operator(node: &SyntaxNode) -> Option<SyntaxKind> {
     node.children_with_tokens()
         .filter_map(|element| element.into_token())
         .find(|token| !token.kind().is_trivia())

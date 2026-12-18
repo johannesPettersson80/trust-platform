@@ -74,6 +74,40 @@ priority 1. Its Pulse input is %IX0.0 and CountNonZero output is %QX0.0.
 These are declared source facts. The schedule report describes deployment
 settings separately. Body translation and export require later increments.
 
+### 4.1 Checked function block bodies
+
+The additive `application.function_blocks` list describes source-defined
+function blocks in source order. A missing list in an earlier version 1
+report means the bodies were not examined. An empty list means no source
+function blocks were found. Neither state authorizes generation.
+
+Each entry gives a qualified name, project-relative file, source range
+and a `body`. Ranges are half-open UTF-8 byte offsets into the labelled
+source, excluding leading and trailing trivia. Keep the ranges of fields,
+statements and expressions so a later diagnostic can identify the operand.
+Never expose a compiler index, memory address or absolute path as a name.
+
+For the counter subset (IEC 61131-3 §§6.5.6.2, 6.6.3, 7.3 and Table 72),
+`described` means the host can report the following **source** facts.
+
+- Record declared BOOL and DINT inputs, outputs and instance variables in
+  declaration order. They have their type's default initial value and no
+  explicit retention override. Instance variables survive between calls.
+- Resolve each field read and write to the declaration in this FB. Use its
+  spelling even for mixed-case or `#` references. A global with the same
+  spelling cannot stand in for an instance field.
+- Preserve the order of assignments and conditional writes. Record the
+  operands of BOOL AND and NOT and DINT addition in evaluation order.
+  The decimal increment in `Count + 1` has value one in that DINT operation.
+  These operations describe the native source semantics of specification
+  44 §§6.5–6.6. They do not prove equivalent arithmetic or overflow handling on V18.
+
+For any unrepresented declaration, binding, operation or branch report
+`unsupported` with the reason and offending range instead of a partial
+body. Keep the rest of the preview available. Source errors still fail
+analysis. The schedule assessment stays independent. The preview does
+not translate program calls or emit SCL.
+
 ## 7. Scheduling and process images
 
 The host reads the project with the deployment parser (34 §5.1.1). Report

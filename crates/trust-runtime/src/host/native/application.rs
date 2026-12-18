@@ -9,6 +9,8 @@ use trust_tia::{Application, Area, Binding, Deployment, Instance, Task, Version}
 use super::{front::Front, model::Model, rust_pous, settings, sources_hash};
 use crate::bundle_builder::collect_project_sources_labelled;
 
+mod body;
+
 /// Project the configured resource without changing the source tasks or opening any drivers.
 ///
 /// # Errors
@@ -154,5 +156,6 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         tasks,
         background,
         bindings,
+        function_blocks: Some(body::project(&front)?),
     })
 }

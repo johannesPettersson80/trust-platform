@@ -44,6 +44,10 @@ what the `siemens` vendor profile changes, and what the Siemens export writes an
 
     Look for `P1` of `Main` on `Cycle` every 50,000,000 ns (50 ms) at priority 1.
     `P1.Pulse` reads `%IX0.0` and `P1.CountNonZero` writes `%QX0.0`.
+    In `application.function_blocks` find `FB_EdgeCounter`. Its input is
+    `Enable`, its output is `Count` and its instance state is `LastEnable`.
+    The conditional write to `Count` precedes the write to `LastEnable`.
+    Reversing those writes would hide every rising edge.
     The preview writes no files. The expected `incomplete` status and `missing_target`
     issue mean that the command has checked the source without assessing a TIA project.
 
