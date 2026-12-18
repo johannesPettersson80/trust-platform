@@ -37,6 +37,11 @@ impl<'a> TypeChecker<'a> {
     }
 
     pub(in crate::type_check) fn infer_size_of_expr(&mut self, node: &SyntaxNode) -> TypeId {
+        // A type operand and a value operand always yield the same result type.
+        let result = match self.symbols.dialect().rules().values.sizeof {
+            crate::dialect::SizeOfType::Dint => TypeId::DINT,
+            crate::dialect::SizeOfType::Udint => TypeId::UDINT,
+        };
         if let Some(type_ref) = node
             .children()
             .find(|child| child.kind() == SyntaxKind::TypeRef)
@@ -53,15 +58,7 @@ impl<'a> TypeChecker<'a> {
                     "unable to resolve SIZEOF type operand",
                 );
             }
-            // CODESYS SIZEOF yields an unsigned magnitude; UDINT matches the
-            // vendor udiSize idiom (WagoAppString) and narrower destinations
-            // convert under the integer-narrowing warning. Other profiles
-            // keep the signed DINT result.
-            return if self.symbols.dialect().is_codesys() {
-                TypeId::UDINT
-            } else {
-                TypeId::DINT
-            };
+            return result;
         }
 
         if let Some(expr) = node
@@ -91,13 +88,7 @@ impl<'a> TypeChecker<'a> {
             }
         }
 
-        // See the type-operand branch above: SIZEOF is unsigned under
-        // codesys, signed elsewhere.
-        if self.symbols.dialect().is_codesys() {
-            TypeId::UDINT
-        } else {
-            TypeId::DINT
-        }
+        result
     }
 
     fn resolve_sizeof_expr_target_type(

@@ -78,7 +78,7 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
             && !is_ref_assign
             && self
                 .checker
-                .is_codesys_reference_input(resolved_target.as_ref());
+                .binds_reference_input(resolved_target.as_ref());
         if !through_input
             && !self
                 .checker

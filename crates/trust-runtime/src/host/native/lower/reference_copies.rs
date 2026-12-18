@@ -30,7 +30,7 @@ impl Lowerer<'_, '_> {
         } = self.info(place.ty).kind
             && !matches!(self.info(referenced).kind, Kind::Open { .. })
             && !self.is_null(value)
-            && self.is_codesys_reference_to_target(target)
+            && self.is_reference_copy_target(target)
         {
             let reference = self.load(place);
             let variable = self.dereference(&reference, referenced);
@@ -49,8 +49,9 @@ impl Lowerer<'_, '_> {
     /// Whether the assignment target `target` is a `REFERENCE TO`, its aliases followed, under the
     /// CODESYS profile. trust-hir numbers the types of each file on its own, so the type it gave
     /// `target` is read in the file's symbols, not in the project's registry.
-    fn is_codesys_reference_to_target(&self, target: &SyntaxNode) -> bool {
-        if !self.model.language.is_codesys() {
+    fn is_reference_copy_target(&self, target: &SyntaxNode) -> bool {
+        let rules = self.model.language.rules();
+        if !rules.references.reference_value_copies {
             return false;
         }
         let Some(type_id) = self.src.type_of(target) else {

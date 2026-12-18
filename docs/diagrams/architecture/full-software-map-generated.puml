@@ -54,9 +54,9 @@ package "Workspace Crates (cargo metadata)" as workspace #F8F8F8 {
   component "trust-dev\ncrates/trust-dev\nfiles:69 lines:20590 tests:295\ntargets:bin:1, test:4" as crate_trust_dev #FFF8E1
   component "trust-devices\ncrates/trust-devices\nfiles:194 lines:67307 tests:493\ntargets:lib:1" as crate_trust_devices #FFFFFF
   component "trust-enip\ncrates/trust-enip\nfiles:12 lines:2710 tests:20\ntargets:lib:1, test:2" as crate_trust_enip #FFFFFF
-  component "trust-hir\ncrates/trust-hir\nfiles:240 lines:81484 tests:1832\ntargets:lib:1, test:19" as crate_trust_hir #FFECEC
+  component "trust-hir\ncrates/trust-hir\nfiles:240 lines:81608 tests:1834\ntargets:lib:1, test:19" as crate_trust_hir #FFECEC
   component "trust-ide\ncrates/trust-ide\nfiles:76 lines:20896 tests:198\ntargets:lib:1, test:8" as crate_trust_ide #FFF4D6
-  component "trust-language\ncrates/trust-language\nfiles:1 lines:88 tests:0\ntargets:lib:1" as crate_trust_language #FFFFFF
+  component "trust-language\ncrates/trust-language\nfiles:2 lines:387 tests:0\ntargets:lib:1" as crate_trust_language #FFFFFF
   component "trust-lsp\ncrates/trust-lsp\nfiles:515 lines:147950 tests:1869\ntargets:bin:1, lib:1, test:7" as crate_trust_lsp #E9F2FF
   component "trust-modbus\ncrates/trust-modbus\nfiles:8 lines:2586 tests:52\ntargets:lib:1, test:3" as crate_trust_modbus #FFFFFF
   component "trust-platform-esp32\ncrates/trust-platform-esp32\nfiles:57 lines:14224 tests:134\ntargets:lib:1, test:12" as crate_trust_platform_esp32 #FFFFFF
@@ -72,7 +72,7 @@ package "Workspace Crates (cargo metadata)" as workspace #F8F8F8 {
   component "trust-plc-macros\ncrates/trust-plc-macros\nfiles:8 lines:3044 tests:11\ntargets:proc-macro:1" as crate_trust_plc_macros #FFFFFF
   component "trust-plc-mem\ncrates/trust-plc-mem\nfiles:1 lines:113 tests:0\ntargets:lib:1" as crate_trust_plc_mem #FFFFFF
   component "trust-plcopen\ncrates/trust-plcopen\nfiles:41 lines:15875 tests:235\ntargets:lib:1" as crate_trust_plcopen #E0F2F1
-  component "trust-runtime\ncrates/trust-runtime\nfiles:2367 lines:685018 tests:9201\ntargets:bin:3, custom-build:1, example:2, lib:1, test:483" as crate_trust_runtime #FFF9C4
+  component "trust-runtime\ncrates/trust-runtime\nfiles:2367 lines:685051 tests:9202\ntargets:bin:3, custom-build:1, example:2, lib:1, test:483" as crate_trust_runtime #FFF9C4
   component "trust-runtime-client\ncrates/trust-runtime-client\nfiles:29 lines:7333 tests:112\ntargets:lib:1" as crate_trust_runtime_client #FFFFFF
   component "trust-runtime-core\ncrates/trust-runtime-core\nfiles:228 lines:71357 tests:644\ntargets:lib:1, test:26" as crate_trust_runtime_core #E8F5E9
   component "trust-runtime-services\ncrates/trust-runtime-services\nfiles:312 lines:103979 tests:1186\ntargets:lib:1, test:2" as crate_trust_runtime_services #FFFFFF
@@ -473,7 +473,7 @@ root_tracked -[#Orange]-> bin_trust_runtime : repo-root project fixture
 root_ignored -[#Orange,dashed]-> bin_trust_runtime : local runtime working-dir coupling
 
 package "Architecture Risk Overlays (generated counts)" as risks #FFECEC {
-  component "Hotspots\nunsafe occurrences:435\npanic/unwrap/etc:33517\nboundary markers:1154" as risk_hotspots #FFCDD2
+  component "Hotspots\nunsafe occurrences:435\npanic/unwrap/etc:33521\nboundary markers:1154" as risk_hotspots #FFCDD2
   component "Architecture doctor\nxtask/src/main.rs:12369 lines\nsingle binary automation surface" as risk_doctor #FFCDD2
   component "Runtime modules\n60 top-level modules" as risk_runtime_modules #FFCDD2
   component "Largest files" as risk_largest #FFCDD2

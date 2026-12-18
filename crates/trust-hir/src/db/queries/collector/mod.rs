@@ -145,7 +145,8 @@ impl<'a> SymbolCollector<'a> {
     /// any file of the project, `declared` (docs/IEC_DEVIATIONS.md DEV-033); the IEC rules read
     /// none.
     fn use_project_declared(&mut self, declared: &ConstantExpressions) {
-        if self.table.dialect().is_codesys() {
+        let rules = self.table.dialect().rules();
+        if rules.declarations.variable_size_expressions {
             self.declared_exprs = declared.clone();
         }
     }

@@ -341,7 +341,8 @@ impl<'a, 'b> CallChecker<'a, 'b> {
         // positional association (docs/IEC_DEVIATIONS.md DEV-044); every other callable keeps
         // the full positional association, as does an IEC project's function block.
         let outputs_positional = !(matches!(kind, SymbolKind::FunctionBlock)
-            && self.checker.symbols.dialect().is_codesys());
+            && self.checker.symbols.dialect().rules().arguments.outputs
+                == crate::dialect::OutputBinding::NamedOnly);
         let bound = self.bind_call_arguments(&params, node, outputs_positional);
         self.check_bound_call_argument_types(&params, &bound);
         self.check_writable_argument_aliases(&params, &bound);

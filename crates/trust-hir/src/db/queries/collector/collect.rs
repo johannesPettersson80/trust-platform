@@ -452,7 +452,12 @@ impl SymbolCollector<'_> {
             // A function block's members are reachable only inside it and the blocks derived from
             // it unless declared otherwise (IEC 61131-3 Ed.3 §6.6.3.2 item 11, §6.6.5.10); the
             // CODESYS profile makes them public, as CODESYS does (docs/IEC_DEVIATIONS.md DEV-028).
-            SymbolKind::FunctionBlock if self.table.dialect().is_codesys() => Visibility::Public,
+            SymbolKind::FunctionBlock
+                if self.table.dialect().rules().members.visibility
+                    == crate::dialect::MemberVisibility::Public =>
+            {
+                Visibility::Public
+            }
             SymbolKind::Class | SymbolKind::FunctionBlock => Visibility::Protected,
             SymbolKind::Interface => Visibility::Public,
             _ => Visibility::Public,
@@ -602,7 +607,8 @@ impl SymbolCollector<'_> {
         // Under the CODESYS profile a variable, parameter or enum value may be named ON, NULL or
         // SET, as OSCAT (TIMER_EXT.ON, FF_DRE.SET) and WAGO (eChar.Null) name them
         // (docs/IEC_DEVIATIONS.md DEV-034; spec 01 §3); POU names keep the reserved table.
-        let keyword_name = self.table.dialect().is_codesys() && is_contextual_keyword_name(&name);
+        let keyword_name = self.table.dialect().rules().names.keyword_member_names
+            && is_contextual_keyword_name(&name);
         let allow_reserved = (matches!(symbol.kind, SymbolKind::Parameter { .. })
             && (matches!(upper_name.as_str(), "EN" | "ENO") || keyword_name))
             || (matches!(symbol.kind, SymbolKind::Method { .. })
@@ -679,7 +685,7 @@ impl SymbolCollector<'_> {
         // Under the CODESYS profile a name that is a CODESYS operator's, as `log` is LOG's, is no
         // identifier for a CODESYS compiler, which takes its operator names as keywords
         // (specification 28 §10).
-        if self.table.dialect().is_codesys()
+        if self.table.dialect().rules().names.warn_operator_names
             && let Some(operator) = codesys_operator_name(name)
         {
             self.diagnostics.warning(

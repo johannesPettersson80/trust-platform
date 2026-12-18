@@ -100,7 +100,7 @@ impl Lowerer<'_, '_> {
         value: &SyntaxNode,
         target: Ty,
     ) -> Result<Option<String>, NativeError> {
-        if !self.is_codesys_reference_to(type_id) || !self.writes_through_reference(value, target) {
+        if !self.binds_reference_input(type_id) || !self.writes_through_reference(value, target) {
             return Ok(None);
         }
         self.refer(value, value, Some(target), "VARIABLE").map(Some)
@@ -108,8 +108,8 @@ impl Lowerer<'_, '_> {
 
     /// Whether the registry type `type_id`, its aliases followed, is a `REFERENCE TO` under the
     /// CODESYS profile.
-    pub(super) fn is_codesys_reference_to(&self, type_id: TypeId) -> bool {
-        if !self.model.language.is_codesys() {
+    pub(super) fn binds_reference_input(&self, type_id: TypeId) -> bool {
+        if !self.model.language.rules().references.reference_inputs {
             return false;
         }
         let registry = self.model.types.registry();

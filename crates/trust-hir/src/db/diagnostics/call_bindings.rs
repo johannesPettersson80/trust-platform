@@ -11,7 +11,7 @@ pub(in crate::db) fn check_empty_named_actuals(
     root: &SyntaxNode,
     diagnostics: &mut DiagnosticBuilder,
 ) {
-    if symbols.dialect().is_codesys() {
+    if symbols.dialect().rules().arguments.empty_named_arguments {
         return;
     }
     for arg in root

@@ -390,7 +390,8 @@ impl SymbolCollector<'_> {
                 self.validate_identifier(
                     &field_name,
                     range,
-                    self.table.dialect().is_codesys() && is_contextual_keyword_name(&field_name),
+                    self.table.dialect().rules().names.keyword_member_names
+                        && is_contextual_keyword_name(&field_name),
                 );
                 let key = field_name.to_ascii_uppercase();
                 if let Some(previous) = seen_fields.insert(key, range) {
@@ -503,7 +504,8 @@ impl SymbolCollector<'_> {
                 self.validate_identifier(
                     &field_name,
                     range,
-                    self.table.dialect().is_codesys() && is_contextual_keyword_name(&field_name),
+                    self.table.dialect().rules().names.keyword_member_names
+                        && is_contextual_keyword_name(&field_name),
                 );
                 let key = field_name.to_ascii_uppercase();
                 if let Some(previous) = seen_variants.insert(key, range) {
@@ -549,7 +551,7 @@ impl SymbolCollector<'_> {
                     self.validate_identifier(
                         &value_name,
                         range,
-                        self.table.dialect().is_codesys()
+                        self.table.dialect().rules().names.keyword_member_names
                             && is_contextual_keyword_name(&value_name),
                     );
                     // Check for explicit value assignment
@@ -564,7 +566,7 @@ impl SymbolCollector<'_> {
                     self.validate_identifier(
                         &value_name,
                         range,
-                        self.table.dialect().is_codesys()
+                        self.table.dialect().rules().names.keyword_member_names
                             && is_contextual_keyword_name(&value_name),
                     );
                     values.push((value_name.clone(), next_value));
@@ -1071,7 +1073,7 @@ impl SymbolCollector<'_> {
         node: &SyntaxNode,
         return_type: TypeId,
     ) {
-        if return_type != TypeId::VOID || self.table.dialect().is_codesys() {
+        if return_type != TypeId::VOID || self.table.dialect().rules().declarations.void_functions {
             return;
         }
         if let Some(type_ref) = node.children().find(|n| n.kind() == SyntaxKind::TypeRef) {

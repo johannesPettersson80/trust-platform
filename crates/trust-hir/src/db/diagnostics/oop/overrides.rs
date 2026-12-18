@@ -15,7 +15,8 @@ pub(super) fn check_method_overrides(
 ) {
     // Under the CODESYS profile a block's method overrides its base's by its name alone, as
     // CODESYS has no OVERRIDE keyword (docs/IEC_DEVIATIONS.md DEV-064); every other rule holds.
-    let keyword_required = owner == MethodOwner::Class || !symbols.dialect().is_codesys();
+    let keyword_required =
+        owner == MethodOwner::Class || !symbols.dialect().rules().inheritance.implicit_fb_override;
     for method_id in declared_methods.iter().copied() {
         let Some(method_sym) = symbols.get(method_id) else {
             continue;

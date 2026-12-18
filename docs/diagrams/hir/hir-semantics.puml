@@ -91,9 +91,10 @@ package "Database Layer" as dbLayer #LightGreen {
 
         trust-language resolves vendor_profile
         to a Dialect. The editor and native build
-        use this project input for collection,
-        checks and lowering. The runtime derives
-        its conversions from the same Dialect.
+        share its named rules for declarations,
+        argument binding, references, values
+        and lifecycle. The runtime derives its
+        conversions from the same Dialect.
         Export targets never select the language.
 
         Unused-POU analysis reuses scoped

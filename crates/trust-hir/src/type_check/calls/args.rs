@@ -629,6 +629,7 @@ impl<'a, 'b> CallChecker<'a, 'b> {
     }
 
     fn in_out_argument_types_compatible(&self, formal: TypeId, actual: TypeId) -> bool {
+        let rules = self.checker.symbols.dialect().rules();
         let formal_resolved = self.checker.resolve_alias_type(formal);
         let actual_resolved = self.checker.resolve_alias_type(actual);
         match (
@@ -658,7 +659,7 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                 // copy-back safety is the callee's contract through that
                 // size argument (IEC_DEVIATIONS 2026-10-28). Other profiles
                 // keep the capacity-equality rule.
-                formal_len == actual_len || self.checker.symbols.dialect().is_codesys()
+                formal_len == actual_len || rules.arguments.in_out_string_capacities
             }
             _ => {
                 (self.checker.is_assignable(formal, actual)

@@ -10,6 +10,7 @@ skinparam ranksep 35
 title truST Native Execution (specification 44): Build, Image, the Chip's and the Computer's Kernel
 
 package "Engineering computer: trust-runtime build" as buildPkg #LightYellow {
+    component "trust-language\nvendor_profile selects a Dialect\nand its named language rules (§3.1)" as languageRules
     component "trust-hir\nrecorded types and resolved symbols\n(FileAnalysis)" as hir
     component "host/native/front + prepare (§3.1)\nchecked declarations, model, statement ids,\narea layout, instances, tasks and bindings" as model
     component "host/native/lower + emit + dispatch\none Rust crate per program; calls bound\nby class id; no unsafe in generated code" as generator
@@ -22,11 +23,13 @@ package "Engineering computer: trust-runtime build" as buildPkg #LightYellow {
     component "trust-plc-mem\nmemcpy, memset, memcmp\nfor computer modules" as memModule
     component "trust-lsp.toml [build] debug\n(host/native/settings.rs; true when absent):\na debug image with statement hooks\nor a release image without them (§13.2)" as buildSetting
     component "host/native/cargo_build + crate_graph\nthe project's Rust crate: cargo metadata of\nthe build's package, the crates the audit\nchecks, checksums from its Cargo.lock\n(specification 48 RU-79)" as crateGraph
-    artifact "program.<triple>.tpi (TRSTI001, format 5)\nCODE, RODATA, INIT, tables,\nmemory figure with the call level,\nheader flag release, sources hash,\nprogram library hash, CRATES, SIGN last" as image
+    artifact "program.<triple>.tpi (TRSTI001, format 6)\nCODE, RODATA, INIT, tables,\nmemory figure with the call level,\nflags for release, wall clock and conversions,\nsources and library hashes, SIGN last if present" as image
     component "host/native/signing (§5.11)\nthe project's [signing] key or the user's\nsigning-key.pem (truST configuration folder);\nsizes SIGN for its algorithm, signs with\ntrust-signer (Ed25519ph, SLH-DSA), checks the\nimage against the key's own public keys,\nbefore the record" as signing
     artifact "deployment-record.<triple>.bin (version 4)\nversion 44.1, tasks, process image,\nruntime.toml + io.toml, the image's crates,\nthe flight recorder's cycles" as record
     component "trust-dev test\ntest programs as instances without a task;\neach test: cold start, run_instance once" as testRunner
-    hir --> model
+    languageRules --> hir : declarations and type checking
+    languageRules --> generator : bindings, strings, references and lifecycle
+    hir --> model : checked declarations and Dialect
     model --> generator : layout, entry ABI, memory helpers
     generator --> recursion : call graph
     recursion --> generator : again, with the recursive calls
@@ -70,7 +73,7 @@ package "ESP32-C6 firmware (the STM32U5A9 runs CODE in place from flash)" as chi
     runner --> cycle : run_scan(now, deadline, observer)
     cycle --> kernel : scan(now, task hooks)
     kernel --> module : Entry::call(Cx)
-    module ..> kernelFunctions : Cx::api (interface version 5)
+    module ..> kernelFunctions : Cx::api (trust-plc-abi INTERFACE_VERSION)
     codeRegion ..> module : executes
     cycle --> retainStore : capture at the output sample,\nstep between scans, save at stop
     retainStore --> kernel : capture_retain /\nwarm_start_from

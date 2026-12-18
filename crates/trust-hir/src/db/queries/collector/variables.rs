@@ -40,14 +40,15 @@ impl SymbolCollector<'_> {
         // Under the CODESYS profile a function block's members are public by default, but its
         // in-out, temporary and external members stay restricted: they only mean something inside
         // the block (docs/IEC_DEVIATIONS.md DEV-028).
-        let codesys_block = self.table.dialect().is_codesys()
+        let public_block = self.table.dialect().rules().members.visibility
+            == crate::dialect::MemberVisibility::Public
             && self
                 .current_parent()
                 .and_then(|parent_id| self.table.get(parent_id))
                 .is_some_and(|parent| matches!(parent.kind, SymbolKind::FunctionBlock));
         let visibility = match qualifier {
             VarQualifier::Input | VarQualifier::Output => Visibility::Public,
-            VarQualifier::InOut | VarQualifier::Temp | VarQualifier::External if codesys_block => {
+            VarQualifier::InOut | VarQualifier::Temp | VarQualifier::External if public_block => {
                 Visibility::Protected
             }
             _ => self.visibility_for_var_block(node),

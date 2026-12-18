@@ -1,6 +1,9 @@
 //! Language rules supplied to the semantic model.
 
-pub use trust_language::{Dialect, VENDOR_PROFILES};
+pub use trust_language::{
+    Dialect, FunctionResult, MemberVisibility, OutputBinding, SizeOfType, StringIndex,
+    VENDOR_PROFILES,
+};
 
 #[cfg(test)]
 mod tests {
@@ -56,5 +59,50 @@ mod tests {
                 "twincat"
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::Dialect;
+
+    #[test]
+    fn profile_rules_preserve_legacy_decisions() {
+        // Specifications 04, 09 and 10 §4.8. The legacy Siemens preset keeps
+        // IEC binding and lifecycle semantics. TwinCAT uses the CODESYS departures.
+        for name in ["iec", "siemens", "gxworks3", "mitsubishi"] {
+            let rule = Dialect::from_vendor_profile(name).unwrap().rules();
+            assert!(
+                rule.arguments.outputs == crate::dialect::OutputBinding::PositionalOrNamed
+                    && !rule.arguments.empty_named_arguments,
+                "{name}"
+            );
+            assert!(
+                !rule.references.implicit_reference_deref
+                    && rule.values.string_index == crate::dialect::StringIndex::CharacterPosition,
+                "{name}"
+            );
+            assert!(
+                !rule.lifecycle.fb_init && !rule.lifecycle.fb_exit && !rule.lifecycle.fb_reinit,
+                "{name}"
+            );
+        }
+        for name in ["codesys", "beckhoff", "twincat"] {
+            let rule = Dialect::from_vendor_profile(name).unwrap().rules();
+            assert!(
+                rule.arguments.outputs == crate::dialect::OutputBinding::NamedOnly
+                    && rule.arguments.empty_named_arguments,
+                "{name}"
+            );
+            assert!(
+                rule.references.implicit_reference_deref
+                    && rule.values.string_index == crate::dialect::StringIndex::CodeUnitOffset,
+                "{name}"
+            );
+            assert!(
+                rule.lifecycle.fb_init && rule.lifecycle.fb_exit && rule.lifecycle.fb_reinit,
+                "{name}"
+            );
+        }
     }
 }

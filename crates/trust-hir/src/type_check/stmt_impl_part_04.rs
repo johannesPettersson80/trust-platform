@@ -79,7 +79,8 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
     /// owner implement it (IEC 61131-3 Ed.3 §6.6.5.8.3). Under the CODESYS profile an unassigned
     /// result is the default value of its type, without a diagnostic.
     fn result_must_be_assigned(&self) -> bool {
-        !self.checker.symbols.dialect().is_codesys()
+        let rules = self.checker.symbols.dialect().rules();
+        rules.declarations.function_result == crate::dialect::FunctionResult::RequireAssignment
             && !self
                 .checker
                 .current_pou_symbol

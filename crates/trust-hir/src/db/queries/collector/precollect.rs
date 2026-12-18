@@ -78,6 +78,7 @@ impl SymbolCollector<'_> {
         namespace: &[SmolStr],
         pou_stack: &[SmolStr],
     ) {
+        let rules = self.table.dialect().rules();
         if node.kind() == SyntaxKind::StmtList {
             return;
         }
@@ -96,7 +97,8 @@ impl SymbolCollector<'_> {
             let current_scope = const_scope_identity(&current_namespace, &current_pou_stack);
             if const_block_is_precollectable(node) {
                 self.collect_const_block(node, &current_scope);
-            } else if self.table.dialect().is_codesys() && var_block_declares_sizes(node) {
+            } else if rules.declarations.variable_size_expressions && var_block_declares_sizes(node)
+            {
                 // Under the CODESYS profile a declaration size may name a plain variable's
                 // initial value (docs/IEC_DEVIATIONS.md DEV-033).
                 self.collect_declared_value_block(node, &current_scope);

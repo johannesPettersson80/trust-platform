@@ -751,7 +751,8 @@ impl<'a> Lowerer<'_, 'a> {
         // profile a function block invocation binds positionally to its inputs and in-outs only;
         // output formals bind by name with `=>` (docs/IEC_DEVIATIONS.md DEV-044), as trust-hir
         // binds them.
-        let positional_outputs = !self.model.language.is_codesys();
+        let positional_outputs = self.model.language.rules().arguments.outputs
+            == trust_hir::dialect::OutputBinding::PositionalOrNamed;
         let positional: Vec<&super::super::types::Member> = members
             .iter()
             .filter(|member| member.flags & (SYMBOL_INPUT | SYMBOL_OUTPUT | SYMBOL_IN_OUT) != 0)

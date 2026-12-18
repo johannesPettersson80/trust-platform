@@ -24,8 +24,9 @@ impl<'a> TypeChecker<'a> {
     /// its own body may write, as CODESYS lets it (docs/IEC_DEVIATIONS.md DEV-029): a function's or
     /// method's parameter stays call-local, and a pointer or reference input stays read-only (the
     /// indirect-write rule of specification 02 §4.4).
-    fn is_codesys_writable_input(&self, symbol: &Symbol) -> bool {
-        if !self.symbols.dialect().is_codesys() {
+    fn is_writable_instance_input(&self, symbol: &Symbol) -> bool {
+        let rules = self.symbols.dialect().rules();
+        if !rules.members.writable_instance_inputs {
             return false;
         }
         let owned_by_instance = symbol.parent.is_some_and(|owner| {
@@ -210,7 +211,7 @@ impl<'a> TypeChecker<'a> {
                 // separately and is used by the next call; inside, the POU does not assign its own input, except
                 // under the CODESYS profile.
                 if self.is_external_function_block_member(node, symbol)
-                    || self.is_codesys_writable_input(symbol)
+                    || self.is_writable_instance_input(symbol)
                 {
                     return true;
                 }

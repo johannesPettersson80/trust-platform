@@ -102,8 +102,8 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
         // member name string (IEC_DEVIATIONS 2026-10-28). Base-less enums
         // included — the runtime enum value carries its variant name. Under
         // the CODESYS profile only; the IEC dialect keeps the tables.
-        let codesys = self.checker.symbols.dialect().is_codesys();
-        if codesys
+        let rules = self.checker.symbols.dialect().rules();
+        if rules.text.enum_name_conversion
             && matches!(self.checker.resolved_type(src), Some(Type::Enum { .. }))
             && matches!(
                 self.normalize_string_type_id(dst),
@@ -209,7 +209,7 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
         // CODESYS converts durations to any integer (ms magnitude, wrapping
         // like the vendor toolchain) and time-of-day to its ms-of-day
         // magnitude (IEC_DEVIATIONS 2026-10-28), under the CODESYS profile.
-        if codesys
+        if rules.time.duration_milliseconds
             && matches!(src, TypeId::TIME | TypeId::LTIME)
             && matches!(
                 dst,
@@ -225,7 +225,10 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
         {
             return true;
         }
-        if codesys && matches!(src, TypeId::TOD | TypeId::LTOD) && dst == TypeId::DWORD {
+        if rules.time.time_of_day_milliseconds
+            && matches!(src, TypeId::TOD | TypeId::LTOD)
+            && dst == TypeId::DWORD
+        {
             return true;
         }
         // Round 2 of the vendor conversions (IEC_DEVIATIONS 2026-11-06): the
@@ -233,7 +236,7 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
         // profile. An integer or a REAL/LREAL value reads as a millisecond
         // count, and a DWORD reads as a ms-of-day count. DWORD_TO_TIME is
         // the older both-dialect helper above.
-        if codesys
+        if rules.time.duration_milliseconds
             && matches!(
                 src,
                 TypeId::SINT
@@ -249,10 +252,13 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
         {
             return true;
         }
-        if codesys && matches!(src, TypeId::REAL | TypeId::LREAL) && dst == TypeId::TIME {
+        if rules.time.duration_milliseconds
+            && matches!(src, TypeId::REAL | TypeId::LREAL)
+            && dst == TypeId::TIME
+        {
             return true;
         }
-        if codesys && src == TypeId::DWORD && dst == TypeId::TOD {
+        if rules.time.time_of_day_milliseconds && src == TypeId::DWORD && dst == TypeId::TOD {
             return true;
         }
         if matches!(src, TypeId::LDT) && dst == TypeId::DT {
@@ -303,7 +309,8 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
                 )
                 // CODESYS TO_STRING parity for BOOL and durations
                 // (IEC_DEVIATIONS 2026-10-28), under the CODESYS profile.
-                || (codesys && matches!(src, TypeId::BOOL | TypeId::TIME | TypeId::LTIME)))
+                || (rules.text.bool_duration_text
+                    && matches!(src, TypeId::BOOL | TypeId::TIME | TypeId::LTIME)))
         {
             return true;
         }
@@ -313,7 +320,7 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
         // Round 2 (IEC_DEVIATIONS 2026-11-06): string to a bit string, under
         // the CODESYS profile only, parsed with the one vendor rule
         // (specification 07 2.7). WSTRING stays out.
-        if codesys && src == TypeId::STRING && bit_string(dst) {
+        if rules.text.text_to_bit_string && src == TypeId::STRING && bit_string(dst) {
             return true;
         }
         if matches!(dst, TypeId::CHAR | TypeId::WCHAR)

@@ -57,7 +57,8 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
         node: &SyntaxNode,
         aliases: &[(&str, &str)],
     ) {
-        let outputs_positional = !self.checker.symbols.dialect().is_codesys();
+        let outputs_positional = self.checker.symbols.dialect().rules().arguments.outputs
+            != crate::dialect::OutputBinding::NamedOnly;
         let bound = self.checker.calls().bind_call_arguments_with_aliases(
             params,
             node,
@@ -87,7 +88,8 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
             param("ET", TypeId::TIME, ParamDirection::Out),
         ];
 
-        let outputs_positional = !self.checker.symbols.dialect().is_codesys();
+        let outputs_positional = self.checker.symbols.dialect().rules().arguments.outputs
+            != crate::dialect::OutputBinding::NamedOnly;
         let (_bound, typed) =
             self.checker
                 .calls()

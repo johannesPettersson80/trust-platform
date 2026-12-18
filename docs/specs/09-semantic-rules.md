@@ -4,6 +4,33 @@ IEC 61131-3 Edition 3.0 (2013) - Various Sections
 
 This specification defines semantic rules and error conditions for trust-hir.
 
+### Language rules shared by analysis and native execution
+
+The project language selects a complete table of named rules. The analyzer
+and native generator consult the same decisions for binding, references,
+string indexing and function block lifecycle. Each profile must state every
+choice, including where two profiles agree. Conversion policy remains subject
+to specification 07 §2.10. A conversion policy alone cannot choose language
+rules.
+
+The initial tables preserve the existing IEC and CODESYS behavior, including
+the recorded [deviations](../IEC_DEVIATIONS.md). In particular, IEC §6.6.1.4.2
+governs formal binding, §6.6.3.2 governs block members, §6.6.4 governs program
+instances and §6.6.6.6.2 governs inherited interface prototypes. See also 04,
+10 §4.8 and 44 §6 for lifecycle and storage. This organization adds no syntax,
+profile, configuration key or image format.
+
+The following pairs illustrate decisions that must agree at analysis and
+execution time. The existing aliases select these same rules (14 §7.6).
+
+| Construct | truST IEC profile | truST CODESYS profile |
+|---|---|---|
+| Function block `VAR` with no explicit access modifier | Protected | Public (DEV-028) |
+| A function block call with positional actuals | Include output slots | Skip output slots (DEV-044) |
+| `STRING` element | One-based `CHAR` | Zero-based `BYTE` (DEV-046) |
+| `WSTRING` element | One-based `WCHAR` | Zero-based `WORD` (DEV-046) |
+| `SIZEOF` with a type or value operand | `DINT` | `UDINT` |
+
 ## 1. Scope Rules (Section 6.5.2.2)
 
 ### 1.1 Variable Scope
