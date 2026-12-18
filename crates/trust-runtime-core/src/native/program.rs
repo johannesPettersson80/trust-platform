@@ -24,12 +24,13 @@ use super::image::{
 use super::memory::{read_place, retained_place, symbol_place, write_by_symbol, write_place};
 use super::retain;
 use super::stop::{arm_bits, HeldScan, Stop};
+use super::tables::{RunVec, Tables};
 use super::values::{AreaBytes, Types};
 use super::variables::CompiledVariables;
 use crate::cycle::{sort_ready_tasks_by_priority, ReadyTask};
 use crate::error::{ExecutionLimitKind, RuntimeError};
 use crate::io_address::{IoAddress, IoSize};
-use crate::io_image::{read_flat_image, write_flat_image, FlatImages, IoAddressKey};
+use crate::io_image::FlatImages;
 use crate::retain::capture::RetainCapture;
 use crate::task::{evaluate_task_readiness, TaskState};
 use crate::value::{DateTimeError, Duration, Value};
@@ -50,20 +51,22 @@ impl ModuleCode for InPlace {
 }
 
 pub use super::admission::{admit, admit_prehashed, Device, Refusal};
+pub(super) use hierarchical::HierarchicalKey;
 pub use rust_times::RustPouReport;
 
-/// One area's memory: 8-byte words, so that the module's views are aligned.
+/// One area's memory: 8-byte words, so that the module's views are aligned, at least one.
 pub(super) struct Memory {
-    words: Vec<u64>,
+    words: RunVec<u64>,
     pub(super) len: usize,
 }
 
 impl Memory {
-    pub(super) fn new(len: usize) -> Self {
-        Self {
-            words: vec![0; len.div_ceil(8).max(1)],
+    /// An area of `len` bytes, zero, in the run of `tables`.
+    pub(super) fn new(len: usize, tables: &Tables) -> Result<Self, Refusal> {
+        Ok(Self {
+            words: tables.filled(len.div_ceil(8).max(1), 0)?,
             len,
-        }
+        })
     }
 
     pub(super) fn write(&mut self, offset: usize, data: &[u8]) -> bool {
@@ -156,12 +159,15 @@ pub(super) const HIERARCHICAL_SLOT: usize = 8;
 
 /// A task with the entry points of its programs.
 pub(super) struct NativeTask {
-    pub(super) name: SmolStr,
+    /// The task's name, a string offset of the program's image.
+    pub(super) name: u32,
     pub(super) interval: Duration,
     pub(super) priority: u32,
     /// The `SINGLE` variable's area and offset.
     pub(super) single: Option<(u8, u32)>,
-    pub(super) programs: Vec<usize>,
+    /// The entries of the task's programs: the first in the program's `task_programs`, and their
+    /// count.
+    pub(super) programs: (u32, u32),
     pub(super) state: TaskState,
 }
 
@@ -179,8 +185,8 @@ pub trait ScanHooks {
     /// The body of entry `entry` ended, also when it faulted.
     fn program_finished(&mut self, _entry: usize) {}
     /// Task `task` starts (`start`) or ended, the background task too, with the program's
-    /// variables, which a hook may write through the runtime's checks (specification 44 §13.3).
-    /// The default does nothing.
+    /// variables, which a hook may write through the runtime's checks (specification 44 §13.3). The
+    /// default does nothing.
     ///
     /// # Errors
     ///
@@ -194,8 +200,8 @@ pub trait ScanHooks {
         Ok(())
     }
     /// A statement whose breakpoint bit is set stops, in a debug image (specification 44 §13.2):
-    /// the debugger decides here and may hold the scan before the statement runs. The default
-    /// runs on.
+    /// the debugger decides here and may hold the scan before the statement runs. The default runs
+    /// on.
     ///
     /// # Errors
     ///
@@ -262,39 +268,47 @@ pub struct NativeProgram<'i, C> {
     /// What the image's header and section table hold.
     pub(super) shape: Shape,
     pub(super) code: C,
+    // The tables below that the program keeps in its run (specification 34 MEM-15, stage 1) are
+    // filled once when it is built ([`super::layout`]); a scan never adds to them.
     pub(super) areas: [Memory; 7],
-    pub(super) entries: Vec<Entry>,
+    pub(super) entries: RunVec<Entry>,
     pub(super) cold: Option<usize>,
     pub(super) warm: Option<usize>,
     /// The exit entry, which leaves the instances before their memory is started again or replaced
     /// (specification 44 §6.7).
     pub(super) exit: Option<usize>,
-    pub(super) tasks: Vec<NativeTask>,
+    pub(super) tasks: RunVec<NativeTask>,
+    /// The entries of the tasks' programs, each task's in one span ([`NativeTask::programs`]).
+    pub(super) task_programs: RunVec<u32>,
     /// Whether the tasks are live: the program scanned since it was built, or took over the
     /// schedule of a running program. Until then a start of the task timing registers the tasks
     /// (specification 10 §4.1.1, [`NativeProgram::reset_task_timing`]).
     pub(super) live: bool,
-    pub(super) bindings: Vec<Binding>,
-    pub(super) ready: Vec<ReadyTask>,
+    pub(super) bindings: RunVec<Binding>,
+    /// The tasks a scan found due, in the order they run: room for every task that is not the
+    /// background task, so that a scan takes no memory for them.
+    pub(super) ready: RunVec<ReadyTask>,
     pub(super) cx: Cx,
     pub(super) budget: u32,
     /// The recursive calls an activation may make (specification 44 §6.4, §8.5).
     pub(super) depth: u32,
-    /// One bit per statement id: the statements that stop while `armed` (specification 44
-    /// §13.2), as cells, which the module reads and a stop rewrites.
-    pub(super) breakpoints: Vec<Cell<u8>>,
+    /// One bit per statement id: the statements that stop while `armed` (specification 44 §13.2),
+    /// as cells, which the module reads and a stop rewrites.
+    pub(super) breakpoints: RunVec<Cell<u8>>,
     /// Whether any statement stops.
     pub(super) armed: bool,
-    /// Whether a scan runs: its memory and context are in use, and a tool's call of a method
-    /// waits for the scan's end (specification 44 §13.3).
+    /// Whether a scan runs: its memory and context are in use, and a tool's call of a method waits
+    /// for the scan's end (specification 44 §13.3).
     pub(super) scanning: bool,
     /// A debug image's record of each of its Rust POUs' calls, in the order of its Rust POU table,
     /// which the module keeps through [`Cx::rust_times`] for the program's life (specification 44
     /// §5.13, §8.2; specification 48 RU-49); empty for an image without the table.
-    pub(super) rust_times: Vec<RustTime>,
-    /// The records as the runner's last report gave them; `None` before the program's first report
-    /// (specification 48 RU-49).
-    pub(super) rust_reported: Option<Vec<RustTime>>,
+    pub(super) rust_times: RunVec<RustTime>,
+    /// The records as the runner's last report gave them, before the program's first report each
+    /// with its budget and no call (specification 48 RU-49).
+    pub(super) rust_reported: RunVec<RustTime>,
+    /// Whether the runner has reported the records.
+    pub(super) rust_reported_once: bool,
     /// The input image the drivers fill (`%I`).
     pub inputs: Vec<u8>,
     /// The output image the drivers drive (`%Q`).
@@ -302,36 +316,27 @@ pub struct NativeProgram<'i, C> {
     /// The values at the hierarchical addresses the program binds (`%IX1.2.3`, IEC §6.5.5.2), one
     /// slot of [`HIERARCHICAL_SLOT`] bytes per binding, which no driver fills; Live Values and a
     /// test write and read them by address (specification 44 §5.6).
-    pub(super) hierarchical: Vec<u8>,
-    /// Each hierarchical address with its slot's offset in `hierarchical`.
-    pub(super) hierarchical_keys: Vec<(IoAddressKey, usize)>,
+    pub(super) hierarchical: RunVec<u8>,
+    /// Each hierarchical address, in the order of its slot in `hierarchical`.
+    pub(super) hierarchical_keys: RunVec<HierarchicalKey>,
+    /// The paths of the hierarchical addresses, each address's in one span
+    /// ([`HierarchicalKey::path`]).
+    pub(super) hierarchical_paths: RunVec<u32>,
     /// The declared values of the enumerations of the bound variables, which their bindings name.
-    pub(super) enum_values: Vec<i64>,
+    pub(super) enum_values: RunVec<i64>,
     /// Whether the areas hold the values of a started program, so that a restart gives the
     /// variables marked `noinit` back what they held (specification 44 §6.7); not before the first
     /// start, whose areas hold nothing yet.
     pub(super) started: bool,
     /// Whether the instances have lived: the program ran a scan or a program instance's body since
-    /// it was built, or took over the instances of a running program (an online change). Until
-    /// then a restart leaves nothing, as the starts that bring a program up have made no instance
-    /// run (specification 44 §6.7).
+    /// it was built, or took over the instances of a running program (an online change). Until then
+    /// a restart leaves nothing, as the starts that bring a program up have made no instance run
+    /// (specification 44 §6.7).
     pub(super) ran: bool,
     /// The resource's cycle interval, at which the programs without a task run and which their
     /// activations read as the task's interval (specification 44 §8.2); zero until the resource
     /// gives it ([`NativeProgram::set_cycle_interval`]).
     pub(super) cycle_interval: Duration,
-}
-
-/// The address of the value of hierarchical `address` in its slot: its first byte, a bit at bit 0.
-fn slot_address(address: &IoAddress) -> IoAddress {
-    IoAddress {
-        area: address.area,
-        size: address.size,
-        byte: 0,
-        bit: 0,
-        path: vec![0],
-        wildcard: false,
-    }
 }
 
 /// The index of area `id` in a program's memory, 1 to 7.
@@ -387,16 +392,17 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     /// The tasks by name and priority, in the image's order; the programs without a task are the
     /// task of priority [`BACKGROUND_PRIORITY`].
     pub fn tasks(&self) -> impl Iterator<Item = (&str, u32)> {
+        let image = self.image();
         self.tasks
             .iter()
-            .map(|task| (task.name.as_str(), task.priority))
+            .map(move |task| (image.string(task.name).unwrap_or(""), task.priority))
     }
 
     /// The name of the program instance whose body each entry of the image's entry table runs, in
     /// the entries' order: its declared name, the holding program instance's for a function block
     /// instance that a task runs on its own, and empty for an entry that runs no body
-    /// (specification 44 §5.4, §5.7). Program calls are recorded under these names
-    /// (specification 11, runtime metrics).
+    /// (specification 44 §5.4, §5.7). Program calls are recorded under these names (specification
+    /// 11, runtime metrics).
     #[must_use]
     pub fn program_names(&self) -> Vec<SmolStr> {
         let image = self.image();
@@ -453,8 +459,8 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     }
 
     /// Refills `capture` with the checkpoint of the retained variables as they are now: each
-    /// variable of the retain map under its key, written from its area without building a value,
-    /// so that a capture into a reserved payload allocates nothing (specification 44 §11;
+    /// variable of the retain map under its key, written from its area without building a value, so
+    /// that a capture into a reserved payload allocates nothing (specification 44 §11;
     /// specification 34 MEM-04).
     ///
     /// # Errors
@@ -473,12 +479,11 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
 
     /// Every task counts its activations from `now`, its first deadline, and its missed activations
     /// from zero (specification 10 §4.3): a periodic task is due at the first scan at or after
-    /// `now`. Before the program's first scan this registers the tasks: an event
-    /// input (`SINGLE`) that is TRUE is taken as the last sample, so that the first scan sees no
-    /// rising edge (specification 10 §4.1.1; specification 11 §6.2). Once the program has
-    /// scanned, it resets the live task timing and clears the last samples, so that an event input
-    /// held TRUE through a restart is a rising edge at the first scan after it (specification 10
-    /// §4.1.1, §4.8).
+    /// `now`. Before the program's first scan this registers the tasks: an event input (`SINGLE`)
+    /// that is TRUE is taken as the last sample, so that the first scan sees no rising edge
+    /// (specification 10 §4.1.1; specification 11 §6.2). Once the program has scanned, it resets
+    /// the live task timing and clears the last samples, so that an event input held TRUE through a
+    /// restart is a rising edge at the first scan after it (specification 10 §4.1.1, §4.8).
     pub fn reset_task_timing(&mut self, now: Duration) {
         for index in 0..self.tasks.len() {
             let sample = !self.live && self.event_input(index);
@@ -489,8 +494,8 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         }
     }
 
-    /// The level of the event input (`SINGLE`) of task `index` in the program's memory; FALSE for
-    /// a task without one.
+    /// The level of the event input (`SINGLE`) of task `index` in the program's memory; FALSE for a
+    /// task without one.
     #[inline]
     fn event_input(&self, index: usize) -> bool {
         match self.tasks[index].single {
@@ -553,10 +558,10 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         Ok(())
     }
 
-    /// Refuses an input whose `REAL` or `LREAL` bits are no finite number, before any variable takes
-    /// a sampled value: the typed `%I` snapshot admits no NaN and no infinity, and substitutes none
-    /// (specification 11, "Floating-point boundary admission policy"; IEC 61131-3 Table 10 leaves
-    /// them implementer-specific).
+    /// Refuses an input whose `REAL` or `LREAL` bits are no finite number, before any variable
+    /// takes a sampled value: the typed `%I` snapshot admits no NaN and no infinity, and
+    /// substitutes none (specification 11, "Floating-point boundary admission policy"; IEC 61131-3
+    /// Table 10 leaves them implementer-specific).
     ///
     /// # Errors
     ///
@@ -611,7 +616,8 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         }
     }
 
-    /// Copies the image of `binding` in to its variable: a bit, a `TIME` from whole milliseconds, or the binding's bytes.
+    /// Copies the image of `binding` in to its variable: a bit, a `TIME` from whole milliseconds,
+    /// or the binding's bytes.
     fn sample_binding(&mut self, binding: Binding) {
         let Some(area) = slot(binding.area) else {
             return;
@@ -635,10 +641,11 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         }
     }
 
-    /// Carries a write at the flat output `address`, which the output image already holds, into the program: the output
-    /// area's bytes there and every variable bound to the bytes, or to the bit, that it wrote. The program then reads the
-    /// written value, and each scan's publication carries it to the drivers until the program writes the variable itself
-    /// (specification 44 §13.3). Before, the publication of the variable bound there replaced the write after one scan.
+    /// Carries a write at the flat output `address`, which the output image already holds, into the
+    /// program: the output area's bytes there and every variable bound to the bytes, or to the bit,
+    /// that it wrote. The program then reads the written value, and each scan's publication carries
+    /// it to the drivers until the program writes the variable itself (specification 44 §13.3).
+    /// Before, the publication of the variable bound there replaced the write after one scan.
     pub(super) fn take_output_write(&mut self, address: &IoAddress) -> Result<(), RuntimeError> {
         let Some(end) = address.flat_byte_end()? else {
             return Ok(());
@@ -724,8 +731,8 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     ///
     /// # Errors
     ///
-    /// [`RuntimeError::Overflow`] for a `TIME` that whole unsigned 32-bit milliseconds cannot
-    /// hold; the image keeps its bytes.
+    /// [`RuntimeError::Overflow`] for a `TIME` that whole unsigned 32-bit milliseconds cannot hold;
+    /// the image keeps its bytes.
     pub(super) fn publish_binding(&mut self, binding: Binding) -> Result<(), RuntimeError> {
         let Some(area) = slot(binding.area) else {
             return Ok(());
@@ -761,54 +768,6 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         Ok(())
     }
 
-    /// The slot in the hierarchical image of the hierarchical address `address`, which a variable
-    /// binds (IEC §6.5.5.2; specification 44 §5.6).
-    fn hierarchical_slot(&self, address: &IoAddress) -> Result<usize, RuntimeError> {
-        let key = IoAddressKey::from(address);
-        self.hierarchical_keys
-            .iter()
-            .find(|(held, _)| *held == key)
-            .map(|(_, slot)| *slot)
-            .ok_or_else(|| {
-                RuntimeError::InvalidIoAddress(SmolStr::new(alloc::format!(
-                    "no variable is bound at the hierarchical address {:?}",
-                    address.path
-                )))
-            })
-    }
-
-    /// The value at the hierarchical address `address`, as its variable was last sampled from or
-    /// published to it.
-    ///
-    /// # Errors
-    ///
-    /// [`RuntimeError::InvalidIoAddress`] for an address no variable binds.
-    pub(crate) fn read_hierarchical(&self, address: &IoAddress) -> Result<Value, RuntimeError> {
-        let slot = self.hierarchical_slot(address)?;
-        let bytes = &self.hierarchical[slot..slot + HIERARCHICAL_SLOT];
-        read_flat_image(bytes, &slot_address(address))
-    }
-
-    /// Writes `value` at the hierarchical address `address`, which the next scan samples into its
-    /// variable.
-    ///
-    /// # Errors
-    ///
-    /// [`RuntimeError::InvalidIoAddress`] for an address no variable binds, and the error of a
-    /// value of another size than the address's.
-    pub(crate) fn write_hierarchical(
-        &mut self,
-        address: &IoAddress,
-        value: Value,
-    ) -> Result<(), RuntimeError> {
-        let slot = self.hierarchical_slot(address)?;
-        let mut bytes = self.hierarchical[slot..slot + HIERARCHICAL_SLOT].to_vec();
-        write_flat_image(&mut bytes, &slot_address(address), value)?;
-        self.hierarchical[slot..slot + HIERARCHICAL_SLOT]
-            .copy_from_slice(&bytes[..HIERARCHICAL_SLOT]);
-        Ok(())
-    }
-
     /// Publishes the variables located at `%M` into the marker image, so that the first scan's
     /// sample finds their starting or retained values there (specification 11 §6.7). Every other
     /// byte of the image keeps its value.
@@ -822,8 +781,8 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         Ok(())
     }
 
-    /// Copies the bound variables out to the output and marker images after the tasks ran, and
-    /// the output area to the output image.
+    /// Copies the bound variables out to the output and marker images after the tasks ran, and the
+    /// output area to the output image.
     fn publish(&mut self) -> Result<(), RuntimeError> {
         // By index: a scan allocates nothing (specification 34, "The allocation count").
         for index in 0..self.bindings.len() {
@@ -860,8 +819,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         self.check_declared()?;
         self.check_finite()?;
         self.sample();
-        let mut ready = core::mem::take(&mut self.ready);
-        ready.clear();
+        self.ready.clear();
         for index in 0..self.tasks.len() {
             if self.tasks[index].priority == BACKGROUND_PRIORITY {
                 continue;
@@ -873,26 +831,25 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
                 hooks.task_overrun(index, readiness.missed_intervals);
             }
             if let Some(due_at) = readiness.due_at {
-                ready.push(ReadyTask { index, due_at });
+                // Within the room built for every task that is not the background task: each is due
+                // at most once a scan.
+                debug_assert!(self.ready.len() < self.ready.capacity());
+                self.ready.push(ReadyTask { index, due_at });
             }
         }
         // The tasks have sampled their inputs: they are live from now on.
         self.live = true;
         self.ran = true;
         let tasks = &self.tasks;
-        sort_ready_tasks_by_priority(&mut ready, |index| tasks[index].priority);
-        let mut result = Ok(());
-        for entry in &ready {
-            if let Err(error) = self.run_task(entry.index, now, hooks) {
-                result = Err(error);
-                break;
-            }
+        sort_ready_tasks_by_priority(&mut self.ready, |index| tasks[index].priority);
+        // By position: a task's run leaves the ready list as it is.
+        for position in 0..self.ready.len() {
+            let index = self.ready[position].index;
+            self.run_task(index, now, hooks)?;
         }
-        self.ready = ready;
-        result?;
         for index in 0..self.tasks.len() {
             if self.tasks[index].priority != BACKGROUND_PRIORITY
-                || self.tasks[index].programs.is_empty()
+                || self.tasks[index].programs.1 == 0
             {
                 continue;
             }
@@ -902,8 +859,8 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     }
 
     /// Runs task `index`'s programs at logical time `now`, between the task's boundaries: a task
-    /// with an interval or an event as that task, the programs without a task outside one, with
-    /// the cycle's interval (specification 44 §8.2).
+    /// with an interval or an event as that task, the programs without a task outside one, with the
+    /// cycle's interval (specification 44 §8.2).
     fn run_task(
         &mut self,
         index: usize,
@@ -913,8 +870,10 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         hooks.task_started(index);
         hooks.task_boundary(index, true, self)?;
         let background = self.tasks[index].priority == BACKGROUND_PRIORITY;
-        for position in 0..self.tasks[index].programs.len() {
-            let program = self.tasks[index].programs[position];
+        // Construction keeps every task's programs inside the table, whose places are `u32`.
+        let (first, count) = self.tasks[index].programs;
+        for position in first..first + count {
+            let program = self.task_programs[position as usize] as usize;
             hooks.program_started(program);
             let called = if background {
                 self.call_within(
@@ -1007,8 +966,8 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         } else if code == FaultCode::AssertionFailed as u32
             || code == FaultCode::AssertionNear as u32
         {
-            // A test's failed assertion, worded as the runtime words it, its operands read
-            // through the type table.
+            // A test's failed assertion, worded as the runtime words it, its operands read through
+            // the type table.
             let types = Types::of(&self.image())?;
             Err(RuntimeError::AssertionFailed(
                 assertions::message(&types, &self.cx.fault, code, &self.areas[STACK]).into(),
@@ -1024,8 +983,8 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     ///
     /// # Errors
     ///
-    /// The fault the body ended with; [`RuntimeError::UndefinedProgram`] for an instance the
-    /// image has no body of.
+    /// The fault the body ended with; [`RuntimeError::UndefinedProgram`] for an instance the image
+    /// has no body of.
     pub fn run_instance(&mut self, instance: u32, now: Duration) -> Result<(), RuntimeError> {
         let entry = self
             .image()
@@ -1042,10 +1001,10 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     }
 
     /// Runs the body of program instance `instance` at logical time `now` as a scan runs its tasks'
-    /// programs: the inputs checked and sampled into the located variables before it and the outputs
-    /// published after it, so that a value written at an input address reaches the program and a
-    /// located output reaches the output image (a step's `io`, specification 11 §6.8.1), as a test
-    /// that runs the project's simulation steps (specification 22).
+    /// programs: the inputs checked and sampled into the located variables before it and the
+    /// outputs published after it, so that a value written at an input address reaches the program
+    /// and a located output reaches the output image (a step's `io`, specification 11 §6.8.1), as a
+    /// test that runs the project's simulation steps (specification 22).
     ///
     /// # Errors
     ///
@@ -1078,23 +1037,23 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     /// # Errors
     ///
     /// [`RuntimeError::TypeMismatch`] for a symbol that holds no value (a program, an instance, a
-    /// frame variable) or bytes that are no value of the type, [`RuntimeError::InvalidBundle`] for a
-    /// symbol or a type the image's tables do not hold.
+    /// frame variable) or bytes that are no value of the type, [`RuntimeError::InvalidBundle`] for
+    /// a symbol or a type the image's tables do not hold.
     pub fn read_symbol(&self, index: u32) -> Result<crate::value::Value, RuntimeError> {
         let (place, type_index) = symbol_place(&self.image(), index)?;
         read_place(self, place, type_index)
     }
 
     /// Writes `value` into the variable of symbol `index` with the conversions of the type table: a
-    /// number widened within its family, a text cut to its capacity, an enumeration of the same type
-    /// and value, a structure member by member, where a member the value lacks keeps what it holds.
-    /// The variable keeps its value when the write is refused.
+    /// number widened within its family, a text cut to its capacity, an enumeration of the same
+    /// type and value, a structure member by member, where a member the value lacks keeps what it
+    /// holds. The variable keeps its value when the write is refused.
     ///
     /// # Errors
     ///
-    /// [`RuntimeError::TypeMismatch`] for a value the variable's type refuses or a symbol that holds
-    /// no value, [`RuntimeError::SubrangeViolation`] for a number outside its subrange, and the
-    /// errors of [`write_by_symbol`] for a variable in a `STRUCT OVERLAP`.
+    /// [`RuntimeError::TypeMismatch`] for a value the variable's type refuses or a symbol that
+    /// holds no value, [`RuntimeError::SubrangeViolation`] for a number outside its subrange, and
+    /// the errors of [`write_by_symbol`] for a variable in a `STRUCT OVERLAP`.
     pub fn write_symbol(
         &mut self,
         index: u32,
@@ -1224,6 +1183,7 @@ pub fn fault_error(record: &FaultRecord, code: u32, budget: u32) -> RuntimeError
 }
 
 mod assertions;
+mod hierarchical;
 mod online_change;
 mod replay;
 mod rust_times;

@@ -14,17 +14,18 @@ use trust_plc_abi::{Cx, KernelApi, RustTime};
 use super::admission::{Device, Refusal};
 use super::image::{
     AreaRecord, EntryKind, EntryRecord, Image, ImageError, IoBindRecord, MemoryFigure,
-    RustPouRecord, SectionId, Shape, StmtRecord, SymbolRecord, TaskRecord, AREA_HAS_INIT,
-    BIND_OFFSET_SHIFT, NONE,
+    RustPouRecord, SectionId, Shape, SymbolRecord, TaskRecord, TypeRecord, AREA_HAS_INIT,
+    BACKGROUND_PRIORITY, BIND_OFFSET_SHIFT, NONE,
 };
+use super::layout::{self, Counts};
 use super::program::{
-    process_image, slot, AdmittedImage, Binding, ImageBytes, Memory, ModuleCode, NativeProgram,
-    NativeTask, HIERARCHICAL_SLOT,
+    process_image, slot, AdmittedImage, Binding, HierarchicalKey, ImageBytes, Memory, ModuleCode,
+    NativeProgram, NativeTask, HIERARCHICAL_SLOT,
 };
 use super::retain;
+use super::tables::{RunVec, Tables};
 use super::values::Types;
 use crate::error::RuntimeError;
-use crate::io_image::IoAddressKey;
 use crate::retain::{RetainApplyEvent, RetainSnapshot};
 use crate::task::TaskState;
 use crate::value::Duration;
@@ -49,8 +50,8 @@ impl<C: ModuleCode> NativeProgram<'static, C> {
 }
 
 impl<'i, C: ModuleCode> NativeProgram<'i, C> {
-    /// The program of the admitted `image` with its module at `code`, its areas allocated and
-    /// zero. The program starts with [`Self::cold_start`] or [`Self::warm_start`].
+    /// The program of the admitted `image` with its module at `code`, its areas allocated and zero.
+    /// The program starts with [`Self::cold_start`] or [`Self::warm_start`].
     ///
     /// # Errors
     ///
@@ -71,7 +72,8 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         )
     }
 
-    /// The program of the image in `bytes`, as `shape` describes it, with its module at `code`.
+    /// The program of the image in `bytes`, as `shape` describes it, with its module at `code`: its
+    /// tables in a run of exactly its figure (specification 34 MEM-15, stage 1, "Construction").
     fn built(
         bytes: ImageBytes<'i>,
         shape: Shape,
@@ -81,12 +83,20 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     ) -> Result<Self, Refusal> {
         let image = Image::over(bytes.as_slice(), &shape);
         let table_error = Refusal::Image;
-        let entries_table = image.table::<EntryRecord>().map_err(table_error)?;
-        let mut entries = Vec::with_capacity(entries_table.len() as usize);
+        let counts = Counts::of(&image).map_err(table_error)?;
+        let figure = layout::figure(&counts, &layout::NATIVE)
+            .ok_or(Refusal::Fault("the program's figure is past 64 bits"))?;
+        let run = Tables::new(figure)?;
+        let mut entries = run.table(counts.entries)?;
         let mut cold = None;
         let mut warm = None;
         let mut exit = None;
-        for (index, entry) in entries_table.iter().enumerate() {
+        for (index, entry) in image
+            .table::<EntryRecord>()
+            .map_err(table_error)?
+            .iter()
+            .enumerate()
+        {
             let Some(function) = code.entry(entry.code_offset) else {
                 return Err(Refusal::Entry(entry.code_offset));
             };
@@ -97,21 +107,18 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             } else if entry.kind == EntryKind::Exit as u32 {
                 exit = Some(index);
             }
-            entries.push(function);
+            Tables::push(&mut entries, function)?;
         }
-        let mut lengths = [0usize; 7];
-        for area in image.table::<AreaRecord>().map_err(table_error)?.iter() {
-            if let Some(index) = u8::try_from(area.id).ok().and_then(slot) {
-                lengths[index] = usize::try_from(area.length).unwrap_or(0);
-            }
-        }
-        let areas = lengths.map(Memory::new);
+        Tables::holds(&entries, counts.entries);
+        let [a1, a2, a3, a4, a5, a6, a7] = counts.areas.map(|len| Memory::new(len, &run));
+        let areas = [a1?, a2?, a3?, a4?, a5?, a6?, a7?];
         let symbols = image.table::<SymbolRecord>().map_err(table_error)?;
         let types =
             Types::of(&image).map_err(|_| Refusal::Image(ImageError::Table(SectionId::Types)))?;
-        let mut bindings = Vec::new();
-        let mut hierarchical_keys = Vec::new();
-        let mut enum_values = Vec::new();
+        let mut bindings = run.table(counts.bindings)?;
+        let mut enum_values = run.table(counts.enum_values)?;
+        let mut hierarchical_keys = run.table(counts.hierarchical)?;
+        let mut hierarchical_paths = run.table(counts.hierarchical_path)?;
         for binding in image.table::<IoBindRecord>().map_err(table_error)?.iter() {
             let Some(symbol) = symbols.get(binding.symbol) else {
                 continue;
@@ -121,13 +128,27 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
                 let address = image
                     .binding_address(&binding)
                     .ok_or(Refusal::Image(ImageError::Table(SectionId::IoBind)))?;
-                let slot = hierarchical_keys.len() * HIERARCHICAL_SLOT;
-                hierarchical_keys.push((IoAddressKey::from(&address), slot));
-                (u32::try_from(slot).unwrap_or(u32::MAX), 0)
+                let slot = place(hierarchical_keys.len().saturating_mul(HIERARCHICAL_SLOT))?;
+                let first = place(hierarchical_paths.len())?;
+                for component in &address.path {
+                    Tables::push(&mut hierarchical_paths, *component)?;
+                }
+                let key = HierarchicalKey {
+                    area: address.area,
+                    size: address.size,
+                    bit: address.bit,
+                    path: (first, place(hierarchical_paths.len())? - first),
+                };
+                Tables::push(&mut hierarchical_keys, key)?;
+                (slot, 0)
             } else {
                 (binding.byte, binding.bit)
             };
-            bindings.push(Binding {
+            let declared = match declared_enum(&types, &symbol, &binding) {
+                Some(ty) => declared_values(&types, &ty, &mut enum_values)?,
+                None => None,
+            };
+            let bound = Binding {
                 image: binding.area,
                 width: if binding.size == 0 {
                     0
@@ -142,12 +163,18 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
                     .saturating_add(binding.flags >> BIND_OFFSET_SHIFT),
                 codec: binding.flags & 0xFF,
                 hierarchical: binding.is_hierarchical(),
-                declared: declared_values(&types, &symbol, &binding, &mut enum_values),
+                declared,
                 float: bound_float(&types, &symbol, &binding),
-            });
+            };
+            Tables::push(&mut bindings, bound)?;
         }
-        let hierarchical = vec![0; hierarchical_keys.len() * HIERARCHICAL_SLOT];
-        let mut tasks = Vec::new();
+        Tables::holds(&bindings, counts.bindings);
+        Tables::holds(&enum_values, counts.enum_values);
+        Tables::holds(&hierarchical_keys, counts.hierarchical);
+        Tables::holds(&hierarchical_paths, counts.hierarchical_path);
+        let hierarchical = run.filled(counts.hierarchical * HIERARCHICAL_SLOT, 0)?;
+        let mut tasks = run.table(counts.tasks)?;
+        let mut task_programs = run.table(counts.task_programs)?;
         for task in image.table::<TaskRecord>().map_err(table_error)?.iter() {
             let single = (task.single != NONE)
                 .then(|| symbols.get(task.single))
@@ -155,34 +182,50 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
                 .map(|symbol| (symbol.area, symbol.offset));
             let interval =
                 Duration::from_nanos(i64::try_from(task.interval_ns).unwrap_or(i64::MAX));
-            tasks.push(NativeTask {
-                name: SmolStr::new(image.string(task.name).unwrap_or("")),
+            let first = place(task_programs.len())?;
+            for entry in image.task_programs(&task) {
+                Tables::push(&mut task_programs, entry)?;
+            }
+            let native = NativeTask {
+                name: task.name,
                 interval,
                 priority: task.priority,
                 single,
-                programs: image
-                    .task_programs(&task)
-                    .filter_map(|entry| usize::try_from(entry).ok())
-                    .collect(),
+                programs: (first, place(task_programs.len())? - first),
                 state: TaskState::new(Duration::ZERO, interval),
-            });
+            };
+            Tables::push(&mut tasks, native)?;
         }
-        let inputs = vec![0; lengths[0]];
-        let outputs = vec![0; lengths[1]];
+        Tables::holds(&tasks, counts.tasks);
+        Tables::holds(&task_programs, counts.task_programs);
+        let inputs = vec![0; counts.areas[0]];
+        let outputs = vec![0; counts.areas[1]];
         let depth = call_depth(device, &image.memory_figure());
-        let statements = image.table::<StmtRecord>().map_err(table_error)?.len();
-        let breakpoints = (0..statements.div_ceil(8)).map(|_| Cell::new(0)).collect();
-        // A debug image's Rust POUs, each with its budget and no call yet (specification 44 §5.13).
-        let rust_times = if image.section(SectionId::RustPous).is_some() {
-            image
-                .table::<RustPouRecord>()
-                .map_err(table_error)?
+        let breakpoints = run.filled(counts.statements.div_ceil(8), Cell::new(0))?;
+        // A debug image's Rust POUs, each with its budget and no call yet (specification 44 §5.13),
+        // and the record of the runner's last report, the same until its first (specification 48
+        // RU-49).
+        let mut rust_times = run.table(counts.rust_pous)?;
+        let mut rust_reported = run.table(counts.rust_pous)?;
+        if counts.rust_pous > 0 {
+            for pou in image.table::<RustPouRecord>().map_err(table_error)?.iter() {
+                let time = RustTime::new(i64::try_from(pou.budget_ns).unwrap_or(i64::MAX));
+                Tables::push(&mut rust_times, time)?;
+                Tables::push(&mut rust_reported, time)?;
+            }
+        }
+        Tables::holds(&rust_times, counts.rust_pous);
+        Tables::holds(&rust_reported, counts.rust_pous);
+        let ready = run.table(counts.timed_tasks)?;
+        debug_assert_eq!(
+            ready.capacity(),
+            tasks
                 .iter()
-                .map(|pou| RustTime::new(i64::try_from(pou.budget_ns).unwrap_or(i64::MAX)))
-                .collect()
-        } else {
-            Vec::new()
-        };
+                .filter(|task| task.priority != BACKGROUND_PRIORITY)
+                .count(),
+            "the ready list has room for every task that can be due (specification 34 MEM-15)"
+        );
+        run.finish();
         let mut program = Self {
             bytes,
             shape,
@@ -193,9 +236,10 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             warm,
             exit,
             tasks,
+            task_programs,
             live: false,
             bindings,
-            ready: Vec::new(),
+            ready,
             cx: Cx::new(api),
             budget: device.max_statements,
             depth,
@@ -203,11 +247,13 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             armed: false,
             scanning: false,
             rust_times,
-            rust_reported: None,
+            rust_reported,
+            rust_reported_once: false,
             inputs,
             outputs,
             hierarchical,
             hierarchical_keys,
+            hierarchical_paths,
             enum_values,
             started: false,
             ran: false,
@@ -283,8 +329,8 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     /// other variable takes its starting memory, an instance or a reference in the retain area too,
     /// which is never retained (specification 10); the warm-start initialization runs, the task
     /// timing starts again at `now` ([`Self::reset_task_timing`]), and the variables located at
-    /// `%M` are published into the marker image (IEC §6.5.6.1; specification 11 §6.7;
-    /// specification 44 §6.7). The process images are carried over.
+    /// `%M` are published into the marker image (IEC §6.5.6.1; specification 11 §6.7; specification
+    /// 44 §6.7). The process images are carried over.
     ///
     /// # Errors
     ///
@@ -376,8 +422,8 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             .map_err(|_| super::values::damaged("symbol table"))?;
         let mut kept = Vec::new();
         for symbol in symbols.iter().filter(|symbol| symbol.noinit) {
-            // The process images keep their bytes at a restart anyway, and a frame variable is
-            // none a restart starts.
+            // The process images keep their bytes at a restart anyway, and a frame variable is none
+            // a restart starts.
             if process_image(u32::from(symbol.area)) || symbol.area == trust_plc_abi::AREA_STACK {
                 continue;
             }
@@ -423,26 +469,44 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     }
 }
 
-/// The declared values of the enumeration of the variable `symbol` binds whole, `binding` binding
-/// it at a byte, a word, a double word or a long word: added to `values`, with the enumeration's
-/// name; `None` for a variable of any other type, a leaf of an aggregate and a bit.
-fn declared_values(
+/// The enumeration of the variable that `symbol` is, when `binding` binds it whole, at a byte, a
+/// word, a double word or a long word: the program keeps its declared values, against which the
+/// sample checks the bound input; `None` for a variable of any other type, a leaf of an aggregate
+/// and a bit.
+pub(super) fn declared_enum(
     types: &Types<'_>,
     symbol: &SymbolRecord,
     binding: &IoBindRecord,
-    values: &mut Vec<i64>,
-) -> Option<(u32, u32, u32)> {
+) -> Option<TypeRecord> {
     if binding.flags >> BIND_OFFSET_SHIFT != 0 || binding.size == 0 {
         return None;
     }
     let ty = types.get(symbol.type_index).ok()?;
-    if ty.kind != super::image::type_kind::ENUM {
-        return None;
+    (ty.kind == super::image::type_kind::ENUM).then_some(ty)
+}
+
+/// The declared values of enumeration `ty`, added to `values`: the first and the count, with the
+/// enumeration's name; `None` when its variants do not read.
+fn declared_values(
+    types: &Types<'_>,
+    ty: &TypeRecord,
+    values: &mut RunVec<i64>,
+) -> Result<Option<(u32, u32, u32)>, Refusal> {
+    let Ok(variants) = types.variants(ty) else {
+        return Ok(None);
+    };
+    let first = place(values.len())?;
+    for (_, value) in variants {
+        Tables::push(values, value)?;
     }
-    let first = u32::try_from(values.len()).ok()?;
-    values.extend(types.variants(&ty).ok()?.map(|(_, value)| value));
-    let count = u32::try_from(values.len()).ok()?.checked_sub(first)?;
-    Some((first, count, ty.name))
+    Ok(Some((first, place(values.len())? - first, ty.name)))
+}
+
+/// The place `at` in one of the generation's tables, as its records keep it: [`Counts::of`]
+/// refuses a program whose tables reach past `u32::MAX` records before its run is reserved, so a
+/// place past it is a fault of this runtime.
+fn place(at: usize) -> Result<u32, Refusal> {
+    u32::try_from(at).map_err(|_| Refusal::Fault("a place in the program's tables is past 32 bits"))
 }
 
 /// The bytes of the `REAL` (4) or `LREAL` (8) that `binding` binds, its leaf found through the

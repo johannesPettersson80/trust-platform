@@ -4,8 +4,9 @@
 //! [`NativeProgram::change_from`] in `native::change`, outside the scan path that the C6 keeps in
 //! RAM (`ld/rwtext_hook_native.x`), since it runs once, at a boundary.
 
-use super::{ModuleCode, NativeProgram};
+use super::{ModuleCode, NativeProgram, HIERARCHICAL_SLOT};
 use crate::error::RuntimeError;
+use crate::native::image::Image;
 use crate::task::TaskState;
 use crate::value::Duration;
 
@@ -43,21 +44,31 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         keep_shared(&mut self.inputs, &old.inputs);
         keep_shared(&mut self.outputs, &old.outputs);
         // The values at the hierarchical addresses both programs bind.
-        for (key, slot) in &self.hierarchical_keys {
-            if let Some((_, held)) = old
+        for (position, key) in self.hierarchical_keys.iter().enumerate() {
+            let address = key.address(&self.hierarchical_paths);
+            if let Some(held) = old
                 .hierarchical_keys
                 .iter()
-                .find(|(running, _)| running == key)
+                .position(|running| running.address(&old.hierarchical_paths) == address)
             {
-                self.hierarchical[*slot..*slot + super::HIERARCHICAL_SLOT]
-                    .copy_from_slice(&old.hierarchical[*held..*held + super::HIERARCHICAL_SLOT]);
+                let (slot, held) = (position * HIERARCHICAL_SLOT, held * HIERARCHICAL_SLOT);
+                self.hierarchical[slot..slot + HIERARCHICAL_SLOT]
+                    .copy_from_slice(&old.hierarchical[held..held + HIERARCHICAL_SLOT]);
             }
         }
-        for task in &mut self.tasks {
+        // Each program's task names lie in its own image.
+        let image = Image::over(self.bytes.as_slice(), &self.shape);
+        let running_image = old.image();
+        for task in self.tasks.iter_mut() {
+            let name = image.string(task.name).unwrap_or("");
             task.state = old
                 .tasks
                 .iter()
-                .find(|running| running.name.eq_ignore_ascii_case(&task.name))
+                .find(|running| {
+                    running_image
+                        .string(running.name)
+                        .is_some_and(|running| running.eq_ignore_ascii_case(name))
+                })
                 .map_or_else(
                     || TaskState::new(now, task.interval),
                     |running| running.state.clone(),

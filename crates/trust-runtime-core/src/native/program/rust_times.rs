@@ -50,16 +50,11 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
     /// longer than every call before it. A program without Rust POU records reports only that it
     /// is fresh.
     pub fn report_rust_times(&mut self, now: Duration, hooks: &mut dyn CycleHooks) {
-        let fresh = self.rust_reported.is_none();
+        let fresh = !self.rust_reported_once;
         if fresh {
             hooks.on_rust_times_fresh();
+            self.rust_reported_once = true;
         }
-        let reported = self.rust_reported.get_or_insert_with(|| {
-            self.rust_times
-                .iter()
-                .map(|time| RustTime::new(time.budget_ns))
-                .collect()
-        });
         // An image without Rust POU records, a release image's and most programs', has no more to
         // report after its first scan.
         if self.rust_times.is_empty() {
@@ -71,7 +66,7 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         };
         for ((pou, record), before) in (0u32..)
             .zip(self.rust_times.iter())
-            .zip(reported.iter_mut())
+            .zip(self.rust_reported.iter_mut())
         {
             if !fresh && record == before {
                 continue;

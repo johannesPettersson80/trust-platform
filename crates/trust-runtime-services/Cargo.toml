@@ -30,6 +30,9 @@ trust-modbus = { workspace = true }
 # thread keeps its own store of a cycle trace's wall-clock readings, as a computer's resource threads
 # do (specification 48 RU-59), so that tests which record readings never share one store.
 trust-runtime-core = { workspace = true, features = ["std"] }
+# The critical section of a computer, which a program's run in its program area takes
+# (trust-platform-memory): the tests link the standard library's, as the trust-runtime program does.
+critical-section = { version = "1.2.0", features = ["std"] }
 # The stand-in modules of the compiled cycle's tests are written against the kernel interface
 # (specification 44 §8.2).
 trust-plc-abi = { workspace = true }

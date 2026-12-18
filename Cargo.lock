@@ -8309,6 +8309,7 @@ dependencies = [
 name = "trust-platform-memory"
 version = "0.46.0"
 dependencies = [
+ "allocator-api2 0.3.1",
  "crc32fast",
  "critical-section",
  "embedded-alloc",
@@ -8353,6 +8354,7 @@ dependencies = [
 name = "trust-platform-wasm"
 version = "0.46.0"
 dependencies = [
+ "critical-section",
  "smol_str",
  "trust-plc-abi",
  "trust-runtime-core",
@@ -8556,6 +8558,7 @@ dependencies = [
 name = "trust-runtime-core"
 version = "0.46.0"
 dependencies = [
+ "allocator-api2 0.3.1",
  "crc32fast",
  "critical-section",
  "ed25519-dalek",
@@ -8569,6 +8572,7 @@ dependencies = [
  "smol_str",
  "thiserror 2.0.21",
  "trust-hir",
+ "trust-platform-memory",
  "trust-plc-abi",
  "verification-cases",
  "wasmparser",
@@ -8579,6 +8583,7 @@ name = "trust-runtime-services"
 version = "0.46.0"
 dependencies = [
  "base64 0.23.1",
+ "critical-section",
  "serde",
  "serde_json",
  "smol_str",

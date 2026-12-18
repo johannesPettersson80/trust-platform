@@ -65,6 +65,13 @@ pub enum Refusal {
         /// The device's memory for programs.
         has: u64,
     },
+    /// No free block of the heap holds the program's run (specification 34 MEM-15): every target
+    /// takes a generation's run from the heap until stage 1's placement gives a chip its program
+    /// area, and a computer and the WebAssembly runtime until stage 5.
+    Heap {
+        /// The program's figure: the bytes of its run.
+        needs: u64,
+    },
     /// The program's stack bound exceeds the task stack.
     Stack {
         /// The bound.
@@ -74,6 +81,9 @@ pub enum Refusal {
     },
     /// An entry point the platform cannot reach.
     Entry(u32),
+    /// A fault of this runtime, which a debug build reports where it arises: the program's
+    /// construction disagrees with its figure (specification 34 MEM-15).
+    Fault(&'static str),
 }
 
 impl fmt::Display for Refusal {
@@ -116,11 +126,16 @@ impl fmt::Display for Refusal {
                 f,
                 "insufficient memory: the program needs {needs} bytes, the device has {has}"
             ),
+            Self::Heap { needs } => write!(
+                f,
+                "insufficient memory: the heap has no free block of {needs} bytes for the program"
+            ),
             Self::Stack { needs, has } => write!(
                 f,
                 "insufficient stack: the program needs {needs} bytes, the task stack has {has}"
             ),
             Self::Entry(offset) => write!(f, "the entry point at code offset {offset} cannot be reached"),
+            Self::Fault(what) => write!(f, "a fault of the runtime: {what}"),
         }
     }
 }
