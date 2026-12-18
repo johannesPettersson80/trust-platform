@@ -133,6 +133,14 @@ pub fn rustls_server_config(
     Ok(Arc::new(config))
 }
 
+/// The SHA-256 sum of the certificate that a runtime presents, the first of `materials`' certificate
+/// file, as 64 lowercase hexadecimal digits: the sum that a `tls://` control endpoint publishes in
+/// the endpoint file and that a client pins (specification 11, 6.8.0b).
+pub fn certificate_sha256(materials: &TlsMaterials) -> Result<String, RuntimeError> {
+    let certs = parse_pem_certs(&materials.certificate_pem, "tls certificate")?;
+    Ok(trust_runtime_client::certificate_sha256(certs[0].as_ref()))
+}
+
 pub fn rustls_client_config(
     materials: &TlsMaterials,
 ) -> Result<Arc<rustls::ClientConfig>, RuntimeError> {

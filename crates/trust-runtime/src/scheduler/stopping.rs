@@ -65,6 +65,21 @@ pub(super) fn stop_program<C: Clock + Clone>(
     wait_after_stop(runner, shared, restarts)
 }
 
+/// The start of a resource that holds no program (specification 11 §6.8, the first bullet;
+/// specification 34, STATE-08): it waits `Stopped`, with no fault and nothing to stop, as after a
+/// `shutdown`, until a `restart` loads the installed program or an exit request ends the thread.
+/// A restart queued before the start, while the state read `Ready`, had no program to restart and
+/// is dropped, as a stop drops the restart queued for the program it stops.
+pub(super) fn wait_without_program<C: Clock + Clone>(
+    runner: &mut ResourceRunner<C>,
+    shared: &LoopShared<'_>,
+    restarts: &mut AutomaticRestartLimiter,
+) -> Next {
+    let _ = faulted::take_pending_restart(runner);
+    set_resource_state(shared.state, ResourceState::Stopped);
+    wait_after_stop(runner, shared, restarts)
+}
+
 /// The stop of a program that started: the safe state, the retain save and the state they leave,
 /// `Stopped`, or `Faulted` with the first failure. A restart queued before the stop is dropped with
 /// the program it was meant for, and the next start loads the installed program again. A stop that

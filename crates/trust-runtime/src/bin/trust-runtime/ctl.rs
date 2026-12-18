@@ -1,15 +1,13 @@
 //! Control CLI helpers.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use anyhow::Context;
 use serde_json::{json, Value as JsonValue};
-use trust_runtime::config::RuntimeConfig;
-use trust_runtime::control::endpoint::socket_client::{self, ConnectFailed};
-use trust_runtime::control::endpoint::{control_token_from_env, ControlTarget};
-use trust_runtime::control::ControlEndpoint;
-use trust_runtime_client::{ControlClient, ControlEndpoint as ClientEndpoint, VersionAdvice};
+use trust_runtime::control::endpoint::{
+    control_token_from_env, resolve_client_target, ClientTarget,
+};
+use trust_runtime_client::{parse_certificate_sha256, ControlClient, VersionAdvice};
 
 use crate::cli::ControlAction;
 use config_value::parse_config_value;
@@ -18,6 +16,8 @@ use config_value::parse_config_value;
 mod config_value;
 #[path = "ctl/device.rs"]
 mod device;
+#[path = "ctl/diagnose.rs"]
+mod diagnose;
 #[path = "ctl/endpoint_command.rs"]
 mod endpoint_command;
 #[path = "ctl/expressions.rs"]
@@ -37,81 +37,15 @@ mod traffic;
 #[path = "ctl/write.rs"]
 mod write;
 
-/// The waits and the response limit of a runtime's socket on this computer, which every client of
-/// one shares (specification 11, 6.8.1).
-const CONTROL_CONNECT_TIMEOUT: Duration = socket_client::CONNECT_WAIT;
-const CONTROL_IO_TIMEOUT: Duration = socket_client::REPLY_WAIT;
-/// How long a chip's serial port may take to answer one request (specification 11, 6.8.1).
-const SERIAL_IO_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long a chip on the network may take to accept the connection and to answer one request: as
-/// long as its serial port (specification 11, 6.8.1).
-const NETWORK_IO_TIMEOUT: Duration = SERIAL_IO_TIMEOUT;
-const MAX_CONTROL_RESPONSE_BYTES: usize = socket_client::MAX_RESPONSE_BYTES;
-
-/// Where `ctl` sends its requests (specification 11, 6.8.1).
-#[derive(Debug, Clone)]
-pub(crate) enum CtlEndpoint {
-    /// A runtime's socket on this computer: loopback TCP or a Unix socket.
-    Socket(ControlEndpoint),
-    /// A chip's USB serial port, reached through the shared control client (specification 34,
-    /// PORT-05).
-    Serial(ClientEndpoint),
-    /// A runtime on another host, a chip's control connection over its network, reached through
-    /// the shared control client as the serial port is (specification 34 ARCH-12).
-    Network(ClientEndpoint),
-}
-
-impl CtlEndpoint {
-    /// Reads `--endpoint`. A `serial://` endpoint and a `tcp://` endpoint on another host are read
-    /// by the shared client; the others are a runtime's own endpoints on this computer.
-    fn parse(text: &str) -> anyhow::Result<Self> {
-        if text.starts_with("serial://") {
-            let serial = ClientEndpoint::parse(text).with_context(|| {
-                format!(
-                    "'{text}' is not a serial endpoint (serial:///dev/ttyACM0, or serial://COM5 \
-                     on Windows)"
-                )
-            })?;
-            return Ok(Self::Serial(serial));
-        }
-        match ControlEndpoint::parse(text) {
-            Ok(socket) => Ok(Self::Socket(socket)),
-            Err(local) => match text.strip_prefix("tcp://").map(str::trim) {
-                Some(host) if !host.is_empty() => {
-                    Ok(Self::Network(ClientEndpoint::Tcp(host.to_string())))
-                }
-                _ => Err(local.into()),
-            },
-        }
-    }
-}
-
-/// Where a request goes and the token it carries (specification 11, sections 6.8.0a and 6.8.1).
-pub(crate) struct ResolvedControlTarget {
-    pub(crate) endpoint: CtlEndpoint,
-    pub(crate) auth_token: Option<String>,
-    /// How the runtime's socket on this computer was found, so that a connection that nothing
-    /// answers reads as a runtime that is not running (specification 11, section 6.8.0a); `None`
-    /// for a chip's serial port or a runtime on another host.
-    local: Option<ControlTarget>,
-}
-
-impl ResolvedControlTarget {
-    /// A failed connection to the runtime's socket on this computer, reported through the target
-    /// that found it, which tells a runtime that is not running from another failure
-    /// (specification 11, section 6.8.0a). Any other error is kept as it is.
-    fn reported(&self, error: anyhow::Error) -> anyhow::Error {
-        match (&self.local, error.downcast_ref::<ConnectFailed>()) {
-            (Some(local), Some(failed)) => anyhow::anyhow!(local.connect_error(&failed.error)),
-            _ => error,
-        }
-    }
-}
+/// The environment variable that holds the SHA-256 sum of the certificate of a `tls://` endpoint,
+/// which `--cert-sha256` overrides (specification 11, 6.8.0b).
+const CERT_SHA256_ENV: &str = "TRUST_CTL_CERT_SHA256";
 
 pub fn run_control(
     bundle: Option<PathBuf>,
     endpoint: Option<String>,
     token: Option<String>,
+    cert_sha256: Option<String>,
     action: ControlAction,
 ) -> anyhow::Result<()> {
     if let ControlAction::Endpoint { json } = &action {
@@ -124,7 +58,7 @@ pub fn run_control(
         config_value::check_config_value(key, value)?;
     }
     let project = bundle.clone();
-    let target = resolve_control_target(bundle, endpoint, token)?;
+    let target = resolve_pinned_control_target(bundle, endpoint, token, cert_sha256)?;
     match action {
         ControlAction::Install {
             container,
@@ -163,84 +97,75 @@ pub fn run_control(
             None => traffic::run(&target, &link),
             Some(out) => traffic::capture(&target, &link, out.as_deref()),
         },
+        ControlAction::Diagnose { link } => diagnose::run(&target, &link),
         action => send_control_request(&target, &action, project.as_deref()),
     }
 }
 
-/// Resolves the endpoint and token a request uses (specification 11, sections 6.8.0a and 6.8.1).
-/// The explicit or environment token is merged first, so that an explicit token needs no project.
-/// A `serial://` endpoint and a `tcp://` endpoint on another host reach a chip: the project then
-/// supplies only a token the caller did not give, its configured `auth_token`, because its
-/// endpoint file names the project's own runtime on this computer. Every other target is resolved
-/// by the runtime's resolver: the explicit endpoint, else the endpoint file, the configured
-/// endpoint and the platform default.
+/// Resolves the endpoint and token a request uses (specification 11, sections 6.8.0a and 6.8.1),
+/// for a certificate that `TRUST_CTL_CERT_SHA256` may pin.
 pub(crate) fn resolve_control_target(
     bundle: Option<PathBuf>,
     endpoint: Option<String>,
     token: Option<String>,
-) -> anyhow::Result<ResolvedControlTarget> {
-    let token = token.or_else(control_token_from_env);
-    let explicit_socket = match endpoint.as_deref().map(CtlEndpoint::parse).transpose()? {
-        Some(CtlEndpoint::Socket(socket)) => Some(socket),
-        Some(chip) => {
-            let auth_token = match token {
-                Some(token) => Some(token),
-                None => configured_token(bundle.as_deref())?,
-            };
-            return Ok(ResolvedControlTarget {
-                endpoint: chip,
-                auth_token,
-                local: None,
-            });
-        }
-        None => None,
+) -> anyhow::Result<ClientTarget> {
+    resolve_pinned_control_target(bundle, endpoint, token, None)
+}
+
+/// The certificate sum that pins a `tls://` endpoint: `--cert-sha256`, else
+/// `TRUST_CTL_CERT_SHA256`, as 64 lowercase hexadecimal digits. A sum of any other shape is
+/// refused here, before any connection is made (specification 11, 6.8.0b).
+fn pinned_certificate(flag: Option<String>) -> anyhow::Result<Option<String>> {
+    let (text, name) = match flag {
+        Some(text) => (text, "--cert-sha256"),
+        None => match std::env::var(CERT_SHA256_ENV) {
+            Ok(text) => (text, CERT_SHA256_ENV),
+            Err(_) => return Ok(None),
+        },
     };
-    let local = trust_runtime::control::endpoint::resolve_control_target(
-        bundle.as_deref(),
-        explicit_socket,
-        token.as_deref(),
-    )?;
-    Ok(ResolvedControlTarget {
-        endpoint: CtlEndpoint::Socket(local.endpoint.clone()),
-        auth_token: local.auth_token.clone(),
-        local: Some(local),
+    parse_certificate_sha256(&text).map(Some).with_context(|| {
+        format!("{name} must be 64 hexadecimal digits, the SHA-256 sum of the certificate")
     })
 }
 
-/// The `[runtime.control] auth_token` of the project's runtime.toml, when a project is named.
-fn configured_token(project: Option<&Path>) -> anyhow::Result<Option<String>> {
-    let Some(project) = project else {
-        return Ok(None);
-    };
-    Ok(RuntimeConfig::load(project.join("runtime.toml"))?
-        .control_auth_token
-        .map(|token| token.to_string()))
+/// Resolves the endpoint and token a request uses (specification 11, sections 6.8.0a, 6.8.0b and
+/// 6.8.1) with the resolver that every tool shares. The explicit or environment token is merged
+/// first, so that an explicit token needs no project, and the certificate sum of `cert_sha256` or
+/// `TRUST_CTL_CERT_SHA256` comes before the one that the project's endpoint file names; without
+/// either, the client trusts the sum that truST's known runtimes record for the endpoint.
+pub(crate) fn resolve_pinned_control_target(
+    bundle: Option<PathBuf>,
+    endpoint: Option<String>,
+    token: Option<String>,
+    cert_sha256: Option<String>,
+) -> anyhow::Result<ClientTarget> {
+    let token = token.or_else(control_token_from_env);
+    let pin = pinned_certificate(cert_sha256)?;
+    resolve_client_target(
+        bundle.as_deref(),
+        endpoint.as_deref(),
+        token.as_deref(),
+        pin.as_deref(),
+    )
 }
 
 fn send_control_request(
-    target: &ResolvedControlTarget,
+    target: &ClientTarget,
     action: &ControlAction,
     project: Option<&Path>,
 ) -> anyhow::Result<()> {
     let mut request = build_request(action, target.auth_token.as_deref());
     expressions::attach(&mut request, action, project)?;
-    let response = match &target.endpoint {
-        CtlEndpoint::Socket(socket) => {
-            // The version check goes over a connection of its own (specification 11, 6.8.1).
-            advise_version(
-                socket_client::connect(socket, target.auth_token.as_deref())
-                    .and_then(|mut client| client.version_check().map_err(anyhow::Error::from)),
-            );
-            send_control_request_value(socket, &request).map_err(|error| target.reported(error))?
-        }
-        CtlEndpoint::Serial(endpoint) => checked_exchange(
-            &mut connect_client(endpoint, &request, SERIAL_IO_TIMEOUT)?,
-            &request,
-        )?,
-        CtlEndpoint::Network(endpoint) => checked_exchange(
-            &mut connect_client(endpoint, &request, NETWORK_IO_TIMEOUT)?,
-            &request,
-        )?,
+    let response = if target.local.is_some() {
+        // The version check goes over a connection of its own (specification 11, 6.8.1).
+        advise_version(
+            target
+                .open()
+                .and_then(|mut client| Ok(client.version_check()?)),
+        );
+        target.open()?.send(&request)?
+    } else {
+        checked_exchange(&mut target.open()?, &request)?
     };
     ensure_control_response_ok(&response)?;
     print_control_response(action, &response)?;
@@ -258,7 +183,7 @@ fn send_control_request(
 /// keeps `id = 1` as over a socket (specification 11, 6.8.1).
 fn checked_exchange(client: &mut ControlClient, request: &JsonValue) -> anyhow::Result<JsonValue> {
     advise_version(client.version_check().map_err(anyhow::Error::from));
-    exchange_with(client, request)
+    Ok(client.send(request)?)
 }
 
 /// Says which update is needed when the runtime's truST version, in its answer to `status`, is not
@@ -277,55 +202,13 @@ fn advise_version(status: anyhow::Result<JsonValue>) {
     }
 }
 
-/// Sends one request to `endpoint` and returns the whole response object.
+/// Sends one request to `target` over a new connection of the one control client and returns the
+/// whole response object (specification 11, 6.8.0b and 6.8.1).
 pub(crate) fn send_request(
-    endpoint: &CtlEndpoint,
+    target: &ClientTarget,
     request: &JsonValue,
 ) -> anyhow::Result<JsonValue> {
-    match endpoint {
-        CtlEndpoint::Socket(socket) => send_control_request_value(socket, request),
-        CtlEndpoint::Serial(serial) => send_client_request(serial, request, SERIAL_IO_TIMEOUT),
-        CtlEndpoint::Network(host) => send_client_request(host, request, NETWORK_IO_TIMEOUT),
-    }
-}
-
-/// Sends one request to a chip, over its serial port or its network, through the shared control
-/// client, which waits at most `wait` for the connection and for the reply: it opens a port without
-/// resetting the chip, keeps the request within the link's frame, and reads a reply that is longer
-/// than the frame whole (specification 34, PORT-05).
-fn send_client_request(
-    endpoint: &ClientEndpoint,
-    request: &JsonValue,
-    wait: Duration,
-) -> anyhow::Result<JsonValue> {
-    exchange_with(&mut connect_client(endpoint, request, wait)?, request)
-}
-
-/// The shared client connected to a chip at `endpoint` with the token of `request`, waiting at
-/// most `wait` for the connection and for each reply.
-fn connect_client(
-    endpoint: &ClientEndpoint,
-    request: &JsonValue,
-    wait: Duration,
-) -> anyhow::Result<ControlClient> {
-    let auth = request.get("auth").and_then(JsonValue::as_str);
-    Ok(ControlClient::connect(endpoint, auth, wait)?
-        .with_response_limit(MAX_CONTROL_RESPONSE_BYTES))
-}
-
-/// Sends `request`, a request of the command's shape (`type`, and `params` when the action has
-/// any), through `client` and returns the whole response object. The client numbers the requests
-/// of its connection, and the command checks that the response carries this request's id, as it
-/// does for a socket.
-fn exchange_with(client: &mut ControlClient, request: &JsonValue) -> anyhow::Result<JsonValue> {
-    let request_id = client.next_id();
-    let kind = request
-        .get("type")
-        .and_then(JsonValue::as_str)
-        .context("control request missing string 'type'")?;
-    let response = client.exchange(kind, request.get("params").cloned())?;
-    socket_client::ensure_response_id(&response, request_id)?;
-    Ok(response)
+    Ok(target.open()?.send(request)?)
 }
 
 pub(crate) fn ensure_control_response_ok(response: &JsonValue) -> anyhow::Result<()> {
@@ -343,15 +226,6 @@ pub(crate) fn ensure_control_response_ok(response: &JsonValue) -> anyhow::Result
         }
         None => anyhow::bail!("control response missing boolean 'ok'"),
     }
-}
-
-/// Sends one request to a runtime's socket on this computer and returns the whole response object,
-/// through the shared control client, as a request to a chip goes (specification 11, 6.8.1).
-pub(crate) fn send_control_request_value(
-    endpoint: &ControlEndpoint,
-    request: &JsonValue,
-) -> anyhow::Result<JsonValue> {
-    socket_client::request(endpoint, request)
 }
 
 fn print_control_response(action: &ControlAction, response: &JsonValue) -> anyhow::Result<()> {
@@ -622,6 +496,7 @@ fn build_request(action: &ControlAction, auth_token: Option<&str>) -> serde_json
         | ControlAction::DeviceReset
         | ControlAction::ServiceToken { .. }
         | ControlAction::Traffic { .. }
+        | ControlAction::Diagnose { .. }
         | ControlAction::Write { .. } => {
             unreachable!("run_control sends these through their own modules")
         }
@@ -667,7 +542,27 @@ fn limited_request(
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
-    use trust_runtime::control::endpoint::EndpointSource;
+    use std::time::Duration;
+    use trust_runtime::control::endpoint::{ControlTarget, EndpointSource};
+    use trust_runtime::control::ControlEndpoint;
+
+    /// Sends `request` to a runtime's socket on this computer through the one control client, as
+    /// `ctl` sends an action's request, with the token that `request` carries.
+    fn send_control_request_value(
+        endpoint: &ControlEndpoint,
+        request: &JsonValue,
+    ) -> anyhow::Result<JsonValue> {
+        let target = ClientTarget {
+            endpoint: endpoint.client_endpoint(),
+            auth_token: request
+                .get("auth")
+                .and_then(JsonValue::as_str)
+                .map(str::to_string),
+            cert_sha256: None,
+            local: None,
+        };
+        send_request(&target, request)
+    }
 
     #[test]
     fn shutdown_with_exit_sends_the_explicit_exit_and_nothing_else() {
@@ -1113,10 +1008,11 @@ mod tests {
     }
 
     /// The target of a runtime's socket on this computer, found as `target` says.
-    fn local_target(target: ControlTarget) -> ResolvedControlTarget {
-        ResolvedControlTarget {
-            endpoint: CtlEndpoint::Socket(target.endpoint.clone()),
+    fn local_target(target: ControlTarget) -> ClientTarget {
+        ClientTarget {
+            endpoint: target.endpoint.client_endpoint(),
             auth_token: target.auth_token.clone(),
+            cert_sha256: None,
             local: Some(target),
         }
     }
@@ -1130,6 +1026,7 @@ mod tests {
             endpoint_text: format!("tcp://{addr}"),
             source: EndpointSource::EndpointFile,
             auth_token: None,
+            cert_sha256: None,
             endpoint_file_skipped: None,
         };
 
@@ -1151,6 +1048,7 @@ mod tests {
             endpoint_text: format!("tcp://{addr}"),
             source: EndpointSource::Configured,
             auth_token: None,
+            cert_sha256: None,
             endpoint_file_skipped: None,
         };
 

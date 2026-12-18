@@ -167,7 +167,7 @@ impl Targets {
                 gpio::discover(deadline, sink);
                 Ok(())
             }
-            SourceId::Serial | SourceId::Usb | SourceId::Bluetooth => {
+            SourceId::Serial | SourceId::Usb | SourceId::Bluetooth | SourceId::Computer => {
                 unreachable!("{} has no comm.discover search", source.as_str())
             }
         }

@@ -118,7 +118,10 @@ package, or end-to-end evidence.
   `Start or connect a runtime before scanning EtherCAT or GPIO.`; every other
   scan from it uses `Start or connect {runtime} before scanning from it.`, with
   the runtime's name. With `This computer` selected, EtherCAT and GPIO are
-  disabled with `Choose a running runtime for EtherCAT or GPIO scans.`
+  disabled with `Choose a running runtime for EtherCAT or GPIO scans.` With a
+  runtime selected, Computers is disabled with `Choose This computer to search
+  for computers.`, since that source runs only on the tool's computer
+  (specification 11, "Computers"), and Search does not name it in `only`.
 - Adopting a discovered runtime MUST retain its discovered label, refresh the
   fleet topology, and select and focus the adopted runtime node.
 
@@ -198,10 +201,12 @@ package, or end-to-end evidence.
   `mDNS` (truST runtimes), `local network scan` (Modbus TCP), `at host` (MQTT and
   OPC UA), `bus enumeration` (EtherCAT) and `local pins on the runtime` (GPIO).
   Serial, USB and Bluetooth had no row in the old pane and have no note. The
-  choices sit in the groups of the old pane: `What do you want to find?`,
-  `Known address or subnet` (MQTT, OPC UA) and `Runtime hardware scans ⚠`
-  (EtherCAT, GPIO). The note `discoverable` belongs to a protocol that a runtime
-  advertises beyond these ten sources; the view lists it (the rules below).
+  Computers source (specification 11, "Computers"; new) has the note
+  `USB network, mDNS, SSH at host`. The choices sit in the groups of the old
+  pane: `What do you want to find?` (Computers among them), `Known address or
+  subnet` (MQTT, OPC UA) and `Runtime hardware scans ⚠` (EtherCAT, GPIO). The
+  note `discoverable` belongs to a protocol that a runtime advertises beyond
+  these eleven sources; the view lists it (the rules below).
 - A card that is not a truST runtime shows its `Host` (line 379).
 - A simulated find carries the mark `Simulated` (new; specification 11,
   "Confidence").
@@ -346,12 +351,12 @@ package, or end-to-end evidence.
   discovery action is no longer available. Refresh the runtime and scan again.`
   when the origin runtime's `comm.schema` does not advertise the find's protocol
   (only for the protocols that `comm.schema` lists with `discover`).
-- A protocol that a runtime advertises beyond the ten sources (its `comm.schema`
+- A protocol that a runtime advertises beyond the eleven sources (its `comm.schema`
   lists `discover` for it) is an `Only search` choice under `Known address or
   subnet`, named by its advertised label, with the note `discoverable` (old line 94).
   It is ticked, remembered and disabled by the rules of the other choices, so it is
   enabled wherever a scan from that runtime can run. Search names it in `only` as it
-  names the ten sources, but the panel does not send that name to
+  names the eleven sources, but the panel does not send that name to
   `comm.search.start`, which names only the sources of its table (specification 11,
   "One search"). The panel runs it through the origin runtime's `comm.discover` for
   that protocol: once for each Known address, once for the subnet, or once with no
@@ -1093,19 +1098,53 @@ README that passes fails the check until it is taken off the list.
 ### 5.2 Setup tasks and stable panes
 
 - The setup wizard offers Connect existing and local managed runtime in v1,
-  and `Install truST on a chip` for every chip of truST's chip files (§5.12).
-  SSH install and Docker remain visible but unavailable with reasons, and show
-  their details `Install on another computer over SSH.` and
-  `Run the runtime as a container.`. Wording is generic to another
-  computer/controller and avoids IPC-only jargon.
+  `Install truST runtime` (`Install on another computer over SSH.`), which runs
+  the install over SSH below, and `Install truST on a chip` for every chip of
+  truST's chip files (§5.12). Docker remains visible but unavailable with its
+  reason, and shows its detail `Run the runtime as a container.`. Wording is
+  generic to another computer/controller and avoids IPC-only jargon.
+- **Install over SSH** (specification 34 TARGET-11; owner, 16 December 2026:
+  "We need sidebar and ssh in the release"). The commands
+  `truST: Install truST on a Computer over SSH…`,
+  `truST: Update truST on a Computer over SSH…` and
+  `truST: Remove truST from a Computer over SSH…` run
+  `trust-runtime computer install|update|remove --json` and show what its JSON
+  lines say, in VS Code's own dialogs; they decide nothing themselves.
+  - The computer is chosen in a quick pick that lists the computers that
+    `trust-runtime discover --only computer --json` finds, as they are found:
+    each with its name, its address and its SSH server's identification line,
+    and the first item `Enter an address…`, which asks for the computer's
+    address, with `:<port>` when SSH listens on another port than 22. A command
+    given a computer (`{"ssh": "<address>:<port>"}`, the `params` of a computer
+    find) asks no quick pick.
+  - Then the user name on that computer, proposing the one used last, and for an
+    install the runtime's name, where an empty answer keeps the command's
+    default. Dismissing any of them ends the command before it starts.
+  - The operation shows a progress notification whose message is the `text` of
+    the step that started, and the share of a `package` or `send` step that is
+    done. It cannot be cancelled while it runs, because a stopped install would
+    leave the computer half changed; its questions can be refused. A new host
+    key is confirmed in a modal dialog that shows the question's `text`, with
+    `Trust and sign in`; a password is asked in a masked input box whose prompt
+    is the question's `text`. Dismissing either refuses, and the computer stays
+    as it was.
+  - An install's token goes to SecretStorage for its endpoint, as a typed
+    connect token does, and the endpoint joins the fleet by Rust's `add_host`
+    rule, which keeps a `tls://` endpoint as typed. VS Code reaches the runtime
+    at once, because the install recorded its certificate in truST's known
+    runtimes (specification 11, 6.8.0b). The end shows the result's `text`
+    with `Show in Devices & Connections`. An update shows its `text`. A removal
+    first asks in a modal dialog whether the computer's projects go too
+    (`Remove truST` or `Remove truST and its projects`) and ends with its
+    `text`. A failure shows its `error` (17 December 2026, G758).
 - Setup slots read `Set up runtime`, `Add connection`, and `Add host`. Add host
   occupies the host body row without overlapping header/setup slots.
 - Runtime setup uses shared inspector/header/section/button/help chrome and the
   breadcrumb `Devices & Connections / Runtime setup`.
 - Connect-existing uses shared chrome, password-masked optional token input,
   plain `Runtime address` host:port guidance, a Discover recovery hint, and
-  `Add runtime`. Host:port normalizes to a control endpoint; a `tcp://` or
-  `unix://` endpoint is kept as typed. Any other text is no control endpoint:
+  `Add runtime`. Host:port normalizes to a control endpoint; a `tcp://`,
+  `tls://` or `unix://` endpoint is kept as typed. Any other text is no control endpoint:
   it is refused with the address help and is not added to the fleet
   (26 October 2026; the canvas used to add such text as an endpoint). An
   endpoint already in the fleet is not added twice. A runtime that the canvas
@@ -1940,8 +1979,8 @@ is specific to boards.
   heartbeat it is `Configured`, and no draft.
 - A socket block of the running program (specification 49 §9; specification
   11 §6.8.1a, "Program socket blocks") is a connection of the type
-  `TCP client` or `TCP server`, named after its instance path, with the role
-  word `CLIENT` or `SERVER`. Its state is its link's, as a `Comm.Link` block
+  `TCP client`, `TCP server` or `UDP socket`, named after its instance path,
+  with the role word `CLIENT`, `SERVER` or `PEER`. Its state is its link's, as a `Comm.Link` block
   reads it: `Connecting` while a client connects or a server waits for a
   client, which the runtime observes, so it is drawn solid in the neutral tone
   and needs no attention; `Connected`; `Error` while the link is `Failed`,
@@ -1954,7 +1993,8 @@ is specific to boards.
   `What to check`, as specification 49 §7 gives them. Then come its link's
   counters (specification 49 §8 item 7): `Connections` and `Failures`;
   `Bytes`, what its connections carried each way, in the units of its
-  `Detail` (`1.2 MB in, 380 kB out`); and `Last in` and `Last out`, when
+  `Detail` (`1.2 MB in, 380 kB out`); for a UDP socket `Dropped`, the
+  datagrams it dropped; and `Last in` and `Last out`, when
   bytes last went each way, in UTC with microseconds
   (`2026-12-13T10:15:42.123456Z`), as the traffic gives a piece's time, once
   bytes went that way, each time under its label on the inspector's whole
@@ -1978,6 +2018,18 @@ is specific to boards.
   project's folder, saves it through `capture`, and shows the server's notice,
   which names the file and its length. While the language client's trace logs
   message parameters, the drawer shows the trace's refusal instead (§6.4).
+- A socket block's inspector also offers `Diagnose`, which tests the block's
+  link step by step (specification 49 §8 item 4) and shows the diagnosis in
+  the drawer: a row for each step, with its name, `ok` or `failed`, its time
+  and its result, as `trust-runtime ctl diagnose` prints them, then the
+  sentence that names the cause. It asks the block's runtime through
+  `trust-lsp.devicesCanvasAct` `diagnose` (§5.15), reached as `Traffic`
+  reaches it. Until the answer comes, which takes up to the block's
+  `Timeout`, the drawer says that it tests the link; `Diagnose again` tests it
+  once more. The runtime's refusal, such as for a token without the Engineer
+  role, or why the runtime cannot be reached, shows in place of the steps. The
+  drawer shows the block's traffic or its diagnosis, one at a time, and closes
+  when another node is selected.
 - Devices and systems at the other end (external and shared systems, and
   EtherCAT SubDevices) are cards that show their name, what they present (for
   example `MQTT broker`), their status, and, when the runtime reports them, the
@@ -2046,7 +2098,9 @@ is specific to boards.
   reserved for a missing `trust-runtime`. The groups are §5.9's, preceded by
   `Runtimes`: `Computer`
   with `Connect existing runtime` and `Run a runtime on this computer`
-  (`Install over SSH` and `Run in Docker` stay visible as later, §5.2), and one
+  (`Install over SSH` and `Run in Docker` stay visible as later: until this
+  panel replaces the canvas, the install over SSH of §5.2 runs from the
+  canvas's setup wizard and the command palette), and one
   entry per chip of truST's chip files, which leads to `Install truST`. Results
   of the last search appear at the top as `Found on the network`, each with its
   protocol, source, and confidence labels (§2), its details (for example the
@@ -2206,7 +2260,12 @@ notices:
   `ads_tag_remove` (§5.4 and §5.8), `ads_port` (§5.4), `expose`,
   `ethercat_channels` and `opcua_add` (§5.8), `add_host` (§5.2), `identify`
   (a runtime node's `Identify`, §5.12, through the node's control endpoint or,
-  for the simulator, the simulator's own), `browse_request` (the
+  for the simulator, the simulator's own), `diagnose` (a socket block's
+  `Diagnose`, §5.13, through its runtime's control endpoint, or the
+  simulator's own: `comm.diagnose`'s steps, each with its `step`, `outcome`,
+  `time`, `result` and `ok`, the `cause`, and `ok`, whether no step failed; or
+  the `error` in their place; it waits for the answer as long as
+  `trust-runtime ctl diagnose` does), `browse_request` (the
   `comm.browse_symbols` request that a browse pane sends: its protocol and kind,
   then the target that the pane opened with, when it has one, and the name of
   the connection that the target names, or for an EtherCAT pane the bus's

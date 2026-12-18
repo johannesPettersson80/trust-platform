@@ -1,6 +1,6 @@
 //! Native tests of the Discover pane's scan choices (specification 25 §2): the `EtherCAT` warning and its
 //! confirmation, the Engineer role of a confirmed fieldbus scan, the remembered ticks per project with ADS
-//! ticked on the first run, and the protocols that a runtime advertises beyond the ten sources. Each expected
+//! ticked on the first run, and the protocols that a runtime advertises beyond the eleven sources. Each expected
 //! value is a literal worked out from specification 25 §2, from the old pane's words, or from decision O12
 //! and O14; none is read back from the code under test.
 
@@ -213,9 +213,9 @@ fn the_protocol_selection_is_remembered_per_project_and_ads_is_ticked_first() {
 }
 
 #[test]
-fn an_advertised_protocol_beyond_the_ten_is_shown_by_its_name() {
+fn an_advertised_protocol_beyond_the_eleven_is_shown_by_its_name() {
     // Specification 25 §2 (old line 94): a protocol that the origin runtime's `comm.schema` lists with
-    // `discover`, beyond the ten sources, is a choice under `Known address or subnet`, named by its advertised
+    // `discover`, beyond the eleven sources, is a choice under `Known address or subnet`, named by its advertised
     // label and noted `discoverable`. The panel scans it through the runtime's `comm.discover`, so the choice is
     // enabled, unticked until the search runs it, and it records its tick. A protocol without `discover` is not
     // offered. A wrong implementation drops it, names it by its ID, or disables a scan that can run.
@@ -238,8 +238,8 @@ fn an_advertised_protocol_beyond_the_ten_is_shown_by_its_name() {
     let view = idle_view(&Scan::Runtime("runtime:cell".to_owned()), &cell(), &ctx);
     assert_eq!(
         view.only.len(),
-        11,
-        "the ten sources and the advertised protocol"
+        12,
+        "the eleven sources and the advertised protocol"
     );
     let profinet = view
         .only
@@ -271,5 +271,129 @@ fn an_advertised_protocol_beyond_the_ten_is_shown_by_its_name() {
     assert!(
         view.only.iter().all(|choice| choice.source != "bacnet"),
         "a protocol that the schema lists without discover is not offered"
+    );
+}
+
+#[test]
+fn discover_choices_offer_computers_with_its_note() {
+    // Specification 11, "Sources" and "Computers": the eleventh source, `computer`, is the choice
+    // `Computers`, noted `USB network, mDNS, SSH at host` (the three ways that it finds a computer),
+    // in the group `What do you want to find?` (`find`) with the searches that need no known
+    // address. It is enabled from this computer, unticked on the first run, and the last choice. A
+    // wrong implementation leaves the choice out, shows its token, notes it `at host` like MQTT, or
+    // places it with the known addresses.
+    let view = idle_view(&Scan::ThisHost, &cell(), &Context::default());
+    let computers = view
+        .only
+        .iter()
+        .find(|choice| choice.source == "computer")
+        .expect("Computers is a choice");
+    assert_eq!(
+        (
+            computers.label.as_str(),
+            computers.note.as_deref(),
+            computers.group.as_str(),
+            computers.enabled,
+            computers.checked,
+            computers.reason.as_deref(),
+        ),
+        (
+            "Computers",
+            Some("USB network, mDNS, SSH at host"),
+            "find",
+            true,
+            false,
+            None,
+        )
+    );
+    assert_eq!(
+        view.only.last().map(|choice| choice.source.as_str()),
+        Some("computer"),
+        "the eleventh source is the last choice"
+    );
+}
+
+#[test]
+fn computers_is_disabled_at_a_runtime_and_search_does_not_name_it() {
+    // Specification 25 §2: with a runtime selected as the origin, Computers is disabled with `Choose
+    // This computer to search for computers.`, since the source runs only on the tools' own computer
+    // (specification 11, "Computers"), and Search does not name `computer` in `only`, so that an
+    // older runtime never sees an unknown source. It holds for a ready runtime and for a stopped
+    // one, whose own reason (`Start or connect Cell before scanning from it.`) would send the user
+    // to start a runtime that still could not run it, and it holds when the project remembers the
+    // tick: the choice is shown unticked and carries no tick that could record it. From this
+    // computer the same remembered tick is enabled, ticked and named in `only`. A wrong
+    // implementation leaves Computers enabled at a runtime, gives it the stopped runtime's reason,
+    // sends `computer` to the runtime, or drops it from this computer's search.
+    let ctx = remembered(&["ads", "computer"]);
+    let scan = Scan::Runtime("runtime:cell".to_owned());
+    let stopped = vec![RuntimeOrigin {
+        id: "runtime:cell".to_owned(),
+        name: "Cell".to_owned(),
+        ready: false,
+    }];
+    for (runtimes, state, named) in [
+        (cell(), "a ready runtime", json!(["ads"])),
+        (stopped, "a stopped runtime", json!([])),
+    ] {
+        let view = idle_view(&scan, &runtimes, &ctx);
+        let computers = view
+            .only
+            .iter()
+            .find(|choice| choice.source == "computer")
+            .expect("Computers is a choice");
+        assert_eq!(
+            (
+                computers.enabled,
+                computers.checked,
+                computers.reason.as_deref(),
+                computers.action.is_none(),
+            ),
+            (
+                false,
+                false,
+                Some("Choose This computer to search for computers."),
+                true
+            ),
+            "{state}: disabled with the reason that names this computer, unticked, and without a tick action"
+        );
+        assert_eq!(
+            view.actions[0].op,
+            Op::Search {
+                request: json!({
+                    "verb": "start",
+                    "origin": { "runtime": "runtime:cell" },
+                    "params": { "only": named }
+                }),
+            },
+            "{state}: Search does not name Computers"
+        );
+    }
+
+    let here = idle_view(&Scan::ThisHost, &[], &ctx);
+    let computers = here
+        .only
+        .iter()
+        .find(|choice| choice.source == "computer")
+        .expect("Computers is a choice");
+    assert_eq!(
+        (
+            computers.enabled,
+            computers.checked,
+            computers.reason.as_deref()
+        ),
+        (true, true, None),
+        "from this computer Computers is enabled and ticked as remembered"
+    );
+    assert_eq!(
+        here.actions[0].op,
+        Op::Search {
+            request: json!({
+                "verb": "start",
+                "origin": "this_host",
+                "params": { "only": ["ads", "computer"] }
+            }),
+        },
+        "from this computer Search names Computers"
     );
 }

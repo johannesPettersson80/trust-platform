@@ -64,12 +64,13 @@ pub fn as_base(r: abi::RefValue, extent: u32) -> abi::RefValue {
 }
 
 /// Whether two references or interface values name the same variable or instance, whatever type
-/// each was taken as (an instance of a derived type as its base spans less).
+/// each was taken as (an instance of a derived type as its base spans less); two pointers, when
+/// they point at the same place, whatever object each reaches (specification 44 §7.3).
 #[inline]
 pub fn same_target(a: abi::RefValue, b: abi::RefValue) -> bool {
     a.kind == b.kind
         && a.area == b.area
-        && a.char_index == b.char_index
+        && (a.kind == abi::RefValue::POINTER || a.position == b.position)
         && a.offset == b.offset
         && a.generation == b.generation
 }

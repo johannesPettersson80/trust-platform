@@ -8,6 +8,7 @@ import { withProjectSymbols } from "../drawing/symbols";
 import type { CustomSymbolModel } from "../drawing/symbols/custom";
 import { drawPage } from "../drawing";
 import { adaptPage } from "../drawing/adaptive";
+import { isPhoneSize } from "../display/shell";
 import { renderToString, el } from "../drawing/svg";
 import type { HmiPageModel, DrawFrame } from "../drawing/model";
 import { tokensCss, HmiColorsModel, CJK_FONTS } from "../drawing/tokens";
@@ -227,12 +228,18 @@ export async function renderAgentPage(
     </script></body></html>`;
   });
   if (viewport) {
+    // A viewport below 600 px wide or 480 px high is laid out as a phone display is (§4 item 5).
+    const phone = isPhoneSize(viewport.width, viewport.height);
     const adapted = withProjectSymbols(resources.symbols ?? [], () =>
-      adaptPage(page, frame.size, [viewport.width, viewport.height]),
+      adaptPage(page, frame.size, [viewport.width, viewport.height], {
+        phone,
+        placed: Object.fromEntries(Object.entries(frame.placed ?? {}).map(([id, entry]) => [id, entry?.model ?? null])),
+        speech: frame,
+      }),
     );
     const shown = await renderAgentPage(
       adapted.page,
-      { ...frame, size: adapted.size },
+      { ...frame, size: adapted.size, phone },
       theme,
       fontFile,
       colors,

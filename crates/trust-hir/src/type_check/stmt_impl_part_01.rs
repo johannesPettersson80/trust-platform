@@ -118,6 +118,11 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
         } else {
             value_type
         };
+        // `p := 0` clears a pointer, as CODESYS code writes it (specification 02 §4.2).
+        let value_type = self
+            .checker
+            .take_zero_as_null(target_type, value)
+            .unwrap_or(value_type);
         if through_input
             && !self.checker.writes_through_reference(target_type, value_type)
             && !self
@@ -184,47 +189,59 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
                     .warn_implicit_conversion(target_type, value_type, node.text_range());
             }
         } else {
-            let target_name = self.checker.type_name(target_type);
-            let value_name = self.checker.type_name(value_type);
-            let message = format!("cannot assign '{}' to '{}'", value_name, target_name);
-            if self
-                .checker
-                .is_integer_bit_string_binding(target_type, value_type)
-            {
-                // CODESYS narrows integer/bit-string assignments silently
-                // with a compiler warning; the signal stays as a warning
-                // (IEC_DEVIATIONS 2026-10-28).
+            self.report_incompatible_assignment(node, value, target_type, value_type);
+        }
+        if self.checker.diagnostics.error_count() == errors_before {
+            self.checker
+                .check_untyped_literal_range(target_type, value, false);
+        }
+    }
+
+    /// Reports a value that is not assignable to its target: an error, or a warning where
+    /// CODESYS binds the two all the same.
+    fn report_incompatible_assignment(
+        &mut self,
+        node: &SyntaxNode,
+        value: &SyntaxNode,
+        target_type: TypeId,
+        value_type: TypeId,
+    ) {
+        let target_name = self.checker.type_name(target_type);
+        let value_name = self.checker.type_name(value_type);
+        let message = format!("cannot assign '{}' to '{}'", value_name, target_name);
+        if self
+            .checker
+            .is_integer_bit_string_binding(target_type, value_type)
+        {
+            // CODESYS narrows integer/bit-string assignments silently
+            // with a compiler warning; the signal stays as a warning
+            // (IEC_DEVIATIONS 2026-10-28).
+            self.checker.diagnostics.warning(
+                DiagnosticCode::IncompatibleAssignment,
+                node.text_range(),
+                message,
+            );
+        } else if self
+            .checker
+            .is_pointer_target_lenient_binding(target_type, value_type)
+        {
+            // CODESYS binds vendor-idiom pointer targets (CHAR↔BYTE,
+            // STRING vs byte buffers): silently from an explicit
+            // ADR(...), with a warning from any other pointer source
+            // (IEC_DEVIATIONS DEV-039).
+            if !is_explicit_adr(value) {
                 self.checker.diagnostics.warning(
                     DiagnosticCode::IncompatibleAssignment,
                     node.text_range(),
                     message,
                 );
-            } else if self
-                .checker
-                .is_pointer_target_lenient_binding(target_type, value_type)
-            {
-                // CODESYS binds vendor-idiom pointer targets (CHAR↔BYTE,
-                // STRING vs byte buffers): silently from an explicit
-                // ADR(...), with a warning from any other pointer source
-                // (IEC_DEVIATIONS DEV-039).
-                if !is_explicit_adr(value) {
-                    self.checker.diagnostics.warning(
-                        DiagnosticCode::IncompatibleAssignment,
-                        node.text_range(),
-                        message,
-                    );
-                }
-            } else {
-                self.checker.diagnostics.error(
-                    DiagnosticCode::IncompatibleAssignment,
-                    node.text_range(),
-                    message,
-                );
             }
-        }
-        if self.checker.diagnostics.error_count() == errors_before {
-            self.checker
-                .check_untyped_literal_range(target_type, value, false);
+        } else {
+            self.checker.diagnostics.error(
+                DiagnosticCode::IncompatibleAssignment,
+                node.text_range(),
+                message,
+            );
         }
     }
 

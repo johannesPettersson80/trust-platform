@@ -157,8 +157,8 @@ suite("HMI display: browser shell", () => {
     host.paint();
     assert.deepStrictEqual(
       host.fetched,
-      ["/api/hmi/page?name=overview", "/api/hmi/session"],
-      "the page, then the session (§12.4)",
+      ["/api/hmi/page?link=%2Fhmi%2Foverview", "/api/hmi/session"],
+      "the page the address links to, then the session (§12.4)",
     );
     assert.ok(element.classList.contains("hmi-theme-dark"), element.className);
     const style = element.querySelector("style")?.textContent ?? "";
@@ -202,14 +202,14 @@ suite("HMI display: browser shell", () => {
     assert.strictEqual(host.reloads, 1, "the page comes again in the language chosen");
   });
 
-  test("the page comes in the language the address names, else in the one this browser chose (§14.5)", async () => {
-    const pinned = new FakeHost("/hmi/overview", { status: 200, body: OVERVIEW }, "http:", "?lang=sv");
+  test("the page is asked for with the whole address as a link, and this browser's language (§11.2 item 4)", async () => {
+    const pinned = new FakeHost("/hmi/overview", { status: 200, body: OVERVIEW }, "http:", "?lang=sv&focus=tank");
     await startDisplay(container(), pinned, drawing);
-    assert.strictEqual(pinned.fetched[0], "/api/hmi/page?name=overview&lang=sv");
+    assert.strictEqual(pinned.fetched[0], "/api/hmi/page?link=%2Fhmi%2Foverview%3Flang%3Dsv%26focus%3Dtank");
     const chosen = new FakeHost("/hmi/overview", { status: 200, body: OVERVIEW });
     chosen.stored.set("trust-hmi-language", "de");
     await startDisplay(container(), chosen, drawing);
-    assert.strictEqual(chosen.fetched[0], "/api/hmi/page?name=overview&lang=de");
+    assert.strictEqual(chosen.fetched[0], "/api/hmi/page?link=%2Fhmi%2Foverview&lang=de");
   });
 
   test("the display's own words and the page's come from the screen's text table (§14.5)", async () => {
@@ -264,7 +264,11 @@ suite("HMI display: browser shell", () => {
     assert.ok(bar, element.innerHTML);
     const session = element.querySelector('[data-part="session"]');
     assert.ok(session?.classList.contains("hmi-session-inline"), session?.className);
-    assert.strictEqual(session?.parentElement, bar.lastElementChild, "the session's slot ends the top bar");
+    // The top bar's tools stand in the menu's drawer, its last child, which has no box of its own on a
+    // display that is no phone display (§4 item 11): the session's slot still ends the top bar's row.
+    const tools = bar.lastElementChild;
+    assert.strictEqual(tools?.getAttribute("data-part"), "menu", "the tools end the top bar");
+    assert.strictEqual(session?.parentElement, tools?.lastElementChild, "the session's slot ends the top bar's tools");
   });
 
   test("a screen in one language shows no language button", async () => {
@@ -371,10 +375,10 @@ suite("HMI display: browser shell", () => {
     assert.doesNotMatch(style, /\.hmi-simulation \{[^}]*position: (absolute|fixed)/, "nothing is laid over the bar");
   });
 
-  test("without a page name the first page is shown, and https pages use a secure socket", async () => {
+  test("without a page name the runtime chooses the page, and https pages use a secure socket", async () => {
     const host = new FakeHost("/hmi", { status: 200, body: OVERVIEW }, "https:");
     await startDisplay(container(), host, drawing);
-    assert.deepStrictEqual(host.fetched, ["/api/hmi/page", "/api/hmi/session"]);
+    assert.deepStrictEqual(host.fetched, ["/api/hmi/page?link=%2Fhmi", "/api/hmi/session"]);
     assert.deepStrictEqual(
       host.sockets.map((socket) => socket.url),
       ["wss://plc.local:8080/ws/hmi?page=overview"],

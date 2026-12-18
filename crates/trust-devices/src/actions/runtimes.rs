@@ -527,16 +527,20 @@ pub(crate) fn adopt(request: &ActRequest) -> ActReply {
     super::reply(true, None, effects, false, Refresh::Now)
 }
 
-/// Normalises a typed runtime address (design §3.3 I75, J21; specification 25:332): a bare
-/// `host:port` becomes `tcp://host:port`, a `tcp://` or `unix://` endpoint is kept as typed, and
-/// anything else is `None`.
+/// Normalises a typed runtime address (design §3.3 I75, J21; specification 25 §5.2): a bare
+/// `host:port` becomes `tcp://host:port`, a `tcp://`, `tls://` or `unix://` endpoint is kept as
+/// typed, and anything else is `None`.
 #[must_use]
 pub fn normalize_endpoint(typed: &str) -> Option<String> {
     let trimmed = typed.trim();
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.starts_with("tcp://") || trimmed.starts_with("unix://") {
+    if trimmed.starts_with("unix://")
+        || ["tcp://", "tls://"]
+            .into_iter()
+            .any(|scheme| trimmed.strip_prefix(scheme).is_some_and(is_host_port))
+    {
         return Some(trimmed.to_owned());
     }
     if is_host_port(trimmed) {

@@ -608,6 +608,9 @@ pub(crate) fn collect_diagnostics_with_ticket(
     }
     // A block that lacks a member its pair's faceplate needs (specification 39, §8.6).
     diagnostics.extend(hmi_pair_diagnostics(state, uri, content, file_id));
+    // A socket block's literal address that `runtime.toml` does not allow (specification 49 §8
+    // item 5).
+    diagnostics.extend(socket_literal_diagnostics(state, uri, content, file_id));
 
     let learner_context = build_learner_context(state, file_id);
     let library_surface = scope.as_ref().is_some_and(|scope| scope.library_surface);
@@ -654,3 +657,4 @@ include!("diagnostics/collection_and_filters.rs");
 include!("diagnostics/mapping_and_explainers.rs");
 include!("diagnostics/config_and_tests.rs");
 include!("diagnostics/hmi_pairs.rs");
+include!("diagnostics/socket_literals.rs");

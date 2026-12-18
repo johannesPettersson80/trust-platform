@@ -5,29 +5,33 @@
 //! where it is in `<project>/.trust-runtime/control.json`. A client resolves an endpoint in this
 //! order: an explicit endpoint, the endpoint file, the configured endpoint, and the platform
 //! default. Every client uses this one module, so the order and the meaning of a failed connection
-//! are defined in one place.
+//! are defined in one place; a tool resolves its target with [`resolve_client_target`] and connects
+//! through the one control client (specification 11, 6.8.0b).
 
+mod client_target;
 mod defaults;
 mod file;
 mod gitignore;
-pub mod socket_client;
 mod token_file;
 
+#[cfg(test)]
+mod client_target_tests;
 #[cfg(test)]
 mod defaults_tests;
 #[cfg(test)]
 mod publication_tests;
-#[cfg(test)]
-mod socket_client_tests;
 #[cfg(test)]
 mod store_files_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tls_tests;
 
 use std::fmt;
 use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 
 use smol_str::SmolStr;
@@ -37,6 +41,7 @@ use crate::error::RuntimeError;
 
 use super::ControlEndpoint;
 
+pub use client_target::{resolve_client_target, ClientTarget};
 pub use defaults::{generate_control_token, platform_default_endpoint};
 // The folder of a project's runtime files, and the project-path hash that names a fallback
 // socket, a per-user token file and a runtime ID kept for the user (spec 11, section 6.8.0a and
@@ -58,7 +63,8 @@ pub use gitignore::{
 
 use defaults::default_binding_endpoint;
 use file::{
-    endpoint_file_path, published_token, read_endpoint_file, token_directory, EndpointFileError,
+    endpoint_file_path, published_token, read_endpoint_file, token_directory, EndpointFile,
+    EndpointFileError,
 };
 
 /// Where a client found the endpoint it resolved (spec 11, section 6.8.0a).
@@ -102,12 +108,16 @@ impl EndpointSource {
 pub struct ControlTarget {
     /// The endpoint to connect to.
     pub endpoint: ControlEndpoint,
-    /// The endpoint as text: `tcp://` and an address, or `unix://` and a path.
+    /// The endpoint as text: `tcp://` or `tls://` and an address, or `unix://` and a path.
     pub endpoint_text: String,
     /// Where the endpoint came from.
     pub source: EndpointSource,
     /// The token to send with each request, or `None` when the endpoint needs none.
     pub auth_token: Option<String>,
+    /// The SHA-256 sum of the certificate of the runtime at a `tls://` endpoint that came from the
+    /// project's endpoint file, 64 lowercase hexadecimal digits: the sum that a client pins
+    /// (specification 11, 6.8.0b). `None` for every other endpoint.
+    pub cert_sha256: Option<String>,
     /// Why the project's endpoint file was skipped, when it exists but could not be read.
     pub endpoint_file_skipped: Option<String>,
 }
@@ -122,6 +132,7 @@ impl fmt::Debug for ControlTarget {
                 "auth_token",
                 &self.auth_token.as_ref().map(|_| "<redacted>"),
             )
+            .field("cert_sha256", &self.cert_sha256)
             .field("endpoint_file_skipped", &self.endpoint_file_skipped)
             .finish()
     }
@@ -134,29 +145,23 @@ impl ControlTarget {
             endpoint,
             source,
             auth_token,
+            cert_sha256: None,
             endpoint_file_skipped: None,
         }
     }
 
     /// The message for a connection to this target that failed with `error` (spec 11, section
     /// 6.8.0a). When the endpoint came from the endpoint file or is the platform default and
-    /// nothing listens there, the project's runtime is not running. Nothing listens when the
-    /// connection is refused or times out, or the socket does not exist: these endpoints are
-    /// loopback ports and local sockets, where a listening runtime answers at once (Windows
-    /// retries a refused loopback connection until a short connect timeout ends). Any other
+    /// nothing listens there ([`nothing_listens`]), the project's runtime is not running. Any other
     /// failure, such as a socket that belongs to another user, is reported as it is. A skipped
     /// endpoint file is named in both cases.
     #[must_use]
-    pub fn connect_error(&self, error: &io::Error) -> String {
-        let nothing_listens = matches!(
-            error.kind(),
-            io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound | io::ErrorKind::TimedOut
-        );
+    pub fn connect_error(&self, error: &trust_runtime_client::ControlError) -> String {
         let project_runtime = matches!(
             self.source,
             EndpointSource::EndpointFile | EndpointSource::Default
         );
-        let mut message = if nothing_listens && project_runtime {
+        let mut message = if nothing_listens(error) && project_runtime {
             format!(
                 "runtime is not running: nothing listens at {} from {} ({error})",
                 self.endpoint_text,
@@ -381,6 +386,7 @@ fn resolve_with(
         .map(str::to_string)
         .or(file_token)
         .or_else(|| configured.auth_token.clone());
+    let mut cert_sha256 = None;
     let (endpoint, source) = if let Some(endpoint) = explicit {
         (endpoint, EndpointSource::Explicit)
     } else if let Some(file) = file {
@@ -392,11 +398,18 @@ fn resolve_with(
                 error_text(&error)
             ))
         })?;
-        (endpoint, EndpointSource::EndpointFile)
+        cert_sha256 = published_certificate_sum(&file, root, &endpoint)?;
+        (
+            reached_from_this_computer(endpoint),
+            EndpointSource::EndpointFile,
+        )
     } else if let Some(text) = configured.endpoint {
         let endpoint = ControlEndpoint::parse(&text)
             .map_err(|error| ControlTargetError::InvalidConfig(error_text(&error)))?;
-        (endpoint, EndpointSource::Configured)
+        (
+            reached_from_this_computer(endpoint),
+            EndpointSource::Configured,
+        )
     } else {
         if !root.is_dir() {
             return Err(ControlTargetError::NoProject(format!(
@@ -417,8 +430,47 @@ fn resolve_with(
         (endpoint, EndpointSource::Default)
     };
     let mut target = ControlTarget::new(endpoint, source, auth_token);
+    target.cert_sha256 = cert_sha256;
     target.endpoint_file_skipped = skipped;
     Ok(target)
+}
+
+/// The address that a client on this computer connects to for the endpoint that its project names:
+/// a `tls://` endpoint on the unspecified address, which listens on every interface, is reached at
+/// the loopback address of its family, `127.0.0.1` for `0.0.0.0` and `[::1]` for `[::]`
+/// (specification 11, 6.8.0b). Every other endpoint is reached as it is named.
+fn reached_from_this_computer(endpoint: ControlEndpoint) -> ControlEndpoint {
+    match endpoint {
+        ControlEndpoint::Tls(address) if address.ip().is_unspecified() => {
+            let loopback = match address.ip() {
+                IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+                IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::LOCALHOST),
+            };
+            ControlEndpoint::Tls(SocketAddr::new(loopback, address.port()))
+        }
+        other => other,
+    }
+}
+
+/// The certificate sum that the endpoint file names for a `tls://` endpoint, which a client pins:
+/// 64 hexadecimal digits, as lowercase digits. A file that names another sum is invalid. The sum of
+/// any other endpoint is not read.
+fn published_certificate_sum(
+    file: &EndpointFile,
+    root: &Path,
+    endpoint: &ControlEndpoint,
+) -> Result<Option<String>, ControlTargetError> {
+    let (ControlEndpoint::Tls(_), Some(sum)) = (endpoint, file.cert_sha256.as_deref()) else {
+        return Ok(None);
+    };
+    trust_runtime_client::parse_certificate_sha256(sum)
+        .map(Some)
+        .ok_or_else(|| {
+            ControlTargetError::EndpointFileInvalid(format!(
+                "{} names certificate sum {sum}, which is not 64 hexadecimal digits",
+                endpoint_file_path(root).display()
+            ))
+        })
 }
 
 /// The message of a [`RuntimeError`] without its category prefix.
@@ -487,6 +539,21 @@ pub fn project_control_endpoint_text(
     (!is_unbound_default(&endpoint)).then(|| endpoint.to_string())
 }
 
+/// Whether a connection to a runtime's socket on this computer that failed with `error` found
+/// nothing listening there, so that the runtime is not running (spec 11, section 6.8.0a): the
+/// connection was refused or timed out, or the socket does not exist. These endpoints are loopback
+/// ports and local sockets, where a listening runtime answers at once (Windows retries a refused
+/// loopback connection until a short connect timeout ends). Any other failure, such as a socket
+/// that belongs to another user or a certificate that is not the runtime's, means that something
+/// answers.
+#[must_use]
+pub fn nothing_listens(error: &trust_runtime_client::ControlError) -> bool {
+    matches!(
+        error.io_kind(),
+        Some(io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound | io::ErrorKind::TimedOut)
+    )
+}
+
 /// The control token a client gives a device over its link (spec 11, section 6.8.1; spec 34
 /// PORT-06): the caller's token, from `--token` or `TRUST_CTL_TOKEN` (see
 /// [`control_token_from_env`]), else the project's `runtime.control.auth_token`; none when neither
@@ -521,6 +588,7 @@ impl fmt::Display for ControlEndpoint {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Tcp(address) => write!(formatter, "tcp://{address}"),
+            Self::Tls(address) => write!(formatter, "tls://{address}"),
             #[cfg(unix)]
             Self::Unix(path) => write!(formatter, "unix://{}", path.display()),
         }

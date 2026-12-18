@@ -5,10 +5,14 @@
 //!   bytes each way, so that Wireshark reassembles the stream and decodes the protocol in it;
 //! - each event that a connection's packets show becomes those packets, with the event as the
 //!   comment of the first: an opening the SYN, the SYN-ACK and the ACK, a close a FIN, a refusal
-//!   or a reset an RST, an attempt without an answer its SYN alone;
+//!   or a reset an RST, an attempt without an answer its SYN alone, an attempt to a name at the
+//!   address it resolved to;
 //! - any other event is a comment on the next packet, or on the file's section header when none
 //!   follows, and so is a record that counts repeated events, which comes when the link's wait
-//!   ends, after the events it counts and their bytes.
+//!   ends, after the bytes that came meanwhile.
+//!
+//! A UDP socket's datagram becomes one UDP datagram between the socket's end and the datagram's
+//! sender or receiver, whole, and each of its events a comment, as UDP has no opening or close.
 //!
 //! The file follows the pcapng specification (IETF, draft-ietf-opsawg-pcapng): a section header,
 //! one interface of raw IPv4 packets (`LINKTYPE_RAW`) named after the link, whose times count
@@ -19,7 +23,7 @@ use alloc::vec::Vec;
 use core::net::{Ipv4Addr, SocketAddrV4};
 
 use super::cause::Cause;
-use super::client::Ends;
+use super::client::{BlockKind, Ends};
 use super::history::{Kind, Record};
 use super::traffic::{Content, Direction, Piece};
 
@@ -50,6 +54,10 @@ const OUTBOUND: u32 = 0b10;
 
 const IP_HEADER: usize = 20;
 const TCP_HEADER: usize = 20;
+const UDP_HEADER: usize = 8;
+/// IPv4's numbers of the protocols it carries.
+const PROTOCOL_TCP: u8 = 6;
+const PROTOCOL_UDP: u8 = 17;
 /// The most bytes one segment carries: what an IPv4 packet holds after the two headers.
 const SEGMENT: usize = 65_535 - IP_HEADER - TCP_HEADER;
 /// The most bytes an option's value holds.
@@ -65,8 +73,10 @@ const ACK: u8 = 0x10;
 /// `comment` gives the text of an event's comment.
 #[must_use]
 pub fn write(link: &str, pieces: &[Piece], comment: &dyn Fn(&Record) -> String) -> Vec<u8> {
+    let kind = BlockKind::of_link(link);
     let mut file = File {
-        server: link.starts_with("tcp_server:"),
+        server: kind == Some(BlockKind::TcpServer),
+        udp: kind == Some(BlockKind::UdpSocket),
         packets: Vec::new(),
         waiting: Vec::new(),
         streams: Vec::new(),
@@ -79,6 +89,10 @@ pub fn write(link: &str, pieces: &[Piece], comment: &dyn Fn(&Record) -> String) 
                     Direction::Out => End::Runtime,
                     Direction::In => End::Peer,
                 };
+                if file.udp {
+                    file.datagram(piece.time_us, bytes.ends, from, &bytes.data);
+                    continue;
+                }
                 for data in bytes.data.chunks(SEGMENT) {
                     file.segment(piece.time_us, bytes.ends, from, PSH | ACK, data);
                 }
@@ -132,6 +146,9 @@ impl Stream {
 struct File {
     /// The block is a server, whose peers open its connections (§9: `tcp_server:`).
     server: bool,
+    /// The block is a UDP socket, whose pieces are datagrams and whose events show no packets
+    /// (§9: `udp:`).
+    udp: bool,
     /// The enhanced packet blocks, in order.
     packets: Vec<u8>,
     /// The comments that wait for the next packet.
@@ -147,15 +164,20 @@ impl File {
     /// comment of the first; without packets, the comment waits for the next packet.
     fn event(&mut self, time_us: u64, record: &Record, text: String) {
         self.waiting.push(text);
-        // A record that counts repeated events comes when the link's wait ends, after the events
-        // it counts and their bytes: packets for it would be out of place, and an opening would
-        // number anew a connection whose bytes the file has numbered already.
-        if record.repeats.is_some() {
+        // A record that counts repeated events comes when the link's wait ends, after the bytes
+        // that came meanwhile: packets for it would be out of place, and an opening would number
+        // anew a connection whose bytes the file has numbered already. UDP has no opening or close
+        // to show.
+        if record.repeats.is_some() || self.udp {
             return;
         }
-        // A peer the record names without its address, such as a name that does not resolve or
-        // where a server listens, has no packets.
-        let Ok(peer) = record.peer.parse::<SocketAddrV4>() else {
+        // An attempt to a name has its packets at the address the name resolved to. A peer the
+        // record names without an address, such as a name that does not resolve or where a server
+        // listens, has none.
+        let Some(peer) = record
+            .address
+            .or_else(|| record.peer.parse::<SocketAddrV4>().ok())
+        else {
             return;
         };
         let ends = Ends {
@@ -193,6 +215,22 @@ impl File {
             }
             _ => {}
         }
+    }
+
+    /// Adds the datagram of `data` that `from` sends at `time_us` between `ends`; the comments that
+    /// wait go with it.
+    fn datagram(&mut self, time_us: u64, ends: Ends, from: End, data: &[u8]) {
+        let local = ends
+            .local
+            .unwrap_or(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0));
+        let (source, destination, direction) = match from {
+            End::Runtime => (local, ends.peer, OUTBOUND),
+            End::Peer => (ends.peer, local, INBOUND),
+        };
+        let packet = udp_packet(source, destination, self.id, data);
+        self.id = self.id.wrapping_add(1);
+        let comments = core::mem::take(&mut self.waiting);
+        enhanced_packet(&mut self.packets, time_us, &packet, &comments, direction);
     }
 
     /// Adds the handshake with which `opener` opens the connection between `ends`.
@@ -373,21 +411,7 @@ fn tcp_packet(
     data: &[u8],
 ) -> Vec<u8> {
     let length = TCP_HEADER + data.len();
-    let mut packet = Vec::with_capacity(IP_HEADER + length);
-    // Version 4 and 5 words of header; the packet's length; its identification; don't fragment;
-    // 64 hops to live; TCP; the checksum, filled in below; the addresses.
-    packet.extend_from_slice(&[0x45, 0x00]);
-    packet.extend_from_slice(
-        &u16::try_from(IP_HEADER + length)
-            .unwrap_or(u16::MAX)
-            .to_be_bytes(),
-    );
-    packet.extend_from_slice(&id.to_be_bytes());
-    packet.extend_from_slice(&[0x40, 0x00, 64, 6, 0, 0]);
-    packet.extend_from_slice(&source.ip().octets());
-    packet.extend_from_slice(&destination.ip().octets());
-    let header = checksum(&packet, 0);
-    packet[10..12].copy_from_slice(&header.to_be_bytes());
+    let mut packet = ip_header(source, destination, id, PROTOCOL_TCP, length);
     // The ports; the numbers; 5 words of header and the flags; the largest window without
     // scaling; the checksum, filled in below; no urgent data.
     packet.extend_from_slice(&source.port().to_be_bytes());
@@ -396,14 +420,72 @@ fn tcp_packet(
     packet.extend_from_slice(&ack.to_be_bytes());
     packet.extend_from_slice(&[0x50, flags, 0xFF, 0xFF, 0, 0, 0, 0]);
     packet.extend_from_slice(data);
-    // The pseudo-header: both addresses, the protocol and the segment's length.
-    let pseudo = sum(&source.ip().octets())
-        + sum(&destination.ip().octets())
-        + 6
-        + u64::try_from(length).unwrap_or(u64::MAX);
-    let segment = checksum(&packet[IP_HEADER..], pseudo);
+    let segment = checksum(
+        &packet[IP_HEADER..],
+        pseudo(source, destination, PROTOCOL_TCP, length),
+    );
     packet[IP_HEADER + 16..IP_HEADER + 18].copy_from_slice(&segment.to_be_bytes());
     packet
+}
+
+/// An IPv4 packet (RFC 791) that carries a UDP datagram (RFC 768) of `data` from `source` to
+/// `destination`. A datagram's checksum that comes to 0 is sent as all ones, as 0 says that a
+/// datagram has none.
+fn udp_packet(source: SocketAddrV4, destination: SocketAddrV4, id: u16, data: &[u8]) -> Vec<u8> {
+    let length = UDP_HEADER + data.len();
+    let mut packet = ip_header(source, destination, id, PROTOCOL_UDP, length);
+    // The ports; the datagram's length; the checksum, filled in below.
+    packet.extend_from_slice(&source.port().to_be_bytes());
+    packet.extend_from_slice(&destination.port().to_be_bytes());
+    packet.extend_from_slice(&u16::try_from(length).unwrap_or(u16::MAX).to_be_bytes());
+    packet.extend_from_slice(&[0, 0]);
+    packet.extend_from_slice(data);
+    let sum = match checksum(
+        &packet[IP_HEADER..],
+        pseudo(source, destination, PROTOCOL_UDP, length),
+    ) {
+        0 => 0xFFFF,
+        sum => sum,
+    };
+    packet[IP_HEADER + 6..IP_HEADER + 8].copy_from_slice(&sum.to_be_bytes());
+    packet
+}
+
+/// The header of an IPv4 packet from `source` to `destination` that carries `length` bytes of
+/// `protocol`: version 4 and 5 words of header; the packet's length; its identification; don't
+/// fragment for TCP, as its segments fit, and may fragment for UDP, as a datagram may not; 64 hops
+/// to live; the protocol; its checksum; the addresses.
+fn ip_header(
+    source: SocketAddrV4,
+    destination: SocketAddrV4,
+    id: u16,
+    protocol: u8,
+    length: usize,
+) -> Vec<u8> {
+    let mut packet = Vec::with_capacity(IP_HEADER + length);
+    packet.extend_from_slice(&[0x45, 0x00]);
+    packet.extend_from_slice(
+        &u16::try_from(IP_HEADER + length)
+            .unwrap_or(u16::MAX)
+            .to_be_bytes(),
+    );
+    packet.extend_from_slice(&id.to_be_bytes());
+    let flags = if protocol == PROTOCOL_TCP { 0x40 } else { 0x00 };
+    packet.extend_from_slice(&[flags, 0x00, 64, protocol, 0, 0]);
+    packet.extend_from_slice(&source.ip().octets());
+    packet.extend_from_slice(&destination.ip().octets());
+    let header = checksum(&packet, 0);
+    packet[10..12].copy_from_slice(&header.to_be_bytes());
+    packet
+}
+
+/// The sum of the pseudo-header that TCP's and UDP's checksums take: both addresses, the
+/// protocol and the length of what the packet carries.
+fn pseudo(source: SocketAddrV4, destination: SocketAddrV4, protocol: u8, length: usize) -> u64 {
+    sum(&source.ip().octets())
+        + sum(&destination.ip().octets())
+        + u64::from(protocol)
+        + u64::try_from(length).unwrap_or(u64::MAX)
 }
 
 /// The sum of `bytes` as 16-bit big-endian words, an odd last byte padded with zero.

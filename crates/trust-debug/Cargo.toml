@@ -13,6 +13,8 @@ base64 = "0.23.1"
 serde.workspace = true
 serde_json.workspace = true
 trust-runtime.workspace = true
+# The one control client of every tool (specification 11, 6.8.0b "One control client").
+trust-runtime-client.workspace = true
 trust-hir.workspace = true
 indexmap = { workspace = true, features = ["std"] }
 smol_str = { workspace = true, features = ["std"] }

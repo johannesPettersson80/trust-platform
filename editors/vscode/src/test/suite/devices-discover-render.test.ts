@@ -664,8 +664,10 @@ suite("Devices & Connections Discover pane", () => {
     // Specification 25 §2, lines 82-91: a selected stopped runtime disables every runtime-origin scan. EtherCAT and
     // GPIO use the reason `Start or connect a runtime before scanning EtherCAT or GPIO.`; every other scan from it
     // uses `Start or connect {runtime} before scanning from it.`, with the runtime's name. Bluetooth is disabled in
-    // every origin (specification 11, "Sources"). A wrong implementation enables a scan of a stopped runtime, names
-    // the wrong runtime, leaves a disabled scan without its reason, or draws a disabled scan as ticked.
+    // every origin (specification 11, "Sources"). Computers runs only from This computer, so at a runtime, stopped
+    // or not, it is disabled with `Choose This computer to search for computers.`, not with the stopped runtime's
+    // reason. A wrong implementation enables a scan of a stopped runtime, names the wrong runtime, leaves a disabled
+    // scan without its reason, gives Computers the reason of the stopped runtime, or draws a disabled scan as ticked.
     const rendered = await render(DiscoverPane, {
       title: "Discover",
       discover: goldenView("stopped_runtime_origin"),
@@ -701,6 +703,12 @@ suite("Devices & Connections Discover pane", () => {
             checked: false,
             enabled: false,
             reason: "Bluetooth search is not available in this truST version yet.",
+          },
+          {
+            source: "computer",
+            checked: false,
+            enabled: false,
+            reason: "Choose This computer to search for computers.",
           },
           { source: "mqtt", checked: false, enabled: false, reason: anyScan },
           { source: "opcua", checked: false, enabled: false, reason: anyScan },
@@ -867,7 +875,7 @@ suite("Devices & Connections Discover pane", () => {
     const DiscoverPane = loadDiscoverPane();
     // Specification 34 TARGET-05: when the versions do not match, the tools say which update is needed. The Rust
     // text names the version the search needs: `update it to 0.24.75 or later`. An older runtime cannot search, so
-    // every one of the ten sources is skipped with that reason, in the order of the search's own table. A wrong
+    // every one of the eleven sources is skipped with that reason, in the order of the search's own table. A wrong
     // implementation draws a count for a skipped source, drops a source, or shows a different reason.
     const rendered = await render(DiscoverPane, {
       title: "Discover",
@@ -890,6 +898,7 @@ suite("Devices & Connections Discover pane", () => {
           "serial",
           "usb",
           "bluetooth",
+          "computer",
         ],
         "every source of the search's table is drawn",
       );
@@ -1622,7 +1631,7 @@ suite("Devices & Connections Discover pane", () => {
 
   test("an_advertised_protocol_is_an_enabled_choice_that_ticks_as_given", async () => {
     const DiscoverPane = loadDiscoverPane();
-    // Specification 25 §2: a protocol that a runtime advertises beyond the ten sources is an enabled choice, named by
+    // Specification 25 §2: a protocol that a runtime advertises beyond the eleven sources is an enabled choice, named by
     // its advertised label and noted `discoverable`; its tick posts the change that the view gives. A wrong
     // implementation draws it disabled, names it by its ID, or posts a tick of its own.
     const tick = {

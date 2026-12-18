@@ -98,6 +98,25 @@ fn start_program(
     Ok(())
 }
 
+/// Attaches the program that does nothing, which stands in for the program of a project that holds
+/// none, to the debugger's control and to nothing else (specification 11 §6.8, the first bullet;
+/// specification 34, STATE-08). No program starts: no I/O driver is built, no retain file is opened
+/// or written, and none of the bundle's services that belong to a program is applied, so that the
+/// first `restart` after an installation loads the installed program and starts it with all of
+/// them (`ProgramReload::load`). The log says why the resource waits Stopped.
+fn attach_without_program(
+    program: &mut trust_runtime::CompiledRuntime,
+    wiring: &ProgramWiring,
+    reason: &str,
+) {
+    program.share_debug_control(wiring.debug.clone());
+    wiring.logger.log(
+        LogLevel::Info,
+        "no_installed_program",
+        json!({ "reason": reason }),
+    );
+}
+
 /// What a `restart` that finds the resource Stopped needs to load the installed program again: where
 /// the program comes from, the launch options that shape it, and the records of the process that
 /// start empty with the new program (specification 34, STATE-08).
@@ -109,6 +128,12 @@ struct ProgramReload {
     wiring: ProgramWiring,
     events: Arc<Mutex<VecDeque<trust_runtime::debug::RuntimeEvent>>>,
     settings: Arc<Mutex<RuntimeSettings>>,
+    /// The control mode that the control state reads, which each program's start takes from the
+    /// project's `[runtime.control] mode` (specification 34 §11.2 and STATE-08).
+    control_mode: Arc<Mutex<trust_runtime::config::ControlMode>>,
+    /// The switch of the debug surface that the debugger's hook and the control state read, which
+    /// each program's start takes from the project's `[runtime.control] debug_enabled`.
+    debug_enabled: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ProgramReload {
@@ -129,7 +154,9 @@ impl ProgramReload {
     /// the drivers of the new one are built, so a
     /// driver that holds a device alone is released first (specification 34, STATE-08). The
     /// metrics, the event store and the I/O health start empty with the new program, and the
-    /// settings that the program's configuration gives the scan are read again.
+    /// settings that the program's configuration gives the resource are read again: those of the
+    /// scan, and the control mode and the debug surface, as a chip takes them from the record of
+    /// the program it loads (specification 34 §11.2 and STATE-08).
     fn load(
         &self,
         slot: &mut trust_runtime::CompiledRuntime,
@@ -179,6 +206,17 @@ impl ProgramReload {
             );
             refresh_resource_settings(&mut settings, fresh);
         }
+        // A project downloaded with debugging can be debugged from this start on, also where the
+        // process started in production (17 December 2026, review of #1247).
+        if let Some(bundle) = bundle.as_ref() {
+            if let Ok(mut mode) = self.control_mode.lock() {
+                *mode = bundle.runtime.control_mode;
+            }
+            self.debug_enabled.store(
+                bundle.runtime.control_debug_enabled,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
         // The reloaded project's simulation draws from its own effective seed, a fresh one for
         // `seed = "random"` (specification 46 §3.1).
         if let Some(simulation) = &plan.controller {
@@ -207,13 +245,16 @@ impl ProgramReload {
     }
 }
 
-/// Takes the settings that the program's own configuration gives the scan from `fresh`: the cycle
-/// interval, the watchdog and fault policy, the retain settings, the simulation and what the
-/// program's socket blocks may reach, which the loaded program took from `runtime.toml`
-/// (specification 49 §3 item 5). The settings of the process's services keep the values the
-/// process started with (specification 34, STATE-08).
+/// Takes the settings that the program's own configuration gives the resource from `fresh`: the
+/// cycle interval, the watchdog and fault policy, the retain settings, the log level, the event
+/// store's capacity, the simulation and what the program's socket blocks may reach, which the
+/// loaded program took from `runtime.toml` (specification 34 §11.2; specification 49 §3 item 5).
+/// The settings of the process's services keep the values the process started with
+/// (specification 34, STATE-08).
 fn refresh_resource_settings(settings: &mut RuntimeSettings, fresh: RuntimeSettings) {
     settings.cycle_interval = fresh.cycle_interval;
+    settings.log_level = fresh.log_level;
+    settings.event_capacity = fresh.event_capacity;
     settings.watchdog = fresh.watchdog;
     settings.watchdog_hang_action = fresh.watchdog_hang_action;
     settings.fault_policy = fresh.fault_policy;

@@ -1,15 +1,16 @@
 //! The fleet topology's socket blocks (specification 11 §6.8.1a, "Program socket blocks";
-//! specification 49 §9): each `Comm.TcpClient` and `Comm.TcpServer` of the program, as the
-//! program's scans last showed its link, or as the program's stop left it.
+//! specification 49 §9): each `Comm.TcpClient`, `Comm.TcpServer` and `Comm.UdpSocket` of the
+//! program, as the program's scans last showed its link, or as the program's stop left it.
 
 use serde_json::{json, Map, Value};
-use trust_runtime_core::sockets::client::LinkState;
+use trust_runtime_core::sockets::client::{BlockKind, LinkState};
 
 use super::endpoint_id;
 use crate::control::{LinkView, TrafficStore};
 use crate::fleet_topology::FleetEndpoint;
 
-/// The address of every interface, which a server whose `LocalHost` is empty listens on.
+/// The address of every interface, which a server or a UDP socket whose `LocalHost` is empty
+/// receives on.
 const EVERY_INTERFACE: &str = "0.0.0.0";
 
 /// The socket blocks of the runtime `runtime_id`, whose links `traffic` keeps.
@@ -34,10 +35,10 @@ fn endpoints_of(runtime_id: &str, mut views: Vec<LinkView>) -> Vec<FleetEndpoint
 /// `stopped` once the program stopped, and its detail is the link's `Detail`, `switched off` while
 /// the block is, or `the program stopped`. Its `live` payload is [`live`].
 fn socket_link(runtime_id: &str, view: &LinkView) -> FleetEndpoint {
-    let (kind, protocol, role) = if view.serves {
-        ("service", "tcp_server", "server")
-    } else {
-        ("client", "tcp", "client")
+    let (kind, protocol, role) = match view.kind {
+        BlockKind::TcpClient => ("client", "tcp", "client"),
+        BlockKind::TcpServer => ("service", "tcp_server", "server"),
+        BlockKind::UdpSocket => ("peer", "udp", "peer"),
     };
     let (health, detail) = match view.state {
         None => ("stopped", "the program stopped"),
@@ -47,7 +48,7 @@ fn socket_link(runtime_id: &str, view: &LinkView) -> FleetEndpoint {
         Some(LinkState::Failed) => ("error", view.detail.as_str()),
     };
     let address = view.target.as_ref().map(|(host, port)| {
-        let host = if view.serves && host.is_empty() {
+        let host = if view.kind != BlockKind::TcpClient && host.is_empty() {
             EVERY_INTERFACE
         } else {
             host.as_str()
@@ -73,8 +74,9 @@ fn socket_link(runtime_id: &str, view: &LinkView) -> FleetEndpoint {
 }
 
 /// The `live` payload of the block whose link `view` shows: the link's counters (specification 49
-/// §8 item 7), with `last_in_us` and `last_out_us` once bytes went that way, and, while the block
-/// has a latest error, the error, its cause's name and what to check (§7).
+/// §8 item 7), with `dropped` for a UDP socket and `last_in_us` and `last_out_us` once bytes went
+/// that way, and, while the block has a latest error, the error, its cause's name and what to
+/// check (§7).
 fn live(view: &LinkView) -> Value {
     let counts = &view.counts;
     let mut live = Map::new();
@@ -82,6 +84,9 @@ fn live(view: &LinkView) -> Value {
     live.insert("failures".into(), counts.failures.into());
     live.insert("bytes_in".into(), counts.bytes_in.into());
     live.insert("bytes_out".into(), counts.bytes_out.into());
+    if view.kind == BlockKind::UdpSocket {
+        live.insert("dropped".into(), counts.dropped.into());
+    }
     for (name, at) in [
         ("last_in_us", counts.last_in_us),
         ("last_out_us", counts.last_out_us),

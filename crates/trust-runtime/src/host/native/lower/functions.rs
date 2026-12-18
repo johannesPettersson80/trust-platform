@@ -7,6 +7,7 @@
 
 use trust_syntax::syntax::SyntaxNode;
 
+use super::address_width::{complement, shift_function};
 use super::call::{Arg, Called, Want};
 use super::{is_scalar, Lowerer, Need};
 use crate::native::types::{Elem, Kind, Ty};
@@ -426,6 +427,8 @@ impl Lowerer<'_, '_> {
         if !(elem.is_bits() || elem == Elem::Bool) {
             return Err(self.unsupported(node, format!("{name} of a {}", elem.name())));
         }
+        // A `__XWORD` shifts and rotates in the address width.
+        let class = self.address_width_of(value).filter(|_| elem == Elem::LWord);
         let value = self.scalar(value)?;
         let value = self.bind(&value);
         let count = match count {
@@ -448,7 +451,7 @@ impl Lowerer<'_, '_> {
         let shifted = match (elem, name) {
             (Elem::Bool, "SHL" | "SHR") => format!("lib::shift_bool({value}, {count})"),
             (Elem::Bool, _) => value,
-            _ => format!("lib::{}({value}, {count})", name.to_ascii_lowercase()),
+            _ => format!("lib::{}({value}, {count})", shift_function(name, class)),
         };
         self.result(node, &shifted, ty, want)
     }
@@ -602,6 +605,8 @@ impl Lowerer<'_, '_> {
         for next in &scalars[1..] {
             acc = self.bind(&format!("lib::{function}(cx, {acc}, {next})?"));
         }
+        // The result of an address-width type stays within it.
+        let acc = self.address_function_result(operands, ty, acc);
         self.result(node, &acc, ty, want)
     }
 
@@ -620,8 +625,12 @@ impl Lowerer<'_, '_> {
             return Err(self.unsupported(node, format!("{name} of {}", elem.name())));
         }
         let scalars = self.scalars_of(values, ty)?;
+        let class = values
+            .first()
+            .and_then(|first| self.address_width_of(first))
+            .filter(|_| elem == Elem::LWord);
         let value = match (name, scalars.as_slice()) {
-            ("NOT", [value]) => format!("(!{value})"),
+            ("NOT", [value]) => complement(class, value),
             ("AND" | "OR" | "XOR", [_, _, ..]) => {
                 let sign = match name {
                     "AND" => " & ",
@@ -702,7 +711,10 @@ impl Lowerer<'_, '_> {
                     format!("{function}({acc}, {next})")
                 })
             }
-            ("ABS", [value]) if elem.is_signed() => self.bind(&format!("lib::abs(cx, {value})?")),
+            ("ABS", [value]) if elem.is_signed() => {
+                let abs = self.bind(&format!("lib::abs(cx, {value})?"));
+                self.address_function_result(operands, ty, abs)
+            }
             ("ABS", [value]) if elem.is_real() => format!("lib::fabs({value})"),
             ("ABS", [value]) => value.clone(),
             ("SEL", [select, first, second]) => {

@@ -104,9 +104,9 @@ enum OwnedSearch {
         /// The search's ID at the runtime.
         search_id: String,
     },
-    /// The protocols that the runtime advertises beyond the ten sources, which the panel scans through the
+    /// The protocols that the runtime advertises beyond the eleven sources, which the panel scans through the
     /// runtime's `comm.discover` (specification 25 §2). `engine_only` is a search of those alone, which the panel
-    /// answers itself; otherwise the runtime answers the ten sources of the same search.
+    /// answers itself; otherwise the runtime answers the eleven sources of the same search.
     Advertised {
         /// The search's ID: the runtime's, or the panel's own for a search of those alone.
         search_id: String,

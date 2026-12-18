@@ -1,6 +1,27 @@
 impl RuntimeBundle {
     pub fn load(root: impl AsRef<Path>) -> Result<Self, RuntimeError> {
-        let root = root.as_ref().to_path_buf();
+        Self::read(root.as_ref(), true).map(|(bundle, _)| bundle)
+    }
+
+    /// The project that `trust-runtime run` starts (specification 11 §6.8, the first bullet):
+    /// [`Self::load`], except that a folder with no program image, or with one that its deployment
+    /// record refuses, loads all the same, with an empty `image`, and the reason it has no program,
+    /// which is the text `load` refuses it with; the folder's files stay as they are (specification
+    /// 34 STATE-08). Its configuration is read and checked as `load` reads it, so a folder with an
+    /// invalid `runtime.toml` or `io.toml` is still refused.
+    ///
+    /// # Errors
+    ///
+    /// The refusals of [`Self::load`] other than those of the program image and its record.
+    pub fn load_for_run(root: impl AsRef<Path>) -> Result<(Self, Option<String>), RuntimeError> {
+        Self::read(root.as_ref(), false)
+    }
+
+    /// The project in `root`, and why it holds no program image when it holds none. A project
+    /// without one is refused when `program_required`, at the step where `load` has always refused
+    /// it, before its configuration is read.
+    fn read(root: &Path, program_required: bool) -> Result<(Self, Option<String>), RuntimeError> {
+        let root = root.to_path_buf();
         if !root.is_dir() {
             return Err(RuntimeError::InvalidBundle(
                 format!("project folder not found: {}", root.display()).into(),
@@ -22,20 +43,9 @@ impl RuntimeBundle {
                 .into(),
             ));
         }
-        if !image_path.is_file() {
-            let reason = if root.join("program.stbc").is_file() {
-                format!(
-                    "the project holds program.stbc of the bytecode engine, which this runtime does not run: rebuild the project with `trust-runtime build --project {}`",
-                    root.display()
-                )
-            } else {
-                format!(
-                    "missing {} at {} (run `trust-runtime build` to build the project)",
-                    crate::native::PROGRAM_IMAGE_FILE,
-                    image_path.display()
-                )
-            };
-            return Err(RuntimeError::InvalidBundle(reason.into()));
+        let missing_program = missing_program_reason(&root);
+        if program_required && let Some(reason) = &missing_program {
+            return Err(RuntimeError::InvalidBundle(reason.as_str().into()));
         }
 
         let runtime = RuntimeConfig::load(&runtime_path)?;
@@ -54,31 +64,69 @@ impl RuntimeBundle {
             ));
         };
         let ads = load_bundle_ads_config(&root, &runtime)?;
+        let enip = load_bundle_enip_config(&root, &runtime)?;
         let opcua_client = load_bundle_opcua_client_config(&root, &runtime)?;
-        let image = std::fs::read(&image_path).map_err(|err| {
-            RuntimeError::InvalidBundle(
-                format!(
-                    "failed to read {}: {err}",
-                    crate::native::PROGRAM_IMAGE_FILE
+        let s7 = load_bundle_s7_config(&root, &runtime)?;
+        let (image, missing_program) = if missing_program.is_some() {
+            (Vec::new(), missing_program)
+        } else {
+            let image = std::fs::read(&image_path).map_err(|err| {
+                RuntimeError::InvalidBundle(
+                    format!(
+                        "failed to read {}: {err}",
+                        crate::native::PROGRAM_IMAGE_FILE
+                    )
+                    .into(),
                 )
-                .into(),
-            )
-        })?;
-        crate::deployment::admit_project_image(&root, &image)?;
+            })?;
+            match crate::deployment::admit_project_image(&root, &image) {
+                Ok(()) => (image, None),
+                // A launch starts without the program that the record refuses, as a chip's boot
+                // does (specification 34 STATE-08); `load` refuses the project.
+                Err(refusal) if !program_required => (Vec::new(), Some(refusal.to_string())),
+                Err(refusal) => return Err(refusal),
+            }
+        };
         let simulation = SimulationConfig::load_optional(&simulation_path)?;
 
-        Ok(Self {
+        let bundle = Self {
             root,
             runtime,
             io,
             ads: ads.as_ref().map(|loaded| loaded.config.clone()),
             ads_config_hash: ads.map(|loaded| loaded.config_hash),
+            enip,
             opcua_client: opcua_client.as_ref().map(|loaded| loaded.config.clone()),
             opcua_client_config_hash: opcua_client.map(|loaded| loaded.config_hash),
+            s7: s7.as_ref().map(|loaded| loaded.config.clone()),
+            s7_config_hash: s7.map(|loaded| loaded.config_hash),
             simulation,
             image,
-        })
+        };
+        Ok((bundle, missing_program))
     }
+}
+
+/// Why the project folder `root` holds no program, when it holds none: the project's program is its
+/// image, `program.tpi`, and a folder that holds only the bytecode engine's `program.stbc` is built
+/// again (specification 11 §6.8; specification 44 §8.8, NX-15).
+fn missing_program_reason(root: &Path) -> Option<String> {
+    let image_path = root.join(crate::native::PROGRAM_IMAGE_FILE);
+    if image_path.is_file() {
+        return None;
+    }
+    Some(if root.join("program.stbc").is_file() {
+        format!(
+            "the project holds program.stbc of the bytecode engine, which this runtime does not run: rebuild the project with `trust-runtime build --project {}`",
+            root.display()
+        )
+    } else {
+        format!(
+            "missing {} at {} (run `trust-runtime build` to build the project)",
+            crate::native::PROGRAM_IMAGE_FILE,
+            image_path.display()
+        )
+    })
 }
 
 impl RuntimeConfig {
@@ -130,6 +178,11 @@ struct LoadedOpcUaClientConfig {
     config_hash: String,
 }
 
+struct LoadedS7Config {
+    config: crate::s7::S7Config,
+    config_hash: String,
+}
+
 fn load_bundle_ads_config(
     root: &Path,
     runtime: &RuntimeConfig,
@@ -160,6 +213,35 @@ fn load_bundle_ads_config(
         config,
         config_hash,
     }))
+}
+
+/// The connections of `enip.toml` when `[runtime.enip]` is on; a missing or malformed file stops
+/// the start (specification 50 §5 item 1).
+fn load_bundle_enip_config(
+    root: &Path,
+    runtime: &RuntimeConfig,
+) -> Result<Option<crate::enip::EnipConfig>, RuntimeError> {
+    if !runtime.enip.enabled {
+        return Ok(None);
+    }
+    let config_path = if runtime.enip.config_path.is_relative() {
+        root.join(&runtime.enip.config_path)
+    } else {
+        runtime.enip.config_path.clone()
+    };
+    if !config_path.is_file() {
+        return Err(RuntimeError::InvalidBundle(
+            format!(
+                "runtime.enip.enabled=true but the EtherNet/IP config is missing at {}",
+                config_path.display()
+            )
+            .into(),
+        ));
+    }
+    let text = std::fs::read_to_string(&config_path).map_err(|err| {
+        RuntimeError::InvalidConfig(format!("{}: {err}", config_path.display()).into())
+    })?;
+    crate::enip::parse_enip_toml(&text).map(Some)
 }
 
 fn load_bundle_opcua_client_config(
@@ -194,6 +276,41 @@ fn load_bundle_opcua_client_config(
     }))
 }
 
+/// The connections of the bundle's `s7.toml`, when `[runtime.s7]` switches them on (specification
+/// 51 §4 item 5): the file is read and refused as a whole before any connection opens.
+fn load_bundle_s7_config(
+    root: &Path,
+    runtime: &RuntimeConfig,
+) -> Result<Option<LoadedS7Config>, RuntimeError> {
+    if !runtime.s7.enabled {
+        return Ok(None);
+    }
+    let config_path = if runtime.s7.config_path.is_relative() {
+        root.join(&runtime.s7.config_path)
+    } else {
+        runtime.s7.config_path.clone()
+    };
+    if !config_path.is_file() {
+        return Err(RuntimeError::InvalidBundle(
+            format!(
+                "runtime.s7.enabled=true but S7 config is missing at {}",
+                config_path.display()
+            )
+            .into(),
+        ));
+    }
+    let text = std::fs::read_to_string(&config_path).map_err(|err| {
+        RuntimeError::InvalidConfig(format!("{}: {err}", config_path.display()).into())
+    })?;
+    let config_hash = crate::ads::diagnostics::sha256_evidence_hash(text.as_bytes());
+    let config = crate::s7::parse_s7_toml(&text)
+        .map_err(|error| RuntimeError::InvalidConfig(error.0.into()))?;
+    Ok(Some(LoadedS7Config {
+        config,
+        config_hash,
+    }))
+}
+
 pub fn validate_runtime_toml_text(text: &str) -> Result<(), RuntimeError> {
     parser::parse_runtime_toml_from_text(text, "runtime.toml").map(|_| ())
 }
@@ -209,6 +326,16 @@ pub fn validate_io_toml_text(text: &str) -> Result<(), RuntimeError> {
 /// The refusal of [`validate_io_toml_text`].
 pub(crate) fn io_config_from_text(text: &str) -> Result<IoConfig, RuntimeError> {
     parser::parse_io_toml_from_text(text, "io.toml")
+}
+
+/// Whether the EtherNet/IP driver takes `text`, an `enip.toml`, as it reads the file when it
+/// starts (specification 50 §5 item 2).
+///
+/// # Errors
+///
+/// The refusal of the text, naming the connection, the point and the key.
+pub fn validate_enip_toml_text(text: &str) -> Result<(), RuntimeError> {
+    crate::enip::parse_enip_toml(text).map(|_| ())
 }
 
 pub fn validate_opcua_client_toml_text(text: &str) -> Result<(), RuntimeError> {

@@ -13,6 +13,42 @@ fn parse_retain_mode(retain: &RetainSection) -> Result<RetainMode, RuntimeError>
     Ok(mode)
 }
 
+/// A `tls://` control endpoint is served with the certificate and key of `[runtime.tls]` and needs
+/// the control token for every request (specification 11, 6.8.0b); a configuration without them is
+/// refused at load. The TLS section's own rules, the certificate and key paths of an enabled mode,
+/// are those of [`parse_tls_section`].
+fn check_tls_control_endpoint(
+    control: &ControlSection,
+    tls: Option<&TlsSection>,
+) -> Result<(), RuntimeError> {
+    if !control
+        .endpoint
+        .as_deref()
+        .is_some_and(|endpoint| endpoint.starts_with("tls://"))
+    {
+        return Ok(());
+    }
+    let mode = TlsMode::parse(
+        tls.and_then(|section| section.mode.as_deref())
+            .unwrap_or("disabled"),
+    )?;
+    if !mode.enabled() {
+        return Err(RuntimeError::InvalidConfig(
+            "a tls:// control endpoint needs [runtime.tls] with a certificate and a key".into(),
+        ));
+    }
+    if control
+        .auth_token
+        .as_deref()
+        .is_none_or(|token| token.trim().is_empty())
+    {
+        return Err(RuntimeError::InvalidConfig(
+            "a tls:// control endpoint needs [runtime.control] auth_token".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn parse_tls_section(section: Option<TlsSection>) -> Result<ParsedTls, RuntimeError> {
     let tls_section = section.unwrap_or(TlsSection {
         mode: Some("disabled".into()),

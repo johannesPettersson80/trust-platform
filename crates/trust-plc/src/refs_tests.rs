@@ -12,11 +12,11 @@ use super::{reference, reference_value, InOut, Ref};
 use crate::{Array, Cx, Str, WStr};
 
 /// A reference of kind VARIABLE into the globals, at `offset` with `extent` bytes, of `generation`.
-fn variable(offset: u32, extent: u32, generation: u32) -> RefValue {
+fn variable(offset: u32, extent: u32, generation: u16) -> RefValue {
     RefValue {
         area: AREA_GLOBALS,
         kind: RefValue::VARIABLE,
-        char_index: 0,
+        position: 0,
         offset,
         extent,
         generation,

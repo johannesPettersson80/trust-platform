@@ -6,30 +6,7 @@ fn load_runtime(
     let ide_shell_mode = project.is_none() && config.is_none();
 
     if let Some(project_path) = project {
-        let bundle = RuntimeBundle::load(&project_path)?;
-        let sources = if bundle.root.join("src").is_dir() {
-            load_project_bundle_sources(bundle.root.as_path())?
-        } else {
-            SourceRegistry::new(Vec::new())
-        };
-        // The project runs with the conversion rules of its `vendor_profile`, which its image was
-        // built with and records (docs/specs/07-standard-functions.md 2.10; specification 44
-        // §5.2); an unknown profile refuses it.
-        trust_runtime::native::conversion_profile(bundle.root.as_path())?;
-        // A project runs the program image it was built into for this computer (specification 44
-        // §8.8, NX-15).
-        let runtime = trust_runtime::CompiledRuntime::load_deployed(
-            bundle.image.clone(),
-            bundle.runtime.resource_name.clone(),
-            bundle.runtime.max_statements_per_scan,
-        )?;
-        refuse_program_use_of_identify_output(&bundle, &runtime)?;
-        return Ok(LoadedRuntime {
-            bundle: Some(bundle),
-            runtime,
-            sources,
-            ide_shell_mode,
-        });
+        return load_project_program(RuntimeBundle::load(&project_path)?);
     }
 
     if let Some(config_path) = config {
@@ -47,6 +24,7 @@ fn load_runtime(
             runtime,
             sources,
             ide_shell_mode,
+            missing_program: None,
         });
     }
 
@@ -66,6 +44,79 @@ fn load_runtime(
         runtime,
         sources,
         ide_shell_mode,
+        missing_program: None,
+    })
+}
+
+/// What `trust-runtime run` loads at its start: [`load_runtime`], except that a project folder that
+/// holds no program image, or one that this computer refuses, such as a program built with an
+/// earlier release's program library before an update of truST, starts without a program, as a
+/// chip without an installed program or with one that it refuses does (specification 11 §6.8, the
+/// first bullet; specification 34, STATE-08). Its runtime is then the program that does nothing
+/// ([`trust_runtime::CompiledRuntime::without_program`]), its sources are none, and
+/// `missing_program` is the reason it has no program; its configuration is checked as that of any
+/// project is, and the folder's files stay as they are. The restart that later loads the installed
+/// program loads it with [`load_runtime`], which refuses a project that holds none.
+fn load_runtime_to_run(
+    project: Option<PathBuf>,
+    config: Option<PathBuf>,
+    runtime_root: Option<PathBuf>,
+) -> anyhow::Result<LoadedRuntime> {
+    let Some(project_path) = &project else {
+        return load_runtime(project, config, runtime_root);
+    };
+    let (mut bundle, missing_program) = RuntimeBundle::load_for_run(project_path)?;
+    let reason = match missing_program {
+        Some(reason) => reason,
+        None => match trust_runtime::CompiledRuntime::admission_refusal(
+            &bundle.image,
+            bundle.runtime.max_statements_per_scan,
+        )? {
+            Some(refusal) => {
+                // The refused image is not this launch's program; `program.tpi` stays.
+                bundle.image = Vec::new();
+                refusal
+            }
+            None => return load_project_program(bundle),
+        },
+    };
+    let runtime =
+        trust_runtime::CompiledRuntime::without_program(bundle.runtime.resource_name.clone())?;
+    Ok(LoadedRuntime {
+        bundle: Some(bundle),
+        runtime,
+        sources: SourceRegistry::new(Vec::new()),
+        ide_shell_mode: false,
+        missing_program: Some(reason),
+    })
+}
+
+/// The program that the project `bundle` holds, loaded as a computer loads it, with the project's
+/// sources.
+fn load_project_program(bundle: RuntimeBundle) -> anyhow::Result<LoadedRuntime> {
+    let sources = if bundle.root.join("src").is_dir() {
+        load_project_bundle_sources(bundle.root.as_path())?
+    } else {
+        SourceRegistry::new(Vec::new())
+    };
+    // The project runs with the conversion rules of its `vendor_profile`, which its image was
+    // built with and records (docs/specs/07-standard-functions.md 2.10; specification 44
+    // §5.2); an unknown profile refuses it.
+    trust_runtime::native::conversion_profile(bundle.root.as_path())?;
+    // A project runs the program image it was built into for this computer (specification 44
+    // §8.8, NX-15).
+    let runtime = trust_runtime::CompiledRuntime::load_deployed(
+        bundle.image.clone(),
+        bundle.runtime.resource_name.clone(),
+        bundle.runtime.max_statements_per_scan,
+    )?;
+    refuse_program_use_of_identify_output(&bundle, &runtime)?;
+    Ok(LoadedRuntime {
+        bundle: Some(bundle),
+        runtime,
+        sources,
+        ide_shell_mode: false,
+        missing_program: None,
     })
 }
 

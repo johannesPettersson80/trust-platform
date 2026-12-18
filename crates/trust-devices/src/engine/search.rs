@@ -757,7 +757,7 @@ impl DevicesEngine {
     }
 
     /// One search inside the runtime that the session showed under `item` (design §1.4.1). A start that names
-    /// protocols which the runtime advertises beyond the ten sources runs them through the runtime's
+    /// protocols which the runtime advertises beyond the eleven sources runs them through the runtime's
     /// `comm.discover` (specification 25 §2): beside the runtime's own sources in the same search, or alone when
     /// it names no other source.
     fn search_at_runtime(&self, call: &SearchCall, item: &str) -> SearchReply {

@@ -8,9 +8,9 @@ const CANVAS_MESSAGE_TYPES = [
   "addOpcuaConnection", "copyText", "setSearch", "setPinnedNode", "focusFault",
   "openQuickAdd", "setStage", "openRuntimePane", "openRuntimeSettings", "openRuntimeLogs",
   "runtimeConnect", "runtimeDisconnect", "setRuntimeAuthToken", "setAsRunTarget", "identifyRuntime",
-  "trafficRead", "trafficSave",
+  "trafficRead", "trafficSave", "diagnoseSocket",
   "runtimeManagedStart", "runtimeManagedStop", "runtimeManagedLogs",
-  "plantEdit", "plantSave", "plantRemove", "openControlStudio",
+  "plantEdit", "plantSave", "plantRemove", "openControlStudio", "installOverSsh",
 ] as const;
 
 export type CanvasMessageType = (typeof CANVAS_MESSAGE_TYPES)[number];

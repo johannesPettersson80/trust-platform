@@ -21,7 +21,7 @@ them before `new` was added; the table below lists `new`.
 | [`ctl`](#control) | send control requests to a running runtime |
 | [`new`](#new) | create a project folder with the files a new project starts from |
 | [`identify`](#identify) | make a runtime show where it is by blinking its identify output |
-| [`discover`](#discover) | search for devices: truST runtimes, ADS, Modbus TCP, MQTT, OPC UA, EtherCAT and GPIO |
+| [`discover`](#discover) | search for devices: truST runtimes, ADS, Modbus TCP, MQTT, OPC UA, EtherCAT, GPIO and computers |
 | [`check`](#check) | validate sources/config without writing a program image |
 | [`build`](#build) | compile the project into the program image `program.tpi` |
 | [`validate`](#validate) | validate project config + program image |
@@ -48,6 +48,8 @@ them before `new` was added; the table below lists `new`.
 | [`completions`](#completions) | generate shell completions |
 | [`toolchain`](#toolchain) | the compiler toolchain that builds programs: `status`, `install`, `bundle` |
 | [`firmware`](#firmware) | install truST's firmware on a chip through the chip's own boot loader: `install` |
+| [`tls`](#tls) | make the certificate of a runtime's `tls://` control endpoint: `generate` |
+| [`computer`](#computer) | install, update and remove truST on a Linux computer over SSH: `install`, `update`, `remove` |
 
 ## Entry-point and Error Contract
 
@@ -386,12 +388,12 @@ Usage: trust-runtime discover [OPTIONS]
 ```
 
 `discover` searches for devices, truST runtimes, ADS, Modbus TCP, MQTT, OPC UA,
-EtherCAT and GPIO, as the Discover pane of Devices & Connections does, and
-prints what it finds by source.
+EtherCAT, GPIO and computers, as the Discover pane of Devices & Connections
+does, and prints what it finds by source.
 
 - `--only`: search only these sources, one or several, comma-separated or
   repeated: `trust_runtime`, `ads`, `modbus_tcp`, `mqtt`, `opcua`, `ethercat`,
-  `gpio`, `serial`, `usb`, `bluetooth`.
+  `gpio`, `serial`, `usb`, `bluetooth`, `computer`.
 - `--host` (repeatable) and `--cidr`: a known address, a host name or an IP
   address with an optional port, and an IPv4 subnet of at most `/24` to search.
 - `--deadline-ms`: how long the search may take, 1 to 60000 ms, 10000 by
@@ -520,6 +522,74 @@ Chip](../../hardware/chip-install-and-update.md) walks through both.
 ```text
 trust-runtime firmware install --chip esp32c6 ./trust-firmware-esp32c6
 ```
+
+### TLS
+
+```text
+Usage: trust-runtime tls generate [OPTIONS] --project <PROJECT>
+```
+
+`tls generate` makes the certificate of a runtime that another computer reaches at a `tls://`
+control endpoint ([Control](#control)). It makes a new ECDSA P-256 key and a self-signed certificate
+for it, valid for ten years from the day before it is made, that names the computer's host name,
+`localhost` and each address that `--address` gives, once for each address; an address is an IPv4 or
+IPv6 address. It writes `.trust-runtime/tls/cert.pem` and `.trust-runtime/tls/key.pem` in the
+project, the key readable by its owner alone on Unix-like systems, and it makes the project's
+`.gitignore` list the `.trust-runtime` folder, as the commands that make a project do. It refuses to
+replace either file that exists unless `--force` is given. It prints the certificate's SHA-256 sum,
+64 lowercase hexadecimal digits, on a line of its own, and says everything else on the error output:
+a client pins that sum with `ctl --cert-sha256`, and the sum lets it trust this certificate and no
+other.
+
+```text
+trust-runtime tls generate --project ./my-plc --address 192.168.7.2
+```
+
+`runtime.toml` names the files, and the endpoint and the control token that every request on it
+needs:
+
+```toml
+[runtime.control]
+endpoint = "tls://0.0.0.0:4850"
+auth_token = "a token of your own"
+
+[runtime.tls]
+mode = "self-managed"
+cert_path = ".trust-runtime/tls/cert.pem"
+key_path = ".trust-runtime/tls/key.pem"
+```
+
+### Computer
+
+```text
+Usage: trust-runtime computer <install|update|remove> [OPTIONS] --ssh <USER@COMPUTER[:PORT]>
+```
+
+`computer install` installs a truST runtime on a Linux computer that you reach over SSH, such as a
+BeagleBone or a Raspberry Pi. It signs in, checks the computer, sends the runtime package of this
+release (downloaded, or the file that `--from` names, with the release's `SHA256SUMS` beside it),
+installs it in `/opt/trust`, and starts the runtime as the service `trust-runtime@<name>`, with its
+first project in `/var/opt/trust/<name>` and a `tls://` control endpoint. `--name` names the runtime,
+`plc` when none is given; a further runtime on the same computer needs a name of its own. `--key`
+names a private key file to sign in with. At the first connection the command shows the computer's
+host-key fingerprint and asks you to confirm it. It asks for the password when no key works, and
+then adds truST's own key to the computer, so that an update and a removal need no password.
+
+Each step is a line on the error output. The command ends with the runtime's endpoint, its
+certificate's SHA-256 sum and its control token on the output, the token only this once. It records
+the endpoint with the sum in truST's known runtimes, so that `ctl` trusts the runtime's certificate
+without `--cert-sha256` ([Control](#control)):
+
+```text
+trust-runtime computer install --ssh debian@192.168.7.2
+trust-runtime ctl --endpoint tls://192.168.7.2:9901 --token <token> status
+```
+
+`computer update` switches every runtime of the computer to this release, and goes back to the
+previous release when a runtime does not answer afterwards. `computer remove` removes truST's
+services and releases; the projects and their retained values in `/var/opt/trust` stay unless
+`--delete-projects` is given. With `--json` each step is one JSON line on the output and each answer
+one JSON line on the input, as VS Code runs the command.
 
 ### Simulate
 
@@ -820,9 +890,14 @@ Important control subcommands:
 - `record (--cycles <n> | --duration <t>) [--task <task>] [--out <file>]` (the resource's next
   cycles, saved as a cycle trace)
 - `traffic <link> [--pcapng [<file>]]` (the bytes and events that a TCP or UDP block keeps,
-  oldest first, a piece per line: its number, its time in UTC, its cycle, `in` or `out`, its length
-  and its bytes in hexadecimal and as text, or an event's members; with `--pcapng`, saved as a
-  pcapng file for Wireshark, by default `traffic-<UTC date and time>.pcapng`; Engineer)
+  oldest first, a piece per line: its number, its time in UTC, its cycle, `in` or `out`, for a UDP
+  datagram `from` or `to` its peer's address and port, its length and its bytes in hexadecimal and
+  as text, or an event's members; with `--pcapng`, saved as a pcapng file for Wireshark, by default
+  `traffic-<UTC date and time>.pcapng`; Engineer)
+- `diagnose <link>` (a TCP or UDP block's link tested step by step: the name, the
+  `[runtime.sockets]` entry, the route, a test connection to the port, which a UDP socket has none
+  of, and the block's own connection, a line each, then the cause in one sentence; it ends with 1
+  when a step failed; Engineer)
 - `device-get`, `device-set <device.toml>`, `device-reset` (a chip's own settings: name, network,
   control token, time server, trusted keys; they apply at the chip's next boot)
 - `shutdown [--exit]`
@@ -925,10 +1000,31 @@ missing, and prints `id=service-<name> role=<role> token_file=<file>`, never the
 token. The role is `viewer` unless `--role operator` or `--role engineer` asks
 for another. The token does not expire; running the command again replaces it.
 
+`ctl --endpoint tls://<host>:<port>` reaches a runtime on another computer at its `tls://` control
+endpoint ([TLS](#tls)); `<host>` is an address or a host name, and the token is sent as on a `tcp://`
+endpoint on another computer: `--token`, then `TRUST_CTL_TOKEN`, then `[runtime.control] auth_token`
+of `--project`. With `--cert-sha256 <64 hexadecimal digits>`, or the environment variable
+`TRUST_CTL_CERT_SHA256`, the client trusts exactly the certificate whose DER bytes have that SHA-256
+sum, in either case, and checks nothing else of it, and any other certificate is refused with `the
+runtime's certificate is <sum>, not the expected <sum>; check the computer before you trust it`. A
+sum of another shape is refused before the client connects. Without a sum the client pins the sum
+that truST's known runtimes record for the endpoint: `tls/known_runtimes` in truST's data folder
+(`~/.local/share/trust` on Linux, `~/Library/Application Support/trust` on macOS,
+`%LOCALAPPDATA%\trust` on Windows), one line per runtime, `tls://<host>:<port> <sum>`, which an
+install over SSH writes. Without that line either, the client verifies the certificate against the
+computer's trusted root certificates and the host name, as HTTPS does.
+
+```text
+trust-runtime ctl --endpoint tls://192.168.7.2:4850 --token <token> --cert-sha256 <sum> status
+```
+
 `ctl --project <dir> endpoint` prints the endpoint that a client of the project
 uses, and sends nothing to the runtime. With `--json` it prints
-`{"endpoint","auth_token","source","endpoint_file_skipped"}`, where `source` is
-`endpoint_file`, `configured` or `default`. Every failure prints
+`{"endpoint","auth_token","cert_sha256","source","endpoint_file_skipped"}`, where `source` is
+`endpoint_file`, `configured` or `default`, and `cert_sha256` is the certificate sum that the
+endpoint file of a runtime at a `tls://` endpoint names, and `null` for every other endpoint. A
+client of the project's own runtime at a `tls://` endpoint pins that sum, and connects to
+`127.0.0.1` where the endpoint is `0.0.0.0`, and to `[::1]` where it is `[::]`. Every failure prints
 `{"error":{"code":"<code>","message":"<text>"}}` and exits 1. The codes are
 `no_project`, `invalid_argument`, `invalid_config`, `endpoint_file_invalid`,
 `endpoint_file_unreadable`, `not_running` and `default_unavailable`; see

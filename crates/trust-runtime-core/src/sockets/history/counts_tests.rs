@@ -8,7 +8,7 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 
 use crate::sockets::cause::Failure;
 use crate::sockets::client::{Carried, Ends, Event, Order};
-use crate::sockets::history::{Counts, History};
+use crate::sockets::history::{utc, Counts, History};
 use crate::sockets::traffic::Direction;
 
 const ENDS: Ends = Ends {
@@ -34,7 +34,7 @@ fn connect(host: &str) -> Order {
 
 fn client() -> History {
     let mut history = History::new("tcp:Main.Client".to_string());
-    history.order(&connect("10.0.0.5"), 0, Carried::default());
+    history.order(&connect("10.0.0.5"), 0, utc(0), Carried::default());
     history
 }
 
@@ -44,7 +44,7 @@ fn server() -> History {
         host: String::new(),
         port: 2000,
     };
-    history.order(&listen, 0, Carried::default());
+    history.order(&listen, 0, utc(0), Carried::default());
     history
 }
 
@@ -68,17 +68,17 @@ fn counted(connections: u64, failures: u64) -> Counts {
 fn a_client_counts_each_failed_attempt_and_its_peers_end() {
     let mut history = client();
     for at in [1_000, 6_000, 11_000] {
-        history.note(&refused(), at);
+        history.note(&refused(), at, utc(at));
     }
-    history.note(&Event::Connected(ENDS), 16_000);
+    history.note(&Event::Connected(ENDS), 16_000, utc(16_000));
     let carried = Carried {
         bytes_in: 12,
         bytes_out: 8,
     };
     let peer_closed = Failure::closed_by_peer("10.0.0.5", 2000);
-    history.note(&Event::Ended(peer_closed, carried), 20_000);
-    history.note(&refused(), 25_000);
-    history.note(&Event::Connected(ENDS), 30_000);
+    history.note(&Event::Ended(peer_closed, carried), 20_000, utc(20_000));
+    history.note(&refused(), 25_000, utc(25_000));
+    history.note(&Event::Connected(ENDS), 30_000, utc(30_000));
     assert_eq!(history.counts(), counted(2, 5));
 }
 
@@ -93,11 +93,16 @@ fn a_refused_address_is_a_failure_and_the_blocks_own_close_is_none() {
     history.note(
         &Event::Failed(Failure::not_in_connect("10.0.0.5", 2000)),
         1_000,
+        utc(1_000),
     );
-    history.order(&connect("10.0.0.6"), 2_000, Carried::default());
-    history.note(&Event::Connected(ENDS), 3_000);
-    history.note(&Event::SendFailed(1, Failure::send_busy()), 3_500);
-    history.order(&Order::Close, 4_000, Carried::default());
+    history.order(&connect("10.0.0.6"), 2_000, utc(2_000), Carried::default());
+    history.note(&Event::Connected(ENDS), 3_000, utc(3_000));
+    history.note(
+        &Event::SendFailed(1, Failure::send_busy()),
+        3_500,
+        utc(3_500),
+    );
+    history.order(&Order::Close, 4_000, utc(4_000), Carried::default());
     assert_eq!(history.counts(), counted(1, 1));
 }
 
@@ -110,18 +115,26 @@ fn a_refused_address_is_a_failure_and_the_blocks_own_close_is_none() {
 #[test]
 fn a_server_counts_its_clients_and_its_failed_attempts_to_listen() {
     let mut history = server();
-    history.note(&Event::Failed(Failure::port_in_use(2000)), 1_000);
-    history.note(&Event::Listening, 2_000);
-    history.note(&Event::Connected(CLIENT), 3_000);
-    history.note(&Event::Failed(Failure::port_in_use(2000)), 3_500);
+    history.note(
+        &Event::Failed(Failure::port_in_use(2000)),
+        1_000,
+        utc(1_000),
+    );
+    history.note(&Event::Listening, 2_000, utc(2_000));
+    history.note(&Event::Connected(CLIENT), 3_000, utc(3_000));
+    history.note(
+        &Event::Failed(Failure::port_in_use(2000)),
+        3_500,
+        utc(3_500),
+    );
     let other = Ends {
         peer: SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 10), 50_200),
         ..CLIENT
     };
-    history.turned_away(other, 3_600);
+    history.turned_away(other, 3_600, utc(3_600));
     let left = Failure::closed_by_peer("10.0.0.9", 50_100);
-    history.note(&Event::Ended(left, Carried::default()), 4_000);
-    history.note(&Event::Connected(CLIENT), 5_000);
+    history.note(&Event::Ended(left, Carried::default()), 4_000, utc(4_000));
+    history.note(&Event::Connected(CLIENT), 5_000, utc(5_000));
     assert_eq!(history.counts(), counted(2, 1));
 }
 

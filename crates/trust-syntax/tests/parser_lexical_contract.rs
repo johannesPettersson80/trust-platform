@@ -133,3 +133,21 @@ fn lexical_parser_rejects_fraction_on_nonleast_duration_unit() {
 fn lexical_parser_rejects_date_with_wrong_field_width() {
     rejected("PROGRAM Main\nVAR value : DATE := D#1984-6-25; END_VAR\nEND_PROGRAM");
 }
+
+/// Specification 02 section 1, "Address-Width Integers": the three type names declare variables and
+/// their conversions are calls. Catches a parse error at a declaration or at a conversion.
+#[test]
+fn lexical_parser_accepts_address_width_integers_and_their_conversions() {
+    accepted(
+        "PROGRAM Main\nVAR a : __XINT; b : __UXINT := 7; c : __XWORD := 16#F0; d : DINT; END_VAR\n\
+a := DINT_TO___XINT(d);\nd := __XINT_TO_DINT(a);\nb := TO___UXINT(d);\nc := __UXINT_TO___XWORD(b);\n\
+d := SIZEOF(__XINT);\nEND_PROGRAM",
+    );
+}
+
+/// Specification 01 section 2: a double underscore elsewhere is still malformed. Catches the
+/// exception for the address-width conversions admitting any name.
+#[test]
+fn lexical_parser_rejects_a_double_underscore_name_that_is_no_address_width_conversion() {
+    rejected("PROGRAM Main\nVAR d : DINT; END_VAR\nd := DINT_TO___FOO(d);\nEND_PROGRAM");
+}

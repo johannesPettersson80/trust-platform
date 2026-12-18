@@ -1423,6 +1423,17 @@ button:disabled {
     line-height: 1.4;
 }
 
+/* The Link section's QR code (§11.2 item 6): black on its own white, so a scanner reads it in either theme. */
+.hb-qr {
+    display: block;
+    width: 100%;
+    max-width: 256px;
+    height: auto;
+    margin: 8px 0;
+    background: #fff;
+    image-rendering: pixelated;
+}
+
 /* Screen settings: the runtime display's users (§12.8), one row each. */
 .hb-users {
     list-style: none;

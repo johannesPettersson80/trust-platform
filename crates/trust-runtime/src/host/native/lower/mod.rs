@@ -7,6 +7,9 @@
 //! statement needs is computed into a numbered temporary first (`t1`, `t2`), in source order, so
 //! that the faults of a statement come in the order its operands are written.
 
+mod address_width;
+#[cfg(test)]
+mod address_width_tests;
 mod assertions;
 mod call;
 mod case;
@@ -26,6 +29,7 @@ mod open;
 mod overlap;
 mod partial;
 mod places;
+mod pointer_index;
 mod prelude;
 mod reference_copies;
 mod reference_inputs;
@@ -626,7 +630,7 @@ impl<'m, 'a> Lowerer<'m, 'a> {
     /// Whether `value`, assigned to a reference to `target`, is a value of the referenced type
     /// rather than a reference, `NULL` or an instance whose reference the assignment takes.
     fn writes_through_reference(&mut self, value: &SyntaxNode, target: Ty) -> bool {
-        if expr::is_null(value) || self.info(target).kind.is_instance() {
+        if self.is_null(value) || self.info(target).kind.is_instance() {
             return false;
         }
         self.type_of(value).map_or(true, |ty| {
@@ -818,13 +822,14 @@ impl<'m, 'a> Lowerer<'m, 'a> {
         };
         let step = expressions.next();
         // The bounds and the step are evaluated once, in source order (specification 10 §5.3).
-        let start = self.scalar_to(&start, place.ty)?;
+        let class = self.loop_address_width(&control, elem);
+        let start = self.scalar_to_loop(&start, place.ty, class)?;
         let start = self.bind(&start);
-        let end = self.scalar_to(&end, place.ty)?;
+        let end = self.scalar_to_loop(&end, place.ty, class)?;
         let end = self.bind(&end);
         let step = match step {
             Some(step) => {
-                let value = self.scalar_to(&step, place.ty)?;
+                let value = self.scalar_to_loop(&step, place.ty, class)?;
                 self.bind(&value)
             }
             None => self.bind(&format!("1{}", elem.rust())),
@@ -878,13 +883,14 @@ impl<'m, 'a> Lowerer<'m, 'a> {
         // The increment that would leave the type is a fault, not a wrapped value (specification
         // 10 §5.3).
         let current = self.load(&place);
+        let sum = self.loop_sum(class, &current, &step);
         match held {
             Some(local) => {
-                self.line(&format!("{local} = lib::add(cx, {current}, {step})?;"));
+                self.line(&format!("{local} = {sum};"));
                 self.held.pop();
             }
             None => {
-                let advanced = self.bind(&format!("lib::add(cx, {current}, {step})?"));
+                let advanced = self.bind(&sum);
                 self.store_scalar(&place, &advanced);
             }
         }
@@ -950,7 +956,8 @@ impl<'m, 'a> Lowerer<'m, 'a> {
             let Some(result) = self.result.clone() else {
                 return Err(self.unsupported(&value, "RETURN with a value without a result"));
             };
-            self.store(&result, &value)?;
+            let class = self.address_width_of_return(node);
+            self.store_narrowed(&result, &value, class)?;
         }
         let exit = self.exit.clone();
         self.note_return();

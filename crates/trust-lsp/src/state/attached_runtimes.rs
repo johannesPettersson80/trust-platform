@@ -49,7 +49,8 @@ impl AttachedRuntime {
 /// same socket path; texts that do not parse are compared as they are, trimmed.
 fn same_endpoint(left: &str, right: &str) -> bool {
     match (ControlEndpoint::parse(left), ControlEndpoint::parse(right)) {
-        (Ok(ControlEndpoint::Tcp(left)), Ok(ControlEndpoint::Tcp(right))) => left == right,
+        (Ok(ControlEndpoint::Tcp(left)), Ok(ControlEndpoint::Tcp(right)))
+        | (Ok(ControlEndpoint::Tls(left)), Ok(ControlEndpoint::Tls(right))) => left == right,
         #[cfg(unix)]
         (Ok(ControlEndpoint::Unix(left)), Ok(ControlEndpoint::Unix(right))) => left == right,
         // A TCP endpoint and a socket; on Windows every control endpoint is a TCP one.

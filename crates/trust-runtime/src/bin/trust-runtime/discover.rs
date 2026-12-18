@@ -610,9 +610,10 @@ fn source_text(source: &Value) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// The lines of a device: its name and every protocol found on it, then each find's warnings. The
-/// name is the device's addresses, or without one the name that a find's identity reports (a
-/// runtime's resource name) with the device's ID, or else the ID.
+/// The lines of a device: its name and every protocol found on it, then one line for each computer
+/// found on it, then each find's warnings. The name is the device's addresses, or without one the
+/// name that a find's identity reports (a runtime's resource name) with the device's ID, or else the
+/// ID.
 fn device_text(device: &Value) -> String {
     let addresses: Vec<&str> = array(device, "addresses")
         .iter()
@@ -651,6 +652,7 @@ fn device_text(device: &Value) -> String {
         })
         .collect();
     let mut lines = vec![format!("Found {name}: {}", finds.join(", "))];
+    lines.extend(array(device, "finds").iter().filter_map(computer_text));
     for warning in array(device, "finds")
         .iter()
         .flat_map(|find| array(find, "warnings"))
@@ -660,6 +662,34 @@ fn device_text(device: &Value) -> String {
         }
     }
     lines.join("\n")
+}
+
+/// The line of a computer find: its name, its address, how it was found and the SSH identification
+/// that was read (specification 11, "Computers"); none for a find of another protocol.
+fn computer_text(find: &Value) -> Option<String> {
+    let identity = find.get("identity")?;
+    if identity.get("kind").and_then(Value::as_str) != Some("computer") {
+        return None;
+    }
+    let field = |name: &str| identity.get(name).and_then(Value::as_str);
+    Some(format!(
+        "{:<15} {}, address {}, found by {}, SSH identification: {}",
+        "",
+        field("name").unwrap_or_default(),
+        field("address").unwrap_or_default(),
+        via_text(field("via").unwrap_or_default()),
+        field("ssh").unwrap_or("not read"),
+    ))
+}
+
+/// How a computer was found, in the words of the Discover pane's note for Computers.
+fn via_text(via: &str) -> &str {
+    match via {
+        "usb_network" => "USB network",
+        "mdns" => "mDNS",
+        "probe" => "SSH at host",
+        other => other,
+    }
 }
 
 fn source_label(id: &str) -> &str {
@@ -674,6 +704,7 @@ fn source_label(id: &str) -> &str {
         "serial" => "Serial",
         "usb" => "USB",
         "bluetooth" => "Bluetooth",
+        "computer" => "Computers",
         other => other,
     }
 }

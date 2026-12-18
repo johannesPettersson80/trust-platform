@@ -762,7 +762,7 @@ jobs:
         run: >-
           cargo test --locked --target armv7-unknown-linux-gnueabihf -p trust-runtime
           --test armv7_cpu_check --test api_smoke --test debug_control --test complete_program
-          --test runtime_reliability
+          --test runtime_reliability --test address_width_integers
       - name: Mark gate success
         if: ${{ success() }}
         run: |

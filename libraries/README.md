@@ -29,6 +29,9 @@ Every package has a manual under `docs/guides/`, published under Develop › Lib
 - `libraries/alarm/` (specification 40): `docs/guides/ALARM_LIBRARY_GUIDE.md`
 - `libraries/comm/` (specification 42; it depends on `libraries/alarm/`):
   `docs/guides/COMM_LIBRARY_GUIDE.md`
+- `libraries/syssocket/` (specification 49 section 14; it depends on `libraries/comm/`): the chapter
+  *SysSocket (CODESYS)* of `docs/guides/COMM_LIBRARY_GUIDE.md`, example in
+  `examples/communication/syssocket/`
 - `libraries/plant/` (specification `trust-plant-library`; it depends on `libraries/alarm/` and
   `libraries/control/`): `docs/guides/PLANT_LIBRARY_GUIDE.md`, examples in
   `libraries/plant/examples/`

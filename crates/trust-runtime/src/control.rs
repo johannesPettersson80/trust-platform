@@ -30,6 +30,7 @@ pub mod search;
 mod signal_handlers;
 mod status_handlers;
 mod stdio;
+mod tls_transport;
 mod transfer_handlers;
 mod transport;
 mod types;
@@ -161,7 +162,7 @@ pub use crate::runtime::{
 /// The traffic of a runtime's socket blocks (specification 49 §8 item 3): the store its scan
 /// thread keeps it in and `comm.traffic` reads, with each block's link, which `fleet.topology`
 /// lists (specification 11 §6.8.1a, "Program socket blocks").
-pub use crate::runtime::{new_traffic, LinkView, SharedTraffic, TrafficStore};
+pub use crate::runtime::{new_traffic, LinkTimes, LinkView, SharedTraffic, TrafficStore};
 
 /// The transfers of this process (specification 34, PORT-05). Its boot number is the process start
 /// in seconds since the epoch, so a transfer id does not repeat after a restart.
@@ -275,12 +276,24 @@ pub fn offline_fleet_topology_json(project_root: &Path) -> Result<serde_json::Va
 #[derive(Debug, Clone)]
 pub enum ControlEndpoint {
     Tcp(SocketAddr),
+    /// A runtime that another computer reaches over TLS, at any address (specification 11,
+    /// 6.8.0b). `tcp://` admits a loopback address alone.
+    Tls(SocketAddr),
     #[cfg(unix)]
     Unix(PathBuf),
 }
 
 impl ControlEndpoint {
     pub fn parse(text: &str) -> Result<Self, RuntimeError> {
+        if let Some(rest) = text.strip_prefix("tls://") {
+            // The grammar of `tcp://`, a numeric address and a required port, with any address:
+            // a loopback one, one of the computer's own, or `0.0.0.0` and `[::]` for every
+            // interface (specification 11, 6.8.0b).
+            let addr = rest.parse::<SocketAddr>().map_err(|err| {
+                RuntimeError::ControlError(format!("invalid tls endpoint: {err}").into())
+            })?;
+            return Ok(Self::Tls(addr));
+        }
         if let Some(rest) = text.strip_prefix("tcp://") {
             let addr = rest.parse::<SocketAddr>().map_err(|err| {
                 RuntimeError::ControlError(format!("invalid tcp endpoint: {err}").into())
@@ -309,6 +322,18 @@ impl ControlEndpoint {
         Err(RuntimeError::ControlError(
             format!("unsupported endpoint '{text}'").into(),
         ))
+    }
+
+    /// The endpoint as the one control client reaches it (specification 11, 6.8.0b, "One control
+    /// client").
+    #[must_use]
+    pub fn client_endpoint(&self) -> trust_runtime_client::ControlEndpoint {
+        match self {
+            Self::Tcp(address) => trust_runtime_client::ControlEndpoint::Tcp(address.to_string()),
+            Self::Tls(address) => trust_runtime_client::ControlEndpoint::Tls(address.to_string()),
+            #[cfg(unix)]
+            Self::Unix(path) => trust_runtime_client::ControlEndpoint::Unix(path.clone()),
+        }
     }
 }
 
@@ -544,7 +569,19 @@ impl ControlServer {
         endpoint: ControlEndpoint,
         state: Arc<ControlState>,
     ) -> Result<Self, RuntimeError> {
-        let served = transport::spawn_control_server(&endpoint, state.clone())?;
+        Self::start_with_tls(endpoint, state, None)
+    }
+
+    /// [`Self::start`] for an endpoint that may be `tls://`: `tls` is the TLS of the server, built
+    /// from the materials of `[runtime.tls]`, which a `tls://` endpoint needs and no other endpoint
+    /// uses (specification 11, 6.8.0b). The server refuses to serve a `tls://` endpoint without it,
+    /// and without a state that requires the control token for every request.
+    pub fn start_with_tls(
+        endpoint: ControlEndpoint,
+        state: Arc<ControlState>,
+        tls: Option<Arc<rustls::ServerConfig>>,
+    ) -> Result<Self, RuntimeError> {
+        let served = transport::spawn_control_server(&endpoint, state.clone(), tls)?;
         Ok(Self {
             endpoint: served.endpoint,
             state,
@@ -792,3 +829,6 @@ fn parse_value(text: &str) -> Result<Value, RuntimeError> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tls_endpoint_tests;

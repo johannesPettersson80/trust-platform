@@ -49,6 +49,7 @@ pub fn build_program_image(
     )?;
     check_configured_resource(bundle_root, built.resource.as_deref())?;
     let warnings = built.warnings.clone();
+    let source_warnings = built.source_warnings.clone();
     let crate_warnings = built.crate_warnings.clone();
     let key = project_key(bundle_root)?;
     sign(&mut built.image, &key)?;
@@ -138,6 +139,7 @@ pub fn build_program_image(
         resolved_dependencies: layout.resolved_dependencies,
         json,
         warnings,
+        source_warnings,
         crate_warnings,
     })
 }

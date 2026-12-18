@@ -14,6 +14,7 @@ use trust_runtime_core::native::image::Target;
 mod install;
 mod pack;
 
+pub(crate) use install::{fetch_file, fetch_text, listed_sha256};
 pub use install::{install, install_from, Installer, Progress};
 pub use pack::write_bundle;
 
@@ -171,30 +172,9 @@ pub fn archive_name(platform: &str) -> String {
     format!("trust-toolchain-{platform}.tar.gz")
 }
 
-/// truST's data folder of the user: `$XDG_DATA_HOME/trust`, else `~/.local/share/trust`, on Linux;
-/// `~/Library/Application Support/trust` on macOS; `%LOCALAPPDATA%\trust` on Windows.
-#[must_use]
-pub fn data_folder() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        std::env::var_os("LOCALAPPDATA").map(|folder| PathBuf::from(folder).join("trust"))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::env::var_os("HOME")
-            .map(|home| PathBuf::from(home).join("Library/Application Support/trust"))
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::env::var_os("XDG_DATA_HOME")
-            .filter(|folder| !folder.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
-            })
-            .map(|folder| folder.join("trust"))
-    }
-}
+/// truST's data folder of the user, which the control client defines, since its known runtimes lie
+/// there too.
+pub use trust_runtime_client::data_folder;
 
 /// The folder of the installed bundles, `toolchains/` of truST's data folder.
 #[must_use]

@@ -527,6 +527,9 @@ pub enum RouteArtifactKind {
 pub enum CredentialChannelClassification {
     TrustedSameHost,
     TrustedHttpsAdmin,
+    /// An Admin on the control endpoint `tls://` from another computer (specification 11,
+    /// §6.9.5).
+    TrustedTlsAdmin,
     LocalCliDirectAddRoute,
     UntrustedRemotePlainTcp,
     UntrustedPlainHttpNetwork,
@@ -536,7 +539,10 @@ impl CredentialChannelClassification {
     pub fn permits_credentials(self) -> bool {
         matches!(
             self,
-            Self::TrustedSameHost | Self::TrustedHttpsAdmin | Self::LocalCliDirectAddRoute
+            Self::TrustedSameHost
+                | Self::TrustedHttpsAdmin
+                | Self::TrustedTlsAdmin
+                | Self::LocalCliDirectAddRoute
         )
     }
 }

@@ -8,6 +8,9 @@ use std::time::Duration;
 pub(super) const CONFIRMED: &str = "confirmed";
 pub(super) const LIKELY: &str = "likely";
 pub(super) const PORT_REACHABLE: &str = "port_reachable";
+/// How many hosts a search probes at the same time: the Modbus TCP and Computers sources each probe
+/// their hosts this many at once.
+pub(super) const PARALLEL_PROBES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct DiscoveryProbeOutcome {

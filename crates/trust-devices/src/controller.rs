@@ -643,10 +643,10 @@ fn place(facts: &Facts<'_>) -> Option<String> {
         return Some(texts::ON_THIS_COMPUTER.to_owned());
     }
     match ControlEndpoint::parse(facts.endpoint?.trim())? {
-        ControlEndpoint::Tcp(address) if is_loopback(&address) => {
+        ControlEndpoint::Tcp(address) | ControlEndpoint::Tls(address) if is_loopback(&address) => {
             Some(texts::ON_THIS_COMPUTER.to_owned())
         }
-        ControlEndpoint::Tcp(address) => Some(address),
+        ControlEndpoint::Tcp(address) | ControlEndpoint::Tls(address) => Some(address),
         #[cfg(unix)]
         ControlEndpoint::Unix(_) => Some(texts::ON_THIS_COMPUTER.to_owned()),
         ControlEndpoint::Serial(port) => Some(texts::on_serial_port(&port)),

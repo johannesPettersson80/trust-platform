@@ -1,6 +1,7 @@
 //! `trust-runtime ctl --project <dir> endpoint [--json]` (spec 11, section 6.8.0a): prints the
-//! project's control endpoint and the token a client would use with it. Nothing is sent to the
-//! runtime, so this works while the runtime is stopped.
+//! project's control endpoint and the token a client would use with it, and, for a runtime at a
+//! `tls://` endpoint, the SHA-256 sum of its certificate that a client pins (6.8.0b). Nothing is
+//! sent to the runtime, so this works while the runtime is stopped.
 //!
 //! With `--json`, every failure prints `{"error":{"code","message"}}` with one of the stable codes
 //! of [`ControlTargetError::code`], `invalid_argument` or `no_project`, and the command exits
@@ -81,6 +82,7 @@ fn endpoint_report(target: &ControlTarget) -> JsonValue {
     json!({
         "endpoint": target.endpoint_text,
         "auth_token": target.auth_token,
+        "cert_sha256": target.cert_sha256,
         "source": target.source.as_str(),
         "endpoint_file_skipped": target.endpoint_file_skipped,
     })
@@ -104,6 +106,7 @@ mod tests {
             endpoint_text: "tcp://127.0.0.1:9".to_string(),
             source,
             auth_token: token.map(str::to_string),
+            cert_sha256: None,
             endpoint_file_skipped: skipped.map(str::to_string),
         }
     }
@@ -137,6 +140,7 @@ mod tests {
                 json!({
                     "endpoint": "tcp://127.0.0.1:9",
                     "auth_token": null,
+                    "cert_sha256": null,
                     "source": name,
                     "endpoint_file_skipped": null,
                 })

@@ -313,23 +313,22 @@ test("a Settings save keeps the drive that Devices & Connections disabled out of
 });
 
 /** Saves a remote MQTT broker without TLS, `10.24.10.<host>`, which the runtime refuses with the
- * driver's reason, and waits until the toast shows that reason. */
+ * driver's reason. Step the paused clock 10 ms at a time to let page timers run during the save.
+ * Check for this broker's reason after each step, so at most 10 ms of its 15 s have elapsed
+ * when the test starts measuring, however long the runtime took to answer. */
 async function saveRefusedBroker(page, host) {
-  await setBroker(page, `10.24.10.${host}:1883`);
-  const toast = page.locator("#ideToast");
-  await expect(toast).toHaveText(
-    new RegExp(`^Failed to save MQTT Broker: .*allow_insecure_remote.*remote broker "10\\.24\\.10\\.${host}"`),
-  );
-  await expect(toast).toHaveClass(/visible/);
+  const reason = new RegExp(`^Failed to save MQTT Broker: .*allow_insecure_remote.*remote broker "10\\.24\\.10\\.${host}"`);
+  await saveBrokerWithClock(page, `10.24.10.${host}:1883`, reason);
+  await expect(page.locator("#ideToast")).toHaveClass(/visible/);
 }
 
 // Wrong behaviour caught: an error toast that goes after 3.5 s, as a confirmation does, so that a
 // refusal's reason of about 150 characters cannot be read (checklist G546); one that goes while the
 // pointer rests on it, while it holds the keyboard or while the window is in the background; and one
 // that cannot be closed.
+// The edit no longer races a Settings reload when the clock outruns a runtime status request.
 test("a refused save's reason stays 15 s on its toast, longer while the user is on it, and closes at once", async ({ page }) => {
-  // The page's timers run on Playwright's clock, which stands still from each save on, so that the
-  // test moves the toast's time itself.
+  // Once each toast shows its message, at most 10 ms of its time pass before the steps below measure it.
   await page.clock.install();
   await openIde(page, "code");
   const original = (await ioToml(page)).content;
@@ -393,8 +392,7 @@ test("a refused save's reason stays 15 s on its toast, longer while the user is 
     await page.locator("#themeToggle").click();
 
     // A confirmation still goes after 3.5 s.
-    await setBroker(page, "127.0.0.1:1889");
-    await expect(toast).toHaveText("Saved MQTT Broker");
+    await saveBrokerWithClock(page, "127.0.0.1:1889", "Saved MQTT Broker");
     await page.clock.runFor(3_400);
     await expect(toast).toHaveClass(/visible/);
     await page.clock.runFor(200);
@@ -404,3 +402,23 @@ test("a refused save's reason stays 15 s on its toast, longer while the user is 
     await restoreIoToml(page, original);
   }
 });
+
+/** A long clock step can time out a status poll. Wait for any reconnect and Settings reload
+ * to finish before filling the field, or the new form can replace it before blur. No toast is
+ * measured while it waits, so that wait steps the clock 100 ms at a time, with time for a
+ * reconnect: the page polls every 4 s, each poll with a 2.5 s timeout. */
+async function saveBrokerWithClock(page, value, message) {
+  const poll = (step, read, options = {}) => expect.poll(async () => {
+    await page.clock.runFor(step);
+    return read();
+  }, { intervals: [10], ...options });
+
+  await poll(100, () =>
+    page.evaluate(() => settingsState.loaded && onlineState.connectionState !== "reconnecting"),
+    { timeout: 20_000 },
+  ).toBe(true);
+  await setBroker(page, value);
+  const toast = page.locator("#ideToast");
+  await poll(10, () => toast.textContent()).toMatch(message);
+  await expect(toast).toHaveText(message);
+}

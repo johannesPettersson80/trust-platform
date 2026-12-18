@@ -50,4 +50,14 @@ suite("HMI drawing: text measurement", () => {
     // Optical sizing would change the widths with the size; the HMI keeps the text's shapes.
     assert.match(tokensCss({}), /\.hmi-page \{[^}]*font-optical-sizing: none/);
   });
+
+  test("the drawing keeps the font's own advances, whatever hinting the browser applies", () => {
+    // A browser that hints its text and sets letters only at whole pixels (Chromium with full hinting at a scale
+    // of 1: a headless browser, a desktop window at 100 %) rounds every advance to a pixel. The room-heating
+    // settings note's line "room heating starts and the pump's overrun, are" has 47 letters of 47,338 font units
+    // in all, 47,338 / 2,048 em = 323.6 px at 14 px: it fits the 328 px of a 360 px phone, and the next word, "in",
+    // does not (339.3 px). Drawn with rounded advances the line is 339 px and reaches past the page's margin
+    // (16..355 of 344). `geometricPrecision` keeps the unrounded advances, as measured.
+    assert.match(tokensCss({}), /\.hmi-page \{[^}]*text-rendering: geometricPrecision/);
+  });
 });

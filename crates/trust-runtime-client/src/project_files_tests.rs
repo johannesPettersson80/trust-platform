@@ -41,6 +41,7 @@ fn a_running_runtimes_endpoint_file_gives_its_endpoint_pid_and_token() {
             endpoint: "tcp://127.0.0.1:50123".into(),
             pid: 4242,
             auth_token: Some("T0K3N".into()),
+            cert_sha256: None,
         })
     );
     let shown = format!("{file:?}");
@@ -85,6 +86,28 @@ fn an_endpoint_file_of_another_schema_or_not_json_is_invalid() {
         ),
         other => panic!("an invalid file: {other:?}"),
     }
+}
+
+#[test]
+fn an_endpoint_file_gives_the_certificate_sum_and_passes_over_fields_it_does_not_know() {
+    // Specification 11, 6.8.0b: a runtime at a `tls://` endpoint names its certificate's sum as
+    // `cert_sha256`, and the file keeps schema version 1, whose readers pass over a field they do
+    // not know. Catches a reader that drops the sum, so that a client would connect to the
+    // runtime without pinning it, and a reader that refuses a file for a field it does not know.
+    let sum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let root = project();
+    publish(
+        &root,
+        &format!(
+            r#"{{"schema_version":1,"endpoint":"tls://0.0.0.0:4850","pid":7,"cert_sha256":"{sum}","a_later_field":true}}"#
+        ),
+    );
+    let file = read_endpoint_file(&root)
+        .expect("it reads")
+        .expect("a file");
+    assert_eq!(file.endpoint, "tls://0.0.0.0:4850");
+    assert_eq!(file.cert_sha256.as_deref(), Some(sum));
+    assert_eq!(file.auth_token, None);
 }
 
 #[cfg(unix)]

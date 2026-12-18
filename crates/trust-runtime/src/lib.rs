@@ -43,6 +43,10 @@ pub mod bundle_builder;
 #[cfg(feature = "full")]
 #[path = "host/bundle_template.rs"]
 pub mod bundle_template;
+/// Installing truST's runtime on a Linux computer over SSH (specification 34 TARGET-11).
+#[cfg(feature = "full")]
+#[path = "host/computer_install/mod.rs"]
+pub mod computer_install;
 /// Runtime bundle configuration.
 #[cfg(feature = "full")]
 pub mod config;
@@ -86,6 +90,11 @@ pub mod error {
 #[cfg(feature = "full")]
 #[path = "host/device_link.rs"]
 pub mod device_link;
+/// The EtherNet/IP driver for Logix controllers: cyclic points and the message block
+/// (specification 50).
+#[cfg(feature = "full")]
+#[path = "host/enip/mod.rs"]
+pub mod enip;
 /// Where the reported execution backend came from.
 #[cfg(feature = "full")]
 #[path = "host/execution_backend.rs"]
@@ -174,6 +183,11 @@ pub mod runtime_cloud;
 #[cfg(feature = "full")]
 #[path = "host/runtime_sources.rs"]
 pub mod runtime_sources;
+/// Siemens S7 communication: the connections of `s7.toml` and their cyclic exchange
+/// (specification 51).
+#[cfg(feature = "full")]
+#[path = "host/s7/mod.rs"]
+pub mod s7;
 /// Resource scheduling helpers and clocks.
 #[cfg(feature = "full")]
 pub mod scheduler;
@@ -197,6 +211,11 @@ pub mod setup;
 #[cfg(feature = "full")]
 #[path = "host/simulation.rs"]
 pub mod simulation;
+/// The warning for a socket block's literal address that `runtime.toml` does not allow, for the
+/// build and the language server (specification 49 §8 item 5).
+#[cfg(feature = "full")]
+#[path = "host/socket_literals.rs"]
+pub mod socket_literals;
 /// The value that a variable of a declared type holds as a compiled program starts.
 #[cfg(feature = "full")]
 #[path = "host/starting_values.rs"]

@@ -39,6 +39,8 @@ const FIND_SOURCES: &[&str] = &[
     "gpio_sysfs",
     "ethercat_bus",
     "ethercat_mock",
+    "usb_network",
+    "ssh_identification",
 ];
 
 /// The search sources, in the order of the search's own table.
@@ -53,6 +55,7 @@ const SOURCES: &[&str] = &[
     "serial",
     "usb",
     "bluetooth",
+    "computer",
 ];
 
 /// The reason of the Bluetooth scan in this version of truST.
@@ -577,6 +580,15 @@ fn labels_never_backend_identifiers() {
         view.cards[0].protocols[0].source, "Network discovery",
         "mDNS reads in words"
     );
+    let last = view.cards.len() - 1;
+    assert_eq!(
+        (
+            view.cards[last - 1].protocols[0].source.as_str(),
+            view.cards[last].protocols[0].source.as_str()
+        ),
+        ("USB network", "SSH identification"),
+        "the two ways that only Computers finds a device read in words"
+    );
 }
 
 #[test]
@@ -866,8 +878,9 @@ fn per_source_notes_follow_the_old_pane() {
             ("serial", None, "find"),
             ("usb", None, "find"),
             ("bluetooth", None, "find"),
+            ("computer", Some("USB network, mDNS, SSH at host"), "find"),
         ],
-        "each source has its note of the old pane, and serial, USB and Bluetooth none"
+        "each source has its note of the old pane, serial, USB and Bluetooth none, and Computers the three ways it finds a computer"
     );
 }
 
@@ -972,7 +985,7 @@ fn an_older_runtime_empty_text_claims_no_running_scan() {
     );
     assert_eq!(
         older.sources.len(),
-        10,
+        11,
         "each source still shows its reason"
     );
 
@@ -1050,5 +1063,65 @@ fn an_unknown_source_is_left_out_with_an_update_line() {
     assert_eq!(
         known.update_text, None,
         "a status of known names shows no update line"
+    );
+}
+
+/// A computer that the network of a board on a USB cable found at `address`.
+fn computer_find(address: &str) -> Value {
+    json!({
+        "protocol": "computer",
+        "source": "usb_network",
+        "confidence": "confirmed",
+        "simulated": false,
+        "identity": {
+            "kind": "computer",
+            "name": "BeagleBone Black",
+            "address": address,
+            "ssh": "SSH-2.0-OpenSSH_10.0p2 Debian-5",
+            "via": "usb_network"
+        },
+        "params": { "ssh": format!("{address}:22") },
+        "warnings": []
+    })
+}
+
+#[test]
+fn a_computer_card_offers_no_connection_to_add() {
+    // Specification 11, "Computers" and 25 §2: a computer is found to install truST on over SSH.
+    // No connection of truST uses it, so its card keeps `+ Add` visible and disabled with the reason
+    // that this device has no connection to add yet, as a USB device's card does, and offers
+    // `Ignore`. The card is titled by the computer's name, its protocol reads `Computers`, and the
+    // way it was found reads `USB network`. A wrong implementation offers a connection that no
+    // protocol can make, or titles the card by its ID.
+    let answer = status(
+        "done",
+        json!([found("computer", 1)]),
+        json!([device(
+            "dev:ip:192.168.7.2",
+            &["192.168.7.2"],
+            &[computer_find("192.168.7.2")]
+        )]),
+    );
+    let view = view_of(&answer, &Scan::ThisHost, &ready_cell());
+    assert_eq!(view.cards.len(), 1);
+    let card = &view.cards[0];
+    assert_eq!(card.title, "BeagleBone Black");
+    assert_eq!(card.protocols[0].name, "Computers");
+    assert_eq!(card.protocols[0].source, "USB network");
+    let actions: Vec<(&str, bool, Option<&str>)> = card
+        .actions
+        .iter()
+        .map(|action| (action.id.as_str(), action.enabled, action.reason.as_deref()))
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            (
+                "add",
+                false,
+                Some("This device has no connection to add yet.")
+            ),
+            ("ignore", true, None),
+        ]
     );
 }

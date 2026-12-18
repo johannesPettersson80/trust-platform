@@ -45,15 +45,16 @@ pub(super) fn handle_bytecode_reload(
 }
 
 /// Keeps the program `image` of an online change that committed (specification 34 §11.3): the
-/// project's program store installs it as `program.install` does, so that a start after a stop, or
-/// the next start of the process, runs it, and `program.active` reports it. A state with no
+/// project's program store installs it as a deployment of the program alone, since the change
+/// brings no record, so the project keeps its `runtime.toml` and `io.toml`; a start after a stop,
+/// or the next start of the process, runs it, and `program.active` reports it. A state with no
 /// project folder, the IDE's shell, holds it in memory only. The retained values need no check:
 /// the change migrated them, and a stop saves those of the changed program.
 fn keep_online_change(state: &ControlState, image: &[u8]) -> reload_rules::Kept {
     let Some(root) = state.project_root.as_deref() else {
         return reload_rules::Kept::InMemory;
     };
-    match crate::deployment::program_store::install(root, image) {
+    match crate::deployment::program_store::install(root, Vec::new(), image) {
         Ok(identity) => reload_rules::Kept::Installed(identity),
         Err(error) => reload_rules::Kept::NotInstalled(error.to_string()),
     }

@@ -923,6 +923,9 @@ mod config_refusal_tests;
 #[cfg(test)]
 #[path = "server_settings_file_tests.rs"]
 mod settings_file_tests;
+#[cfg(test)]
+#[path = "server_socket_warnings_tests.rs"]
+mod socket_warnings_tests;
 
 #[cfg(test)]
 mod tests {

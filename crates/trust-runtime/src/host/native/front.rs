@@ -6,20 +6,26 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use smol_str::SmolStr;
-use trust_hir::db::{FileAnalysis, SemanticDatabase};
+use trust_hir::db::{FileAnalysis, FileId, SemanticDatabase};
 use trust_hir::SymbolId;
 use trust_hir::TypeId;
+use trust_runtime_core::sockets::SocketAllowList;
 use trust_syntax::syntax::SyntaxNode;
 
 use super::NativeError;
-use crate::harness::{lower_application_and_frontend, LoweredApplication, SourceFile};
+use crate::harness::{
+    lower_application_and_frontend, LoweredApplication, SourceDiagnostic, SourceFile,
+};
 use crate::io::IoAddress;
+use crate::socket_literals::{self, SocketFile};
 use crate::stdlib::conversions::ConversionProfile;
 
 /// One source file.
 pub(super) struct Source {
     /// The file's label: its path, or `file_<n>` without one.
     pub(super) label: String,
+    /// The file's id in the analysis, by which a symbol names the file that declares it.
+    file_id: FileId,
     /// The syntax tree.
     pub(super) root: SyntaxNode,
     /// What type checking learned of the file's expressions.
@@ -68,7 +74,11 @@ impl Source {
     /// Where `node` is, for a check's issue (specification 11 §6.8.1c): the label, and the line and
     /// the column of its first token, the column counted in UTF-16 code units, both 1-based.
     pub(super) fn place(&self, node: &SyntaxNode) -> super::SourcePlace {
-        let offset = first_token_start(node);
+        self.place_at(first_token_start(node))
+    }
+
+    /// Where the byte `offset` is, counted as `Source::place` counts a node's first token.
+    pub(super) fn place_at(&self, offset: u32) -> super::SourcePlace {
         let (line, _) = self.position(offset);
         let start = line
             .checked_sub(1)
@@ -196,6 +206,7 @@ impl Front {
                     .path
                     .clone()
                     .unwrap_or_else(|| format!("file_{index}")),
+                file_id: *file_id,
                 root: root.clone(),
                 analysis: database.analyze(*file_id),
                 line_starts,
@@ -275,6 +286,46 @@ impl Front {
             }
         }
         ids
+    }
+
+    /// The warnings for the socket blocks' literal addresses that `allow` does not allow
+    /// (specification 49 §8 item 5), each at its call from its first token to its last, file by
+    /// file in the project's order. A project without lists, `allow` none, gets none.
+    pub(super) fn socket_warnings(&self, allow: Option<&SocketAllowList>) -> Vec<SourceDiagnostic> {
+        let Some(allow) = allow else {
+            return Vec::new();
+        };
+        let files: Vec<SocketFile<'_>> = self
+            .sources
+            .iter()
+            .map(|source| SocketFile {
+                name: &source.label,
+                id: source.file_id,
+                root: &source.root,
+                analysis: Some(source.analysis.as_ref()),
+            })
+            .collect();
+        socket_literals::warnings(allow, &files)
+            .into_iter()
+            .filter_map(|warning| {
+                let source = self
+                    .sources
+                    .iter()
+                    .find(|source| source.label == warning.file)?;
+                let start = source.place_at(u32::from(warning.range.start()));
+                let end = source.place_at(u32::from(warning.range.end()));
+                Some(SourceDiagnostic {
+                    file: Some(start.file),
+                    line: start.line,
+                    column: start.column,
+                    end_line: end.line,
+                    end_column: end.column,
+                    code: socket_literals::CODE,
+                    severity: "warning",
+                    message: warning.message,
+                })
+            })
+            .collect()
     }
 }
 

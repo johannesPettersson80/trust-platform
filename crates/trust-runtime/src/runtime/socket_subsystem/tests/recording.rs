@@ -19,7 +19,7 @@ use crate::harness::TestHarness;
 use crate::value::{Duration as PlcTime, Value};
 
 /// The task that runs `Main` as `P1`, every 10 ms, which a replay activates as the trace did.
-const CONFIG: &str = "
+pub(super) const CONFIG: &str = "
 CONFIGURATION Plant
 RESOURCE Probe ON PLC
     TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
@@ -29,7 +29,7 @@ END_CONFIGURATION
 ";
 
 /// The scans of a recording below: room for the bytes to arrive at the network's own pace.
-const RECORDED: u64 = 400;
+pub(super) const RECORDED: u64 = 400;
 
 /// The type of every buffer below, as the image names an anonymous array (IEC 61131-3 Table 11).
 const BUFFER_TYPE: &str = "ARRAY[0..3] OF BYTE";
@@ -210,7 +210,7 @@ fn connected(
 }
 
 /// One scan, 10 ms after the last, which must not fault.
-fn scan(harness: &mut TestHarness) {
+pub(super) fn scan(harness: &mut TestHarness) {
     harness.advance_time(PlcTime::from_millis(10));
     let result = harness.cycle();
     assert!(
@@ -231,7 +231,10 @@ fn seen(harness: &TestHarness) -> u32 {
 /// The recording of [`RECORDED`] scans of `harness`, `step` called before each with its index: it
 /// says whether the scan waits for the network, and a scan that waits comes 25 ms of real time
 /// after the call, the others at once.
-fn recording(harness: &mut TestHarness, mut step: impl FnMut(&TestHarness, u64) -> bool) -> Trace {
+pub(super) fn recording(
+    harness: &mut TestHarness,
+    mut step: impl FnMut(&TestHarness, u64) -> bool,
+) -> Trace {
     let traces = record_cycles(harness.runtime_mut(), RECORDED);
     for index in 0..RECORDED {
         if step(harness, index) {
@@ -243,7 +246,7 @@ fn recording(harness: &mut TestHarness, mut step: impl FnMut(&TestHarness, u64) 
 }
 
 /// Each change of `trace`, with the index of its cycle.
-fn changes(trace: &Trace) -> Vec<(usize, Change)> {
+pub(super) fn changes(trace: &Trace) -> Vec<(usize, Change)> {
     trace
         .cycles
         .iter()
@@ -283,7 +286,10 @@ fn received(block: &str, count: u32) -> Change {
 }
 
 /// The report of a replay of `trace` in a build of `source` that may connect nowhere.
-fn replayed(source: &str, trace: &Trace) -> trust_runtime_services::simulator_replay::ReplayReport {
+pub(super) fn replayed(
+    source: &str,
+    trace: &Trace,
+) -> trust_runtime_services::simulator_replay::ReplayReport {
     let mut replayer =
         TestHarness::from_sources(&[ALARM, COMM, source]).expect("the program builds");
     replayer

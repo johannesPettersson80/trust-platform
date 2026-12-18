@@ -3,7 +3,7 @@ import * as vscode from "vscode";
 import { getTrustConfiguration } from "../configuration";
 import { setControlAuthToken } from "../runtimeAuth";
 import { getRuntimeLabels, storeRuntimeLabels } from "../runtimeLabels";
-import { presentCanvasReply, requestCanvasAct } from "./canvasCommands";
+import { presentCanvasReply, requestCanvasAct, type CanvasReply } from "./canvasCommands";
 import { offlineFleetRuntimeAdd } from "./offlineComm";
 
 export interface FleetActionDependencies {
@@ -24,15 +24,12 @@ export class NetworkCanvasFleetActions {
   async addHost(message: Record<string, unknown>): Promise<void> {
     const authToken =
       typeof message.authToken === "string" ? message.authToken.trim() : "";
-    const config = trustConfig();
-    const reply = await requestCanvasAct("add_host", {
-      label: typeof message.label === "string" ? message.label : "",
-      endpoint_labels: getRuntimeLabels(),
-      endpoint: typeof message.endpoint === "string" ? message.endpoint : "",
-      fleet_endpoints: config.get<string[]>("runtime.fleetEndpoints", []) ?? [],
-      token: authToken.length > 0,
-    });
-    const added = isRecord(reply.result) ? reply.result : undefined;
+    const reply = await requestAddHost(
+      typeof message.endpoint === "string" ? message.endpoint : "",
+      authToken.length > 0,
+      typeof message.label === "string" ? message.label : ""
+    );
+    const added = addedHost(reply);
     const endpoint = typeof added?.endpoint === "string" ? added.endpoint : undefined;
     if (endpoint) {
       if (authToken) {
@@ -44,13 +41,7 @@ export class NetworkCanvasFleetActions {
       if (typeof added?.focus === "string") {
         this.dependencies.focusEndpoint(added.focus);
       }
-      if (added?.already !== true && Array.isArray(added?.fleet_endpoints)) {
-        await config.update(
-          "runtime.fleetEndpoints",
-          added.fleet_endpoints,
-          configurationTarget()
-        );
-      }
+      await writeFleetEndpoints(added);
     }
     await presentCanvasReply(reply);
     if (reply.refresh) {
@@ -84,26 +75,53 @@ export class NetworkCanvasFleetActions {
       );
       return;
     }
-    // The new runtime joins the fleet by the rule of `add_host` (specification 25 §5.2): Rust gives
-    // the fleet's endpoints with it, and an endpoint already there is not added twice.
-    const config = trustConfig();
-    const reply = await requestCanvasAct("add_host", {
-      endpoint: result.control_endpoint,
-      fleet_endpoints: config.get<string[]>("runtime.fleetEndpoints", []) ?? [],
-      token: false,
-    });
-    const added = isRecord(reply.result) ? reply.result : undefined;
-    if (added?.already !== true && Array.isArray(added?.fleet_endpoints)) {
-      await config.update(
-        "runtime.fleetEndpoints",
-        added.fleet_endpoints,
-        configurationTarget()
-      );
-    }
+    await joinFleet(result.control_endpoint, false);
     await vscode.window.showInformationMessage(
       `Created runtime "${result.name}" at ${result.path} (${result.control_endpoint}). Start it to see it on the canvas.`
     );
     await this.dependencies.refresh();
+  }
+}
+
+/**
+ * An endpoint joins the fleet by the rule of `add_host` (specification 25 §5.2): Rust gives the fleet's endpoints with
+ * it, and an endpoint already there is not added twice. `token` says that a token goes with the endpoint, so that
+ * Rust does not ask the canvas to focus its node. Answers Rust's reply, whose notice the caller shows.
+ */
+export async function joinFleet(endpoint: string, token: boolean): Promise<CanvasReply> {
+  const reply = await requestAddHost(endpoint, token);
+  await writeFleetEndpoints(addedHost(reply));
+  return reply;
+}
+
+/**
+ * Asks `add_host` to add `endpoint` to the fleet that the setting holds. With the name typed for the runtime, `label`,
+ * the request carries the workspace's saved runtime names, which the reply hands back with that name (specification 25
+ * §5.1, §5.2).
+ */
+async function requestAddHost(endpoint: string, token: boolean, label?: string): Promise<CanvasReply> {
+  const names = label === undefined ? {} : { label, endpoint_labels: getRuntimeLabels() };
+  return requestCanvasAct("add_host", {
+    ...names,
+    endpoint,
+    fleet_endpoints: trustConfig().get<string[]>("runtime.fleetEndpoints", []) ?? [],
+    token,
+  });
+}
+
+/** What `add_host` answered when it named the endpoint. */
+function addedHost(reply: CanvasReply): Record<string, unknown> | undefined {
+  return isRecord(reply.result) ? reply.result : undefined;
+}
+
+/** Writes the fleet's endpoints that `add_host` answered, unless the fleet held the endpoint already. */
+async function writeFleetEndpoints(added: Record<string, unknown> | undefined): Promise<void> {
+  if (added?.already !== true && Array.isArray(added?.fleet_endpoints)) {
+    await trustConfig().update(
+      "runtime.fleetEndpoints",
+      added.fleet_endpoints,
+      configurationTarget()
+    );
   }
 }
 

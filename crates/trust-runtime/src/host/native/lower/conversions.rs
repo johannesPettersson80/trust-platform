@@ -241,6 +241,8 @@ impl Lowerer<'_, '_> {
         } else {
             return Err(self.unsupported(node, format!("{name}: {} to {}", src.name(), dst.name())));
         };
+        // A conversion into an address-width type goes on into 32 bits on a 32-bit target.
+        let converted = self.address_conversion(name, value, src, converted);
         Ok(Called::Scalar(converted))
     }
 

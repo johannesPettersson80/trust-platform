@@ -173,9 +173,9 @@
 
   // src/hmiBuilder/display/valuePaintQueue.ts
   var ValuePaintQueue = class {
-    constructor(schedule, paint, perFrame = 96) {
+    constructor(schedule, paint2, perFrame = 96) {
       this.schedule = schedule;
-      this.paint = paint;
+      this.paint = paint2;
       this.perFrame = perFrame;
       this.pending = /* @__PURE__ */ new Map();
       this.scheduled = false;
@@ -345,8 +345,10 @@
       const label = annunciating.length === 0 ? say("No alarms") : annunciating.length === 1 ? say("1 alarm") : say("{count} alarms", { count: annunciating.length });
       area.count.replaceChildren(
         ...top ? [markOf(document2, painting, top)] : [],
-        spanOf(document2, "hmi-alarm-label", label)
+        spanOf(document2, "hmi-alarm-label", label),
+        ...annunciating.length > 0 ? [numberOf(document2, annunciating.length)] : []
       );
+      flag(area.count, "data-count", annunciating.length > 0 ? String(annunciating.length) : void 0);
       flag(area.count, "data-priority", top);
       flag(area.count, "data-blink", !stale && (summary?.unacknowledged ?? 0) > 0 ? "true" : void 0);
       flag(area.count, "data-stale", stale ? "true" : void 0);
@@ -377,6 +379,11 @@
     mark.className = "hmi-alarm-mark";
     mark.innerHTML = painting.mark(priority);
     return mark;
+  }
+  function numberOf(document2, count) {
+    const number = spanOf(document2, "hmi-alarm-number", String(count));
+    number.setAttribute("aria-hidden", "true");
+    return number;
   }
   function spanOf(document2, className, content) {
     const span = document2.createElement("span");
@@ -459,6 +466,9 @@
     tank: "M5 5a7 2 0 0 1 14 0v14a7 2 0 0 1-14 0z M5 13a7 2 0 0 0 14 0",
     // The language button's globe (§14.5).
     globe: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M3 12h18 M12 3a14 14 0 0 1 0 18 M12 3a14 14 0 0 0 0 18",
+    // The menu button of a phone display (§4 item 11): three lines, and a cross while it is open.
+    menu: "M4 6h16 M4 12h16 M4 18h16",
+    close: "M6 6l12 12 M18 6L6 18",
     motor: "M4 7h12v10H4z M16 10h4v4h-4 M7 4v3 M13 4v3",
     heat: "M12 3c3 4 5 6 5 10a5 5 0 0 1-10 0c0-2 1-4 2-5 0 2 1 3 2 3 0-3 0-5 1-8z",
     flow: "M3 9c3-3 6 3 9 0s6 3 9 0 M3 15c3-3 6 3 9 0s6 3 9 0",
@@ -487,11 +497,124 @@
     return svg;
   }
 
+  // src/hmiBuilder/display/shell.ts
+  var TOP_BAR_HEIGHT = 56;
+  var SIDE_BAR_WIDTH = 232;
+  var TABS_HEIGHT = 48;
+  var PHONE_BELOW = 600;
+  var PHONE_SHORTER = 480;
+  var PHONE_QUERY = `(max-width: ${PHONE_BELOW - 0.02}px), (max-height: ${PHONE_SHORTER - 0.02}px)`;
+  function isPhone(view) {
+    return view?.matchMedia?.(PHONE_QUERY).matches ?? false;
+  }
+
+  // src/hmiBuilder/display/menu.ts
+  var MENU_CSS = `
+.hmi-menu-button, .hmi-menubar, .hmi-scrim, .hmi-menu-pages { display: none; }
+.hmi-menu { display: contents; }
+@media ${PHONE_QUERY} {
+  .hmi-menubar { display: flex; align-items: center; flex: none; box-sizing: border-box; height: ${TOP_BAR_HEIGHT}px; padding: 0 8px; background: var(--hmi-surface); border-bottom: 1px solid var(--hmi-border); }
+  .hmi-menu-button { font: 600 14px var(--hmi-font); display: inline-flex; align-items: center; justify-content: center; grid-column: 1; grid-row: 1; justify-self: start; box-sizing: border-box; width: 44px; height: 44px; padding: 0; border-radius: 22px; border: 1px solid var(--hmi-border); background: transparent; color: var(--hmi-text); cursor: pointer; }
+  .hmi-menu-button[aria-expanded="true"] { background: var(--hmi-raised); }
+  .hmi-menu { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: 8px; position: absolute; z-index: 6; top: ${TOP_BAR_HEIGHT}px; bottom: 0; left: 0; box-sizing: border-box; width: min(320px, calc(100% - 48px)); overflow-y: auto; overscroll-behavior: contain; padding: 12px 10px 16px; background: var(--hmi-surface); border-right: 1px solid var(--hmi-border); box-shadow: 12px 0 40px rgba(0, 0, 0, 0.4); }
+  .hmi-frame:not([data-menu="open"]) .hmi-menu { visibility: hidden; }
+  .hmi-menu > * { grid-column: 1 / -1; min-width: 0; }
+  .hmi-menu-pages { display: flex; flex-direction: column; gap: 2px; padding-bottom: 10px; margin-bottom: 2px; border-bottom: 1px solid var(--hmi-border); }
+  .hmi-menu .hmi-clock { padding: 4px 12px; }
+  .hmi-menu > .hmi-language { grid-column: 1; }
+  .hmi-menu .hmi-language-button { box-sizing: border-box; width: 100%; justify-content: flex-start; }
+  .hmi-menu > .hmi-theme-switch { justify-self: start; box-sizing: border-box; width: auto; display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; }
+  .hmi-menu > .hmi-theme-switch::after { content: attr(aria-label); font: 600 14px var(--hmi-font); }
+  .hmi-menu > .hmi-language + .hmi-theme-switch { grid-column: 2; }
+  .hmi-menu .hmi-session { max-width: 100%; box-sizing: border-box; }
+  .hmi-menu .hmi-user { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hmi-scrim { display: none; position: absolute; z-index: 5; inset: ${TOP_BAR_HEIGHT}px 0 0 0; background: rgba(0, 0, 0, 0.5); }
+  .hmi-frame[data-menu="open"] .hmi-scrim { display: block; }
+  .hmi-frame[data-menu="open"] .hmi-main { isolation: isolate; }
+}
+`;
+  var built = 0;
+  function buildMenu(document2, pages) {
+    const drawer = document2.createElement("div");
+    drawer.className = "hmi-menu";
+    drawer.id = `hmi-menu-${built += 1}`;
+    drawer.setAttribute("data-part", "menu");
+    if (pages) drawer.append(pages);
+    const button2 = document2.createElement("button");
+    button2.type = "button";
+    button2.className = "hmi-menu-button";
+    button2.setAttribute("data-action", "menu");
+    button2.setAttribute("aria-label", say("Menu"));
+    button2.setAttribute("aria-expanded", "false");
+    button2.setAttribute("aria-controls", drawer.id);
+    showIcon(button2, false);
+    return { button: button2, drawer };
+  }
+  function showIcon(button2, open) {
+    const drawn = icon(button2.ownerDocument, open ? "close" : "menu");
+    if (drawn) button2.replaceChildren(drawn);
+  }
+  function wireMenu(menu, parts, signal) {
+    const { button: button2, drawer } = menu;
+    const { frame, main } = parts;
+    const document2 = frame.ownerDocument;
+    const scrim = document2.createElement("div");
+    scrim.className = "hmi-scrim";
+    scrim.setAttribute("data-part", "menu-scrim");
+    frame.append(scrim);
+    const isOpen = () => frame.getAttribute("data-menu") === "open";
+    const show = (open2) => {
+      if (open2) frame.setAttribute("data-menu", "open");
+      else frame.removeAttribute("data-menu");
+      button2.setAttribute("aria-expanded", String(open2));
+      main.toggleAttribute("inert", open2);
+      showIcon(button2, open2);
+    };
+    const open = () => {
+      show(true);
+      const first = drawer.querySelector('a[aria-current="page"]') ?? drawer.querySelector("a[href], button");
+      first?.focus({ preventScroll: true });
+    };
+    const close = (refocus) => {
+      if (!isOpen()) return;
+      show(false);
+      if (refocus) button2.focus({ preventScroll: true });
+    };
+    button2.addEventListener("click", () => isOpen() ? close(true) : open());
+    drawer.addEventListener("click", (event) => {
+      if (event.target?.closest?.("a[href]")) close(false);
+    });
+    const outside = (event) => {
+      const path = event.composedPath();
+      if (isOpen() && !path.includes(drawer) && !path.includes(button2)) close(false);
+    };
+    const escape = (event) => {
+      if (event.key === "Escape" && !event.defaultPrevented && isOpen()) close(true);
+    };
+    const phone = document2.defaultView?.matchMedia?.(PHONE_QUERY);
+    const widened = () => {
+      if (!phone?.matches) close(false);
+    };
+    document2.addEventListener("click", outside);
+    document2.addEventListener("keydown", escape);
+    phone?.addEventListener?.("change", widened);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        document2.removeEventListener("click", outside);
+        document2.removeEventListener("keydown", escape);
+        phone?.removeEventListener?.("change", widened);
+      },
+      { once: true }
+    );
+  }
+
   // src/hmiBuilder/display/frame.ts
   var FRAME_CSS = `
 .hmi-frame { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--hmi-page); }
-.hmi-topbar { box-sizing: border-box; height: 56px; flex: none; display: flex; align-items: center; gap: 18px; padding: 0 18px; background: var(--hmi-surface); border-bottom: 1px solid var(--hmi-border); font: 500 14px var(--hmi-font); color: var(--hmi-text); }
-.hmi-topbar .hmi-brand { display: flex; align-items: center; gap: 10px; font: 650 17px var(--hmi-font); letter-spacing: -0.2px; white-space: nowrap; }
+.hmi-topbar { box-sizing: border-box; height: ${TOP_BAR_HEIGHT}px; flex: none; display: flex; align-items: center; gap: 18px; padding: 0 18px; background: var(--hmi-surface); border-bottom: 1px solid var(--hmi-border); font: 500 14px var(--hmi-font); color: var(--hmi-text); }
+.hmi-heading { display: contents; }
+.hmi-topbar .hmi-brand { order: -2; display: flex; align-items: center; gap: 10px; font: 650 17px var(--hmi-font); letter-spacing: -0.2px; white-space: nowrap; }
 .hmi-topbar .hmi-brand img { height: 30px; width: auto; }
 .hmi-topbar .hmi-page-title { flex: 1; text-align: center; color: var(--hmi-muted); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hmi-topbar .hmi-spacer { flex: 1; }
@@ -520,33 +643,67 @@
 .hmi-topbar .hmi-alarm-silence[hidden] { display: none; }
 .hmi-topbar .hmi-theme-switch { flex: none; width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--hmi-border); background: transparent; color: var(--hmi-text); font-size: 17px; line-height: 1; cursor: pointer; }
 .hmi-topbar .hmi-alarm-mark { display: inline-flex; flex: none; }
-.hmi-simulation { flex: none; display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--hmi-accent-3); background: color-mix(in srgb, var(--hmi-accent-3) 18%, transparent); color: var(--hmi-text); font: 750 12px var(--hmi-font); letter-spacing: 0.6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hmi-topbar .hmi-alarm-number { display: none; }
+.hmi-simulation { order: -1; flex: none; display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--hmi-accent-3); background: color-mix(in srgb, var(--hmi-accent-3) 18%, transparent); color: var(--hmi-text); font: 750 12px var(--hmi-font); letter-spacing: 0.6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hmi-simulation[hidden] { display: none; }
 .hmi-simulation::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--hmi-accent-3); }
 @media (max-width: 720px) { .hmi-simulation { gap: 6px; height: 28px; padding: 0 9px; font-size: 11px; } }
 
 .hmi-session.hmi-session.hmi-session-inline { position: static; box-shadow: none; padding: 3px 4px 3px 12px; }
 .hmi-body { flex: 1; display: flex; min-height: 0; }
-.hmi-side { box-sizing: border-box; width: 232px; flex: none; overflow-y: auto; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; background: var(--hmi-surface); border-right: 1px solid var(--hmi-border); }
+.hmi-side { box-sizing: border-box; width: ${SIDE_BAR_WIDTH}px; flex: none; overflow-y: auto; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; background: var(--hmi-surface); border-right: 1px solid var(--hmi-border); }
 .hmi-side[data-position="right"] { order: 2; border-right: none; border-left: 1px solid var(--hmi-border); }
-.hmi-side .hmi-group { margin: 14px 12px 6px; font: 650 11px var(--hmi-font); letter-spacing: 0.8px; text-transform: uppercase; color: var(--hmi-muted); }
+.hmi-side .hmi-group, .hmi-menu-pages .hmi-group { margin: 14px 12px 6px; font: 650 11px var(--hmi-font); letter-spacing: 0.8px; text-transform: uppercase; color: var(--hmi-muted); }
 .hmi-nav-item { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 10px; text-decoration: none; font: 550 15px var(--hmi-font); color: var(--hmi-muted); }
 .hmi-nav-item:hover { background: var(--hmi-raised); color: var(--hmi-text); }
 .hmi-nav-item[aria-current="page"] { background: color-mix(in srgb, var(--hmi-accent) 14%, transparent); color: var(--hmi-accent); font-weight: 700; box-shadow: inset 3px 0 0 var(--hmi-accent); }
-.hmi-tabs { box-sizing: border-box; height: 48px; flex: none; display: flex; align-items: stretch; gap: 4px; padding: 0 12px; background: var(--hmi-surface); border-bottom: 1px solid var(--hmi-border); overflow-x: auto; }
+.hmi-tabs { box-sizing: border-box; height: ${TABS_HEIGHT}px; flex: none; display: flex; align-items: stretch; gap: 4px; padding: 0 12px; background: var(--hmi-surface); border-bottom: 1px solid var(--hmi-border); overflow-x: auto; }
 .hmi-tabs .hmi-nav-item { border-radius: 0; box-shadow: none; min-height: 0; }
 .hmi-tabs .hmi-nav-item[aria-current="page"] { background: transparent; box-shadow: inset 0 -3px 0 var(--hmi-accent); }
 .hmi-tabs .hmi-divider { width: 1px; margin: 12px 6px; background: var(--hmi-border); }
 .hmi-main { flex: 1; min-width: 0; min-height: 0; position: relative; }
-`;
+
+/* The phone display (\xA74 item 11): the side bar and the tabs are not shown; the top bar is a row of the
+   title, the alarm counter and Silence, with the simulation badge, the newest alarm and the note on
+   hidden alarms in rows under it; its clock, language button, day or night button and session are in
+   the menu's drawer. */
+@media ${PHONE_QUERY} {
+  .hmi-side, .hmi-tabs { display: none; }
+  .hmi-topbar { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto auto; grid-template-rows: ${TOP_BAR_HEIGHT}px; grid-auto-rows: auto; align-items: center; gap: 0; height: auto; padding: 0 8px; }
+  .hmi-heading { display: flex; flex-direction: column; justify-content: center; grid-column: 2; grid-row: 1; min-width: 0; }
+  .hmi-topbar .hmi-brand { order: 0; min-width: 0; font-size: 16px; line-height: 20px; }
+  .hmi-topbar .hmi-brand img { height: 24px; }
+  .hmi-topbar .hmi-brand span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .hmi-topbar .hmi-page-title { flex: none; text-align: left; font-size: 13px; line-height: 16px; }
+  .hmi-topbar .hmi-spacer { display: none; }
+  .hmi-simulation { order: 0; grid-column: 2 / -1; grid-row: 2; justify-self: start; margin-bottom: 8px; }
+  .hmi-topbar .hmi-alarms { display: contents; }
+  .hmi-topbar .hmi-alarm-count { grid-column: 3; grid-row: 1; gap: 6px; padding: 4px 10px; }
+  .hmi-topbar .hmi-alarm-count[data-count] .hmi-alarm-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .hmi-topbar .hmi-alarm-count[data-count] .hmi-alarm-number { display: inline; }
+  .hmi-topbar .hmi-alarm-silence { grid-column: 4; grid-row: 1; margin-left: 8px; }
+  .hmi-topbar .hmi-alarm-newest { grid-column: 2 / -1; grid-row: 3; max-width: none; padding-bottom: 8px; }
+  .hmi-topbar .hmi-alarm-hidden { grid-column: 2 / -1; grid-row: 4; padding-bottom: 8px; }
+  .hmi-topbar .hmi-alarm-newest:empty, .hmi-topbar .hmi-alarm-hidden:empty { display: none; }
+  .hmi-language-menu { left: 8px !important; right: 8px !important; min-width: 0; max-height: var(--hmi-language-room, 70vh); overflow-y: auto; }
+  .hmi-corner { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100vw - 32px); }
+}
+${MENU_CSS}`;
   function buildFrame(container, data, pageName, pageTitle, language2, asset = assetUrl, signal) {
     const document2 = container.ownerDocument;
     const frame = document2.createElement("div");
     frame.className = "hmi-frame";
     const topBar = data.screen?.top_bar;
     if (topBar) container.classList.add("hmi-with-top-bar");
-    const bar = topBar ? buildTopBar(document2, topBar, pageTitle, language2, container, asset, signal) : void 0;
+    const menu = buildMenu(document2, buildNavigation(document2, data, pageName, true));
+    const bar = topBar ? buildTopBar(document2, topBar, pageTitle, menu, language2, container, asset, signal) : void 0;
     if (bar) frame.append(bar.element);
+    else if (menu.drawer.firstChild) {
+      const strip = document2.createElement("div");
+      strip.className = "hmi-menubar";
+      strip.append(menu.button, menu.drawer);
+      frame.append(strip);
+    }
     const body = document2.createElement("div");
     body.className = "hmi-body";
     const main = document2.createElement("main");
@@ -565,16 +722,18 @@
       frame.append(corner);
     }
     container.append(frame);
+    if (bar || menu.drawer.firstChild) wireMenu(menu, { frame, main }, signal);
     const clock = bar?.clock;
     const tick = (nowMs) => {
       if (clock) clock.textContent = timeOfDay(nowMs);
     };
     return { main, sessionSlot: bar?.sessionSlot, tick, alarms: bar?.alarms, topBar: bar?.element, simulation };
   }
-  function buildTopBar(document2, model, pageTitle, language2, layer, asset = assetUrl, signal) {
+  function buildTopBar(document2, model, pageTitle, menu, language2, layer, asset = assetUrl, signal) {
     const bar = document2.createElement("header");
     bar.className = "hmi-topbar";
     bar.setAttribute("data-part", "top-bar");
+    bar.append(menu.button);
     const brand = document2.createElement("div");
     brand.className = "hmi-brand";
     if (model.logo) {
@@ -586,20 +745,23 @@
     const title = document2.createElement("span");
     title.textContent = translate(model.title);
     brand.append(title);
-    bar.append(brand);
-    const simulation = buildSimulation(document2);
-    bar.append(simulation);
+    const heading = document2.createElement("div");
+    heading.className = "hmi-heading";
+    heading.append(brand);
     if (model.page_title) {
       const page = document2.createElement("div");
       page.className = "hmi-page-title";
       page.setAttribute("data-part", "page-title");
       page.textContent = pageTitle;
-      bar.append(page);
+      heading.append(page);
     } else {
       const spacer = document2.createElement("div");
       spacer.className = "hmi-spacer";
-      bar.append(spacer);
+      heading.append(spacer);
     }
+    bar.append(heading);
+    const simulation = buildSimulation(document2);
+    bar.append(simulation);
     let alarms;
     if (model.alarms) {
       const area = document2.createElement("div");
@@ -633,12 +795,13 @@
       clock = document2.createElement("div");
       clock.className = "hmi-clock";
       clock.setAttribute("data-part", "clock");
-      bar.append(clock);
+      menu.drawer.append(clock);
     }
-    if (language2 && layer) bar.append(buildLanguage(document2, language2, layer, signal));
+    if (language2 && layer) menu.drawer.append(buildLanguage(document2, language2, layer, signal));
     const sessionSlot = document2.createElement("div");
     sessionSlot.className = "hmi-session-slot";
-    bar.append(sessionSlot);
+    menu.drawer.append(sessionSlot);
+    bar.append(menu.drawer);
     return { element: bar, clock, sessionSlot, alarms, simulation };
   }
   function buildSimulation(document2) {
@@ -712,6 +875,10 @@
         const width = document2.defaultView?.innerWidth ?? at.right;
         menu.style.top = `${Math.round(at.bottom + 6)}px`;
         menu.style.right = `${Math.max(8, Math.round(width - at.right))}px`;
+        menu.style.setProperty(
+          "--hmi-language-room",
+          `${Math.max(88, (document2.defaultView?.innerHeight ?? 0) - at.bottom - 14)}px`
+        );
       }
       menu.hidden = !open;
       button2.setAttribute("aria-expanded", String(open));
@@ -722,7 +889,9 @@
       if (!menu.hidden && target && !menu.contains(target) && !button2.contains(target)) show(false);
     };
     const escape = (event) => {
-      if (event.key === "Escape" && !menu.hidden) show(false);
+      if (event.key !== "Escape" || menu.hidden) return;
+      event.preventDefault();
+      show(false);
     };
     document2.addEventListener("click", outside);
     document2.addEventListener("keydown", escape);
@@ -738,34 +907,37 @@
     layer.append(menu);
     return box;
   }
-  function buildNavigation(document2, data, pageName) {
+  function buildNavigation(document2, data, pageName, drawer = false) {
     const style = data.screen?.navigation?.style ?? "side";
     const entries = data.navigation ?? [];
     if (style === "none" || entries.length < 2) return void 0;
     const ordered = [...entries.filter((entry) => !entry.group), ...entries.filter((entry) => entry.group)];
+    const form = drawer ? "side" : style;
     const navigation = document2.createElement("nav");
-    navigation.className = style === "tabs" ? "hmi-tabs" : "hmi-side";
-    navigation.setAttribute("data-part", "navigation");
-    navigation.setAttribute("data-style", style);
-    navigation.setAttribute("data-position", data.screen?.navigation?.position ?? "left");
+    navigation.className = drawer ? "hmi-menu-pages" : form === "tabs" ? "hmi-tabs" : "hmi-side";
+    navigation.setAttribute("data-part", drawer ? "menu-pages" : "navigation");
+    if (!drawer) {
+      navigation.setAttribute("data-style", style);
+      navigation.setAttribute("data-position", data.screen?.navigation?.position ?? "left");
+    }
     navigation.setAttribute("aria-label", say("Pages"));
     let group;
     for (const entry of ordered) {
       if (entry.group !== group) {
         group = entry.group;
-        navigation.append(groupMark(document2, style, group));
+        navigation.append(groupMark(document2, form, group, drawer));
       }
       navigation.append(link(document2, entry, entry.name === pageName));
     }
     return navigation;
   }
-  function groupMark(document2, style, group) {
+  function groupMark(document2, style, group, drawer) {
     const mark = document2.createElement("div");
     if (style === "tabs") {
       mark.className = "hmi-divider";
     } else {
       mark.className = "hmi-group";
-      mark.setAttribute("data-part", "group");
+      mark.setAttribute("data-part", drawer ? "menu-group" : "group");
       mark.textContent = group !== void 0 ? translate(group) : "";
     }
     return mark;
@@ -899,6 +1071,25 @@
     }
   }
 
+  // src/hmiBuilder/drawing/svg.ts
+  function el(tag, attrs = {}, children = []) {
+    const clean = {};
+    for (const [name, value] of Object.entries(attrs)) {
+      if (value !== void 0) clean[name] = String(value);
+    }
+    return { tag, attrs: clean, children };
+  }
+  function text(content, attrs = {}) {
+    return { ...el("text", attrs), text: content };
+  }
+
+  // src/hmiBuilder/drawing/parts.ts
+  var UNKNOWN_HATCH = "hmi-unknown-hatch";
+  var ACCENT_UP = "url(#hmi-accent-y)";
+  function token(name) {
+    return `var(--hmi-${name})`;
+  }
+
   // src/hmiBuilder/drawing/alarms.ts
   var NAMES = { high: "High", medium: "Medium", low: "Low" };
   function alarmPriority(value) {
@@ -913,9 +1104,9 @@
     ClearedUnacknowledged: "Cleared, unacknowledged",
     Normal: "Normal"
   };
-  function stateName(state) {
-    const word = STATES[state];
-    return word ? say(word) : state;
+  function stateName(state5) {
+    const word = STATES[state5];
+    return word ? say(word) : state5;
   }
   var HIDDEN = { shelved: "Shelved", suppressed: "Suppressed", out_of_service: "Out of service" };
   function rowStateName(row, tab) {
@@ -955,6 +1146,12 @@
     if (status === "true" || status === "good") return value;
     if (status === "uncertain") return { ...value, state: "estimated" };
     return { ...value, state: "unknown" };
+  }
+  function isOn(value) {
+    if (typeof value === "boolean") return value;
+    if (typeof value === "number") return value !== 0;
+    if (typeof value === "string") return !["", "0", "false", "off"].includes(value.trim().toLowerCase());
+    return false;
   }
 
   // src/hmiBuilder/drawing/components/trend.ts
@@ -1166,6 +1363,10 @@
 .hmi-trend-expanded .hmi-trend-surface { width: 100%; height: 100%; }
 .hmi-trend-expanded .hmi-trend-surface > svg { width: 100%; height: 100%; }
 .hmi-trend-expanded .hmi-trend-close { position: absolute; top: 20px; right: 24px; z-index: 1; width: 40px; height: 40px; border-radius: 20px; border: 1px solid var(--hmi-border); background: var(--hmi-raised); color: var(--hmi-text); font: 600 18px var(--hmi-font); cursor: pointer; }
+@media ${PHONE_QUERY} {
+  .hmi-trend-expanded { padding: 60px 8px 8px; }
+  .hmi-trend-expanded .hmi-trend-close { top: 8px; right: 8px; width: 44px; height: 44px; }
+}
 `;
 
   // src/hmiBuilder/display/motionLayer.ts
@@ -1199,12 +1400,12 @@
     /** After each drawing of the page: an element for each turning part, the stopped ones given back. */
     sync() {
       const page = this.surface.querySelector("svg.hmi-page");
-      const turning = new Set(page ? Array.from(page.querySelectorAll(TURNING)) : []);
+      const turning2 = new Set(page ? Array.from(page.querySelectorAll(TURNING)) : []);
       for (const [part, lifted] of this.lifted) {
-        if (turning.has(part) && part.isConnected) continue;
+        if (turning2.has(part) && part.isConnected) continue;
         this.giveBack(part, lifted);
       }
-      for (const part of turning) {
+      for (const part of turning2) {
         const place = placeOf(part);
         const known = this.lifted.get(part);
         if (known && known.place === place) {
@@ -1262,9 +1463,9 @@
     return transforms.join("|");
   }
   function copyDrawing(element2, part) {
-    const turned = element2.firstElementChild;
-    if (!turned) return;
-    turned.replaceChildren(...Array.from(part.childNodes, (node) => node.cloneNode(true)));
+    const turned2 = element2.firstElementChild;
+    if (!turned2) return;
+    turned2.replaceChildren(...Array.from(part.childNodes, (node) => node.cloneNode(true)));
   }
   function position(element2, part, { box, matrix: m }) {
     const centreX = box.x + box.width / 2;
@@ -1282,10 +1483,10 @@
     element2.style.height = `${round(height)}px`;
     const delay = /animation-delay:\s*([^;]+)/.exec(part.getAttribute("style") ?? "")?.[1]?.trim();
     if (delay) element2.style.animationDelay = delay;
-    const turned = element2.firstElementChild;
-    if (!turned) return;
-    if (Math.abs(angle) > 0.01) turned.setAttribute("transform", `rotate(${round(angle)} ${centreX} ${centreY})`);
-    else turned.removeAttribute("transform");
+    const turned2 = element2.firstElementChild;
+    if (!turned2) return;
+    if (Math.abs(angle) > 0.01) turned2.setAttribute("transform", `rotate(${round(angle)} ${centreX} ${centreY})`);
+    else turned2.removeAttribute("transform");
   }
   function round(value) {
     return Math.round(value * 100) / 100;
@@ -1323,10 +1524,10 @@
     return void 0;
   }
   var EquipmentFocus = class {
-    constructor(host2, redraw) {
+    constructor(host2, redraw, id) {
       this.host = host2;
+      this.id = id;
       this.scrolled = false;
-      this.id = new URLSearchParams(host2.location.search ?? "").get("focus");
       this.expires = host2.now() + 5e3;
       if (this.id) host2.later(5e3, redraw);
     }
@@ -1354,6 +1555,80 @@
     if (outcome !== "refused") return said;
     if (said === "" || said.toLowerCase() === NOT_ACCEPTED) return say("Not accepted");
     return say("Not accepted: {reason}", { reason: tabled(said) });
+  }
+
+  // src/hmiBuilder/drawing/wrap.ts
+  function wrapLines(content, width, size, weight) {
+    const lines = [];
+    let line = "";
+    for (const word of content.split(" ").filter((part) => part.length > 0)) {
+      const joined2 = line ? `${line} ${word}` : word;
+      if (textWidth(joined2, size, weight) <= width) {
+        line = joined2;
+        continue;
+      }
+      if (line) lines.push(line);
+      let letters = Array.from(word);
+      while (letters.length > 1 && textWidth(letters.join(""), size, weight) > width) {
+        let fit = 1;
+        while (fit < letters.length - 1 && textWidth(letters.slice(0, fit + 1).join(""), size, weight) <= width) fit += 1;
+        lines.push(letters.slice(0, fit).join(""));
+        letters = letters.slice(fit);
+      }
+      line = letters.join("");
+    }
+    lines.push(line);
+    return lines;
+  }
+
+  // src/hmiBuilder/drawing/controlLabels.ts
+  var TOUCH = 44;
+  var CAPTION = { size: 14, weight: 500, line: 18, top: 8 };
+  var BUTTON = { size: 16, weight: 650, line: 20, padding: 24, away: 52 };
+  var PAGE_BUTTON = { size: 15, weight: 600, line: 20, padding: 24, away: 24 };
+  var TALL = 80;
+  function isButton(type) {
+    return type === "button" || type === "pulse-button" || type === "page-button";
+  }
+  function buttonLines(object, width, speak = translate) {
+    const style = object.type === "page-button" ? PAGE_BUTTON : BUTTON;
+    const own = object.text ?? object.label ?? (object.type === "page-button" ? object.click?.page ?? "" : "");
+    return wrapLines(speak(own), Math.max(1, width - style.away), style.size, style.weight);
+  }
+  function labelRoom(object, width, body) {
+    switch (object.type) {
+      case "setpoint":
+      case "numeric-input":
+        return body >= TALL ? width - 32 : width - 144;
+      case "switch":
+        return width - 82;
+      case "selector":
+        return width / 2 - 20;
+      case "slider":
+        return width - 8;
+      default:
+        return void 0;
+    }
+  }
+  function captionLines(object, width, body) {
+    if (!object.label || isButton(object.type)) return void 0;
+    const room = labelRoom(object, width, body);
+    if (room === void 0) return void 0;
+    const label = translate(object.label);
+    if (textWidth(label, CAPTION.size, CAPTION.weight) <= room) return void 0;
+    return wrapLines(label, width - 32, CAPTION.size, CAPTION.weight);
+  }
+  function captionHeight(lines) {
+    return CAPTION.top + lines.length * CAPTION.line;
+  }
+  function controlSize(object, width) {
+    const base2 = Math.max(TOUCH, object.size[1]);
+    if (isButton(object.type)) {
+      const style = object.type === "page-button" ? PAGE_BUTTON : BUTTON;
+      return { height: Math.max(base2, style.padding + style.line * buttonLines(object, width).length) };
+    }
+    const caption = captionLines(object, width, base2);
+    return caption ? { height: base2 + captionHeight(caption), caption } : { height: base2 };
   }
 
   // src/hmiBuilder/drawing/components/controls.ts
@@ -1476,7 +1751,10 @@
 .hmi-dialog .hmi-hint { margin: 0; color: var(--hmi-muted); font-size: 13px; }
 .hmi-dialog .hmi-error { margin: 0; color: var(--hmi-alarm); font-size: 13px; }
 .hmi-notice { position: fixed; left: 50%; bottom: 24px; z-index: 30; transform: translateX(-50%); max-width: min(560px, 90vw); padding: 10px 16px; border-radius: 12px; background: var(--hmi-raised); border: 1px solid var(--hmi-alarm); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45); font: 500 14px var(--hmi-font); color: var(--hmi-text); }
-.hmi-reload { display: flex; align-items: center; gap: 14px; top: 72px; bottom: auto; border-color: var(--hmi-accent); }
+.hmi-reload, .hmi-link-message { display: flex; align-items: center; gap: 14px; top: 72px; bottom: auto; border-color: var(--hmi-accent); }
+.hmi-link-message { width: max-content; }
+.hmi-link-message ~ .hmi-reload { top: 136px; }
+.hmi-link-message button { box-sizing: border-box; min-width: 44px; min-height: 44px; font: 600 16px var(--hmi-font); border-radius: 999px; padding: 6px 14px; cursor: pointer; border: 1px solid var(--hmi-border); background: var(--hmi-surface); color: var(--hmi-text); }
 .hmi-choices { display: grid; gap: 8px; }
 .hmi-choices button { text-align: left; font: 600 15px var(--hmi-font); padding: 12px 16px; min-height: 44px; border-radius: 12px; cursor: pointer; border: 1px solid var(--hmi-border); background: var(--hmi-page); color: var(--hmi-text); }
 .hmi-choices button[aria-pressed="true"] { border-color: var(--hmi-accent); color: var(--hmi-accent); box-shadow: inset 3px 0 0 var(--hmi-accent); }
@@ -1489,6 +1767,11 @@
 .hmi-dialog .hmi-alarm-actions button, .hmi-dialog .hmi-shelve button { min-height: 44px; padding: 8px 16px; }
 .hmi-dialog [data-action="acknowledge"] { background: var(--hmi-accent); border-color: var(--hmi-accent); color: var(--hmi-page); }
 .hmi-reload button { box-sizing: border-box; min-width: 44px; min-height: 44px; font: 600 14px var(--hmi-font); border-radius: 999px; padding: 6px 14px; cursor: pointer; border: 1px solid var(--hmi-accent); background: var(--hmi-accent); color: var(--hmi-page); }
+@media ${PHONE_QUERY} {
+  .hmi-session { box-sizing: border-box; max-width: calc(100vw - 24px); }
+  .hmi-session .hmi-user { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hmi-dialog { box-sizing: border-box; min-width: 0; width: calc(100vw - 32px); max-width: 440px; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; padding: 20px; }
+}
 `;
   var Overlay = class {
     constructor(container, host2) {
@@ -1517,6 +1800,20 @@
     clearNotice() {
       this.noticeTimer += 1;
       this.layer.querySelector('[data-part="notice"]')?.remove();
+    }
+    /** A message at the top that stays until it is closed: the link this display was opened with
+     * could not be followed, so the start page is shown (specification 39, §11.2 item 3). */
+    showLinkMessage(text2) {
+      this.layer.querySelector('[data-part="link-message"]')?.remove();
+      const note = element(this.layer, "div", "", "hmi-notice hmi-link-message");
+      note.setAttribute("data-part", "link-message");
+      note.setAttribute("role", "status");
+      note.append(element(note, "span", text2));
+      const close = button(note, "\u2715", "close");
+      close.setAttribute("aria-label", say("Close"));
+      close.addEventListener("click", () => note.remove());
+      note.append(close);
+      this.layer.append(note);
     }
     /** A newer bundle is active: the page tells its user to reload; its commands would be refused
      * as out of date (§16.2.6). */
@@ -1716,12 +2013,12 @@
     }
     /** A control's latest outcome; an applied or confirmed one fades after a few seconds. A refusal
      * reads "Not accepted: <reason>" beside the control (§21.2 item 3). */
-    setOutcome(objectId, state) {
-      if (state.reason) state = { ...state, reason: commandReason(state.outcome, state.reason) };
-      this.outcomes.set(objectId, state);
-      if (state.outcome !== "applied" && state.outcome !== "confirmed") return;
+    setOutcome(objectId, state5) {
+      if (state5.reason) state5 = { ...state5, reason: commandReason(state5.outcome, state5.reason) };
+      this.outcomes.set(objectId, state5);
+      if (state5.outcome !== "applied" && state5.outcome !== "confirmed") return;
       this.host.later(OUTCOME_FADE_MS, () => {
-        if (this.outcomes.get(objectId) !== state) return;
+        if (this.outcomes.get(objectId) !== state5) return;
         this.outcomes.delete(objectId);
         this.redraw();
       });
@@ -1730,8 +2027,8 @@
      * click, and once a later command is accepted it no longer describes the equipment. Unknown and
      * timed-out outcomes stay, as those commands may still have acted. */
     dropRefusals(except) {
-      for (const [id, state] of this.outcomes) {
-        if (id !== except && state.outcome === "refused") this.outcomes.delete(id);
+      for (const [id, state5] of this.outcomes) {
+        if (id !== except && state5.outcome === "refused") this.outcomes.delete(id);
       }
     }
     dropDraft(objectId) {
@@ -2174,12 +2471,12 @@
         input.setAttribute("autocomplete", "off");
         comment.append(input);
         dialog.append(comment);
-        const add = button(dialog, say("Add comment"), "comment");
-        add.addEventListener("click", () => {
+        const add2 = button(dialog, say("Add comment"), "comment");
+        add2.addEventListener("click", () => {
           this.overlay.closeDialog();
           void this.act(row.path, "comment", input.value.trim(), row.message);
         });
-        footer.append(add);
+        footer.append(add2);
       }
       dialog.append(footer);
     }
@@ -2598,7 +2895,15 @@
       const page = popup.name.startsWith("faceplate:") ? popup.name : `popup:${popup.name}`;
       const surface = new CommandSurface(
         this.host,
-        { name: page, model: popup.model, roles: popup.roles, formats: popup.formats ?? this.formats },
+        {
+          name: page,
+          // A popup laid out for a phone display changes its model as the window does (§4 item 11).
+          get model() {
+            return popup.model;
+          },
+          roles: popup.roles,
+          formats: popup.formats ?? this.formats
+        },
         this.bundle,
         this.session,
         this.overlay,
@@ -2651,29 +2956,2972 @@
     }
   };
 
-  // src/hmiBuilder/drawing/placed.ts
+  // src/hmiBuilder/drawing/symbols/style.ts
+  var LINE = {
+    stroke: token("muted"),
+    "stroke-width": 2,
+    "stroke-linejoin": "round",
+    "stroke-linecap": "round",
+    "vector-effect": "non-scaling-stroke"
+  };
+  var BODY = token("raised");
+  var FILLED = token("muted");
+  var MOVING = token("text");
+  var STILL = token("muted");
+  var LIQUID = ACCENT_UP;
+  var HATCH = `url(#${UNKNOWN_HATCH})`;
+  function round2(value) {
+    return Math.round(value * 100) / 100;
+  }
+
+  // src/hmiBuilder/drawing/symbols/motion.ts
+  var SPIN_PERIOD_MS = 2e3;
+  function observed(value) {
+    return value !== void 0 && value.staleMs === void 0 && (value.state === "confirmed" || value.state === "estimated");
+  }
+  function turnDelayMs(nowMs) {
+    return Math.floor(nowMs ?? 0) % SPIN_PERIOD_MS;
+  }
+
+  // src/hmiBuilder/drawing/symbols/reading.ts
+  function on(value) {
+    return value !== void 0 && value.state !== "unknown" && isOn(value.value);
+  }
+  function turning(value, frame) {
+    return on(value) && observed(value) ? { delayMs: turnDelayMs(frame.nowMs) } : void 0;
+  }
+  var readRunning = (value, frame, faulted) => {
+    const running = value("running");
+    const runs = on(running);
+    const word = running ? say(runs ? "Running" : "Stopped") : "";
+    return {
+      state: faulted ? "fault" : running ? runs ? "running" : "stopped" : void 0,
+      word: faulted ? say("Fault") : word,
+      fault: faulted,
+      view: { unknown: false, turning: turning(running, frame) }
+    };
+  };
+  function shownNumber(value, object) {
+    const number = Number(value?.value);
+    if (value === void 0 || value.value === null || !Number.isFinite(number)) return void 0;
+    const text2 = formatValue(number, { decimals: object.decimals });
+    return object.unit ? `${text2} ${object.unit}` : text2;
+  }
+  function runningStates(extra = () => ({})) {
+    const state5 = (id, name, running, flags = {}) => {
+      const set = Object.keys(flags);
+      return {
+        id,
+        name,
+        values: { running, fault: false, manual: false, "out-of-service": false, ...extra(running), ...flags },
+        needs: set.length > 0 ? set : ["running"]
+      };
+    };
+    return [
+      state5("running", "Running", true),
+      state5("stopped", "Stopped", false),
+      state5("fault", "Fault", false, { fault: true }),
+      state5("manual", "Manual", true, { manual: true }),
+      state5("out-of-service", "Out of service", false, { "out-of-service": true })
+    ];
+  }
+  function percentWord(value) {
+    const number = Number(value?.value);
+    if (value === void 0 || value.value === null || !Number.isFinite(number)) return void 0;
+    return say("{value} %", { value: formatValue(Math.round(number), {}) });
+  }
+  function readRunningWith(property, percent) {
+    return (value, frame, faulted, object) => {
+      const reading = readRunning(value, frame, faulted, object);
+      if (reading.state !== "running") return reading;
+      const shown = percent ? percentWord(value(property)) : shownBoundNumber(value, property, frame, object);
+      return shown ? { ...reading, word: shown } : reading;
+    };
+  }
+  function readNumbers(...properties) {
+    return (value, frame, faulted, object) => {
+      const shown = properties.map((property) => shownBoundNumber(value, property, frame, object)).filter((text2) => text2 !== void 0);
+      return {
+        state: faulted ? "fault" : void 0,
+        word: faulted ? say("Fault") : shown.join(" \xB7 "),
+        fault: faulted,
+        view: { unknown: false }
+      };
+    };
+  }
+  function shownBoundNumber(value, property, frame, object) {
+    return shownNumber(value(property), withValueFormat(object, frame, property));
+  }
+
+  // src/hmiBuilder/drawing/symbols/valve.ts
+  var AXIS = 44;
+  var MIDDLE = 32;
+  var BODY_PATH = `M6 32 L${MIDDLE} ${AXIS} L6 56 Z M58 32 L${MIDDLE} ${AXIS} L58 56 Z`;
+  var STUBS_PATH = `M0 ${AXIS} H6 M58 ${AXIS} H64`;
+  function state(id, name, open, closed, flags = {}) {
+    const set = Object.keys(flags);
+    const needs = set.length > 0 ? set : open || closed ? ["open|closed"] : ["open", "closed"];
+    return { id, name, values: { open, closed, fault: false, manual: false, "out-of-service": false, ...flags }, needs };
+  }
+  var VALVE = {
+    properties: ["open", "closed", "fault", "manual", "out-of-service"],
+    deciding: ["fault", "open", "closed"],
+    sample: "open",
+    read: (value, _frame, faulted) => readFeedback(value("open"), value("closed"), faulted),
+    states: [
+      state("open", "Open", true, false),
+      state("closed", "Closed", false, true),
+      state("moving", "Moving", false, false),
+      state("fault", "Fault", false, true, { fault: true }),
+      state("manual", "Manual", true, false, { manual: true }),
+      state("out-of-service", "Out of service", false, true, { "out-of-service": true })
+    ],
+    draw: (view) => {
+      const angle = 90 * (1 - (view.opening ?? 0));
+      return [
+        el("path", { d: STUBS_PATH, fill: "none", ...LINE }),
+        el("path", { "data-part": "stem", d: `M${MIDDLE} 36 V22`, fill: "none", ...LINE }),
+        el("rect", { "data-part": "actuator", x: 21, y: 10, width: 22, height: 12, rx: 3, fill: BODY, ...LINE }),
+        el("path", {
+          "data-part": "body",
+          "data-filled": String(view.filled === true),
+          d: BODY_PATH,
+          fill: view.unknown ? HATCH : view.filled ? FILLED : BODY,
+          ...LINE
+        }),
+        el("circle", { "data-part": "ball", cx: MIDDLE, cy: AXIS, r: 8, fill: BODY, ...LINE }),
+        ...view.unknown ? [] : [
+          el("rect", {
+            "data-part": "bore",
+            "data-angle": angle,
+            x: MIDDLE - 7,
+            y: AXIS - 2,
+            width: 14,
+            height: 4,
+            rx: 2,
+            fill: MOVING,
+            transform: angle === 0 ? void 0 : `rotate(${angle} ${MIDDLE} ${AXIS})`
+          })
+        ]
+      ];
+    }
+  };
+  function readFeedback(open, closed, faulted, ends = { open: "Open", closed: "Closed" }) {
+    let stands;
+    if (open && closed) stands = on(open) ? on(closed) ? "both" : "open" : on(closed) ? "closed" : "moving";
+    else if (open) stands = on(open) ? "open" : "closed";
+    else if (closed) stands = on(closed) ? "closed" : "open";
+    const fault = faulted || stands === "both";
+    const words = { open: ends.open, closed: ends.closed, moving: "Moving", both: "Fault" };
+    const opening = stands === "open" ? 1 : stands === "closed" ? 0 : stands ? 0.5 : void 0;
+    return {
+      state: fault ? "fault" : stands,
+      word: fault ? say("Fault") : stands ? say(words[stands]) : "",
+      fault,
+      view: { unknown: false, opening, filled: stands === "closed" }
+    };
+  }
+
+  // src/hmiBuilder/drawing/symbols/controlValve.ts
+  var TRAVEL = 13;
+  var ACTUATOR = 20;
+  function state2(id, name, position2, flags = {}, demand = position2) {
+    const set = Object.keys(flags);
+    const needs = set.length > 0 ? set : demand !== position2 ? ["position", "demand"] : ["position"];
+    return {
+      id,
+      name,
+      values: { position: position2, demand, fault: false, manual: false, "out-of-service": false, ...flags },
+      needs
+    };
+  }
+  function plugTop(lift) {
+    return AXIS - 8 - TRAVEL * Math.min(1, Math.max(0, lift));
+  }
+  var CONTROL_VALVE = {
+    properties: ["position", "fault", "manual", "out-of-service", "demand"],
+    deciding: ["fault", "position"],
+    sample: "partly-open",
+    read: (value, _frame, faulted) => readPosition(value("position"), value("demand"), faulted),
+    rules: [{ part: "demand", travel: "demand" }],
+    states: [
+      state2("closed", "Closed", 0),
+      state2("partly-open", "60 %", 60),
+      state2("moving", "Moving", 40, {}, 70),
+      state2("open", "Open", 100),
+      state2("fault", "Fault", 60, { fault: true }),
+      state2("manual", "Manual", 60, { manual: true }),
+      state2("out-of-service", "Out of service", 0, { "out-of-service": true })
+    ],
+    draw: (view) => {
+      const lift = Math.min(1, Math.max(0, view.opening ?? 0));
+      const top = plugTop(lift);
+      const demand = view.unknown ? void 0 : view.parts?.demand?.travel;
+      return [
+        // The positioner first, so the stem and the plug lie over its link.
+        ...view.variant === "positioner" ? [
+          el("g", { "data-part": "positioner" }, [
+            el("path", { d: `M${MIDDLE} 27 H42`, fill: "none", ...LINE }),
+            el("rect", { x: 42, y: 22, width: 14, height: 10, rx: 2, fill: BODY, ...LINE })
+          ])
+        ] : [],
+        el("path", { d: STUBS_PATH, fill: "none", ...LINE }),
+        el("path", {
+          "data-part": "body",
+          "data-filled": String(view.filled === true),
+          d: BODY_PATH,
+          fill: view.unknown ? HATCH : view.filled ? FILLED : BODY,
+          ...LINE
+        }),
+        el("path", {
+          "data-part": "stem",
+          d: `M${MIDDLE} ${view.unknown ? AXIS - 8 : round2(top)} V${ACTUATOR}`,
+          fill: "none",
+          ...LINE
+        }),
+        el("path", { "data-part": "actuator", d: `M15 ${ACTUATOR} A17 12 0 0 1 49 ${ACTUATOR} Z`, fill: BODY, ...LINE }),
+        ...view.unknown ? [] : [
+          el("path", {
+            "data-part": "plug",
+            "data-lift": round2(lift),
+            d: `M${MIDDLE - 4} ${round2(top)} H${MIDDLE + 4} V${round2(top + 3)} Q${MIDDLE + 4} ${round2(top + 8)} ${MIDDLE} ${round2(top + 8)} Q${MIDDLE - 4} ${round2(top + 8)} ${MIDDLE - 4} ${round2(top + 3)} Z`,
+            fill: MOVING
+          })
+        ],
+        ...demand !== void 0 ? [
+          el("path", {
+            "data-part": "demand",
+            "data-travel": round2(demand),
+            d: `M22 ${round2(plugTop(demand) - 3)} L26.5 ${round2(plugTop(demand))} L22 ${round2(plugTop(demand) + 3)} Z`,
+            fill: token("muted")
+          })
+        ] : []
+      ];
+    }
+  };
+  function readPosition(position2, demand, faulted) {
+    const travel = Number(position2?.value);
+    if (position2 === void 0 || !Number.isFinite(travel)) {
+      return {
+        state: faulted ? "fault" : void 0,
+        word: faulted ? say("Fault") : "",
+        fault: faulted,
+        view: { unknown: false }
+      };
+    }
+    const percent = Math.min(100, Math.max(0, travel));
+    const at = say("{value} %", { value: formatValue(Math.round(percent), {}) });
+    const wanted = Number(demand?.value);
+    const sent = demand !== void 0 && demand.value !== null && Number.isFinite(wanted) && Math.round(wanted) !== Math.round(percent) ? percentWord(demand) : void 0;
+    return {
+      state: faulted ? "fault" : percent <= 0 ? "closed" : "open",
+      word: faulted ? say("Fault") : sent ? `${at} \u2192 ${sent}` : at,
+      fault: faulted,
+      view: { unknown: false, opening: percent / 100, filled: percent <= 0 }
+    };
+  }
+
+  // src/hmiBuilder/drawing/symbols/device.ts
+  var DEVICE = {
+    properties: ["running", "fault", "manual", "out-of-service"],
+    deciding: ["fault", "running"],
+    states: runningStates(),
+    sample: "running",
+    read: readRunning,
+    rules: [{ part: "lamp", active: "running" }],
+    draw: (view) => [
+      el("rect", {
+        "data-part": "body",
+        x: 8,
+        y: 12,
+        width: 48,
+        height: 40,
+        rx: 8,
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE
+      }),
+      el("path", {
+        "data-part": "panel",
+        d: "M18 26 H36 M18 33 H32 M18 40 H36",
+        fill: "none",
+        ...LINE,
+        "stroke-linecap": "round"
+      }),
+      el("circle", {
+        "data-part": "lamp",
+        cx: 45,
+        cy: 23,
+        r: 4,
+        fill: view.unknown ? "none" : view.parts?.lamp?.active ? MOVING : STILL,
+        ...LINE
+      })
+    ]
+  };
+
+  // src/hmiBuilder/drawing/symbols/dosingPump.ts
+  var DOSING_PUMP = {
+    properties: ["running", "fault", "manual", "out-of-service", "rate"],
+    deciding: ["fault", "running"],
+    states: runningStates((running) => ({ rate: running ? { share: 0.6 } : 0 })),
+    sample: "running",
+    read: readRunningWith("rate", false),
+    rules: [{ part: "piston", stroke: "running" }],
+    draw: (view) => {
+      const stroke = view.parts?.piston?.stroke;
+      const paint2 = stroke ? MOVING : STILL;
+      return [
+        el("path", { "data-part": "suction", d: "M14 45 V64", fill: "none", ...LINE }),
+        el("path", { "data-part": "discharge", d: "M14 0 V21", fill: "none", ...LINE }),
+        // The way the liquid goes: in from below, out above.
+        el("path", {
+          "data-part": "flow",
+          d: "M10.5 58 L14 53 L17.5 58 Z M10.5 11 L14 6 L17.5 11 Z",
+          fill: token("muted")
+        }),
+        el("rect", {
+          "data-part": "cylinder",
+          x: 6,
+          y: 22,
+          width: 34,
+          height: 22,
+          rx: 4,
+          fill: view.unknown ? HATCH : BODY,
+          ...LINE
+        }),
+        ...view.unknown ? [] : [
+          el(
+            "g",
+            {
+              "data-part": "piston",
+              class: stroke ? "hmi-stroke" : void 0,
+              style: stroke ? `animation-delay: -${stroke.delayMs}ms` : void 0
+            },
+            [
+              el("rect", { x: 22, y: 25, width: 4, height: 16, rx: 1, fill: paint2 }),
+              el("path", {
+                d: "M26 33 H48",
+                fill: "none",
+                stroke: paint2,
+                "stroke-width": 2.5,
+                "stroke-linecap": "round",
+                "vector-effect": "non-scaling-stroke"
+              })
+            ]
+          )
+        ],
+        el("rect", { "data-part": "drive", x: 46, y: 25, width: 14, height: 16, rx: 3, fill: BODY, ...LINE })
+      ];
+    }
+  };
+
+  // src/hmiBuilder/drawing/symbols/plant.ts
+  function rotor(x, y, radius, view, children, part = "rotor") {
+    return el(
+      "g",
+      {
+        "data-part": part,
+        class: view.turning ? "hmi-spin" : void 0,
+        style: view.turning ? `animation-delay: -${view.turning.delayMs}ms` : void 0
+      },
+      [el("circle", { cx: x, cy: y, r: radius, fill: "none", stroke: "none" }), ...children]
+    );
+  }
+  var paint = (view) => view.turning ? MOVING : STILL;
+  var VARIABLE = el("path", {
+    "data-part": "variable",
+    d: "M3 61 L59 5 M59 5 L51.3 7.1 M59 5 L56.9 12.7",
+    fill: "none",
+    ...LINE
+  });
+  var MACHINE = {
+    properties: ["running", "fault", "manual", "out-of-service"],
+    deciding: ["fault", "running"],
+    sample: "running",
+    read: readRunning,
+    states: runningStates()
+  };
+  var FAN = {
+    ...MACHINE,
+    properties: [...MACHINE.properties, "speed"],
+    read: readRunningWith("speed", true),
+    states: runningStates((running) => ({ speed: running ? 62 : 0 })),
+    draw: (view) => [
+      ...view.variant === "variable-speed" ? [VARIABLE] : [],
+      el("circle", { "data-part": "housing", cx: 32, cy: 32, r: 26, fill: view.unknown ? HATCH : BODY, ...LINE }),
+      ...view.unknown ? [] : [
+        rotor(32, 32, 20, view, [
+          ...[0, 120, 240].map(
+            (angle) => el("ellipse", {
+              cx: 32,
+              cy: 21,
+              rx: 4.5,
+              ry: 10,
+              fill: paint(view),
+              transform: `rotate(${angle} 32 32)`
+            })
+          ),
+          el("circle", { cx: 32, cy: 32, r: 3.5, fill: BODY, ...LINE })
+        ])
+      ]
+    ]
+  };
+  var BLOWER = {
+    ...MACHINE,
+    draw: (view) => [
+      el("path", { d: "M0 32 H6 M58 32 H64", fill: "none", ...LINE }),
+      el("circle", { "data-part": "casing", cx: 32, cy: 32, r: 26, fill: view.unknown ? HATCH : BODY, ...LINE }),
+      el("path", { d: "M10 18 L54 26 M10 46 L54 38", fill: "none", ...LINE }),
+      ...view.unknown ? [] : [rotor(32, 32, 20, view, [el("circle", { cx: 32, cy: 14, r: 3, fill: paint(view) })])]
+    ]
+  };
+  var AGITATOR = {
+    ...MACHINE,
+    draw: (view) => [
+      el("rect", {
+        "data-part": "motor",
+        x: 20,
+        y: 2,
+        width: 24,
+        height: 15,
+        rx: 3,
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE
+      }),
+      text("M", { x: 32, y: 14, fill: token("muted"), "font-size": 11, "font-weight": 600, "text-anchor": "middle" }),
+      el("path", {
+        "data-part": "shaft",
+        d: "M32 17 V41",
+        fill: "none",
+        stroke: LINE.stroke,
+        "stroke-width": 3,
+        "stroke-linecap": "round",
+        "vector-effect": "non-scaling-stroke"
+      }),
+      ...view.unknown ? [] : [
+        rotor(32, 50, 12, view, [
+          ...[0, 90].map(
+            (angle) => el("ellipse", {
+              cx: 32,
+              cy: 50,
+              rx: 12,
+              ry: 3.5,
+              fill: paint(view),
+              transform: `rotate(${angle} 32 50)`
+            })
+          ),
+          el("circle", { cx: 32, cy: 50, r: 3, fill: BODY, ...LINE })
+        ])
+      ]
+    ]
+  };
+  function roller(x, view, part) {
+    return rotor(
+      x,
+      20,
+      9,
+      view,
+      [
+        el("path", {
+          d: `M${x - 6} 20 H${x + 6} M${x} 14 V26`,
+          fill: "none",
+          stroke: paint(view),
+          "stroke-width": 2,
+          "stroke-linecap": "round",
+          "vector-effect": "non-scaling-stroke"
+        })
+      ],
+      part
+    );
+  }
+  var CONVEYOR = {
+    ...MACHINE,
+    draw: (view) => [
+      el("path", { "data-part": "legs", d: "M14 29 L10 39 M82 29 L86 39", fill: "none", ...LINE }),
+      el("rect", {
+        "data-part": "belt",
+        x: 4,
+        y: 10,
+        width: 88,
+        height: 20,
+        rx: 10,
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE
+      }),
+      el("circle", { cx: 14, cy: 20, r: 9, fill: BODY, ...LINE }),
+      el("circle", { cx: 82, cy: 20, r: 9, fill: BODY, ...LINE }),
+      ...view.unknown ? [] : [roller(14, view, "rotor"), roller(82, view, "rotor-2")]
+    ]
+  };
+  function standing(id, name, open, closed, extra = {}, flags = {}) {
+    const set = Object.keys(flags);
+    return {
+      id,
+      name,
+      values: {
+        open,
+        closed,
+        fault: false,
+        manual: false,
+        "out-of-service": false,
+        ...extra,
+        ...flags
+      },
+      needs: set.length > 0 ? set : ["open|closed"]
+    };
+  }
+  var STANDING = (extra = () => ({})) => [
+    standing("open", "Open", true, false, extra(true)),
+    standing("closed", "Closed", false, true, extra(false)),
+    standing("moving", "Moving", false, false, extra(false)),
+    standing("fault", "Fault", false, true, extra(false), { fault: true }),
+    standing("manual", "Manual", true, false, extra(true), { manual: true }),
+    standing("out-of-service", "Out of service", false, true, extra(false), { "out-of-service": true })
+  ];
+  var POSITIONED = ["open", "closed", "fault", "manual", "out-of-service"];
+  var DAMPER = {
+    properties: [...POSITIONED, "position"],
+    deciding: ["fault", "open", "closed", "position"],
+    sample: "open",
+    states: STANDING((open) => ({ position: { share: open ? 1 : 0 } })).map(
+      (state5) => state5.id === "moving" ? { ...state5, values: { ...state5.values, position: { share: 0.5 } } } : state5
+    ),
+    read: (value, frame, faulted, object) => {
+      const position2 = value("position");
+      if (!position2) return readFeedback(value("open"), value("closed"), faulted);
+      const number = Number(position2.value);
+      const share = Number.isFinite(number) ? Math.min(1, Math.max(0, number / 100)) : 0;
+      const numbers = readNumbers("position")(value, frame, faulted, object);
+      return {
+        ...numbers,
+        word: faulted ? numbers.word : percentWord(position2) ?? "",
+        view: { unknown: false, opening: share }
+      };
+    },
+    draw: (view) => {
+      const angle = round2(90 * (1 - (view.opening ?? 0)));
+      return [
+        el("path", { d: "M0 32 H4 M60 32 H64", fill: "none", ...LINE }),
+        el("rect", {
+          "data-part": "duct",
+          x: 4,
+          y: 14,
+          width: 56,
+          height: 36,
+          rx: 2,
+          fill: view.unknown ? HATCH : BODY,
+          ...LINE
+        }),
+        ...view.unknown ? [] : [
+          el("path", {
+            "data-part": "blade",
+            "data-angle": angle,
+            d: `M${MIDDLE - 15} 32 H${MIDDLE + 15}`,
+            fill: "none",
+            stroke: MOVING,
+            "stroke-width": 3.5,
+            "stroke-linecap": "round",
+            "vector-effect": "non-scaling-stroke",
+            transform: angle === 0 ? void 0 : `rotate(${angle} ${MIDDLE} 32)`
+          })
+        ],
+        el("circle", { cx: MIDDLE, cy: 32, r: 3, fill: BODY, ...LINE })
+      ];
+    }
+  };
+  var CYLINDER = {
+    properties: POSITIONED,
+    deciding: ["fault", "open", "closed"],
+    sample: "closed",
+    states: STANDING(),
+    read: (value, _frame, faulted) => readFeedback(value("open"), value("closed"), faulted, { open: "Extended", closed: "Retracted" }),
+    draw: (view) => {
+      const travel = view.opening ?? 0;
+      return [
+        el("rect", {
+          "data-part": "barrel",
+          x: 4,
+          y: 8,
+          width: 52,
+          height: 24,
+          rx: 3,
+          fill: view.unknown ? HATCH : BODY,
+          ...LINE
+        }),
+        el("path", { d: "M12 8 V4 M48 8 V4", fill: "none", ...LINE }),
+        ...view.unknown ? [] : [
+          el(
+            "g",
+            {
+              "data-part": "rod",
+              "data-travel": travel,
+              transform: travel === 0 ? void 0 : `translate(${round2(36 * travel)} 0)`
+            },
+            [
+              el("rect", { x: 8, y: 11, width: 5, height: 18, rx: 1, fill: MOVING }),
+              el("rect", { x: 13, y: 18, width: 43, height: 4, rx: 1, fill: MOVING })
+            ]
+          )
+        ]
+      ];
+    }
+  };
+  var MOTOR_VALVE = {
+    properties: POSITIONED,
+    deciding: ["fault", "open", "closed"],
+    sample: "open",
+    states: STANDING(),
+    read: (value, _frame, faulted) => readFeedback(value("open"), value("closed"), faulted),
+    draw: (view) => [
+      el("path", { d: STUBS_PATH, fill: "none", ...LINE }),
+      el("path", { "data-part": "stem", d: `M${MIDDLE} ${AXIS} V23`, fill: "none", ...LINE }),
+      el("g", { "data-part": "motor" }, [
+        el("circle", { cx: MIDDLE, cy: 13, r: 10, fill: BODY, ...LINE }),
+        text("M", {
+          x: MIDDLE,
+          y: 17.5,
+          fill: token("muted"),
+          "font-size": 12,
+          "font-weight": 600,
+          "text-anchor": "middle"
+        })
+      ]),
+      el("path", {
+        "data-part": "body",
+        "data-filled": String(view.filled === true),
+        d: BODY_PATH,
+        fill: view.unknown ? HATCH : view.filled ? FILLED : BODY,
+        ...LINE
+      })
+    ]
+  };
+  var WEIGH_SCALE = {
+    properties: ["value", "fault"],
+    deciding: ["fault", "value"],
+    sample: "weighing",
+    states: [
+      { id: "weighing", name: "Weighing", values: { value: { share: 0.6 }, fault: false }, needs: ["value"] },
+      { id: "fault", name: "Fault", values: { value: { share: 0.6 }, fault: true }, needs: ["fault"] }
+    ],
+    read: readNumbers("value"),
+    draw: (view) => [
+      el("rect", {
+        "data-part": "platform",
+        x: 6,
+        y: 26,
+        width: 52,
+        height: 7,
+        rx: 2,
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE
+      }),
+      el("rect", { "data-part": "load-cell", x: 27, y: 33, width: 10, height: 13, rx: 1, fill: MOVING }),
+      el("path", { "data-part": "base", d: "M12 60 L18 46 H46 L52 60 Z", fill: BODY, ...LINE })
+    ]
+  };
+
+  // src/hmiBuilder/drawing/symbols/electrical.ts
+  var WAVE = "q3 -4 6 0 t6 0";
+  function converter(view, input) {
+    return [
+      el("path", { "data-part": "terminals", d: "M32 0 V12 M32 52 V64", fill: "none", ...LINE }),
+      el("rect", {
+        "data-part": "converter",
+        x: 12,
+        y: 12,
+        width: 40,
+        height: 40,
+        rx: 2,
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE
+      }),
+      el("path", { d: "M12 52 L52 12", fill: "none", ...LINE, "stroke-width": 1.5 }),
+      input,
+      el("path", {
+        "data-part": "output",
+        d: `M34 41 ${WAVE}`,
+        fill: "none",
+        ...LINE,
+        stroke: paint(view),
+        "stroke-linecap": "round"
+      })
+    ];
+  }
+  var VFD = {
+    properties: ["running", "fault", "manual", "out-of-service", "frequency"],
+    deciding: ["fault", "running"],
+    sample: "running",
+    states: runningStates((running) => ({ frequency: running ? { share: 0.8 } : 0 })),
+    read: readRunningWith("frequency", false),
+    draw: (view) => converter(
+      view,
+      el("path", { "data-part": "input", d: `M18 23 ${WAVE}`, fill: "none", ...LINE, "stroke-linecap": "round" })
+    )
+  };
+  var runningDrive = readRunningWith("speed", false);
+  var readDrive = (value, frame, faulted, object) => {
+    const reading = runningDrive(value, frame, faulted, object);
+    const ready = value("ready");
+    if (faulted || reading.state === "running" || ready === void 0) return reading;
+    return on(ready) ? { ...reading, state: "ready", word: say("Ready") } : { ...reading, state: "not-ready", word: say("Not ready") };
+  };
+  var DRIVE = {
+    properties: ["running", "ready", "fault", "manual", "out-of-service", "speed"],
+    deciding: ["fault", "running", "ready"],
+    sample: "running",
+    states: [
+      ...runningStates((running) => ({ ready: true, speed: running ? { share: 0.6 } : 0 })),
+      {
+        id: "not-ready",
+        name: "Not ready",
+        values: { running: false, ready: false, fault: false, manual: false, "out-of-service": false, speed: 0 },
+        needs: ["ready"]
+      }
+    ],
+    read: readDrive,
+    draw: (view) => converter(
+      view,
+      el("path", {
+        "data-part": "input",
+        d: "M18 21 H30 M18 25 H30",
+        fill: "none",
+        ...LINE,
+        "stroke-linecap": "round"
+      })
+    )
+  };
+  function contact(view, closed, mark) {
+    return [
+      el("path", { "data-part": "terminals", d: "M32 0 V22 M32 46 V64", fill: "none", ...LINE }),
+      el("circle", { cx: 32, cy: 46, r: 2, fill: view.unknown ? HATCH : BODY, ...LINE }),
+      el("path", {
+        "data-part": "contact",
+        "data-closed": String(closed),
+        d: closed ? "M32 46 L32 22" : "M32 46 L20 25",
+        fill: "none",
+        ...LINE,
+        stroke: closed && !view.unknown ? MOVING : STILL,
+        "stroke-width": 3,
+        "stroke-linecap": "round"
+      }),
+      mark
+    ];
+  }
+  function readSwitching(value, faulted) {
+    const closed = value("closed");
+    const shut = on(closed);
+    return {
+      state: faulted ? "fault" : closed ? shut ? "closed" : "open" : void 0,
+      word: faulted ? say("Fault") : closed ? say(shut ? "Closed" : "Open") : "",
+      fault: faulted,
+      view: { unknown: false, form: shut ? "closed" : "open" }
+    };
+  }
+  var switchingStates = (extra = {}) => [
+    { id: "closed", name: "Closed", values: { closed: true, ...extra }, needs: ["closed"] },
+    { id: "open", name: "Open", values: { closed: false, ...extra }, needs: ["closed"] }
+  ];
+  var CONTACTOR = {
+    properties: ["closed", "fault"],
+    deciding: ["fault", "closed"],
+    sample: "closed",
+    states: [
+      ...switchingStates({ fault: false }),
+      { id: "fault", name: "Fault", values: { closed: false, fault: true }, needs: ["fault"] }
+    ],
+    read: (value, _frame, faulted) => readSwitching(value, faulted),
+    draw: (view) => contact(
+      view,
+      view.form === "closed",
+      el("path", { "data-part": "arc", d: "M32 14 A4 4 0 0 0 32 22", fill: "none", ...LINE })
+    )
+  };
+  var BREAKER = {
+    properties: ["closed", "tripped"],
+    deciding: ["tripped", "closed"],
+    sample: "closed",
+    states: [
+      ...switchingStates({ tripped: false }),
+      { id: "tripped", name: "Tripped", values: { closed: false, tripped: true }, needs: ["tripped"] }
+    ],
+    read: (value, _frame, faulted) => {
+      if (!on(value("tripped"))) return readSwitching(value, faulted);
+      return { state: "tripped", word: say("Tripped"), fault: true, view: { unknown: false, form: "open" } };
+    },
+    draw: (view) => contact(
+      view,
+      view.form === "closed",
+      el("path", { "data-part": "cross", d: "M28.5 18.5 L35.5 25.5 M35.5 18.5 L28.5 25.5", fill: "none", ...LINE })
+    )
+  };
+
+  // src/hmiBuilder/drawing/symbols/vessels.ts
+  function outline({ left, right, top, bottom }) {
+    return `M${left} ${top} V${bottom - 3} Q${left} ${bottom} ${left + 3} ${bottom} H${right - 3} Q${right} ${bottom} ${right} ${bottom - 3} V${top}`;
+  }
+  function vesselOutline(walls) {
+    return `${outline(walls)} Z`;
+  }
+  function roundedRectOutline({ x, y, width, height, rx }) {
+    const [right, bottom] = [x + width, y + height];
+    const corner = (toX, toY) => `A${rx} ${rx} 0 0 1 ${toX} ${toY}`;
+    return `M${x + rx} ${y} H${right - rx} ${corner(right, y + rx)} V${bottom - rx} ${corner(right - rx, bottom)} H${x + rx} ${corner(x, bottom - rx)} V${y + rx} ${corner(x + rx, y)} Z`;
+  }
+  function openVessel(walls, part, level, unknown) {
+    const { left, right, top, bottom } = walls;
+    const inside = { x: left + 1, y: top + 1, width: right - left - 2, height: bottom - top - 2 };
+    const nodes = [
+      el("path", { "data-part": "body", d: outline(walls), fill: unknown ? HATCH : BODY, stroke: "none" })
+    ];
+    if (!unknown && level !== void 0) {
+      const height = round2(inside.height * level);
+      nodes.push(
+        el("rect", {
+          "data-part": part,
+          "data-level": round2(level),
+          x: inside.x,
+          y: round2(inside.y + inside.height - height),
+          width: inside.width,
+          height,
+          fill: LIQUID
+        })
+      );
+    }
+    nodes.push(
+      el("path", {
+        "data-part": "walls",
+        d: `${outline(walls)} M${left - 4} ${top} H${left} M${right} ${top} H${right + 4}`,
+        fill: "none",
+        ...LINE
+      })
+    );
+    return nodes;
+  }
+  function roundedLiquid(part, box, level, radius) {
+    if (level === void 0 || level <= 0) return [];
+    const height = round2(box.height * level);
+    const top = round2(box.y + box.height - height);
+    const bottom = box.y + box.height;
+    const r = Math.min(radius, height);
+    const [left, right] = [box.x, box.x + box.width];
+    const d = `M${left} ${top} H${right} V${round2(bottom - r)} Q${right} ${bottom} ${round2(right - r)} ${bottom} H${round2(left + r)} Q${left} ${bottom} ${left} ${round2(bottom - r)} Z`;
+    return [el("path", { "data-part": part, "data-level": round2(level), d, fill: LIQUID })];
+  }
+
+  // src/hmiBuilder/drawing/symbols/tank.ts
+  var WALLS = { left: 8, right: 56, top: 8, bottom: 54 };
+  function levelStates(property = "level") {
+    const state5 = (id, name, share) => ({
+      id,
+      name,
+      values: { [property]: { share } },
+      needs: [property]
+    });
+    return [state5("low", "Low", 0.15), state5("half", "Half", 0.5), state5("high", "High", 0.9)];
+  }
+  var TANK = {
+    properties: ["level"],
+    deciding: ["level"],
+    states: levelStates(),
+    sample: "half",
+    read: readNumbers("level"),
+    rules: [{ part: "liquid", level: "level" }],
+    outline: vesselOutline(WALLS),
+    draw: (view) => [
+      ...openVessel(WALLS, "liquid", view.parts?.liquid?.level, view.unknown),
+      el("path", { "data-part": "inlet", d: "M20 0 V14", fill: "none", ...LINE }),
+      el("path", { "data-part": "outlet", d: "M57 46 H64", fill: "none", ...LINE })
+    ]
+  };
+
+  // src/hmiBuilder/drawing/symbols/gravityTank.ts
+  var WALLS2 = { left: 8, right: 56, top: 8, bottom: 52 };
+  var GRAVITY_TANK = {
+    properties: ["level"],
+    deciding: ["level"],
+    states: levelStates(),
+    sample: "half",
+    read: readNumbers("level"),
+    rules: [{ part: "liquid", level: "level" }],
+    outline: vesselOutline(WALLS2),
+    draw: (view) => [
+      ...openVessel(WALLS2, "liquid", view.parts?.liquid?.level, view.unknown),
+      el("path", { "data-part": "inlet", d: "M20 0 V14", fill: "none", ...LINE }),
+      // The bottom outlet and its orifice: two short bars across the pipe.
+      el("path", { "data-part": "outlet", d: "M32 53 V64 M28.5 57.5 H35.5 M28.5 60 H35.5", fill: "none", ...LINE })
+    ]
+  };
+
+  // src/hmiBuilder/drawing/symbols/instrument.ts
+  function bubble(x, letters, unknown, part = "bubble") {
+    return [
+      el("circle", { "data-part": part, cx: x, cy: 24, r: 20, fill: unknown ? HATCH : BODY, ...LINE }),
+      text(letters, {
+        "data-part": "letters",
+        x,
+        y: 29,
+        fill: token("text"),
+        "font-size": 14,
+        "font-weight": 600,
+        "text-anchor": "middle"
+      })
+    ];
+  }
+  function instrument(letters) {
+    return {
+      properties: ["value", "fault"],
+      deciding: ["fault", "value"],
+      states: [
+        { id: "measuring", name: "Measuring", values: { value: { share: 0.6 }, fault: false }, needs: ["value"] },
+        { id: "fault", name: "Fault", values: { value: { share: 0.6 }, fault: true }, needs: ["fault"] }
+      ],
+      sample: "measuring",
+      read: readNumbers("value"),
+      draw: (view) => bubble(24, letters, view.unknown)
+    };
+  }
+  var readPair = readNumbers("a", "b");
+  var SENSOR_PAIR = {
+    properties: ["a", "b", "disagree"],
+    deciding: ["a", "b", "disagree"],
+    states: [
+      { id: "agree", name: "Agree", values: { a: { share: 0.6 }, b: { share: 0.61 }, disagree: false }, needs: ["a|b"] },
+      {
+        id: "disagree",
+        name: "Disagree",
+        values: { a: { share: 0.6 }, b: { share: 0.75 }, disagree: true },
+        needs: ["disagree"]
+      }
+    ],
+    sample: "agree",
+    // A disagreement is a fault of the measurement: its word, in the alarm colour, with its sign.
+    read: (value, frame, faulted, object) => on(value("disagree")) ? { state: "fault", word: say("Disagree"), fault: true, view: { unknown: false } } : readPair(value, frame, faulted, object),
+    rules: [{ part: "disagreement", alarm: "disagree" }],
+    draw: (view) => {
+      const disagree = view.parts?.disagreement?.alarm === true;
+      const mark = disagree ? "M50 21 H62 M50 27 H62 M53 32 L59 16" : "M50 21 H62 M50 27 H62";
+      return [
+        ...bubble(24, "A", view.unknown, "bubble"),
+        ...bubble(88, "B", view.unknown, "bubble-b"),
+        el("path", {
+          "data-part": disagree ? "disagreement" : "agreement",
+          d: mark,
+          fill: "none",
+          ...LINE,
+          stroke: disagree ? token("alarm") : token("muted"),
+          "stroke-width": disagree ? 2.5 : 2
+        })
+      ];
+    }
+  };
+  function loopOf(tag) {
+    const match2 = /^([A-Za-z]+)[\s_-]*([0-9][0-9A-Za-z]*)?/.exec(tag ?? "");
+    return { letters: match2?.[1]?.toUpperCase() ?? "IC", number: match2?.[2] ?? "" };
+  }
+  var readMeasurement = readNumbers("pv");
+  var CONTROLLER = {
+    properties: ["pv", "sp", "manual"],
+    deciding: ["pv", "sp"],
+    states: [
+      {
+        id: "controlling",
+        name: "Controlling",
+        values: { pv: { share: 0.58 }, sp: { share: 0.62 }, manual: false },
+        needs: ["pv"]
+      },
+      {
+        id: "on-setpoint",
+        name: "On setpoint",
+        values: { pv: { share: 0.62 }, sp: { share: 0.62 }, manual: false },
+        needs: ["pv"]
+      },
+      {
+        id: "manual",
+        name: "Manual",
+        values: { pv: { share: 0.58 }, sp: { share: 0.62 }, manual: true },
+        needs: ["manual"]
+      }
+    ],
+    sample: "controlling",
+    read: (value, frame, faulted, object) => {
+      const reading = readMeasurement(value, frame, faulted, object);
+      const [pv, sp] = [shownBoundNumber(value, "pv", frame, object), shownBoundNumber(value, "sp", frame, object)];
+      if (faulted || !pv || !sp || pv === sp) return reading;
+      const unit = withValueFormat(object, frame, "sp").unit;
+      const measured2 = unit && pv.endsWith(` ${unit}`) && sp.endsWith(` ${unit}`) ? pv.slice(0, -unit.length - 1) : pv;
+      return { ...reading, word: `${measured2} \u2192 ${sp}` };
+    },
+    draw: (view) => {
+      const { letters, number } = loopOf(view.tag);
+      return [
+        el("rect", { "data-part": "frame", x: 2, y: 2, width: 44, height: 44, rx: 3, fill: "none", ...LINE }),
+        el("circle", { "data-part": "bubble", cx: 24, cy: 24, r: 20, fill: view.unknown ? HATCH : BODY, ...LINE }),
+        el("path", { d: "M4 24 H44", fill: "none", ...LINE }),
+        text(letters, {
+          "data-part": "letters",
+          x: 24,
+          y: 19.5,
+          fill: token("text"),
+          "font-size": letters.length > 3 ? 9 : 11,
+          "font-weight": 650,
+          "text-anchor": "middle"
+        }),
+        ...number ? [
+          text(number, {
+            "data-part": "loop",
+            x: 24,
+            y: 37,
+            fill: token("muted"),
+            "font-size": number.length > 3 ? 8.5 : 10,
+            "font-weight": 600,
+            "text-anchor": "middle"
+          })
+        ] : []
+      ];
+    }
+  };
+  var ANALYZER = instrument("AT");
+  function switchInstrument(letters) {
+    return {
+      properties: ["state", "fault"],
+      deciding: ["fault", "state"],
+      states: [
+        { id: "off", name: "Off", values: { state: false, fault: false }, needs: ["state"] },
+        { id: "on", name: "On", values: { state: true, fault: false }, needs: ["state"] },
+        { id: "fault", name: "Fault", values: { state: false, fault: true }, needs: ["fault"] }
+      ],
+      sample: "off",
+      read: (value, _frame, faulted) => {
+        const state5 = value("state");
+        return {
+          state: faulted ? "fault" : state5 ? on(state5) ? "on" : "off" : void 0,
+          word: faulted ? say("Fault") : state5 ? say(on(state5) ? "On" : "Off") : "",
+          fault: faulted,
+          view: { unknown: false }
+        };
+      },
+      draw: (view) => bubble(24, letters, view.unknown)
+    };
+  }
+  var LEVEL_SWITCH = switchInstrument("LS");
+  var PRESSURE_SWITCH = switchInstrument("PS");
+  var DIGITAL_SWITCH = {
+    ...switchInstrument("XS"),
+    draw: (view) => bubble(24, /^([A-Za-z]{1,4})/.exec(view.tag ?? "")?.[1]?.toUpperCase() ?? "XS", view.unknown)
+  };
+
+  // src/hmiBuilder/drawing/symbols/link.ts
+  var LINE_PATH = "M20 32 H44";
+  var NETWORK_LINK = {
+    properties: ["connected", "age", "hold", "fallback", "out-of-service"],
+    deciding: ["connected"],
+    states: [
+      {
+        id: "connected",
+        name: "Connected",
+        values: { connected: true, age: 120, hold: false, fallback: false, "out-of-service": false },
+        needs: ["connected"]
+      },
+      {
+        id: "hold",
+        name: "Hold",
+        values: { connected: true, age: 900, hold: true, fallback: false, "out-of-service": false },
+        needs: ["hold"]
+      },
+      {
+        id: "lost",
+        name: "Lost",
+        values: { connected: false, age: 4e3, hold: false, fallback: false, "out-of-service": false },
+        needs: ["connected"]
+      },
+      {
+        id: "fallback",
+        name: "Fallback",
+        values: { connected: false, age: 4e3, hold: false, fallback: true, "out-of-service": false },
+        needs: ["fallback"]
+      },
+      {
+        id: "out-of-service",
+        name: "Out of service",
+        values: { connected: false, age: 4e3, hold: false, fallback: false, "out-of-service": true },
+        needs: ["out-of-service"]
+      }
+    ],
+    sample: "connected",
+    read: (value, frame, faulted, object) => {
+      const connected = value("connected");
+      if (connected === void 0) return { word: "", fault: faulted, view: { unknown: false } };
+      if (!on(connected)) {
+        if (on(value("out-of-service")))
+          return { state: "out-of-service", word: say("Off"), fault: faulted, view: { unknown: false, form: "off" } };
+        return on(value("fallback")) ? { state: "fallback", word: say("Fallback"), fault: faulted, view: { unknown: false, form: "fallback" } } : { state: "lost", word: say("Lost"), fault: true, view: { unknown: false, form: "lost" } };
+      }
+      if (on(value("hold")))
+        return { state: "hold", word: say("Hold"), fault: faulted, view: { unknown: false, form: "hold" } };
+      const age = shownBoundNumber(value, "age", frame, object);
+      return {
+        state: "connected",
+        word: faulted ? say("Fault") : age ? `${say("Connected")} \xB7 ${age}` : say("Connected"),
+        fault: faulted,
+        view: {
+          unknown: false,
+          form: "connected",
+          turning: observed(connected) ? { delayMs: turnDelayMs(frame.nowMs) } : void 0
+        }
+      };
+    },
+    draw: (view) => {
+      const stations = [
+        el("rect", {
+          "data-part": "station",
+          x: 4,
+          y: 22,
+          width: 16,
+          height: 20,
+          rx: 3,
+          fill: view.unknown ? HATCH : BODY,
+          ...LINE
+        }),
+        el("rect", {
+          "data-part": "station",
+          x: 44,
+          y: 22,
+          width: 16,
+          height: 20,
+          rx: 3,
+          fill: view.unknown ? HATCH : BODY,
+          ...LINE
+        })
+      ];
+      const form = {
+        connected: () => [
+          el("path", { "data-part": "link", d: LINE_PATH, fill: "none", ...LINE }),
+          ...view.turning ? [
+            el("path", {
+              "data-part": "packets",
+              class: "hmi-flow",
+              style: `animation-delay: -${view.turning.delayMs % 800}ms`,
+              d: LINE_PATH,
+              fill: "none",
+              stroke: MOVING,
+              "stroke-width": 3,
+              "stroke-dasharray": "2 6",
+              "stroke-linecap": "round",
+              "vector-effect": "non-scaling-stroke"
+            })
+          ] : []
+        ],
+        hold: () => [
+          el("path", { "data-part": "link", d: LINE_PATH, fill: "none", ...LINE }),
+          el("path", {
+            "data-part": "hold",
+            d: "M29.5 26 V38 M34.5 26 V38",
+            fill: "none",
+            stroke: MOVING,
+            "stroke-width": 3,
+            "stroke-linecap": "round",
+            "vector-effect": "non-scaling-stroke"
+          })
+        ],
+        off: () => [el("path", { "data-part": "link", d: LINE_PATH, fill: "none", ...LINE })],
+        lost: () => [
+          el("path", { "data-part": "link", d: "M20 32 H27 M37 32 H44", fill: "none", ...LINE }),
+          el("path", {
+            "data-part": "break",
+            d: "M29 28 L35 36 M35 28 L29 36",
+            fill: "none",
+            stroke: token("alarm"),
+            "stroke-width": 2.5,
+            "stroke-linecap": "round",
+            "vector-effect": "non-scaling-stroke"
+          })
+        ],
+        fallback: () => [
+          el("path", { "data-part": "link", d: LINE_PATH, fill: "none", ...LINE, "stroke-dasharray": "3 4" }),
+          // The local station's control, turning back on itself.
+          el("path", {
+            "data-part": "fallback",
+            d: "M46 20 C44 9 60 9 58 20 M58 20 L54.5 16.5 M58 20 L60.5 15.5",
+            fill: "none",
+            stroke: MOVING,
+            "stroke-width": 2,
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+            "vector-effect": "non-scaling-stroke"
+          })
+        ]
+      };
+      return [
+        ...view.unknown || !view.form ? [el("path", { "data-part": "link", d: LINE_PATH, fill: "none", ...LINE })] : form[view.form](),
+        ...stations
+      ];
+    }
+  };
+
+  // src/hmiBuilder/drawing/symbols/machines.ts
+  function turned(part, x, y, children, angle, spin) {
+    if (angle !== void 0)
+      return el(
+        "g",
+        { "data-part": part, "data-angle": round2(angle), transform: `rotate(${round2(angle)} ${x} ${y})` },
+        children
+      );
+    return el(
+      "g",
+      {
+        "data-part": part,
+        class: spin ? "hmi-spin" : void 0,
+        style: spin ? `animation-delay: -${spin.delayMs}ms` : void 0
+      },
+      children
+    );
+  }
+  function marker(x, y, length, paint2 = MOVING, width = 2.5) {
+    return el("path", {
+      d: `M${x} ${y} V${y - length}`,
+      fill: "none",
+      stroke: paint2,
+      "stroke-width": width,
+      "stroke-linecap": "round",
+      "vector-effect": "non-scaling-stroke"
+    });
+  }
+  function state3(id, name, values) {
+    return { id, name, values, needs: [Object.keys(values).join("|")] };
+  }
+  var readAngle = (value, frame, faulted, object) => {
+    const reading = readNumbers("angle")(value, frame, faulted, object);
+    return reading.word || faulted ? reading : { ...reading, word: shownBoundNumber(value, "speed", frame, object) ?? "" };
+  };
+  var MOTOR = {
+    properties: ["running", "fault", "manual", "out-of-service"],
+    deciding: ["fault", "running"],
+    states: runningStates(),
+    sample: "running",
+    read: readRunning,
+    rules: [{ part: "rotor", spin: "running" }],
+    draw: (view) => {
+      const rotor2 = view.parts?.rotor;
+      return [
+        // Its shaft leaves to the right.
+        el("path", {
+          "data-part": "shaft",
+          d: "M50 32 H62",
+          fill: "none",
+          stroke: LINE.stroke,
+          "stroke-width": 4,
+          "stroke-linecap": "round",
+          "vector-effect": "non-scaling-stroke"
+        }),
+        // IEC 60617: a circle with M, its rotor's mark circling inside it while it runs.
+        el("circle", { "data-part": "motor", cx: 28, cy: 32, r: 22, fill: view.unknown ? HATCH : BODY, ...LINE }),
+        text("M", { x: 28, y: 38.5, fill: token("muted"), "font-size": 18, "font-weight": 600, "text-anchor": "middle" }),
+        ...view.unknown ? [] : [
+          turned(
+            "rotor",
+            28,
+            32,
+            [
+              el("circle", { cx: 28, cy: 32, r: 22, fill: "none", stroke: "none" }),
+              el("circle", { cx: 28, cy: 14.5, r: 3, fill: rotor2?.spin ? MOVING : STILL })
+            ],
+            void 0,
+            rotor2?.spin
+          )
+        ]
+      ];
+    }
+  };
+  var SERVO_MOTOR = {
+    properties: ["running", "fault", "manual", "out-of-service", "speed", "angle"],
+    deciding: ["fault", "running"],
+    states: runningStates((running) => ({ speed: running ? { share: 0.5 } : 0, angle: running ? 30 : 0 })),
+    sample: "running",
+    read: readRunningWith("speed", false),
+    rules: [
+      { part: "rotor", angle: "angle" },
+      { part: "rotor", spin: "running" }
+    ],
+    draw: (view) => {
+      const rotor2 = view.parts?.rotor;
+      const moving = rotor2?.angle !== void 0 || rotor2?.spin !== void 0;
+      return [
+        // The drive (IEC 60617 converter: a box with its diagonal, alternating and direct current).
+        el("rect", {
+          "data-part": "drive",
+          x: 4,
+          y: 14,
+          width: 30,
+          height: 36,
+          rx: 3,
+          fill: view.unknown ? HATCH : BODY,
+          ...LINE
+        }),
+        el("path", {
+          d: "M8 46 L30 18 M9 24 q2 -3 4 0 q2 3 4 0 M22 40 H28 M22 43.5 H28 M34 32 H44 M75 32 H92",
+          fill: "none",
+          ...LINE
+        }),
+        // The motor (IEC 60617: a circle with M), its rotor's mark circling inside it.
+        el("circle", { "data-part": "motor", cx: 60, cy: 32, r: 15, fill: view.unknown ? HATCH : BODY, ...LINE }),
+        text("M", { x: 60, y: 37, fill: token("muted"), "font-size": 14, "font-weight": 600, "text-anchor": "middle" }),
+        ...view.unknown ? [] : [
+          turned(
+            "rotor",
+            60,
+            32,
+            [
+              el("circle", { cx: 60, cy: 32, r: 15, fill: "none", stroke: "none" }),
+              el("circle", { cx: 60, cy: 21, r: 2.5, fill: moving ? MOVING : STILL })
+            ],
+            rotor2?.angle,
+            rotor2?.spin
+          )
+        ]
+      ];
+    }
+  };
+  var SHAFT = {
+    properties: ["angle", "speed"],
+    deciding: ["angle", "speed"],
+    states: [
+      state3("turning", "Turning", { angle: 30, speed: { share: 0.5 } }),
+      state3("standing", "Standing", { angle: 0, speed: 0 })
+    ],
+    sample: "turning",
+    read: readAngle,
+    rules: [
+      { part: "marker", angle: "angle" },
+      { part: "marker", spin: "speed" }
+    ],
+    draw: (view) => {
+      const mark = view.parts?.marker;
+      return [
+        el("path", {
+          "data-part": "shaft",
+          d: "M2 32 H42",
+          fill: "none",
+          stroke: LINE.stroke,
+          "stroke-width": 4,
+          "stroke-linecap": "round",
+          "vector-effect": "non-scaling-stroke"
+        }),
+        el("rect", { "data-part": "bearings", x: 10, y: 24, width: 8, height: 16, rx: 2, fill: BODY, ...LINE }),
+        el("rect", { x: 28, y: 24, width: 8, height: 16, rx: 2, fill: BODY, ...LINE }),
+        el("circle", { "data-part": "end", cx: 50, cy: 32, r: 11, fill: view.unknown ? HATCH : BODY, ...LINE }),
+        ...view.unknown ? [] : [
+          turned(
+            "marker",
+            50,
+            32,
+            [
+              el("circle", { cx: 50, cy: 32, r: 11, fill: "none", stroke: "none" }),
+              marker(50, 32, 9, mark ? MOVING : STILL)
+            ],
+            mark?.angle,
+            mark?.spin
+          )
+        ]
+      ];
+    }
+  };
+  var DRUM = {
+    properties: ["angle", "position"],
+    deciding: ["angle", "position"],
+    states: [
+      state3("raised", "Raised", { angle: 0, position: { share: 0.2 } }),
+      state3("lowered", "Lowered", { angle: 270, position: { share: 0.8 } })
+    ],
+    sample: "raised",
+    read: (value, frame, faulted, object) => ({ ...readNumbers("position")(value, frame, faulted, object) }),
+    rules: [
+      { part: "spokes", angle: "angle" },
+      { part: "load", travel: "position" }
+    ],
+    draw: (view) => {
+      const travel = view.parts?.load?.travel ?? 0.3;
+      const top = round2(30 + travel * 22);
+      return [
+        el("path", { "data-part": "support", d: "M14 3 H50 M32 3 V7", fill: "none", ...LINE }),
+        el("circle", { "data-part": "drum", cx: 32, cy: 18, r: 12, fill: view.unknown ? HATCH : BODY, ...LINE }),
+        ...view.unknown ? [] : [
+          turned(
+            "spokes",
+            32,
+            18,
+            [
+              marker(32, 18, 10),
+              el("path", {
+                d: "M32 18 L40.7 23 M32 18 L23.3 23",
+                fill: "none",
+                stroke: MOVING,
+                "stroke-width": 2.5,
+                "stroke-linecap": "round",
+                "vector-effect": "non-scaling-stroke"
+              })
+            ],
+            view.parts?.spokes?.angle ?? 0
+          ),
+          el("path", { "data-part": "rope", d: `M44 18 V${top}`, fill: "none", ...LINE }),
+          el("rect", {
+            "data-part": "load",
+            "data-travel": round2(travel),
+            x: 35,
+            y: top,
+            width: 18,
+            height: 10,
+            rx: 2,
+            fill: MOVING
+          })
+        ]
+      ];
+    }
+  };
+  var COUPLING = {
+    properties: ["motor-angle", "load-angle"],
+    deciding: ["motor-angle", "load-angle"],
+    states: [
+      state3("twisted", "Twisted", { "motor-angle": 40, "load-angle": 32 }),
+      state3("aligned", "Aligned", { "motor-angle": 40, "load-angle": 40 })
+    ],
+    sample: "twisted",
+    read: readNumbers("motor-angle", "load-angle"),
+    rules: [
+      { part: "motor-marker", angle: "motor-angle" },
+      { part: "load-marker", angle: "load-angle" }
+    ],
+    draw: (view) => [
+      el("path", {
+        "data-part": "shafts",
+        d: "M0 32 H8 M88 32 H96",
+        fill: "none",
+        stroke: LINE.stroke,
+        "stroke-width": 4,
+        "vector-effect": "non-scaling-stroke"
+      }),
+      // The flexible element between the motor's side and the load's.
+      el("path", { "data-part": "spring", d: "M32 32 L36 26 L42 38 L48 26 L54 38 L60 26 L64 32", fill: "none", ...LINE }),
+      el("circle", { "data-part": "motor-side", cx: 20, cy: 32, r: 12, fill: view.unknown ? HATCH : BODY, ...LINE }),
+      el("circle", { "data-part": "load-side", cx: 76, cy: 32, r: 12, fill: view.unknown ? HATCH : BODY, ...LINE }),
+      ...view.unknown ? [] : [
+        turned("motor-marker", 20, 32, [marker(20, 32, 10)], view.parts?.["motor-marker"]?.angle ?? 0),
+        turned("load-marker", 76, 32, [marker(76, 32, 10)], view.parts?.["load-marker"]?.angle ?? 0)
+      ]
+    ]
+  };
+  var ENCODER = {
+    properties: ["angle"],
+    deciding: ["angle"],
+    states: [state3("zero", "At 0\xB0", { angle: 0 }), state3("turned", "Turned", { angle: 135 })],
+    sample: "turned",
+    read: readNumbers("angle"),
+    rules: [{ part: "disc", angle: "angle" }],
+    draw: (view) => {
+      const ticks = Array.from({ length: 12 }, (_, index) => {
+        const angle = index * 30 * Math.PI / 180;
+        const [inner, outer] = [index === 0 ? 6 : 12, 16];
+        return `M${round2(28 + inner * Math.sin(angle))} ${round2(32 - inner * Math.cos(angle))} L${round2(28 + outer * Math.sin(angle))} ${round2(32 - outer * Math.cos(angle))}`;
+      }).join(" ");
+      return [
+        el("path", {
+          "data-part": "shaft",
+          d: "M0 32 H10",
+          fill: "none",
+          stroke: LINE.stroke,
+          "stroke-width": 4,
+          "vector-effect": "non-scaling-stroke"
+        }),
+        el("circle", { "data-part": "wheel", cx: 28, cy: 32, r: 19, fill: view.unknown ? HATCH : BODY, ...LINE }),
+        ...view.unknown ? [] : [
+          turned(
+            "disc",
+            28,
+            32,
+            [
+              el("path", {
+                d: ticks,
+                fill: "none",
+                stroke: MOVING,
+                "stroke-width": 1.5,
+                "stroke-linecap": "round",
+                "vector-effect": "non-scaling-stroke"
+              })
+            ],
+            view.parts?.disc?.angle ?? 0
+          )
+        ],
+        // The read head over the wheel's rim.
+        el("rect", { "data-part": "head", x: 43, y: 25, width: 14, height: 14, rx: 2, fill: BODY, ...LINE })
+      ];
+    }
+  };
+  var ROTARY_ARM = {
+    properties: ["angle"],
+    deciding: ["angle"],
+    states: [state3("hanging", "Hanging", { angle: 0 }), state3("raised", "Raised", { angle: 60 })],
+    sample: "raised",
+    read: readNumbers("angle"),
+    rules: [{ part: "arm", angle: "angle" }],
+    // The joint in the middle, held from the wall at the left, so the arm can turn all the way
+    // round within the symbol.
+    draw: (view) => [
+      el("path", { "data-part": "mount", d: "M5 20 V40 M5 30 H28", fill: "none", ...LINE }),
+      // Gravity, against which the joint works.
+      el("path", { "data-part": "gravity", d: "M57 44 V60 M53.5 56.5 L57 60 L60.5 56.5", fill: "none", ...LINE }),
+      ...view.unknown ? [el("circle", { cx: 32, cy: 30, r: 4, fill: HATCH, ...LINE })] : [
+        turned(
+          "arm",
+          32,
+          30,
+          [
+            el("path", {
+              d: "M32 30 V46",
+              fill: "none",
+              stroke: MOVING,
+              "stroke-width": 3,
+              "stroke-linecap": "round",
+              "vector-effect": "non-scaling-stroke"
+            }),
+            el("circle", { cx: 32, cy: 50, r: 6, fill: MOVING })
+          ],
+          view.parts?.arm?.angle ?? 0
+        ),
+        el("circle", { "data-part": "pivot", cx: 32, cy: 30, r: 4, fill: BODY, ...LINE })
+      ]
+    ]
+  };
+  var AXIS_INDICATOR = {
+    properties: ["actual", "target"],
+    deciding: ["actual", "target"],
+    states: [
+      state3("on-target", "On target", { actual: 90, target: 90 }),
+      state3("following", "Following", { actual: 75, target: 90 })
+    ],
+    sample: "following",
+    // The actual angle, and the target beside it while the axis has not reached it.
+    read: (value, frame, faulted, object) => {
+      const reading = readNumbers("actual")(value, frame, faulted, object);
+      const [actual, target] = [
+        shownBoundNumber(value, "actual", frame, object),
+        shownBoundNumber(value, "target", frame, object)
+      ];
+      return !faulted && actual && target && actual !== target ? { ...reading, word: `${actual} \u2192 ${target}` } : reading;
+    },
+    rules: [
+      { part: "actual", angle: "actual" },
+      { part: "target", angle: "target" }
+    ],
+    draw: (view) => {
+      const ticks = Array.from({ length: 12 }, (_, index) => {
+        const angle = index * 30 * Math.PI / 180;
+        return `M${round2(32 + 22 * Math.sin(angle))} ${round2(32 - 22 * Math.cos(angle))} L${round2(32 + 26 * Math.sin(angle))} ${round2(32 - 26 * Math.cos(angle))}`;
+      }).join(" ");
+      return [
+        el("circle", { "data-part": "dial", cx: 32, cy: 32, r: 28, fill: view.unknown ? HATCH : BODY, ...LINE }),
+        el("path", { "data-part": "ticks", d: ticks, fill: "none", ...LINE }),
+        ...view.unknown ? [] : [
+          // The target: a dashed line to a pointer on the rim.
+          ...view.parts?.target?.angle !== void 0 ? [
+            turned(
+              "target",
+              32,
+              32,
+              [
+                el("path", { d: "M32 32 V10", fill: "none", ...LINE, "stroke-dasharray": "3 3" }),
+                el("path", { d: "M27.5 1 L36.5 1 L32 7.5 Z", fill: token("muted") })
+              ],
+              view.parts.target.angle
+            )
+          ] : [],
+          turned("actual", 32, 32, [marker(32, 32, 21, MOVING, 3)], view.parts?.actual?.angle ?? 0),
+          el("circle", { cx: 32, cy: 32, r: 3.5, fill: MOVING })
+        ]
+      ];
+    }
+  };
+
+  // src/hmiBuilder/drawing/symbols/mixer.ts
+  var MIXER = {
+    properties: ["ratio"],
+    deciding: ["ratio"],
+    states: [{ id: "mixing", name: "Mixing", values: { ratio: { share: 0.5 } }, needs: ["ratio"] }],
+    sample: "mixing",
+    read: readNumbers("ratio"),
+    draw: (view) => [
+      el("path", { "data-part": "pipes", d: "M0 32 H13 M51 32 H64 M24 43 V64", fill: "none", ...LINE }),
+      el("rect", {
+        "data-part": "body",
+        x: 14,
+        y: 22,
+        width: 36,
+        height: 20,
+        rx: 4,
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE
+      }),
+      el("path", {
+        "data-part": "elements",
+        d: "M18 32 L22 26 L27 38 L32 26 L37 38 L42 26 L46 32",
+        fill: "none",
+        ...LINE
+      })
+    ]
+  };
+
+  // src/hmiBuilder/drawing/symbols/process.ts
+  var MACHINE2 = {
+    properties: ["running", "fault", "manual", "out-of-service"],
+    deciding: ["fault", "running"],
+    sample: "running"
+  };
+  var VESSEL_LEFT = 14;
+  var VESSEL_RIGHT = 50;
+  var HEAD_RX = 18;
+  var HEAD_RY = 10;
+  var VESSEL_TOP = 4;
+  var VESSEL_BOTTOM = 60;
+  var VESSEL_OUTLINE = `M${VESSEL_LEFT} 14 A${HEAD_RX} ${HEAD_RY} 0 0 1 ${VESSEL_RIGHT} 14 V50 A${HEAD_RX} ${HEAD_RY} 0 0 1 ${VESSEL_LEFT} 50 Z`;
+  function headHalfWidth(y, centre) {
+    const along = Math.min(1, Math.abs(y - centre) / HEAD_RY);
+    return round2(HEAD_RX * Math.sqrt(1 - along * along));
+  }
+  function vesselLiquid(level) {
+    const surface = round2(VESSEL_BOTTOM - (VESSEL_BOTTOM - VESSEL_TOP) * Math.min(1, Math.max(0, level)));
+    if (surface >= 50) {
+      const half2 = headHalfWidth(surface, 50);
+      return `M${round2(32 - half2)} ${surface} H${round2(32 + half2)} A${HEAD_RX} ${HEAD_RY} 0 0 1 ${round2(32 - half2)} ${surface} Z`;
+    }
+    const lower = `V50 A${HEAD_RX} ${HEAD_RY} 0 0 1 ${VESSEL_LEFT} 50`;
+    if (surface >= 14) return `M${VESSEL_LEFT} ${surface} H${VESSEL_RIGHT} ${lower} Z`;
+    const half = headHalfWidth(surface, 14);
+    return `M${round2(32 - half)} ${surface} H${round2(32 + half)} A${HEAD_RX} ${HEAD_RY} 0 0 1 ${VESSEL_RIGHT} 14 ${lower} V14 A${HEAD_RX} ${HEAD_RY} 0 0 1 ${round2(32 - half)} ${surface} Z`;
+  }
+  var VESSEL = {
+    properties: ["level"],
+    deciding: ["level"],
+    states: levelStates(),
+    sample: "half",
+    read: readNumbers("level"),
+    rules: [{ part: "liquid", level: "level" }],
+    outline: VESSEL_OUTLINE,
+    draw: (view) => {
+      const level = view.parts?.liquid?.level;
+      return [
+        el("path", { "data-part": "nozzles", d: `M32 0 V${VESSEL_TOP} M32 ${VESSEL_BOTTOM} V64`, fill: "none", ...LINE }),
+        el("path", { "data-part": "body", d: VESSEL_OUTLINE, fill: view.unknown ? HATCH : BODY, stroke: "none" }),
+        ...view.unknown || level === void 0 || level <= 0 ? [] : [el("path", { "data-part": "liquid", "data-level": round2(level), d: vesselLiquid(level), fill: LIQUID })],
+        el("path", {
+          "data-part": "heads",
+          d: `M${VESSEL_LEFT} 14 H${VESSEL_RIGHT} M${VESSEL_LEFT} 50 H${VESSEL_RIGHT}`,
+          fill: "none",
+          ...LINE,
+          "stroke-width": 1,
+          "stroke-dasharray": "3 3"
+        }),
+        el("path", { "data-part": "vessel", d: VESSEL_OUTLINE, fill: "none", ...LINE })
+      ];
+    }
+  };
+  var HEAT_EXCHANGER = {
+    properties: ["temperature", "fault"],
+    deciding: ["fault", "temperature"],
+    sample: "working",
+    states: [
+      { id: "working", name: "Working", values: { temperature: { share: 0.6 }, fault: false }, needs: ["temperature"] },
+      { id: "fault", name: "Fault", values: { temperature: { share: 0.6 }, fault: true }, needs: ["fault"] }
+    ],
+    read: readNumbers("temperature"),
+    draw: (view) => [
+      el("path", { "data-part": "pipes", d: "M0 32 H10 M54 32 H64", fill: "none", ...LINE }),
+      el("circle", { "data-part": "shell", cx: 32, cy: 32, r: 22, fill: view.unknown ? HATCH : BODY, ...LINE }),
+      el("path", {
+        "data-part": "coil",
+        d: "M32 0 V14 L22 20 L42 28 L22 36 L42 44 L32 50 V64",
+        fill: "none",
+        ...LINE,
+        "stroke-linejoin": "round"
+      })
+    ]
+  };
+  var FILTER = {
+    properties: ["differential-pressure", "clogged", "fault"],
+    deciding: ["fault", "clogged", "differential-pressure"],
+    sample: "clean",
+    states: [
+      {
+        id: "clean",
+        name: "Clean",
+        values: { "differential-pressure": { share: 0.2 }, clogged: false, fault: false },
+        needs: ["differential-pressure|clogged"]
+      },
+      {
+        id: "clogged",
+        name: "Clogged",
+        values: { "differential-pressure": { share: 0.9 }, clogged: true, fault: false },
+        needs: ["clogged"]
+      },
+      {
+        id: "fault",
+        name: "Fault",
+        values: { "differential-pressure": { share: 0.2 }, clogged: false, fault: true },
+        needs: ["fault"]
+      }
+    ],
+    read: (value, frame, faulted, object) => {
+      const numbers = readNumbers("differential-pressure")(value, frame, faulted, object);
+      if (faulted || !on(value("clogged"))) return numbers;
+      return { state: "clogged", word: say("Clogged"), fault: false, view: { unknown: false, form: "clogged" } };
+    },
+    draw: (view) => [
+      el("path", { "data-part": "pipes", d: "M0 32 H6 M58 32 H64", fill: "none", ...LINE }),
+      el("path", {
+        "data-part": "housing",
+        d: "M6 32 L32 8 L58 32 L32 56 Z",
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE,
+        "stroke-linejoin": "round"
+      }),
+      el("path", {
+        "data-part": "medium",
+        d: "M32 10 V54",
+        fill: "none",
+        ...LINE,
+        stroke: view.form === "clogged" ? token("warning") : LINE.stroke,
+        "stroke-width": view.form === "clogged" ? 3 : 2,
+        "stroke-dasharray": "4 3"
+      })
+    ]
+  };
+  var CYCLONE = {
+    properties: ["differential-pressure", "fault"],
+    deciding: ["fault", "differential-pressure"],
+    sample: "working",
+    states: [
+      {
+        id: "working",
+        name: "Working",
+        values: { "differential-pressure": { share: 0.5 }, fault: false },
+        needs: ["differential-pressure"]
+      },
+      { id: "fault", name: "Fault", values: { "differential-pressure": { share: 0.5 }, fault: true }, needs: ["fault"] }
+    ],
+    read: readNumbers("differential-pressure"),
+    draw: (view) => [
+      el("path", { "data-part": "pipes", d: "M0 14 H18 M32 0 V6 M32 58 V64", fill: "none", ...LINE }),
+      el("path", {
+        "data-part": "body",
+        d: "M18 6 H46 V26 L35 58 H29 L18 26 Z",
+        fill: view.unknown ? HATCH : BODY,
+        stroke: "none"
+      }),
+      el("path", { "data-part": "cylinder", d: "M18 26 V6 H46 V26", fill: "none", ...LINE, "stroke-linejoin": "round" }),
+      el("path", {
+        "data-part": "cone",
+        d: "M18 26 L29 58 H35 L46 26 Z",
+        fill: "none",
+        ...LINE,
+        "stroke-linejoin": "round"
+      }),
+      // The vortex finder: the gas outlet's tube reaching into the cylinder.
+      el("path", { "data-part": "vortex-finder", d: "M28 6 V20 M36 6 V20", fill: "none", ...LINE, "stroke-width": 1.5 })
+    ]
+  };
+  var CRUSHER = {
+    ...MACHINE2,
+    properties: [...MACHINE2.properties, "load"],
+    read: readRunningWith("load", true),
+    states: runningStates((running) => ({ load: running ? 72 : 0 })),
+    draw: (view) => [
+      el("path", { "data-part": "pipes", d: "M32 0 V12 M32 58 V64", fill: "none", ...LINE }),
+      el("path", {
+        "data-part": "housing",
+        d: "M10 12 H54 V48 L44 58 H20 L10 48 Z",
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE,
+        "stroke-linejoin": "round"
+      }),
+      el("path", {
+        "data-part": "breaker-plate",
+        d: "M54 20 L48 24 L54 28 L48 32 L54 36 L48 40",
+        fill: "none",
+        ...LINE,
+        "stroke-linejoin": "round"
+      }),
+      ...view.unknown ? [] : [
+        rotor(30, 34, 15, view, [
+          ...[0, 90, 180, 270].map(
+            (angle) => el("rect", {
+              x: 28,
+              y: 20,
+              width: 4,
+              height: 9,
+              rx: 1,
+              fill: paint(view),
+              transform: `rotate(${angle} 30 34)`
+            })
+          ),
+          el("circle", { cx: 30, cy: 34, r: 6, fill: BODY, ...LINE })
+        ])
+      ]
+    ]
+  };
+  var SCREEN = {
+    ...MACHINE2,
+    read: readRunning,
+    states: runningStates(),
+    draw: (view) => [
+      el("path", { "data-part": "pipes", d: "M8 0 V21 M58 44 H64 M32 47 V64", fill: "none", ...LINE }),
+      el("path", {
+        "data-part": "deck",
+        d: "M6 20 L58 40 V48 L6 28 Z",
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE,
+        "stroke-linejoin": "round"
+      }),
+      el("path", {
+        "data-part": "mesh",
+        d: "M9 25 L55 43",
+        fill: "none",
+        ...LINE,
+        "stroke-width": 1.5,
+        "stroke-dasharray": "3 3"
+      }),
+      el("path", {
+        "data-part": "springs",
+        d: "M14 31 L11 34 L17 37 L11 40 L14 42 M50 45 L47 48 L53 51 L47 54 L50 56",
+        fill: "none",
+        ...LINE,
+        "stroke-width": 1.5,
+        "stroke-linejoin": "round"
+      }),
+      el("path", { "data-part": "mount", d: "M32 22 V30", fill: "none", ...LINE }),
+      el("circle", { "data-part": "exciter", cx: 32, cy: 14, r: 8, fill: BODY, ...LINE }),
+      ...view.unknown ? [] : [rotor(32, 14, 6, view, [el("circle", { cx: 32, cy: 9.5, r: 2.5, fill: paint(view) })])]
+    ]
+  };
+
+  // src/hmiBuilder/drawing/symbols/pump.ts
+  var CENTRE = { x: 30, y: 36 };
+  var VANES = 6;
+  var PUMP = {
+    properties: ["running", "fault", "manual", "out-of-service", "speed"],
+    deciding: ["fault", "running"],
+    sample: "running",
+    // A variable-speed pump gives its speed while it runs.
+    read: readRunningWith("speed", true),
+    states: runningStates((running) => ({ speed: running ? 62 : 0 })),
+    draw: (view) => [
+      // A variable-speed pump: the ISO 14617 arrow of variability, passing behind the casing.
+      ...view.variant === "variable-speed" ? [
+        el("path", {
+          "data-part": "variable",
+          d: "M3 61 L59 5 M59 5 L51.3 7.1 M59 5 L56.9 12.7",
+          fill: "none",
+          ...LINE
+        })
+      ] : [],
+      el("path", { "data-part": "inlet", d: `M0 ${CENTRE.y} H10`, fill: "none", ...LINE }),
+      el("path", { "data-part": "stand", d: "M21 51 L16 62 H44 L39 51 Z", fill: BODY, ...LINE }),
+      // The casing and its outlet in one outline: the outlet leaves the top of the casing along its
+      // tangent and ends at the symbol's right edge.
+      el("path", {
+        "data-part": "casing",
+        d: "M30 16 H64 V24 H46 A20 20 0 1 1 30 16 Z",
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE
+      }),
+      ...view.unknown ? [] : [impeller(view)]
+    ]
+  };
+  function impeller(view) {
+    const paint2 = view.turning ? MOVING : STILL;
+    const point = (radius, degrees) => {
+      const angle = degrees * Math.PI / 180;
+      return `${round2(CENTRE.x + radius * Math.cos(angle))} ${round2(CENTRE.y + radius * Math.sin(angle))}`;
+    };
+    const vanes = Array.from({ length: VANES }, (_, index) => {
+      const root = 360 / VANES * index;
+      return `M${point(5.5, root)} Q${point(11, root - 12)} ${point(14, root - 42)}`;
+    }).join(" ");
+    return el(
+      "g",
+      {
+        "data-part": "impeller",
+        class: view.turning ? "hmi-spin" : void 0,
+        style: view.turning ? `animation-delay: -${view.turning.delayMs}ms` : void 0
+      },
+      [
+        el("circle", { cx: CENTRE.x, cy: CENTRE.y, r: 15, fill: "none", stroke: "none" }),
+        el("path", {
+          d: vanes,
+          fill: "none",
+          stroke: paint2,
+          "stroke-width": 2.5,
+          "stroke-linecap": "round",
+          "vector-effect": "non-scaling-stroke"
+        }),
+        el("circle", { cx: CENTRE.x, cy: CENTRE.y, r: 3.5, fill: paint2 })
+      ]
+    );
+  }
+
+  // src/hmiBuilder/drawing/symbols/supply.ts
+  var SUPPLY = {
+    properties: ["pressure"],
+    deciding: ["pressure"],
+    states: [
+      { id: "normal", name: "Normal", values: { pressure: { share: 0.6 } }, needs: ["pressure"] },
+      { id: "low", name: "Low", values: { pressure: { share: 0.1 } }, needs: ["pressure"] }
+    ],
+    sample: "normal",
+    read: readNumbers("pressure"),
+    draw: (view) => [
+      el("path", {
+        "data-part": "connector",
+        d: "M4 22 H22 L32 32 L22 42 H4 Z",
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE
+      }),
+      ...view.variant === "regulated" ? [
+        el("g", { "data-part": "regulator" }, [
+          el("path", { d: "M33 32 H38 M58 32 H64 M48 32 V20 M55 20 H61 V31", fill: "none", ...LINE }),
+          el("path", { d: "M38 25 L48 32 L38 39 Z M58 25 L48 32 L58 39 Z", fill: BODY, ...LINE }),
+          el("path", { d: "M41 20 A7 6 0 0 1 55 20 Z", fill: BODY, ...LINE })
+        ])
+      ] : [el("path", { "data-part": "line", d: "M33 32 H64", fill: "none", ...LINE })]
+    ]
+  };
+
+  // src/hmiBuilder/drawing/symbols/tankCascade.ts
+  var UPPER = { left: 6, right: 42, top: 8, bottom: 30 };
+  var LOWER = { left: 54, right: 90, top: 40, bottom: 66 };
+  function state4(id, name, upper, lower) {
+    return {
+      id,
+      name,
+      values: { "upper-level": { share: upper }, "lower-level": { share: lower } },
+      needs: ["upper-level|lower-level"]
+    };
+  }
+  var TANK_CASCADE = {
+    properties: ["upper-level", "lower-level"],
+    deciding: ["upper-level", "lower-level"],
+    states: [
+      state4("upper-full", "Upper full", 0.8, 0.3),
+      state4("even", "Even", 0.5, 0.5),
+      state4("lower-full", "Lower full", 0.2, 0.85)
+    ],
+    sample: "even",
+    read: readNumbers("upper-level", "lower-level"),
+    rules: [
+      { part: "upper-liquid", level: "upper-level" },
+      { part: "lower-liquid", level: "lower-level" }
+    ],
+    outline: `${vesselOutline(UPPER)} ${vesselOutline(LOWER)}`,
+    draw: (view) => [
+      ...openVessel(UPPER, "upper-liquid", view.parts?.["upper-liquid"]?.level, view.unknown),
+      ...openVessel(LOWER, "lower-liquid", view.parts?.["lower-liquid"]?.level, view.unknown),
+      el("path", { "data-part": "inlet", d: "M14 0 V12", fill: "none", ...LINE }),
+      // The upper tank drains from its bottom into the lower one, which it enters from above.
+      el("path", { "data-part": "drain", d: "M24 31 V35 H66 V46", fill: "none", ...LINE }),
+      el("path", { "data-part": "outlet", d: "M91 60 H96", fill: "none", ...LINE })
+    ]
+  };
+
+  // src/hmiBuilder/drawing/symbols/thermal.ts
+  var HEATER_VESSEL = { x: 8, y: 6, width: 48, height: 52, rx: 6 };
+  var JACKET = "M10 22 V50 Q10 60 20 60 H44 Q54 60 54 50 V22 Z";
+  var JACKETED = { x: 16, y: 6, width: 32, height: 50, rx: 8 };
+  var COUPLED = { x: 6, y: 6, width: 84, height: 52, rx: 6 };
+  function fan(x, y, radius, spin) {
+    const paint2 = spin ? MOVING : STILL;
+    const point = (r, degrees) => {
+      const angle = degrees * Math.PI / 180;
+      return `${round2(x + r * Math.cos(angle))} ${round2(y + r * Math.sin(angle))}`;
+    };
+    const vanes = [0, 120, 240].map((root) => `M${point(3, root)} Q${point(radius * 0.7, root - 10)} ${point(radius * 0.85, root - 50)}`).join(" ");
+    return el(
+      "g",
+      {
+        "data-part": "fan",
+        class: spin ? "hmi-spin" : void 0,
+        style: spin ? `animation-delay: -${spin.delayMs}ms` : void 0
+      },
+      [
+        el("circle", { cx: x, cy: y, r: radius, fill: "none", stroke: "none" }),
+        el("path", {
+          d: vanes,
+          fill: "none",
+          stroke: paint2,
+          "stroke-width": 2.5,
+          "stroke-linecap": "round",
+          "vector-effect": "non-scaling-stroke"
+        }),
+        el("circle", { cx: x, cy: y, r: 2.5, fill: paint2 })
+      ]
+    );
+  }
+  function heat(xs, y) {
+    const waves = xs.map((x) => `M${x} ${y} q3 -3 0 -6 q-3 -3 0 -6`).join(" ");
+    return el("path", {
+      "data-part": "heat",
+      d: waves,
+      fill: "none",
+      stroke: MOVING,
+      "stroke-width": 1.5,
+      "stroke-linecap": "round",
+      "vector-effect": "non-scaling-stroke"
+    });
+  }
+  var readTemperature = (value, frame, faulted, object) => {
+    const reading = readNumbers("temperature")(value, frame, faulted, object);
+    return reading.word || faulted ? reading : { ...reading, word: percentWord(value("level")) ?? percentWord(value("power")) ?? "" };
+  };
+  var DOOR = { hinge: [76, 46], length: 20, opens: 75 };
+  var COLD_ROOM = {
+    properties: ["door-open", "temperature"],
+    deciding: ["temperature", "door-open"],
+    states: [
+      {
+        id: "closed",
+        name: "Door shut",
+        values: { "door-open": false, temperature: { share: 0.25 } },
+        needs: ["door-open"]
+      },
+      { id: "open", name: "Door open", values: { "door-open": true, temperature: { share: 0.4 } }, needs: ["door-open"] }
+    ],
+    sample: "closed",
+    read: (value, frame, faulted, object) => {
+      const reading = readNumbers("temperature")(value, frame, faulted, object);
+      const open = value("door-open");
+      return {
+        ...reading,
+        state: open === void 0 ? reading.state : open.value === true ? "door-open" : "door-shut",
+        view: { ...reading.view, opening: open?.value === true ? 1 : 0 }
+      };
+    },
+    draw: (view) => {
+      const [hx, hy] = DOOR.hinge;
+      const angle = (view.opening ?? 0) * DOOR.opens * Math.PI / 180;
+      const end = [round2(hx + DOOR.length * Math.sin(angle)), round2(hy - DOOR.length * Math.cos(angle))];
+      const open = (view.opening ?? 0) > 0;
+      return [
+        el("path", { "data-part": "body", d: "M6 6 H78 V58 H6 Z", fill: view.unknown ? HATCH : BODY, stroke: "none" }),
+        // Insulated walls, open where the door is.
+        el("path", {
+          "data-part": "walls",
+          d: "M78 26 V6 H6 V58 H78 V46 M74 26 V10 H10 V54 H74 V46 M74 26 H78 M74 46 H78",
+          fill: "none",
+          ...LINE
+        }),
+        // The snowflake that marks a cold room.
+        el("path", {
+          "data-part": "cold",
+          d: "M30 23 V41 M22.2 27.5 L37.8 36.5 M22.2 36.5 L37.8 27.5",
+          fill: "none",
+          ...LINE
+        }),
+        ...view.unknown ? [] : [
+          ...open ? [
+            el("path", {
+              "data-part": "swing",
+              d: `M${hx} ${hy - DOOR.length} A${DOOR.length} ${DOOR.length} 0 0 1 ${end[0]} ${end[1]}`,
+              fill: "none",
+              ...LINE,
+              "stroke-dasharray": "3 3"
+            })
+          ] : [],
+          el("path", {
+            "data-part": "door",
+            "data-open": String(open),
+            d: `M${hx} ${hy} L${end[0]} ${end[1]}`,
+            fill: "none",
+            stroke: open ? MOVING : STILL,
+            "stroke-width": 3,
+            "stroke-linecap": "round",
+            "vector-effect": "non-scaling-stroke"
+          })
+        ]
+      ];
+    }
+  };
+  var REFRIGERATION_UNIT = {
+    properties: ["running", "fault", "manual", "out-of-service"],
+    deciding: ["fault", "running"],
+    states: runningStates(),
+    sample: "running",
+    read: readRunning,
+    rules: [{ part: "fan", spin: "running" }],
+    draw: (view) => [
+      el("rect", {
+        "data-part": "housing",
+        x: 4,
+        y: 8,
+        width: 88,
+        height: 48,
+        rx: 4,
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE
+      }),
+      // The compressor (ISO 10628-2): a circle with its two lines narrowing in the flow's direction.
+      el("circle", { "data-part": "compressor", cx: 28, cy: 32, r: 15, fill: BODY, ...LINE }),
+      el("path", { d: "M15.5 24 L40 28.5 M15.5 40 L40 35.5", fill: "none", ...LINE }),
+      el("circle", { "data-part": "shroud", cx: 66, cy: 32, r: 15, fill: BODY, ...LINE }),
+      ...view.unknown ? [] : [fan(66, 32, 13, view.parts?.fan?.spin)]
+    ]
+  };
+  var HEATER = {
+    properties: ["power", "temperature", "level"],
+    deciding: ["power", "temperature"],
+    states: [
+      {
+        id: "heating",
+        name: "Heating",
+        values: { power: 40, temperature: { share: 0.55 }, level: 80 },
+        needs: ["power"]
+      },
+      { id: "idle", name: "Idle", values: { power: 0, temperature: { share: 0.3 }, level: 80 }, needs: ["power"] }
+    ],
+    sample: "heating",
+    read: readTemperature,
+    rules: [
+      { part: "element", active: "power" },
+      { part: "liquid", level: "level", range: [0, 100] }
+    ],
+    outline: roundedRectOutline(HEATER_VESSEL),
+    draw: (view) => {
+      const active = view.parts?.element?.active === true;
+      return [
+        el("rect", { "data-part": "body", ...HEATER_VESSEL, fill: view.unknown ? HATCH : BODY, stroke: "none" }),
+        ...view.unknown ? [] : roundedLiquid("liquid", { x: 9, y: 7, width: 46, height: 50 }, view.parts?.liquid?.level, 5),
+        el("rect", { "data-part": "vessel", ...HEATER_VESSEL, fill: "none", ...LINE }),
+        el("path", { "data-part": "pipes", d: "M20 0 V6 M57 16 H64", fill: "none", ...LINE }),
+        // The heating element: a coil across the bottom, its leads through the wall.
+        el("path", {
+          "data-part": "element",
+          "data-active": String(active),
+          d: "M8 48 H13 L17 42 L21 50 L25 42 L29 50 L33 42 L37 50 L41 42 L45 50 L49 42 L51 46",
+          fill: "none",
+          stroke: active ? MOVING : STILL,
+          "stroke-width": 2.5,
+          "stroke-linejoin": "round",
+          "stroke-linecap": "round",
+          "vector-effect": "non-scaling-stroke"
+        }),
+        ...active && !view.unknown ? [heat([22, 32, 42], 37)] : []
+      ];
+    }
+  };
+  var COOLER = {
+    properties: ["running", "fault", "manual", "out-of-service"],
+    deciding: ["fault", "running"],
+    states: runningStates(),
+    sample: "running",
+    read: readRunning,
+    rules: [{ part: "fan", spin: "running" }],
+    draw: (view) => [
+      el("path", { "data-part": "pipes", d: "M0 18 H6 M58 18 H64", fill: "none", ...LINE }),
+      // The tube bundle the air cools, and its fan beneath (ISO 10628-2 air cooler).
+      el("rect", {
+        "data-part": "bundle",
+        x: 6,
+        y: 10,
+        width: 52,
+        height: 16,
+        rx: 2,
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE
+      }),
+      el("path", { d: "M11 15 H53 M11 21 H53", fill: "none", ...LINE }),
+      el("circle", { "data-part": "shroud", cx: 32, cy: 45, r: 14, fill: BODY, ...LINE }),
+      el("path", { d: "M32 31 V26", fill: "none", ...LINE }),
+      ...view.unknown ? [] : [fan(32, 45, 12, view.parts?.fan?.spin)]
+    ]
+  };
+  var JACKETED_VESSEL = {
+    properties: ["level", "temperature"],
+    deciding: ["level", "temperature"],
+    states: [
+      {
+        id: "filled",
+        name: "Filled",
+        values: { level: 60, temperature: { share: 0.5 } },
+        needs: ["level|temperature"]
+      }
+    ],
+    sample: "filled",
+    read: readTemperature,
+    rules: [{ part: "liquid", level: "level", range: [0, 100] }],
+    outline: `${JACKET} ${roundedRectOutline(JACKETED)}`,
+    draw: (view) => [
+      // The jacket around the lower part of the vessel, then the vessel over it.
+      el("path", { "data-part": "jacket", d: JACKET, fill: BODY, ...LINE }),
+      el("path", { "data-part": "pipes", d: "M32 0 V6 M32 61 V64 M0 52 H9 M55 26 H64", fill: "none", ...LINE }),
+      el("rect", { "data-part": "body", ...JACKETED, fill: view.unknown ? HATCH : BODY, stroke: "none" }),
+      ...view.unknown ? [] : roundedLiquid("liquid", { x: 17, y: 7, width: 30, height: 48 }, view.parts?.liquid?.level, 7),
+      el("rect", { "data-part": "vessel", ...JACKETED, fill: "none", ...LINE })
+    ]
+  };
+  var COUPLED_VESSELS = {
+    properties: ["temperature-1", "temperature-2"],
+    deciding: ["temperature-1", "temperature-2"],
+    states: [
+      {
+        id: "left-warmer",
+        name: "Left warmer",
+        values: { "temperature-1": { share: 0.7 }, "temperature-2": { share: 0.4 } },
+        needs: ["temperature-1|temperature-2"]
+      },
+      {
+        id: "even",
+        name: "Even",
+        values: { "temperature-1": { share: 0.5 }, "temperature-2": { share: 0.5 } },
+        needs: ["temperature-1|temperature-2"]
+      }
+    ],
+    sample: "left-warmer",
+    // The heat passes the wall from the warmer vessel to the colder, when they differ by at least a
+    // hundredth of the object's range.
+    read: (value, frame, faulted, object) => {
+      const reading = readNumbers("temperature-1", "temperature-2")(value, frame, faulted, object);
+      const [left, right] = [Number(value("temperature-1")?.value), Number(value("temperature-2")?.value)];
+      const least = ((object.max ?? 100) - (object.min ?? 0)) / 100;
+      if (!Number.isFinite(left) || !Number.isFinite(right) || Math.abs(left - right) < least) return reading;
+      return { ...reading, view: { ...reading.view, direction: left > right ? "right" : "left" } };
+    },
+    outline: roundedRectOutline(COUPLED),
+    draw: (view) => [
+      el("path", { "data-part": "pipes", d: "M20 0 V6 M20 58 V64 M76 0 V6 M76 58 V64", fill: "none", ...LINE }),
+      el("rect", { "data-part": "vessels", ...COUPLED, fill: view.unknown ? HATCH : BODY, ...LINE }),
+      // The wall the heat passes through, drawn heavy.
+      el("path", {
+        "data-part": "wall",
+        d: "M48 7 V57",
+        fill: "none",
+        stroke: LINE.stroke,
+        "stroke-width": 4,
+        "vector-effect": "non-scaling-stroke"
+      }),
+      ...view.direction && !view.unknown ? [heatFlow(view.direction)] : []
+    ]
+  };
+  function heatFlow(direction) {
+    const [from, to, back] = direction === "right" ? [40, 56, 52] : [56, 40, 44];
+    const arrows = [20, 32, 44].map((y) => `M${from} ${y} H${to} M${back} ${y - 3} L${to} ${y} L${back} ${y + 3}`).join(" ");
+    return el("path", {
+      "data-part": "heat-flow",
+      "data-direction": direction,
+      d: arrows,
+      fill: "none",
+      stroke: MOVING,
+      "stroke-width": 1.5,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "vector-effect": "non-scaling-stroke"
+    });
+  }
+  var HEAT_DRAW_OFF = {
+    properties: ["power"],
+    deciding: ["power"],
+    states: [
+      { id: "drawing", name: "Drawing heat", values: { power: { share: 0.4 } }, needs: ["power"] },
+      { id: "idle", name: "Idle", values: { power: 0 }, needs: ["power"] }
+    ],
+    sample: "drawing",
+    read: (value, frame, faulted, object) => ({
+      ...readNumbers("power")(value, frame, faulted, object),
+      word: shownBoundNumber(value, "power", frame, object) ?? ""
+    }),
+    rules: [{ part: "heat", active: "power" }],
+    draw: (view) => [
+      // A finned radiator the heat leaves through, and the heat rising from it while it draws.
+      el("path", { "data-part": "pipes", d: "M0 44 H12 M52 44 H64", fill: "none", ...LINE }),
+      el("path", {
+        "data-part": "fins",
+        d: "M17 39 V31 M23 39 V31 M29 39 V31 M35 39 V31 M41 39 V31 M47 39 V31",
+        fill: "none",
+        ...LINE
+      }),
+      el("rect", {
+        "data-part": "radiator",
+        x: 12,
+        y: 39,
+        width: 40,
+        height: 10,
+        rx: 2,
+        fill: view.unknown ? HATCH : BODY,
+        ...LINE
+      }),
+      ...view.parts?.heat?.active && !view.unknown ? [heat([20, 32, 44], 26)] : []
+    ]
+  };
+
+  // src/hmiBuilder/drawing/symbols/geometry.ts
+  var SYMBOL_GEOMETRY = {
+    agitator: { size: [64, 64], ports: {} },
+    analyzer: { size: [48, 48], label: "beside", ports: {} },
+    "axis-indicator": { size: [64, 64], ports: {} },
+    blower: {
+      size: [64, 64],
+      ports: { inlet: { at: [0, 32], direction: "left" }, outlet: { at: [64, 32], direction: "right" } }
+    },
+    breaker: { size: [64, 64], ports: {} },
+    "cold-room": { size: [96, 64], ports: {} },
+    contactor: { size: [64, 64], ports: {} },
+    "control-valve": {
+      size: [64, 64],
+      ports: { inlet: { at: [0, 44], direction: "left" }, outlet: { at: [64, 44], direction: "right" } }
+    },
+    controller: { size: [48, 48], label: "beside", ports: {} },
+    conveyor: { size: [96, 40], ports: {} },
+    cooler: {
+      size: [64, 64],
+      ports: { inlet: { at: [0, 18], direction: "left" }, outlet: { at: [64, 18], direction: "right" } }
+    },
+    "coupled-vessels": {
+      size: [96, 64],
+      ports: {
+        "inlet-1": { at: [20, 0], direction: "up" },
+        "outlet-1": { at: [20, 64], direction: "down" },
+        "inlet-2": { at: [76, 0], direction: "up" },
+        "outlet-2": { at: [76, 64], direction: "down" }
+      }
+    },
+    coupling: { size: [96, 64], ports: {} },
+    crusher: {
+      size: [64, 64],
+      ports: { inlet: { at: [32, 0], direction: "up" }, outlet: { at: [32, 64], direction: "down" } }
+    },
+    cyclone: {
+      size: [64, 64],
+      ports: {
+        inlet: { at: [0, 14], direction: "left" },
+        "gas-outlet": { at: [32, 0], direction: "up" },
+        "solids-outlet": { at: [32, 64], direction: "down" }
+      }
+    },
+    cylinder: { size: [96, 40], ports: {} },
+    damper: {
+      size: [64, 64],
+      ports: { inlet: { at: [0, 32], direction: "left" }, outlet: { at: [64, 32], direction: "right" } }
+    },
+    device: { size: [64, 64], ports: {} },
+    "digital-switch": { size: [48, 48], label: "beside", ports: {} },
+    "dosing-pump": {
+      size: [64, 64],
+      ports: { inlet: { at: [14, 64], direction: "down" }, outlet: { at: [14, 0], direction: "up" } }
+    },
+    drive: { size: [64, 64], ports: {} },
+    drum: { size: [64, 64], ports: {} },
+    encoder: { size: [64, 64], ports: {} },
+    fan: { size: [64, 64], ports: {} },
+    filter: {
+      size: [64, 64],
+      ports: { inlet: { at: [0, 32], direction: "left" }, outlet: { at: [64, 32], direction: "right" } }
+    },
+    "flow-sensor": { size: [48, 48], label: "beside", ports: {} },
+    "gravity-tank": {
+      size: [64, 64],
+      ports: { inlet: { at: [20, 0], direction: "up" }, outlet: { at: [32, 64], direction: "down" } }
+    },
+    "heat-draw-off": {
+      size: [64, 64],
+      ports: { inlet: { at: [0, 44], direction: "left" }, outlet: { at: [64, 44], direction: "right" } }
+    },
+    "heat-exchanger": {
+      size: [64, 64],
+      ports: {
+        inlet: { at: [0, 32], direction: "left" },
+        outlet: { at: [64, 32], direction: "right" },
+        "medium-inlet": { at: [32, 0], direction: "up" },
+        "medium-outlet": { at: [32, 64], direction: "down" }
+      }
+    },
+    heater: {
+      size: [64, 64],
+      ports: { inlet: { at: [20, 0], direction: "up" }, outlet: { at: [64, 16], direction: "right" } }
+    },
+    "jacketed-vessel": {
+      size: [64, 64],
+      ports: {
+        inlet: { at: [32, 0], direction: "up" },
+        outlet: { at: [32, 64], direction: "down" },
+        "jacket-inlet": { at: [0, 52], direction: "left" },
+        "jacket-outlet": { at: [64, 26], direction: "right" }
+      }
+    },
+    "level-sensor": { size: [48, 48], label: "beside", ports: {} },
+    "level-switch": { size: [48, 48], label: "beside", ports: {} },
+    mixer: {
+      size: [64, 64],
+      ports: {
+        inlet: { at: [0, 32], direction: "left" },
+        "inlet-2": { at: [24, 64], direction: "down" },
+        outlet: { at: [64, 32], direction: "right" }
+      }
+    },
+    motor: { size: [64, 64], ports: {} },
+    "motor-valve": {
+      size: [64, 64],
+      ports: { inlet: { at: [0, 44], direction: "left" }, outlet: { at: [64, 44], direction: "right" } }
+    },
+    "network-link": { size: [64, 64], ports: {} },
+    "position-sensor": { size: [48, 48], label: "beside", ports: {} },
+    "pressure-sensor": { size: [48, 48], label: "beside", ports: {} },
+    "pressure-switch": { size: [48, 48], label: "beside", ports: {} },
+    pump: {
+      size: [64, 64],
+      ports: { inlet: { at: [0, 36], direction: "left" }, outlet: { at: [64, 20], direction: "right" } }
+    },
+    "refrigeration-unit": { size: [96, 64], ports: {} },
+    "rotary-arm": { size: [64, 64], ports: {} },
+    screen: {
+      size: [64, 64],
+      ports: {
+        inlet: { at: [8, 0], direction: "up" },
+        oversize: { at: [64, 44], direction: "right" },
+        undersize: { at: [32, 64], direction: "down" }
+      }
+    },
+    "sensor-pair": { size: [112, 48], label: "beside", ports: {} },
+    "servo-motor": { size: [96, 64], ports: {} },
+    shaft: { size: [64, 64], ports: {} },
+    "speed-sensor": { size: [48, 48], label: "beside", ports: {} },
+    supply: { size: [64, 64], ports: { outlet: { at: [64, 32], direction: "right" } } },
+    tank: {
+      size: [64, 64],
+      ports: { inlet: { at: [20, 0], direction: "up" }, outlet: { at: [64, 46], direction: "right" } }
+    },
+    "tank-cascade": {
+      size: [96, 72],
+      ports: { inlet: { at: [14, 0], direction: "up" }, outlet: { at: [96, 60], direction: "right" } }
+    },
+    "temperature-sensor": { size: [48, 48], label: "beside", ports: {} },
+    valve: {
+      size: [64, 64],
+      ports: { inlet: { at: [0, 44], direction: "left" }, outlet: { at: [64, 44], direction: "right" } }
+    },
+    vessel: {
+      size: [64, 64],
+      ports: { inlet: { at: [32, 0], direction: "up" }, outlet: { at: [32, 64], direction: "down" } }
+    },
+    vfd: { size: [64, 64], ports: {} },
+    "weigh-scale": { size: [64, 64], ports: {} }
+  };
+
+  // src/hmiBuilder/drawing/symbols/index.ts
+  var REGISTERED = /* @__PURE__ */ new Map();
+  function symbolFor(type) {
+    return SYMBOLS[type] ?? REGISTERED.get(type);
+  }
+  var ART = {
+    pump: PUMP,
+    valve: VALVE,
+    "control-valve": CONTROL_VALVE,
+    tank: TANK,
+    "gravity-tank": GRAVITY_TANK,
+    "tank-cascade": TANK_CASCADE,
+    "dosing-pump": DOSING_PUMP,
+    supply: SUPPLY,
+    mixer: MIXER,
+    "temperature-sensor": instrument("TT"),
+    "level-sensor": instrument("LT"),
+    "flow-sensor": instrument("FT"),
+    "pressure-sensor": instrument("PT"),
+    "position-sensor": instrument("ZT"),
+    "speed-sensor": instrument("ST"),
+    "sensor-pair": SENSOR_PAIR,
+    controller: CONTROLLER,
+    "cold-room": COLD_ROOM,
+    "refrigeration-unit": REFRIGERATION_UNIT,
+    heater: HEATER,
+    cooler: COOLER,
+    "jacketed-vessel": JACKETED_VESSEL,
+    "coupled-vessels": COUPLED_VESSELS,
+    "heat-draw-off": HEAT_DRAW_OFF,
+    motor: MOTOR,
+    device: DEVICE,
+    "servo-motor": SERVO_MOTOR,
+    shaft: SHAFT,
+    drum: DRUM,
+    coupling: COUPLING,
+    encoder: ENCODER,
+    "rotary-arm": ROTARY_ARM,
+    "axis-indicator": AXIS_INDICATOR,
+    "network-link": NETWORK_LINK,
+    fan: FAN,
+    blower: BLOWER,
+    agitator: AGITATOR,
+    conveyor: CONVEYOR,
+    damper: DAMPER,
+    cylinder: CYLINDER,
+    "motor-valve": MOTOR_VALVE,
+    "weigh-scale": WEIGH_SCALE,
+    analyzer: ANALYZER,
+    "level-switch": LEVEL_SWITCH,
+    "digital-switch": DIGITAL_SWITCH,
+    "pressure-switch": PRESSURE_SWITCH,
+    vessel: VESSEL,
+    "heat-exchanger": HEAT_EXCHANGER,
+    filter: FILTER,
+    cyclone: CYCLONE,
+    crusher: CRUSHER,
+    screen: SCREEN,
+    vfd: VFD,
+    drive: DRIVE,
+    contactor: CONTACTOR,
+    breaker: BREAKER
+  };
+  function shipped(type, art) {
+    const geometry = SYMBOL_GEOMETRY[type];
+    if (!geometry) throw new Error(`The symbol ${type} has no geometry in the runtime's table.`);
+    return { ...art, ...geometry };
+  }
+  var SYMBOLS = Object.fromEntries(
+    Object.entries(ART).map(([type, art]) => [type, shipped(type, art)])
+  );
+
+  // src/hmiBuilder/drawing/adaptiveShared.ts
+  var PLACED_FACEPLATE = "faceplate";
   var PLACED_HEADER = 44;
+  var SPACE = 16;
+  var TITLE = 44;
+  var CONTAINERS = /* @__PURE__ */ new Set(["panel", "group"]);
+  var CONTROLS = /* @__PURE__ */ new Set([
+    "button",
+    "pulse-button",
+    "switch",
+    "selector",
+    "mode-selector",
+    "slider",
+    "numeric-input",
+    "setpoint",
+    "page-button"
+  ]);
+  function isGraphic(type) {
+    return symbolFor(type) !== void 0 || type === "junction" || type === "line" || type === "image";
+  }
+  function readingOrder(blocks) {
+    const bands = [];
+    let bandBottom = -Infinity;
+    for (const block of [...blocks].sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x)) {
+      const bottom = block.box.y + block.box.height;
+      if (bands.length > 0 && block.box.y < bandBottom) {
+        bands[bands.length - 1].push(block);
+        bandBottom = Math.max(bandBottom, bottom);
+      } else {
+        bands.push([block]);
+        bandBottom = bottom;
+      }
+    }
+    return bands.flatMap((band) => {
+      const columns = [];
+      for (const block of [...band].sort((a, b) => a.box.x - b.box.x || a.box.y - b.box.y)) {
+        const last = columns[columns.length - 1];
+        if (last && block.box.x < last.right) {
+          last.blocks.push(block);
+          last.right = Math.max(last.right, block.box.x + block.box.width);
+        } else {
+          columns.push({ right: block.box.x + block.box.width, blocks: [block] });
+        }
+      }
+      return columns.flatMap((column) => column.blocks.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x));
+    });
+  }
+  function blocksOf(page) {
+    const containers = page.object.filter((object) => CONTAINERS.has(object.type));
+    const holder = /* @__PURE__ */ new Map();
+    for (const object of page.object) {
+      const holders = containers.filter((container) => container.id !== object.id && holds(container, object));
+      holders.sort((a, b) => a.size[0] * a.size[1] - b.size[0] * b.size[1]);
+      if (holders[0]) holder.set(object.id, holders[0].id);
+    }
+    const itemOf = (object) => ({
+      object,
+      inside: page.object.filter((other) => holder.get(other.id) === object.id).map(itemOf)
+    });
+    const loose = page.object.filter((object) => !holder.has(object.id));
+    const blocks = loose.filter((object) => CONTAINERS.has(object.type)).map((object) => ({ container: itemOf(object), items: [], box: boxOf(object) }));
+    const graphic = loose.filter((object) => !CONTAINERS.has(object.type) && isGraphic(object.type));
+    for (const object of loose.filter((candidate) => !CONTAINERS.has(candidate.type) && !isGraphic(candidate.type))) {
+      blocks.push({ items: [itemOf(object)], box: boxOf(object) });
+    }
+    if (graphic.length > 0) {
+      const points = [
+        ...graphic.flatMap((object) => [object.at, add(object.at, object.size)]),
+        ...page.pipe.flatMap((pipe) => pipe.waypoints ?? [])
+      ];
+      const [left, upper] = [Math.min(...points.map((point) => point[0])), Math.min(...points.map((point) => point[1]))];
+      const box = {
+        x: left,
+        y: upper,
+        width: Math.max(...points.map((point) => point[0])) - left,
+        height: Math.max(...points.map((point) => point[1])) - upper
+      };
+      blocks.push({ items: graphic.map(itemOf), box, graphic: true });
+    }
+    return blocks;
+  }
+  function scaled(objects, box, k) {
+    const point = (point2) => [
+      Math.round((point2[0] - box.x) * k),
+      Math.round((point2[1] - box.y) * k)
+    ];
+    const laid = new Map(
+      objects.map((object) => [
+        object.id,
+        {
+          at: point(object.at),
+          size: [Math.round(object.size[0] * k), Math.round(object.size[1] * k)]
+        }
+      ])
+    );
+    return { width: Math.round(box.width * k), height: Math.round(box.height * k), objects: laid, point };
+  }
+  function scaleFor(objects, wanted) {
+    const least = Math.max(
+      0,
+      ...objects.filter((object) => CONTROLS.has(object.type)).map((object) => Math.min(1, Math.max(TOUCH / object.size[0], TOUCH / object.size[1])))
+    );
+    return Math.min(1, Math.max(wanted, least));
+  }
+  function shrunkPiece(item, room) {
+    const box = boxOf(item.object);
+    const all = flatten(item);
+    return scaled(all, box, box.width > room ? scaleFor(all, room / box.width) : 1);
+  }
+  function arranged(container, width, piece = shrunkPiece) {
+    const object = container.object;
+    const gap = object.gap ?? SPACE;
+    const upper = object.label ? TITLE : SPACE;
+    const room = width - 2 * SPACE;
+    const items = [...container.inside].sort(
+      (a, b) => a.object.at[1] - b.object.at[1] || a.object.at[0] - b.object.at[0]
+    );
+    const pieces = items.map((item) => piece(item, room));
+    const corners = [];
+    let height = 0;
+    if (object.arrange === "grid") {
+      const cell = [
+        Math.max(0, ...pieces.map((piece2) => piece2.width)),
+        Math.max(0, ...pieces.map((piece2) => piece2.height))
+      ];
+      const columns = Math.max(1, Math.floor((room + gap) / (cell[0] + gap)));
+      pieces.forEach(
+        (_piece, index) => corners.push([index % columns * (cell[0] + gap), Math.floor(index / columns) * (cell[1] + gap)])
+      );
+      height = pieces.length > 0 ? Math.ceil(pieces.length / columns) * (cell[1] + gap) - gap : 0;
+    } else if (object.arrange === "column") {
+      for (const piece2 of pieces) {
+        corners.push([0, height]);
+        height += piece2.height + gap;
+      }
+      height = Math.max(0, height - gap);
+    } else {
+      let [x, y, line] = [0, 0, 0];
+      for (const piece2 of pieces) {
+        if (x > 0 && x + piece2.width > room) [x, y, line] = [0, y + line + gap, 0];
+        corners.push([x, y]);
+        x += piece2.width + gap;
+        line = Math.max(line, piece2.height);
+      }
+      height = y + line;
+    }
+    const objects = /* @__PURE__ */ new Map();
+    const total = upper + height + SPACE;
+    objects.set(object.id, { at: [0, 0], size: [width, total] });
+    pieces.forEach((piece2, index) => {
+      for (const [id, where] of piece2.objects)
+        objects.set(id, { ...where, at: add(where.at, [SPACE + corners[index][0], upper + corners[index][1]]) });
+    });
+    const origin = boxOf(object);
+    return { width, height: total, objects, point: (point) => [point[0] - origin.x, point[1] - origin.y] };
+  }
+  function flatten(item) {
+    return [item.object, ...item.inside.flatMap(flatten)];
+  }
+  function boxOf(object) {
+    return { x: object.at[0], y: object.at[1], width: object.size[0], height: object.size[1] };
+  }
+  function holds(container, object) {
+    const [outer, inner] = [boxOf(container), boxOf(object)];
+    return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height && inner.width * inner.height < outer.width * outer.height;
+  }
+  function overlap(a, b) {
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  }
+  function add(a, b) {
+    return [a[0] + b[0], a[1] + b[1]];
+  }
+
+  // src/hmiBuilder/drawing/textStyle.ts
+  var TEXT_VARIANTS = {
+    heading: { size: 26, weight: 650, colour: "text", line: 34 },
+    body: { size: 18, weight: 500, colour: "text", line: 24 },
+    caption: { size: 14, weight: 500, colour: "muted", line: 20 }
+  };
+  function textVariant(variant) {
+    return TEXT_VARIANTS[variant ?? "body"] ?? TEXT_VARIANTS.body;
+  }
+
+  // src/hmiBuilder/drawing/touch.ts
+  function opens(object) {
+    const own = object.click ? Object.entries(object.click).find(([key]) => key !== "instance") : void 0;
+    return own ?? (object.type !== "faceplate" && object.faceplate ? ["faceplate", object.faceplate] : void 0);
+  }
+  function isTouchTarget(object) {
+    return CONTROLS.has(object.type) || opens(object) !== void 0;
+  }
+  function drawnBox(object) {
+    const [x, y] = object.at;
+    const [width, height] = object.size;
+    if (object.rotation % 180 === 0) return { x, y, width, height };
+    return { x: x + width / 2 - height / 2, y: y + height / 2 - width / 2, width: height, height: width };
+  }
+  function touchSize(object) {
+    return [Math.max(TOUCH, object.size[0]), Math.max(TOUCH, object.size[1])];
+  }
+  function touchArea(object) {
+    const [width, height] = touchSize(object);
+    const box = drawnBox(object);
+    const [across, down] = object.rotation % 180 === 0 ? [width, height] : [height, width];
+    return [box.x + box.width / 2 - across / 2, box.y + box.height / 2 - down / 2, across, down];
+  }
+  function pressedObject(objects, x, y) {
+    let found;
+    let nearest = Infinity;
+    for (const object of objects) {
+      if (!object.touch) continue;
+      const [left, top, width, height] = object.touch;
+      if (x < left || x > left + width || y < top || y > top + height) continue;
+      const box = drawnBox(object);
+      const distance = Math.hypot(
+        Math.max(box.x - x, 0, x - (box.x + box.width)),
+        Math.max(box.y - y, 0, y - (box.y + box.height))
+      );
+      if (distance <= nearest) {
+        found = object.id;
+        nearest = distance;
+      }
+    }
+    return found;
+  }
+
+  // src/hmiBuilder/drawing/adaptivePhone.ts
+  var MARGIN = 16;
+  var WIDE = /* @__PURE__ */ new Set(["table", "trend", "event-log", "alarm-list", "text", PLACED_FACEPLATE]);
+  function adaptPhone(page, area, options = {}) {
+    const width = area[0];
+    const inner = width - 2 * MARGIN;
+    const models = options.placed ?? {};
+    const blocks = joined(page, blocksOf(page));
+    if (blocks.length === 0) return { page, size: [width, area[1]], fit: false };
+    const placed = [];
+    const objects = /* @__PURE__ */ new Map();
+    const processes = [];
+    for (const block of readingOrder(blocks)) {
+      const laid = layOutBlock(block, inner, models);
+      const x = block.box.x + laid.width > width - MARGIN ? width - MARGIN - laid.width : block.box.x;
+      const box = { x: Math.max(MARGIN, x), y: MARGIN, width: laid.width, height: laid.height };
+      if (placed.some((other) => overlap(box, other))) box.x = MARGIN;
+      for (let blocking = placed.filter((other) => overlap(box, other)); blocking.length > 0; blocking = placed.filter((other) => overlap(box, other))) {
+        box.y = Math.max(...blocking.map((other) => other.y + other.height)) + SPACE;
+      }
+      placed.push(box);
+      for (const [id, where] of laid.objects) objects.set(id, { ...where, at: add(where.at, [box.x, box.y]) });
+      if (block.graphic)
+        processes.push({
+          ids: new Set(
+            itemsOf(block).flatMap(flatten).map((object) => object.id)
+          ),
+          point: laid.point,
+          corner: [box.x, box.y]
+        });
+    }
+    const bottom = Math.max(...placed.map((box) => box.y + box.height));
+    return {
+      page: {
+        ...page,
+        object: page.object.map((object) => adaptedObject(object, objects.get(object.id))),
+        pipe: page.pipe.map((pipe) => {
+          const frame = processes.find((process) => process.ids.has(endOf(pipe.from)));
+          return frame && pipe.waypoints ? { ...pipe, waypoints: pipe.waypoints.map((point) => add(frame.point(point), frame.corner)) } : pipe;
+        })
+      },
+      size: [width, Math.max(area[1], bottom + MARGIN)],
+      fit: false
+    };
+  }
+  function placedContent(model, width) {
+    const design = model.size ?? [width, 0];
+    return design[0] <= width ? { page: model, size: design, fit: false } : adaptPhone(model, [width, 0]);
+  }
+  function adaptedObject(object, where) {
+    if (!where) return object;
+    const moved = { ...object, at: where.at, size: where.size };
+    if (where.caption) moved.caption = where.caption;
+    return isTouchTarget(moved) ? { ...moved, touch: touchArea(moved) } : moved;
+  }
+  function itemsOf(block) {
+    return block.container ? [block.container] : block.items;
+  }
+  function endOf(port) {
+    return port.split(".")[0];
+  }
+  function joined(page, blocks) {
+    const owner = /* @__PURE__ */ new Map();
+    blocks.forEach(
+      (block, index) => itemsOf(block).flatMap(flatten).forEach((object) => owner.set(object.id, index))
+    );
+    const links = page.pipe.map((pipe) => [endOf(pipe.from), endOf(pipe.to)]);
+    for (const object of page.object) {
+      for (const target of [object.attach, object.measures, object.acts_on]) {
+        if (!target) continue;
+        if (!target.startsWith("pipe:")) links.push([object.id, target]);
+        else if (page.pipe[Number(target.slice(5))])
+          links.push([object.id, endOf(page.pipe[Number(target.slice(5))].from)]);
+      }
+    }
+    const linked = new Set(links.flat());
+    const process = /* @__PURE__ */ new Set();
+    blocks.forEach((block, index) => {
+      if (block.graphic || block.container && flatten(block.container).some((object) => linked.has(object.id)))
+        process.add(index);
+    });
+    const parent = blocks.map((_block, index) => index);
+    const find = (index) => parent[index] === index ? index : parent[index] = find(parent[index]);
+    for (const [first, second] of links) {
+      const [a, b] = [owner.get(first), owner.get(second)];
+      if (a !== void 0 && b !== void 0 && process.has(a) && process.has(b)) parent[find(a)] = find(b);
+    }
+    const wholes = /* @__PURE__ */ new Map();
+    const result = [];
+    blocks.forEach((block, index) => {
+      if (!process.has(index)) {
+        result.push(block);
+        return;
+      }
+      const root = find(index);
+      const whole = wholes.get(root);
+      if (whole) whole.items.push(...itemsOf(block));
+      else {
+        const made = { items: [...itemsOf(block)], box: block.box, graphic: true };
+        wholes.set(root, made);
+        result.push(made);
+      }
+    });
+    for (const whole of wholes.values()) {
+      const ids = new Set(whole.items.flatMap(flatten).map((object) => object.id));
+      const corners = whole.items.flatMap((item) => [boxOf(item.object)]).flatMap(cornersOf);
+      const bends = page.pipe.filter((pipe) => ids.has(endOf(pipe.from))).flatMap((pipe) => pipe.waypoints ?? []);
+      const points = [...corners, ...bends];
+      const [left, upper] = [Math.min(...points.map((point) => point[0])), Math.min(...points.map((point) => point[1]))];
+      whole.box = {
+        x: left,
+        y: upper,
+        width: Math.max(...points.map((point) => point[0])) - left,
+        height: Math.max(...points.map((point) => point[1])) - upper
+      };
+    }
+    return result;
+  }
+  function cornersOf(box) {
+    return [
+      [box.x, box.y],
+      [box.x + box.width, box.y + box.height]
+    ];
+  }
+  function layOutBlock(block, inner, models) {
+    if (block.graphic) {
+      const all = block.items.flatMap(flatten);
+      return scaled(all, block.box, block.box.width > inner ? inner / block.box.width : 1);
+    }
+    if (block.container) return arranged(block.container, inner, (item, room) => pieceOf(item, room, models));
+    const object = block.items[0].object;
+    return leaf(object, inner, WIDE.has(object.type), models);
+  }
+  function pieceOf(item, room, models) {
+    const object = item.object;
+    if (CONTAINERS.has(object.type))
+      return arranged(item, Math.min(object.size[0], room), (inside, space) => pieceOf(inside, space, models));
+    return leaf(object, room, false, models);
+  }
+  function leaf(object, room, takes, models) {
+    const [designWidth, designHeight] = object.size;
+    let width;
+    let height = designHeight;
+    let caption;
+    if (CONTROLS.has(object.type)) {
+      width = Math.max(TOUCH, Math.min(designWidth, room));
+      const sized = controlSize(object, width);
+      height = sized.height;
+      caption = sized.caption;
+    } else if (WIDE.has(object.type)) {
+      width = takes ? room : Math.min(designWidth, room);
+      if (object.type === "text") height = textHeight(object, width);
+      else if (object.type === PLACED_FACEPLATE) {
+        const model = models[object.id];
+        if (model) height = PLACED_HEADER + placedContent(model, width).size[1];
+      }
+    } else {
+      const k = designWidth > room ? room / designWidth : 1;
+      width = Math.round(designWidth * k);
+      height = Math.round(designHeight * k);
+    }
+    const where = { at: [0, 0], size: [width, height], ...caption ? { caption } : {} };
+    return {
+      width,
+      height,
+      objects: /* @__PURE__ */ new Map([[object.id, where]]),
+      point: (point) => [point[0] - object.at[0], point[1] - object.at[1]]
+    };
+  }
+  function textHeight(object, width) {
+    if (object.bind.text) return object.size[1];
+    const style = textVariant(object.variant);
+    const lines = wrapLines(translate(object.text ?? ""), width, style.size, style.weight);
+    return Math.max(object.size[1], lines.length * style.line);
+  }
 
   // src/hmiBuilder/display/placedFaceplates.ts
   var PlacedFaceplates = class {
-    constructor(placed, operation, redraw, liveAt, page) {
+    constructor(placed, operation, redraw, liveAt, page, phone = () => false) {
       this.page = page;
+      this.phone = phone;
       this.placements = /* @__PURE__ */ new Map();
       /** The placements whose faceplate the project lacks. */
       this.lacking = [];
       for (const [id, data] of Object.entries(placed)) {
-        if (data)
-          this.placements.set(id, {
-            data,
-            commands: operation.popupSurface({ name: data.name, model: data.model, roles: data.roles }, redraw, liveAt)
-          });
-        else this.lacking.push(id);
+        if (data) {
+          const placement = { data, shown: data.model };
+          placement.commands = operation.popupSurface(
+            {
+              name: data.name,
+              get model() {
+                return placement.shown;
+              },
+              roles: data.roles
+            },
+            redraw,
+            liveAt
+          );
+          this.placements.set(id, placement);
+        } else this.lacking.push(id);
       }
+    }
+    /** The faceplates' models by placement, for the layout of a phone display: `null` where the
+     * project lacks the faceplate. */
+    models() {
+      const models = Object.fromEntries(this.lacking.map((id) => [id, null]));
+      for (const [id, { data }] of this.placements) models[id] = data.model;
+      return models;
     }
     /** What the drawing needs of each placement. */
     frame() {
       const frame = Object.fromEntries(this.lacking.map((id) => [id, null]));
-      for (const [id, { data, commands }] of this.placements) {
+      for (const [id, placement] of this.placements) {
+        const { data, commands } = placement;
+        const object = this.page().object.find((candidate) => candidate.id === id);
+        placement.shown = this.phone() && object ? placedContent(data.model, object.size[0]).page : data.model;
         frame[id] = {
           model: data.model,
           commands: commands.states(),
@@ -2725,6 +5973,7 @@
       const object = this.page().object.find((candidate) => candidate.id === id);
       const model = this.placements.get(id)?.data.model;
       if (!object || !model) return at;
+      if (this.phone()) return { x: at.x - object.at[0], y: at.y - object.at[1] - PLACED_HEADER };
       const [width, height] = object.size;
       const [faceplateWidth, faceplateHeight] = model.size;
       const total = faceplateHeight + PLACED_HEADER;
@@ -2773,16 +6022,26 @@
   // src/hmiBuilder/display/popups.ts
   var FACEPLATE = "faceplate:";
   var RECONNECT_MS = 2e3;
+  var POPUP_MARGIN = 16;
   var POPUP_CSS = `
 .hmi-popup-backdrop { position: fixed; inset: 0; z-index: 15; display: grid; place-items: center; background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(2px); }
-.hmi-popup { box-sizing: border-box; display: flex; flex-direction: column; max-width: 92vw; border-radius: 16px; overflow: hidden; background: var(--hmi-surface); border: 1px solid var(--hmi-border); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); }
-.hmi-popup-header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 18px; border-bottom: 1px solid var(--hmi-border); }
+.hmi-popup { box-sizing: border-box; display: flex; flex-direction: column; width: min(var(--hmi-popup-width, 100%), 92vw); max-width: 92vw; border-radius: 16px; overflow: hidden; background: var(--hmi-surface); border: 1px solid var(--hmi-border); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); max-height: calc(100vh - ${POPUP_MARGIN}px); max-height: calc(100dvh - ${POPUP_MARGIN}px); }
+.hmi-popup-header { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 18px; border-bottom: 1px solid var(--hmi-border); }
 .hmi-popup-heading { flex: 1; min-width: 0; }
 .hmi-popup-header h2 { margin: 0; font: 650 16px var(--hmi-font); color: var(--hmi-text); }
 .hmi-popup-header p { margin: 2px 0 0; font: 500 14px var(--hmi-font); color: var(--hmi-muted); }
 .hmi-popup-header button { min-width: 36px; height: 36px; border-radius: 10px; cursor: pointer; border: 1px solid var(--hmi-border); background: var(--hmi-raised); color: var(--hmi-text); font: 600 14px var(--hmi-font); }
+.hmi-popup-surface { aspect-ratio: var(--hmi-popup-ratio, auto); }
 .hmi-popup-surface > svg { display: block; width: 100%; height: 100%; }
+.hmi-popup-surface.hmi-scroll { aspect-ratio: auto; flex: 0 1 auto; min-height: 0; overflow: auto; }
+.hmi-popup-surface.hmi-scroll > svg { width: auto; height: auto; }
 .hmi-pinned { position: fixed; right: 24px; bottom: 24px; z-index: 12; display: flex; flex-direction: column-reverse; gap: 12px; }
+@media ${PHONE_QUERY} {
+  .hmi-popup { width: min(var(--hmi-popup-width, 100%), calc(100vw - ${POPUP_MARGIN}px)); max-width: none; }
+  .hmi-popup-header button { min-width: 44px; height: 44px; }
+  .hmi-pinned { right: 8px; bottom: 8px; max-width: calc(100vw - ${POPUP_MARGIN}px); }
+  .hmi-popup-surface.hmi-scroll { scrollbar-gutter: stable; }
+}
 `;
   var Popups = class {
     constructor(root, host2, drawing, operation, follow) {
@@ -2883,7 +6142,7 @@
       this.window.setAttribute("data-part", "popup");
       this.window.setAttribute("role", "dialog");
       this.window.setAttribute("aria-label", model.title);
-      this.window.style.width = `min(${model.size[0]}px, 92vw)`;
+      this.window.style.setProperty("--hmi-popup-width", `${model.size[0]}px`);
       const header = document2.createElement("header");
       header.className = "hmi-popup-header";
       this.header = header;
@@ -2909,27 +6168,29 @@
       header.append(this.button("\u2715", "close", say("Close"), () => this.close()));
       this.surface = document2.createElement("div");
       this.surface.className = "hmi-popup-surface";
-      this.surface.style.aspectRatio = `${model.size[0]} / ${model.size[1]}`;
+      this.surface.style.setProperty("--hmi-popup-ratio", `${model.size[0]} / ${model.size[1]}`);
       this.window.append(header, this.surface);
       this.backdrop.append(this.window);
       root.append(this.backdrop);
+      this.shown = { name, model, roles, formats };
+      this.layoutSize = model.size;
       this.store = new LiveValueStore({ trendSpansMs: trendSpans(model) });
       this.trends = new TrendActions(
-        () => model,
+        () => this.shown.model,
         this.store,
         (url) => host2.fetchJson(url),
         this.surface,
         () => host2.now()
       );
       this.commands = operation.popupSurface(
-        { name, model, roles, formats },
+        this.shown,
         () => this.redraw(),
         (path) => this.store.frame(host2.now()).values[path]
       );
       this.surface.addEventListener("click", (event) => this.clicked(event));
       this.surface.addEventListener("pointerdown", (event) => {
         operation.overlay.touched = event.pointerType === "touch";
-        const id = event.target?.closest?.("[data-object]")?.getAttribute("data-object");
+        const id = this.objectOf(event).id;
         if (id && this.trends.press(id, this.at(event), event.target)) {
           event.preventDefault();
           this.redraw();
@@ -2962,11 +6223,14 @@
         this.dragging = false;
         this.commands.release(this.at(event));
       };
+      const resized = () => this.redraw();
       pointer.addEventListener("pointermove", move);
       pointer.addEventListener("pointerup", release);
+      pointer.addEventListener("resize", resized);
       this.cleanup.push(
         () => pointer.removeEventListener("pointermove", move),
-        () => pointer.removeEventListener("pointerup", release)
+        () => pointer.removeEventListener("pointerup", release),
+        () => pointer.removeEventListener("resize", resized)
       );
       this.connect();
       this.redraw();
@@ -3017,10 +6281,46 @@
       this.popups.context.operation.closePopupSurface(this.commands);
       this.popups.forget(this);
     }
+    /**
+     * The popup laid out for the screen. A phone display (§4 item 11) lays a popup out as a page is
+     * in a smaller page area (§4 item 5) when the screen allows it less than its design width or
+     * height, so its controls keep their sizes and it scrolls. So does any other display whose
+     * window is too short for the popup (a phone turned sideways, §4 item 9), under a header that
+     * stays in view. Otherwise the popup is drawn as designed and scaled to the window.
+     */
+    layout() {
+      const { drawing } = this.popups.context;
+      const view = this.window.ownerDocument.defaultView;
+      const room = (view?.innerHeight ?? 0) - POPUP_MARGIN - this.header.offsetHeight;
+      const [designWidth, designHeight] = this.model.size;
+      const holds2 = this.window.clientWidth * designHeight <= room * designWidth;
+      const phone = isPhone(view);
+      const width = room > 0 && (phone || !holds2) ? this.surface.clientWidth : 0;
+      if (width <= 0) {
+        this.laidOut = void 0;
+        this.surface.classList.remove("hmi-scroll");
+        this.shown.model = this.model;
+        this.layoutSize = this.model.size;
+        return { page: this.model, size: this.model.size, fit: true };
+      }
+      if (this.laidOut?.area[0] !== width || this.laidOut.area[1] !== room || this.laidOut.phone !== phone)
+        this.laidOut = {
+          area: [width, room],
+          phone,
+          adapted: drawing.adaptPage(this.model, this.model.size, [width, room], { phone, speech: displaySpeech() })
+        };
+      const adapted = this.laidOut.adapted;
+      this.shown.model = screenCoordinates(adapted.page);
+      this.layoutSize = adapted.size;
+      this.surface.classList.toggle("hmi-scroll", !adapted.fit);
+      return adapted;
+    }
     render() {
       const { host: host2, drawing, operation } = this.popups.context;
+      const adapted = this.layout();
       const frame = {
-        size: this.model.size,
+        size: adapted.size,
+        phone: isPhone(this.window.ownerDocument.defaultView),
         formats: this.formats,
         ...this.store.frame(host2.now()),
         commands: this.commands.states(),
@@ -3034,7 +6334,7 @@
       };
       this.drawn = patchSurface(
         this.surface,
-        drawing.drawPage(this.model, frame),
+        drawing.drawPage(adapted.page, frame),
         drawing.renderToString,
         this.drawn,
         this.valuePaint
@@ -3066,10 +6366,24 @@
         });
       };
     }
+    /** The object an event is for: the one under its target, or on a phone display, where the touch
+     * areas of small objects overlap, the one whose drawing is nearest the press (§4 item 5). */
+    objectOf(event) {
+      const clicked = event.target;
+      const own = clicked?.closest?.("[data-object]");
+      const ownId = own?.getAttribute("data-object") ?? void 0;
+      if (clicked?.getAttribute?.("data-touch") !== "true") return { id: ownId, element: own };
+      const point = this.at(event);
+      const id = pressedObject(this.shown.model.object, point.x, point.y) ?? ownId;
+      if (id === ownId) return { id, element: own };
+      return {
+        id,
+        element: [...this.surface.querySelectorAll("[data-object]")].find((e) => e.getAttribute("data-object") === id)
+      };
+    }
     clicked(event) {
       const clicked = event.target;
-      const target = clicked?.closest?.("[data-object]");
-      const id = target?.getAttribute("data-object");
+      const { id, element: target } = this.objectOf(event);
       if (!id) return;
       if (this.trends.click(clicked, id, () => this.redraw())) return;
       if (this.popups.context.operation.alarms.click(clicked, id, this.alarms, () => this.redraw())) return;
@@ -3082,7 +6396,7 @@
       this.commands.click(id, option);
     }
     at(event) {
-      return designPoint(this.surface, this.model.size, event);
+      return designPoint(this.surface, this.layoutSize, event);
     }
     button(text2, action, label, run2) {
       const created = this.window.ownerDocument.createElement("button");
@@ -3107,6 +6421,8 @@
 .hmi-surface > svg { display: block; width: 100%; height: 100%; }
 .hmi-surface.hmi-scroll { overflow: auto; }
 .hmi-surface.hmi-scroll > svg { width: auto; height: auto; }
+/* The width a page is laid out for must not depend on whether its scrollbar shows (\xA74 item 5). */
+@media ${PHONE_QUERY} { .hmi-surface.hmi-scroll { scrollbar-gutter: stable; } }
 .hmi-message { box-sizing: border-box; min-height: 100%; display: grid; place-items: center; padding: 32px; }
 .hmi-message section { max-width: 720px; padding: 28px 32px; border-radius: 16px; background: var(--hmi-surface); border: 1px solid var(--hmi-border); }
 .hmi-message h1 { margin: 0 0 12px; font: 650 22px var(--hmi-font); color: var(--hmi-text); }
@@ -3116,14 +6432,10 @@
   var THEME_KEY = "trust-hmi-theme";
   async function startDisplay(container, host2, drawing, signal) {
     if (signal?.aborted) return;
-    const requested = pageNameOf(host2.location.pathname);
-    const pinned = new URLSearchParams(host2.location.search ?? "").get("lang") ?? void 0;
-    const asked = pinned ?? host2.recall?.(LANGUAGE_KEY);
-    const query = [
-      requested !== void 0 ? `name=${encodeURIComponent(requested)}` : void 0,
-      asked ? `lang=${encodeURIComponent(asked)}` : void 0
-    ].filter((part) => part !== void 0);
-    const url = `/api/hmi/page${query.length > 0 ? `?${query.join("&")}` : ""}`;
+    const address = `${host2.location.pathname}${host2.location.search ?? ""}${host2.location.hash ?? ""}`;
+    const asked = host2.recall?.(LANGUAGE_KEY);
+    const query = [`link=${encodeURIComponent(address)}`, asked ? `lang=${encodeURIComponent(asked)}` : void 0].filter((part) => part !== void 0).join("&");
+    const url = `/api/hmi/page?${query}`;
     let answer;
     try {
       answer = await host2.fetchJson(url);
@@ -3155,7 +6467,8 @@
     style.textContent = drawing.tokensCss(screen.colors ?? {}, FONT_URL) + DISPLAY_CSS + MOTION_LAYER_CSS + OPERATE_CSS + FRAME_CSS + POPUP_CSS + SETTINGS_CSS + TREND_CSS + EQUIPMENT_FOCUS_CSS;
     container.append(style);
     const languages = data.languages ?? [];
-    const language2 = languages.length > 1 && pinned === void 0 ? {
+    const link2 = data.link;
+    const language2 = languages.length > 1 && link2?.pinned !== true ? {
       current: data.language ?? languages[0].tag,
       languages,
       choose: (tag) => {
@@ -3183,7 +6496,7 @@
         host2.remember?.(THEME_KEY, theme);
         offer();
       });
-      frame.topBar.insertBefore(toggle, frame.sessionSlot ?? null);
+      frame.sessionSlot?.before(toggle);
     }
     const surface = document2.createElement("div");
     surface.className = "hmi-surface";
@@ -3203,11 +6516,15 @@
       (id) => expandTrend(id)
     );
     let expanded;
-    const expandedModel = (objectId) => {
+    const onPhone = () => isPhone(document2.defaultView);
+    const expandedArea = (inner) => onPhone() && inner.clientWidth > 0 && inner.clientHeight > 0 ? [inner.clientWidth, inner.clientHeight] : screen.size;
+    const expandedModel = (objectId, inner) => {
       const object = shown.model.object.find((candidate) => candidate.id === objectId);
+      const [width, height] = expandedArea(inner);
+      const margin = onPhone() ? 8 : 24;
       return {
         title: "",
-        object: object ? [{ ...object, at: [24, 24], size: [screen.size[0] - 48, screen.size[1] - 48] }] : [],
+        object: object ? [{ ...object, at: [margin, margin], size: [width - 2 * margin, height - 2 * margin] }] : [],
         pipe: []
       };
     };
@@ -3227,7 +6544,7 @@
       layer.append(close, inner);
       container.append(layer);
       const local = new TrendActions(
-        () => expandedModel(objectId),
+        () => expandedModel(objectId, inner),
         store,
         (url2) => host2.fetchJson(url2),
         inner,
@@ -3235,7 +6552,7 @@
         trends.views,
         save
       );
-      const atIn = (event) => designPoint(inner, screen.size, event);
+      const atIn = (event) => designPoint(inner, expandedArea(inner), event);
       const idOf = (event) => event.target?.closest?.("[data-object]")?.getAttribute("data-object") ?? void 0;
       close.addEventListener("click", () => {
         layer.remove();
@@ -3288,8 +6605,17 @@
       pending = false;
       lastRenderedAt = host2.now();
       const area = surface.clientWidth > 0 && surface.clientHeight > 0 ? [surface.clientWidth, surface.clientHeight] : screen.size;
-      if (laidOut?.area[0] !== area[0] || laidOut.area[1] !== area[1])
-        laidOut = { area, adapted: drawing.adaptPage(page.model, screen.size, area) };
+      const phone = onPhone();
+      if (laidOut?.area[0] !== area[0] || laidOut.area[1] !== area[1] || laidOut.phone !== phone)
+        laidOut = {
+          area,
+          phone,
+          adapted: drawing.adaptPage(page.model, screen.size, area, {
+            phone,
+            placed: placedFaceplates.models(),
+            speech: displaySpeech()
+          })
+        };
       const adapted = laidOut.adapted;
       shown.model = screenCoordinates(adapted.page);
       layout = adapted;
@@ -3297,6 +6623,7 @@
       const drawFrame = {
         currentPage: page.name,
         size: adapted.size,
+        phone,
         formats: data.formats,
         ...store.frame(host2.now()),
         commands: operation.states(),
@@ -3314,7 +6641,10 @@
       equipmentFocus.apply(surface);
       if (expanded)
         expanded.inner.innerHTML = drawing.renderToString(
-          drawing.drawPage(expandedModel(expanded.objectId), { ...drawFrame, size: screen.size })
+          drawing.drawPage(expandedModel(expanded.objectId, expanded.inner), {
+            ...drawFrame,
+            size: expandedArea(expanded.inner)
+          })
         );
       motion.sync();
       if (frame.alarms) alarms.drawTopBar(frame.alarms, store.isStale(host2.now()), painting);
@@ -3327,7 +6657,7 @@
         host2.schedule(render);
       }
     };
-    const equipmentFocus = new EquipmentFocus(host2, redraw);
+    const equipmentFocus = new EquipmentFocus(host2, redraw, link2?.focus);
     let socket;
     const cleanup = [];
     signal?.addEventListener(
@@ -3379,14 +6709,28 @@
       operation,
       () => redraw(),
       (path) => store.frame(host2.now()).values[path],
-      () => shown.model
+      () => shown.model,
+      onPhone
     );
+    const at = (event) => designPoint(surface, layout.size, event);
+    const objectOf = (event) => {
+      const clicked = event.target;
+      const own = clicked?.closest?.("[data-object]");
+      if (clicked?.getAttribute?.("data-touch") !== "true")
+        return { id: own?.getAttribute("data-object") ?? void 0, element: own };
+      const point = at(event);
+      const id = pressedObject(shown.model.object, point.x, point.y) ?? own?.getAttribute("data-object") ?? void 0;
+      if (id === own?.getAttribute("data-object")) return { id, element: own };
+      return {
+        id,
+        element: [...surface.querySelectorAll("[data-object]")].find((e) => e.getAttribute("data-object") === id)
+      };
+    };
     surface.addEventListener("click", (event) => {
       const clicked = event.target;
       if (placedFaceplates.click(clicked, clicked?.closest?.("[data-option]")?.getAttribute("data-option") ?? void 0))
         return;
-      const target = clicked?.closest?.("[data-object]");
-      const id = target?.getAttribute("data-object");
+      const { id, element: target } = objectOf(event);
       if (trends.click(clicked, id ?? void 0, redraw)) return;
       if (operation.alarms.click(clicked, id ?? void 0, alarms, redraw)) return;
       const option = clicked?.closest?.("[data-option]")?.getAttribute("data-option") ?? void 0;
@@ -3394,10 +6738,9 @@
       if (goes && id) follow(goes, id, page.name);
       else if (id) operation.click(id, option);
     });
-    const at = (event) => designPoint(surface, layout.size, event);
     surface.addEventListener("pointerdown", (event) => {
       operation.overlay.touched = event.pointerType === "touch";
-      const id = event.target?.closest?.("[data-object]")?.getAttribute("data-object");
+      const { id } = objectOf(event);
       if (placedFaceplates.press(event.target, at(event))) event.preventDefault();
       else if (id && trends.press(id, at(event), event.target)) {
         event.preventDefault();
@@ -3436,6 +6779,10 @@
     });
     await operation.start();
     if (signal?.aborted) return;
+    const unfollowed = linkMessage(link2);
+    if (unfollowed) operation.overlay.showLinkMessage(unfollowed);
+    if (link2?.kind === "faceplate" && link2.faceplate)
+      void popups.openFaceplate(link2.faceplate, link2.name ?? link2.faceplate);
     await loadRecords(host2, page.model, alarms);
     if (signal?.aborted) return;
     await loadHistory((url2) => host2.fetchJson(url2), trendSpans(page.model, placedModels), store);
@@ -3484,9 +6831,25 @@
     host2.later(REDRAW_MS, tick);
     redraw();
   }
-  function pageNameOf(pathname) {
-    const name = pathname.replace(/^\/hmi\/?/, "").replace(/\/$/, "");
-    return name === "" ? void 0 : decodeURIComponent(name);
+  function linkMessage(link2) {
+    const name = link2?.name ?? "";
+    switch (link2?.kind) {
+      case "unknown_page":
+        return say('This link names the page "{name}", but this project has no such page. The start page is shown.', {
+          name
+        });
+      case "unknown_instance":
+        return say(
+          'This link names the equipment "{name}", but no page of this project opens a panel for it. The start page is shown.',
+          { name }
+        );
+      case "refused":
+        return say(
+          "This link cannot be opened here: it is not a link to a page or to equipment. The start page is shown."
+        );
+      default:
+        return void 0;
+    }
   }
   function showMessage(container, drawing, heading, lines) {
     const document2 = container.ownerDocument;

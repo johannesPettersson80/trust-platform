@@ -23,7 +23,7 @@ fn identify(args: IdentifyArgs) -> anyhow::Result<String> {
         "auth": target.auth_token,
         "params": { "duration_s": args.duration_s },
     });
-    let response = ctl::send_request(&target.endpoint, &request)?;
+    let response = ctl::send_request(&target, &request)?;
     ctl::ensure_control_response_ok(&response)?;
     let result = response
         .get("result")

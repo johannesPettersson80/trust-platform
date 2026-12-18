@@ -32,11 +32,11 @@ pub(crate) struct OriginFacts {
 pub(crate) struct Discover {
     /// Every protocol ID that the runtime lists with `discover`.
     pub(crate) ids: BTreeSet<String>,
-    /// Those that are not one of the ten sources, in the order the schema lists them.
+    /// Those that are not one of the eleven sources, in the order the schema lists them.
     pub(crate) beyond: Vec<Advertised>,
 }
 
-/// A protocol that a runtime advertises beyond the ten sources.
+/// A protocol that a runtime advertises beyond the eleven sources.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Advertised {
     /// Its protocol ID, as the schema names it.
@@ -89,7 +89,7 @@ impl Context {
 }
 
 /// The protocols that a `comm.schema` answer lists with `discover` (`discoverableProtocols`), and those of
-/// them that are not one of the ten sources.
+/// them that are not one of the eleven sources.
 #[must_use]
 pub(crate) fn discover_from_schema(schema: &Value) -> Discover {
     let mut discover = Discover::default();
@@ -131,7 +131,7 @@ pub(crate) fn discover_from_schema(schema: &Value) -> Discover {
 }
 
 /// The source that a `comm.schema` protocol ID stands for: `discovery` is truST runtimes and `opcua_client`
-/// is OPC UA; the other IDs carry the source's own name. `None` for an ID that is not one of the ten.
+/// is OPC UA; the other IDs carry the source's own name. `None` for an ID that is not one of the eleven.
 #[must_use]
 pub(crate) fn schema_source(id: &str) -> Option<SourceId> {
     match id {
@@ -143,8 +143,8 @@ pub(crate) fn schema_source(id: &str) -> Option<SourceId> {
     }
 }
 
-/// The `comm.schema` protocol ID of a source whose discover action the schema lists. Serial, USB and
-/// Bluetooth have none, so no card from them is checked against a schema.
+/// The `comm.schema` protocol ID of a source whose discover action the schema lists. Serial, USB,
+/// Bluetooth and Computers have none, so no card from them is checked against a schema.
 #[must_use]
 pub(crate) fn schema_id(source: SourceId) -> Option<&'static str> {
     match source {
@@ -155,6 +155,6 @@ pub(crate) fn schema_id(source: SourceId) -> Option<&'static str> {
         SourceId::Mqtt => Some("mqtt"),
         SourceId::Ethercat => Some("ethercat"),
         SourceId::Gpio => Some("gpio"),
-        SourceId::Serial | SourceId::Usb | SourceId::Bluetooth => None,
+        SourceId::Serial | SourceId::Usb | SourceId::Bluetooth | SourceId::Computer => None,
     }
 }

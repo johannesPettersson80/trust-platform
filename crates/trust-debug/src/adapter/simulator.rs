@@ -36,7 +36,7 @@ use super::control_bridge::{
     default_control_endpoint, DebugControlServer, ServedProgram, SimulatorRun,
 };
 use super::launch::{launch_control_auth_token, launch_control_endpoint, launch_runtime_root};
-use super::remote::{RemoteEndpoint, RemoteSession};
+use super::remote::RemoteSession;
 use super::{DebugAdapter, DispatchOutcome};
 
 /// The launch's sources as the native build takes them, each labelled by its path in the project
@@ -307,15 +307,6 @@ fn launch_root(args: &LaunchArguments, program: &str) -> PathBuf {
         .unwrap_or_default()
 }
 
-/// The endpoint a client connects to for the control server at `endpoint`.
-fn remote_endpoint(endpoint: &ControlEndpoint) -> RemoteEndpoint {
-    match endpoint {
-        ControlEndpoint::Tcp(address) => RemoteEndpoint::Tcp(*address),
-        #[cfg(unix)]
-        ControlEndpoint::Unix(path) => RemoteEndpoint::Unix(path.clone()),
-    }
-}
-
 impl DebugAdapter {
     /// The folder the file labels of the debugged program resolve against (specification 13, "Stack
     /// Trace and Navigation"): the folder a launch built the program from, else the project root an
@@ -394,7 +385,7 @@ impl DebugAdapter {
             Err(error) => return self.launch_failed(request, events, &error),
         };
         // The endpoint the server bound: a TCP port of 0 is the port the operating system chose.
-        let bound = remote_endpoint(simulator.control_server().endpoint());
+        let bound = simulator.control_server().endpoint().client_endpoint();
         let remote = match RemoteSession::connect(bound, token) {
             Ok(remote) => remote,
             Err(error) => {

@@ -25,7 +25,8 @@ pub fn run_runtime(
         mut runtime,
         sources,
         ide_shell_mode,
-    } = load_runtime(project, config, runtime_root)?;
+        missing_program,
+    } = load_runtime_to_run(project, config, runtime_root)?;
     let backend_source = execution_backend_source(bundle.as_ref());
 
     let simulation_requested = simulation;
@@ -112,7 +113,10 @@ pub fn run_runtime(
         });
     }
 
-    start_program(&mut runtime, bundle.as_ref(), &wiring, restart_mode)?;
+    match &missing_program {
+        Some(reason) => attach_without_program(&mut runtime, &wiring, reason),
+        None => start_program(&mut runtime, bundle.as_ref(), &wiring, restart_mode)?,
+    }
     let mut openot_persistence = bundle
         .as_ref()
         .map(start_openot_persistence_service)
@@ -128,8 +132,31 @@ pub fn run_runtime(
         }),
     );
 
+    // The settings of the process. A restart's reload takes the resource's own from the project it
+    // loads (specification 34 STATE-08).
+    let default_watchdog = runtime.watchdog_policy();
+    let default_fault = runtime.fault_policy();
+    let initial_settings = build_runtime_settings(
+        bundle.as_ref(),
+        ide_shell_mode,
+        default_watchdog,
+        default_fault,
+        &SimulationPlan {
+            enabled: simulation_enabled,
+            time_scale: simulation_time_scale,
+            warning: simulation_warning.clone(),
+            controller: None,
+        },
+        backend_source,
+    );
+    let web_config = resolve_web_config(bundle.as_ref(), &initial_settings);
+    let settings = Arc::new(Mutex::new(initial_settings));
+    logger.follow(settings.clone());
+
     // The event store of the project's `runtime.events.capacity`, the computer's default when the
-    // project sets none (specification 11, the event store).
+    // project sets none (specification 11, the event store). It keeps as many events as the
+    // settings say, as the control state's own events read them, so that the capacity that a
+    // restart's reload takes from the project holds for every event (specification 34 §11.2).
     let event_capacity = bundle.as_ref().map_or(EVENT_STORE_CAPACITY, |bundle| {
         bundle.runtime.event_store_capacity()
     });
@@ -137,10 +164,14 @@ pub fn run_runtime(
     let event_log = {
         let events = events.clone();
         let event_logger = logger.clone();
+        let event_settings = settings.clone();
         EventLog::start(&debug, move |event| {
             log_runtime_event(&event_logger, &event);
+            let capacity = event_settings
+                .lock()
+                .map_or(event_capacity, |settings| settings.event_capacity);
             if let Ok(mut guard) = events.lock() {
-                store_event(&mut guard, event, event_capacity);
+                store_event(&mut guard, event, capacity);
             }
         })
     };
@@ -163,27 +194,31 @@ pub fn run_runtime(
         None
     };
     ensure_control_auth_requirements(&control_binding, ide_shell_mode)?;
+    // A `tls://` control endpoint is served with the certificate and key of `[runtime.tls]`, and
+    // its endpoint file names the certificate's sum (specification 11, 6.8.0b).
+    let (control_tls, certificate_sum) = match (&control_endpoint, tls_materials.as_deref()) {
+        (ControlEndpoint::Tls(_), Some(materials)) => (
+            Some(rustls_server_config(materials)?),
+            Some(certificate_sha256(materials)?),
+        ),
+        (ControlEndpoint::Tls(_), None) => {
+            anyhow::bail!(
+                "a tls:// control endpoint needs [runtime.tls] with a certificate and a key"
+            )
+        }
+        _ => (None, None),
+    };
 
-    let default_watchdog = runtime.watchdog_policy();
-    let default_fault = runtime.fault_policy();
     let cycle_interval = bundle_cycle_interval(bundle.as_ref());
     let hang_action = bundle_hang_action(bundle.as_ref());
-    let initial_settings = build_runtime_settings(
-        bundle.as_ref(),
-        ide_shell_mode,
-        default_watchdog,
-        default_fault,
-        &SimulationPlan {
-            enabled: simulation_enabled,
-            time_scale: simulation_time_scale,
-            warning: simulation_warning.clone(),
-            controller: None,
-        },
-        backend_source,
-    );
-    let web_config = resolve_web_config(bundle.as_ref(), &initial_settings);
-    let settings = Arc::new(Mutex::new(initial_settings));
-    logger.follow(settings.clone());
+    // The control mode that the control state reads, which a restart's reload takes from the
+    // project it loads, as it takes the switch of the debug surface (specification 34 §11.2).
+    let control_mode = Arc::new(Mutex::new(
+        bundle
+            .as_ref()
+            .map(|bundle| bundle.runtime.control_mode)
+            .unwrap_or(trust_runtime::config::ControlMode::Debug),
+    ));
     let program_reload = ProgramReload {
         source: program_source,
         simulation: simulation_requested,
@@ -191,12 +226,23 @@ pub fn run_runtime(
         wiring,
         events: events.clone(),
         settings: settings.clone(),
+        control_mode: control_mode.clone(),
+        debug_enabled: debug_enabled.clone(),
     };
     let mut runner = ResourceRunner::new(runtime, StdClock::new(), cycle_interval)
         .with_restart_signal(pending_restart.clone())
         .with_start_gate(start_gate.clone())
         .with_hang_action(hang_action)
         .with_program_loader(program_reload.into_loader());
+    // A resource without a program waits Stopped for the first `restart` after an installation.
+    // The program files whose image the launch refused stay in the folder, and only other files
+    // are a program installed since (specification 34, STATE-08).
+    if let Some(reason) = &missing_program {
+        let refused = bundle
+            .as_ref()
+            .and_then(|bundle| trust_runtime::deployment::program_files_identity(&bundle.root));
+        runner = runner.without_program(reason.as_str(), refused);
+    }
     if simulation_enabled {
         runner = runner.with_simulation_speed(
             SimulationSpeed::new(simulation_time_scale),
@@ -349,13 +395,11 @@ pub fn run_runtime(
         deployment_hold: Default::default(),
         pending_restart,
         auth_token: auth_token.clone(),
-        control_requires_auth: matches!(control_endpoint, ControlEndpoint::Tcp(_)),
-        control_mode: Arc::new(Mutex::new(
-            bundle
-                .as_ref()
-                .map(|bundle| bundle.runtime.control_mode)
-                .unwrap_or(trust_runtime::config::ControlMode::Debug),
-        )),
+        control_requires_auth: matches!(
+            control_endpoint,
+            ControlEndpoint::Tcp(_) | ControlEndpoint::Tls(_)
+        ),
+        control_mode,
         audit_tx: Some(audit_tx.clone()),
         metrics: metrics.clone(),
         events: events.clone(),
@@ -421,7 +465,8 @@ pub fn run_runtime(
         opcua_server_bound.store(opcua_server.is_some(), std::sync::atomic::Ordering::Relaxed);
     }
 
-    let _server = ControlServer::start(control_endpoint.clone(), state.clone())?;
+    let _server =
+        ControlServer::start_with_tls(control_endpoint.clone(), state.clone(), control_tls)?;
     // From here on the endpoint is the bound one: a TCP port of 0 now has its real port.
     let control_endpoint = _server.endpoint().clone();
     // Clients find the bound endpoint in the endpoint file. It is removed again on a clean stop. A
@@ -431,6 +476,7 @@ pub fn run_runtime(
             &bundle.root,
             &control_endpoint,
             generated_token.as_deref(),
+            certificate_sum.as_deref(),
             &debug,
             &state.settings,
         )
@@ -599,10 +645,12 @@ pub fn run_runtime(
             anyhow::bail!("interactive console requires a project bundle");
         }
         let endpoint = format_endpoint(&control_endpoint);
+        // The console trusts this runtime's own certificate (specification 11, 6.8.0b).
         trust_runtime::ui::run_ui(
             bundle_root,
             Some(endpoint),
             auth_token_value.clone(),
+            certificate_sum.clone(),
             250,
             false,
             beginner,

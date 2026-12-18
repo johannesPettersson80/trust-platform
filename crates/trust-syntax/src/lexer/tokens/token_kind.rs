@@ -222,6 +222,12 @@ pub enum TokenKind {
     KwFinallyDunder,
     #[token("__ENDTRY", ignore(case))]
     KwEndTryDunder,
+    #[token("__XINT", ignore(case))]
+    KwXIntDunder,
+    #[token("__UXINT", ignore(case))]
+    KwUXIntDunder,
+    #[token("__XWORD", ignore(case))]
+    KwXWordDunder,
     #[token("IF", ignore(case))]
     KwIf,
     #[token("THEN", ignore(case))]

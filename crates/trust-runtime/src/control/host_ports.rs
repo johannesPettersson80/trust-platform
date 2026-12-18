@@ -197,6 +197,24 @@ impl ResourcePort for ControlState {
         true
     }
 
+    /// Why the resource started without a program, until the project folder holds one installed
+    /// since: a program that `program.install` writes as `program.tpi` lets the next `restart` load
+    /// and start it, as it starts the installed program after a `shutdown` (specification 11 §6.8,
+    /// the first bullet; specification 34, STATE-08). When the launch refused the folder's program,
+    /// which stays there, only program files other than those it refused are a program installed
+    /// since. The folder is looked at on each call, so an install needs no word to the resource.
+    fn missing_program(&self) -> Option<&str> {
+        let reason = self.resource.missing_program()?;
+        let installed = self.project_root.as_deref().is_some_and(|root| {
+            match self.resource.refused_program() {
+                None => root.join(crate::native::PROGRAM_IMAGE_FILE).is_file(),
+                Some(refused) => crate::deployment::program_files_identity(root)
+                    .is_some_and(|files| files != *refused),
+            }
+        });
+        (!installed).then_some(reason)
+    }
+
     /// The scan thread runs the step in its stopped wait (specification 11 section 6.8.1); the
     /// request waits for its answer as long as a reload waits for its commit.
     fn step_cycle(&self, request: &StepRequest) -> Result<StepOutcome, StepRefusal> {
@@ -361,6 +379,14 @@ impl ResourcePort for ControlState {
         link: &str,
     ) -> Option<Vec<trust_runtime_core::sockets::traffic::Piece>> {
         self.traffic.pieces(link)
+    }
+
+    /// The block as the scans last showed it, tested against the `[runtime.sockets]` lists the
+    /// blocks have now. The steps run on this client's thread, which they hold up to the block's
+    /// `Timeout`, after the block's attempt that runs, if one does (specification 49 §8 item 4).
+    fn diagnose_link(&self, link: &str) -> Option<trust_runtime_core::sockets::diagnose::Report> {
+        let allow = self.settings.lock().ok()?.sockets.clone();
+        crate::runtime::diagnose_link(&self.traffic, link, &allow)
     }
 
     fn keep_capture(&self, file: Vec<u8>) -> Option<u64> {
@@ -538,9 +564,16 @@ impl RecordsPort for ControlState {
 
     /// The program of the project (specification 34 §11.2): the bundle `current` names and the one
     /// before it when the project is a store's `current` link, and otherwise the project's own program,
-    /// with no previous one (see `program_store::identities`).
+    /// with no previous one (see `program_store::identities`). A resource that started without the
+    /// program that its launch refused has no active program while that program stays in its folder
+    /// (specification 34, STATE-08).
     fn program_identities(&self) -> Option<ProgramIdentities> {
-        crate::deployment::program_store::identities(self.project_root.as_deref()?)
+        let mut identities =
+            crate::deployment::program_store::identities(self.project_root.as_deref()?)?;
+        if self.resource.refused_program().is_some() && self.missing_program().is_some() {
+            identities.active = None;
+        }
+        Some(identities)
     }
 
     /// The identify state of the project's `[runtime.identify] output` (specification 11,
@@ -619,7 +652,8 @@ impl RecordsPort for ControlState {
     }
 
     /// Commits the checked container as the project's program through the program store (specification
-    /// 34 §11.2), and returns the identity the store gives it.
+    /// 34 §11.2), together with the project's configuration that its record carries ("A computer takes
+    /// the project's configuration"), and returns the identity the store gives it.
     fn commit_program(&self, container: Vec<u8>) -> Result<ProgramIdentity, String> {
         let root = self
             .project_root
@@ -627,8 +661,18 @@ impl RecordsPort for ControlState {
             .ok_or_else(|| String::from("no project folder"))?;
         let sequenced =
             installation::decode_sequenced(&container).map_err(|error| error.to_string())?;
-        let identity = crate::deployment::program_store::install(root, sequenced.installed.program)
-            .map_err(|error| error.to_string())?;
+        let record =
+            trust_runtime_core::deployment::DeploymentRecord::decode(sequenced.installed.record)
+                .map_err(|error| error.to_string())?;
+        let configuration =
+            crate::deployment::configuration_apply::files_for(root, &record.configuration)
+                .map_err(|error| error.to_string())?;
+        let identity = crate::deployment::program_store::install(
+            root,
+            configuration,
+            sequenced.installed.program,
+        )
+        .map_err(|error| error.to_string())?;
         // The stopped scan thread notes it: its next stepped cold restart loads the program
         // (specification 11 section 6.8.1). A `restart` loads it after any stop.
         let _ = self

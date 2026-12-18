@@ -27,6 +27,9 @@ Devices & Connections uses:
 | a TCP client block of the program (specification 49) | `tcp:<instance path>`, for example `tcp:Main.Logix.Client` |
 | a TCP server block of the program (specification 49) | `tcp_server:<instance path>` |
 | a UDP block of the program (specification 49) | `udp:<instance path>` |
+| an EtherNet/IP connection of `enip.toml` (specification 50) | `enip:<connection>`, for example `enip:line1` |
+| an EtherNet/IP message block of the program (specification 50) | `enip_msg:<instance path>` |
+| an S7 connection of `s7.toml` (specification 51) | `s7:<connection>`, for example `s7:press1` |
 
 Every driver of `io.toml` runs a link (26 October 2026, when the drivers every runtime shares
 joined the registry, specification 11 §6.5). The protocols of `io.toml` drivers are `modbus_tcp`,
@@ -62,7 +65,10 @@ name: `modbus-tcp` and `modbus_tcp` are `modbus_tcp`, `modbus-rtu` and `modbus_r
    socket is open, and `Failed` after a failed attempt, a lost connection or a refusal; a block
    whose `Enable` is FALSE is `Disabled`. A block that an online change removed runs no link, so
    its name reads `Unknown` from then on (§4 item 3).
-5. **Since when:** the runtime notes when each link's state changes and when it was last
+5. **S7 connections** (specification 51 §9): `Connecting` while the connection is being opened
+   before its first failure, `Connected` while it is open, or `Degraded` while one of its points is
+   `Error`, and `Failed` after a failed attempt or a lost connection, until it is open again.
+6. **Since when:** the runtime notes when each link's state changes and when it was last
    `Connected` or `Degraded`, that is, when data was last exchanged.
 
 ## 4. The `Comm.Link` block

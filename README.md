@@ -79,6 +79,14 @@ operator screens at `/hmi`. No Rust installation is needed: the extension and `t
 install the compiler toolchain on the first build, also without a network connection
 (`trust-runtime toolchain install --from trust-toolchain-<platform>.tar.gz`).
 
+**On a Linux computer**
+
+To run the program on a Raspberry Pi, a BeagleBone or another Linux computer, run **truST: Install
+truST on a Computer over SSH…** in VS Code, or `trust-runtime computer install --ssh <user>@<computer>`.
+truST finds the computer on your network, installs its runtime as a service and adds it to Devices &
+Connections; choose it as the target in the truST side panel and press **Download**. See
+[Install On Target](https://johannespettersson80.github.io/trust-platform/operate/install-on-target/).
+
 ## Features
 
 ### Write Structured Text
@@ -217,7 +225,7 @@ control.
 | Motion | [plcopen-motion-single-axis](examples/plcopen-motion-single-axis/README.md) |
 | Visual programs | [ladder](examples/ladder/README.md), [sfc](examples/sfc/README.md), [statecharts](examples/statecharts/README.md), [blockly](examples/blockly/README.md) |
 | Tests and CI | [unit tests](examples/tutorials/10_unit_testing_101/README.md), [a CI pipeline](examples/tutorials/21_ci_cd_project_pipeline/README.md) |
-| Coming from another PLC | [PLCopen XML](examples/plcopen_xml_st_complete/README.md), [Siemens SCL](examples/siemens_scl_v1/README.md), [Mitsubishi GX Works3](examples/mitsubishi_gxworks3_v1/README.md) |
+| Coming from another PLC | [PLCopen XML](examples/plcopen_xml_st_complete/README.md), [Siemens SCL](examples/siemens_scl_v1/README.md), [Mitsubishi GX Works3](examples/mitsubishi_gxworks3_v1/README.md), [CODESYS](examples/codesys_frame_reader/README.md) |
 | Libraries | [OSCAT](examples/OSCAT/README.md), [PLCopen Motion](https://johannespettersson80.github.io/trust-platform/examples/libraries-and-motion/), [Control](examples/control-pid-commissioning/README.md), [Plant](libraries/plant/README.md), [Alarm and HMI](examples/hmi_tank_level/README.md), [Comm](https://johannespettersson80.github.io/trust-platform/develop/libraries/comm/); every library's manual is under [Libraries](https://johannespettersson80.github.io/trust-platform/develop/libraries/) |
 | Runtimes working together | [runtime_cloud](examples/runtime_cloud/README.md) |
 

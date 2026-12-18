@@ -27,6 +27,7 @@ fn an_endpoint_file_round_trips_and_omits_a_token_it_did_not_generate() {
         endpoint: "tcp://127.0.0.1:5555".to_string(),
         pid: 42,
         auth_token: None,
+        cert_sha256: None,
     };
     write_endpoint_file(project.path(), &file).expect("write endpoint file");
 
@@ -237,6 +238,7 @@ fn a_token_file_redacts_its_token_in_debug_output() {
         endpoint: "tcp://127.0.0.1:5555".to_string(),
         pid: 7,
         auth_token: Some("secret-token-value".to_string()),
+        cert_sha256: None,
     };
 
     for text in [format!("{file:?}"), format!("{endpoint_file:?}")] {

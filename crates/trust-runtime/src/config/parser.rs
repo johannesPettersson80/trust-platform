@@ -191,9 +191,15 @@ struct RuntimeSection {
     /// The Beckhoff ADS server: lets external ADS clients read, and where allowed write, selected
     /// globals of this runtime. Only plain, unencrypted ADS is served. Absent: off.
     ads_server: Option<AdsServerSection>,
+    /// The EtherNet/IP client: reads and writes the tags of Logix controllers, as described in
+    /// `enip.toml`. Absent: off.
+    enip: Option<EnipSection>,
     /// The OPC UA client: reads selected nodes from external OPC UA servers, as described in
     /// `opcua_client.toml`. Absent: off.
     opcua_client: Option<OpcUaClientSection>,
+    /// The Siemens S7 driver: reads and writes the points that `s7.toml` describes in S7 CPUs,
+    /// over PUT/GET. Absent: off.
+    s7: Option<S7Section>,
     /// The OPC UA server: publishes selected variables of this runtime to OPC UA clients.
     /// Absent: off.
     opcua: Option<OpcUaSection>,
@@ -207,13 +213,15 @@ struct RuntimeSection {
 #[serde(deny_unknown_fields)]
 struct ControlSection {
     /// Where the runtime listens for control requests: `unix:///absolute/path` on Linux and macOS,
-    /// or `tcp://127.0.0.1:port` on a loopback address. A `tcp://` endpoint needs `auth_token`.
-    /// Absent: a socket in the project's `.trust-runtime` folder; on Windows, a loopback port
-    /// chosen at each start.
+    /// or `tcp://127.0.0.1:port` on a loopback address, for clients on this computer; or
+    /// `tls://<address>:<port>` on any address, for clients on other computers, which needs
+    /// `[runtime.tls]` with a certificate and a key. A `tcp://` or `tls://` endpoint needs
+    /// `auth_token`. Absent: a socket in the project's `.trust-runtime` folder; on Windows, a
+    /// loopback port chosen at each start.
     endpoint: Option<String>,
-    /// The secret that clients send with control requests. Needed for a `tcp://` endpoint and for
-    /// `[runtime.web] auth = "token"`. Absent: no token, except that the default endpoint on
-    /// Windows generates one at each start.
+    /// The secret that clients send with control requests. Needed for a `tcp://` or `tls://`
+    /// endpoint and for `[runtime.web] auth = "token"`. Absent: no token, except that the default
+    /// endpoint on Windows generates one at each start.
     auth_token: Option<String>,
     /// Turns the debug surface on: attach a debugger, pause, resume, step, evaluate, set and force
     /// variables. Absent: `true` when `mode` is `debug`, otherwise `false`.
@@ -728,6 +736,28 @@ struct AdsSection {
     /// How often the background ADS worker wakes, in milliseconds; the scan does no socket I/O.
     /// At least 1. Absent: `20`.
     worker_tick_interval_ms: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct S7Section {
+    /// Starts the S7 connections described in `config_path` when the runtime starts. Needs that
+    /// file. Absent: `false`.
+    enabled: Option<bool>,
+    /// The S7 file with the CPUs and the points to read and write. A relative path is in the
+    /// project folder. Absent: `s7.toml`.
+    config_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EnipSection {
+    /// Starts the EtherNet/IP connections described in `config_path` when the runtime starts.
+    /// Needs that file. Absent: `false`.
+    enabled: Option<bool>,
+    /// The EtherNet/IP file with the connections and the points to exchange. A relative path is
+    /// in the project folder. Absent: `enip.toml`.
+    config_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

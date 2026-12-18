@@ -33,6 +33,7 @@ fn bytes(seq: u64, time: &str, cycle: u64, direction: &str, hex: &str, text: &st
         held: Held::Bytes {
             cycle,
             direction: direction.to_string(),
+            peer: None,
             length: hex.split(' ').filter(|digits| !digits.is_empty()).count(),
             hex: hex.to_string(),
             text: text.to_string(),
@@ -45,6 +46,39 @@ fn bytes(seq: u64, time: &str, cycle: u64, direction: &str, hex: &str, text: &st
 fn a_time_is_iso_8601_in_utc_with_microseconds() {
     assert_eq!(utc(DECEMBER_13), "2026-12-13T10:15:42.123456Z");
     assert_eq!(utc(0), "1970-01-01T00:00:00.000000Z");
+}
+
+/// Catches a datagram's peer left out of its row or its line, shown on the wrong side of the
+/// direction, or given to the bytes of a TCP connection (§8 item 3): the line of a datagram in
+/// from 10.0.1.7 port 5005 reads `in from 10.0.1.7:5005`, one out to it `out to 10.0.1.7:5005`,
+/// and an empty datagram shows its length 0 with no bytes. The bytes 01 02 03 are `AQID` in
+/// base64, and a row of a TCP connection has no peer.
+#[test]
+fn a_datagram_shows_its_peer_from_or_to() {
+    let time = utc(DECEMBER_13);
+    let incoming = json!({
+        "seq": 4, "time_us": DECEMBER_13, "cycle": 9, "direction": "in", "data": "AQID",
+        "peer": "10.0.1.7:5005"
+    });
+    assert_eq!(
+        row(&incoming).expect("a row").line(),
+        format!("4 {time} cycle 9 in from 10.0.1.7:5005 3 01 02 03 |...|")
+    );
+    let outgoing = json!({
+        "seq": 5, "time_us": DECEMBER_13, "cycle": 9, "direction": "out", "data": "",
+        "peer": "10.0.1.7:5005"
+    });
+    assert_eq!(
+        row(&outgoing).expect("a row").line(),
+        format!("5 {time} cycle 9 out to 10.0.1.7:5005 0  ||")
+    );
+    let stream = json!({
+        "seq": 6, "time_us": DECEMBER_13, "cycle": 9, "direction": "in", "data": "AQID"
+    });
+    assert_eq!(
+        row(&stream).expect("a row").line(),
+        format!("6 {time} cycle 9 in 3 01 02 03 |...|")
+    );
 }
 
 /// Catches bytes not in hexadecimal, a byte outside printable ASCII shown as itself, a space shown

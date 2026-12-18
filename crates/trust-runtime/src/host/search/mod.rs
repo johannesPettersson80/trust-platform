@@ -32,10 +32,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 pub use model::{
-    AdsIdentity, EthercatIdentity, FoundDevice, GpioIdentity, Identity, MergedDevice,
-    ModbusIdentity, MqttIdentity, OpcuaIdentity, PortUsbDevice, ProtocolFind, RuntimeIdentity,
-    SearchOrigin, SearchState, SearchStatus, SerialBus, SerialIdentity, SourceId, SourceProgress,
-    SourceState, UsbIdentity, UsbRole, SEARCH_SCHEMA_VERSION,
+    AdsIdentity, ComputerIdentity, ComputerVia, EthercatIdentity, FoundDevice, GpioIdentity,
+    Identity, MergedDevice, ModbusIdentity, MqttIdentity, OpcuaIdentity, PortUsbDevice,
+    ProtocolFind, RuntimeIdentity, SearchOrigin, SearchState, SearchStatus, SerialBus,
+    SerialIdentity, SourceId, SourceProgress, SourceState, UsbIdentity, UsbRole,
+    SEARCH_SCHEMA_VERSION,
 };
 pub use request::{
     CancelRequest, CompareRequest, FieldbusBus, FieldbusTarget, SearchError, SearchRequest,

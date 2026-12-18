@@ -17,6 +17,7 @@
 // The fields of a standard function block are the standard's names of its variables.
 #![allow(non_snake_case)]
 
+pub mod address_width;
 mod arith;
 mod assertions;
 mod bistables;
@@ -34,6 +35,10 @@ mod text_functions;
 mod timers;
 mod wide;
 
+pub use address_width::{
+    address_bits, address_int, address_int_cut, address_not, address_rol, address_ror, address_shl,
+    address_shr, address_uint, ADDRESS_BITS,
+};
 pub use arith::{
     abs, add, div, fadd, fdiv, finite, fmul, fneg, fpow, fsub, mul, neg, pow, rem, sub, Integer,
     Real, Signed,
@@ -64,7 +69,9 @@ pub use dates::{
 pub use edges::{f_trig, r_trig, FTrig, RTrig};
 pub use math::{atan2_32, atan2_64, expt32, expt64, real32, real64, Math};
 pub use number_text::{parse_int, parse_int_codesys, parse_real, write_real, REAL_TEXT};
-pub use select::{at, element_reference, fabs, limit, max, min, mux_index, subrange};
+pub use select::{
+    at, element_reference, fabs, limit, max, min, mux_index, pointer_index, reach, subrange,
+};
 pub use text::{
     assign, assign_bytes, compare, concat, len, write_bool, write_duration, write_int, write_uint,
     Piece, LTIME_TEXT, MAX_TEXT, TIME_TEXT,
@@ -81,6 +88,10 @@ pub use wide::{
     set_char_wide, string_to_wstring, wstring_to_string, WPiece,
 };
 
+#[cfg(test)]
+mod address_width_tests;
+#[cfg(test)]
+mod pointer_index_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

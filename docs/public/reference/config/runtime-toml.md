@@ -128,6 +128,7 @@ them with its one setting of its own.
 | `control` | section | required | How tools such as `trust-runtime ctl` and the VS Code extension reach this runtime: the control endpoint, its access token and the debug mode. |
 | `deploy` | section | — | Rules for deployments sent to this runtime, such as requiring a signature. |
 | `discovery` | section | discovery runs with its defaults | How this runtime announces itself on the local network with mDNS and finds other runtimes. |
+| `enip` | section | off | The EtherNet/IP client: reads and writes the tags of Logix controllers, as described in `enip.toml`. |
 | `events` | section | the default capacity | The event store, where the runtime keeps its newest events. |
 | `execution_backend` | text | — | No longer selects anything: every runtime runs the compiled program, so leave it out. `vm` and `native` are still accepted so that older projects start; `interpreter` and any other value are refused. |
 | `fault` | section | required | What the runtime does when the program faults. |
@@ -140,6 +141,7 @@ them with its one setting of its own.
 | `openot` | section | off | OpenOT telemetry: the runtime publishes records to a shared-memory ring that OpenOT collectors read, and can store them in a database. |
 | `realtime` | section | no real-time checks | Linux real-time settings. At start the runtime checks the scan thread against them; it locks memory and pins CPUs itself, but the scheduler policy and priority come from the service manager. |
 | `retain` | section | required | How the values of `RETAIN` variables are kept across a restart or a power loss. |
+| `s7` | section | off | The Siemens S7 driver: reads and writes the points that `s7.toml` describes in S7 CPUs, over PUT/GET. |
 | `sockets` | section | the blocks reach nothing | What the program's TCP and UDP blocks may reach: the hosts and ports they may connect and send to, and the local ports they may listen and receive on. Anything else is refused. |
 | `tls` | section | TLS is off | The certificate set that the web server and the mesh use for TLS. |
 | `trace` | section | no flight recorder | The flight recorder, which keeps the most recent cycles: a fault then leaves a trace of what led to it. |
@@ -154,9 +156,9 @@ them with its one setting of its own.
 
 | Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `auth_token` | text | no token, except that the default endpoint on Windows generates one at each start | The secret that clients send with control requests. Needed for a `tcp://` endpoint and for `[runtime.web] auth = "token"`. |
+| `auth_token` | text | no token, except that the default endpoint on Windows generates one at each start | The secret that clients send with control requests. Needed for a `tcp://` or `tls://` endpoint and for `[runtime.web] auth = "token"`. |
 | `debug_enabled` | `true` or `false` | `true` when `mode` is `debug`, otherwise `false` | Turns the debug surface on: attach a debugger, pause, resume, step, evaluate, set and force variables. |
-| `endpoint` | text | a socket in the project's `.trust-runtime` folder; on Windows, a loopback port chosen at each start | Where the runtime listens for control requests: `unix:///absolute/path` on Linux and macOS, or `tcp://127.0.0.1:port` on a loopback address. A `tcp://` endpoint needs `auth_token`. |
+| `endpoint` | text | a socket in the project's `.trust-runtime` folder; on Windows, a loopback port chosen at each start | Where the runtime listens for control requests: `unix:///absolute/path` on Linux and macOS, or `tcp://127.0.0.1:port` on a loopback address, for clients on this computer; or `tls://<address>:<port>` on any address, for clients on other computers, which needs `[runtime.tls]` with a certificate and a key. A `tcp://` or `tls://` endpoint needs `auth_token`. |
 | `mode` | text | `"production"` | The runtime's control mode: for production or for development. Values: **`"production"`**: `pause` and `resume` act on the resource's scheduler, and the debug surface is off unless `debug_enabled = true`. **`"debug"`**: For development: `pause` holds the scan at its next statement, and `debug_enabled` defaults to `true`. |
 | `start_paused` | `true` or `false` | `false` | Starts the program paused: no scan runs until `resume`. Needs `debug_enabled = true` or `mode = "debug"`, because only `resume` ends the pause. |
 
@@ -178,7 +180,9 @@ with another project:
   generated for that start.
 
 After it binds the endpoint, the runtime writes `<project>/.trust-runtime/control.json` with the bound
-endpoint and its process ID. On Unix-like systems the file has mode 0600 and also holds a token that
+endpoint and its process ID. For a `tls://` endpoint the file also holds `cert_sha256`, the SHA-256 of
+the runtime's certificate, which a client on the same computer pins, so that it trusts exactly that
+certificate (`trust-runtime ctl endpoint --json` prints it). On Unix-like systems the file has mode 0600 and also holds a token that
 the runtime generated. On Windows a generated token never goes into the project folder: it is kept
 in `%LOCALAPPDATA%\trust\runtimes\<hash>.json`, which only your Windows user can read. The runtime
 removes its files when its process ends cleanly, on Unix-like systems its control socket too: after
@@ -1136,11 +1140,64 @@ Validation constraints:
 | always | `config_path`, when given, must not be blank | `config_path = "opcua_client.toml"` |
 | always | `poll_interval_ms >= 10` | `poll_interval_ms = 250` |
 
+### `[runtime.enip]`
+
+This optional section enables the EtherNet/IP driver for Logix controllers: the
+cyclic exchange of the tags that [`enip.toml`](enip-toml.md) lists with the
+program's global variables. `runtime.toml` only controls whether that project
+source file is loaded. A connection's host does not need an entry in
+[`[runtime.sockets]`](#runtimesockets), because `enip.toml` is the list of what
+the runtime exchanges; the `Comm.EnipMessage` block, whose host comes from the
+program, does.
+
+<!-- settings: runtime.enip -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `config_path` | text | `enip.toml` | The EtherNet/IP file with the connections and the points to exchange. A relative path is in the project folder. |
+| `enabled` | `true` or `false` | `false` | Starts the EtherNet/IP connections described in `config_path` when the runtime starts. Needs that file. |
+
+<!-- /settings -->
+
+Validation constraints:
+
+| Condition | Requirement | Example |
+| --- | --- | --- |
+| `enabled = true` | `config_path` must point at a readable, valid EtherNet/IP file | `config_path = "enip.toml"` |
+| always | `config_path`, when given, must not be blank | `config_path = "enip.toml"` |
+
+### `[runtime.s7]`
+
+This optional section enables the Siemens S7 driver, which reads values of S7 CPUs into the
+program's global variables and writes those that the program sets, with S7 communication (PUT/GET)
+on port 102. The CPUs and their points live in [`s7.toml`](../../connect/external-systems/s7.md);
+`runtime.toml` only controls whether that project source file is loaded. The addresses that the
+driver may reach are the ones in `[runtime.sockets]`, `connect`.
+
+<!-- settings: runtime.s7 -->
+
+| Setting | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `config_path` | text | `s7.toml` | The S7 file with the CPUs and the points to read and write. A relative path is in the project folder. |
+| `enabled` | `true` or `false` | `false` | Starts the S7 connections described in `config_path` when the runtime starts. Needs that file. |
+
+<!-- /settings -->
+
+Validation constraints:
+
+| Condition | Requirement | Example |
+| --- | --- | --- |
+| `enabled = true` | `config_path` must point at a readable, valid S7 file; the whole file is refused, naming the connection, the point and what to write, before any connection opens | `config_path = "s7.toml"` |
+| always | `config_path`, when given, must not be blank | `config_path = "s7.toml"` |
+
 ### `[runtime.sockets]`
 
 This optional section lists what the program's socket blocks may reach, such as the Comm
-library's `TcpClient` and `TcpServer`. Anything else is refused, and an absent or empty list allows
-nothing. The TCP client needs only `connect`, and the TCP server only `listen`.
+library's `TcpClient`, `TcpServer` and `UdpSocket`. Anything else is refused, and an absent or empty
+list allows nothing. The TCP client needs only `connect`, and the TCP server only `listen`. A UDP
+socket needs `listen` for its `LocalPort` and `connect` for each host and port it sends to, but
+none for its answer to the sender of a datagram that it took; with `LocalPort` 0 it needs no
+`listen` entry.
 
 ```toml
 [runtime.sockets]
@@ -1168,6 +1225,9 @@ What the entries allow:
   neither `255.255.255.255` nor its own broadcast address.
 - A final dot, as in `plc7.plant.local.`, names the same host, in an entry and in a block's
   `Host`.
+- A UDP socket with `LocalPort` 0 takes a datagram only from an address and port that an entry of
+  `connect` allows, and drops and counts the others; a host-name entry also allows the addresses
+  its name resolved to for the socket's own sends.
 - A block whose host and port no entry allows fails with `NotAllowed`, and its `LastError` names
   the entry to add.
 

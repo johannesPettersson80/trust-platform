@@ -57,6 +57,26 @@ pub const STANDARD_FUNCTION_BLOCK_ALIASES: [&str; 2] = ["DIFU", "DIFD"];
 /// (specification 08, section 5A), which the `iec` profile does not offer.
 pub const STANDARD_FUNCTION_BLOCK_EXTENSIONS: [&str; 1] = ["SERVICE_FRESH"];
 
+/// The standard function block that the qualified name `parts` names through CODESYS's library
+/// namespace `Standard` (specification 08 §1, "The `Standard` Library Namespace"): for
+/// `Standard.<name>`, in any case spelling, the IEC block `<name>` of [`STANDARD_FUNCTION_BLOCKS`],
+/// in capitals. truST's own blocks and the aliases are not the library's, so they give `None`, as any
+/// other name does. The caller asks only when nothing of the project's has the name.
+#[must_use]
+pub fn standard_library_block(parts: &[SmolStr]) -> Option<&'static str> {
+    let [namespace, name] = parts else {
+        return None;
+    };
+    if !namespace.eq_ignore_ascii_case("Standard") {
+        return None;
+    }
+    STANDARD_FUNCTION_BLOCKS.into_iter().find(|block| {
+        block.eq_ignore_ascii_case(name)
+            && !STANDARD_FUNCTION_BLOCK_ALIASES.contains(block)
+            && !STANDARD_FUNCTION_BLOCK_EXTENSIONS.contains(block)
+    })
+}
+
 impl SymbolTable {
     pub(super) fn register_builtin_types(&mut self) {
         self.register_builtin(TypeId::UNKNOWN, "UNKNOWN", Type::Unknown);
@@ -77,6 +97,22 @@ impl SymbolTable {
         self.register_builtin(TypeId::WORD, "WORD", Type::Word);
         self.register_builtin(TypeId::DWORD, "DWORD", Type::DWord);
         self.register_builtin(TypeId::LWORD, "LWORD", Type::LWord);
+        // CODESYS's integers as wide as an address, checked as the 64-bit types of a computer
+        // (specification 02 section 1, "Address-Width Integers"): aliases that keep their names.
+        for (id, name, target) in [
+            (TypeId::XINT, "__XINT", TypeId::LINT),
+            (TypeId::UXINT, "__UXINT", TypeId::ULINT),
+            (TypeId::XWORD, "__XWORD", TypeId::LWORD),
+        ] {
+            self.register_builtin(
+                id,
+                name,
+                Type::Alias {
+                    name: name.into(),
+                    target,
+                },
+            );
+        }
         self.register_builtin(TypeId::TIME, "TIME", Type::Time);
         self.register_builtin(TypeId::LTIME, "LTIME", Type::LTime);
         self.register_builtin(TypeId::DATE, "DATE", Type::Date);
@@ -325,3 +361,24 @@ impl SymbolTable {
 #[cfg(test)]
 #[path = "builtins_tests.rs"]
 mod tests;
+
+impl SymbolTable {
+    /// Whether `id` is `__XINT`, `__UXINT` or `__XWORD`, CODESYS's integers as wide as an address,
+    /// or an alias of one of them (specification 02 section 1, "Address-Width Integers"). `SIZEOF`
+    /// of one is the address width of the target, which no 64-bit type it is checked as has.
+    #[must_use]
+    pub fn is_address_width_integer(&self, id: TypeId) -> bool {
+        let mut current = id;
+        // An alias chain is as long as the project's declarations; a cycle stops at the bound.
+        for _ in 0..64 {
+            if matches!(current, TypeId::XINT | TypeId::UXINT | TypeId::XWORD) {
+                return true;
+            }
+            match self.type_by_id(current) {
+                Some(Type::Alias { target, .. }) => current = *target,
+                _ => return false,
+            }
+        }
+        false
+    }
+}

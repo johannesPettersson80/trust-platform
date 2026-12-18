@@ -29,7 +29,9 @@ members = [
     "crates/trust-platform-memory",
     "crates/trust-platform-net",
     "crates/trust-platform-wasm",
+    "crates/trust-s7",
     "crates/trust-modbus",
+    "crates/trust-enip",
     "crates/trust-chips",
     "crates/trust-runtime",
     "crates/trust-control-math",
@@ -66,7 +68,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.45.0"
+version = "0.46.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/johannesPettersson80/trust-platform"
@@ -94,6 +96,11 @@ tokio = { version = "1.53.2", features = ["full"] }
 
 # Sockets that the standard library cannot make (a port bound without listening, for tests)
 socket2 = "0.6.5"
+
+# The SSH client of the computer install (specification 34 TARGET-11). Default features are off on
+# purpose: `key-rsa` pulls the `rsa` crate, whose RUSTSEC-2023-0071 this project keeps out
+# (deny.toml); only Ed25519 keys are negotiated.
+russh = { version = "0.66.2", default-features = false, features = ["aws-lc-rs", "cipher-aes-gcm", "kex-mlkem"] }
 
 # Serialization
 serde = { version = "1.0.230", features = ["derive"] }
@@ -155,6 +162,9 @@ owo-colors = "4.4.0"
 rumqttc = { version = "0.25.1", default-features = false, features = ["use-native-tls"] }
 native-tls = { version = "0.2.18", features = ["alpn", "vendored"] }
 time = "0.3.55"
+# The self-signed certificate of `trust-runtime tls generate` (specification 11, 6.8.0b): aws-lc-rs
+# makes the key, as it does for the runtime's rustls, and the default crypto provider (ring) stays out.
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 rapier3d = { version = "0.36.1", default-features = false, features = ["dim3", "f32", "enhanced-determinism"] }
 # The USB and serial listings of the one search (specification 11): they read what the operating
 # system lists and never open a device. No libudev: Linux reads sysfs.
@@ -176,24 +186,26 @@ trust-ads-server = { path = "crates/trust-ads-server" }
 verification-cases = { path = "crates/verification-cases" }
 trust-runtime-core = { path = "crates/trust-runtime-core", default-features = false }
 trust-signer = { path = "crates/trust-signer" }
-trust-plc-abi = { path = "crates/trust-plc-abi", version = "=0.45.0" }
-trust-plc-decl = { path = "crates/trust-plc-decl", version = "=0.45.0" }
-trust-plc-lib = { path = "crates/trust-plc-lib", version = "=0.45.0" }
-trust-plc-macros = { path = "crates/trust-plc-macros", version = "=0.45.0" }
+trust-plc-abi = { path = "crates/trust-plc-abi", version = "=0.46.0" }
+trust-plc-decl = { path = "crates/trust-plc-decl", version = "=0.46.0" }
+trust-plc-lib = { path = "crates/trust-plc-lib", version = "=0.46.0" }
+trust-plc-macros = { path = "crates/trust-plc-macros", version = "=0.46.0" }
 # The SDK crate whose times and dates trust-sim reads and writes (specification 48 RU-58); the examples name it from
 # crates.io, which `[patch.crates-io]` below makes this crate.
-trust-plc = { path = "crates/trust-plc", version = "=0.45.0" }
+trust-plc = { path = "crates/trust-plc", version = "=0.46.0" }
 trust-runtime-services = { path = "crates/trust-runtime-services" }
 trust-platform-memory = { path = "crates/trust-platform-memory" }
 trust-platform-net = { path = "crates/trust-platform-net" }
+trust-s7 = { path = "crates/trust-s7" }
 trust-modbus = { path = "crates/trust-modbus" }
+trust-enip = { path = "crates/trust-enip" }
 trust-platform-stm32 = { path = "crates/trust-platform-stm32" }
 trust-chips = { path = "crates/trust-chips" }
 trust-runtime = { path = "crates/trust-runtime" }
 trust-control-math = { path = "crates/trust-control-math" }
 trust-control = { path = "crates/trust-control" }
-trust-runtime-client = { path = "crates/trust-runtime-client", version = "=0.45.0" }
-trust-sim = { path = "crates/trust-sim", version = "=0.45.0" }
+trust-runtime-client = { path = "crates/trust-runtime-client", version = "=0.46.0" }
+trust-sim = { path = "crates/trust-sim", version = "=0.46.0" }
 trust-control-studio = { path = "crates/trust-control-studio" }
 trust-devices = { path = "crates/trust-devices" }
 trust-tcads-native = { path = "crates/trust-tcads-native" }

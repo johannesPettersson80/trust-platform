@@ -17,6 +17,7 @@ import { say, withSpeech } from "./speech";
 import { SYMBOLS } from "./symbols";
 import { liveValueOf } from "./values";
 import { drawPlaced, PLACED_FACEPLATE } from "./placed";
+import { opens, touchSize } from "./touch";
 
 /** Draws a page from its model and live values. */
 export function drawPage(page: HmiPageModel, frame: DrawFrame): SvgNode {
@@ -236,10 +237,19 @@ function placed(object: HmiObjectModel, drawn: SvgNode): SvgNode {
   // A click names its target ("page:trends"), not the faceplate's instance; the editor and the
   // runtime wire it. Equipment that names its panel opens it when it has no click of its own
   // (§21.1). An invisible box under the drawing takes the click anywhere in the object, also where
-  // a symbol leaves its box empty.
-  const own = object.click ? Object.entries(object.click).find(([key]) => key !== "instance") : undefined;
-  const click = own ?? (object.type !== "faceplate" && object.faceplate ? ["faceplate", object.faceplate] : undefined);
-  const hit = el("rect", { "data-part": "hit", x: 0, y: 0, width, height, fill: "transparent" });
+  // a symbol leaves its box empty. On a phone display (§4 item 5) every touch target has such a box
+  // of at least 44 × 44 px about the centre of its drawing.
+  const click = opens(object);
+  const [across, down] = object.touch ? touchSize(object) : [width, height];
+  const hit = el("rect", {
+    "data-part": "hit",
+    "data-touch": object.touch ? "true" : undefined,
+    x: (width - across) / 2,
+    y: (height - down) / 2,
+    width: across,
+    height: down,
+    fill: "transparent",
+  });
   return {
     ...drawn,
     attrs: {
@@ -248,6 +258,6 @@ function placed(object: HmiObjectModel, drawn: SvgNode): SvgNode {
       transform,
       ...(click ? { "data-click": `${click[0]}:${click[1]}` } : {}),
     },
-    children: click ? [hit, ...drawn.children] : drawn.children,
+    children: click || object.touch ? [hit, ...drawn.children] : drawn.children,
   };
 }

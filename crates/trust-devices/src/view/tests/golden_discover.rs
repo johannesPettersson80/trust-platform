@@ -20,7 +20,7 @@ use crate::view::discover_context::Context;
 const NOW_MS: u64 = 1_760_000_000_000;
 
 /// The sources of a search, in the order of the search's own table (specification 11, "Sources").
-const SOURCES: [&str; 10] = [
+const SOURCES: [&str; 11] = [
     "trust_runtime",
     "ads",
     "modbus_tcp",
@@ -31,6 +31,7 @@ const SOURCES: [&str; 10] = [
     "serial",
     "usb",
     "bluetooth",
+    "computer",
 ];
 
 /// Set to write the fixtures instead of comparing them.

@@ -136,11 +136,12 @@ impl DebugAdapter {
         let Some(writer) = self.dap_writer.clone() else {
             return;
         };
-        // The process image as it changes, on its own connection (specification 25 §4.4).
+        // The process image as it changes (specification 25 §4.4) and the stops, on the attach's
+        // own connection, which a runtime that serves one client at a time answers too
+        // (specification 11, 6.8.0b).
         self.remote_io_poller = Some(super::io_poller::RemoteIoPoller::spawn(
             super::io_poller::RemoteIoPollerConfig {
-                endpoint: remote.endpoint().clone(),
-                token: remote.token().map(|value| value.to_string()),
+                session: remote.share(),
                 writer: writer.clone(),
                 logger: self.dap_logger.clone(),
                 seq: Arc::clone(&self.next_seq),
@@ -149,8 +150,7 @@ impl DebugAdapter {
         ));
         let poller = super::stop_remote::RemoteStopPoller::spawn(
             super::stop_remote::RemoteStopPollerConfig {
-                endpoint: remote.endpoint().clone(),
-                token: remote.token().map(|value| value.to_string()),
+                session: remote.share(),
                 stop_gate: self.stop_gate.clone(),
                 pause_expected: Arc::clone(&self.pause_expected),
                 writer,

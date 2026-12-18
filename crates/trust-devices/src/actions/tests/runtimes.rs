@@ -299,12 +299,45 @@ fn add_host_normalizes_host_port_to_tcp() {
                     .map(|notice| notice.field_errors.clone()),
                 Some(vec![FieldError {
                     field: "endpoint".to_owned(),
-                    message: "Host name or IP plus port. Advanced: tcp://host:port or unix:///path/to/socket."
+                    message: "Host name or IP plus port. Advanced: tcp://host:port, tls://host:port or unix:///path/to/socket."
                         .to_owned(),
                 }]),
                 "{typed}"
             );
         }
+    }
+}
+
+/// Specifications 25 §5.2 and 11 §6.8.0b require a host and port and keep the typed endpoint.
+/// Catches writing an incomplete address to the fleet or losing TLS or the IPv6 brackets.
+#[test]
+fn a_tls_fleet_entry_needs_a_host_and_a_port() {
+    let mut panel = Sessions::default();
+    let session = panel.session("dc-test", Instant::now());
+    let mut add = |typed: &str| {
+        let mut input = request("runtime.add_host", json!({ "form": "runtime.connect" }));
+        input.values.insert("endpoint".to_owned(), json!(typed));
+        act_with(session, &input, &FakeFleet::default())
+    };
+
+    for typed in [
+        "tls://",
+        "tls://:9901",
+        "tls://192.0.2.7",
+        "tcp://192.0.2.7",
+    ] {
+        let reply = add(typed);
+        assert!(!reply.ok, "{typed}");
+        assert!(reply.effects.is_empty(), "{typed}");
+    }
+    for typed in ["tls://192.0.2.7:9901", "tls://[2001:db8::5]:9901"] {
+        let reply = add(typed);
+        assert!(reply.ok, "{typed}");
+        assert!(reply.effects.contains(&HostEffect::WriteSetting {
+            key: "trust.runtime.fleetEndpoints".to_owned(),
+            value: json!([typed]),
+            target: SettingTarget::Workspace,
+        }));
     }
 }
 

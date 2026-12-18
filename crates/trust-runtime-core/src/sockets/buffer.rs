@@ -91,17 +91,9 @@ pub fn buffer(
 
 /// The reference at the start of `member`, laid out as `RefValue` is (specification 44 §7.3).
 fn reference_of(member: &[u8; IN_OUT_SIZE]) -> RefValue {
-    let word = |at: usize| {
-        u32::from_le_bytes([member[at], member[at + 1], member[at + 2], member[at + 3]])
-    };
-    RefValue {
-        area: member[0],
-        kind: member[1],
-        char_index: u16::from_le_bytes([member[2], member[3]]),
-        offset: word(4),
-        extent: word(8),
-        generation: word(12),
-    }
+    let mut bytes = [0u8; RefValue::SIZE];
+    bytes.copy_from_slice(&member[..RefValue::SIZE]);
+    RefValue::from_bytes(&bytes)
 }
 
 #[cfg(test)]
