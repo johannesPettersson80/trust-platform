@@ -40,6 +40,7 @@ mod project_name;
 // One control request to a runtime; HMI Deploy asks its runtime's topology through it.
 pub(super) mod request;
 mod selection;
+mod simulator_lifecycle;
 mod target;
 mod unavailable;
 
@@ -83,6 +84,7 @@ fn run_targets(state: &ServerState, argument: Value) -> Result<Value, String> {
     match action.as_str() {
         "target" => target::answer(argument),
         "selection" => selection::answer(argument, &state.devices.runtime_names()),
+        "simulatorLifecycle" => simulator_lifecycle::answer(argument),
         "select" => selection::select(argument),
         "stop" => selection::stop(argument),
         "hmiTarget" => hmi_target::answer(argument),

@@ -320,6 +320,8 @@ export interface NCEmptyAction {
 }
 
 export interface NCGraph {
+  /** The host's opaque revision of the sessions shown by this graph. */
+  controlRevision?: number;
   kind: "graph";
   title: string;
   summary: string;

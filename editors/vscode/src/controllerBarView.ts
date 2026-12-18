@@ -291,6 +291,7 @@ export const CONTROLLER_BAR_SCRIPT = `
     const ICONS = ${JSON.stringify(ICONS)};
     // The bar's field of each control id that the language server names for a toolbar place.
     const FIELDS = { start: "start", stop: "stop", download: "download", onlineChange: "onlineChange" };
+    let controlRevision;
     function drawControl(button, control) {
       const icon = button.querySelector(".codicon");
       const label = button.querySelector(".label");
@@ -364,7 +365,7 @@ export const CONTROLLER_BAR_SCRIPT = `
     document.querySelectorAll("[data-control]").forEach((button) => {
       button.addEventListener("click", () => {
         if (!button.disabled && button.dataset.id) {
-          vscode.postMessage({ type: "control", id: button.dataset.id });
+          vscode.postMessage({ type: "control", id: button.dataset.id, controlRevision });
         }
       });
     });

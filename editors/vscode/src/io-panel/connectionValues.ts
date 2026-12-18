@@ -90,7 +90,13 @@ export class ConnectionReader<R = ConnectionRead> {
 
   /** Follows `status`: reads while it says the window is connected and the panel is `visible`; else rests. */
   follow(status: ConnectionTarget | undefined, visible: boolean): void {
-    if (!visible || status?.windowConnection !== true) {
+    this.observe(visible && status?.windowConnection === true ? status : undefined);
+  }
+
+  /** Pace the reader of a visible target. Running values also follow launches and managed runtimes,
+   * for which the language server selects a different link from the panel's window connection. */
+  observe(status: ConnectionTarget | undefined): void {
+    if (!status) {
       this.stop();
       return;
     }

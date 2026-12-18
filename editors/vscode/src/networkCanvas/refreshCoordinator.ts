@@ -21,6 +21,11 @@ export class LatestRefreshCoordinator {
   private pending: PendingRefresh | undefined;
   private running: Promise<void> | undefined;
 
+  /** A periodic reader can skip its tick instead of displacing a pending update. */
+  get busy(): boolean {
+    return this.running !== undefined;
+  }
+
   request(task: RefreshTask): Promise<void> {
     const generation = ++this.requestedGeneration;
     this.pending = { generation, task };

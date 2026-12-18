@@ -122,6 +122,9 @@ let activeProtocol: NetworkCanvasProtocolId = "simulated";
 let activeSchema: CommSchemaResponse | undefined;
 let lastCapabilities: CommCapabilitiesResponse | undefined;
 let lastSnapshot: RuntimeLifecycleSnapshot | undefined;
+// The sessions shown by the graph, never a session id supplied by the webview.
+let drawnSnapshot: RuntimeLifecycleSnapshot | undefined;
+let controlRevision = 0;
 let lastTopology: FleetTopologyResponse | undefined;
 // What the runtimes and the project's configuration answered in the last round; the server merges it
 // with the extension's own facts each time the canvas draws.
@@ -278,6 +281,7 @@ async function showNetworkCanvasPanel(
       activeSchema = undefined;
       lastCapabilities = undefined;
       lastSnapshot = undefined;
+      drawnSnapshot = undefined;
       lastTopology = undefined;
       lastGathered = { peers: [] };
       lastSimulatorTarget = undefined;
@@ -370,9 +374,10 @@ async function refreshNetworkCanvasPanelOnce(
   let simulatorTarget: RuntimeTarget | undefined;
   if (
     runtime.status !== "online_reachable" &&
-    runtimeLifecycleService.getStructuredTextSession()
+    snapshot.simulatorSessionId
   ) {
-    const sim = await localSimControl(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
+    const launch = runtimeLifecycleService.getSimulatorSession();
+    const sim = await localSimControl(launch?.workspaceFolder?.uri.fsPath ?? workspaceConfigResource()?.fsPath);
     if (sim) {
       const simTarget = await resolveRuntimeTargetFromSettings({
         mode: "online",
@@ -469,6 +474,13 @@ async function postNetworkCanvasGraph(
   if (plantRuntimeId && lastPlantTopology) {
     attachPlantsToRuntime(graph, plantRuntimeId, lastPlantTopology);
   }
+  // Reuse the revision across polls of the same sessions so ordinary redraws do not lose clicks.
+  if (!drawnSnapshot || drawnSnapshot.simulatorSessionId !== snapshot.simulatorSessionId ||
+      drawnSnapshot.sessionId !== snapshot.sessionId) {
+    controlRevision = sequence;
+  }
+  graph.controlRevision = controlRevision;
+  drawnSnapshot = snapshot;
   void panelRef.webview.postMessage({ type: "graph", graph });
   void panelRef.webview.postMessage({
     type: "meta",
@@ -706,6 +718,7 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
       await refreshNetworkCanvasPanel();
       break;
     case "action":
+      if (message.action === "stopLocalSimulator" && message.controlRevision !== controlRevision) break;
       await handleCanvasAction(
         typeof message.action === "string" ? message.action : ""
       );
@@ -903,16 +916,32 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
       }
       await refreshNetworkCanvasPanel();
       break;
-    case "runtimeDisconnect":
-      // Disconnect drops OUR connection (ends the attach session, and the window's connection to this runtime that the
-      // controller bar shows, specification 25 §6.1) — it never kills a remote we don't own.
-      await runtimeLifecycleService.stopRuntime();
-      if (typeof message.endpoint === "string" && message.endpoint.trim()) {
-        await projectRequest("trust-lsp.runTargets", { action: "controllerDisconnect", endpoint: message.endpoint });
+    case "runtimeDisconnect": {
+      if (message.controlRevision !== controlRevision) break;
+      const endpoint = typeof message.endpoint === "string" ? message.endpoint.trim() : "";
+      if (!endpoint) break;
+      // Use the same Rust attachment check as a managed Stop, matching only the endpoint.
+      const shown = drawnSnapshot;
+      if (shown?.sessionId) {
+        const match = await projectRequest<{ ends: boolean }>("trust-lsp.runTargets", {
+          action: "managedStopEndsSession",
+          stoppedEndpoint: endpoint,
+          attached: { mode: shown.status.runtimeMode, state: shown.status.runtimeState, endpoint: shown.sessionEndpoint },
+        });
+        if (match.ok && match.ends) {
+          const ended = await runtimeLifecycleService.stopSessionById(shown.sessionId);
+          if (!ended.ok) {
+            lastFailure = ended.failure;
+            await refreshNetworkCanvasPanel();
+            break;
+          }
+        }
       }
+      await projectRequest("trust-lsp.runTargets", { action: "controllerDisconnect", endpoint });
       lastFailure = undefined;
       await refreshNetworkCanvasPanel();
       break;
+    }
     case "setRuntimeAuthToken":
       {
         const endpoint =
@@ -1199,6 +1228,7 @@ export function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): Canva
     search_query: searchQuery,
     discovered: lastDiscovered,
     simulator: {
+      simulator_session_id: snapshot.simulatorSessionId ?? "",
       running: status.running,
       runtime_state: status.runtimeState,
       starting: snapshot.starting === true,
@@ -1257,11 +1287,12 @@ async function handleCanvasAction(action: string): Promise<void> {
       }
       await refreshNetworkCanvasPanel();
       break;
-    case "stopLocalSimulator":
-      await runtimeLifecycleService.stopRuntime();
-      lastFailure = undefined;
+    case "stopLocalSimulator": {
+      const result = await runtimeLifecycleService.stopSimulatorSession(drawnSnapshot?.simulatorSessionId ?? "");
+      lastFailure = result.ok ? undefined : result.failure;
       await refreshNetworkCanvasPanel();
       break;
+    }
     case "openRuntimePane":
       await openRuntimePane();
       break;

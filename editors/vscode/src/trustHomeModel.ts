@@ -48,6 +48,7 @@ export interface SelectedRuntime {
 }
 
 export interface SelectedController {
+  readonly simulatorSessionId?: string;
   readonly owner: "simulator" | "managed" | "session";
   readonly endpoint?: string | null;
   readonly process?: string | null;
@@ -66,6 +67,7 @@ export interface RemoteRuntime {
 
 // The slice of the lifecycle status the language server needs, plus the starting flag.
 export interface RuntimeModelSnapshot {
+  readonly simulatorSessionId?: string;
   readonly runtimeMode: "simulate" | "online";
   readonly runtimeState: "running" | "connected" | "stopped";
   readonly endpoint: string;
@@ -87,6 +89,7 @@ export interface RuntimeModelSnapshot {
 }
 
 export interface RunTargets {
+  readonly error?: string;
   readonly options: readonly RuntimeOption[];
   readonly remotes: readonly RemoteRuntime[];
   readonly selected: SelectedRuntime;
@@ -103,6 +106,7 @@ export interface RunTargetsInput {
 /** The slice of a lifecycle snapshot that the language server needs. */
 export function toModelSnapshot(snapshot: RuntimeLifecycleSnapshot): RuntimeModelSnapshot {
   return {
+    simulatorSessionId: snapshot.simulatorSessionId ?? "",
     runtimeMode: snapshot.status.runtimeMode,
     runtimeState: snapshot.status.runtimeState,
     endpoint: snapshot.status.endpoint,
@@ -138,6 +142,7 @@ export async function resolveRunTargets(input: RunTargetsInput): Promise<RunTarg
   }
   const simulator: RuntimeOption = { id: SIMULATOR_RUNTIME_ID, label: "Simulator", kind: "simulator" };
   return {
+    error: answer.error,
     options: [simulator],
     remotes: [],
     selected: {

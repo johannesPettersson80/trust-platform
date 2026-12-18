@@ -1,4 +1,4 @@
-//! Running values without a debug session (specification 14 §7.1.3): the variables that the
+//! Running values for the active controller (specification 14 §7.1.3): the variables that the
 //! visible lines of a source name are read with one `variables.read` over the window's connection,
 //! with the token that Connect authenticated with, and each is shown as the IEC 61131-3 literal of
 //! the type that the source declares. Every expected value is worked out by hand from the
@@ -355,5 +355,149 @@ fn each_form_is_the_literal_of_the_declared_type() {
             expected,
             "{shown:?} of {value}"
         );
+    }
+}
+
+/// A controller the bar last observed running. An attach never supplies its own token to the read.
+fn attached(endpoint: &str) -> Value {
+    json!({
+        "owner": "session", "endpoint": endpoint,
+        "expected": { "state": "running", "held": false, "connected": true, "runtimeId": "line-3" },
+        "session": { "id": "attached", "request": "attach", "endpoint": endpoint }
+    })
+}
+
+/// §7.1.3: attaching keeps a running connection readable with its own token. A held frame,
+/// another runtime at the same endpoint or an unrelated session must not receive this read.
+#[test]
+fn an_attached_controller_reads_between_breakpoints_and_only_on_its_own_link() {
+    let runtime = runtime_holding(&[]);
+    let (state, uri) = connected_to(&runtime.endpoint);
+    let mut args = ask(&uri, &runtime.endpoint, 20, 20);
+    args["controller"] = attached(&runtime.endpoint);
+    let expected = pairs(&[("Level", " = 1.5"), ("Level", " = 1.5")]);
+    let read_now = |arg: &Value| read(&state, arg.clone()).expect("read");
+    assert_eq!(shown(&read_now(&args)), expected);
+    args["controller"]["expected"]["held"] = json!(true);
+    assert_eq!(read_now(&args)["connected"], false);
+    args["controller"]["expected"]["held"] = json!(false);
+    args["controller"]["session"]["endpoint"] = json!(format!("  {}\t", runtime.endpoint));
+    assert_eq!(shown(&read_now(&args)), expected);
+    args["controller"]["expected"]["runtimeId"] = json!("replacement");
+    assert_eq!(read_now(&args)["connected"], false);
+    args["controller"]["expected"]["runtimeId"] = json!("line-3");
+    args["controller"]["session"]["endpoint"] = json!("tcp://127.0.0.1:99");
+    assert_eq!(read_now(&args)["connected"], false);
+    args["controller"]["session"]["endpoint"] = json!("  tcp://127.0.0.1:99\t");
+    assert_eq!(read_now(&args)["connected"], false);
+    args["controller"]["session"]["endpoint"] = json!("  ");
+    assert_eq!(read_now(&args)["connected"], false);
+    args["controller"] = attached(&runtime.endpoint);
+    state.controller.connection.write().take();
+    assert_eq!(read_now(&args)["connected"], false);
+    let requests = runtime.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|r| r["auth"] == TOKEN));
+}
+
+/// §7.1.3: the launched simulator's session and the visible document must both name the recorded
+/// workspace control. Neither a different folder nor a stale launch can borrow it or Connect.
+#[test]
+fn launch_uses_only_the_named_simulator_of_the_visible_document() {
+    use crate::state::simulator_controls::SimulatorControl;
+
+    let simulator = runtime_holding(&[]);
+    let online = runtime_holding(&[]);
+    let (state, old_uri) = connected_to(&online.endpoint);
+    state.close_document(&old_uri);
+    let root = trust_test_support::unique_temp_path("running-values");
+    let folder = root.join("project");
+    let uri = Url::from_file_path(folder.join("line.st")).expect("file URI");
+    state.open_document(uri.clone(), 1, SOURCE.to_owned());
+    let mut args = ask(&uri, "", 20, 20);
+    args["runtimeMode"] = json!("simulate");
+    args["controller"] = json!({
+        "owner": "simulator", "process": "running", "simulatorSessionId": "launch-2",
+        "expected": { "state": "running", "held": false },
+        "session": { "id": "launch-2", "request": "launch", "controlEndpoint": simulator.endpoint }
+    });
+    let read_now = |arg: &Value| read(&state, arg.clone()).expect("read");
+    assert_eq!(read_now(&args)["connected"], false);
+    state
+        .simulator_controls()
+        .name_and_record(Some(folder), |_| SimulatorControl {
+            endpoint: simulator.endpoint.clone(),
+            auth_token: "launch-token".to_owned(),
+        });
+    assert_eq!(
+        shown(&read_now(&args)),
+        pairs(&[("Level", " = 1.5"), ("Level", " = 1.5")])
+    );
+    let mut other = args.clone();
+    other["uri"] = json!(Url::from_file_path(root.join("other.st")).unwrap());
+    assert_eq!(read_now(&other)["connected"], false);
+    let mut stale = args.clone();
+    stale["controller"]["session"]["id"] = json!("launch-1");
+    assert_eq!(read_now(&stale)["connected"], false);
+    args["controller"]["session"]["controlEndpoint"] = json!(online.endpoint);
+    assert_eq!(read_now(&args)["connected"], false);
+    args["controller"]["session"] = Value::Null;
+    assert_eq!(read_now(&args)["connected"], false);
+    assert_eq!(online.connections(), 0);
+    let requests = simulator.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["auth"], "launch-token");
+}
+
+/// §7.1.3: a running managed target uses its own credential, even without a debug session.
+/// Catches a fallback to another window connection after termination or with a missing token.
+#[test]
+fn managed_values_are_bound_to_the_running_process_and_its_credential() {
+    let managed = runtime_holding(&[]);
+    let other = runtime_holding(&[]);
+    let (state, uri) = connected_to(&other.endpoint);
+    let mut args = ask(&uri, &managed.endpoint, 20, 20);
+    args["controller"] = json!({
+        "owner":"managed", "process":"running", "endpoint": managed.endpoint,
+        "authToken":"managed-token", "expected": { "state": "running", "held": false }
+    });
+    let read_now = |arg: &Value| read(&state, arg.clone()).expect("read");
+    assert_eq!(
+        shown(&read_now(&args)),
+        pairs(&[("Level", " = 1.5"), ("Level", " = 1.5")])
+    );
+    args["endpoint"] = json!(other.endpoint);
+    assert_eq!(read_now(&args)["connected"], false);
+    args["endpoint"] = json!(managed.endpoint);
+    args["controller"]["process"] = json!("stopped");
+    assert_eq!(read_now(&args)["connected"], false);
+    args["controller"]["process"] = json!("running");
+    args["controller"]["authToken"] = Value::Null;
+    assert_eq!(read_now(&args)["connected"], false);
+    assert_eq!(other.connections(), 0);
+    let requests = managed.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["auth"], "managed-token");
+}
+
+/// A stopped or held runtime can still answer with a previous scan. Only a good sample of
+/// a running scan is shown, even if the bar has not heard about the transition yet.
+#[test]
+fn stale_values_do_not_survive_a_runtime_pause_or_stop() {
+    for (phase, quality) in [
+        ("paused", "stale"),
+        ("stopped", "stale"),
+        ("running", "stale"),
+    ] {
+        let runtime = FakeRuntime::start(move |request| {
+            let result = json!({
+                "state": phase, "quality": quality, "values": [{ "value": 2.5 }]
+            });
+            Some(json!({ "id":request["id"], "ok": true, "result":result }).to_string())
+        });
+        let (state, uri) = connected_to(&runtime.endpoint);
+        let answer = read(&state, ask(&uri, &runtime.endpoint, 20, 20)).expect("read");
+        assert_eq!(answer["values"], json!([]), "{phase}");
+        assert_eq!(runtime.requests().len(), 1);
     }
 }

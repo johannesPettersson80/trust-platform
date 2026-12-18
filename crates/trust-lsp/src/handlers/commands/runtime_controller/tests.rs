@@ -215,6 +215,26 @@ fn the_simulator_is_reached_at_the_control_named_for_its_folder() {
 }
 
 #[test]
+fn an_unanswered_status_reports_the_error_and_keeps_simulator_stop() {
+    // Specification 25 §6.1: a failed read must neither hide Stop nor send a shutdown.
+    let state = ServerState::new();
+    let runtime = runtime("running", Arc::default(), &["status"]);
+    let view = answer(
+        &state,
+        json!({
+            "owner": "simulator", "name": "Simulator", "process": "running",
+            "endpoint": runtime.endpoint,
+        }),
+    )
+    .expect("the bar");
+    assert_eq!(view["bar"]["next"], "Status unavailable");
+    assert_eq!(view["bar"]["run"], "stop");
+    assert_eq!(view["bar"]["stop"]["enabled"], true);
+    assert!(view["bar"]["stop"]["request"].is_null());
+    assert_eq!(kinds(&runtime), ["status"]);
+}
+
+#[test]
 fn a_runtime_that_answers_with_another_identity_loses_the_connection() {
     // Catches a bar that keeps controlling a runtime replaced at the same endpoint.
     let state = ServerState::new();

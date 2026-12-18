@@ -63,8 +63,8 @@ you review, version and test like any other code.
    [examples](examples/README.md).
 3. Press **Start** in the truST side panel. It compiles the program and runs it on the simulator;
    the first build installs the compiler toolchain that the extension carries.
-4. Open **Live Values** to watch and force the I/O, or press **Debug**, set a breakpoint and step
-   through the scan.
+4. Watch values update in the Structured Text editor or open **Live Values** for the I/O.
+   Set a breakpoint with **F9** and step through the scan. Use **Stop** to end the simulation.
 
 **From the command line**
 
@@ -145,7 +145,10 @@ x86-64, AArch64 and RISC-V. Programs are not interpreted.
 
 The debugger works on the compiled program, on the simulator and on a runtime.
 
-- Breakpoints, stepping, the call stack and variables.
+- Set or clear a breakpoint with **F9** or a click in the editor gutter. The values in the source
+  follow the running program until it pauses, then show the selected frame.
+- The truST pane's **…** menu offers **Warm Restart** and **Cold Restart**. Both ask first.
+  Warm Restart keeps retained values. Cold Restart resets them.
 - Live Values reads, writes and forces inputs, outputs and memory while the program runs.
 
 <img src="docs/public/assets/images/readme/debugger.png" alt="The debugger stopped in the compiled tank program after a breakpoint, with its locals, call stack and breakpoints" width="100%">

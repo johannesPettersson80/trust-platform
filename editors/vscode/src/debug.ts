@@ -30,7 +30,7 @@ import { compileGate } from "./compileGate";
 const LAUNCH_WARN_DELAY_MS = 1500;
 const HOT_RELOAD_REQUEST_TIMEOUT_MS = 30000;
 const DEBUG_STOP_WAIT_TIMEOUT_MS = 8000;
-const DEBUG_STOP_UI_SETTLE_MS = 1000;
+const DEBUG_STOP_UI_SETTLE_MS = 100;
 const TEST_CONTROL_ENDPOINT_OVERRIDE_ENV = "TRUST_UX_DEBUG_CONTROL_ENDPOINT";
 const TEST_CONTROL_AUTH_TOKEN_ENV = "TRUST_UX_DEBUG_CONTROL_AUTH_TOKEN";
 
@@ -613,6 +613,10 @@ export function registerDebugAdapter(
   );
 
   const trackerFactory = new StructuredTextDebugAdapterTrackerFactory();
+  const active = vscode.debug.activeDebugSession;
+  if (active?.type === DEBUG_TYPE) {
+    structuredTextSessions.set(structuredTextSessionKey(active), active);
+  }
   context.subscriptions.push(
     vscode.debug.registerDebugAdapterTrackerFactory(DEBUG_TYPE, trackerFactory)
   );
@@ -665,7 +669,7 @@ export function registerDebugAdapter(
   context.subscriptions.push(
     vscode.commands.registerCommand(
       "trust-lsp.debug.start",
-      async (programOverride?: string | vscode.Uri) => {
+      async (programOverride?: string | vscode.Uri, simulatorLaunchId?: string) => {
         let programUri: vscode.Uri | undefined;
         let folder: vscode.WorkspaceFolder | undefined;
 
@@ -713,6 +717,7 @@ export function registerDebugAdapter(
           type: DEBUG_TYPE,
           request: "launch",
           name: "truST Simulator",
+          ...(simulatorLaunchId ? { simulatorLaunchId } : {}),
           program,
           internalConsoleOptions: "neverOpen",
           ...runtimeOptions,
@@ -786,24 +791,22 @@ export function registerDebugAdapter(
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("trust-lsp.debug.stop", async () => {
-      const session = structuredTextSession();
+    vscode.commands.registerCommand("trust-lsp.debug.stop", async (sessionId?: string) => {
+      // An explicit session can end between the click and this command. Never substitute the active session.
+      const session = sessionId === undefined ? structuredTextSession() : structuredTextSessions.get(sessionId);
       if (!session) {
         return false;
       }
       const terminated = waitForStructuredTextSessionTerminated(session);
-      try {
-        await vscode.debug.stopDebugging(session);
-      } catch (err) {
-        if (await terminated) {
-          await sleep(DEBUG_STOP_UI_SETTLE_MS);
-          return true;
-        }
-        throw err;
-      }
+      // VS Code can reject Stop with Canceled even while it ends that session. Its termination event is authoritative,
+      // including when the stop promise is still settling.
+      let failure: unknown;
+      void Promise.resolve(vscode.debug.stopDebugging(session)).catch((error: unknown) => { failure = error; });
       const stopped = await terminated;
       if (stopped) {
         await sleep(DEBUG_STOP_UI_SETTLE_MS);
+      } else if (failure) {
+        throw failure;
       }
       return stopped;
     })

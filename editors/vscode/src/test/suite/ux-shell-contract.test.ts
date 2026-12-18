@@ -1720,7 +1720,8 @@ suite("Phase 4 — Live Values (v5 shell)", () => {
     );
     assert.ok(
       stopBody.includes("const terminated = waitForStructuredTextSessionTerminated(session)") &&
-        stopBody.includes("await vscode.debug.stopDebugging(session)") &&
+        stopBody.includes("structuredTextSessions.get(sessionId)") &&
+        stopBody.includes("vscode.debug.stopDebugging(session)") &&
         stopBody.includes("const stopped = await terminated") &&
         stopBody.includes("await sleep(DEBUG_STOP_UI_SETTLE_MS)"),
       "Stop command must not resolve before the structured-text session termination event and UI settle"

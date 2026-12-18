@@ -1013,7 +1013,7 @@ makes easy to read and to edit. The language server describes their settings
 | Linked Editing | `textDocument/linkedEditingRange` | ✅ | Identifier-linked ranges in document (IEC 61131-3 Ed.3, 6.1 identifiers) |
 | Document Link | `textDocument/documentLink` | ✅ | Links for `USING` directives and `trust-lsp.toml` path entries (IEC 61131-3 Ed.3, 6.6.4; Tables 64-66) |
 | Inlay Hints | `textDocument/inlayHint` | ✅ | Parameter-name hints for positional calls (IEC 61131-3 Ed.3, 6.6.1.2.2; Table 71) |
-| Inline Values | `textDocument/inlineValue` | ✅ | Constant/enum references show initializer text; runtime values surfaced via debug control for locals/globals/retain when configured (IEC 61131-3 Ed.3, 6.5.1–6.5.2; Tables 13–14); without a debug session, the running values of the window's connection (§7.1.3) |
+| Inline Values | `textDocument/inlineValue` | ✅ | Constant/enum references show initializer text; runtime values surfaced via debug control for locals/globals/retain when configured (IEC 61131-3 Ed.3, 6.5.1–6.5.2; Tables 13–14); running values of the active controller (§7.1.3) |
 | Code Lens | `textDocument/codeLens` | ✅ | Reference count lenses for POU declarations |
 | Call Hierarchy | `textDocument/prepareCallHierarchy` | ✅ | Incoming/outgoing call graph for POU declarations |
 | Type Hierarchy | `textDocument/prepareTypeHierarchy` | ✅ | Class/FB/interface supertypes + subtypes (IEC 61131-3 Ed.3, 6.6.5) |
@@ -1099,20 +1099,32 @@ duplicate names. Instance or optional-scope absence is not itself an error.
 Authentication tokens and returned variable values are never written to
 diagnostic or debug logs.
 
-##### 7.1.3 Running Values Without a Debug Session
+##### 7.1.3 Running Values
 
-While the window is connected to the runtime that the runtime settings name
-online (specification 25 §6.1, Connect) and no debug session runs, the editor
-shows beside each variable that the visible part of a Structured Text source
-names the value that the running program holds, as CODESYS and TwinCAT monitor
-the values of the source after Login without a debugger. The editor asks
-`trust-lsp.runTargets` `{ action: "runningValues", uri, range, runtimeMode,
-endpoint, projectEndpoint }` for its visible lines while the source's editor is
-the active one and the setting `trust.runtime.showInlineValues` is not false: one
-request at a time, the next 250 ms after an answer, as Live Values reads
-(specification 25 §4.1). It draws each answer's texts after their names, and
-draws none while a debug session runs, whose inline values (§7.1.2) are the
-stopped frame's, or while the window is not connected.
+When the PLC runs, the active Structured Text editor shows values beside the
+visible variables. Moving focus to Live Values keeps the last active source
+monitored while it remains visible. Closing that source clears the annotations.
+This applies to the Simulator launched with Start, a managed
+runtime and a connected controller, including while a debugger is attached.
+At a debugger stop or breakpoint the running annotations clear and only the
+paused frame supplies inline values (§7.1.2). Continue resumes running values.
+A late reply cannot restore values from a previous editor, program session or
+execution state. Stop, disconnection and switching targets clear the old
+values. The setting `trust.runtime.showInlineValues` controls running values.
+
+The editor asks `trust-lsp.runTargets` for `runningValues` on its visible
+lines, one request at a time, the next 250 ms after an answer. Rust resolves
+the current session and its read authority. An online read uses the window's
+matching connection. A launch uses only the simulator assigned to that
+workspace folder (§7.1.2). A managed runtime uses its own authenticated link.
+A debugger attached to the target does not prevent reading a running PLC.
+A missing or mismatched session must never fall back to another controller.
+Only the debug frame of the selected controller takes precedence when its
+scan is held. A debugger focused or paused on a different controller cannot
+supply or hide the selected controller's values. For a managed or connected
+controller, Rust matches the attachment by its control endpoint. When there
+is no matching attachment, the controller's authenticated read link still
+supplies running values.
 
 The language server chooses the variables and the paths by which the runtime
 names them (specification 10 §11.1.2 and §11.1.3):
@@ -1131,8 +1143,7 @@ names them (specification 10 §11.1.2 and §11.1.3):
    instance.
 
 It reads them with one `variables.read` of at most 256 paths (specification 11
-§6.8.1, "Reading variables") over the window's connection, with the token that
-Connect authenticated with: the Viewer's request, which needs no debugging. A
+§6.8.1, "Reading variables") over that controller's link. Viewer access is sufficient. A
 path that the running program does not hold as an elementary variable, as when
 the source was changed after the program was downloaded, refuses the whole
 request with the path's name: the language server reads again without that

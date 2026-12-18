@@ -941,6 +941,33 @@ fn the_simulator_has_the_same_toolbar_places() {
 }
 
 #[test]
+fn an_owned_running_process_keeps_stop_even_when_the_scan_is_not_running() {
+    // Specification 25 §6.1: neither a start gate, a paused scan, nor an unavailable status
+    // should replace the Stop of a launched process with a disabled Start or Stop.
+    for owner in [Owner::Simulator, Owner::Managed] {
+        let answers = [
+            Some(status("boot", "admin")),
+            Some(status("ready", "admin")),
+            Some(status("paused", "admin")),
+            Some(json!({"state": "paused", "debug_hold": {"reason": "breakpoint"}})),
+            None,
+        ];
+        for answer in &answers {
+            let bar = bar(&Facts {
+                owner,
+                process: Process::Running,
+                status: answer.as_ref(),
+                ..session(&Value::Null, Installed::Unknown)
+            });
+            assert_eq!(bar.run, "stop", "{owner:?} {answer:?}");
+            assert!(bar.stop.enabled, "{owner:?} {answer:?}");
+            assert_eq!(bar.stop.request, None, "Stop ends the process");
+            assert_eq!(bar.stop.confirm, None);
+        }
+    }
+}
+
+#[test]
 fn the_dot_of_a_connected_runtime_is_green_whatever_its_program_does() {
     // Specification 25 §6.1 (owner, 14 December 2026: the approved bar): a runtime that the window
     // connects to has a grey dot before Connect and a green one while it is connected, also while

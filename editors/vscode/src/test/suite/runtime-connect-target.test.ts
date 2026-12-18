@@ -24,6 +24,7 @@ import { getControlAuthToken, setControlAuthToken } from "../../runtimeAuth";
 import { statusText } from "../../runtimeControls";
 import { OnlineStatusReport, runtimeLifecycleService } from "../../runtimeLifecycle";
 import { getSelectedRuntimeId, setSelectedRuntimeId } from "../../selectedRuntime";
+import { selectRunTarget } from "../../runTargetSelection";
 import { SIMULATOR_RUNTIME_ID } from "../../trustHomeModel";
 
 const { JSDOM } = require("jsdom") as {
@@ -422,6 +423,7 @@ interface BarControl {
 }
 
 interface SidebarState {
+  readonly controlRevision: number;
   readonly selectedId: string;
   readonly selected: {
     readonly id: string;
@@ -434,6 +436,7 @@ interface SidebarState {
   readonly bar: {
     readonly state: string;
     readonly session?: BarControl;
+    readonly start: BarControl;
     readonly stop: BarControl;
     readonly restart: BarControl;
     readonly debug: BarControl;
@@ -447,7 +450,8 @@ function openSidebar(): {
   states(): SidebarState[];
   pickerItems(): Promise<Array<vscode.QuickPickItem & { id?: string }>>;
   select(id: string): Promise<void>;
-  control(id: string): Promise<void>;
+  control(id: string, revision?: number): Promise<void>;
+  redraw(): Promise<void>;
   /** Runs a command that the side panel registers, as its title menu runs it. */
   command(id: string): Promise<void>;
   dispose(): void;
@@ -495,8 +499,9 @@ function openSidebar(): {
     },
     onDidChangeVisibility: () => none,
   });
+  const states = () => posted.filter((message): message is SidebarState => (message as { type?: string }).type === "state");
   return {
-    states: () => posted.filter((message): message is SidebarState => (message as { type?: string }).type === "state"),
+    states,
     pickerItems: async () => {
       const showQuickPick = vscode.window.showQuickPick;
       let items: Array<vscode.QuickPickItem & { id?: string }> = [];
@@ -514,7 +519,9 @@ function openSidebar(): {
     // The Target picker's choice, as the side panel's webview sends it.
     select: async (id: string) => provider.onMessage({ type: "select", id }),
     // A control of the controller bar, as the side panel's button sends it.
-    control: async (id: string) => provider.onMessage({ type: "control", id }),
+    control: async (id: string, controlRevision = states().pop()?.controlRevision) =>
+      provider.onMessage({ type: "control", id, controlRevision }),
+    redraw: async () => provider.onMessage({ type: "ready" }),
     command: async (id: string) => {
       const handler = commands.get(id);
       assert.ok(handler, `the side panel registers ${id}`);
@@ -843,6 +850,238 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     answer = "Stop";
     await sidebar.control("stop");
     assert.strictEqual(fake.requests.filter((kind) => kind === "shutdown").length, 1, "a confirmed Stop is sent once");
+
+    // A selection made while the question is open must invalidate that pending Stop.
+    let changed = false;
+    (vscode.window as any).showWarningMessage = async () => {
+      await setSelectedRuntimeId(SIMULATOR_RUNTIME_ID);
+      changed = true;
+      return "Stop";
+    };
+    await sidebar.control("stop");
+    assert.ok(changed, "the selection changed during confirmation");
+    assert.strictEqual(fake.requests.filter((kind) => kind === "shutdown").length, 1, "no stale Stop was sent");
+  });
+
+  test("a delayed Stop from a previous launch cannot stop its replacement on the same target", async () => {
+    // The host can post a new model while a click from the old webview contents is still on its way (§6.1).
+    await setSelectedRuntimeId(SIMULATOR_RUNTIME_ID);
+    const snapshot = runtimeLifecycleService.snapshot;
+    const stop = runtimeLifecycleService.stopSimulatorSession;
+    const base = await snapshot.call(runtimeLifecycleService);
+    let launch = "first-launch";
+    const stops: string[] = [];
+    runtimeLifecycleService.snapshot = async () => ({ ...base, simulatorSessionId: launch });
+    runtimeLifecycleService.stopSimulatorSession = async (id) => {
+      stops.push(id);
+      return { ok: true, message: "Runtime stopped." };
+    };
+    cleanups.push(() => {
+      runtimeLifecycleService.snapshot = snapshot;
+      runtimeLifecycleService.stopSimulatorSession = stop;
+    });
+    const sidebar = openSidebar();
+    cleanups.push(() => sidebar.dispose());
+    await controllerModel.refresh();
+    await sidebar.redraw();
+    const first = sidebar.states().pop()!;
+    assert.ok(first.bar?.stop.enabled);
+    assert.ok(!JSON.stringify(first).includes(launch), "session handles stay out of the webview");
+    launch = "next-launch";
+    await controllerModel.refresh();
+    await sidebar.redraw();
+    const next = sidebar.states().pop()!;
+    assert.notStrictEqual(next.controlRevision, first.controlRevision);
+    await sidebar.control("stop", first.controlRevision);
+    assert.deepStrictEqual(stops, [], "the delayed click was dropped");
+    await sidebar.redraw();
+    await sidebar.control("stop", next.controlRevision);
+    assert.deepStrictEqual(stops, ["next-launch"], "an identical redraw keeps the click valid");
+  });
+
+  test("changing the target during Compile cancels the pending Simulator Start", async () => {
+    await setSelectedRuntimeId(SIMULATOR_RUNTIME_ID);
+    // §6.6 counts every file in the window's Problems, including invalid sources opened by other suites.
+    // Isolate only that editor input and exercise both answers of the real Rust gate before clicking.
+    const getDiagnostics = vscode.languages.getDiagnostics;
+    const previousGate = controllerModel.current()?.target.gate;
+    const source = vscode.Uri.joinPath(folder.uri, "src", "StartDuringCompile.st");
+    const error = new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), "Unfinished declaration", vscode.DiagnosticSeverity.Error);
+    const problems: [vscode.Uri, vscode.Diagnostic[]][] = [[source, [error]]];
+    (vscode.languages as any).getDiagnostics = (uri?: vscode.Uri) => uri ? getDiagnostics(uri) : problems;
+    cleanups.push(async () => {
+      (vscode.languages as any).getDiagnostics = getDiagnostics;
+      if (previousGate) controllerModel.setGate(previousGate);
+      await controllerModel.refresh();
+    });
+    const sidebar = openSidebar();
+    cleanups.push(() => sidebar.dispose());
+    const drawAfterGate = async () => {
+      // The first render requests a refresh when the gate changes. Draw its resulting controls.
+      await sidebar.redraw();
+      await controllerModel.refresh();
+      await sidebar.redraw();
+      return sidebar.states().pop()!;
+    };
+    const blocked = await drawAfterGate();
+    assert.strictEqual(blocked.bar?.start.enabled, false);
+    assert.strictEqual(blocked.bar?.start.reason, "Fix 1 error to start.");
+    problems.length = 0;
+    const shown = await drawAfterGate();
+    assert.strictEqual(shown.selectedId, SIMULATOR_RUNTIME_ID);
+    assert.ok(shown.bar?.start.enabled, shown.bar?.start.reason);
+    const execute = vscode.commands.executeCommand;
+    const start = runtimeLifecycleService.startLocalSimulator;
+    let starts = 0;
+    let compiled = false;
+    runtimeLifecycleService.startLocalSimulator = async () => {
+      starts++;
+      return { ok: true, message: "Simulator running." };
+    };
+    (vscode.commands as any).executeCommand = async (command: string, ...args: unknown[]) => {
+      if (command === "trust-lsp.checkProgram") {
+        await setSelectedRuntimeId(PROJECT_ID);
+        compiled = true;
+        return { ok: true, status: "ok", errors: 0, warnings: 0, issues: [], source_count: 1 };
+      }
+      return execute(command, ...args);
+    };
+    cleanups.push(() => {
+      (vscode.commands as any).executeCommand = execute;
+      runtimeLifecycleService.startLocalSimulator = start;
+    });
+    await sidebar.control("start", shown.controlRevision);
+    assert.ok(compiled, "Compile ran before the attempted launch");
+    assert.strictEqual(starts, 0, "the initial selection is no longer current");
+  });
+
+  test("Simulator Stop bypasses a slow poll and a later tick cannot displace the termination", async () => {
+    // Specification 25 §6.1. Hold a real controller-bar refresh at its command boundary. The
+    // Stop click must reach the launch before that read returns, and its reply is then stale.
+    await setSelectedRuntimeId(SIMULATOR_RUNTIME_ID);
+    const sidebar = openSidebar();
+    cleanups.push(() => sidebar.dispose());
+    const snapshot = runtimeLifecycleService.snapshot;
+    const stop = runtimeLifecycleService.stopSimulatorSession;
+    const execute = vscode.commands.executeCommand;
+    const base = await snapshot.call(runtimeLifecycleService);
+    let launch: string | undefined = "launch-1";
+    const stops: string[] = [];
+    runtimeLifecycleService.snapshot = async () => ({ ...base, simulatorSessionId: launch });
+    runtimeLifecycleService.stopSimulatorSession = async (id) => {
+      stops.push(id);
+      launch = undefined;
+      return { ok: true, message: "Runtime stopped." };
+    };
+    cleanups.push(() => {
+      runtimeLifecycleService.snapshot = snapshot;
+      runtimeLifecycleService.stopSimulatorSession = stop;
+      (vscode.commands as any).executeCommand = execute;
+    });
+    await controllerModel.refresh();
+    await waitFor("a launch with Stop", () => sidebar.states().find((state) => state.bar?.stop.enabled));
+    const poll = controllerModel as unknown as { followUp(): Promise<void>; follow?: NodeJS.Timeout };
+    const running = controllerModel.current();
+    assert.ok(running?.bar?.stop.enabled);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let mode: "error" | "delay" | "normal" = "error";
+    let delayed = false;
+    (vscode.commands as any).executeCommand = async (command: string, ...args: unknown[]) => {
+      const arg = args[0] as { action?: string; owner?: string } | undefined;
+      if (command === "trust-lsp.runTargets" && arg?.action === "controller" && arg.owner === "simulator") {
+        if (mode === "error") return { ok: false, error: "temporary read failure" };
+        if (mode === "delay") {
+          delayed = true;
+          await held;
+          return { ok: true, bar: { ...running.bar, line: "late answer" }, expected: running.expected };
+        }
+      }
+      return execute(command, ...args);
+    };
+    await poll.followUp();
+    assert.strictEqual(controllerModel.current()?.error, "temporary read failure");
+    assert.ok(controllerModel.current()?.bar?.stop.enabled, "the same launch keeps Stop");
+    assert.ok(poll.follow, "the failed read did not end polling");
+    mode = "normal";
+    await poll.followUp();
+    assert.strictEqual(controllerModel.current()?.error, undefined, "the next tick recovered");
+    const seen: string[] = [];
+    const changes = controllerModel.onDidChange((view) => seen.push(view.bar?.line ?? ""));
+    cleanups.push(() => changes.dispose());
+    mode = "delay";
+    const reading = poll.followUp();
+    try {
+      await waitFor("the pending controller read", () => delayed);
+      const click = sidebar.control("stop");
+      assert.deepStrictEqual(stops, ["launch-1"], "Stop did not wait for the poll");
+      const ended = controllerModel.refresh();
+      const tick = poll.followUp();
+      mode = "normal";
+      release();
+      await Promise.all([reading, click, ended, tick]);
+      assert.strictEqual(controllerModel.current()?.bar?.state, "Stopped");
+      assert.ok(!seen.includes("late answer"), "a superseded poll cannot overwrite the session change");
+      assert.deepStrictEqual(stops, ["launch-1"], "one Stop went to the exact launch");
+    } finally {
+      mode = "normal";
+      release();
+    }
+  });
+
+  test("Devices Stop and switching away from Simulator address the captured launch", async () => {
+    // A focused attach and an id in a webview message cannot stand in for the launch.
+    await setSelectedRuntimeId("removed-controller");
+    const snapshot = runtimeLifecycleService.snapshot;
+    const simulator = runtimeLifecycleService.stopSimulatorSession;
+    const byId = runtimeLifecycleService.stopSessionById;
+    let launch = "first-launch";
+    const stopped: string[] = [];
+    const base = await snapshot.call(runtimeLifecycleService);
+    runtimeLifecycleService.snapshot = async () => ({
+      ...base,
+      status: { ...base.status, runtimeMode: "online", runtimeState: "connected", endpoint: fake.endpoint },
+      sessionId: "focused-attach", sessionEndpoint: fake.endpoint, simulatorSessionId: launch,
+    });
+    runtimeLifecycleService.stopSimulatorSession = async (id) => {
+      stopped.push("canvas:" + id);
+      return { ok: true, message: "Runtime stopped." };
+    };
+    runtimeLifecycleService.stopSessionById = async (id) => {
+      stopped.push(id);
+      return { ok: true, message: "Runtime stopped." };
+    };
+    cleanups.push(() => {
+      runtimeLifecycleService.snapshot = snapshot;
+      runtimeLifecycleService.stopSimulatorSession = simulator;
+      runtimeLifecycleService.stopSessionById = byId;
+    });
+    await controllerModel.refresh();
+    assert.strictEqual(controllerModel.current()?.targets.selected.id, SIMULATOR_RUNTIME_ID, "a missing target fell back");
+    const capture = captureWebviewPanels();
+    cleanups.push(() => capture.restore());
+    const canvas = await openCanvas(capture, fake.endpoint);
+    const revision = () => postedGraphs(canvas).slice(-1)[0]?.controlRevision;
+    const first = revision();
+    assert.ok(first);
+    launch = "captured-launch";
+    canvas.receive({ type: "search", query: "" });
+    const controlRevision = await waitFor("the replacement launch", () => revision() !== first && revision());
+    assert.ok(!JSON.stringify(postedGraphs(canvas)).includes(launch), "no session handle crosses the webview boundary");
+    const stop = { type: "action", action: "stopLocalSimulator", sessionId: "not-the-launch" };
+    canvas.receive({ ...stop, controlRevision: first });
+    canvas.receive(stop);
+    canvas.receive({ ...stop, controlRevision });
+    await waitFor("the captured canvas Stop", () => stopped.length > 0);
+    const before = postedGraphs(canvas).length;
+    canvas.receive({ type: "runtimeDisconnect", controlRevision, endpoint: "tcp://127.0.0.1:99" });
+    await waitFor("an unrelated disconnect refresh", () => postedGraphs(canvas).length > before);
+    assert.deepStrictEqual(stopped, ["canvas:captured-launch"], "another endpoint cannot end this attachment");
+    canvas.receive({ type: "runtimeDisconnect", controlRevision: first, endpoint: fake.endpoint });
+    canvas.receive({ type: "runtimeDisconnect", controlRevision, endpoint: fake.endpoint, sessionId: "not-the-attachment" });
+    await waitFor("the captured attachment", () => stopped.length > 1);
+    assert.ok(await selectRunTarget("another-controller"));
+    assert.deepStrictEqual(stopped, ["canvas:captured-launch", "focused-attach", "captured-launch"]);
   });
 
   test("Warm Restart and Cold Restart of the side panel's title menu ask first and send their restart", async () => {

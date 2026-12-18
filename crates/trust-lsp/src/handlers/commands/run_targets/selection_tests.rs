@@ -305,6 +305,27 @@ fn the_simulator_status() {
     }
 }
 
+#[test]
+fn the_simulator_tracks_its_own_launch_even_when_another_session_is_active() {
+    // The operator must be able to stop the launch while an unrelated attach is in focus.
+    // Once the launch ends, a stale running state cannot authorize Stop of another session.
+    let mut launch = snapshot("online", "connected", "");
+    launch["simulatorSessionId"] = json!("launch-a");
+    let running = select(json!({"snapshot": launch}));
+    assert_eq!(running["selected"]["controller"]["process"], "running");
+    assert_eq!(
+        running["selected"]["controller"]["simulatorSessionId"],
+        "launch-a"
+    );
+    let mut ended = snapshot("simulate", "running", "");
+    ended["simulatorSessionId"] = json!("");
+    let stopped = select(json!({"snapshot": ended}));
+    assert_eq!(stopped["selected"]["controller"]["process"], "stopped");
+    assert!(stopped["selected"]["controller"]
+        .get("simulatorSessionId")
+        .is_none());
+}
+
 /// A managed runtime has its reported state, which the controller bar reads as its process's; a
 /// missing or unknown state is `Status unavailable`, never Stopped (specification 25 §6.5).
 /// Selecting it points the settings at its endpoint only while it runs. Catches an unknown state
@@ -730,6 +751,34 @@ fn selecting_a_target() {
         assert_eq!(answer["endpoint"], named, "{id} from {snapshot}");
     }
     assert!(super::select(json!({ "action": "select", "snapshot": {}, "id": " " })).is_err());
+}
+
+#[test]
+fn switching_targets_ends_only_the_session_of_the_target_being_left() {
+    // Specification 25 §§5.1 and 6.1: an unrelated attachment may have taken focus.
+    // Neither it nor a new launch may stand in for the one that owned the old target.
+    let attached = "tcp://10.0.0.2:9901";
+    let next = "tcp://10.0.0.3:9901";
+    let choose = |previous: &str, id: &str, launch: &str, active: &str| {
+        let mut current = snapshot("online", "connected", attached);
+        current["simulatorSessionId"] = json!(launch);
+        super::select(json!({
+            "snapshot": current, "previousId": previous, "sessionId": active, "id": id, "endpoint": id
+        })).expect("selection")
+    };
+    let leave = choose("simulator", next, "launch-a", "attach-b");
+    assert_eq!(leave["changesTarget"], true);
+    assert_eq!(leave["endSessionId"], "launch-a");
+    assert!(choose("simulator", next, "", "attach-b")["endSessionId"].is_null());
+    assert_eq!(
+        choose(attached, next, "launch-a", "attach-b")["endSessionId"],
+        "attach-b"
+    );
+    assert!(choose(attached, next, "", " ")["endSessionId"].is_null());
+    assert!(choose("tcp://other:9901", next, "", "attach-b")["endSessionId"].is_null());
+    let same = choose(attached, attached, "", "attach-b");
+    assert_eq!(same["changesTarget"], false);
+    assert!(same["endSessionId"].is_null());
 }
 
 /// Stop or Disconnect while the extension holds no session leaves a runtime it is connected to by

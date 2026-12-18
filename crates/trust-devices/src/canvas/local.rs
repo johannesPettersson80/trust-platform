@@ -37,6 +37,8 @@ const DEBUG_DISABLED: &str = "debug_disabled";
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct CanvasSimulator {
+    /// The launch owned by the extension. An empty id means no launch, absent on older clients.
+    pub simulator_session_id: Option<String>,
     /// Whether the lifecycle reports a running session.
     pub running: bool,
     /// The session's state: `running`, `connected` or `stopped`.
@@ -174,7 +176,10 @@ pub(super) fn simulator(
     run_mode: RunMode,
 ) -> Simulator {
     let failure = CanvasFailure::active(failure).filter(|failure| failure.endpoint.is_none());
-    let proven = facts.running && matches!(facts.runtime_state.as_str(), "running" | "connected");
+    let proven = match &facts.simulator_session_id {
+        Some(id) => !id.trim().is_empty(),
+        None => facts.running && matches!(facts.runtime_state.as_str(), "running" | "connected"),
+    };
     let state = if facts.starting {
         SimulatorState::Starting
     } else if proven {

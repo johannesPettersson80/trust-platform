@@ -3,6 +3,7 @@ import * as vscode from "vscode";
 
 import { runtimeLifecycleService } from "./runtimeLifecycle";
 import { selectRunTarget } from "./runTargetSelection";
+import { getSelectedRuntimeId, onDidChangeSelectedRuntime } from "./selectedRuntime";
 import { CHECK_PROGRAM_COMMAND, onDidCheckProgram } from "./checkProgram";
 import { onDidDebugReload } from "./debug";
 import {
@@ -15,7 +16,7 @@ import {
   summarizeCheck,
   type CheckProgramResponse,
 } from "./checkProgramModel";
-import { controllerModel, displayProjectName, type ControllerControl } from "./controllerBar";
+import { controllerModel, displayProjectName, type ControllerControl, type ControllerView } from "./controllerBar";
 import { performControl, type ControlHooks, type ControlOutcome } from "./controllerActions";
 import { CONTROLLER_BAR_MARKUP, CONTROLLER_BAR_SCRIPT, CONTROLLER_BAR_STYLE } from "./controllerBarView";
 import { onDidChangeSimulationSpeed } from "./simulationSpeed";
@@ -50,6 +51,9 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
   static readonly viewType = "trust.home";
 
   private view?: vscode.WebviewView;
+  /** Only the revision crosses the webview boundary. The session handle stays here. */
+  private drawn?: ControllerView;
+  private controlRevision = 0;
   // "Update running simulation" (sim-only): true once an .st/.pou file is saved after Start, cleared only after a
   // confirmed successful Apply.
   // This is honest save-based change detection — never claim "changed" without an actual save.
@@ -79,7 +83,39 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
         void this.render();
       })
     );
-    this.context.subscriptions.push(controllerModel.onDidChange(() => void this.render()));
+    this.context.subscriptions.push(
+      onDidChangeSelectedRuntime(() => {
+        if (this.drawn?.selectionId !== getSelectedRuntimeId()) {
+          this.bindControls(undefined);
+          void this.render();
+        }
+      }),
+      controllerModel.onDidChange((view) => {
+        // Retire controls immediately, even while the next render waits on the compile gate.
+        this.bindControls(view);
+        void this.render();
+      })
+    );
+  }
+
+  /** A redraw of the same controller must not swallow a click in flight. */
+  private bindControls(view: ControllerView | undefined): void {
+    const old = this.drawn;
+    if (
+      old?.selectionId !== view?.selectionId ||
+      old?.targets.selected.id !== view?.targets.selected.id ||
+      old?.target.owner !== view?.target.owner ||
+      old?.target.endpoint !== view?.target.endpoint ||
+      old?.target.folder !== view?.target.folder ||
+      old?.targets.selected.controller?.simulatorSessionId !== view?.targets.selected.controller?.simulatorSessionId
+    ) {
+      this.controlRevision++;
+    }
+    this.drawn = view;
+  }
+
+  private currentControls(revision: unknown): boolean {
+    return revision === this.controlRevision && this.drawn?.selectionId === getSelectedRuntimeId();
   }
 
   /** Shows a control's outcome under the bar, for the target selected now. */
@@ -133,8 +169,10 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
     if (this.controlMessage && this.controlMessage.target !== (selected?.id ?? "")) {
       this.controlMessage = undefined;
     }
+    this.bindControls(view);
     void this.view.webview.postMessage({
       type: "state",
+      controlRevision: this.controlRevision,
       projectOpen,
       workspaceKind: workspaceState.kind,
       workspaceName: displayProjectName(workspaceState.folder?.name ?? ""),
@@ -142,7 +180,7 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
       // The selection the bar is drawn for (§5.1), and the bar (§6.1).
       options: view?.targets.options ?? [],
       selectedId: selected?.id ?? "",
-      selected: selected ?? null,
+      selected: selected ? { ...selected, controller: undefined } : null,
       bar: view?.bar ?? null,
       message: this.controlMessage
         ? { text: this.controlMessage.text, failed: this.controlMessage.failed }
@@ -165,6 +203,7 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
         await this.onSelect(String(message.id ?? ""));
         return;
       case "changeSpeed":
+        if (!this.currentControls(message.controlRevision)) return;
         await vscode.commands.executeCommand("trust-lsp.simulation.speed");
         return;
       case "chooseTarget":
@@ -174,6 +213,7 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
         await this.compileProject();
         return;
       case "control":
+        if (!this.currentControls(message.controlRevision)) return;
         await this.control(String(message.id ?? ""));
         return;
       // No-project welcome
@@ -304,21 +344,22 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Performs the bar's control `id` and shows its outcome under the bar: a button's, or a restart of the side panel's
-   * title menu. */
+  /** Runs a toolbar action or a restart selected from the side panel's title menu. */
   async control(id: string): Promise<void> {
+    // Do not wait for the compile gate's language-server read before dispatching Stop.
     this.controlMessage = undefined;
-    await this.render();
-    this.show(await performControl(this.context, id, this.hooks()));
+    void this.render();
+    this.show(await performControl(this.context, id, this.hooks(), this.drawn));
     await this.render();
   }
 
   private hooks(): ControlHooks {
+    const revision = this.controlRevision;
     return {
       confirm: async (question, action) => (await this.ask(question, action)) === action,
       pick: (control) => this.pick(control),
       offer: (message, actions) => this.showWarning(message, ...actions),
-      startSimulator: () => this.startSimulator(),
+      startSimulator: () => this.startSimulator(revision),
       updateSimulator: () => this.applyChanges(),
     };
   }
@@ -339,8 +380,10 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
   }
 
   /** The Simulator's Start: Compile, then the launch with the saved project (§6.5), then Live Values. */
-  private async startSimulator(): Promise<ControlOutcome | undefined> {
+  private async startSimulator(revision: number): Promise<ControlOutcome | undefined> {
+    if (!this.currentControls(revision)) return undefined;
     const compile = await vscode.commands.executeCommand<CheckProgramResponse | undefined>(CHECK_PROGRAM_COMMAND);
+    if (!this.currentControls(revision)) return undefined;
     if (compile) {
       this.setCompileState(compile);
       if (!compile.ok) {
@@ -624,7 +667,7 @@ ${CONTROLLER_BAR_SCRIPT}
       compileIcon.className = "codicon " + view.icon;
     }
     targetButton.addEventListener("click", post("chooseTarget"));
-    speedChange.addEventListener("click", post("changeSpeed"));
+    speedChange.addEventListener("click", () => vscode.postMessage({ type: "changeSpeed", controlRevision }));
     compileEl.addEventListener("click", post("compile"));
 	  createProjectEl.addEventListener("click", post("createProject"));
 	  document.getElementById("openProject").addEventListener("click", post("openProject"));
@@ -665,6 +708,7 @@ ${CONTROLLER_BAR_SCRIPT}
       targetValue.textContent = targetLabel;
       targetButton.title = "Target: " + targetLabel + (msg.bar && msg.bar.location ? " — " + msg.bar.location : "");
       setCompile(msg.compile);
+      controlRevision = msg.controlRevision;
       drawBar(msg.bar, msg.message);
       fitTransferLabel();
 	  });

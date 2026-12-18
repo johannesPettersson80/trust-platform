@@ -2580,6 +2580,29 @@ started on this computer. The Simulator always runs under the debugger: its `Deb
 `Start` does, and while it runs `Debug` is disabled with `The Simulator runs under the debugger.`
 A managed runtime's `Debug` attaches a debug session to it, as a connected runtime's does.
 
+**Stop and status updates.** Once Start owns a running session, the toolbar
+keeps Stop available for that session, including during a slow status read,
+a debugger hold or a transient error. Stop addresses the exact session that
+Start launched. It does not wait behind a background poll, terminate another
+session or wait for other sessions to end. A changed target invalidates a
+pending action. An external controller keeps its normal authorization,
+identity recheck and confirmation before stopping the program.
+
+The extension forwards launch, session, I/O and termination events in order to
+`trust-lsp.runTargets` with the `simulatorLifecycle` action. Rust decides which
+session owns the Simulator, whether a pending launch is still current, and
+which session a Stop may end. The extension holds the VS Code session handles
+and carries out the returned operation. These decisions require no runtime
+read. A pending launch, I/O operation or status refresh cannot hold up the
+delivery of a Stop event.
+
+A background refresh cannot replace a pending lifecycle update or overwrite
+a newer state. A failed read reports the error and retries on the next tick
+while the target remains active. A stopped session stays stopped until the
+next launch. While the program runs the editor shows its values regardless of
+whether the target uses a debug session. On a debugger stop the paused frame
+supplies them instead (specification 14 §7.1.3). The toolbar layout is unchanged.
+
 **Attention line.** A runtime known not to answer: its reason, such as `Not reachable — open
 Devices & Connections to start or diagnose this runtime.`; a Simulator whose last start failed:
 `Could not start: <reason>`; `Faulted`: `The program faulted: <fault>. Stop it, or restart it.`,
@@ -2858,7 +2881,7 @@ the runtime lifecycle show of a runtime; the extension shows its answers.
   whether a Force must be armed (`liveValues`); the I/O state of the runtime
   that the window is connected to, and Write, Force and Release on it, without
   a debug session (`liveIo`, `liveIoAct`, §4.1); the running values of the
-  visible part of a source, without a debug session (`runningValues`,
+  visible part of a source while its PLC runs (`runningValues`,
   specification 14 §7.1.3); the simulator's speed and its
   words (`speed`); the Connect check of §5.1 (`connect`); the kind of a
   failure from its text, or of a simulator Start whose session ended
