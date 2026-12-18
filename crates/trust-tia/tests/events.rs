@@ -180,6 +180,101 @@ fn siemens_interrupt_cannot_claim_cooperative_equivalence() {
 }
 
 #[test]
+fn flat_bit_readback_accepts_siemens_addresses_without_changing_the_source() {
+    let (app, settings, _) = example();
+    let mut target = synthetic_readback();
+    for (link, address) in target
+        .bindings
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(["%I0.0", "%Q0.0"])
+    {
+        link.address = Some(address.into());
+    }
+    let check = |target: &Inventory| assess_schedule(&app, Some(&settings), Some(target));
+    assert_eq!(check(&target).status, Status::Consistent);
+    // Dropping the area, byte or bit would let at least one of these match.
+    for wrong in ["%Q0.0", "%I1.0", "%I0.1", "%I0.0.0", "%IB0"] {
+        target.bindings.as_mut().unwrap()[0].address = Some(wrong.into());
+        let report = check(&target);
+        assert_eq!(report.status, Status::Incompatible, "{wrong}");
+        assert_eq!(report.findings[0].code, "address_mismatch");
+    }
+    assert_eq!(app.bindings[0].address, "%IX0.0");
+}
+
+#[test]
+fn two_names_for_one_bit_are_reported_even_when_the_inventory_agrees() {
+    let (mut app, settings, _) = example();
+    let mut target = synthetic_readback();
+    app.bindings.push(trust_tia::Binding {
+        path: "P2.Lamp".into(),
+        area: trust_tia::Area::Output,
+        address: "%QX0.0".into(),
+        byte: 0,
+        bit: Some(0),
+    });
+    target.bindings.as_mut().unwrap().push(trust_tia::Link {
+        path: "P2.Lamp".into(),
+        address: Some("%Q0.0".into()),
+        partition: Some(Partition(2)),
+    });
+    for inventory in [None, Some(&target)] {
+        let report = assess_schedule(&app, Some(&settings), inventory);
+        assert_eq!(report.status, Status::Incompatible);
+        let affected = report
+            .findings
+            .iter()
+            .filter(|f| f.code == "overlapping_bit")
+            .map(|f| f.field.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(affected, ["P1.CountNonZero", "P2.Lamp"]);
+    }
+}
+
+#[test]
+fn unverified_width_or_hierarchy_never_becomes_a_flat_bit() {
+    for (address, bit) in [
+        ("%IX0.0.0", Some(0)),
+        ("%IW0", None),
+        ("%IX0.8", Some(8)),
+        ("%IX9.0", Some(0)),
+    ] {
+        let (mut app, settings, _) = example();
+        let mut target = synthetic_readback();
+        app.bindings[0].address = address.into();
+        app.bindings[0].bit = bit;
+        target.bindings.as_mut().unwrap()[0].address = Some(address.into());
+        let preview = trust_tia::Preview::new(&app, Some(&settings), Some(&target));
+        assert_eq!(preview.schedule.status, Status::Incomplete, "{address}");
+        assert_eq!(preview.schedule.findings[0].code, "unverified_io_shape");
+        assert_eq!(
+            serde_json::to_value(preview).unwrap()["bit_mappings"],
+            serde_json::json!([{"path":"P1.CountNonZero","address":"%Q0.0"}])
+        );
+    }
+}
+
+#[test]
+fn marker_storage_has_no_process_image_proposal() {
+    let (mut app, settings, _) = example();
+    app.bindings[0].area = trust_tia::Area::Memory;
+    app.bindings[0].address = "%MX0.0".into();
+    let report = trust_tia::Preview::new(&app, Some(&settings), None);
+    assert_eq!(report.schedule.status, Status::Incompatible);
+    assert!(report
+        .schedule
+        .findings
+        .iter()
+        .any(|issue| issue.field == "P1.Pulse" && issue.code == "marker_outside_partition"));
+    assert_eq!(
+        serde_json::to_value(report).unwrap()["bit_mappings"],
+        serde_json::json!([{"path":"P1.CountNonZero","address":"%Q0.0"}])
+    );
+}
+
+#[test]
 fn siemens_event_identity_includes_phase_and_pip() {
     let (app, settings, _) = example();
     let original = synthetic_readback();

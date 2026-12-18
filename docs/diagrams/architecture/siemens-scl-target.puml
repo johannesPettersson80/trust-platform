@@ -21,7 +21,7 @@ rectangle "Validated runtime settings\nScan and task overrides" as deployment #E
 rectangle "trust-tia  /  Assess compatibility\nCheck operations, names, order and I/O" as plan #DCF4E9
 rectangle "trust-tia  /  Render a validated plan\nSCL, manifest and source map" as render #DCF4E9
 rectangle "trust-tia  /  Stage and publish\nto a fresh destination" as publish #DCF4E9
-rectangle "Read-only preview\nFB state, operations and scheduling" as preview #FFF1D6
+rectangle "Read-only preview\nInstance ownership, I/O and scheduling" as preview #FFF1D6
 rectangle "Isolated Windows lab\nTIA compile and PLCSIM observations" as lab #F8E3DD
 rectangle "Compare activation traces\nand verify I/O separately" as proof #ECF1F4
 source -down-> hir

@@ -35,6 +35,51 @@ fn body<'a>(app: &'a Value, name: &str) -> &'a Value {
 }
 
 #[test]
+fn configured_instances_keep_their_own_state_in_both_preview_formats() {
+    let demo = project();
+    // An uncalled field needs state. A second call to Counter must not allocate another one.
+    let source = demo.0.join("src/Main.st");
+    let main = fs::read_to_string(&source)
+        .unwrap()
+        .replace(
+            "Counter : FB_EdgeCounter;",
+            "Spare : FB_EdgeCounter; Counter : FB_EdgeCounter;",
+        )
+        .replace(
+            "#Counter(Enable := #Pulse);",
+            "#Counter(Enable := #Pulse); #Counter(Enable := #Pulse);",
+        );
+    fs::write(
+        &source,
+        format!("{main}\nFUNCTION_BLOCK Unused\nEND_FUNCTION_BLOCK\n"),
+    )
+    .unwrap();
+    let report = demo.report();
+    assert_eq!(
+        report["instance_layout"]["definitions"],
+        json!([
+            {"kind":"function_block","name":"FB_EdgeCounter",
+             "instances":["P1.Spare","P1.Counter","P2.Spare","P2.Counter"]},
+            {"kind":"program","name":"Main","instances":["P1","P2"]},
+            {"kind":"program","name":"Producer","instances":["Zeta"]}
+        ])
+    );
+    let app = &report["application"];
+    assert_eq!(app["function_blocks"][1]["name"], "Unused");
+    assert_eq!(app["tasks"][0]["programs"], json!(["Zeta", "P1", "P2"]));
+    let statements = &body(app, "Main")["statements"];
+    assert_eq!(statements[1]["instance"], "Counter");
+    assert_eq!(statements[2]["instance"], "Counter");
+    let result = demo.text_command().output().unwrap();
+    assert!(result.status.success());
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        text.contains("FB_EdgeCounter instances: P1.Spare, P1.Counter, P2.Spare, P2.Counter"),
+        "{text}"
+    );
+}
+
+#[test]
 fn zeta_writes_the_same_declaration_both_roots_read_before_their_calls() {
     let demo = project();
     let report = demo.report();
@@ -135,6 +180,12 @@ fn unrepresented_global_storage_cannot_be_substituted_for_ordinary_storage() {
         fs::write(demo.0.join("src/Shared.st"), unsupported).unwrap();
         let report = demo.report();
         let app = &report["application"];
+        assert_eq!(
+            report["instance_layout"],
+            json!({
+                "status":"unsupported","field":"Zeta","reason":"unsupported_program"
+            })
+        );
         assert!(app.get("shared_dints").is_none());
         for program in ["Producer", "Main"] {
             let body = body(app, program);

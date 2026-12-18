@@ -157,6 +157,53 @@ The text view gives the shared name, type and initial value once, and
 summarizes each described program or FB by its field count and top-level
 statement count. The JSON view retains the individual operations.
 
+## 5. Instance ownership and call order
+
+The preview groups state by definition in `instance_layout` (IEC 61131-3
+§§6.6.3.1, 6.6.4 and 6.8.2, Tables 47 and 63). This view describes
+storage for configured roots and their declared FB fields. It does not
+assign Siemens names, DB numbers or offsets.
+
+For a `described` layout, `definitions` lists each used `function_block`
+before the `program` definitions that use it. Preserve source order within
+each group. Each entry gives the declaration's `name`, `kind` and
+`instances`. Use the configured root order, then field declaration order
+within a root. Include uncalled fields. A repeated call uses the same
+state. Exclude unused types and keep shared globals separate.
+
+For example, P1 and P2 of Main give one program definition with instances
+`P1`, `P2` and one FB_EdgeCounter definition with `P1.Counter`,
+`P2.Counter`. A third root Zeta of Producer can run first. Read
+`application.tasks` for call order and `application.programs` for actual
+calls, including repeated or conditional calls. Never infer calls from
+the storage list or override them with a deployment setting.
+
+If a required definition is missing, ambiguous or unsupported, or ownership
+is ambiguous, report `unsupported` with the affected `field` and `reason`.
+Omit the entire list of definitions in that case. The application facts,
+including any unsupported source ranges, and the separate schedule remain
+available. No layout is evidence of target compatibility.
+
+### 5.1 Process image bit addresses
+
+For each flat IEC input or output bit (IEC §6.5.5, Table 16), the read-only
+preview lists the source `path` and proposed Siemens `address` in
+`bit_mappings`, in binding order. For example, `%IX0.0` maps to `%I0.0`
+and `%QX0.1` to `%Q0.1`. Retain the original IEC address in
+`application.bindings`. Keep the direction, byte and bit. A bit index
+must be 0 through 7. A hierarchical address, marker or wider value has no
+flat bit proposal. The list describes spellings only. It cannot verify
+a module, ownership or a transfer boundary.
+
+For the schedule comparison, accept the original IEC spelling or the
+exact proposed address for the same path. Never remove an address
+component to make a match. If two paths claim the same flat bit in the
+same area, flag both as `overlapping_bit`. Input and output areas are
+distinct even at identical byte and bit numbers. A matching inventory
+cannot clear a source overlap. Report an unverified width or hierarchy
+as `unverified_io_shape` pending independent checks. Keep the existing
+marker and partition diagnostics.
+
 ## 7. Scheduling and process images
 
 The host reads the project with the deployment parser (34 §5.1.1). Report

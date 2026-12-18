@@ -1,6 +1,7 @@
 //! Read-only application preview (specification 53 §4).
 
 use anyhow::Context;
+use trust_tia::instances::InstanceLayout;
 use trust_tia::{Inventory, Preview};
 
 use crate::cli::SiemensAction;
@@ -32,6 +33,20 @@ pub fn run(action: SiemensAction) -> anyhow::Result<()> {
         for instance in &application.instances {
             outln!("{} : {}", instance.name, instance.program);
         }
+        match &report.instance_layout {
+            InstanceLayout::Described { definitions } => {
+                for definition in definitions {
+                    outln!(
+                        "{} instances: {}",
+                        definition.name,
+                        definition.instances.join(", ")
+                    );
+                }
+            }
+            InstanceLayout::Unsupported { field, reason } => {
+                outln!("Instance layout unsupported at {field} ({reason})");
+            }
+        }
         for task in &application.tasks {
             outln!(
                 "{} ({} ns, priority {}): {}",
@@ -51,6 +66,9 @@ pub fn run(action: SiemensAction) -> anyhow::Result<()> {
         }
         for binding in &application.bindings {
             outln!("{} AT {}", binding.path, binding.address);
+        }
+        for bit in &report.bit_mappings {
+            outln!("Proposed bit {} AT {}", bit.path, bit.address);
         }
         for shared in &application.shared_dints {
             outln!("Shared {} : DINT = {}", shared.name, shared.initial);
