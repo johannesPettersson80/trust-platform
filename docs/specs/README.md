@@ -61,6 +61,7 @@ this directory are explicitly identified and do not become IEC requirements.
 | [49-tcp-and-udp.md](49-tcp-and-udp.md) | TCP and UDP for Structured Text: the Comm library's `TcpClient`, `TcpServer` and `UdpSocket` blocks on the program's own buffers, the reachable hosts of `[runtime.sockets]`, link status, fault tracing, record and replay, every runtime, and the `SysSocket` layer that gives CODESYS socket code those blocks (decided with the owner on 11 and 12 December 2026) | libraries/comm, libraries/syssocket, trust-runtime, trust-runtime-core, trust-platform-net |
 | [50-ethernet-ip.md](50-ethernet-ip.md) | EtherNet/IP to Logix controllers: the cyclic exchange of `enip.toml` points and the Comm library's `EnipMessage` block, the Logix tag services over CIP, named causes, events and fault tracing (decided with the owner on 11 and 12 December 2026) | trust-enip, trust-runtime, libraries/comm |
 | [51-s7.md](51-s7.md) | Siemens S7 communication: the native S7 driver's cyclic points of `s7.toml`, the Comm library's `S7Get` and `S7Put` blocks, quality, the reachable hosts of `[runtime.sockets]`, errors with the S7 error classes and item codes in words, fault tracing, the protocol (decided with the owner on 11 and 12 December 2026) | trust-s7, libraries/comm, trust-runtime |
+| [52-runtime-components.md](52-runtime-components.md) | Runtime components and library code: a program image holds only the selected libraries' and the used drivers' code, the runtime's core, system components (`net`, `serial`, `can`), board I/O and services, the system interface, the operation, exchange and lifecycle of library code, the components a runtime declares and the needs an image declares, sizes and the order of the work (decided with the owner on 18 December 2026) | trust-plc-abi, trust-runtime, firmware, libraries/comm |
 | [trust-plant-library.md](trust-plant-library.md) | The native OOP Plant library: equipment, instruments, controllers, groups and sequences with mode-based authority, retained settings and runtime discovery | libraries/plant, trust-runtime, trust-lsp, editors/vscode |
 | [hmi-component-catalogue.md](hmi-component-catalogue.md) | Exact FB-to-HMI asset catalogue, reuse/new work, instrument ownership and drag-and-drop code-generation contract | libraries, trust-lsp, trust-runtime, editors/vscode |
 | [sfc-profile.md](sfc-profile.md) | Reserved SFC keywords, execution of a visual SFC (IEC 61131-3 §6.7), textual SFC boundary | editors/vscode, trust-syntax, trust-visual |
@@ -90,6 +91,7 @@ These specifications are based on:
 - TCP and UDP for Structured Text: the Comm library's socket blocks (see `49-tcp-and-udp.md`)
 - EtherNet/IP to Logix controllers: cyclic points and the message block (see `50-ethernet-ip.md`)
 - Siemens S7 communication: the S7 driver and the Comm library's S7 blocks (see `51-s7.md`)
+- Runtime components and library code: only selected code in a program, a small runtime (see `52-runtime-components.md`)
 - Debug adapter behavior (see `13-debug-adapter.md`)
 - LSP/IDE behavior (see `14-lsp.md`)
 - Ladder Diagram (LD) normative semantics (see `15-ladder-diagram.md`)

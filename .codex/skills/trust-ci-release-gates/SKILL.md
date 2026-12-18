@@ -129,7 +129,10 @@ Check it once, before the first push:
 1. **The release pull request** is made by `scripts/bump_version.py OLD NEW DATE` at the root of a
    branch from `main`: it bumps `[workspace.package].version`, the firmware and the VS Code versions
    and the lockfiles, and gathers the changelog fragments of `changelog.d/` into the version's
-   section; check the text with `scripts/extract_changelog_section.py`. It carries nothing else.
+   section; check the text with `scripts/extract_changelog_section.py`. It carries nothing else, so
+   the update of `README.md` and `editors/vscode/README.md` (the Marketplace page, which changes only
+   with a release) merges before it in its own pull request: read the fragments against both READMEs,
+   and describe every feature they add.
 2. **Its rehearsal.** The Release workflow rehearses the head of a pull request that changes the
    workspace version: every build, test and Publish script runs, and nothing is published. The
    real-database matrix runs on the project's own runner: a pull request's or merge group's code never

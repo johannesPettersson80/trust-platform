@@ -268,8 +268,8 @@ pub fn done(control: &str) -> &'static str {
         "start" => "The program started.",
         "resume" => "The program continues.",
         "stop" => "The program stopped. The runtime stays connected.",
-        "warmRestart" => "The program restarted warm.",
-        "coldRestart" => "The program restarted cold.",
+        "warmRestart" => "Warm restart queued.",
+        "coldRestart" => "Cold restart queued.",
         _ => "Done.",
     }
 }

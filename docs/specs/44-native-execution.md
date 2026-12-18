@@ -510,6 +510,8 @@ Toolchain from File" install it at any time.
 
 ## 5. The program image
 
+**Specification 52.** Its step 2 adds the section of the image's needs (RC-42).
+
 ### 5.1 General
 
 The image is one file, `TRSTI001`, little-endian, every section aligned to 8 bytes, at most the
@@ -545,7 +547,7 @@ a 64-byte boundary of the image, the largest alignment a module's code or data n
 §4.4, and a container keeps the image at such a boundary in its slot.
 
 A table section (`ENTRY`, `AREAS`, `TASKS`, `IOBIND`, `SYMBOLS`, `TYPES`, `STMTS`, `RETAIN`,
-`FILES`, `CRATES`, `RUSTPOUS`, `SERVICES`) starts with its record count (4) and a reserved word (4), then holds that many records of
+`FILES`, `CRATES`, `RUSTPOUS`, `SERVICES`, `FAMILIES`, `KINDS`, `INSTANCES`) starts with its record count (4) and a reserved word (4), then holds that many records of
 its fixed size; data its records name follows the records and is named by offsets from the
 section's start: the task table's program list (4-byte entry indexes) and the type table's details.
 `STRINGS` starts with the empty string, at offset 0.
@@ -571,22 +573,26 @@ section's start: the task table's program list (4-byte entry indexes) and the ty
 | 17 | `CRATES` | no | The crate table (§5.12), in an image whose module holds the project's Rust crate (specification 48). |
 | 18 | `RUSTPOUS` | no | The Rust POU table (§5.13), in a debug image whose module holds the project's Rust crate. |
 | 19 | `SERVICES` | no | The service table (§5.14), in an image whose project's `trust.toml` lets a service write variables (specification 48 RU-63). |
+| 20 | `FAMILIES` | no | The family table (§8.11, NX-23), in an image whose module holds library code (specification 52). |
+| 21 | `KINDS` | no | The kinds of the block families (§8.11, NX-24), present with `FAMILIES`. |
+| 22 | `INSTANCES` | no | The instances of the block families (§8.11, NX-24), present with `FAMILIES`. |
 
 ### 5.4 Entry table
 
 One 16-byte record per entry point: kind (4: 1 program body, 2 cold-init, 3 warm-init, 4 method for
-tools, 5 exit, 6 change exit, 7 change init, 8 change reinit, 9 change start), index (4: the program
+tools, 5 exit, 6 change exit, 7 change init, 8 change reinit, 9 change start, 10 library exchange, 11 library operation, 12 library
+lifecycle; 13 is kept for the library diagnosis, §8.11 NX-31), index (4: the program
 instance's number in the configuration for a program body, the index of its tool symbol (§5.7) for a
 method for tools, for a change exit or a change init the index of the top-level variable's symbol
 times two, plus one for a copied variable, for a change reinit the index of the variable's symbol,
-or 0), code offset (4,
+for an entry of library code the index of its block family in `FAMILIES` (§8.11), or 0), code offset (4,
 relative to `CODE`, with the Thumb bit on a Thumb target), reserved (4). A task's record lists the
 program bodies it runs, in order, so that the kernel observes each program's call as today's
 runtime does. Each program instance has its own program-body entry, also when several share one
 program type, whose body takes the instance's variables; the entry makes the instance's
 connections to globals and constants around the body (specification 18 §2.4). The
 kernel calls an entry point by its offset through the calling convention of §8.3 and never jumps
-anywhere else in `CODE`.
+anywhere else in `CODE`. An entry of library code takes the context of §8.11 in place of `Cx`.
 
 A method for tools, a tool entry, is the call of one method of an interface on a live instance
 between scans (§13.3). Release and debug images alike have one for each method `M` of each interface
@@ -1345,6 +1351,9 @@ the module through `Cx` (§8.3):
 | 6 | `P` instances | each program's instance with its variables and nested FB instances, non-retained | `INIT` |
 | 7 | stack | the texts a failed assertion of two texts lays there for the kernel (Appendix A), and between scans the call block of a tool's method call (§5.4, §5.7, §13.3); the build gives it the length of the largest such pair and of the largest call block, 0 without either. Function and method frames, `VAR_TEMP` and temporaries lie on the task's stack (§8.5) | zero |
 
+The state of library code lies in the library area (§8.11, NX-22), which is none of these seven:
+no scan, initialization or tool entry receives it.
+
 `RETAIN` members of a program or FB instance lie in `R`, the rest of the instance in `P`: the
 generator splits such an instance into two structs, one in each area, and its code reaches each
 member in the right one; the symbol table's parent links join them for the tools. `NON_RETAIN` (IEC §6.5.6) is the default; `PERSISTENT` (extension)
@@ -1587,7 +1596,8 @@ kernel makes the records from the table when it loads the image, each with the t
 the rest 0, keeps them for the program's life, and reads them after an activation, whether it
 returned or faulted, to report them as specification 48 RU-49 and specification 11's events say. A
 release image calls no clock, and its kernel gives it no records. The
-interface is version 9 since the layout of a reference gives a pointer the place of its object's
+interface is version 10 since the entries and the context of library code (18 December 2026, §8.11;
+specification 52); version 9 since the layout of a reference gives a pointer the place of its object's
 first byte (16 December 2026, §7.3: a pointer reaches the whole object it points into);
 version 8 since `clock` and `rust_times` (18 November 2026, specification 48 RU-49);
 version 7 since `interval_ns` (15 November 2026, specification 48 RU-16); version 6
@@ -1604,12 +1614,14 @@ store of its id, a decrement of the budget and two branches when no debugger is 
 
 Five functions are the whole interface a scan can call. Everything else a program needs (time,
 inputs, outputs, markers, retain) is memory the kernel prepared before the scan. The kernel calls
-the module only through the entry table.
+the module only through the entry table. Library code has its own entries and context (§8.11),
+which no scan receives.
 
 ### 8.3 Calling convention
 
-An entry point is `extern "C" fn(cx: *mut Cx) -> u32`, returning 0 or a fault code (§8.6). The
-kernel fills `Cx` before each call. Inside the module, functions use the Rust ABI of the pinned
+An entry point is `abi_fn!(*mut Cx => u32)`, in the calling convention of §4.4, returning 0 or a
+fault code (§8.6); an entry of library code (kinds 10 to 13) takes a `LibCx` instead (§8.11,
+NX-25). The kernel fills `Cx` before each call. Inside the module, functions use the Rust ABI of the pinned
 compiler; the module is one compilation unit with LTO, so nothing of its internals is an interface.
 A module reads and writes areas only through `Cx`, which the generated code turns into `&mut`
 references of the area types for the duration of the entry call.
@@ -1928,6 +1940,472 @@ and BigInt, and SharedArrayBuffer and Atomics for a worker:
    boot ends the process with status 1 and the reason, since every boot after it would fail alike.
    The end of the standard input that `--stdio` serves ends the device.
 
+### 8.11 Library code
+
+Specification 52 moves the code that only a library needs into the program that uses it (RC-01).
+This section is the binary contract between that code and the kernel, which interface version 10
+brings (§8.2). What each block family does stays its library's specification's (49, 50 and 51). The
+step of specification 52 §10 that moves a family writes here, before its code, what that family
+adds: its system families (specification 52 RC-12) and the layouts of the records it stages
+(NX-28). A program without library code holds none of what follows and runs as before.
+
+**NX-22. What the image holds.** A block family is the blocks of one library that one engine serves
+with one state, as one engine serves Comm's TCP and UDP blocks today (specification 49 §4 to §6).
+Its kinds are the function block types it serves, such as `Comm.TcpClient`, `Comm.TcpServer` and
+`Comm.UdpSocket`. An instance of a kind is an instance of its type or of a type derived from it,
+such as the SysSocket layer's blocks (specification 49 §14). For each family that the program
+instantiates, the image holds:
+- its record in the family table `FAMILIES` (NX-23), and its kinds and its instances in `KINDS`
+  and `INSTANCES` (NX-24);
+- its entries (§5.4), each with the family's index: its exchange (kind 10), its operation (kind 11)
+  and its lifecycle (kind 12). Kind 13 is kept for the diagnosis of its links (NX-31).
+
+The module holds the code that these entries reach, and the code of no family that the program does
+not instantiate (specification 52 RC-20). The families' state lies in the library area: memory that
+the kernel owns beside the seven areas of §7.1 and lays out from `FAMILIES` (NX-23).
+- It is zero when the program starts: at its first start, at every start after a stop and at a
+  restart. Zero is every family's starting state, so a start calls no library code.
+- It is never retained, and no scan, initialization or tool entry receives it.
+
+**NX-23. The family table.** One 64-byte record per family:
+
+| Bytes | Field |
+|---|---|
+| 4 | The library's name, a string of the pool (`Comm`) |
+| 4 | The family's name, a string of the pool (`sockets`) |
+| 4 | The version of the family's state (specification 52 RC-24) |
+| 4 | The oldest version that its lifecycle converts from (NX-29), below its own; `0xFFFF_FFFF` when it converts none |
+| 4 | The bytes of its shared record |
+| 4 | The bytes of the record of one instance |
+| 4 | The alignment of both records: 1, 2, 4 or 8 |
+| 4 | The bytes of its staging queue (NX-28) |
+| 4 | The bytes of the largest record that it stages (NX-28) |
+| 4 | Kept for the diagnosis (NX-31): 0 |
+| 4 | The stack bound of its exchange and its lifecycle, in bytes (NX-33) |
+| 4 | The stack bound of its operation, in bytes (NX-33) |
+| 4 | The index of its first kind in `KINDS` |
+| 4 | Its number of kinds, at least 1 |
+| 4 | The index of its first instance in `INSTANCES` |
+| 4 | Its number of instances, at least 1 |
+
+- **The state block:** the shared record, then the record of each instance in the order of its
+  instances. With `S` the shared record's bytes and `R` the instance record's, each rounded up to
+  the alignment, the record of instance `i` begins at `S + i × R`, and the block holds `S + n × R`
+  bytes for `n` instances.
+- **The library area** holds, for each family in the order of the table: its state block; its
+  staging queue; and the kernel's records of the family, 64 bytes, then the kind of each instance
+  (4 bytes each) and the instance that each continues after an online change (4 bytes each). Each
+  part begins at a multiple of 8. These sizes are computed in 64 bits with checked multiplication
+  and addition, before any rounding; an image whose library area passes `0xFFFF_FFFF` bytes is
+  refused (NX-34).
+- **Zero is the start:** library code reads a record that is all zero as its starting state. The
+  kernel never calls library code to initialize one.
+- **The order:** the families exchange, stop and publish in the order of the table. The build orders
+  the libraries as the project's dependencies list them, and a library's families as its code
+  declares them, under the build path of specification 48 (specification 52 RC-20). Comm declares
+  its families in the order of today's runtime: S7's blocks, then the TCP and UDP blocks, then
+  EtherNet/IP's message blocks (NX-26).
+
+**NX-24. Kinds and instances.** `KINDS` has one 16-byte record per kind, the kinds of a family
+together, the families in the order of `FAMILIES` and a family's kinds in the order its library's
+code declares them: its family's index in `FAMILIES` (4), its function block type's index in
+`TYPES` (4), and 8 reserved bytes, 0. A kind's number is its place among its family's kinds, from 0.
+Between two images, a kind is the same when its type has the same qualified name (`Comm.TcpClient`),
+whatever its number.
+
+`INSTANCES` has one 32-byte record per instance, the instances of a family together, the families in
+the order of `FAMILIES`:
+
+| Bytes | Field |
+|---|---|
+| 4 | Its family's index in `FAMILIES` |
+| 4 | Its kind's number |
+| 4 | Its path, a string of the pool: the path the debugger names it by (`Main.Client`, `Main.Clients[2]`), from which its library names its link (specification 49 §9: `tcp:Main.Client`) |
+| 4 | Its own type in `TYPES`: its kind's type, or a type derived from it |
+| 4 | The area that holds it: 4 `G`, 5 `R` or 6 `P` (§7.1) |
+| 4 | Its offset in that area |
+| 8 | Reserved, 0 |
+
+An instance's number is its place among its family's instances, from 0. Every function of this
+section names an instance by its number in the family that calls it.
+
+**The walk.** A family's instances are those that the kernel's walk of the program's instances finds,
+in its order, the walk with which today's engines find their blocks:
+- the program instances in the order of their symbols (§5.7), each with its own variables by area
+  and then by offset; then the globals, by area and then by offset;
+- within a variable, the members of structures and instances in the order of the type table, depth
+  first, and the elements of an array in row-major order, down to the walk's bound of 32 nested
+  levels;
+- an instance of one of the family's kinds is not searched for further instances of the family.
+
+This order is seen from outside. A family's exchange serves its instances in it, whatever their
+kinds, so blocks whose buffers overlap see each other's bytes as they do today, and a port gives its
+new clients to its servers in it (specification 49 §5 item 1). A library may give a family the most
+instances it serves; the build then refuses a program with more, naming the family, the number and
+the limit. Comm's TCP and UDP blocks are at most 1,000, the most that today's runtime serves; it
+left those past the 1,000th without effect.
+
+**NX-25. The context of library code.** An entry of library code takes a `LibCx` and returns 0 or a
+fault's code (NX-32), as every entry does: `abi_fn!(*mut LibCx => u32)`, in the calling convention
+of §4.4 (§8.3). In a WebAssembly host it is an entry like any (NX-18): the export
+`trust_entry_<i>`, called with the address of its `LibCx`, and the kernel's functions below are slots
+of the instance's function table. The kernel fills `LibCx` before each call, with `deadline_ns` at
+`i64::MAX`, `more` and `wake` at 0 and `fault` at zero:
+
+```rust
+#[repr(C)]
+pub struct LibCx {
+    pub version: u32,           // the interface version the kernel implements, 10
+    pub family: u32,            // the family's index in FAMILIES
+    pub part: u32,              // 1 the exchange, 2 the operation, 3 the lifecycle; 4 is kept (NX-31)
+    pub call: u32,              // why the kernel calls: NX-26, NX-27 and NX-29
+    pub instance: u32,          // the lifecycle's Retire: the instance it retires; 0xFFFF_FFFF otherwise
+    pub instances: u32,         // the family's number of instances
+    pub kinds: *const u32,      // each instance's kind, by its number: `instances` of them
+    pub now_ns: i64,            // the runtime's monotonic clock of real time when the call began
+    pub logical_ns: i64,        // the exchange: the logical time of its cycle; 0 otherwise
+    pub state: Area,            // the family's state block
+    pub previous: ConstArea,    // Convert: the running program's state block of the family; empty otherwise
+    pub previous_version: u32,  // Convert: that block's version; 0 otherwise
+    pub request: ConstArea,     // kept for the diagnosis (NX-31): empty
+    pub deadline_ns: i64,       // the operation writes when it must run next; i64::MAX for none
+    pub more: u32,              // the operation writes not 0 when it has work left that it can do at once
+    pub wake: u32,              // the exchange writes not 0 when it gave the operation work
+    pub api: *const LibApi,     // the kernel's functions for library code
+    pub systems: *const System, // the system families: for the operation, Stop and Retire; null otherwise
+    pub system_count: u32,      // the records at `systems`
+    pub kernel: *mut c_void,    // the kernel's own pointer, which only its functions read
+    pub fault: FaultRecord,     // the fault that ended the call, which library code writes (§8.2)
+}
+#[repr(C)] pub struct ConstArea { pub base: *const u8, pub len: u32 }
+#[repr(C)] pub struct System { pub id: u32, pub version: u32, pub table: *const c_void }
+#[repr(C)] pub struct Buffer { pub id: u32, pub len: u32 }
+#[repr(C)]
+pub struct LibApi {
+    pub member: abi_fn!(*mut LibCx, u32, *const u8, u32, *mut u32 => u32),
+    pub read: abi_fn!(*mut LibCx, u32, u32, *mut u8, u32 => u32),
+    pub write: abi_fn!(*mut LibCx, u32, u32, *const u8, u32 => u32),
+    pub buffer: abi_fn!(*mut LibCx, u32, u32, *mut Buffer => u32),
+    pub buffer_read: abi_fn!(*mut LibCx, *const Buffer, u32, *mut u8, u32 => u32),
+    pub buffer_write: abi_fn!(*mut LibCx, *const Buffer, u32, *const u8, u32 => u32),
+    pub stage: abi_fn!(*mut LibCx, u32, u32, *const u8, u32 => u32),
+    pub continues: abi_fn!(*mut LibCx, u32, *mut u32 => u32),
+    pub answer: abi_fn!(*mut LibCx, *const u8, u32 => u32),
+}
+```
+
+| Function | Its arguments after the context | What it does | Who may call it |
+|---|---|---|---|
+| `member` | an instance; a name and its length; where to write the member | Finds a member of the instance's own type by its name, compared without case, among the members that the type table gives that type, those it inherits included, each once (§5.8). A name that begins with `__` is the compiler's and is not found. It writes the member's number, its place in that list, which holds while the program is installed; 2, none, when there is no such member | the exchange |
+| `read` | an instance; a member; where to write and the length | Copies the member's bytes; the length is the member's size, as a trace records the member (specification 48 Appendix C.6) | the exchange |
+| `write` | an instance; a member; the bytes and their length | Writes a member that is neither an input, an in-out member nor a constant (NX-26) | the exchange |
+| `buffer` | an instance; an in-out member; where to write the `Buffer` | Checks the variable that the member's reference names (NX-26) | the exchange |
+| `buffer_read`, `buffer_write` | a `Buffer` of this call; an offset in it; the bytes and their length | Reads or writes that many bytes from the offset; a `buffer_write` is recorded (NX-26) | the exchange |
+| `stage` | an instance, or `0xFFFF_FFFF` for the family; a form; the record and its length | Stages a record (NX-28) | the exchange; the lifecycle's Stop and Retire |
+| `continues` | an instance; where to write | Writes the number of the running program's instance that the instance continues after an online change (NX-29); 2, none, for an instance that continues none | the exchange; the lifecycle's Convert |
+| `answer` | the answer and its length | Kept for the diagnosis (NX-31) | no part |
+
+- **What each part receives** (specification 52 RC-10): the system families go only to the
+  operation and to the lifecycle's Stop and Retire. `systems` lists the system
+  families that the runtime implements, each with its id, its version and its table. The step that
+  brings a system family gives them (specification 52 RC-12: `net` in step 3). No scan,
+  initialization or tool entry receives a `LibCx`, and no part of library code receives a `Cx`.
+- **The results** (specification 52 RC-11): every function of `LibApi` and of a system family
+  returns at once with a `u32`:
+  - 0: done;
+  - 1, not yet: a system family's work is under way, and the operation asks again
+    when the kernel calls it with the reason that its handle is ready (NX-27, NX-30);
+  - 2, none: no member of that name, or an instance that continues none;
+  - 8 to 12: the reference fails a check of `buffer` (NX-26);
+  - 256 and above: a cause of a system family, as the step that brings the family lists them.
+- **Misuse:** `0xFFFF_FFFF` means misuse and nothing else. It answers a call that only faulty library
+  code makes: one that names an instance, a member, a form, a `Buffer` or a handle that the calling
+  family or call does not have; gives a length other than the member's, or bytes past a `Buffer`'s
+  end; writes an input, an in-out member or a constant; calls a function that its part may not call
+  (the table above); stages a record that its form refuses or that does not fit its
+  queue (NX-28); or passes a null pointer with a length that is not 0. The kernel then ends the
+  entry's call with the fault `ModuleInternal`, whatever the entry returns, its detail naming the
+  function and the argument (NX-32).
+- **Pointers:** a pointer with a length of 0 may be null, and the kernel reads and writes nothing
+  through it. What the kernel gives in `LibCx` (the context, `kinds`, `state`, `previous`, `request`
+  and the tables) is valid during the call only, and library code keeps no pointer past it. Library
+  code writes only `state`'s bytes, `deadline_ns`, `more`, `wake` and `fault`, and the kernel reads
+  back nothing else; `previous` and `request` are for reading. A pointer that library code passes is
+  read or written during the call only. Library code has no `unsafe` (specification 52 RC-22): the
+  SDK of specification 48 gives it all of these as borrows of the call.
+- **One call of a family at a time:** the kernel never runs two calls of one family's exchange,
+  operation and lifecycle at once.
+
+**NX-26. The exchange point.** The kernel exchanges with the families where today's socket engine
+exchanges with its blocks (specification 49 §4 item 2; specification 42 §4): after the inputs are
+read, and after the input tags, ADS's and OPC UA's inputs and S7's points and blocks; before
+EtherNet/IP's connections and message blocks, `Comm.Link` and the input image that a trace records.
+Step 6 of specification 52 moves S7 and EtherNet/IP into families, which Comm declares before and
+after its TCP and UDP blocks (NX-23), so the order stays. At the exchange point the kernel:
+
+1. quiesces the operations (NX-27); a fault of an operation that it then holds takes effect here
+   (NX-32), and the exchange point goes no further;
+2. calls each family's exchange, in the order of `FAMILIES`;
+3. publishes what was staged (NX-28);
+4. lets the operations run again.
+
+The exchange serves its instances in their order (NX-24): it reads their inputs, writes their
+results and moves their bytes as its library's specification says (specification 49 §4 to §6). Its
+`call` holds bit 0 at the first exchange since the program started, and bit 1 at the first since an
+online change (NX-29); bit 2 is kept for an online change (NX-29). The exchange works on the blocks
+only through `LibApi`:
+- **Writes.** `write` writes an output or an internal variable of the instance, never an input, an
+  in-out member or a constant. When it changes the member's bytes, the kernel records the change
+  while a trace records (specification 48 RU-59): a change of kind 1 from source 8, with the
+  member's path, its type's name and its bytes. A write that leaves the bytes as they were is not
+  recorded (specification 49 §11).
+- **Buffers.** `buffer` reads the reference that an in-out member holds and checks it as today's
+  runtime does (specification 49 §2 item 5), in this order: 8 when it is `NULL`, 9 when it names no
+  variable, 10 when it carries another generation than this program's references (§7.3), 11 when
+  its variable lies in an area whose variables keep no value between the scans (any but `M`, `G`,
+  `R` and `P`), and 12 when its extent does not lie inside its area. `NoBuffer`'s texts for them are
+  the library's (specification 49 §7). A reference that passes gives a `Buffer`: a number valid in
+  that call and the length of the variable in bytes. The kernel keeps what the reference names: the
+  variable and its extent, which may be an element of an array or a member (`P1.Rx`,
+  `P1.Frame.Data`, `P1.Rows[2]`).
+- **Bytes.** Each `buffer_write` of at least one byte is one change of kind 8 from source 8, in the
+  order of the calls: the path and the type's name of the variable that the reference names, the
+  offset of the first byte written, and the bytes. A write of no bytes records nothing.
+- **Records.** `stage` stages its links' states and its events (NX-28).
+- **Its operation.** The exchange calls no system family. It leaves the work that the network does,
+  such as opening, sending or closing, in its state for the operation and sets `wake`, and the
+  kernel runs the operation right after the exchange point (NX-27). When it ends a connection, as
+  Comm's does when `Enable` goes FALSE or the endpoint changes, it records the connection's last
+  events from what the operation left in the state, and the operation closes the connection at its
+  next call before any other work with it. So nothing that comes after that exchange enters the
+  connection's history (specification 49 §8 item 2).
+
+The exchange's time counts in the cycle, under the watchdog (NX-33). While the debugger holds the
+program, or while the program is faulted, no scan starts, so no exchange runs.
+
+**NX-27. The operation.** The kernel's communication scheduler calls a family's operation outside
+the scans while its program is installed and started: its first call, with reason bit 3, comes after
+the program's first exchange point (the next part of step 2 writes when it first runs after an
+online change, NX-29), and it runs
+until the family's Stop, through the debugger's hold and through a fault of the program, as today's
+engine keeps its connections through them (specification 49 §4 item 7).
+- **Where:** on a computer, on the runtime's communication worker, a thread whose stack is as large
+  as the scan thread's (specification 49 §10 item 1), which runs the operations one call at a
+  time; on a chip and in a WebAssembly host (NX-17), in the resource loop between the
+  scans, where it polls the network (specification 49 §10 item 2).
+- **When:** `call` holds its reasons, one bit each:
+  - bit 0: a handle of the family became ready (NX-30);
+  - bit 1: the deadline that it wrote last has passed;
+  - bit 2: its exchange set `wake`;
+  - bit 3: its first call since the program started, or since an online change gave it its
+    instances (NX-29);
+  - bit 4: the policy that a handle of the family was opened under changed (specification 52 RC-13);
+  - bit 5: its last call wrote `more`.
+
+  A reason that comes while the operation runs, or while the operations are quiesced, stays, and
+  the kernel calls the operation once it may.
+- **What it does:** its work for that call, which its library bounds (specification 52 RC-21). It
+  reads and writes only its family's state block and calls only the system families, never `LibApi`,
+  so what it produces reaches the blocks and the tools through its exchange. It then writes
+  `deadline_ns` and `more`.
+- **Quiescing:** at an exchange point, a stop, a restart, a removal and step 4 of an online change,
+  the kernel quiesces the program's operations: it starts no further call of them, waits until the
+  calls that run have returned or the supervisor has declared one hung (NX-33), and decides the faults of operations that it holds (NX-32) before
+  it does anything else. Reasons that came meanwhile stay. The operations run again when the
+  exchange point ends or the change is refused, and never again after a stop, a restart or a
+  removal, nor, for the running program, after an online change's swap.
+
+**NX-28. Staging and publication.**
+- **Forms:** a staged record has a form: 1 a link's state, for the link registry (specification 42;
+  specification 52 RC-15); 2 an event, for the event store (specification 11; specification 52
+  RC-16); 3 the removal of a link. The step that first stages a form writes its layout here before
+  its code: for Comm, step 3 of specification 52. The traffic is `net`'s, which queues it beside the
+  records, with its pieces' own times and its order among the events, as that step specifies
+  (specification 52 RC-14).
+- **The queue:** the kernel keeps a family's records in its staging queue in the order they were
+  staged, each taking its length rounded up to 8, and 8 bytes more. The build sizes each family's queue, from the
+  program's instances and what its library declares, for the most that one exchange point stages,
+  also when it faults, together with every Retire call and the Stop that may follow it; the next
+  part of step 2 writes their order at an online change (NX-29). A record that does not fit is
+  misuse (NX-25).
+  So nothing staged is lost (specification 49 §8 item 2), and nothing becomes visible before its
+  publication.
+- **Publication** is one step, step 3 of the exchange point (NX-26): the kernel makes visible each
+  family's records in their order, the families in the order of `FAMILIES`, with the traffic: the links' states in the
+  registry, the events in the event store. An event's `time_ns` is the logical time of the cycle at
+  whose exchange point the kernel publishes it, or of the stop or the restart at whose drain it does
+  (at an online change, NX-29)
+  (specification 49 §8 item 2). Nothing is published while no exchange runs: while the debugger
+  holds the program or the program is faulted. What was staged before an exchange's fault, and the
+  traffic, wait for the drain.
+- **A program's first exchange point:** at its first exchange since it started or since an online
+  change, each family stages the state of every link it serves. At the first since it started, the
+  kernel removes the links that families staged before and that none staged again, with their
+  traffic, whether the program has library code or not. So another program's links do not outlive
+  it.
+- **The drain:** at a stop, a restart and the removal of the program, once every family's Stop has
+  returned, the kernel publishes everything that the program's families still hold queued, in the
+  order of `FAMILIES`, with the traffic, at the resource's logical time at the stop, the restart or
+  the removal.
+- **At an online change,** the next part of step 2 writes what the running program's queues and
+  traffic publish, and when (NX-29).
+
+**NX-29. The lifecycle.** The kernel calls a family's lifecycle with its transition in `call`, by
+its number in this list. A program's start calls none: its library area is zero, every family's
+starting state, and the operations' first calls do what a start needs (NX-27).
+1. **Stop:** the resource stops, restarts the program or removes it, also a faulted program, or an
+   online change ends a family that the new program does not have (below). At a stop, the
+   kernel quiesces the operations (NX-27), and after the outputs took their safe state
+   (specification 11 §6.6) it calls the families' Stop in the order of `FAMILIES`. While S7's engine
+   is the runtime's (until step 6 of specification 52), the families stop after it learned of the
+   stop and before it closes its connections, as today's runtime does (specification 51 §5 item 7).
+   A restart stops them only once its own preparation has passed, since a restart that fails leaves
+   the program as it was; the library area is then zeroed. The family ends what its specification
+   says for a stop (for Comm, specification 49 §4 item 7, §5 item 6, §6 item 5 and §8 item 2). At a
+   stop, a restart or a removal of the program, after the last Stop the kernel closes every handle that the families still own (NX-30) and drains
+   (NX-28). A driver's handles follow the drivers' contract instead (specification 52 RC-31).
+2. **Retire:** at an online change, for an instance of the running program that no instance of the
+   new program continues, with `instance` naming it (below).
+3. **Convert:** at an online change, for a family whose state has another version than the running
+   program's (below).
+
+A fault of the program calls no lifecycle: its scans end, and the operations keep their connections
+until the resource stops or restarts, as today. Nor does the debugger's hold, during which the
+connections stay open (specification 49 §4 item 7).
+
+**An online change** carries the families through §12.3 as specification 52 RC-24 says. A block of
+the new program continues the running program's block of the same family, kind and path; it keeps
+its connection and its state when its library keeps its state's version, and has it converted
+otherwise; a change that cannot carry them is refused before anything that the network or the tools
+can see has changed; an instance that the change removes ends at its commit; and the endpoint
+decides at the first exchange after the change. The next part of step 2 of specification 52 writes
+here, before its code, how the kernel does it: which instance continues which, the copy and Convert
+at step 4 of §12.3, Retire and Stop at the swap, how handles, staged records and traffic pass or
+drain, how the new program renumbers its state, and the faults of these calls. Interface version 10
+is complete, and a kernel implements it, only with that text.
+
+**NX-30. Handles.** A system family that opens something for library code, such as a socket, gives
+it a handle: a number that no other open handle of the runtime has.
+- **The registry:** the kernel keeps, for each handle, its system family, its owner and the policy
+  that it was opened under (specification 52 RC-13). The owner is the program's installation with the
+  family and the instance, or with no instance for a family's own handle, such as a listener that
+  several servers share. The registry is the system family's
+  memory, as its sockets are (specification 52 RC-17).
+- **Ownership:** a call with a handle that the caller does not own is misuse (NX-25). The owner
+  changes only at an online change's swap (NX-29).
+- **Readiness:** when a handle becomes ready, its system family tells the scheduler, which calls its
+  owner's operation with reason bit 0.
+- **Closing:** the kernel closes what an owner still holds when it ends: after the families' Stop,
+  and at an online change's swap (NX-29).
+- **Each system family's step** specifies its handles' kinds, endpoints and readiness.
+
+**NX-31. The diagnosis.** Entry kind 13, part 4, `request` and `answer` are kept for a family's
+diagnosis of its links, which answers a tool's request outside the cycle (for Comm, `comm.diagnose`:
+specification 49 §8 item 4; specification 52 RC-26). Step 3 of specification 52 writes its contract
+here with `net`'s, before its code. Until then no image has an entry of kind 13, `request` is empty,
+and a call of `answer` is misuse (NX-25).
+
+**NX-32. Faults of library code.** An entry that ends with a fault returns its code and writes
+`fault`: the code, the number of the instance that the fault concerns in `stmt` (`0xFFFF_FFFF` for
+none), and up to three numbers of detail. A fault of the exchange, the operation or a lifecycle call
+outside an online change is the program's fault (specification 11 §6.6; specification 52 RC-21):
+- **The exchange's** takes effect at once: the cycle ends before the tasks run, as a scan's fault
+  ends it before any output is driven (§8.7). What the exchanges wrote before it stays, and is
+  recorded, as a scan's stores stay.
+- **The operation's** is held by the kernel. It takes effect at the next quiescing (NX-27): at the
+  program's next exchange point, which then calls no exchange, publishes nothing and runs no task,
+  or at an earlier stop, restart, removal or online change, which an online change then refuses. The
+  kernel calls that family's operation no more for the program.
+- **The lifecycle's:** at Stop outside an online change, the stop goes on and the kernel closes the
+  family's handles; the fault is a failure of the stop (specification 34 STATE-08). A failure while an online change is
+  prepared refuses the change (specification 52 RC-24); the next part of step 2 writes how the
+  kernel handles the faults and hangs of Retire, Convert and Stop during an online change (NX-29).
+- **The first fault is the program's.** A fault that comes after the program faulted, such as a second
+  operation's held fault or a fault in Stop, is recorded as an event and changes nothing else: the
+  root fault stays (specification 34 STATE-08). Of several faults of operations that one quiescing
+  holds, the first raised is the program's.
+- **The report:** the runtime's fault record keeps, as the fault's site, the family, the part and
+  the instance in place of a statement and its POU (specification 34 MEM-05). Specification 11's
+  fault entry names them as `"library"`, `"family"` and `"part"` (`exchange`, `operation` or
+  `lifecycle`), and for a fault that concerns an instance `"block"`, its kind's type,
+  and `"instance"`, its path. The image's family and instance tables name them, which a release
+  image keeps too; as for a statement's fault, the fault of an image that a restart or an online
+  change has replaced names no place.
+- **The trace:** a cycle that a library fault ended records it with its site, 1 the exchange or 2 the
+  operation, and the family and the instance by their numbers in the tables that the trace keeps
+  (specification 48 Appendix C, format version 2); the watchdog's fault of an operation (NX-33) with
+  code 0, a fault from outside the program, and the instance `0xFFFF_FFFF`. A replay raises it at that cycle's exchange point
+  without running library code (specification 48 RU-60; specification 52 RC-50). A fault of the
+  lifecycle is reported at its stop, restart or change, and the trace records no cycle for it.
+
+**NX-33. Time and stacks.**
+- **The scan thread:** the exchange runs inside the cycle, under its watchdog (specification 11
+  §6.6), and the lifecycle on the same thread outside the cycles. For each lifecycle call the thread
+  publishes a deadline, the call's start plus the watchdog's timeout, and withdraws it when the call
+  returns, as for a cycle; a debugger's hold does not suspend it. A call that does not return is that
+  thread's hang, which specification 11's hosted hang supervision detects and handles, its
+  `hang_action` included. Such a call that returns after its deadline, before the supervisor declares
+  the thread hung, is a watchdog fault of its part (NX-32). One that returns
+  after that declaration keeps the supervisor's fault, and the configured watchdog action applies
+  (specification 11); a Stop that had begun is completed, without rollback. During an online
+  change, the next part of step 2 writes both (NX-29).
+- **The communication worker:** it publishes a deadline for each call it makes, the call's start plus
+  the watchdog's timeout; a debugger's hold does not suspend it, since the operations run through the
+  hold. The same supervisor checks it as it checks the cycle's: a call still running one check
+  interval after its deadline is hung. The resource is then Faulted with `WatchdogTimeout`, whose
+  detail names the library, the family and the part that did not return, and `hang_action` applies.
+  The declaration ends every wait for that call: a quiescing stops waiting (NX-27), an online change
+  that waits for it is refused, a restart that waits for it is abandoned with the program installed
+  and Faulted, and a stop goes on. From then on the kernel never reads, copies, converts, zeroes or
+  frees what the call can still reach, its family's state block and staging queue and the handles
+  that the family owns, and it keeps the module, the context and the resources that the call can
+  still use. The supervisor latches the condition apart from any cycle's deadline: no output image is
+  committed and no automatic restart runs, and the scan thread applies the fault's output policy
+  (specification 11 §6.6) at its first chance, also when no quiescing waits and while the debugger
+  holds the program. A later return of the call clears nothing. The worker serves every family, so
+  no operation runs again in that runtime process: with `hang_action` `fault`, the requests that
+  would run library code again (`start`, `restart`, an online change) are rejected with the stable
+  error that names the call, as specification 11 rejects those that need a hung scan thread, and a
+  `stop` calls the Stop of every other family and closes only their handles. A call that returns
+  after its deadline before the supervisor declares it hung is the watchdog's fault of the
+  operation: the program's fault, held as NX-32 says. With the watchdog disabled there is no supervisor, and a hang
+  is not detected (specification 11).
+- **A chip** runs the operations in its loop, whose hardware watchdog resets it when a
+  pass does not return (specification 34 TIME-04).
+- **Budgets:** each part declares the longest that one call may take, which the build checks as it
+  checks a Rust POU's budget (specification 48 RU-46 and RU-47).
+- **Stacks:** the build computes the stack bound of each family's exchange and lifecycle, and of its
+  operation, as §8.5 computes a task's, and writes them in its record (NX-23). The
+  kernel refuses an image whose exchange or lifecycle bound exceeds the stack of the thread that runs
+  the cycle, or whose operation bound exceeds the communication worker's (on a chip,
+  the main stack: specification 34 MEM-03), naming both numbers. It checks each stack's high-water
+  mark after every call, as after a scan (§8.5).
+
+**NX-34. The checks.** Step 5 of §10.2 also checks:
+- **The tables:** `FAMILIES`, `KINDS` and `INSTANCES` are present together or absent together. With
+  them, each family has exactly one entry of each of the kinds 10, 11 and 12 with its index, no other
+  entry has one of these kinds, and no task names one. No entry has kind 13 (NX-31), and without the
+  tables none has one of the kinds 10 to 12.
+- **Each family:** its library's name and its own name are strings of the pool that are not empty,
+  and no other family has the same two; its alignment is 1, 2, 4 or 8; its field kept for the diagnosis is 0; the
+  oldest version that it
+  converts from is below its own, or `0xFFFF_FFFF`; its largest record is at least 1 byte, and its
+  queue holds at least that record rounded up to 8, and 8 bytes more; the ranges of its kinds and its
+  instances follow the previous family's, from the first record of their tables to the last,
+  without a gap.
+- **Each kind:** its family is the one whose range holds it; its type is a function block type of
+  `TYPES` that no other kind has and that derives from no other kind's type; its reserved bytes are 0.
+- **Each instance:** its family is the one whose range holds it; its kind is below the family's
+  number of kinds; its path is a string of the pool that is not empty; its type is its kind's type or
+  one derived from it; its area is 4, 5 or 6, and its offset plus the size of its type lies inside
+  that area; its reserved bytes are 0.
+- **The walk:** the kernel walks the program's instances (NX-24) and finds, for each family, exactly
+  its instances, in their order, each at its path, area and offset, with its type, and of the kind
+  whose type it is or derives from.
+- **The sizes:** the library area's bytes, computed as NX-23 says, fit in 32 bits.
+
+Step 6 counts the library area in the memory figure (§10.4).
+
 ## 9. Determinism and numerics
 
 **NX-12.** For the same image, inputs and logical times, every device computes the same bytes. The
@@ -2009,8 +2487,8 @@ Before an image runs, on every device, in this order, and the first failure name
    value that is no constant (§5.14). The
    process image is the device's to bound: the image's deployment record requests the bytes of its
    three process images as its `max_process_image_bytes`, which step 1 compares with the device's
-   maximum.
-6. The memory figure (§10.4) against the device's program memory, and the stack bound (§8.5)
+   maximum. With library code, this step also checks §8.11's tables (NX-34).
+6. The memory figure (§10.4), with the library area (§8.11), against the device's program memory, and the stack bound (§8.5)
    against the task stack.
 7. For an install while a program is held: the retained-value check of specification 34 §11.2
    (decision G13), which now compares the new image's retain map with the checkpoint's keys and
@@ -2097,7 +2575,10 @@ Appendix D.2 and D.5 define that measurement; it changes only by no longer subtr
 program). `status` and `capabilities` report it as today, in the parts they have: the areas as the
 persistent block, the stack bound as the activation stack, the bookkeeping as the engine and no
 program bytes. A module the device copies into RAM (§10.3) takes the device's program code region,
-not the memory it has for programs, so the figure does not hold it.
+not the memory it has for programs, so the figure does not hold it. With library code, the figure
+counts the library area (§8.11, NX-23): each family's state block, its staging queue and the
+kernel's records of it, as `FAMILIES` gives them. `MEMFIG` keeps its fields: the device adds the library area from `FAMILIES`, and
+`build.json` gives it as `library_area`.
 
 ### 10.5 Hardware protection (milestone M5)
 
@@ -2250,8 +2731,9 @@ program in its place. At the boundary the device:
    other memory;
 3. builds the new program: its areas with `INIT`, its bindings checked against the running
    program's lines and its safe state, as specification 34 §11.3 checks a candidate;
-4. places the new module where the CPU runs it, starts the new program and carries the running
-    program's values into its areas (§12.2). An image without change entries (kinds 6 to 9: built
+4. places the new module where the CPU runs it; carries its library code's state (§8.11, NX-29),
+    which can still refuse the change; then starts the new program and
+    carries the running program's values into its areas (§12.2). An image without change entries (kinds 6 to 9: built
     under the IEC profile, or one whose types declare no `FB_init`, `FB_exit`, `FB_reinit` or
     after-init method) runs its cold-init entry (§6.7), then the carry. An image with them (the
     CODESYS profiles, specification 10 §4.8) follows the instances the change copies:
@@ -2277,7 +2759,9 @@ program in its place. At the boundary the device:
 
 5. continues the running program's task schedule in the new program's tasks of the same names
    (decision OC-2), swaps the programs, hands the new one the lines and the checkpoint store
-   (specification 34 §11.3), and retires the running program with its areas; an image that an
+   (specification 34 §11.3), and retires the running program with its areas, once its library code has retired the
+   instances that the new program does not continue, stopped the block families that it does not
+   have, and closed or passed their handles (§8.11, NX-29); an image that an
    earlier change brought into the program region is freed with it.
 
 The scan that follows runs the new program with the running program's values (specification 34
@@ -2712,6 +3196,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.80 | 16 December 2026 | §8.10, NX-21: the host for JavaScript engines that truST ships, with its links within a thread and between threads, and a device on the computer under Node.js with its clients, storage and reboots; NX-17 says that truST holds no host product's code. NX-19: the host's storage keeps plain bytes (`read` and `write` in place of `program` and `erase`), and the instance keeps a flash's rules over them, so that no host holds them. |
 | 0.81 | 16 December 2026 | §4.4: a project with Rust POUs builds for the WebAssembly target as for every other, checked by specification 48 §9.4 (specification 48 0.19, RU-04, RU-82). |
 | 0.82 | 17 December 2026 | NX-19, §8.10: `unbind` releases a module's table slots for a later `bind`, which takes released slots, also those of a `bind` that failed, before it grows the table, so that loading programs and changing them online keep the table at the slots of the programs bound at once; the JavaScript host of NX-21 does so. NX-18: a stopped program stays bound, as specification 34 STATE-08 restarts it in place; its module is released when the program is dropped, at the load of another program or at the commit or refusal of an online change (the text said at a stop too). |
+| 0.83 | 18 December 2026 | §8.11 (NX-22 to NX-34): library code, interface version 10 (specification 52 §10 step 2): the block families, kinds and instances in `FAMILIES`, `KINDS` and `INSTANCES` and the walk that finds them; the library area; `LibCx` and the kernel's functions; the exchange point, its recorded writes and buffer checks; the operation on the communication worker or the chip's loop; staging and publication; Stop; handles; faults and their report and trace; hangs, budgets and stacks; the checks. The next part of step 2 completes the online-change contract that interface version 10 needs (NX-29); step 3 specifies the kept diagnosis entry before its use (NX-31). §5.3, §5.4, §7.1, §8.2, §8.3, §10.2, §10.4 and §12.3 refer to it. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

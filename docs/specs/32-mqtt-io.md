@@ -2,6 +2,8 @@
 
 ## 1. Scope and ownership
 
+**Specification 52.** Its step 7 moves the MQTT driver's protocol code into the program image under its drivers' contract (RC-30, RC-31). Every rule here holds until that step rewrites the sections it changes.
+
 This document is the authoritative truST product specification for MQTT broker
 communication and MQTT-backed PLC I/O. It owns MQTT configuration, topics,
 mapping direction, payload conversion, security, sessions, reconnection,

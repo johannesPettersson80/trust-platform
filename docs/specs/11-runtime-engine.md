@@ -468,6 +468,8 @@ handling after the resulting cycle fault is a separate policy boundary.
 
 #### 6.5 I/O Drivers
 
+**Specification 52.** Its steps 5 to 8 move the protocol code of the drivers into the program image under its drivers' contract, except the board I/O, `simulated` and `loopback` (RC-30 to RC-32). This section describes the drivers until those steps rewrite it.
+
 I/O exchange is explicit and deterministic: inputs are read into the input image at the start of each resource cycle, and outputs are written after all ready tasks complete.
 Marker bindings (`%M`) are synchronized with program storage at both cycle boundaries:
 - Start of cycle: `%M` process image -> bound variables (same phase as `%I` input latch).
@@ -2627,7 +2629,10 @@ execution model, not an IEC deviation.
 - The scan thread publishes the active-execution deadline of the cycle it is
   running and withdraws it when the cycle ends. A debugger hold suspends the
   deadline exactly as it suspends the watchdog, so operator dwell time never
-  counts.
+  counts. The scan thread publishes a deadline the same way for each call of
+  library code that it makes outside a cycle, and the runtime's communication
+  worker for each call it makes; a hold suspends neither (specification 44
+  NX-33).
 - The supervisor checks the published deadline at least every
   `clamp(timeout / 4, 1 ms, 100 ms)`. A cycle still running one check interval
   after its deadline is hung. The supervisor then sets the resource to Faulted,
@@ -4515,9 +4520,13 @@ as the image's file table names it, and `"line"`, the statement's first line, fo
 runtime names it from the image's statement, symbol and file tables when it replies. A fault
 from outside the program, such as a watchdog's, a fault of an image without a statement table
 (a release image, specification 44 §13.2), and a fault of an image that a restart or an online
-change has replaced name no place. The `runtime_fault` line of `trust-runtime run`'s log names
-the same place with the same members, `pou`, `file` and `line`, beside its `error` and
-`time_ms`.
+change has replaced name no place. A fault of library code (specification 44 §8.11, NX-32)
+names its place, in a release image too, by `"library"`, the library's name, `"family"`, the
+block family's name, and `"part"`, `exchange`, `operation` or `lifecycle`, and for a
+fault that concerns an instance by `"block"`, its type, and `"instance"`, its path, in place of
+`pou`, `file` and `line`. The `runtime_fault` line of `trust-runtime run`'s log names
+the same place with the same members, `pou`, `file` and `line`, or a library fault's `library`,
+`family`, `part`, `block` and `instance`, beside its `error` and `time_ms`.
 
 The event store keeps the newest `runtime.events.capacity` events, 1,000 when
 the project sets none on a computer; a device without an operating system takes
@@ -8543,9 +8552,9 @@ when enabled:
   cold initialization first (specification 34 STATE-06).
 - `restart` takes the mode `cold` or `warm`. A new trust-runtime process starts
   `cold` unless it is launched with `--restart warm` (`trust-runtime run` and
-  `trust-runtime play`), so a tool that starts a stopped program with `restart`
-  sends `cold`, the mode of a new process; Devices & Connections does so for a
-  runtime that keeps control after `shutdown` (specification 25 §5.1).
+  `trust-runtime play`). On a runtime that keeps control after `shutdown`,
+  `Start` in Devices & Connections and the controller bar sends `restart` with
+  mode `warm` (specification 25 §5.1 and §6.1).
 - `shutdown` stops the program by the ordinary stop path below and leaves the
   runtime running in the Stopped state on every runtime: the control server, the
   web UI and the other services stay up, `status` reports the state `stopped`,
