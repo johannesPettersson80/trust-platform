@@ -42,7 +42,9 @@
   is generic, decided under the owner's delegation of that day ("Do whats best and most
   professional"). 0.20, 18 December 2026: the crates of the libraries a project selects, their
   sources and their lock (RU-06, RU-20, RU-41 to RU-44, RU-79, RU-90 to RU-92), as specification 52
-  RC-20 asks, decided under the owner's delegation of that day.
+  RC-20 asks, decided under the owner's delegation of that day. 0.21, 18 December 2026: library code
+  in Rust, a block family's declaration, records, calls, budgets and staging bounds, and its tests
+  (RU-93 to RU-97), under the same delegation.
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -288,8 +290,8 @@ the library's Structured Text (specification 14, "Dependency graph, trust, and l
   such as `trust-plc = "0.46"` for every 0.46 release, so that a patch release breaks no library.
   The build refuses a crate that breaks one of these, naming the library, the crate and the rule,
   and for `trust-plc` the version it has.
-- **What it holds:** the block families of the library (specification 44 §8.11), which generated
-  layer 3 calls (RU-42). It calls no Structured Text, and it is no Rust POU. RU-09 holds for its
+- **What it holds:** the block families of the library (specification 44 §8.11), declared as §4.5
+  says, which generated layer 3 calls (RU-42). It calls no Structured Text, and it is no Rust POU. RU-09 holds for its
   dependencies.
 - **The order:** the project's dependencies list the libraries (specification 44 NX-23) in the order
   of their names in lower case, compared byte by byte, each library once, whether the project names
@@ -348,6 +350,187 @@ The image's crate table holds each crate once, by its name, version and kind of 
 (specification 44 §5.12). The build refuses a graph with two crates that the table cannot tell
 apart, such as the crates of two libraries with one name and version, naming both crates and the
 libraries they come from.
+
+### 4.5 Library code in Rust
+
+**RU-93. A block family.** A library's crate declares each of its block families (specification 44
+§8.11) as a Rust type with the attribute `#[trust_family]` of `trust-plc-macros` and an
+implementation of the trait `Family` of `trust-plc`, and lists them at its root with
+`trust_plc::families!` in the order the kernel runs them (NX-23):
+
+```rust
+use trust_plc::family::prelude::*;
+
+trust_plc::families!(Sockets);
+
+/// Comm's TCP and UDP blocks: one family, as one engine serves them.
+#[trust_family(name = "sockets", version = 1, max_instances = 1000)]
+#[kinds(Client = "Comm.TcpClient", Server = "Comm.TcpServer", Udp = "Comm.UdpSocket")]
+#[needs(net = 1)]
+#[budget(exchange = "20us", operation = "200us", lifecycle = "1ms")]
+#[stages(largest = 200, exchange(family = 0, Client = 768, Server = 1536, Udp = 768),
+         retire(Client = 512, Server = 1024, Udp = 512), renumber = 16000)]
+pub struct Sockets;
+
+/// The members of `Comm.TcpClient` that the exchange uses.
+pub struct Client;
+
+#[members(kind = Client)]
+impl Client {
+    pub const ENABLE: In<bool> = In::new("Enable");
+    pub const PORT: In<u16> = In::new("Port");
+    pub const CONNECTED: Out<bool> = Out::new("Connected");
+    pub const TX: Buf = Buf::new("TxBuffer");
+}
+
+impl Family for Sockets {
+    type Shared = Listeners;
+    type Instance = Socket;
+
+    fn exchange<const KINDS: u64>(cx: &mut Exchange<'_, Self, KINDS>) -> Result<(), Fault> {
+        for id in cx.instances() {
+            if KINDS & Self::CLIENT != 0 && cx.kind(id) == Self::CLIENT {
+                let enabled = cx.read(id, Client::ENABLE)?;
+                cx.record_mut(id).wanted = u8::from(enabled);
+            }
+        }
+        Ok(())
+    }
+    // operation, renumber, stop and retire likewise; convert only with `converts_from`.
+}
+```
+
+- **What it declares:**
+  - `name`: the family's name, not empty and unique in its library, the second field of
+    `FAMILIES`; the first is the library's name in its `trust-lsp.toml`;
+  - `version`: the version of its records (specification 52 RC-24), from 1, and with
+    `converts_from` the oldest version its `convert` accepts, below its own;
+  - `max_instances`: the most instances it serves, when it has a limit, such as Comm's 1,000; the
+    build refuses a program with more, naming the family, the count and the limit (NX-24);
+  - `#[kinds]`: 1 to 64 distinct kinds, each the qualified name of a function block type that the
+    library's Structured Text declares. A kind's number is its place in this list (NX-24), whether
+    the program has an instance of it or not. No kind derives from another kind of any family, and
+    no two families claim one kind (NX-34);
+  - `#[needs]`: each system family its code calls and the oldest version of it that the code
+    needs, for the whole family or for one kind (`#[needs(Server: net = 2)]`). The build gathers
+    them from the families and kinds the program instantiates, the highest version of each, as the
+    image's needs, which the next part of step 2 of specification 52 records and checks (§7);
+  - `#[budget]` and `#[stages]` (RU-96).
+- **Its members:** an `impl` with `#[members(kind = ...)]` names the members of one kind that the
+  exchange uses, each as a constant: `In<T>` for a member it reads, `Out<T>` for an output or an
+  internal variable it also writes (NX-26), with `T` the Rust type of the member's IEC type (§6.2),
+  and `Buf` for an in-out member `ARRAY[*] OF BYTE`, such as Comm's buffers (specification 49 §2
+  item 5). `optional` in place of `new` names a member that only a type derived from the kind has,
+  as SysSocket's blocks have `SockResult` beside Comm's members (specification 52 RC-23). The build
+  reads these declarations from the crate's sources, as it reads a Rust POU's (RU-24), and checks
+  them against the library's Structured Text and the program's types. It refuses, naming the
+  family, the kind and the member:
+  - a member that the kind does not have, unless it is optional;
+  - an optional member that the kind or a type of the program derived from it has with another
+    type or section;
+  - a `T` that is not the member's type;
+  - an `Out` that names an input, an in-out member or a constant, or a `Buf` that names anything
+    but an in-out `ARRAY[*] OF BYTE`.
+
+  So a library whose code and declarations disagree fails its build, not its run. These constants
+  are the only way library code names a member.
+- **Its methods:** `exchange`, `renumber`, `operation`, `stop` and `retire`, and `convert` exactly
+  when the family declares `converts_from`. The build refuses a family without one of them, and a
+  type with `#[trust_family]` that `families!` does not list.
+
+**RU-94. Its records.** `Family::Shared` and `Family::Instance` derive `State` of `trust-plc`, a
+sealed trait that only its derive implements. A `State` type is a `#[repr(C)]` structure whose
+fields are integers, `f32`, `f64`, the SDK's `Handle` (a `#[repr(transparent)]` `u32`), fixed
+arrays of these and other `State` types, with no padding anywhere, which the derive checks field by
+field. So any bytes are a value of the type, and bytes that are all zero are the starting state
+(NX-23). The build takes each record's size as the target compiles it and one alignment for both,
+the larger of theirs, 1, 2, 4 or 8, for `FAMILIES`; the SDK finds each record at NX-23's offsets.
+Only the interface crate (specification 44 §6.9) turns the kernel's bytes into records, and it lends
+at most one mutable borrow of a record at a time, so library code holds no `unsafe` (RU-20).
+
+**RU-95. The calls.** Generated layer 3 turns each call of the kernel into a call of one method,
+with a context that lends what that call may use, for the call only (NX-25). Every context gives the
+number of instances, their identifiers in the order of NX-24, each instance's kind as its bit, and
+the runtime's monotonic time when the call began; `instances()` walks them all in that order,
+whatever their kinds.
+
+| Method | The kernel's call | Its context also gives |
+|---|---|---|
+| `exchange` | the exchange (NX-26), `call` bits 0 and 1 | the records to read and write; `read` of a member and `write` of an `Out`; `buffer`, which binds an instance's `Buf` for the call to a token with its length, read and written by byte ranges; `stage`; `wake`; `continues`, the instance of the running program that an online change continued in an instance, or none; whether this is the first exchange since a start or since an online change; the cycle's logical time |
+| `renumber` | the exchange with `call` bit 2 (NX-26, NX-29) | the new program's records to read and write; `continues`; `close`, which stages a handle of the family's own in form 4 |
+| `operation` | the operation (NX-27) | the records to read and write; the reasons for the call; `deadline` and `more`; the system families |
+| `stop` | the lifecycle's Stop (NX-29) | the records to read; `stage`; at a stop, a restart or a removal, the system families |
+| `retire` | the lifecycle's Retire (NX-29) | the records to read; the instance it retires; `stage` |
+| `convert` | the lifecycle's Convert (NX-29) | the new program's records to read and write; the running program's records as bytes, with their version; `continues` |
+
+- **The order across kinds:** the exchange serves its instances in their order, whatever their kinds
+  (NX-26), so that two blocks whose buffers overlap see each other's effects as today. A kind's own
+  path sits under a test of its bit of `KINDS` (below).
+- **Optional members:** the exchange resolves an optional member through `member` against the
+  instance's own type (NX-25). Result 2 gives `None`, neither a fault nor a misuse, and only a
+  member that is present gives a token with which `read` or `write` reaches it.
+- **Buffers:** `buffer` gives the kernel's results 8 to 12 (`NULL`, no variable, another generation,
+  an area that keeps nothing, outside its area) as a `BufferError`, which the family reports as its
+  block's result, as Comm's `NoBuffer` (specification 49 §7), never as a fault. A token is valid
+  during its call only.
+- **Results and faults:** each method returns `Result<(), Fault>`. `cx.fault(code)` makes a fault,
+  which may name an instance and up to three numbers of detail; the generated glue writes it into
+  the call's fault record (specification 44 §8.2), with the instance's number in `stmt`, or
+  `0xFFFF_FFFF` for none (NX-32). A misuse (NX-25) that the SDK sees, such as a member of another
+  kind or a record that does not fit the queue, is latched by the context at its first occurrence,
+  with the function and its argument, and the generated glue then returns `ModuleInternal` whatever
+  the method returns, as the kernel does for a misuse it sees. The kernel's own checks stay the
+  kernel's.
+- **The kinds as constants:** every method is generic over `const KINDS: u64`, whose bit `k` is set
+  when the program has an instance of kind `k`. Generated layer 3 instantiates it with the
+  program's set, so code under a test of a kind's bit is linked only when the program has that kind
+  (RU-42). The family's type has one constant for each kind that `#[kinds]` names, `Sockets::CLIENT`
+  and the like, which holds that kind's bit.
+- **Handles across an online change:** `convert` keeps in the new shared record every handle of the
+  family's own and what `renumber` needs to decide whether a continued instance still uses it, also
+  the handles that kinds absent from the new program left, since `convert` cannot stage. `renumber`
+  stages each handle that no continued instance needs, once, in form 4, before it drops what its
+  records held about it (NX-26, NX-29).
+- **The system families:** the context of a call that receives them (NX-25) gives each system
+  family that the family needs (RU-93) as a typed table, of the version the runtime offers, at
+  least the one needed. A call that receives none by design (the exchange, renumbering, Retire,
+  Convert, and a Stop while an online change is prepared) has no such method; that differs from a
+  runtime that lacks one, whose program specification 52 §7 refuses before it runs. Step 3 of
+  specification 52 adds `net`'s table.
+
+**RU-96. Budgets and staging bounds.**
+- **Budgets:** `#[budget]` names, for the exchange, the operation and the lifecycle, the longest one
+  call may take on the slowest of the project's targets, as RU-46 asks of a Rust POU; a family
+  without them is refused. The build adds the exchange's budget of each family that the program
+  instantiates to the Rust work of every task (RU-47), since the exchange point runs in every cycle
+  before the tasks; it reports the others, whose calls run outside the tasks.
+- **Staging bounds:** `#[stages]` names `largest`, the most bytes of one record the family stages,
+  before any rounding (the field of `FAMILIES`), at least 1, and at least 4 when the renumbering
+  call stages. The other bounds are in bytes of the queue, each record's length rounded up to 8 and
+  8 more, which `trust_plc::family::queued(len)` computes, and 0 where `#[stages]` names none: for
+  `exchange`, `retire` and `stop`, the most that one call stages for the family as a whole
+  (`family`) and for one instance of each kind; and `renumber`, the most the renumbering call
+  stages, which covers every handle of the family's own that its records can hold, as `convert`
+  carries them from every version it accepts (RU-95), `queued(4)` = 16 bytes each, whatever the
+  running program's instances. With `n[k]` the program's instances of kind
+  `k`, the build sizes the queue as NX-28 asks, in 64 bits with checked arithmetic:
+
+  ```text
+  exchange.family + Σ n[k] × exchange[k]
+  + Σ n[k] × (retire.family + retire[k])
+  + stop.family + Σ n[k] × stop[k]
+  + renumber
+  ```
+
+  and at least `queued(largest)`. A family whose queue or largest record passes `0xFFFF_FFFF` bytes
+  is refused.
+
+**RU-97. Tests of library code.** A library's author tests a family with their own `cargo`
+(RU-56): `trust_plc::family::test`, with `std`, holds a kernel of its own that runs the family's
+methods on instances that the test declares, with their kinds, members and buffers, and keeps what
+they stage, under specification 44 §8.11's rules. It refuses what the build refuses and latches a
+misuse as RU-95 says, so that a test catches a misuse as the kernel would. Step 3 of specification
+52 adds a `net` of its own for the operation.
 
 ## 5. The rules of Rust in the scan
 
@@ -974,7 +1157,7 @@ instantiates, and it gives each family's code the kinds the program instantiates
 build, so that a kind without an instance links none of its code: a program with `Comm.TcpClient`
 alone links no server or UDP code, and a program without Comm's blocks links none of Comm's
 (specification 52 RC-20). How a library's crate declares its families and receives those kinds is
-the SDK's (§4.3), which the next part of step 2 of specification 52 writes before its code.
+§4.5's.
 
 ### 9.3 Compilation
 
