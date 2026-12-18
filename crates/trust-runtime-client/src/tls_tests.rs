@@ -418,3 +418,134 @@ fn a_tls_endpoint_takes_a_host_name_and_displays_as_it_was_given() {
         assert_eq!(ControlEndpoint::parse(text), None, "{text:?}");
     }
 }
+
+#[test]
+fn a_tools_connection_trusts_the_sum_it_was_given_and_refuses_another() {
+    // Specification 11, 6.8.0b "One control client": every tool opens its connection through the
+    // client's one entry point, which trusts a `tls://` runtime's certificate by the sum that the
+    // tool was given and refuses another certificate before a request is written, with the
+    // specification's text. Wrong behaviour: a tool's connection that ignores the sum, or that
+    // reaches only `tcp://` and `unix://` endpoints.
+    let runtime = serve("server-cert.pem", &fixtures().join("server-key.pem"));
+    let mut client = ControlClient::open(
+        &runtime.endpoint(),
+        Some("T0K3N"),
+        Some(&sum_of("server-cert.pem")),
+    )
+    .expect("the certificate with the given sum is trusted");
+    let response = client
+        .send(&json!({"type": "status"}))
+        .expect("the status over TLS");
+    assert_eq!(response["result"], json!({"state": "running"}));
+    drop(client);
+    let requests = runtime.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0]["auth"], "T0K3N");
+
+    let runtime = serve("server-cert.pem", &fixtures().join("server-key.pem"));
+    let expected = sum_of("other-host-cert.pem");
+    let Err(failed) = ControlClient::open(&runtime.endpoint(), None, Some(&expected)) else {
+        panic!("a certificate with another sum is refused");
+    };
+    assert_eq!(
+        failed.to_string(),
+        format!(
+            "connect control endpoint {}: the runtime's certificate is {}, not the expected {}; \
+             check the computer before you trust it",
+            runtime.endpoint,
+            sum_of("server-cert.pem"),
+            expected
+        )
+    );
+    assert!(runtime.requests().is_empty(), "no request reaches it");
+}
+
+#[test]
+fn a_runtime_on_every_interface_is_trusted_by_the_sum_recorded_for_loopback() {
+    // Specification 11, 6.8.0b: a tool given a runtime's endpoint on the unspecified address, such
+    // as a runtime's console for its own `tls://0.0.0.0` endpoint, reaches it at loopback and
+    // trusts the sum that known runtimes record for the loopback endpoint. Wrong behaviour: the
+    // sum looked up for `tls://0.0.0.0:<port>`, so that the self-signed certificate is refused, or
+    // a connection to the unspecified address, which Windows refuses.
+    let presented = sum_of("server-cert.pem");
+    let runtime = serve("server-cert.pem", &fixtures().join("server-key.pem"));
+    let port = runtime
+        .endpoint
+        .rsplit_once(':')
+        .map(|(_, port)| port.to_string())
+        .expect("the runtime's port");
+    let file = known_runtimes(&format!("tls://127.0.0.1:{port} {presented}\n"));
+    let mut client = ControlClient::connect_known(
+        &ControlEndpoint::Tls(format!("0.0.0.0:{port}")),
+        None,
+        TIMEOUT,
+        Some(&file),
+    )
+    .expect("the runtime is reached at loopback and trusted by its recorded sum");
+    assert_eq!(
+        client.pinned_certificate.as_deref(),
+        Some(presented.as_str())
+    );
+    assert_eq!(
+        client.request("status", None).expect("status"),
+        json!({"state": "running"})
+    );
+    drop(client);
+    assert_eq!(runtime.requests().len(), 1);
+}
+
+#[test]
+fn a_runtime_on_every_interface_is_trusted_by_the_sum_recorded_for_it_as_given() {
+    // Specification 11, 6.8.0b: the sum that known runtimes record for the endpoint as the tool
+    // gave it comes first, also for `tls://0.0.0.0:<port>`, which a user may have trusted as such;
+    // the loopback endpoint's sum is only the fallback. Wrong behaviour: only the loopback
+    // endpoint looked up, so that a runtime trusted by its recorded sum is refused.
+    let presented = sum_of("server-cert.pem");
+    let runtime = serve("server-cert.pem", &fixtures().join("server-key.pem"));
+    let port = runtime
+        .endpoint
+        .rsplit_once(':')
+        .map(|(_, port)| port.to_string())
+        .expect("the runtime's port");
+    let file = known_runtimes(&format!("tls://0.0.0.0:{port} {presented}\n"));
+    let mut client = ControlClient::connect_known(
+        &ControlEndpoint::Tls(format!("0.0.0.0:{port}")),
+        None,
+        TIMEOUT,
+        Some(&file),
+    )
+    .expect("the runtime is trusted by the sum recorded for its endpoint as given");
+    assert_eq!(
+        client.pinned_certificate.as_deref(),
+        Some(presented.as_str())
+    );
+    assert_eq!(
+        client.request("status", None).expect("status"),
+        json!({"state": "running"})
+    );
+    drop(client);
+    assert_eq!(runtime.requests().len(), 1);
+}
+
+#[test]
+fn the_unspecified_address_is_dialled_at_loopback() {
+    // Specification 11, 6.8.0b: a runtime that listens on every interface is dialled, and its
+    // certificate named, at the loopback address of its family; any other address as it is
+    // written. Linux reaches `0.0.0.0` at loopback by itself and Windows refuses it, so the dial's
+    // own choice is pinned here on every system. Wrong behaviour: a dial to `0.0.0.0` or `[::]`.
+    for (address, dialled) in [
+        ("0.0.0.0:9901", "127.0.0.1:9901"),
+        ("[::]:9901", "[::1]:9901"),
+        ("192.0.2.7:9901", "192.0.2.7:9901"),
+        ("[2001:db8::7]:9901", "[2001:db8::7]:9901"),
+    ] {
+        let (name, socket) =
+            crate::tls::dial_target(address).unwrap_or_else(|error| panic!("{address}: {error}"));
+        assert_eq!(socket.to_string(), dialled, "{address}");
+        assert_eq!(
+            name,
+            rustls::pki_types::ServerName::from(socket.ip()),
+            "{address}"
+        );
+    }
+}

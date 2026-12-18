@@ -141,6 +141,7 @@ impl DebugAdapter {
             super::io_poller::RemoteIoPollerConfig {
                 endpoint: remote.endpoint().clone(),
                 token: remote.token().map(|value| value.to_string()),
+                cert_sha256: remote.cert_sha256().map(str::to_string),
                 writer: writer.clone(),
                 logger: self.dap_logger.clone(),
                 seq: Arc::clone(&self.next_seq),
@@ -151,6 +152,7 @@ impl DebugAdapter {
             super::stop_remote::RemoteStopPollerConfig {
                 endpoint: remote.endpoint().clone(),
                 token: remote.token().map(|value| value.to_string()),
+                cert_sha256: remote.cert_sha256().map(str::to_string),
                 stop_gate: self.stop_gate.clone(),
                 pause_expected: Arc::clone(&self.pause_expected),
                 writer,

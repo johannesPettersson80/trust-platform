@@ -548,3 +548,36 @@ fn a_busy_device_is_asked_the_version_check_again() {
     let requests = server.join().expect("the fake device ends");
     assert_eq!(requests, vec![json!({"id": 0, "type": "status"}); 2]);
 }
+
+/// The device's busy refusal is the answer to the request that the client sent: with `ok` false and
+/// the request's id (specification 34 PORT-06, specification 11 6.8.1). An answer with another id is
+/// a protocol failure at once, and an answer that is not a refusal is the answer. Catches a client
+/// that sends a request again for an answer that belongs to another request or that is not a
+/// refusal.
+#[test]
+fn only_a_refusal_of_this_request_is_asked_again() {
+    for (answer, expected) in [
+        (
+            r#"{"id":99,"ok":false,"error":"busy","error_code":"server_busy"}"#,
+            Err(ControlError::Malformed(
+                "the answer to status carries id 99 instead of 1".into(),
+            )),
+        ),
+        (
+            r#"{"id":1,"ok":true,"result":{"state":"running"},"error_code":"server_busy"}"#,
+            Ok(json!({"id": 1, "ok": true, "result": {"state": "running"},
+                "error_code": "server_busy"})),
+        ),
+    ] {
+        let (endpoint, server) = device_answering(vec![answer]);
+        let mut client = connect(&endpoint, None, Duration::from_secs(2));
+        let outcome = client.exchange("status", None);
+        drop(client);
+        assert_eq!(outcome, expected, "{answer}");
+        assert_eq!(
+            server.join().expect("the fake device ends").len(),
+            1,
+            "{answer}"
+        );
+    }
+}

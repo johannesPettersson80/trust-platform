@@ -10,11 +10,11 @@ use anyhow::Context;
 use serde_json::json;
 use trust_runtime::control::endpoint::write_private_file;
 
-use super::{ensure_control_response_ok, send_request, ResolvedControlTarget};
+use super::{ensure_control_response_ok, send_request, ClientTarget};
 
 /// Sends `pair.service` for `name` with `role` to `target` and writes the token into `out`.
 pub(super) fn run(
-    target: &ResolvedControlTarget,
+    target: &ClientTarget,
     name: &str,
     role: Option<&str>,
     out: &Path,
@@ -29,7 +29,7 @@ pub(super) fn run(
         "auth": target.auth_token.as_deref(),
         "params": params,
     });
-    let response = send_request(&target.endpoint, &request)?;
+    let response = send_request(target, &request)?;
     ensure_control_response_ok(&response)?;
     let result = &response["result"];
     let text = |key: &str| {

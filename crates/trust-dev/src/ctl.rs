@@ -3,9 +3,7 @@
 use std::path::PathBuf;
 
 use serde_json::{json, Value as JsonValue};
-use trust_runtime::control::endpoint::socket_client::{self, ConnectFailed};
-use trust_runtime::control::endpoint::{control_token_from_env, ControlTarget};
-use trust_runtime::control::ControlEndpoint;
+use trust_runtime::control::endpoint::{control_token_from_env, ClientTarget};
 
 #[cfg(test)]
 mod tests;
@@ -31,7 +29,7 @@ pub(crate) fn call_control_request(
         .unwrap_or(false)
     {
         Ok(ControlCallResult {
-            endpoint: target.endpoint_text,
+            endpoint: target.endpoint_text(),
             result: response.get("result").cloned().unwrap_or(JsonValue::Null),
             raw_response: response,
         })
@@ -50,37 +48,30 @@ pub(crate) struct ControlCallResult {
     pub(crate) raw_response: JsonValue,
 }
 
-/// Resolves the endpoint and token the way `trust-runtime ctl` does (spec 11, sections 6.8.0a and
-/// 6.8.1). The explicit or environment token comes first, and the project supplies what is
-/// missing, so the shared resolver is the only definition of the order.
+/// Resolves the endpoint and token the way `trust-runtime ctl` does, with the resolver that every
+/// tool shares (spec 11, sections 6.8.0a, 6.8.0b and 6.8.1). The explicit or environment token
+/// comes first, and the project supplies what is missing; an endpoint may be any that the one
+/// control client reaches, a runtime at a `tls://` endpoint on another computer included.
 fn resolve_control_target(
     bundle: Option<PathBuf>,
     endpoint: Option<String>,
     token: Option<String>,
-) -> anyhow::Result<ControlTarget> {
-    let explicit = endpoint
-        .as_deref()
-        .map(ControlEndpoint::parse)
-        .transpose()?;
-    Ok(trust_runtime::control::endpoint::resolve_control_target(
+) -> anyhow::Result<ClientTarget> {
+    trust_runtime::control::endpoint::resolve_client_target(
         bundle.as_deref(),
-        explicit,
+        endpoint.as_deref(),
         token.as_deref(),
-    )?)
+        None,
+    )
 }
 
-/// Sends one request through the shared control client of a runtime's socket, with the waits,
-/// the response limit and the checks that `trust-runtime ctl` has (spec 11, section 6.8.1). A
-/// failed connection is reported through the target, so nothing listening at the project's own
-/// endpoint reads as a runtime that is not running (spec 11, section 6.8.0a).
+/// Sends one request through the one control client, with the waits of the runtime's endpoint,
+/// the response limit and the checks that `trust-runtime ctl` has (spec 11, sections 6.8.0b and
+/// 6.8.1). A failed connection is reported through the target, so nothing listening at the
+/// project's own endpoint reads as a runtime that is not running (spec 11, section 6.8.0a).
 fn send_control_request_value(
-    target: &ControlTarget,
+    target: &ClientTarget,
     request: &JsonValue,
 ) -> anyhow::Result<JsonValue> {
-    socket_client::request(&target.endpoint, request).map_err(|error| {
-        match error.downcast_ref::<ConnectFailed>() {
-            Some(failed) => anyhow::anyhow!(target.connect_error(&failed.error)),
-            None => error,
-        }
-    })
+    Ok(target.open()?.send(request)?)
 }

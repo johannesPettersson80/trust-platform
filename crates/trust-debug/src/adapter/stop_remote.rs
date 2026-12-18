@@ -25,6 +25,8 @@ pub struct RemoteStopPoller {
 pub struct RemoteStopPollerConfig {
     pub endpoint: RemoteEndpoint,
     pub token: Option<String>,
+    /// The certificate sum by which the session trusts a `tls://` runtime, when it was given one.
+    pub cert_sha256: Option<String>,
     pub stop_gate: StopGate,
     pub pause_expected: Arc<AtomicBool>,
     pub writer: Arc<Mutex<BufWriter<std::io::Stdout>>>,
@@ -42,11 +44,14 @@ impl RemoteStopPoller {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
         let handle = thread::spawn(move || {
-            let mut session =
-                match RemoteSession::connect(config.endpoint.clone(), config.token.clone()) {
-                    Ok(session) => session,
-                    Err(_) => return,
-                };
+            let mut session = match RemoteSession::open(
+                config.endpoint.clone(),
+                config.token.clone(),
+                config.cert_sha256.clone(),
+            ) {
+                Ok(session) => session,
+                Err(_) => return,
+            };
             while !stop_flag.load(Ordering::Relaxed) {
                 if let Ok((stops, logs)) = session.debug_stops() {
                     // A logpoint's messages, which stop nothing (specification 11 §6.13.2).

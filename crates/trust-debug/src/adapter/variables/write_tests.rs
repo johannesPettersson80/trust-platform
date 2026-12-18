@@ -81,7 +81,8 @@ fn fake_runtime(mut answer: Answer) -> (SocketAddr, Received, thread::JoinHandle
 fn attached(addr: SocketAddr) -> DebugAdapter {
     let mut adapter = DebugAdapter::new(DebugSession::new());
     adapter.remote_session = Some(
-        RemoteSession::connect(RemoteEndpoint::Tcp(addr), None).expect("the session connects"),
+        RemoteSession::connect(RemoteEndpoint::Tcp(addr.to_string()), None)
+            .expect("the session connects"),
     );
     adapter
 }

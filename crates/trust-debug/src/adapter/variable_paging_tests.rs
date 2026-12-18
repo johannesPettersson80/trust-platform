@@ -99,7 +99,7 @@ fn the_adapter_passes_vs_codes_paging_through() {
     let mut adapter = DebugAdapter::new(DebugSession::new());
     adapter.remote_session = Some(
         super::super::remote::RemoteSession::connect(
-            super::super::remote::RemoteEndpoint::Tcp(addr),
+            super::super::remote::RemoteEndpoint::Tcp(addr.to_string()),
             None,
         )
         .expect("the adapter connects to the fake runtime"),

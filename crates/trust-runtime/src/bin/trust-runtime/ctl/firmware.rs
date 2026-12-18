@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use trust_runtime_client::ControlClient;
 
 use super::install::{begin, connect, free_upload, send_parts, step_failed};
-use super::ResolvedControlTarget;
+use super::ClientTarget;
 
 /// The wait for the reply to `firmware.install`: the chip checks the image in the pass that reads
 /// the request, then commits its first bytes and its selection in a few passes (specification 34
@@ -62,20 +62,15 @@ impl Firmware {
 
 /// Updates the firmware of the chip at `target` to the image in the file `image`, and waits up to
 /// `wait` for the chip to run it.
-pub(super) fn run(
-    target: &ResolvedControlTarget,
-    image: &Path,
-    wait: Duration,
-) -> anyhow::Result<()> {
+pub(super) fn run(target: &ClientTarget, image: &Path, wait: Duration) -> anyhow::Result<()> {
     let bytes = std::fs::read(image).map_err(|error| {
         anyhow!(
             "cannot read the firmware image {}: {error}",
             image.display()
         )
     })?;
-    let token = target.auth_token.as_deref();
     let report = update(
-        || connect(&target.endpoint, token),
+        || connect(target),
         &bytes,
         wait,
         RECONNECT_POLL,

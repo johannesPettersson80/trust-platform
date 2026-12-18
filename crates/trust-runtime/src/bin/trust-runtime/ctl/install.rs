@@ -10,15 +10,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
 use serde_json::{json, Value};
-use trust_runtime::control::ControlEndpoint;
 pub(super) use trust_runtime::deployment::install::{begin, free_upload, send_parts, step_failed};
 use trust_runtime::deployment::install::{program, Installed, INSTALL_REPLY_TIMEOUT};
-use trust_runtime_client::{ControlClient, ControlEndpoint as ClientEndpoint};
+use trust_runtime_client::ControlClient;
 
-use super::{
-    connect_shared, CtlEndpoint, ResolvedControlTarget, CONTROL_CONNECT_TIMEOUT,
-    CONTROL_IO_TIMEOUT, MAX_CONTROL_RESPONSE_BYTES, NETWORK_IO_TIMEOUT, SERIAL_IO_TIMEOUT,
-};
+use super::ClientTarget;
 
 /// How long `--restart` waits for the program to run (specification 11, 6.8.1).
 const RUNNING_WAIT: Duration = Duration::from_secs(10);
@@ -83,14 +79,14 @@ impl InstallReport {
 /// installs a program that breaks bindings of the runtime's HMI, and prints them. With `restart`,
 /// `cold` or `warm`, it then starts the program and waits until it runs.
 pub(super) fn run(
-    target: &ResolvedControlTarget,
+    target: &ClientTarget,
     container: &Path,
     restart: Option<&str>,
     accept_broken_bindings: bool,
 ) -> anyhow::Result<()> {
     let bytes = std::fs::read(container)
         .map_err(|error| anyhow!("cannot read the container {}: {error}", container.display()))?;
-    let (mut client, reply_wait) = connect(&target.endpoint, target.auth_token.as_deref())?;
+    let (mut client, reply_wait) = connect(target)?;
     let waits = Waits {
         reply: reply_wait,
         install: INSTALL_REPLY_TIMEOUT,
@@ -102,57 +98,13 @@ pub(super) fn run(
     Ok(())
 }
 
-/// Connects the shared client to `endpoint`, with the waits that the endpoint has: on a socket of
-/// this computer a connection of 500 milliseconds and a reply of 750, on a chip's serial port a
-/// reply of 5 seconds, and on a chip's network a connection and a reply of 5 seconds each
-/// (specification 11, 6.8.1).
-pub(super) fn connect(
-    endpoint: &CtlEndpoint,
-    token: Option<&str>,
-) -> anyhow::Result<(ControlClient, Duration)> {
-    let (endpoint, connect_wait, reply_wait, cert_sha256) = match endpoint {
-        CtlEndpoint::Socket(ControlEndpoint::Tcp(address)) => (
-            ClientEndpoint::Tcp(address.to_string()),
-            CONTROL_CONNECT_TIMEOUT,
-            CONTROL_IO_TIMEOUT,
-            None,
-        ),
-        // The resolver turns a `tls://` endpoint into `CtlEndpoint::Tls`, so a socket of this
-        // computer is never one; it is reached as the client reaches any `tls://` endpoint.
-        CtlEndpoint::Socket(ControlEndpoint::Tls(address)) => (
-            ClientEndpoint::Tls(address.to_string()),
-            NETWORK_IO_TIMEOUT,
-            NETWORK_IO_TIMEOUT,
-            None,
-        ),
-        #[cfg(unix)]
-        CtlEndpoint::Socket(ControlEndpoint::Unix(path)) => (
-            ClientEndpoint::Unix(path.clone()),
-            CONTROL_CONNECT_TIMEOUT,
-            CONTROL_IO_TIMEOUT,
-            None,
-        ),
-        CtlEndpoint::Serial(serial) => (
-            serial.clone(),
-            CONTROL_CONNECT_TIMEOUT,
-            SERIAL_IO_TIMEOUT,
-            None,
-        ),
-        CtlEndpoint::Network(host) => (host.clone(), NETWORK_IO_TIMEOUT, NETWORK_IO_TIMEOUT, None),
-        CtlEndpoint::Tls {
-            endpoint,
-            cert_sha256,
-        } => (
-            endpoint.clone(),
-            NETWORK_IO_TIMEOUT,
-            NETWORK_IO_TIMEOUT,
-            cert_sha256.as_deref(),
-        ),
-    };
-    let client = connect_shared(&endpoint, token, connect_wait, cert_sha256)?
-        .with_response_limit(MAX_CONTROL_RESPONSE_BYTES);
-    client.set_timeout(reply_wait)?;
-    Ok((client, reply_wait))
+/// Opens the one control client's connection to `target`, with the waits of its endpoint: on a
+/// runtime's socket on this computer a connection of 500 milliseconds and a reply of 750, and on a
+/// chip's serial port, a computer elsewhere or a `tls://` endpoint 5 seconds each (specification
+/// 11, 6.8.1); gives the connection and its wait for a reply.
+pub(super) fn connect(target: &ClientTarget) -> anyhow::Result<(ControlClient, Duration)> {
+    let client = target.open()?;
+    Ok((client, target.endpoint.waits().1))
 }
 
 /// The steps of the install. When a step after `transfer.begin` fails, the upload is freed on the

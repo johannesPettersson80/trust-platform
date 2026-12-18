@@ -12,7 +12,7 @@ use super::{RemoteEndpoint, RemoteSession};
 /// connection; gives its endpoint.
 fn answering(answer: Vec<u8>, delay: Duration) -> (RemoteEndpoint, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
-    let endpoint = RemoteEndpoint::Tcp(listener.local_addr().expect("local address"));
+    let endpoint = RemoteEndpoint::Tcp(listener.local_addr().expect("local address").to_string());
     let server = std::thread::spawn(move || {
         let (stream, _) = listener.accept().expect("accept the request");
         let mut writer = stream.try_clone().expect("clone the connection");
@@ -58,7 +58,7 @@ fn a_runtime_that_does_not_answer_is_given_up_on() {
     // the debugger's own client, which had no wait: a runtime that took a request and never answered
     // held the debug session indefinitely.
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
-    let endpoint = RemoteEndpoint::Tcp(listener.local_addr().expect("local address"));
+    let endpoint = RemoteEndpoint::Tcp(listener.local_addr().expect("local address").to_string());
     let (release, released) = mpsc::channel::<()>();
     let server = std::thread::spawn(move || {
         let (stream, _) = listener.accept().expect("accept the request");

@@ -1,5 +1,6 @@
 use super::input::{handle_prompt_confirm, handle_prompt_key};
 use super::*;
+use crate::control::ControlEndpoint;
 use std::io::{BufRead, Write};
 
 use std::net::TcpListener;
@@ -81,8 +82,13 @@ fn scripted_client_with_token(
                 .expect("write scripted response");
         }
     });
-    let client = ControlClient::connect(ControlEndpoint::Tcp(address), token)
-        .expect("connect scripted client");
+    let target = crate::control::endpoint::ClientTarget {
+        endpoint: ControlEndpoint::Tcp(address).client_endpoint(),
+        auth_token: token.map(str::to_string),
+        cert_sha256: None,
+        local: None,
+    };
+    let client = client::connect_console(&target).expect("connect scripted client");
     (client, requests, server)
 }
 

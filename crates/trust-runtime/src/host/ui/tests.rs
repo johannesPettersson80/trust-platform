@@ -42,7 +42,7 @@ fn test_client() -> ControlClient {
         }
     });
 
-    ControlClient::connect(ControlEndpoint::Tcp(addr), None).expect("connect test client")
+    client::connect_to(crate::control::ControlEndpoint::Tcp(addr)).expect("connect test client")
 }
 
 fn sample_state() -> UiState {

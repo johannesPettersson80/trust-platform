@@ -27,6 +27,8 @@ pub struct RemoteIoPoller {
 pub struct RemoteIoPollerConfig {
     pub endpoint: RemoteEndpoint,
     pub token: Option<String>,
+    /// The certificate sum by which the session trusts a `tls://` runtime, when it was given one.
+    pub cert_sha256: Option<String>,
     pub writer: Arc<Mutex<BufWriter<std::io::Stdout>>>,
     pub logger: Option<Arc<Mutex<BufWriter<File>>>>,
     pub seq: Arc<AtomicU32>,
@@ -39,11 +41,14 @@ impl RemoteIoPoller {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
         let handle = thread::spawn(move || {
-            let mut session =
-                match RemoteSession::connect(config.endpoint.clone(), config.token.clone()) {
-                    Ok(session) => session,
-                    Err(_) => return,
-                };
+            let mut session = match RemoteSession::open(
+                config.endpoint.clone(),
+                config.token.clone(),
+                config.cert_sha256.clone(),
+            ) {
+                Ok(session) => session,
+                Err(_) => return,
+            };
             while !stop_flag.load(Ordering::Relaxed) {
                 if let Ok(body) = session.io_state()
                     && changed(&config.last_io_state, &body)

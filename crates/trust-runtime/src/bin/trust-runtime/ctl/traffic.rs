@@ -14,7 +14,7 @@ use trust_runtime_client::traffic;
 
 use super::install::{connect, step_failed};
 use super::record::now_utc_secs;
-use super::ResolvedControlTarget;
+use super::ClientTarget;
 
 /// Prints the traffic of the block whose link is `link`, of the runtime at `target`.
 ///
@@ -22,8 +22,8 @@ use super::ResolvedControlTarget;
 ///
 /// A request the runtime refuses, such as for a link that no TCP or UDP block has, and an answer
 /// that is not a part of the traffic.
-pub(super) fn run(target: &ResolvedControlTarget, link: &str) -> anyhow::Result<()> {
-    let (mut client, _) = connect(&target.endpoint, target.auth_token.as_deref())?;
+pub(super) fn run(target: &ClientTarget, link: &str) -> anyhow::Result<()> {
+    let (mut client, _) = connect(target)?;
     let mut after = None;
     loop {
         let part = traffic::read(&mut client, link, after)
@@ -52,12 +52,8 @@ pub(super) fn run(target: &ResolvedControlTarget, link: &str) -> anyhow::Result<
 /// A request the runtime refuses, such as for a link that no TCP or UDP block has, a part of the
 /// file that is not whole, a file with another length or SHA-256 than the runtime gave, and a file
 /// that cannot be written.
-pub(super) fn capture(
-    target: &ResolvedControlTarget,
-    link: &str,
-    out: Option<&Path>,
-) -> anyhow::Result<()> {
-    let (mut client, _) = connect(&target.endpoint, target.auth_token.as_deref())?;
+pub(super) fn capture(target: &ClientTarget, link: &str, out: Option<&Path>) -> anyhow::Result<()> {
+    let (mut client, _) = connect(target)?;
     let taken = traffic::capture(&mut client, link)
         .map_err(|error| step_failed(traffic::REQUEST, &error))?;
     let path = out.map_or_else(|| default_file(now_utc_secs()), Path::to_path_buf);
