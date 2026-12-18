@@ -1772,6 +1772,7 @@ version = "0.45.0"
 name = "trust-runtime-core"
 version = "0.45.0"
 dependencies = [
+ "allocator-api2",
  "critical-section",
  "ed25519-dalek",
  "indexmap",
@@ -1782,6 +1783,7 @@ dependencies = [
  "sha2",
  "smol_str",
  "thiserror",
+ "trust-platform-memory",
  "trust-plc-abi",
 ]
 

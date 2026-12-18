@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[package.metadata.cargo-machete]
+# The crate's host builds link the standard library's critical section, which no source names: the
+# program area's run takes it (see the dependency below).
+ignored = ["critical-section"]
+
 [lib]
 # The module a host instantiates (`cdylib`), and the library the crate's tests link (`rlib`).
 crate-type = ["cdylib", "rlib"]
@@ -21,6 +26,15 @@ trust-runtime-services.workspace = true
 # The kernel interface: the entries of a program's module (specification 44 §8.2, §8.3).
 trust-plc-abi.workspace = true
 smol_str.workspace = true
+
+# The critical section that a program's run in its program area takes (trust-platform-memory), for
+# every build but the module's, such as the crate's library and tests on a computer: the standard
+# library's. The module itself takes none: on `wasm32-unknown-unknown` without the atomics feature,
+# one thread without interrupts, the run needs no section (the same condition as `run.rs`'s), and
+# the section's functions would join the module's host interface (specification 44 NX-19).
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown", not(target_feature = "atomics"))))'.dependencies]
+critical-section = { version = "1.2.0", features = ["std"] }
+
 [lints.rust]
 # Only `src/abi.rs`, the host interface, allows unsafe code (xtask/config/full_map_policy.json).
 unsafe_code = "deny"

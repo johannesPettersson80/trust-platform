@@ -12,6 +12,7 @@ pub mod change;
 pub mod fault_place;
 mod functions;
 pub mod image;
+pub mod layout;
 pub mod library;
 mod literal;
 pub mod live;
@@ -23,6 +24,7 @@ pub mod retain;
 pub mod signature;
 mod start;
 pub mod stop;
+mod tables;
 pub mod tool;
 mod values;
 /// The checks of a program's WebAssembly module (specification 44 NX-18), which a WebAssembly

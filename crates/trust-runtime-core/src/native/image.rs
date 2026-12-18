@@ -457,7 +457,8 @@ pub enum ImageError {
     SignNotLast,
     /// A table's records do not fit its section.
     Table(SectionId),
-    /// A record names something outside its section, area or table.
+    /// A record names something outside its section, area or table, or takes the program past one
+    /// of the runtime's limits.
     Record {
         /// The record's section.
         section: SectionId,

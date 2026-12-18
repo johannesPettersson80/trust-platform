@@ -19,6 +19,9 @@ test-support = []
 wasm-module = ["dep:wasmparser"]
 
 [dependencies]
+# The tables of a program generation, kept in its run of the program area (specification 34
+# MEM-15, stage 1): allocator-api2's vector over the run's allocator, without the standard library.
+allocator-api2 = { version = "=0.3.1", default-features = false, features = ["alloc"] }
 crc32fast = { workspace = true, optional = true }
 # A chip's store of the wall clock's readings that a cycle trace records, one scan thread without
 # the standard library (specification 48 RU-59); the chip's platform provides the critical section.
@@ -40,11 +43,16 @@ thiserror.workspace = true
 trust-hir = { workspace = true, optional = true }
 # The interface of compiled programs, which the kernel fills and calls (specification 44 §8.2).
 trust-plc-abi = { workspace = true }
+# The program area and its runs, where a program generation's tables lie (specification 34 MEM-15).
+trust-platform-memory = { workspace = true }
 # The reader of a program's WebAssembly module, for its checks (feature `wasm-module`).
 wasmparser = { version = "0.228.0", default-features = false, optional = true }
 
 [dev-dependencies]
 crc32fast.workspace = true
+# The critical section of a computer, which a program's run in its program area takes
+# (trust-platform-memory): the tests link the standard library's, as the trust-runtime program does.
+critical-section = { version = "1.2.0", features = ["std"] }
 # Signs the test images of algorithm 3 (specification 44 §5.11): RustCrypto's FIPS 205, an
 # implementation independent of the kernel's own verification.
 slh-dsa = { version = "0.2.0", default-features = false }

@@ -14,7 +14,7 @@ use alloc::{boxed::Box, sync::Arc, vec::Vec};
 use core::{alloc::Layout, cell::RefCell, fmt, mem::MaybeUninit, ptr::NonNull};
 
 use allocator_api2::alloc::{AllocError, Allocator};
-use critical_section::Mutex;
+use critical_section::{CriticalSection, Mutex};
 
 /// The granule of a run: every block's length is a multiple of it, every block starts on it, and no
 /// type kept in a run is aligned more strictly.
@@ -23,6 +23,35 @@ pub const BLOCK: usize = 8;
 // The area is a span of `u64`s, so its base lies on a `BLOCK` boundary; each target's build asserts
 // it.
 const _: () = assert!(core::mem::align_of::<u64>() == BLOCK);
+
+/// Runs `f` in a critical section, which the area's bookkeeping takes: the platform's (the
+/// `critical-section` crate's) on a chip, a computer and any other WebAssembly target.
+/// `wasm32-unknown-unknown`, the target of the WebAssembly runtime's module, runs one thread and
+/// takes no interrupts, so every call there is already one, and the module needs no critical
+/// section of its own, whose functions would join its host interface (specification 44 NX-19).
+/// Stable Rust builds that target only without threads; a build with the atomics feature, which
+/// threads need, takes the platform's section.
+fn section<R>(f: impl FnOnce(CriticalSection<'_>) -> R) -> R {
+    #[cfg(all(
+        target_arch = "wasm32",
+        target_os = "unknown",
+        not(target_feature = "atomics")
+    ))]
+    {
+        // SAFETY: `wasm32-unknown-unknown` without the atomics feature runs a single thread and has
+        // no interrupts, so no other code runs until `f` returns: the whole call is a critical
+        // section.
+        f(unsafe { CriticalSection::new() })
+    }
+    #[cfg(not(all(
+        target_arch = "wasm32",
+        target_os = "unknown",
+        not(target_feature = "atomics")
+    )))]
+    {
+        critical_section::with(f)
+    }
+}
 
 /// The end of the area that a run lies at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,12 +171,12 @@ impl ProgramArea {
 
     /// The bytes that no run holds.
     pub fn available(&self) -> usize {
-        critical_section::with(|cs| self.capacity() - held(&self.slots.borrow_ref(cs)))
+        section(|cs| self.capacity() - held(&self.slots.borrow_ref(cs)))
     }
 
     /// The lengths of the runs at the low and at the high end, 0 for an end that holds none.
     pub fn runs(&self) -> [usize; 2] {
-        critical_section::with(|cs| {
+        section(|cs| {
             self.slots
                 .borrow_ref(cs)
                 .map(|slot| if slot.is_free() { 0 } else { slot.len })
@@ -163,7 +192,7 @@ impl ProgramArea {
     /// more bytes than the area has free.
     pub fn reserve(self: &Arc<Self>, bytes: usize) -> Result<Run, Refusal> {
         let needed = whole_blocks(bytes).unwrap_or(usize::MAX);
-        critical_section::with(|cs| {
+        section(|cs| {
             let mut slots = self.slots.borrow_ref_mut(cs);
             let end = if slots[0].is_free() {
                 End::Low
@@ -193,7 +222,7 @@ impl ProgramArea {
     /// the run at `end`; none when the run's owner is gone or the run has too few bytes left.
     fn take(&self, end: End, len: usize) -> Option<usize> {
         let capacity = self.capacity();
-        critical_section::with(|cs| {
+        section(|cs| {
             let mut slots = self.slots.borrow_ref_mut(cs);
             let slot = &mut slots[end.index()];
             if !slot.owned || len > slot.len - slot.next {
@@ -212,7 +241,7 @@ impl ProgramArea {
 
     /// Adds a handle's claim on the run at `end`, which a live handle or owner already holds.
     fn claim_handle(&self, end: End) {
-        critical_section::with(|cs| {
+        section(|cs| {
             let mut slots = self.slots.borrow_ref_mut(cs);
             let slot = &mut slots[end.index()];
             debug_assert!(!slot.is_free(), "a handle of a free run");
@@ -222,7 +251,7 @@ impl ProgramArea {
 
     /// Ends one claim on the run at `end`; the run is free when none is left.
     fn release(&self, end: End, claim: Claim) {
-        critical_section::with(|cs| {
+        section(|cs| {
             let mut slots = self.slots.borrow_ref_mut(cs);
             let slot = &mut slots[end.index()];
             let held = match claim {
@@ -239,7 +268,7 @@ impl ProgramArea {
 
     /// The bytes taken from the run at `end` so far.
     fn used(&self, end: End) -> usize {
-        critical_section::with(|cs| self.slots.borrow_ref(cs)[end.index()].next)
+        section(|cs| self.slots.borrow_ref(cs)[end.index()].next)
     }
 }
 
