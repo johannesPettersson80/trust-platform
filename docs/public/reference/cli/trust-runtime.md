@@ -34,6 +34,7 @@ them before `new` was added; the table below lists `new`.
 | [`comm`](#communication) | offline communication schema, configuration, discovery, topology, and symbol browsing |
 | [`plant`](#plant) | the plant configuration of a stopped project, for trusted local tools |
 | [`plcopen`](#plcopen) | PLCopen import/export/profile |
+| [`siemens`](#siemens) | Preview declared tasks, calls and I/O before migration |
 | [`registry`](#registry) | package registry workflows |
 | [`fleet`](#fleet) | offline fleet manifests and sibling runtimes |
 | [`setup`](#setup) | initialize system I/O config |
@@ -860,6 +861,18 @@ Current subcommands:
 - `profile`
 - `export`
 - `import`
+
+### Siemens
+
+```bash
+trust-runtime siemens plan --project examples/siemens_scl_v1 --json
+```
+
+`plan` reads a Structured Text project and lists the source profile,
+declared task intervals and priorities, call order and resolved I/O paths.
+Omit `--json` for text output. The example runs `P1` every 50 ms and
+binds `%IX0.0` and `%QX0.0`. Expect `incomplete` with `missing_target`
+when no target is assessed. The preview writes no files and contacts no device.
 
 ### Control
 
