@@ -1,0 +1,270 @@
+//! Simulator session ownership and Start/Stop (specification 25 §§5.1, 5.10 and 6.1).
+//! The editor forwards events in order, carrying the state between calls. A launch id
+//! identifies a Start before VS Code gives it a session id. No operation here waits
+//! for the editor, a runtime, a toolchain install or another event.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::connect::{classify, failure_json, SIMULATOR_STOPPED};
+use super::decode;
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+struct State {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    simulator_session_id: Option<String>,
+    starting: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stopping: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Args {
+    #[serde(default)]
+    state: State,
+    event: Event,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum Event {
+    Begin {
+        launch_id: String,
+    },
+    Ready {
+        launch_id: String,
+    },
+    Started {
+        session_id: String,
+        #[serde(default)]
+        request: String,
+        launch_id: Option<String>,
+        #[serde(default)]
+        existing: bool,
+    },
+    Ended {
+        session_id: String,
+    },
+    Observe {
+        launch_id: String,
+        command: Option<String>,
+        failure: Option<Value>,
+        #[serde(default)]
+        timed_out: bool,
+        #[serde(default)]
+        installing: bool,
+    },
+    Io {
+        launch_id: String,
+        failure: Option<Value>,
+    },
+    Stable {
+        launch_id: String,
+    },
+    Failed {
+        launch_id: String,
+        failure: Value,
+    },
+    Stop {
+        session_id: String,
+        simulator: bool,
+        present: bool,
+    },
+    Stopped {
+        session_id: String,
+        present: bool,
+        failure: Option<Value>,
+    },
+    SetFailure {
+        failure: Value,
+    },
+    ClearFailure,
+}
+
+pub(super) fn answer(argument: Value) -> Result<Value, String> {
+    let Args { mut state, event } = decode(argument)?;
+    let mut reply = state.apply(event);
+    reply["ok"] = json!(true);
+    reply["state"] = json!(state);
+    Ok(reply)
+}
+
+impl State {
+    fn apply(&mut self, event: Event) -> Value {
+        use Event::*;
+        match event {
+            Begin { launch_id } => {
+                if launch_id.trim().is_empty() || self.simulator_session_id.is_some() {
+                    return stale("The Simulator session changed during Start.");
+                }
+                self.launch_id = Some(launch_id);
+                self.starting = true;
+                self.failure = None;
+            }
+            Started {
+                session_id,
+                request,
+                launch_id,
+                existing,
+            } => {
+                // A manual launch has no marker. An extension reload may restore one
+                // already running. A late marked launch cannot claim an empty slot.
+                if request == "launch"
+                    && !session_id.trim().is_empty()
+                    && self.simulator_session_id.is_none()
+                    && (self.launch_id.is_none() && (existing || launch_id.is_none())
+                        || self.starting && self.launch_id == launch_id)
+                {
+                    self.simulator_session_id = Some(session_id);
+                    self.starting = false;
+                    self.failure = None;
+                }
+            }
+            Ended { session_id } => {
+                self.stopping.retain(|id| id != &session_id);
+                if self.simulator_session_id.as_ref() == Some(&session_id) {
+                    self.simulator_session_id = None;
+                }
+            }
+            Stop {
+                session_id,
+                simulator,
+                present,
+            } => return self.stop(session_id, simulator, present),
+            Stopped {
+                session_id,
+                present,
+                failure,
+            } => {
+                self.stopping.retain(|id| id != &session_id);
+                // The termination event, even after a rejected Stop, is the acknowledgement.
+                if !present {
+                    if self.simulator_session_id.as_ref() == Some(&session_id) {
+                        self.simulator_session_id = None;
+                    }
+                    return success("Runtime stopped.");
+                }
+                return failure.map_or_else(
+                    || stale("Runtime did not stop. Check the Structured Text debug session."),
+                    failed,
+                );
+            }
+            SetFailure { failure } => self.failure = Some(failure),
+            ClearFailure => self.failure = None,
+            Ready { ref launch_id }
+            | Observe { ref launch_id, .. }
+            | Io { ref launch_id, .. }
+            | Stable { ref launch_id }
+            | Failed { ref launch_id, .. }
+                if self.launch_id.as_ref() != Some(launch_id) =>
+            {
+                return stale("The Simulator session changed during Start.");
+            }
+            Ready { .. } => return json!({"operation":"launch"}),
+            Observe {
+                command,
+                failure,
+                timed_out,
+                installing,
+                ..
+            } => {
+                if let Some(id) = &self.simulator_session_id {
+                    return json!({"operation":"readIo","sessionId":id});
+                }
+                if !self.starting {
+                    return self.ended_during_start();
+                }
+                if let Some(failure) = failure {
+                    return self.fail(failure);
+                }
+                if command.as_deref() == Some("failed") {
+                    return self.fail(classify(
+                        "Start debugging did not launch a Simulator session.",
+                    ));
+                }
+                if timed_out && !installing {
+                    return self.fail(classify(
+                        "Timed out waiting for the Simulator debug session.",
+                    ));
+                }
+                return json!({"operation":"wait"});
+            }
+            Io { failure, .. } => {
+                if self.simulator_session_id.is_none() {
+                    return self.ended_during_start();
+                }
+                if let Some(failure) = failure {
+                    return self.fail(failure);
+                }
+                return json!({"operation":"stabilize"});
+            }
+            Stable { .. } => {
+                if self.simulator_session_id.is_none() {
+                    return self.ended_during_start();
+                }
+                self.launch_id = None;
+                self.failure = None;
+                return success("Simulator running.");
+            }
+            Failed { failure, .. } => return self.fail(failure),
+        }
+        json!({"operation":"none"})
+    }
+
+    fn stop(&mut self, id: String, simulator: bool, present: bool) -> Value {
+        let owns = self.simulator_session_id.as_ref() == Some(&id);
+        if simulator && (id.trim().is_empty() || !owns && self.simulator_session_id.is_some()) {
+            return stale("The Simulator session changed. Check the target.");
+        }
+        if simulator && !owns {
+            return success("Runtime stopped.");
+        }
+        if id.trim().is_empty() || !present {
+            return stale("The debug session changed. Check the target.");
+        }
+        if self.stopping.contains(&id) {
+            return stale(trust_devices::texts::controller::RUNTIME_BUSY);
+        }
+        if owns {
+            // Invalidate even a pending I/O reply before VS Code starts stopping.
+            self.launch_id = None;
+        }
+        self.stopping.push(id.clone());
+        json!({"operation":"stop","sessionId":id})
+    }
+
+    fn ended_during_start(&mut self) -> Value {
+        self.fail(failure_json("failed_spawn", SIMULATOR_STOPPED, None, None))
+    }
+
+    fn fail(&mut self, failure: Value) -> Value {
+        self.launch_id = None;
+        self.starting = false;
+        self.failure = Some(failure.clone());
+        failed(failure)
+    }
+}
+
+fn success(message: &str) -> Value {
+    json!({"operation":"done","result":{"ok":true,"message":message}})
+}
+
+fn failed(failure: Value) -> Value {
+    json!({"operation":"done","result":{"ok":false,"failure":failure}})
+}
+
+fn stale(message: &str) -> Value {
+    failed(failure_json("stale_runtime", message, None, None))
+}
+
+#[cfg(test)]
+mod tests;

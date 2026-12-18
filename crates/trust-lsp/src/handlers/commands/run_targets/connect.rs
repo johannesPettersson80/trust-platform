@@ -51,7 +51,7 @@ const NO_SESSION: &str = "No active Structured Text debug session.";
 pub(in crate::handlers::commands) const CONNECTION_LOST: &str =
     "Live Values lost connection to the runtime. Restart or reconnect the runtime, then retry.";
 /// What a simulator Start says when its debug session ends while it settles.
-const SIMULATOR_STOPPED: &str =
+pub(super) const SIMULATOR_STOPPED: &str =
     "Simulator stopped during startup. Check the runtime port or target settings.";
 /// The words of a connection that failed under an I/O state request, in lower case.
 const TRANSPORT_WORDS: [&str; 14] = [
@@ -299,7 +299,7 @@ fn not_reachable(endpoint: &str) -> String {
 }
 
 /// The kind of the failure that `detail` names, with the extension's message for it.
-fn classify(detail: &str) -> Value {
+pub(super) fn classify(detail: &str) -> Value {
     let lower = detail.to_lowercase();
     let has = |needle: &str| lower.contains(needle);
     let (kind, message) = if has("enoent")

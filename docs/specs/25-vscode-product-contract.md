@@ -2588,6 +2588,14 @@ session or wait for other sessions to end. A changed target invalidates a
 pending action. An external controller keeps its normal authorization,
 identity recheck and confirmation before stopping the program.
 
+The extension forwards launch, session, I/O and termination events in order to
+`trust-lsp.runTargets` with the `simulatorLifecycle` action. Rust decides which
+session owns the Simulator, whether a pending launch is still current, and
+which session a Stop may end. The extension holds the VS Code session handles
+and carries out the returned operation. These decisions require no runtime
+read. A pending launch, I/O operation or status refresh cannot hold up the
+delivery of a Stop event.
+
 A background refresh cannot replace a pending lifecycle update or overwrite
 a newer state. A failed read reports the error and retries on the next tick
 while the target remains active. A stopped session stays stopped until the

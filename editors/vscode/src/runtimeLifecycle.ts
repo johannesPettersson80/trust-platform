@@ -9,13 +9,13 @@ import { resolveProjectConnection, resolveRuntimeConnection } from "./runtimeCon
 import {
   classifyIoStateFailure,
   classifyRuntimeStartFailure,
-  classifyStartSessionEnded,
   type NetworkCanvasRuntimeFailure as RuntimeStartFailure,
   type NetworkCanvasRuntimeFailureKind as RuntimeStartFailureKind,
 } from "./networkCanvas/runtimeFailures";
 import { runtimeStatusPayload } from "./io-panel/status";
 import type { IoState, RuntimeStatusPayload } from "./io-panel/types";
 import { projectRequest } from "./projectRequest";
+import { SimulatorLifecycle, type SimulatorDirective } from "./simulatorLifecycle";
 import { runningToolchainCheck } from "./toolchain";
 import { toModelSnapshot } from "./trustHomeModel";
 
@@ -115,13 +115,21 @@ export class OnlineStatusReport {
   }
 }
 
-// startDebugging returns a boolean. Correlate its configuration with the session VS Code later supplies.
-type SimulatorLaunch = { readonly id: string; session?: vscode.DebugSession };
+function transportFailure(error: unknown): RuntimeLifecycleResult {
+  return { ok: false, failure: { kind: "request_failed", message: String(error) } };
+}
+
+function outcome(reply: SimulatorDirective): RuntimeLifecycleResult {
+  if (reply.operation !== "done") throw new Error("Missing lifecycle result.");
+  return reply.result;
+}
 
 class RuntimeLifecycleService {
   private readonly sessions = new Map<string, vscode.DebugSession>();
-  private simulator?: vscode.DebugSession;
-  private launch?: SimulatorLaunch;
+  private readonly lifecycle = new SimulatorLifecycle(
+    () => this.emitChanged(),
+    (error) => debugChannel().appendLine(error)
+  );
   private readonly changeEmitter = new vscode.EventEmitter<void>();
   private readonly ioStateChangeEmitter = new vscode.EventEmitter<IoState>();
   private registered = false;
@@ -130,8 +138,6 @@ class RuntimeLifecycleService {
     const session = this.getStructuredTextSession();
     return session ? this.ioStates.get(structuredTextSessionKey(session))?.state ?? EMPTY_IO_STATE : EMPTY_IO_STATE;
   }
-  private starting = false;
-  private failure: RuntimeStartFailure | undefined;
 
   readonly onDidChange = this.changeEmitter.event;
   readonly onDidIoStateChange = this.ioStateChangeEmitter.event;
@@ -141,11 +147,12 @@ class RuntimeLifecycleService {
       return;
     }
     this.registered = true;
+    context.subscriptions.push(this.lifecycle);
 
     const activeSession = vscode.debug.activeDebugSession;
     if (activeSession && activeSession.type === DEBUG_TYPE) {
       this.trackStructuredTextSession(activeSession);
-      this.trackLaunch(activeSession);
+      this.started(activeSession, true);
     }
 
     context.subscriptions.push(
@@ -170,12 +177,8 @@ class RuntimeLifecycleService {
           return;
         }
         this.trackStructuredTextSession(session);
-        this.trackLaunch(session);
-        if (!this.launch || this.launch.session?.id === session.id) {
-          this.failure = undefined;
-          this.starting = false;
-        }
-        void this.requestIoState();
+        this.started(session);
+        void this.requestIoState({ session });
         this.emitChanged();
       })
     );
@@ -186,12 +189,7 @@ class RuntimeLifecycleService {
           return;
         }
         this.untrackStructuredTextSession(session);
-        if (this.simulator?.id === session.id) {
-          this.simulator = undefined;
-        }
-        if (!this.getStructuredTextSession()) {
-          this.ioStates.clear();
-        }
+        this.lifecycle.notify({ kind: "ended", sessionId: session.id });
         this.emitChanged();
       })
     );
@@ -247,19 +245,17 @@ class RuntimeLifecycleService {
     context.subscriptions.push({ dispose: () => clearInterval(timer) });
   }
 
-  private trackLaunch(session: vscode.DebugSession): void {
-    if (session.configuration.request !== "launch") return;
-    if (this.launch) {
-      if (this.launch.session || session.configuration.simulatorLaunchId !== this.launch.id) return;
-      this.launch.session = session;
-    } else if (this.simulator) {
-      return;
-    }
-    this.simulator = session;
+  private started(session: vscode.DebugSession, existing = false): void {
+    const { request, simulatorLaunchId } = session.configuration;
+    this.lifecycle.notify({
+      kind: "started", sessionId: session.id, request, existing,
+      launchId: typeof simulatorLaunchId === "string" ? simulatorLaunchId : undefined,
+    });
   }
 
   getSimulatorSession(): vscode.DebugSession | undefined {
-    return this.simulator;
+    const id = this.lifecycle.current().simulatorSessionId;
+    return id ? this.sessions.get(id) : undefined;
   }
 
   getStructuredTextSession(): vscode.DebugSession | undefined {
@@ -297,18 +293,20 @@ class RuntimeLifecycleService {
   }
 
   async snapshot(): Promise<RuntimeLifecycleSnapshot> {
+    await this.lifecycle.idle();
     const session = this.getStructuredTextSession();
+    const state = this.lifecycle.current();
     return {
       sessionId: session?.id,
-      simulatorSessionId: this.simulator?.id,
+      simulatorSessionId: state.simulatorSessionId,
       sessionEndpoint: session?.configuration.endpoint,
       status: await runtimeStatusPayload({
         runtimeConfigTarget: () => this.runtimeConfigTarget(),
         getStructuredTextSession: () => session,
       }),
       ioState: this.lastIoState,
-      starting: this.starting,
-      failure: this.failure,
+      starting: state.starting ?? false,
+      failure: state.failure,
     };
   }
 
@@ -442,89 +440,51 @@ class RuntimeLifecycleService {
   // The lifecycle's last failure, such as the one of a runtime that answered Connect but keeps debugging disabled. The
   // language server decides what it means for a target (`trust-lsp.runTargets`).
   lifecycleFailure(): RuntimeStartFailure | undefined {
-    return this.failure;
+    return this.lifecycle.current().failure;
   }
 
   async startLocalSimulator(): Promise<RuntimeLifecycleResult> {
-    const launch: SimulatorLaunch = { id: randomUUID() };
-    this.launch = launch;
-    // An explicit Stop or a newer Start ends this observation, including a late I/O response.
-    const superseded = (): RuntimeLifecycleResult => ({
-      ok: false,
-      failure: { kind: "stale_runtime", message: "The Simulator session changed during Start." },
-    });
-    this.starting = true;
-    this.failure = undefined;
-    this.emitChanged();
+    const launchId = randomUUID();
     try {
-      await this.setRuntimeMode("simulate");
-      if (this.launch !== launch) return superseded();
-      const session = await this.waitForStructuredTextSessionOrCommand(
-        launch,
-        vscode.commands.executeCommand<boolean>("trust-lsp.debug.start", undefined, launch.id),
-        SIMULATOR_LAUNCH_TIMEOUT_MS
-      );
-      if (this.launch !== launch) return superseded();
-      const ioStateResult = await this.requestIoState({ session });
-      if (this.launch !== launch) return superseded();
-      if (!ioStateResult.ok) {
-        this.starting = false;
-        this.failure = ioStateResult.failure;
-        this.emitChanged();
-        return ioStateResult;
+      let reply = await this.lifecycle.send({ kind: "begin", launchId });
+      if (reply.operation === "none") {
+        await this.setRuntimeMode("simulate");
+        reply = await this.lifecycle.send({ kind: "ready", launchId });
       }
-      const present = await this.waitForSessionStillPresent(session, SESSION_START_STABILITY_MS);
-      if (this.launch !== launch) return superseded();
-      if (!present) {
-        const failure = await classifyStartSessionEnded();
-        if (this.launch !== launch) return superseded();
-        this.starting = false;
-        this.failure = failure;
-        this.emitChanged();
-        return { ok: false, failure };
+      if (reply.operation === "launch") {
+        reply = await this.waitForStructuredTextSessionOrCommand(
+          launchId, vscode.commands.executeCommand<boolean>("trust-lsp.debug.start", undefined, launchId)
+        );
       }
-      this.starting = false;
-      this.failure = undefined;
-      this.emitChanged();
-      return { ok: true, message: "Simulator running." };
-    } catch (err) {
-      if (this.launch !== launch) return superseded();
-      const failure = await classifyRuntimeStartFailure(err);
-      if (this.launch !== launch) return superseded();
-      this.starting = false;
-      this.failure = failure;
-      debugChannel().appendLine(
-        `Simulator start failed: ${this.failure.message}`
-      );
-      this.emitChanged();
-      return { ok: false, failure: this.failure };
-    } finally {
-      if (this.launch === launch) this.launch = undefined;
+      if (reply.operation === "readIo") {
+        const session = this.sessions.get(reply.sessionId);
+        const io = session ? await this.requestIoState({ session }) : undefined;
+        reply = await this.lifecycle.send({ kind: "io", launchId, failure: io && !io.ok ? io.failure : undefined });
+      }
+      if (reply.operation === "stabilize") {
+        await delay(SESSION_START_STABILITY_MS);
+        reply = await this.lifecycle.send({ kind: "stable", launchId });
+      }
+      return outcome(reply);
+    } catch (error) {
+      const failure = await classifyRuntimeStartFailure(error);
+      return this.lifecycle.send({ kind: "failed", launchId, failure }).then(outcome, transportFailure);
     }
   }
 
-  /** The controller bar authorizes Stop in Rust. Route it only to the launch handle it was drawn for. */
-  async stopSimulatorSession(sessionId: string): Promise<RuntimeLifecycleResult> {
-    if (!sessionId || (this.simulator && sessionId !== this.simulator.id)) {
-      return { ok: false, failure: { kind: "stale_runtime", message: "The Simulator session changed. Check the target." } };
-    }
-    if (!this.simulator) return { ok: true, message: "Runtime stopped." };
-    return this.stopSession(this.simulator);
+  stopSimulatorSession(sessionId: string): Promise<RuntimeLifecycleResult> {
+    return this.stopSession(sessionId, true);
   }
 
   /** End the exact session named by the language server when the user changes targets. */
-  async stopSessionById(id: string): Promise<RuntimeLifecycleResult> {
-    const session = this.sessions.get(id);
-    if (!id || !session) {
-      return { ok: false, failure: { kind: "stale_runtime", message: "The debug session changed. Check the target." } };
-    }
-    return this.stopSession(session);
+  stopSessionById(id: string): Promise<RuntimeLifecycleResult> {
+    return this.stopSession(id, false);
   }
 
   async stopRuntime(): Promise<RuntimeLifecycleResult> {
     const activeSession = this.getStructuredTextSession();
     if (activeSession) {
-      return this.stopSession(activeSession);
+      return this.stopSessionById(activeSession.id);
     }
 
     // What Stop does without a session is the language server's (`trust-lsp.runTargets`, action `stop`, specification
@@ -548,26 +508,27 @@ class RuntimeLifecycleService {
       this.emitChanged();
       return { ok: true, message: answer.message };
     }
-    return this.markStopped(answer.message);
+    this.clearFailure();
+    return { ok: true, message: answer.message };
   }
 
-  /** The command waits for the matching termination event. Another session may be active throughout. */
-  private async stopSession(session: vscode.DebugSession): Promise<RuntimeLifecycleResult> {
-    const id = structuredTextSessionKey(session);
-    if (this.launch?.session?.id === id) this.launch = undefined;
+  /** Stop and its termination callback are separate events. Never queue a debug command
+   * behind the event it must deliver, or substitute another session for the one Rust named. */
+  private async stopSession(sessionId: string, simulator: boolean): Promise<RuntimeLifecycleResult> {
     try {
-      await vscode.commands.executeCommand("trust-lsp.debug.stop", id);
-    } catch (err) {
-      if (this.sessions.has(id)) return { ok: false, failure: await classifyRuntimeStartFailure(err) };
+      const reply = await this.lifecycle.send({ kind: "stop", sessionId, simulator, present: this.sessions.has(sessionId) });
+      if (reply.operation !== "stop") return outcome(reply);
+      const id = reply.sessionId;
+      let failure: RuntimeStartFailure | undefined;
+      try {
+        await vscode.commands.executeCommand("trust-lsp.debug.stop", id);
+      } catch (err) {
+        failure = await classifyRuntimeStartFailure(err);
+      }
+      return outcome(await this.lifecycle.send({ kind: "stopped", sessionId: id, present: this.sessions.has(id), failure }));
+    } catch (error) {
+      return transportFailure(error);
     }
-    if (this.sessions.has(id)) {
-      return {
-        ok: false,
-        failure: { kind: "stale_runtime", message: "Runtime did not stop. Check the Structured Text debug session." },
-      };
-    }
-    // The termination event already published the new state. Do not clear the state of a subsequent launch.
-    return { ok: true, message: "Runtime stopped." };
   }
 
   // Connect changes nothing until it succeeds (specification 25, section 5.1): the runtime must be
@@ -597,7 +558,7 @@ class RuntimeLifecycleService {
     const endpoint = connection.endpoint.trim();
     if (answer.outcome === "debugDisabled") {
       // The runtime answered, so it is the target; Live Values says why it has no session.
-      this.failure = answer.failure;
+      this.lifecycle.notify({ kind: "setFailure", failure: answer.failure });
       await this.useConnectedRuntime(endpoint, connection.followsProject);
       return { ok: true, message: answer.failure.message };
     }
@@ -675,75 +636,33 @@ class RuntimeLifecycleService {
     this.emitChanged();
   }
 
+  /** Observe the VS Code command without waiting on it. The launch event can arrive before
+   * startDebugging settles, and a first toolchain installation has its own clock (§5.10). */
   private async waitForStructuredTextSessionOrCommand(
-    launch: SimulatorLaunch,
-    command: Thenable<boolean>,
-    timeoutMs: number
-  ): Promise<vscode.DebugSession> {
-    type CommandOutcome =
-      | { readonly status: "pending" }
-      | { readonly status: "resolved"; readonly started: boolean }
-      | { readonly status: "rejected"; readonly error: unknown };
-    const commandOutcome: { current: CommandOutcome } = {
-      current: { status: "pending" },
-    };
+    launchId: string,
+    command: Thenable<boolean>
+  ): Promise<SimulatorDirective> {
+    let status = "pending";
+    let failure: RuntimeStartFailure | undefined;
     void Promise.resolve(command).then(
-      (started) => {
-        commandOutcome.current = { status: "resolved", started };
-      },
-      (error: unknown) => {
-        commandOutcome.current = { status: "rejected", error };
-      }
+      (started) => { status = started ? "started" : "failed"; },
+      async (error: unknown) => { failure = await classifyRuntimeStartFailure(error); }
     );
-
     let startedAt = Date.now();
-    while (Date.now() - startedAt < timeoutMs) {
-      const session = launch.session;
-      if (session) {
-        return session;
-      }
-      if (this.launch !== launch) throw new vscode.CancellationError();
-      const outcome = commandOutcome.current;
-      if (outcome.status === "rejected") {
-        throw outcome.error;
-      }
-      if (outcome.status === "resolved" && !outcome.started) {
-        throw new Error("Start debugging did not launch a Simulator session.");
-      }
-      // A launch checks the toolchain, and installs it on the first build, before its session
-      // starts (specification 44 §4.6); the wait counts from the end of that, so that an install
-      // longer than the wait fails no Start (specification 25 §5.10).
-      const toolchainCheck = runningToolchainCheck();
-      if (toolchainCheck) {
-        await toolchainCheck.catch(() => false);
+    for (;;) {
+      const install = runningToolchainCheck();
+      const reply = await this.lifecycle.send({
+        kind: "observe", launchId, command: status, failure, installing: !!install,
+        timedOut: Date.now() - startedAt >= SIMULATOR_LAUNCH_TIMEOUT_MS,
+      });
+      if (reply.operation !== "wait") return reply;
+      if (install) {
+        await install.catch(() => false);
         startedAt = Date.now();
-        continue;
+      } else {
+        await delay(SESSION_WAIT_POLL_MS);
       }
-      await new Promise((resolve) => setTimeout(resolve, SESSION_WAIT_POLL_MS));
     }
-    const session = launch.session;
-    if (session) {
-      return session;
-    }
-    const outcome = commandOutcome.current;
-    if (outcome.status === "rejected") {
-      throw outcome.error;
-    }
-    if (outcome.status === "resolved" && !outcome.started) {
-      throw new Error("Start debugging did not launch a Simulator session.");
-    }
-    throw new Error("Timed out waiting for the Simulator debug session.");
-  }
-
-  private async waitForSessionStillPresent(session: vscode.DebugSession, timeoutMs: number): Promise<boolean> {
-    const startedAt = Date.now();
-    while (Date.now() - startedAt < timeoutMs) {
-      if (this.simulator?.id !== session.id) {
-        return false;
-      }
-      await new Promise((resolve) => setTimeout(resolve, SESSION_WAIT_POLL_MS));
-    }
-    return this.simulator?.id === session.id;
   }
 
   private trackStructuredTextSession(session: vscode.DebugSession): void {
@@ -757,18 +676,7 @@ class RuntimeLifecycleService {
 
   // A failure belongs to the target it was reported for; selecting another target forgets it.
   clearFailure(): void {
-    if (this.failure) {
-      this.failure = undefined;
-      this.emitChanged();
-    }
-  }
-
-  private markStopped(message: string): RuntimeLifecycleResult {
-    if (!this.getStructuredTextSession()) this.ioStates.clear();
-    this.starting = false;
-    this.failure = undefined;
-    this.emitChanged();
-    return { ok: true, message };
+    this.lifecycle.notify({ kind: "clearFailure" });
   }
 
   private emitChanged(): void {
