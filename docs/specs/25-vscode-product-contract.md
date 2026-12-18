@@ -68,7 +68,8 @@ package, or end-to-end evidence.
 - Commands whose intended route is another product surface MAY remain
   registered for internal invocation, but MUST be hidden from the command
   palette. This applies to opening Live Values, debug start/attach/
-  configuration/reload, and test execution.
+  configuration/reload, the warm and cold restarts of the side panel's title
+  menu (§6.1), and test execution.
 - The legacy Communication and ADS panel commands MUST be absent from command
   contributions, activation events, menus, and the package manifest as a
   whole. No visible editor-title, view-title, or view-item menu may expose
@@ -945,11 +946,12 @@ README that passes fails the check until it is taken off the list.
   collection, "Startup mode",
   https://docs.tia.siemens.cloud/r/simatic_s7_1500_et_200mp_manual_collection_itit_20/basic-information/automation-system/commissioning/operating-modes/startup-mode).
   A cold start, which also gives the RETAIN variables their initial values,
-  stays the explicit `restart cold` of `trust-runtime ctl`. Rust chooses the
-  mode, never the extension. Start and Resume need the Operator role and Stop
-  the Admin role, as the runtime's operation registry states (specification
-  11); below that role the action stays visible but disabled, and its reason
-  names the role needed and the role of the connection. A `process` runtime
+  is the side panel's `Cold Restart` (§6.1) and `trust-runtime ctl restart
+  cold`. Rust chooses the mode, never the extension. Start and Resume need the
+  Operator role and Stop the Admin role, as the runtime's operation registry
+  states (specification 11); below that role the action stays visible but
+  disabled, and its reason names the role needed and the role of the
+  connection. A `process` runtime
   keeps the rules above: one on another computer is never stopped from the
   panel, because nothing in the panel could start it again, and the Simulator
   and managed-local runtimes use their launchers.
@@ -2489,15 +2491,23 @@ stopped (§5.1; specification 34 STATE-08).
   STATE-02), the retained values are saved, and the runtime stays connected. Stop asks for
   confirmation, naming the target and that its outputs take their stop state.
 - `Restart`, in the language server's answer, offers `Warm restart` and `Cold restart`
-  (`restart`, mode `warm` or `cold`); the approved toolbar has no place for it, so the sidebar
-  does not draw it. Its restarts are
-  confirmed with what they reset: a warm restart gives every variable but RETAIN its initial
-  value, a cold restart every variable, RETAIN included. They are the restarts of IEC 61131-3 Ed.3
+  (`restart`, mode `warm` or `cold`). The toolbar keeps the places that the owner approved, and
+  the side panel's title menu (More Actions) holds the two restarts as `Warm Restart` and
+  `Cold Restart`, hidden from the Command Palette as §1.2 asks: CODESYS has Reset Warm and Reset
+  Cold in its Online menu, and TwinCAT 3 has Reset cold in its PLC menu, each after a question
+  (`docs/PRODUCT_DECISIONS.md`, 17 December 2026). Both are disabled while Restart is not
+  available. Restart keeps its two restarts then,
+  each disabled with Restart's reason, so that a restart chosen when the target can no longer be
+  restarted says why under the bar. Its restarts are confirmed with what they reset: a warm
+  restart gives every variable but RETAIN its initial value, a cold restart every variable,
+  RETAIN included. They are the restarts of IEC 61131-3 Ed.3
   §6.5.6.1 and correspond to CODESYS's "Reset Warm: All variables are reset, except RETAIN and
   PERSISTENT variables. Reset Cold: All variables are reset, except PERSISTENT variables."
   (https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_reset_application.html),
-  with the program started again. There is no Reset
-  Origin: no runtime request removes the installed program.
+  with the program started again. When the runtime accepts the request, the bar says
+  `Warm restart queued.` or `Cold restart queued.` A debugger hold delays the restart until
+  the held scan finishes (specification 11 §6.9). There is no Reset Origin: no runtime request
+  removes the installed program.
 - `Download` installs the saved project's program while the program is stopped, and
   `Online Change` changes the running program at a cycle boundary without stopping it
   (specification 34 §11.2 and §11.3). Both confirm the target and the project first, with
@@ -2525,6 +2535,9 @@ stopped (§5.1; specification 34 STATE-08).
   to Stop and Download.
 - `Debug` attaches a debug session to the running, paused or faulted program, through the
   connection; `End Debug` ends that session and keeps the connection and the program's state.
+  With VS Code's default settings, the editor gutter and Toggle Breakpoint (F9) set and clear
+  Structured Text breakpoints, including after attach (specification 13, Breakpoints). The
+  extension declares `structured-text` in `contributes.breakpoints`.
 
 | State (status words) | Start | Stop | Restart | Download | Online Change | Debug |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -1,6 +1,7 @@
 import * as assert from "assert";
 import * as fs from "fs";
 import * as path from "path";
+import * as vscode from "vscode";
 
 import type { SelectedRuntime } from "../../trustHomeModel";
 import {
@@ -22,6 +23,7 @@ import type { ControllerBar, ControllerControl } from "../../controllerBar";
 type MenuItem = { command?: string; when?: string; group?: string };
 type Pkg = {
   contributes?: {
+    breakpoints?: Array<{ language: string }>;
     commands?: Array<{ command?: string }>;
     menus?: { "editor/title"?: MenuItem[] };
     viewsContainers?: { activitybar?: Array<{ id?: string }> };
@@ -48,6 +50,17 @@ function loadSource(file: string): string {
 // crates/trust-lsp/src/handlers/commands/run_targets/ (selection_tests.rs, managed_tests.rs, connect_tests.rs). These tests
 // prove what the extension does with the answers.
 suite("truST sidebar — selected target", () => {
+  test("the editor accepts Structured Text breakpoints after attach with default settings (§6.1)", () => {
+    // Declaring the debugger alone leaves the gutter and F9 inactive before DAP sees a request.
+    const extension = vscode.extensions.getExtension("trust-platform.trust-lsp");
+    assert.ok(extension, "VS Code loaded the truST extension manifest");
+    const manifest = extension.packageJSON as Pkg;
+    assert.ok(
+      manifest.contributes?.breakpoints?.some((entry) => entry.language === "structured-text"),
+      "VS Code must allow ST breakpoints without debug.allowBreakpointsEverywhere"
+    );
+  });
+
   // Catches an attach session opened before the runtime and its token were checked.
   test("remote Connect is checked by the language server before an attach session opens", () => {
     const source = loadSource("runtimeLifecycle.ts");

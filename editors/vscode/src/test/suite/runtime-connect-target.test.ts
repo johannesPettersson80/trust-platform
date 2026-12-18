@@ -51,6 +51,8 @@ interface FakeRuntime {
   readonly hostPort: string;
   /** The kinds of the requests it was sent with the right token, in order. */
   readonly requests: string[];
+  /** The modes of the `restart` requests it was sent, in order. */
+  readonly restarts: string[];
   close(): Promise<void>;
 }
 
@@ -61,12 +63,19 @@ interface FakeRuntime {
  * (control-studio-runtime-protocol.md E1.3), `debug_enabled = false` as the example configures it unless `debugEnabled`
  * is set, and the `access` of the primary token (Admin, control.rs); `io.read` answers one published scan, as the shared
  * request pipeline does (`trust_runtime_services::live_values::io_requests`); `shutdown` is accepted and changes
- * nothing; any other request is unsupported.
+ * nothing, and so is `restart`, whose mode it records and which it answers `restart queued` as trust-runtime does; any
+ * other request is unsupported.
  */
 async function startFakeRuntime(options: { debugEnabled?: boolean } = {}): Promise<FakeRuntime> {
   const sockets = new Set<net.Socket>();
   const requests: string[] = [];
-  const answer = (request: { id?: number; type?: string; auth?: string }): Record<string, unknown> => {
+  const restarts: string[] = [];
+  const answer = (request: {
+    id?: number;
+    type?: string;
+    auth?: string;
+    params?: { mode?: string };
+  }): Record<string, unknown> => {
     const id = request.id ?? 0;
     if (request.auth !== TOKEN) {
       return request.auth === undefined
@@ -76,6 +85,10 @@ async function startFakeRuntime(options: { debugEnabled?: boolean } = {}): Promi
     requests.push(request.type ?? "");
     if (request.type === "shutdown") {
       return { id, ok: true, result: {} };
+    }
+    if (request.type === "restart") {
+      restarts.push(request.params?.mode ?? "");
+      return { id, ok: true, result: { status: "restart queued" } };
     }
     if (request.type === "io.read") {
       // Each value in the runtime's own text, which the language server shows as IEC text (specification 25 §4.3).
@@ -142,6 +155,7 @@ async function startFakeRuntime(options: { debugEnabled?: boolean } = {}): Promi
     endpoint: `tcp://127.0.0.1:${port}`,
     hostPort: `127.0.0.1:${port}`,
     requests,
+    restarts,
     close: async () => {
       sockets.forEach((socket) => socket.destroy());
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -424,6 +438,7 @@ interface SidebarState {
     readonly session?: BarControl;
     readonly start: BarControl;
     readonly stop: BarControl;
+    readonly restart: BarControl;
     readonly debug: BarControl;
     readonly next?: string;
   } | null;
@@ -437,6 +452,8 @@ function openSidebar(): {
   select(id: string): Promise<void>;
   control(id: string, revision?: number): Promise<void>;
   redraw(): Promise<void>;
+  /** Runs a command that the side panel registers, as its title menu runs it. */
+  command(id: string): Promise<void>;
   dispose(): void;
 } {
   const { registerTrustHome } = require("../../trustHomeView");
@@ -445,11 +462,15 @@ function openSidebar(): {
   const subscriptions: vscode.Disposable[] = [];
   const none = new vscode.Disposable(() => undefined);
   let provider: any;
+  const commands = new Map<string, () => unknown>();
   (vscode.window as any).registerWebviewViewProvider = (_id: string, value: unknown) => {
     provider = value;
     return none;
   };
-  (vscode.commands as any).registerCommand = () => none;
+  (vscode.commands as any).registerCommand = (id: string, handler: () => unknown) => {
+    commands.set(id, handler);
+    return none;
+  };
   try {
     registerTrustHome({
       subscriptions,
@@ -501,6 +522,11 @@ function openSidebar(): {
     control: async (id: string, controlRevision = states().pop()?.controlRevision) =>
       provider.onMessage({ type: "control", id, controlRevision }),
     redraw: async () => provider.onMessage({ type: "ready" }),
+    command: async (id: string) => {
+      const handler = commands.get(id);
+      assert.ok(handler, `the side panel registers ${id}`);
+      await handler();
+    },
     dispose: () => subscriptions.forEach((subscription) => subscription.dispose()),
   };
 }
@@ -1033,6 +1059,90 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     await waitFor("the captured attachment", () => stopped.length > 1);
     assert.ok(await selectRunTarget("another-controller"));
     assert.deepStrictEqual(stopped, ["canvas:captured-launch", "focused-attach", "captured-launch"]);
+  });
+
+  test("Warm Restart and Cold Restart of the side panel's title menu ask first and send their restart", async () => {
+    // Specification 25, section 6.1: the bar's Restart menu, `Warm restart` and `Cold restart`, is in the side panel's
+    // title menu, available exactly when the language server's Restart is, and each restart is confirmed with what it
+    // resets. Catches menu items that stay available on a target that cannot be restarted, a restart that says nothing
+    // when the target cannot be restarted, a restart sent without its confirmation or after its Cancel, and a Cold
+    // Restart sent as a warm one.
+    const config = getTrustConfiguration(folder.uri);
+    await config.update("runtime.mode", "online", vscode.ConfigurationTarget.WorkspaceFolder);
+    const available: boolean[] = [];
+    const lastAvailable = () => available[available.length - 1];
+    const executeCommand = vscode.commands.executeCommand;
+    (vscode.commands as any).executeCommand = (command: string, ...args: unknown[]) => {
+      if (command === "setContext" && args[0] === "trust-lsp.controller.restartAvailable") {
+        available.push(args[1] === true);
+      }
+      return executeCommand(command, ...args);
+    };
+    cleanups.push(() => {
+      (vscode.commands as any).executeCommand = executeCommand;
+    });
+    const sidebar = openSidebar();
+    cleanups.push(() => sidebar.dispose());
+    await waitFor("the project's runtime in the Target picker", async () =>
+      (await sidebar.pickerItems()).some((item) => item.id === PROJECT_ID));
+    await sidebar.select(PROJECT_ID);
+    // The context key is set when it changes; unset, the restarts are unavailable.
+    await waitFor("the restarts unavailable before Connect", () =>
+      sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID) && lastAvailable() !== true);
+    await sidebar.command("trust-lsp.controller.coldRestart");
+    assert.deepStrictEqual(fake.restarts, [], "a runtime that is not connected is not restarted");
+    assert.deepStrictEqual(
+      sidebar.states().reverse().find((state) => state.message)?.message,
+      { text: "Connect to the target first.", failed: true },
+      "the side panel says why the restart did not run",
+    );
+
+    await sidebar.control("connect");
+    await waitFor("the restarts available once connected", () =>
+      sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.restart.enabled) &&
+      lastAvailable() === true);
+    const asked: Array<{ readonly question: string; readonly actions: string[] }> = [];
+    let answer: string | undefined;
+    const showWarningMessage = vscode.window.showWarningMessage;
+    (vscode.window as any).showWarningMessage = async (question: string, options: unknown, ...actions: string[]) => {
+      asked.push({ question, actions });
+      assert.deepStrictEqual(options, { modal: true }, "the question is modal");
+      return answer;
+    };
+    cleanups.push(() => {
+      (vscode.window as any).showWarningMessage = showWarningMessage;
+    });
+
+    await sidebar.command("trust-lsp.controller.coldRestart");
+    assert.strictEqual(asked.length, 1, "Cold Restart asks");
+    assert.deepStrictEqual(asked[0].actions, ["Cold restart"]);
+    assert.ok(asked[0].question.includes(PROJECT_LABEL), `the question names the target: ${asked[0].question}`);
+    assert.ok(/RETAIN included/.test(asked[0].question), `the question says RETAIN is reset too: ${asked[0].question}`);
+    assert.deepStrictEqual(fake.restarts, [], "a cancelled Cold Restart sends nothing");
+
+    answer = "Cold restart";
+    await sidebar.command("trust-lsp.controller.coldRestart");
+    assert.deepStrictEqual(
+      sidebar.states().reverse().find((state) => state.message)?.message,
+      { text: "Cold restart queued.", failed: false },
+      "the reply acknowledges a queued cold restart",
+    );
+    answer = "Warm restart";
+    await sidebar.command("trust-lsp.controller.warmRestart");
+    assert.deepStrictEqual(
+      sidebar.states().reverse().find((state) => state.message)?.message,
+      { text: "Warm restart queued.", failed: false },
+      "the reply acknowledges a queued warm restart",
+    );
+    assert.deepStrictEqual(asked[2].actions, ["Warm restart"]);
+    assert.ok(
+      /RETAIN variables keep their values/.test(asked[2].question),
+      `the warm question says RETAIN keeps its values: ${asked[2].question}`,
+    );
+    assert.deepStrictEqual(fake.restarts, ["cold", "warm"], "each confirmed restart is sent once, in its mode");
+
+    await sidebar.control("disconnect");
+    await waitFor("the restarts unavailable after Disconnect", () => lastAvailable() === false);
   });
 
   test("a project runtime that stops outside VS Code is not running in the side panel", async () => {

@@ -38,7 +38,7 @@ type MenuItem = { command?: string; when?: string; group?: string };
 type Pkg = {
   activationEvents?: string[];
   contributes?: {
-    commands?: Array<{ command?: string; title?: string; category?: string }>;
+    commands?: Array<{ command?: string; title?: string; category?: string; enablement?: string }>;
     configuration?: unknown;
     languageModelTools?: Array<{ name?: string; displayName?: string }>;
     menus?: {
@@ -2675,6 +2675,32 @@ suite("Phase 8 — Compile (authoritative project validation)", () => {
       !String(newDiagram?.group || "").startsWith("navigation"),
       "New diagram must stay in the view-title overflow, not as an unexplained second icon"
     );
+  });
+
+  test("Warm Restart and Cold Restart stay in the truST view title's overflow, enabled only while Restart is", () => {
+    // Specification 25, sections 1.2 and 6.1: the approved toolbar keeps its places, and the bar's Restart menu is in
+    // the side panel's title menu, as CODESYS has its resets in its Online menu. Catches a restart drawn as a second
+    // view-title icon, one missing from the menu, one that stays enabled on a target that cannot be restarted, and a
+    // lifecycle action offered by the Command Palette, which is not its route.
+    const pkg = loadPackageJson();
+    const viewTitle = pkg.contributes?.menus?.["view/title"] ?? [];
+    for (const [command, title] of [
+      ["trust-lsp.controller.warmRestart", "Warm Restart"],
+      ["trust-lsp.controller.coldRestart", "Cold Restart"],
+    ]) {
+      const contribution = pkg.contributes?.commands?.find((entry) => entry.command === command);
+      assert.strictEqual(contribution?.title, title, `${command} is named ${title}`);
+      assert.strictEqual(contribution?.category, "truST", `${command} has the truST category`);
+      assert.ok(paletteHidden(pkg, command), `${command} is hidden from the Command Palette: its route is the side panel`);
+      assert.strictEqual(
+        contribution?.enablement,
+        "trust-lsp.controller.restartAvailable",
+        `${command} is enabled only while the language server's Restart is`,
+      );
+      const item = viewTitle.find((entry) => entry.command === command);
+      assert.strictEqual(item?.when, "view == trust.home", `${command} is in the truST view title`);
+      assert.ok(item && !String(item.group || "").startsWith("navigation"), `${command} stays in the overflow`);
+    }
   });
 
   test("native Settings contribution uses product-language setting keys and titles", () => {

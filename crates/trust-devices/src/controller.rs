@@ -748,27 +748,18 @@ fn stop(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Cont
 }
 
 fn restart(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Control {
-    let restart = Control::new("restart", texts::RESTART);
-    if facts.owner != Owner::Session && !(phase.live() && status.is_some()) {
-        return match phase.blocked() {
-            Some(reason) => restart.off(reason),
-            None => restart.off(texts::NOT_RUNNING),
-        };
-    }
-    if let Some(reason) = phase.blocked().or(process_runtime(facts, status)) {
-        return restart.off(reason);
-    }
-    if phase == Phase::NoProgram {
-        return restart.off(texts::NO_PROGRAM_INSTALLED);
-    }
-    let Some(status) = status else {
-        return restart.off(texts::WAIT_FOR_STATE);
-    };
+    // Its two restarts are in its menu also while they cannot run, each with the reason, so that
+    // a restart chosen from the side panel's title menu says why (specification 25 §6.1).
+    let restartable = restartable(facts, phase, status);
     let item = |id, label, mode, question: String| {
-        Control::new(id, label)
-            .sends("restart", Some(json!({ "mode": mode })))
-            .asks(question)
-            .within(status, texts::RESTARTING_THE_PROGRAM)
+        let item = Control::new(id, label);
+        match restartable {
+            Ok(status) => item
+                .sends("restart", Some(json!({ "mode": mode })))
+                .asks(question)
+                .within(status, texts::RESTARTING_THE_PROGRAM),
+            Err(reason) => item.off(reason),
+        }
     };
     let items = vec![
         item(
@@ -785,12 +776,30 @@ fn restart(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> C
         ),
     ];
     // The two restarts need the same role, so the menu is available exactly when its items are.
-    let mut restart = match items.iter().find_map(|item| item.reason.clone()) {
-        Some(reason) => restart.off(reason),
-        None => restart,
-    };
+    let mut restart = Control::new("restart", texts::RESTART);
+    if let Some(reason) = items.iter().find_map(|item| item.reason.clone()) {
+        restart = restart.off(reason);
+    }
     restart.items = items;
     restart
+}
+
+/// The state that a restart of the target starts from, or why no restart can run.
+fn restartable<'a>(
+    facts: &Facts<'_>,
+    phase: Phase,
+    status: Option<&'a RuntimeStatus>,
+) -> Result<&'a RuntimeStatus, &'static str> {
+    if facts.owner != Owner::Session && !(phase.live() && status.is_some()) {
+        return Err(phase.blocked().unwrap_or(texts::NOT_RUNNING));
+    }
+    if let Some(reason) = phase.blocked().or(process_runtime(facts, status)) {
+        return Err(reason);
+    }
+    if phase == Phase::NoProgram {
+        return Err(texts::NO_PROGRAM_INSTALLED);
+    }
+    status.ok_or(texts::WAIT_FOR_STATE)
 }
 
 fn download(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Control {

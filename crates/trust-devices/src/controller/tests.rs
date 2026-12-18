@@ -268,6 +268,26 @@ fn a_debugger_hold_leaves_resume_to_the_debug_toolbar() {
 }
 
 #[test]
+fn a_restart_accepted_during_a_debugger_hold_is_queued() {
+    // Catches a report that the program already restarted while the debugger still holds the
+    // scan (specification 11 §6.9, specification 25 §6.1).
+    let mut answer = status("paused", "admin");
+    answer["debug_hold"] = json!({ "reason": "breakpoint" });
+    let bar = bar(&Facts {
+        debugging: true,
+        ..session(&answer, installed())
+    });
+    for (id, message) in [
+        ("warmRestart", "Warm restart queued."),
+        ("coldRestart", "Cold restart queued."),
+    ] {
+        let control = bar.control(id).expect("restart menu item");
+        assert!(control.enabled);
+        assert_eq!(super::texts::done(control.id), message);
+    }
+}
+
+#[test]
 fn an_empty_store_points_to_download() {
     // Catches a Start offered with nothing installed, and a store that `program.active` reports
     // empty shown as a stopped program.
@@ -284,6 +304,39 @@ fn an_empty_store_points_to_download() {
     );
     assert!(bar.download.enabled && bar.download.primary);
     assert_eq!(bar.next, None, "the speed row says Download first");
+}
+
+#[test]
+fn a_restart_that_cannot_run_keeps_both_restarts_with_the_reason() {
+    // Catches a Warm Restart or Cold Restart of the side panel's title menu or the Command Palette
+    // that does nothing and says nothing while the target cannot be restarted (specification 25
+    // §6.1): Restart's menu keeps its two restarts, each disabled with Restart's reason and
+    // sending nothing.
+    let empty = status("stopped", "admin");
+    let cases = [
+        (
+            Facts {
+                connected: false,
+                status: None,
+                ..session(&Value::Null, Installed::Unknown)
+            },
+            "Connect to the target first.",
+        ),
+        (
+            session(&empty, Installed::Empty),
+            "No program is installed. Download one first.",
+        ),
+    ];
+    for (facts, expected) in &cases {
+        let bar = bar(facts);
+        assert_eq!(reason(&bar.restart), *expected);
+        let ids: Vec<_> = bar.restart.items.iter().map(|item| item.id).collect();
+        assert_eq!(ids, ["warmRestart", "coldRestart"]);
+        for item in &bar.restart.items {
+            assert_eq!(reason(item), *expected, "{} says why", item.id);
+            assert_eq!(item.request, None, "{} sends nothing", item.id);
+        }
+    }
 }
 
 #[test]
