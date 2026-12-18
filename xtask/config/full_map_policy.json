@@ -180,6 +180,14 @@
     },
     {
       "from": "trust-runtime",
+      "to": "trust-tia",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "runtime/engineering",
+      "rationale": "the full host projects checked application facts for Siemens migration (specification 53)"
+    },
+    {
+      "from": "trust-runtime",
       "to": "trust-plcopen",
       "kind": "normal",
       "status": "allowed",
@@ -1103,6 +1111,12 @@
       "rationale": "managed and remote runtime fleet command surface"
     },
     {
+      "name": "Siemens",
+      "class": "product",
+      "owner": "runtime",
+      "rationale": "Siemens application preview"
+    },
+    {
       "name": "Plcopen",
       "class": "product",
       "owner": "runtime",
@@ -1313,6 +1327,12 @@
       "class": "infrastructure",
       "owner": "runtime CLI",
       "rationale": "shared runtime lifecycle helper used by product command modules"
+    },
+    {
+      "name": "siemens",
+      "class": "product",
+      "owner": "runtime",
+      "rationale": "Siemens command"
     },
     {
       "name": "plcopen",
@@ -1567,6 +1587,12 @@
       "class": "product",
       "owner": "runtime/communication",
       "rationale": "OPC UA trust-store management subcommands"
+    },
+    {
+      "name": "SiemensAction",
+      "class": "product",
+      "owner": "runtime",
+      "rationale": "Siemens subcommands"
     },
     {
       "name": "PlcopenAction",

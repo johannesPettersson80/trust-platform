@@ -16,6 +16,7 @@ include!("cli/fleet.rs");
 include!("cli/ads.rs");
 include!("cli/setup.rs");
 include!("cli/plcopen.rs");
+include!("cli/siemens.rs");
 include!("cli/registry.rs");
 include!("cli/control.rs");
 include!("cli/firmware.rs");

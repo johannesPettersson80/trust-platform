@@ -10,6 +10,16 @@ This document defines the Siemens SCL v1 compatibility baseline for `trust-synta
   Siemens SCL authoring patterns
 - Example project: `examples/siemens_scl_v1/`
 
+## Inspect an application before migration
+
+Run `trust-runtime siemens plan --project examples/siemens_scl_v1 --json`
+from the repository root. The read-only preview reports the existing source
+profile, declared tasks, instance calls and resolved I/O. For this application
+`Cycle` calls `P1` at 50 ms intervals. Deployment overrides and Siemens
+target properties are outside this preview. Expect `incomplete` with
+`missing_target` even when the source checks pass. See
+[specification 53](../specs/53-siemens-scl-target.md) for the application format.
+
 ## Supported SCL Subset (v1)
 
 ### 1) `#`-prefixed local references

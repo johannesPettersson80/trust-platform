@@ -1,0 +1,17 @@
+{
+  "version": "1",
+  "source_hash": [91, 238, 180, 189, 116, 90, 47, 151, 57, 249, 5, 128, 135, 213, 20, 220, 164, 148, 27, 57, 157, 2, 252, 77, 136, 16, 211, 175, 0, 182, 141, 54],
+  "vendor_profile": "siemens",
+  "conversion_profile": "iec",
+  "configuration": "SiemensDemo",
+  "resource": "SiemensRes",
+  "instances": [{"name": "P1", "program": "Main"}],
+  "tasks": [
+    {"name": "Cycle", "interval_ns": 50000000, "priority": 1, "single": null, "programs": ["P1"], "blocks": []}
+  ],
+  "background": [],
+  "bindings": [
+    {"path": "P1.Pulse", "area": "input", "address": "%IX0.0", "byte": 0, "bit": 0},
+    {"path": "P1.CountNonZero", "area": "output", "address": "%QX0.0", "byte": 0, "bit": 0}
+  ]
+}
