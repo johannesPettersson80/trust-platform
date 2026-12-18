@@ -1371,24 +1371,24 @@ The requirements:
    change hands over the checkpoint writer and its log state, and the candidate captures into its own buffers.
 6. **Services with fixed capacities.** Each service works within its area and refuses with its stable error what is
    beyond it; it never takes memory from another area.
-   - The event store keeps at most its admitted number of events (specification 11, the runtime event store): the
-     newest complete events that fit both that number and a fixed number of bytes for their details, the oldest
-     dropped first, as a PLC's diagnostic buffer overwrites its oldest entries (owner, 17 December 2026, 17:15 UTC:
-     "do it as other vendors do it"). Its slots are reserved for the profile's maximum, and the diagnostics area has
-     room for the largest single event that the profile admits and for the storage that replacing the oldest entry
-     needs. When the largest valid event does not fit a profile, the limit is reported to the owner (ARCH-13) before
-     the profile is published.
-   - The debugger keeps its stops in a fixed number of slots and its logpoint messages in a fixed number of bytes,
-     the newest kept and the oldest overwritten; a message stays up to 1,024 bytes (specification 11 §6.13.2;
-     decision G).
-   - The control link writes a reply into the communication area's buffers in parts (PORT-05, MEM-13), and a chip's
-     reply capacity is the capacity of those buffers. A reply beyond it is refused as PORT-05 refuses one; the
-     request's execution, its audit and the reply held before keep PORT-05's rules.
-   - The communication area holds the control connection's and the network's own sockets, discovery (mDNS) and the
-     transfer session's working storage.
-   - The trace recorder records into the diagnostics area. A recording whose reservation exceeds the capacity left is
-     refused before it starts, naming both numbers, and a recording whose records exhaust its reservation ends
-     `memory_full` (specification 11, cycle traces; specification 48).
+    - The event store keeps at most its admitted number of events (specification 11, the runtime event store): the
+      newest complete events that fit both that number and a fixed number of bytes for their details, the oldest
+      dropped first, as a PLC's diagnostic buffer overwrites its oldest entries (owner, 17 December 2026, 17:15 UTC:
+      "do it as other vendors do it"). Its slots are reserved for the profile's maximum, and the diagnostics area has
+      room for the largest single event that the profile admits and for the storage that replacing the oldest entry
+      needs. When the largest valid event does not fit a profile, the limit is reported to the owner (ARCH-13) before
+      the profile is published.
+    - The debugger keeps its stops in a fixed number of slots and its logpoint messages in a fixed number of bytes,
+      the newest kept and the oldest overwritten; a message stays up to 1,024 bytes (specification 11 §6.13.2;
+      decision G).
+    - The control link writes a reply into the communication area's buffers in parts (PORT-05, MEM-13), and a chip's
+      reply capacity is the capacity of those buffers. A reply beyond it is refused as PORT-05 refuses one; the
+      request's execution, its audit and the reply held before keep PORT-05's rules.
+    - The communication area holds the control connection's and the network's own sockets, discovery (mDNS) and the
+      transfer session's working storage.
+    - The trace recorder records into the diagnostics area. A recording whose reservation exceeds the capacity left is
+      refused before it starts, naming both numbers, and a recording whose records exhaust its reservation ends
+      `memory_full` (specification 11, cycle traces; specification 48).
 7. **I/O area.** An install and a load compute the I/O area's largest simultaneous demand from the effective I/O
    configuration and the program's image sizes before they claim the drivers; an online change repeats it for the
    drivers it keeps and the candidate's image sizes. A refusal names the bytes required and available and leaves the
