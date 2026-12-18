@@ -1294,6 +1294,13 @@ cycle's output image with the trace's (specification 11 §6.8.1, `simulator.repl
         otherwise only ` in <POU>`, from the recorded program's symbols, which the trace keeps.
         A trace's fault keeps no detail, so its text leaves out the numbers that a fault's text
         such as `array index 9 out of bounds [1..4]` would hold.
+    - **A cycle that a library fault ended** (C.6, sites 1 and 2) is replayed without library code
+        (specification 52 RC-50): the replay applies the cycle's changes as recorded, the writes of
+        the exchanges before the fault among them, then raises the recorded fault where the runtime
+        raised it, at the cycle's exchange point, so that the cycle runs no task, and compares no image,
+        since the cycle reached neither the input sample nor the output sample (C.6). The report
+        names the fault from the trace's own tables, whatever the build: its library, its family, its
+        part and, for an instance, its block's type and its path (specification 44 NX-32).
     - **What was replayed.** The report names it, from the sources' hash and target of the trace and
         of the build (an image's build time makes every build's SHA-256 its own):
         - the same program: the same sources, built for the same target;
@@ -2036,13 +2043,18 @@ length in 2 bytes and its UTF-8 bytes; a string of `META` and `SYMS` is an offse
 |---|---|---|
 | 0 | 8 | Magic `TRSTT001` |
 | 8 | 4 | CRC-32 of bytes 12 to the end of the section table |
-| 12 | 2 | Format version, 1 |
+| 12 | 2 | Format version: 1, or 2 when the recorded image holds library code (specification 44 §8.11) |
 | 14 | 2 | Reserved, 0 |
 | 16 | 8 | Total length of the file |
 | 24 | 4 | Section count |
 | 28 | 4 | Reserved, 0 |
 | 32 | 8 | Offset of the section table |
 | 40 | 24 | Reserved, 0 |
+
+Version 2 differs from version 1 only in the sections `IFAMILIES`, `IKINDS` and `IINSTANCES` (C.2)
+and in the last word of a cycle's fault record (C.6). A reader of version 1 refuses a trace of
+version 2, so that it never takes a library fault for a statement's; a reader of version 2 reads
+both. A runtime writes version 1 for a program without library code.
 
 ### C.2 Sections
 
@@ -2066,6 +2078,7 @@ a trace whose header, section table or required section is damaged, and names wh
 | 3 | `SYMS` | yes | The located variables (C.4) |
 | 4 | `STAT` | yes | The start state (C.5) |
 | 104, 106 to 110 | `IAREAS`, `ITASKS`, `IIOBIND`, `ISYMBOLS`, `ITYPES`, `ISTRINGS` | yes | The recorded image's sections whose ids are 100 less (specification 44 §5.3), byte for byte |
+| 120 to 122 | `IFAMILIES`, `IKINDS`, `IINSTANCES` | in version 2 | The recorded image's sections 20 to 22 (specification 44 §8.11), byte for byte |
 | 5 | `CYCL` | no | One cycle (C.6), once for each, in order |
 
 ### C.3 `META`
@@ -2124,7 +2137,15 @@ kind 2 or 5 (C.6).
 | … | | The C changes. Each has its kind (1), its source (1), reserved (2), the length of its data (4), and its data, padded to a multiple of 8 |
 | … | | The input image: its length (4), reserved (4), its bytes, padded to a multiple of 8 |
 | … | | The output image: its length (4), reserved (4), its bytes, padded to a multiple of 8 |
-| … | 16 | When the cycle faulted: its fault record's code (4, specification 44 §8.6), POU id (4) and statement id (4); reserved (4) |
+| … | 16 | When the cycle faulted: its fault record's code (4, specification 44 §8.6), POU id (4) and statement id (4); in version 2 its site (4): 0 a scan's statement, 1 the exchange and 2 the operation of library code (specification 44 §8.11, NX-32), whose POU id is then the family's index in `IFAMILIES` and statement id the instance's number in its family (`0xFFFF_FFFF` for none), and whose code is 0, a fault from outside the program, for the watchdog's fault of an operation; in version 1 reserved (4), 0 |
+
+In version 2, a cycle that a library fault ended (site 1 or 2) has no activation and no wall-clock
+reading; it holds the changes from outside and the writes of the exchanges that came before the
+fault, and its input and output images are empty (length 0), since the cycle reached neither the
+input sample nor the output sample. A reader treats as damaged (C.2) a cycle of version 2 whose site
+is not 0, 1 or 2; a cycle of site 1 or 2 with an activation, a reading or an image; and one whose
+family is not in `IFAMILIES` or whose instance is outside the family's range of `IINSTANCES`, where
+`0xFFFF_FFFF` stands for the family as a whole.
 
 A change's kind and data:
 
