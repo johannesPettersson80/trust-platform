@@ -7,6 +7,37 @@ use trust_tia::review::{Reply, Review, Stage};
 use super::input;
 
 #[test]
+fn a_document_path_identifies_the_block_without_inventing_a_source_location() {
+    let (app, settings) = input();
+    let review = Review::new(&app, &settings).unwrap();
+    let reply: Reply = serde_json::from_value(json!({
+        "review_sha256": review.identity(),
+        "messages": [{
+            "diagnostic": {
+                "stage": "import", "severity": "warning", "text": "Inspect instance",
+                "path": "scl/DB_P1.db"
+            },
+            "children": [{
+                "diagnostic": {
+                    "stage": "compile", "severity": "error", "text": "Check port",
+                    "path": "scl/FB_Main.scl",
+                    "position": {"unit": "utf16", "line": 6, "column": 4}
+                }
+            }]
+        }]
+    }))
+    .unwrap();
+    let mapped = review.map(&reply).unwrap();
+    assert_eq!(mapped[0].diagnostic.object.as_deref(), Some("DB_P1"));
+    assert!(mapped[0].origin.is_none());
+    assert!(mapped[0].diagnostic.position.is_none());
+    let child = &mapped[0].children[0];
+    assert_eq!(child.diagnostic.object.as_deref(), Some("FB_Main"));
+    assert_eq!(child.origin.unwrap().source.start, 323);
+    assert!(reply.messages[0].diagnostic.object.is_none());
+}
+
+#[test]
 fn nested_error_keeps_parent_and_origin() {
     let (app, settings) = input();
     let review = Review::new(&app, &settings).unwrap();
