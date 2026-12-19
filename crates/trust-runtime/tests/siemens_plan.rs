@@ -165,6 +165,10 @@ fn host_projection_matches_target_fixture() {
     .unwrap();
     expected["function_blocks"] =
         serde_json::from_str(include_str!("../../trust-tia/tests/fixtures/counter.json")).unwrap();
+    expected["programs"] = serde_json::from_str(include_str!(
+        "../../trust-tia/tests/fixtures/counter_program.json"
+    ))
+    .unwrap();
     assert_eq!(report["application"], expected);
     assert_eq!(report["status"], "incomplete");
     assert_eq!(report["issues"], json!(["missing_target"]));

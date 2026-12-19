@@ -28,7 +28,7 @@
   "docs/diagrams/architecture/runtime-tcp-client.puml": "e97d28c837123430f103d94ee9729c2002482885f8677b435982806418a25d32",
   "docs/diagrams/architecture/runtime-tcp-server.puml": "ddd463cba4d0a86dc1157d7999dc7cd284f3b2fb347d98f5a537506f87794756",
   "docs/diagrams/architecture/runtime-udp-socket.puml": "5d21de8a45bc2a7f8a83756737e44eb306acee66359d09b00319369018bda010",
-  "docs/diagrams/architecture/siemens-scl-target.puml": "873622bdc0da67665f2bc2c4dc1777b4c922b76a92c70db36f5003ec3db4ac2e",
+  "docs/diagrams/architecture/siemens-scl-target.puml": "02011bc7daf0107e61d8368a3c6727b4872ccb379f7b6a19799d3d4eef2fc9cc",
   "docs/diagrams/architecture/simulation-plant-system.puml": "c69d14cc662c804fb9d49624ebb95225e279438d7a4efc28568292d5b7cf0d57",
   "docs/diagrams/architecture/st-test-source-selection.puml": "4896cc0da96aa9f527065d3a385bb05b4fd0d0dc5acb129d358cd97c1c10719f",
   "docs/diagrams/architecture/system-architecture.puml": "b76ecbcd2ba1713067bea8c07be1867fb80a52be0d8ba12f313624b36f1ef5d2",

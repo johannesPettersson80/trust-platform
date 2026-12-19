@@ -15,6 +15,7 @@ fn siemens_preview_preserves_p1_and_located_io() {
     // even when the addresses have the same byte and bit.
     let demo: Application = serde_json::from_str(DEMO).unwrap();
     assert_eq!(demo.function_blocks, None);
+    assert_eq!(demo.programs, None);
     assert_eq!(demo.vendor_profile, "siemens");
     assert_eq!(demo.conversion_profile, "iec");
     assert_eq!(demo.tasks[0].interval_ns, 50_000_000);

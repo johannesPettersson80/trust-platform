@@ -100,13 +100,37 @@ For the counter subset (IEC 61131-3 §§6.5.6.2, 6.6.3, 7.3 and Table 72),
   operands of BOOL AND and NOT and DINT addition in evaluation order.
   The decimal increment in `Count + 1` has value one in that DINT operation.
   These operations describe the native source semantics of specification
-  44 §§6.5–6.6. They do not prove equivalent arithmetic or overflow handling on V18.
+  44 §§6.5–6.6. BOOL AND skips the right operand when the left is false.
+  DINT addition faults on integer overflow. These facts do not prove
+  equivalent arithmetic or overflow handling on V18.
 
 For any unrepresented declaration, binding, operation or branch report
 `unsupported` with the reason and offending range instead of a partial
 body. Keep the rest of the preview available. Source errors still fail
-analysis. The schedule assessment stays independent. The preview does
-not translate program calls or emit SCL.
+analysis. The schedule assessment stays independent.
+
+### 4.2 Program calls
+
+The additive `application.programs` list describes each source PROGRAM
+type once, in source order. The existing `instances` and `tasks` identify
+the roots and their execution order (IEC 61131-3 §§6.6.3, 6.6.4 and 6.8.2,
+Tables 47 and 63). Each root owns the nested FB state declared by its type.
+The same byte ranges and refusal rules as §4.1 apply. A missing list
+in an older report means programs were not examined.
+
+In the reference program, resolve `Counter` to the declared instance of
+`FB_EdgeCounter`. A call writes the named input `Enable` from `Pulse`
+and executes that instance once. Keep repeated calls as separate statements.
+Keep the following read of `Counter.Count` after the call. Record the
+assignment to `Total` and the DINT comparison `Total > 0` whose BOOL
+result is assigned to `CountNonZero` (IEC §7.3, Tables 71 and 72).
+The BOOL result alone does not determine the operand types. Use the
+checked integer context of 05 §5.2.1. In particular `1 > 0` has no
+DINT operand and cannot be reported as a DINT comparison.
+The reference subset uses named input assignments in source order.
+Report a gap for an unrepresented argument form, an unresolved or unsupported
+callee, or an unrepresented output read. Never substitute a block of the
+same spelling or discard a call. No part of this preview emits SCL.
 
 ## 7. Scheduling and process images
 

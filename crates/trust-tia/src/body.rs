@@ -1,4 +1,4 @@
-//! Source operations for specification 53 §4.1. No target spelling, compiler
+//! Source operations for specification 53 §§4.1–4.2. No target spelling, compiler
 //! indices or target layout. A block with a gap has no usable statement list.
 
 use serde::{Deserialize, Serialize};
@@ -46,19 +46,40 @@ pub enum Storage {
     Instance,
 }
 
-/// All three field kinds live in the enclosing FB instance. The described
+/// The existing scalar spelling stays unchanged. A nested instance names
+/// its block definition, while its owning field identifies its storage.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FieldType {
+    Scalar(Scalar),
+    Instance { block: String },
+}
+
+/// All three field kinds live in the enclosing instance. The described
 /// subset has default initialization and no explicit retention qualifiers.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Field {
     pub name: String,
-    pub ty: Scalar,
+    pub ty: FieldType,
     pub storage: Storage,
+    pub span: Span,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Input {
+    pub parameter: String,
+    pub value: Expression,
     pub span: Span,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Statement {
+    Call {
+        instance: String,
+        inputs: Vec<Input>,
+        span: Span,
+    },
     Assign {
         target: String,
         target_span: Span,
@@ -72,7 +93,7 @@ pub enum Statement {
     },
 }
 
-/// Pure operands appear in evaluation order. Only assignment writes state.
+/// Pure operands appear in evaluation order. Calls are separate statements.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Expression {
     pub ty: Scalar,
@@ -83,6 +104,14 @@ pub struct Expression {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Operation {
+    Output {
+        instance: String,
+        field: String,
+    },
+    Greater {
+        left: Box<Expression>,
+        right: Box<Expression>,
+    },
     Read {
         field: String,
     },

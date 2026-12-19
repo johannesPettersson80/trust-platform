@@ -1,29 +1,36 @@
 //! Project the counter subset from the same checked sources as native
 //! emission. Keep symbol IDs local to one source's analysis (53 §4.1).
 
-use trust_hir::{SymbolId, TypeId};
+mod calls;
+
+use trust_hir::{SymbolId, Type, TypeId};
 use trust_syntax::syntax::{SyntaxKind as K, SyntaxNode};
 use trust_tia::body::{
-    Block, Body, Expression, Field, Operation, Scalar, Span, Statement, Storage,
+    Block, Body, Expression, Field, FieldType, Operation, Scalar, Span, Statement, Storage,
 };
 
 use crate::native::front::{first_token_start, last_token_end, Front, Source};
 use crate::native::lower::{ident_of, operator};
 
-pub(super) fn project(front: &Front) -> anyhow::Result<Vec<Block>> {
+pub(super) fn function_blocks(front: &Front) -> anyhow::Result<Vec<Block>> {
+    project(front, K::FunctionBlock, &[])
+}
+
+pub(super) fn programs(front: &Front, blocks: &[Block]) -> anyhow::Result<Vec<Block>> {
+    project(front, K::Program, blocks)
+}
+
+fn project(front: &Front, kind: K, definitions: &[Block]) -> anyhow::Result<Vec<Block>> {
     let mut blocks = Vec::new();
     for source in &front.sources {
-        for node in source
-            .root
-            .descendants()
-            .filter(|n| n.kind() == K::FunctionBlock)
-        {
-            let name = crate::harness::qualified_pou_name(&node).map_err(|_| {
-                anyhow::anyhow!("{}: missing function block name", source.at(&node))
-            })?;
-            let body = describe(source, &node, &name).unwrap_or_else(|gap| Body::Unsupported {
-                reason: gap.reason.into(),
-                span: gap.span,
+        for node in source.root.descendants().filter(|n| n.kind() == kind) {
+            let name = crate::harness::qualified_pou_name(&node)
+                .map_err(|_| anyhow::anyhow!("{}: missing POU name", source.at(&node)))?;
+            let body = describe(source, &node, &name, definitions).unwrap_or_else(|gap| {
+                Body::Unsupported {
+                    reason: gap.reason.into(),
+                    span: gap.span,
+                }
             });
             blocks.push(Block {
                 name: name.into(),
@@ -55,7 +62,12 @@ fn gap(node: &SyntaxNode, reason: &'static str) -> Gap {
     }
 }
 
-fn describe(source: &Source, node: &SyntaxNode, name: &str) -> Result<Body, Gap> {
+fn describe(
+    source: &Source,
+    node: &SyntaxNode,
+    name: &str,
+    definitions: &[Block],
+) -> Result<Body, Gap> {
     let symbols = &source.analysis.symbols;
     let owner = symbols
         .resolve_global_or_qualified_name(name)
@@ -78,11 +90,12 @@ fn describe(source: &Source, node: &SyntaxNode, name: &str) -> Result<Body, Gap>
     for child in node.children() {
         match child.kind() {
             K::Name => {}
-            K::VarBlock => fields.extend(declarations(source, owner, &child)?),
+            K::VarBlock => fields.extend(declarations(source, owner, &child, definitions)?),
             K::StmtList => {
                 let context = Context {
                     source,
                     fields: &fields,
+                    definitions,
                 };
                 statements = context.statements(child.children())?;
             }
@@ -99,6 +112,7 @@ fn declarations(
     source: &Source,
     owner: SymbolId,
     section: &SyntaxNode,
+    definitions: &[Block],
 ) -> Result<Vec<(SymbolId, Field)>, Gap> {
     let storage = match operator(section) {
         Some(K::KwVarInput) => Storage::Input,
@@ -135,8 +149,23 @@ fn declarations(
                 return Err(gap(&decl, "field_qualifier"));
             }
             let ty = match symbol.type_id {
-                TypeId::BOOL => Scalar::Bool,
-                TypeId::DINT => Scalar::Dint,
+                TypeId::BOOL => FieldType::Scalar(Scalar::Bool),
+                TypeId::DINT => FieldType::Scalar(Scalar::Dint),
+                id if storage == Storage::Instance && !definitions.is_empty() => {
+                    let Some(Type::FunctionBlock { name }) = symbols.type_by_id(id) else {
+                        return Err(gap(&decl, "field_type"));
+                    };
+                    let definition = definitions
+                        .iter()
+                        .find(|b| b.name.eq_ignore_ascii_case(name))
+                        .ok_or_else(|| gap(&decl, "unresolved_block"))?;
+                    if !matches!(definition.body, Body::Described { .. }) {
+                        return Err(gap(&decl, "unsupported_block"));
+                    }
+                    FieldType::Instance {
+                        block: definition.name.clone(),
+                    }
+                }
                 _ => return Err(gap(&decl, "field_type")),
             };
             fields.push((
@@ -156,6 +185,7 @@ fn declarations(
 struct Context<'a> {
     source: &'a Source,
     fields: &'a [(SymbolId, Field)],
+    definitions: &'a [Block],
 }
 
 impl Context<'_> {
@@ -181,14 +211,18 @@ impl Context<'_> {
     fn statement(&self, node: &SyntaxNode) -> Result<Statement, Gap> {
         let mut children = node.children();
         match node.kind() {
+            K::ExprStmt => self.call(node),
             K::AssignStmt if operator(node) == Some(K::Assign) => {
                 let target = children.next().ok_or_else(|| gap(node, "assignment"))?;
                 let field = self.field(&target)?;
+                let FieldType::Scalar(ty) = field.ty else {
+                    return Err(gap(&target, "instance_assignment"));
+                };
                 let value = children.next().ok_or_else(|| gap(node, "assignment"))?;
                 Ok(Statement::Assign {
                     target: field.name.clone(),
                     target_span: span(&target),
-                    value: self.expression(&value, field.ty)?,
+                    value: self.expression(&value, ty)?,
                     span: span(node),
                 })
             }
@@ -206,14 +240,15 @@ impl Context<'_> {
 
     fn expression(&self, node: &SyntaxNode, ty: Scalar) -> Result<Expression, Gap> {
         let mut children = node.children();
-        let mut operand = || {
+        let mut operand = |expected| {
             let part = children.next().ok_or_else(|| gap(node, "operand"))?;
-            self.expression(&part, ty).map(Box::new)
+            self.expression(&part, expected).map(Box::new)
         };
         let operation = match node.kind() {
+            K::FieldExpr => self.output(node, ty)?,
             K::NameRef => {
                 let field = self.field(node)?;
-                if field.ty != ty {
+                if field.ty != FieldType::Scalar(ty) {
                     return Err(gap(node, "implicit_conversion"));
                 }
                 Operation::Read {
@@ -232,19 +267,29 @@ impl Context<'_> {
                     && self.source.type_of(node) == Some(TypeId::BOOL) =>
             {
                 Operation::Not {
-                    operand: operand()?,
+                    operand: operand(ty)?,
                 }
             }
             K::BinaryExpr => match (ty, self.source.type_of(node), operator(node)) {
+                (Scalar::Bool, Some(TypeId::BOOL), Some(K::Gt))
+                    if node
+                        .children()
+                        .any(|part| self.source.type_of(&part) == Some(TypeId::DINT)) =>
+                {
+                    Operation::Greater {
+                        left: operand(Scalar::Dint)?,
+                        right: operand(Scalar::Dint)?,
+                    }
+                }
                 (Scalar::Bool, Some(TypeId::BOOL), Some(K::KwAnd | K::Ampersand)) => {
                     Operation::And {
-                        left: operand()?,
-                        right: operand()?,
+                        left: operand(ty)?,
+                        right: operand(ty)?,
                     }
                 }
                 (Scalar::Dint, Some(TypeId::DINT), Some(K::Plus)) => Operation::Add {
-                    left: operand()?,
-                    right: operand()?,
+                    left: operand(ty)?,
+                    right: operand(ty)?,
                 },
                 _ => return Err(gap(node, "binary_operation")),
             },
