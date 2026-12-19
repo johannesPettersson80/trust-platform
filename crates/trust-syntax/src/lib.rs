@@ -39,6 +39,7 @@
 
 pub mod lexer;
 pub mod parser;
+pub mod source_kind;
 pub mod syntax;
 mod token_kinds;
 

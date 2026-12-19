@@ -65,13 +65,7 @@ fn collect_sources_from_directory(
         if !file_type.is_file() {
             continue;
         }
-        let is_source = path
-            .extension()
-            .and_then(std::ffi::OsStr::to_str)
-            .is_some_and(|extension| {
-                extension.eq_ignore_ascii_case("st") || extension.eq_ignore_ascii_case("pou")
-            });
-        if !is_source {
+        if !trust_syntax::source_kind::is_structured_text(&path) {
             continue;
         }
         let relative = path

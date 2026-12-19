@@ -2,7 +2,7 @@
 
 function monacoLanguageForPath(path) {
   const normalized = String(path || "").toLowerCase();
-  if (normalized.endsWith(".st")) return ST_LANGUAGE_ID;
+  if (isStructuredTextPath(path)) return ST_LANGUAGE_ID;
   if (normalized.endsWith(".json")) return "json";
   if (normalized.endsWith(".toml")) return "ini";
   if (normalized.endsWith(".md")) return "markdown";
