@@ -35,6 +35,53 @@ fn body<'a>(app: &'a Value, name: &str) -> &'a Value {
 }
 
 #[test]
+fn uninstrumented_owners_and_call_sites_survive_review() {
+    let demo = project();
+    let config_file = demo.0.join("src/Configuration.st");
+    let config = fs::read_to_string(&config_file).unwrap().replace(
+        "END_VAR",
+        "    P2.Pulse AT %IX0.1 : BOOL;\n    P2.CountNonZero AT %QX0.1 : BOOL;\nEND_VAR",
+    );
+    fs::write(&config_file, config).unwrap();
+    demo.install_runtime_settings();
+    let preview = demo.report();
+    let app = serde_json::from_value(preview["application"].clone()).unwrap();
+    let deployment = serde_json::from_value(preview["deployment"].clone()).unwrap();
+    let review = trust_tia::review::Review::new(&app, &deployment).unwrap();
+    let files = &review.draft().documents;
+    assert_eq!(
+        files.iter().map(|d| d.object.as_str()).collect::<Vec<_>>(),
+        [
+            "DB_Shared",
+            "FB_EdgeCounter",
+            "FB_Main",
+            "FB_Producer",
+            "DB_Zeta",
+            "DB_P1",
+            "DB_P2",
+            "Cycle"
+        ]
+    );
+    assert!(files.iter().all(|d| !d.text.contains("Calls")));
+    assert!(files[0].text.contains("SharedDint : DInt := 0;"));
+    assert!(files[3]
+        .text
+        .contains("\"DB_Shared\".SharedDint := DINT#7;"));
+    assert_eq!(files[2].text.matches("#Counter(").count(), 1);
+    assert!(files[2]
+        .text
+        .contains("#Seen := \"DB_Shared\".SharedDint;\r\n    #Counter(Enable := #Pulse);"));
+    assert_eq!(
+        files[7].text.lines().skip(1).collect::<Vec<_>>(),
+        [
+            "\"DB_Zeta\"();",
+            "\"DB_P1\"(Pulse := \"P1_Pulse\", CountNonZero => \"P1_CountNonZero\");",
+            "\"DB_P2\"(Pulse := \"P2_Pulse\", CountNonZero => \"P2_CountNonZero\");",
+        ]
+    );
+}
+
+#[test]
 fn configured_instances_keep_their_own_state_in_both_preview_formats() {
     let demo = project();
     // An uncalled field needs state. A second call to Counter must not allocate another one.

@@ -306,6 +306,7 @@ nav:
           - 34 Runtime Portability: reference/specifications/34-runtime-portability.md
           - 44 Native Execution: reference/specifications/44-native-execution.md
           - 48 Rust POUs: reference/specifications/48-rust-pous.md
+          - 53 Siemens SCL and TIA Portal: reference/specifications/53-siemens-scl-target.md
           - SFC Profile: reference/specifications/sfc-profile.md
       - Hardware Compatibility: reference/hardware-compatibility.md
       - API Lifecycle And Deprecation: reference/api-lifecycle-and-deprecation.md

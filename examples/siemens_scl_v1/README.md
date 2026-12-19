@@ -7,7 +7,8 @@ what the `siemens` vendor profile changes, and what the Siemens export writes an
 ## What you learn
 
 - truST reads SCL's `#Count`, a reference to the block's own variable `Count`, under every vendor
-  profile, as a documented extension (specification 05 §5.2.2), so SCL code needs no edit.
+  profile as a documented extension (specification 05 §5.2.2). This example
+  does not establish support for arbitrary STEP 7 sources.
 - `vendor_profile = "siemens"` in `trust-lsp.toml` keeps the IEC rules and turns two warnings off
   by default: `W004` for a `CASE` without `ELSE` and `W005` for an implicit conversion.
 - `trust-runtime plcopen export --target siemens` writes one `.scl` source a POU for TIA Portal's

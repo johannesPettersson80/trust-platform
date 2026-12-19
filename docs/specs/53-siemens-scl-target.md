@@ -17,7 +17,7 @@ TIA V18 SP1 project with PLCSIM Advanced V5.0. No lab evidence is implied
 by a successful source projection. Distinguish source checks, generated
 artifacts, TIA compilation, simulation and physical measurements.
 
-[Planned architecture](../diagrams/generated/siemens-scl-target.svg)
+[Architecture diagram](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/diagrams/generated/siemens-scl-target.svg)
 
 ## 3. Source selection and host boundary
 
@@ -67,6 +67,13 @@ The application schema is `"1"`. Readers reject other versions. It reports:
   are distinct leaves. A whole overlapping structure maps its shared backing
   bytes in wire order, identified by zero-based byte index (`View[%B0]`,
   `View[%B1]`). These display names do not imply an IEC operand syntax.
+- For a flat BOOL with a unique matching `VAR_CONFIG` entry (IEC §6.8.2,
+  Table 62), include `binding.origin`. Record the project-relative `file`
+  and half-open UTF-8 byte `span` from the access path through the last
+  token of the configuration entry, excluding the semicolon. Match the
+  resolved path and address. A bit number alone cannot identify its owner.
+  Leave the origin absent for an ambiguous or unavailable source location.
+  Older v1 reports without this optional field remain readable.
 
 For IEC §6.8.2 and Tables 62–63 the source order Zeta, P1, P2 stays in that
 order. The unmodified Siemens v1 example has P1 of Main on Cycle, 50,000,000 ns,
@@ -157,6 +164,27 @@ The text view gives the shared name, type and initial value once, and
 summarizes each described program or FB by its field count and top-level
 statement count. The JSON view retains the individual operations.
 
+### 4.4 Configuration effects
+
+Program bodies alone cannot describe startup and parameter transfer.
+Under IEC 61131-3 §§6.5.6.2, 6.8.1 and 6.8.2, Table 62 and Figure 28,
+a program instance can be retained or connected to an actual argument.
+A VAR_CONFIG entry can supply an initial value separately from its address.
+Keep these facts separate from the block type and the task schedule.
+
+The preview lists `application.configuration_effects` in source order.
+Identify `retained_program`, `configured_initializer`, `program_input`
+and `program_output` with the file and UTF-8 byte span of the respective
+program declaration, initialization entry or connection. A VAR_CONFIG
+address alone, explicit NON_RETAIN and an FB task binding are distinct
+from these effects. Continue to report the binding and schedule separately.
+
+An examined configuration with none of these effects gives an empty
+array. Earlier v1 previews without this information can still be read.
+An offline draft needs a fresh projection. Refuse an unexamined
+configuration or an effect without a supported translation. Never
+replace a configured value with a type default or drop a transfer.
+
 ## 5. Instance ownership and call order
 
 The preview groups state by definition in `instance_layout` (IEC 61131-3
@@ -204,6 +232,59 @@ cannot clear a source overlap. Report an unverified width or hierarchy
 as `unverified_io_shape` pending independent checks. Keep the existing
 marker and partition diagnostics.
 
+## 6. Offline source review
+
+The engineering library can render an **unqualified draft** of the
+counter subset from the checked application (§§4–5). This is an in-memory
+review of a proposed translation. The product preview remains read-only.
+An offline draft cannot become a validated export or authorize import,
+simulation or download. No new language profile or native behavior follows.
+
+For IEC 61131-3 §§6.5.6.2, 6.6.3, 6.6.4 and 6.8.2, Tables 47, 63 and 72,
+use the declared state owners, operand types, and the actual statement
+and task sequences. Render the shared DINT storage once before its users.
+Keep the FB definition before the parent program FB, one instance DB
+per configured root, and one static child per declared FB field.
+Write the proposed caller as a fragment for an owned cyclic interrupt.
+Do not infer an OB number, period or priority from the generated text.
+
+For a program type, the same fields must map to input and output ports
+on every root. A proposed PLC tag combines the root and field names.
+Keep inputs and outputs on the correct side of the call. Require an
+unambiguous flat BOOL binding for each port. Preserve unbound private
+state. Reject conflicting directions, aliasing, writes to a bound input,
+unrepresented bodies, invalid names and source scheduling conflicts.
+For a saved preview, require exactly one actual for every input in the
+described child interface. Check that the scalar operand and result
+types agree with the described operations in §§4.1–4.3. Never infer
+an omitted value or insert a conversion to repair inconsistent input.
+Check the source without test counters as well as the instrumented run.
+The three roots and the nested call must keep their order and number
+of invocations even when the statement counters are absent.
+Never render a partial result as a complete candidate. The fixture
+exercises values in range. V18 arithmetic faults, identifiers, storage
+attributes, syntax and import properties still require lab evidence.
+
+The review representation uses UTF-8 with a leading byte order mark and
+CRLF for reproducible inspection. This is a working encoding choice.
+Capture each origin in final bytes, including those prefixes, and keep
+the project-relative file and half-open source byte range of the original
+operand or declaration.
+
+Reject a saved preview if a mapped range is empty, reversed or outside
+its enclosing block. Check these limits before publishing the review.
+The range checks alone cannot tell whether the source has changed.
+Create a fresh preview after editing the project.
+
+A diagnostic within nested ranges selects the smallest matching span.
+A location in synthetic glue has only the
+supported object identity. Never guess an origin or a column. Record
+the declared source digest and version and keep generated paths relative.
+Each generated tag use carries the matching binding location when known.
+Keep synthetic operators and instance calls separate from that location.
+The review format does not claim comment fidelity, template ownership
+or TIA diagnostic coordinate conventions.
+
 ## 7. Scheduling and process images
 
 The host reads the project with the deployment parser (34 §5.1.1). Report
@@ -228,7 +309,7 @@ blocks or competing tasks. Always identify mismatches and missing evidence
 in `schedule.findings` by code and field. Report every failing condition.
 
 The optional target is a separate JSON document, version `"1"`. Use the
-[incomplete example](../../crates/trust-tia/tests/fixtures/pending.json)
+[incomplete example](https://github.com/johannesPettersson80/trust-platform/blob/main/crates/trust-tia/tests/fixtures/pending.json)
 for the field names. A proposed inventory is never a readback. For comparison
 require an observed V18 SP1 template digest, observation time, CPU order
 number `6ES7512-1DM03-0AB0` and configured firmware `V3.0`. Require the
@@ -247,3 +328,83 @@ An observation is supplied by the file author. No command here verifies its
 provenance, analyzes block bodies, proves timing or admits a plan for export.
 Record first activation separately. Compare the trace, I/O and restart in
 the isolated lab before claiming any Siemens behavior.
+
+## 8. Offline review identity and diagnostics
+
+The engineering example wraps the draft in a versioned review. Include
+the generator version, application and deployment, ordered document
+paths, object names, byte ranges, tags and complete files. Record SHA-256
+of each final document including BOM and CRLF. Identify this review by
+SHA-256 of the compact JSON representation of the versioned payload in
+declaration order. This identity covers the source hash (44 §5.2), source
+profile, effective conversion rules, settings, tag mappings, generated
+bytes and origins. Changing a mapping without changing code still makes
+a previous reply stale. Exclude timestamps and machine paths.
+
+Keep the review independent of any target. The optional file output is
+one complete JSON review in a supplied existing directory outside the
+source project. Stage a new file beside its destination and publish it
+without replacing an existing entry, including a symlink or concurrent
+writer. Remove only staging files created by this invocation. Do not
+follow directory aliases back into the source project. No file in this
+format is an import authorization or a production bundle.
+
+A diagnostic reply must identify this exact review. Keep stage, severity,
+original text and message hierarchy. For a known document, use its exact
+object and any supplied position in the declared coordinate system of
+§6. Match only a unique smallest supported origin. Without a known
+position keep the object alone. Keep an unlocated message unlocated,
+including when its parent is located. Reject stale replies or conflicting
+document identities. These are engineering test coordinates. Native V18
+message conventions still require readback.
+
+## 9. Offline comparison of the reference application
+
+The engineering fixture checks the instrumented counter under the task
+and process image rules of §§4–7, 11 §6.8.1 and IEC §6.8.2, Table 63.
+Index each run by startup and one-based activation. Keep time separately.
+Retain the first observed timestamp and require increasing observations
+within a run. Do not equate first release times. Reject missing, repeated,
+extra or discarded activations. An input write acknowledgement is never
+the sample. Host variables and I/O must name the same completed scan.
+
+| Cold activation | P1 and P2 sampled | P1 and P2 totals | Q0.0 and Q0.1 |
+|---|---|---|---|
+| 1 | 0, 0 | 0, 0 | 0, 0 |
+| 2 | 1, 0 | 1, 0 | 1, 0 |
+| 3 | 1, 1 | 1, 1 | 1, 1 |
+| 4 | 0, 1 | 1, 1 | 1, 1 |
+| 5 | 1, 1 | 2, 1 | 1, 1 |
+
+Require Zeta and both roots to run once per activation. Each nested
+counter has an independent entry count. Doubling just those calls gives
+2, 4, 6, 8, 10 despite unchanged totals. Both roots see 7, except P1
+on the first activation of a run with P1 before Zeta, when it sees 0.
+After a warm restart sample (1,1), (0,0), (1,0) in that order.
+
+| State preserved | P1 totals | P2 totals | Nested entries |
+|---|---|---|---|
+| None | 1, 1, 2 | 1, 1, 1 | 1, 2, 3 |
+| Whole nested counter | 2, 2, 3 | 1, 1, 1 | 6, 7, 8 |
+| Count only | 3, 3, 4 | 2, 2, 2 | 1, 2, 3 |
+| Edge memory only | 0, 0, 1 | 0, 0, 0 | 1, 2, 3 |
+
+For the separate high-start control, start with cleared state and
+sample (1,0), (1,1), (0,1), (1,0) on four consecutive activations
+without a restart. P1 counts 1, 1, 1, 2 and P2 counts 0, 1, 1, 1.
+Both roots and both nested blocks run once on each activation.
+Check each host image point by its declared name as well as its bit
+address, even when both sampled values agree. The observed first
+release time remains independent of the activation count.
+
+In the separate reset case, sample (0,0) at activation six. Both outputs
+stay high until the warm restart, then both clear with the same low pair.
+For normalized lab rows record both counters' Count and LastEnable
+after execution. Require agreement with Total and the sampled inputs.
+Older native reply logs can establish only the named values they contain.
+Check the externally driven pair before partition sampling and the
+independently observed outputs after transfer for the same activation.
+Require the reviewed partition, bit addresses, matching recording and
+review identities, unforced values and ordered observations. Keep logic
+and external results separate. A match from a file establishes consistency
+of those values only. It cannot certify provenance, timing or the lab.

@@ -7174,7 +7174,10 @@ dependencies = [
 name = "trust-tia"
 version = "0.46.1"
 dependencies = [
+ "hex",
  "serde",
+ "serde_json",
+ "sha2 0.11.0",
 ]
 
 [[package]]
