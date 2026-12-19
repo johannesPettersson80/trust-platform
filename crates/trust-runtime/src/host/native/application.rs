@@ -143,7 +143,8 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         .collect();
 
     let function_blocks = body::function_blocks(&front)?;
-    let programs = body::programs(&front, &function_blocks)?;
+    let globals = body::shared::declarations(&front);
+    let programs = body::programs(&front, &function_blocks, &globals)?;
     Ok(Application {
         version: Version::V1,
         source_hash: sources_hash(&sources),
@@ -160,5 +161,6 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         bindings,
         function_blocks: Some(function_blocks),
         programs: Some(programs),
+        shared_dints: globals.into_iter().map(|g| g.declaration).collect(),
     })
 }

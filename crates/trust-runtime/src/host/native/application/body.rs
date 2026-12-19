@@ -2,6 +2,7 @@
 //! emission. Keep symbol IDs local to one source's analysis (53 §4.1).
 
 mod calls;
+pub(super) mod shared;
 
 use trust_hir::{SymbolId, Type, TypeId};
 use trust_syntax::syntax::{SyntaxKind as K, SyntaxNode};
@@ -13,20 +14,29 @@ use crate::native::front::{first_token_start, last_token_end, Front, Source};
 use crate::native::lower::{ident_of, operator};
 
 pub(super) fn function_blocks(front: &Front) -> anyhow::Result<Vec<Block>> {
-    project(front, K::FunctionBlock, &[])
+    project(front, K::FunctionBlock, &[], &[])
 }
 
-pub(super) fn programs(front: &Front, blocks: &[Block]) -> anyhow::Result<Vec<Block>> {
-    project(front, K::Program, blocks)
+pub(super) fn programs(
+    front: &Front,
+    blocks: &[Block],
+    globals: &[shared::Global],
+) -> anyhow::Result<Vec<Block>> {
+    project(front, K::Program, blocks, globals)
 }
 
-fn project(front: &Front, kind: K, definitions: &[Block]) -> anyhow::Result<Vec<Block>> {
+fn project(
+    front: &Front,
+    kind: K,
+    definitions: &[Block],
+    globals: &[shared::Global],
+) -> anyhow::Result<Vec<Block>> {
     let mut blocks = Vec::new();
     for source in &front.sources {
         for node in source.root.descendants().filter(|n| n.kind() == kind) {
             let name = crate::harness::qualified_pou_name(&node)
                 .map_err(|_| anyhow::anyhow!("{}: missing POU name", source.at(&node)))?;
-            let body = describe(source, &node, &name, definitions).unwrap_or_else(|gap| {
+            let body = describe(source, &node, &name, definitions, globals).unwrap_or_else(|gap| {
                 Body::Unsupported {
                     reason: gap.reason.into(),
                     span: gap.span,
@@ -67,6 +77,7 @@ fn describe(
     node: &SyntaxNode,
     name: &str,
     definitions: &[Block],
+    globals: &[shared::Global],
 ) -> Result<Body, Gap> {
     let symbols = &source.analysis.symbols;
     let owner = symbols
@@ -96,6 +107,7 @@ fn describe(
                     source,
                     fields: &fields,
                     definitions,
+                    globals,
                 };
                 statements = context.statements(child.children())?;
             }
@@ -186,6 +198,7 @@ struct Context<'a> {
     source: &'a Source,
     fields: &'a [(SymbolId, Field)],
     definitions: &'a [Block],
+    globals: &'a [shared::Global],
 }
 
 impl Context<'_> {
@@ -214,11 +227,19 @@ impl Context<'_> {
             K::ExprStmt => self.call(node),
             K::AssignStmt if operator(node) == Some(K::Assign) => {
                 let target = children.next().ok_or_else(|| gap(node, "assignment"))?;
+                let value = children.next().ok_or_else(|| gap(node, "assignment"))?;
+                if let Some(global) = self.shared(&target) {
+                    return Ok(Statement::WriteGlobal {
+                        global: global.into(),
+                        target_span: span(&target),
+                        value: self.expression(&value, Scalar::Dint)?,
+                        span: span(node),
+                    });
+                }
                 let field = self.field(&target)?;
                 let FieldType::Scalar(ty) = field.ty else {
                     return Err(gap(&target, "instance_assignment"));
                 };
-                let value = children.next().ok_or_else(|| gap(node, "assignment"))?;
                 Ok(Statement::Assign {
                     target: field.name.clone(),
                     target_span: span(&target),
@@ -247,12 +268,21 @@ impl Context<'_> {
         let operation = match node.kind() {
             K::FieldExpr => self.output(node, ty)?,
             K::NameRef => {
-                let field = self.field(node)?;
-                if field.ty != FieldType::Scalar(ty) {
-                    return Err(gap(node, "implicit_conversion"));
-                }
-                Operation::Read {
-                    field: field.name.clone(),
+                if let Some(global) = self.shared(node) {
+                    if ty != Scalar::Dint {
+                        return Err(gap(node, "implicit_conversion"));
+                    }
+                    Operation::ReadGlobal {
+                        global: global.into(),
+                    }
+                } else {
+                    let field = self.field(node)?;
+                    if field.ty != FieldType::Scalar(ty) {
+                        return Err(gap(node, "implicit_conversion"));
+                    }
+                    Operation::Read {
+                        field: field.name.clone(),
+                    }
                 }
             }
             K::Literal if ty == Scalar::Dint && operator(node) == Some(K::IntLiteral) => {
