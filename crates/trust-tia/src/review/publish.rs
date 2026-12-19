@@ -30,7 +30,7 @@ impl Review<'_> {
     }
 }
 
-fn stage(
+pub(super) fn stage(
     directory: &Path,
     destination: &Path,
     write: impl FnOnce(&mut File) -> io::Result<()>,

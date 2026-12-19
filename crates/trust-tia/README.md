@@ -1,8 +1,14 @@
 # Siemens engineering library
 
 The full host collects the facts described by [specification 53](../../docs/specs/53-siemens-scl-target.md).
-The product command reads the source project without generating blocks.
-For an offline code review, use a matching build of the host and example.
+Use `siemens plan` to read a source project without generating blocks.
+Use `siemens export --draft` to check and write unqualified source files
+to a new destination. The host checks generated FBs and DBs together with
+the same Rust parser and semantic checks used by `siemens check`.
+This crate owns rendering and publication and has no compiler dependency.
+
+For a separate review of a saved preview, use matching builds of the host
+and example.
 
 ```sh
 trust-runtime siemens plan --project examples/siemens_scl_v1 --json > preview.json

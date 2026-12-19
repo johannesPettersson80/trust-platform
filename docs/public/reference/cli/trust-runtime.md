@@ -34,7 +34,7 @@ them before `new` was added; the table below lists `new`.
 | [`comm`](#communication) | offline communication schema, configuration, discovery, topology, and symbol browsing |
 | [`plant`](#plant) | the plant configuration of a stopped project, for trusted local tools |
 | [`plcopen`](#plcopen) | PLCopen import/export/profile |
-| [`siemens`](#siemens) | Preview declared tasks, calls and I/O before migration |
+| [`siemens`](#siemens) | Preview a project, check SCL and export an offline draft |
 | [`registry`](#registry) | package registry workflows |
 | [`fleet`](#fleet) | offline fleet manifests and sibling runtimes |
 | [`setup`](#setup) | initialize system I/O config |
@@ -907,6 +907,22 @@ trust-runtime siemens plan --project examples/siemens_scl_v1 --target crates/tru
 The sample leaves the interrupt number, priority, phase and partition unknown.
 Inspect `deployment.task_overrides` and `schedule.findings` for configuration
 differences and missing evidence. A consistent schedule alone cannot authorize export.
+
+#### Check external SCL and export a draft
+
+```bash
+trust-runtime siemens export --draft --project examples/siemens_scl_v1 --out counter-draft --json
+trust-runtime siemens check counter-draft/scl/FB_EdgeCounter.scl --json
+```
+
+`export` requires `--draft`, a project with deployment settings and a fresh
+destination outside the project. It checks generated blocks together and
+writes their exact source bytes, a call fragment, tag proposals and a review
+manifest. `check` accepts one or more UTF-8 external sources and reports
+errors by file, line and byte range. Include the declarations used by a
+parent block or organization block in the same command. The source checks leave IEC and CODESYS
+project settings unchanged. TIA compilation and timing verification remain
+separate. See [the complete counter example](../../migrate/siemens.md).
 
 ### Control
 

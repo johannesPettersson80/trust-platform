@@ -39,6 +39,40 @@ with an inventory. A successful preview provides no V18 compile result. See
 [specification 53](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/specs/53-siemens-scl-target.md)
 for the application format.
 
+## Check external sources and write a draft
+
+Start with the included counter project. Choose a new output directory
+outside the project. From the repository root run
+
+```bash
+trust-runtime siemens export --draft --project examples/siemens_scl_v1 --out counter-draft
+trust-runtime siemens check counter-draft/scl/FB_EdgeCounter.scl
+```
+
+Open `scl/FB_EdgeCounter.scl` to see the rising-edge logic. To check a
+parent or instance DB, pass its dependencies in the same invocation.
+
+```bash
+trust-runtime siemens check counter-draft/scl/FB_EdgeCounter.scl counter-draft/scl/FB_Main.scl counter-draft/scl/DB_P1.db --json
+```
+
+The check reads UTF-8 external sources directly. Include an organization
+block to check its calls against the supplied FBs and DBs. Its name cannot
+establish timing or priority. A quoted name denotes a block or symbolic
+operand and `#Enable` must resolve in its own block.
+The JSON diagnostic ranges count bytes from zero, including any BOM,
+and line numbers start at one. Use the same command with your own
+external FB files to identify unsupported syntax before migration.
+The command checks the supplied files independently of any project
+preset. It can report W005 even when the editor preset hides that warning.
+
+Read `review.json` for the generated documents, digests and mappings,
+`tags.json` for the proposed bit addresses and `calls/Cycle.sclfrag`
+for the ordered call fragment. The fragment needs a verified event
+configuration in TIA. The draft stays unqualified even when all offline
+checks pass. No command here installs a runtime, compiles in STEP 7
+or connects to a controller.
+
 ## Supported SCL Subset (v1)
 
 ### 1) `#`-prefixed local references

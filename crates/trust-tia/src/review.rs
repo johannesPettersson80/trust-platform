@@ -1,6 +1,7 @@
 //! Offline review identity. The private payload can only be built from one
 //! application and its draft. It carries no authority to open a target.
 
+mod directory;
 mod messages;
 mod publish;
 

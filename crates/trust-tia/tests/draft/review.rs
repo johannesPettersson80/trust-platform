@@ -157,3 +157,40 @@ fn aliases_into_sources_and_output_symlinks_are_refused() {
     assert_eq!(fs::read_dir(&project).unwrap().count(), 0);
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn a_concurrent_draft_cannot_replace_the_first_directory() {
+    let (app, settings) = input();
+    let review = Review::new(&app, &settings).unwrap();
+    let (base, project) = workspace("draft");
+    let out = base.join("out");
+    let results = std::thread::scope(|s| {
+        let attempt = || review.export_draft(&project, &out);
+        let first = s.spawn(attempt);
+        let second = attempt();
+        [first.join().unwrap(), second]
+    });
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    let read = |file: &str| fs::read(out.join(file)).unwrap();
+    assert_eq!(
+        read("review.json"),
+        serde_json::to_vec_pretty(&review).unwrap()
+    );
+    assert_eq!(
+        read("tags.json"),
+        serde_json::to_vec_pretty(&review.draft().tags).unwrap()
+    );
+    for doc in &review.draft().documents {
+        assert_eq!(read(&doc.path), doc.text.as_bytes());
+    }
+    assert!(review.export_draft(&project, &project.join("out")).is_err());
+    assert!(!project.join("out").exists());
+    #[cfg(unix)]
+    {
+        let alias = base.join("alias");
+        std::os::unix::fs::symlink(&project, &alias).unwrap();
+        assert!(review.export_draft(&project, &alias.join("draft")).is_err());
+        assert!(!project.join("draft").exists());
+    }
+    fs::remove_dir_all(&base).unwrap();
+}

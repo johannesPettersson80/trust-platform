@@ -58,6 +58,17 @@ what the `siemens` vendor profile changes, and what the Siemens export writes an
     The preview writes no files. The expected `incomplete` status and `missing_target`
     issue mean that the command has checked the source without assessing a TIA project.
 
+    To inspect a draft in a fresh sibling directory, run the following commands.
+
+    ```bash
+    trust-runtime siemens export --draft --project . --out ../counter-draft
+    trust-runtime siemens check ../counter-draft/scl/FB_EdgeCounter.scl --json
+    ```
+
+    Expect `ok` to be true and `qualified` to be false. The offline checks do
+    not establish that TIA compiled a block or that a controller ran it.
+    The PLCopen tutorial below uses the existing migration adapter.
+
 2. Read `src/Main.st`. The function block `FB_EdgeCounter` counts the rising edges of its input
     `Enable`, and names its own variables as SCL does, with `#`:
 

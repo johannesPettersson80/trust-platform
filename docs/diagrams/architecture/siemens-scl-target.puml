@@ -10,7 +10,7 @@ skinparam packageStyle rectangle
 skinparam nodesep 30
 skinparam ranksep 30
 
-title Siemens application exchange  •  Specification 53  •  Planned
+title Siemens application exchange  •  Specification 53
 rectangle "Project source and vendor profile" as source #E4F2FF
 rectangle "Shared syntax and HIR\nResolved symbols, types and operations" as hir #E4F2FF
 rectangle "trust-runtime  /  Checked compiler model\nOrdered calls and located bindings" as compiler #E4F2FF
@@ -26,6 +26,12 @@ rectangle "Offline source review\nDraft, digests and byte origins" as draft #FFF
 rectangle "Map review messages\nCheck identity and source position" as mapped #FFF1D6
 rectangle "Isolated Windows lab\nTIA compile and PLCSIM observations" as lab #F8E3DD
 rectangle "Compare activation traces\nand verify I/O separately" as proof #ECF1F4
+rectangle "External SCL files\nFBs, DBs and OBs" as external #E4F2FF
+rectangle "trust-syntax and trust-hir\nExternal source parser and type checks" as analysis #E4F2FF
+rectangle "Unqualified draft directory\nSources, caller, tags and review" as directory #FFF1D6
+external -down-> analysis : siemens check
+draft -right-> analysis : check generated blocks
+analysis -down-> directory : export --draft only
 source -down-> hir
 hir -down-> compiler
 compiler -left-> sim
@@ -36,7 +42,7 @@ deployment -down-> plan
 plan -right-> preview
 plan -left-> draft : source facts
 draft -down-> mapped
-plan -down-> render : ValidatedPlan
+plan -down-> render : planned • ValidatedPlan
 render -down-> publish
 publish -down-> lab : manual handoff
 sim -down-> proof

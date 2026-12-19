@@ -238,7 +238,7 @@ pub enum Command {
         #[command(subcommand)]
         action: PlcopenAction,
     },
-    /// Preview a Structured Text application for Siemens migration.
+    /// Preview a project, check external SCL sources or export an offline Siemens draft.
     Siemens {
         #[command(subcommand)]
         action: SiemensAction,

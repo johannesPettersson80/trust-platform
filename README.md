@@ -117,6 +117,9 @@ checks the program as you type and knows every symbol of the project and its lib
 - PLCopen XML import and export, with a migration report of what was carried over and what was not.
 - Use `trust-runtime siemens plan --project DIR --json` to inspect declared tasks, call order,
   instance ownership and I/O before migration. The preview is read-only.
+- Check external function, organization and data blocks together with `trust-runtime siemens check FILE...`.
+  Use `trust-runtime siemens export --draft --project DIR --out NEW_DIR` to review SCL and tag
+  proposals offline. [Run the counter example](examples/siemens_scl_v1/README.md) before TIA qualification.
 - CODESYS socket code that calls `SysSockCreate`, `SysSockConnect`, `SysSockSend` and the other
   `SysSocket` functions runs unchanged under the CODESYS profile.
 

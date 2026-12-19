@@ -13,6 +13,8 @@ const CONFIG: &str = include_str!("../../../examples/siemens_scl_v1/src/Configur
 mod blocks;
 #[path = "siemens_plan/configuration.rs"]
 mod configuration;
+#[path = "siemens_plan/external.rs"]
+mod external;
 #[path = "siemens_plan/shared.rs"]
 mod shared;
 
