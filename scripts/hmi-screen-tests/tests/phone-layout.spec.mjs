@@ -237,9 +237,24 @@ for (const [width, height] of PHONES) {
       expect(close.x + close.width).toBeLessThanOrEqual(width);
       expect(close.y).toBeGreaterThanOrEqual(0);
       await expect(layer.locator("svg [data-object]").first()).toBeAttached();
-      const scale = await layer.evaluate((element) => element.querySelector("svg").getScreenCTM().a);
-      expect(scale, "the trend is drawn at its own size, not scaled down").toBeGreaterThan(0.97);
-      const drawn = await layer.locator("svg").first().boundingBox();
+      // Each live update replaces the SVG. Read one frame from the stable layer so a
+      // redraw cannot detach the chart between finding it and measuring its bounds.
+      const drawn = await layer.evaluate((element) => {
+        const svg = element.querySelector("svg");
+        const { x, y, width, height } = svg.getBoundingClientRect();
+        return {
+          x, y, width, height,
+          scale: svg.getScreenCTM().a,
+          visible: getComputedStyle(svg).visibility === "visible",
+          hasTrend: !!svg.querySelector("[data-object]"),
+        };
+      });
+      expect(drawn.visible).toBe(true);
+      expect(drawn.hasTrend).toBe(true);
+      expect(drawn.scale, "the trend is drawn at its own size, not scaled down").toBeGreaterThan(0.97);
+      expect(drawn.width).toBeCloseTo(width - 16, 0);
+      expect(drawn.height).toBeCloseTo(height - 60 - 8, 0);
+      expect(drawn.y).toBeCloseTo(60, 0);
       expect(drawn.x).toBeGreaterThanOrEqual(0);
       expect(drawn.x + drawn.width).toBeLessThanOrEqual(width + 0.5);
       expect(await page.evaluate(measureShell)).toEqual([]);
