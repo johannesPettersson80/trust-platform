@@ -9,6 +9,7 @@ pub mod draft;
 pub mod instances;
 mod inventory;
 pub mod origins;
+pub mod review;
 
 pub use application::{Application, Area, Binding, BindingOrigin, Instance, Task, Version};
 pub use assess::{assess_schedule, BitMapping, Finding, Preview, Schedule, Status};

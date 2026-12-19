@@ -293,3 +293,75 @@ An observation is supplied by the file author. No command here verifies its
 provenance, analyzes block bodies, proves timing or admits a plan for export.
 Record first activation separately. Compare the trace, I/O and restart in
 the isolated lab before claiming any Siemens behavior.
+
+## 8. Offline review identity and diagnostics
+
+The engineering example wraps the draft in a versioned review. Include
+the generator version, application and deployment, ordered document
+paths, object names, byte ranges, tags and complete files. Record SHA-256
+of each final document including BOM and CRLF. Identify this review by
+SHA-256 of the compact JSON representation of the versioned payload in
+declaration order. This identity covers the source hash (44 §5.2), source
+profile, effective conversion rules, settings, tag mappings, generated
+bytes and origins. Changing a mapping without changing code still makes
+a previous reply stale. Exclude timestamps and machine paths.
+
+Keep the review independent of any target. The optional file output is
+one complete JSON review in a supplied existing directory outside the
+source project. Stage a new file beside its destination and publish it
+without replacing an existing entry, including a symlink or concurrent
+writer. Remove only staging files created by this invocation. Do not
+follow directory aliases back into the source project. No file in this
+format is an import authorization or a production bundle.
+
+A diagnostic reply must identify this exact review. Keep stage, severity,
+original text and message hierarchy. For a known document, use its exact
+object and any supplied position in the declared coordinate system of
+§6. Match only a unique smallest supported origin. Without a known
+position keep the object alone. Keep an unlocated message unlocated,
+including when its parent is located. Reject stale replies or conflicting
+document identities. These are engineering test coordinates. Native V18
+message conventions still require readback.
+
+## 9. Offline comparison of the reference application
+
+The engineering fixture checks the instrumented counter under the task
+and process image rules of §§4–7, 11 §6.8.1 and IEC §6.8.2, Table 63.
+Index each run by startup and one-based activation. Keep time separately.
+Retain the first observed timestamp and require increasing observations
+within a run. Do not equate first release times. Reject missing, repeated,
+extra or discarded activations. An input write acknowledgement is never
+the sample. Host variables and I/O must name the same completed scan.
+
+| Cold activation | P1 and P2 sampled | P1 and P2 totals | Q0.0 and Q0.1 |
+|---|---|---|---|
+| 1 | 0, 0 | 0, 0 | 0, 0 |
+| 2 | 1, 0 | 1, 0 | 1, 0 |
+| 3 | 1, 1 | 1, 1 | 1, 1 |
+| 4 | 0, 1 | 1, 1 | 1, 1 |
+| 5 | 1, 1 | 2, 1 | 1, 1 |
+
+Require Zeta and both roots to run once per activation. Each nested
+counter has an independent entry count. Doubling just those calls gives
+2, 4, 6, 8, 10 despite unchanged totals. Both roots see 7, except P1
+on the first activation of a run with P1 before Zeta, when it sees 0.
+After a warm restart sample (1,1), (0,0), (1,0) in that order.
+
+| State preserved | P1 totals | P2 totals | Nested entries |
+|---|---|---|---|
+| None | 1, 1, 2 | 1, 1, 1 | 1, 2, 3 |
+| Whole nested counter | 2, 2, 3 | 1, 1, 1 | 6, 7, 8 |
+| Count only | 3, 3, 4 | 2, 2, 2 | 1, 2, 3 |
+| Edge memory only | 0, 0, 1 | 0, 0, 0 | 1, 2, 3 |
+
+In the separate reset case, sample (0,0) at activation six. Both outputs
+stay high until the warm restart, then both clear with the same low pair.
+For normalized lab rows record both counters' Count and LastEnable
+after execution. Require agreement with Total and the sampled inputs.
+Older native reply logs can establish only the named values they contain.
+Check the externally driven pair before partition sampling and the
+independently observed outputs after transfer for the same activation.
+Require the reviewed partition, bit addresses, matching recording and
+review identities, unforced values and ordered observations. Keep logic
+and external results separate. A match from a file establishes consistency
+of those values only. It cannot certify provenance, timing or the lab.

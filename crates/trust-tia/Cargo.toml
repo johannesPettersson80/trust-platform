@@ -8,10 +8,14 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+hex.workspace = true
 serde.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
+sha2.workspace = true
+
+[[example]]
+name = "check_counter"
+test = true
 
 [lints]
 workspace = true

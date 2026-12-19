@@ -52,10 +52,17 @@ impl Document {
         if !self.text.is_char_boundary(byte) {
             return None;
         }
-        self.origins
-            .iter()
-            .filter(|o| o.generated.contains(&byte))
-            .min_by_key(|o| o.generated.len())
+        let matches = self.origins.iter().filter(|o| o.generated.contains(&byte));
+        let best = matches.clone().min_by_key(|o| o.generated.len())?;
+        if matches
+            .filter(|o| o.generated.len() == best.generated.len())
+            .count()
+            == 1
+        {
+            Some(best)
+        } else {
+            None
+        }
     }
 
     /// One-based line and zero-based UTF-16 column, excluding BOM and line

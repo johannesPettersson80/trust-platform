@@ -3,6 +3,9 @@
 use trust_tia::body::{Body, Expression, Operation, Scalar, SharedDint, Span, Statement};
 use trust_tia::{draft::render, Application, Area, Deployment};
 
+#[path = "draft/review.rs"]
+mod review;
+
 fn input() -> (Application, Deployment) {
     let mut app: Application =
         serde_json::from_str(include_str!("fixtures/siemens_demo.json")).unwrap();
