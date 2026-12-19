@@ -56,7 +56,7 @@ pub(super) struct Editors<'a> {
     pub catalogs: BTreeMap<String, Catalog>,
     pub unavailable: BTreeMap<String, String>,
     schemas: BTreeMap<String, &'a Value>,
-    workspace: Option<String>,
+    pub workspace: Option<String>,
 }
 
 impl<'a> Editors<'a> {
@@ -154,7 +154,7 @@ impl<'a> Editors<'a> {
             if selected {
                 editors.primary = Some(id.clone());
             }
-            if workspace {
+            if workspace && scope.has_project() {
                 editors.workspace = Some(id.clone());
             }
             if let (Some(schema), Some(catalog)) = (schema, catalog) {

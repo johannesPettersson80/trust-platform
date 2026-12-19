@@ -33,7 +33,9 @@ async function loadGraph(reports: FleetTopologyResponse[], schema: CommSchemaRes
     } },
   }));
   const [primary, ...peers] = targets;
+  const project = path.resolve(__dirname, "../../../src/test/fixtures/plant-rendered-full-preservation");
   const answer = await requestCanvasTopology({
+    project_dir: simulation ? project : undefined,
     primary, peers, schema, plant_available: simulation, session: { run_target: simulation ? "simulator" : primary.endpoint }, run_mode: simulation ? "simulate" : "online",
     simulator: simulation ? {
       running: true, starting: false, runtime_state: "running", io_values: true, speed_text: "",
@@ -44,10 +46,10 @@ async function loadGraph(reports: FleetTopologyResponse[], schema: CommSchemaRes
   assert.ok(answer.fleet, "the language server must answer devicesTopology");
   const graph = canvasGraph(answer.fleet);
   graph.defaultRuntimeId = answer.default_runtime_id;
+  graph.plantRuntimeId = answer.plant_runtime_id;
   graph.addOptions = answer.add_options;
   if (simulation) {
     // Specification 47 §20.6. Use the same plant.topology bridge as the canvas, without live samples.
-    const project = path.resolve(__dirname, "../../../src/test/fixtures/plant-rendered-full-preservation");
     const registry = createPlantSessionRegistry(requiredEnvironment("ST_RUNTIME_TEST_BIN"));
     try {
       const owner = projectPlantRuntimeId(graph);

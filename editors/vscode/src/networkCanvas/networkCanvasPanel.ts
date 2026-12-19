@@ -155,6 +155,7 @@ let getLanguageClient:
 let compiledBindings: unknown;
 let compiledBindingsRoot: string | undefined;
 let lastPlantTopology: NCPlant[] | undefined;
+let plantRuntime: CanvasLiveRuntime | undefined;
 let lastPlantSignals: PlantSignalCatalog | undefined;
 let lastPlantEditorTables: Record<string, unknown> | undefined;
 const refreshCoordinator = new LatestRefreshCoordinator();
@@ -297,6 +298,7 @@ async function showNetworkCanvasPanel(
       lastTransports = [];
       lastManagedRuntimes = [];
       lastPlantTopology = undefined;
+      plantRuntime = undefined;
       lastPlantSignals = undefined;
       lastPlantEditorTables = undefined;
       pendingIoState = undefined;
@@ -442,7 +444,7 @@ async function refreshNetworkCanvasPanelOnce(
   // The project's simulated plants and the signals they can bind to (specification 47).
   const [plants, plantSignals, plantEditorTables] = await Promise.all([
     extensionContext && projectDir
-      ? loadProjectPlantTopology(extensionContext, projectDir, runtime)
+      ? loadProjectPlantTopology(extensionContext, projectDir, plantRuntime)
       : Promise.resolve(undefined),
     currentPlantSignals(projectDir, snapshot.ioState, refreshData.schema, lastTopology),
     currentPlantEditorTables(projectDir),
@@ -485,10 +487,12 @@ async function postNetworkCanvasGraph(
     topologyError: answer.topology_error,
   });
   graph.defaultRuntimeId = answer.default_runtime_id;
+  graph.plantRuntimeId = answer.plant_runtime_id;
   graph.addOptions = addOptions = answer.add_options;
   graph.editUnavailable = answer.edit_unavailable;
   const plantRuntimeId = projectPlantRuntimeId(graph);
-  if (plantRuntimeId && graph.addOptions?.[plantRuntimeId]?.plant && lastPlantTopology) {
+  plantRuntime = routeFor({ runtimeId: plantRuntimeId }).runtime;
+  if (plantRuntimeId && lastPlantTopology) {
     attachPlantsToRuntime(graph, plantRuntimeId, lastPlantTopology);
   }
   // Reuse the revision across polls of the same sessions so ordinary redraws do not lose clicks.

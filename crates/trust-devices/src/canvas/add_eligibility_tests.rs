@@ -54,13 +54,14 @@ fn independent_additions_isolate_the_selected_managed_project_from_the_workspace
         report("host:a", "192.0.2.1", "Controller", "connected", &[]),
     );
     primary["schema"] = catalog();
-    let drawing = merged(json!({
+    let mut request = json!({
         "primary":primary,"session":{"run_target":"Machine"},"run_mode":"online",
         "project_dir":"/workspace","project":report("host:a","192.0.2.1","Workspace","stopped",&[gpio]),
         "offline_schema":catalog(),"plant_available":true,
         "managed":[{"name":"Machine","control_endpoint":LINE,"project_dir":"/machine","state":"running",
             "project":report("host:a","192.0.2.1","Resource","stopped",&[meter])}]
-    }));
+    });
+    let drawing = merged(request.clone());
     let fleet = drawing.fleet.as_ref().unwrap();
     let live = runtime(fleet, "Machine");
     let disk = runtime(fleet, "Workspace");
@@ -69,6 +70,16 @@ fn independent_additions_isolate_the_selected_managed_project_from_the_workspace
     assert_eq!(disk.endpoints.len(), 1);
     assert_eq!(disk.endpoints[0].protocol, "gpio");
     assert!(drawing.add_options[&disk.id].plant && !drawing.add_options[&live.id].plant);
+    assert_eq!(drawing.plant_runtime_id.as_ref(), Some(&disk.id));
+    assert_ne!(drawing.plant_runtime_id, drawing.default_runtime_id);
+    // The first pass resolves the owner before loading this project's plant status.
+    request["plant_available"] = json!(false);
+    assert_eq!(
+        merged(request.clone()).plant_runtime_id.as_ref(),
+        Some(&disk.id)
+    );
+    request["project_dir"] = Value::Null;
+    assert_eq!(merged(request).plant_runtime_id, None);
     assert_eq!(
         json!(drawing.form_scopes[&live.id])["project_dir"],
         "/machine"

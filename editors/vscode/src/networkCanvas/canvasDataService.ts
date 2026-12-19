@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 
 import { sendRuntimeControlRequest } from "../runtimeControlClient";
-import type { RuntimeTarget } from "../runtimeTarget";
+import type { CanvasLiveRuntime } from "./canvasCommands";
 import { getBinaryPath } from "../binary";
 import {
   createPlantSessionRegistry,
@@ -27,15 +27,15 @@ const confirmedPlants = new ConfirmedPlants();
 export async function loadProjectPlantTopology(
   context: vscode.ExtensionContext,
   projectDir: string,
-  runtime: RuntimeTarget
+  runtime: CanvasLiveRuntime | undefined
 ): Promise<NCPlant[] | undefined> {
   const stopped = plantSessionRegistry(context).forProject(projectDir);
   const liveRequest =
-    runtime.status === "online_reachable" && runtime.endpoint
+    runtime?.endpoint
       ? async (operation: string, params: Record<string, unknown>) =>
           await sendRuntimeControlRequest(
-            runtime.endpoint as string,
-            runtime.authToken,
+            runtime.endpoint,
+            runtime.token,
             operation,
             params,
             { timeoutMs: 2_000 }

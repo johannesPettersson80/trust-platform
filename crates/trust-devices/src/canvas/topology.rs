@@ -162,6 +162,9 @@ pub struct CanvasTopology {
     pub add_groups: Option<Vec<CanvasAddGroup>>,
     /// Additions by eligible runtime ID. A runtime without options has no entry (§5.14).
     pub add_options: BTreeMap<String, AddOptions>,
+    /// Workspace owner for saved plants and their live status (§5.9), independent of Run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plant_runtime_id: Option<String>,
 }
 
 /// What the merged topology says about one result of the last search.
@@ -312,6 +315,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         .collect();
     let add_groups = add::groups(catalog.as_ref());
     let add_options = editors.options(&fleet, request.plant_available);
+    let plant_runtime_id = editors.workspace;
     let default_runtime_id = editors.primary;
     let form_scope = default_runtime_id
         .as_ref()
@@ -343,6 +347,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         discovered,
         add_groups,
         add_options,
+        plant_runtime_id,
     }
 }
 

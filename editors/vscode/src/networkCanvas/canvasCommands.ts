@@ -135,6 +135,7 @@ export interface CanvasTopologyAnswer {
   readonly form_scopes?: Readonly<Record<string, CanvasFormScope>>;
   readonly edit_unavailable?: Readonly<Record<string, string>>;
   readonly default_runtime_id?: string;
+  readonly plant_runtime_id?: string;
   readonly add_options?: import("./webview/types").NCGraph["addOptions"];
   readonly local?: FleetTopologyResponse;
   readonly fleet?: CanvasFleet;
@@ -182,6 +183,7 @@ export async function requestCanvasTopology(
     edit_unavailable: answer.edit_unavailable as CanvasTopologyAnswer["edit_unavailable"],
     add_options: answer.add_options as CanvasTopologyAnswer["add_options"],
     default_runtime_id: typeof answer.default_runtime_id === "string" ? answer.default_runtime_id : undefined,
+    plant_runtime_id: typeof answer.plant_runtime_id === "string" ? answer.plant_runtime_id : undefined,
     local: isRecord(answer.local) ? (answer.local as unknown as FleetTopologyResponse) : undefined,
     fleet: isRecord(answer.fleet) ? (answer.fleet as unknown as CanvasFleet) : undefined,
     topology_error: typeof answer.topology_error === "string" ? answer.topology_error : undefined,

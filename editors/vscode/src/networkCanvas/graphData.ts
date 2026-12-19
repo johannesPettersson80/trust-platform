@@ -27,7 +27,7 @@ export function attachPlantsToRuntime(
 }
 
 export function projectPlantRuntimeId(graph: NCGraph): string | undefined {
-  return graph.defaultRuntimeId;
+  return graph.plantRuntimeId;
 }
 
 function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
