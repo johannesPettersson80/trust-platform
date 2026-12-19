@@ -5,10 +5,10 @@ use std::sync::Arc;
 use trust_hir::project::{Project, SourceKey};
 use trust_hir::symbols::{Symbol, SymbolId, SymbolKind, SymbolTable, VarQualifier};
 use trust_hir::types::{Type, TypeId};
+use trust_hir::Dialect;
 use trust_runtime::hmi::catalogue::ValueKind;
 use trust_runtime::hmi::variable_tree::{ArrayShape, VariableAccess, VariableKind, VariableNode};
 use trust_runtime::program_model::PropertyAlias;
-use trust_runtime::stdlib::conversions::ConversionProfile;
 
 pub(in crate::handlers::commands) struct Declarations {
     pub symbols: Arc<SymbolTable>,
@@ -31,7 +31,7 @@ impl Declarations {
     /// `vendor_profile`, `profile`, as its build analyses them (specification 14 §6.6.2): the
     /// CODESYS rules make a method without an access specifier `PUBLIC`, the IEC rules
     /// `PROTECTED`.
-    pub fn read(sources: &[super::super::LoadedSource], profile: ConversionProfile) -> Arc<Self> {
+    pub fn read(sources: &[super::super::LoadedSource], profile: Dialect) -> Arc<Self> {
         use std::sync::{Mutex, OnceLock};
         type Cache = std::collections::VecDeque<(String, Arc<Declarations>)>;
         static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
@@ -51,10 +51,7 @@ impl Declarations {
 
     /// What [`Self::read`] keeps a reading by: each source's path and text, and the profile, so
     /// that a reading is not reused under the other profile.
-    pub(super) fn cache_key(
-        sources: &[super::super::LoadedSource],
-        profile: ConversionProfile,
-    ) -> String {
+    pub(super) fn cache_key(sources: &[super::super::LoadedSource], profile: Dialect) -> String {
         use sha2::{Digest, Sha256};
         let mut digest = Sha256::new();
         digest.update(format!("{profile:?}").as_bytes());
@@ -68,12 +65,10 @@ impl Declarations {
         hex::encode(digest.finalize()).to_string()
     }
 
-    fn collect(sources: &[super::super::LoadedSource], profile: ConversionProfile) -> Self {
+    fn collect(sources: &[super::super::LoadedSource], profile: Dialect) -> Self {
         let _trace = trust_hir::timing::CompilerStage::new("hmi.declarations", sources.len());
         let mut project = Project::new();
-        project
-            .database_mut()
-            .set_dialect(trust_runtime::harness::dialect_of(profile));
+        project.database_mut().set_dialect(profile);
         let anchor = project.set_source_text(
             SourceKey::from_virtual("hmi-declaration-index"),
             String::new(),
@@ -601,7 +596,7 @@ mod tests {
                 path: "/declarations/main.st".into(),
                 text: text.into(),
             }],
-            ConversionProfile::Iec,
+            Dialect::Iec,
         )
     }
     #[test]

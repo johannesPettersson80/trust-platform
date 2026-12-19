@@ -7,14 +7,13 @@
 use std::path::Path;
 
 use super::{
-    cargo_build, crate_build, front, front_of, generate_source_with_conversions, init, prepare,
+    cargo_build, crate_build, front, front_of, generate_source_with_language, init, prepare,
     rust_pous, service_table, write_layer_one, NativeError, Options, RustDiagnostic, Toolchain,
 };
 use crate::harness::SourceFile;
-use crate::stdlib::conversions::ConversionProfile;
 
 /// Checks the project in folder `project` from `sources`, its Structured Text, for the target of
-/// `options` under the conversion rules `conversions`, as [`super::build_project`] builds it,
+/// `options` under the rules of `language`, as [`super::build_project_with_language`] builds it,
 /// without an image: a project without a Rust crate needs no toolchain; one whose crate declares
 /// Rust POUs also writes its layer 1 and is checked by the cargo of the toolchain that `toolchain`
 /// finds, in folder `work`, where cargo keeps what it checked. The crate's warnings come back.
@@ -26,11 +25,11 @@ use crate::stdlib::conversions::ConversionProfile;
 /// path that no write may reach, as the build refuses it from its image (specification 48 RU-63),
 /// and [`NativeError::Toolchain`] for a project with a crate when no toolchain with cargo and the
 /// SDK's sources is found.
-pub fn check_project(
+pub fn check_project_with_language(
     project: &Path,
     sources: &[SourceFile],
     options: &Options,
-    conversions: ConversionProfile,
+    language: trust_hir::Dialect,
     toolchain: impl FnOnce() -> Result<Toolchain, NativeError>,
     work: &Path,
 ) -> Result<Vec<RustDiagnostic>, NativeError> {
@@ -38,14 +37,13 @@ pub fn check_project(
         .map_err(|message| NativeError::Compile(format!("trust.toml: {message}")))?;
     let Some(crate_build) = crate_build(project, options)? else {
         if services.is_empty() {
-            generate_source_with_conversions(sources, options, conversions)?;
+            generate_source_with_language(sources, options, language)?;
         } else {
-            let front = front::Front::analyze(sources, &[], conversions)?;
-            init::check_declared_conversions(&front, conversions)?;
+            let front = front::Front::analyze(sources, &[], language)?;
+            init::check_declared_conversions(&front)?;
             let mut prepared = prepare::generate(
                 &front,
                 &[],
-                conversions,
                 prepare::Generation::for_target(options.target),
                 options.hooks,
             )?;
@@ -64,18 +62,16 @@ pub fn check_project(
     let _lock = super::lock_project_build(project).map_err(|error| {
         NativeError::Compile(format!("lock the build of {}: {error}", project.display()))
     })?;
-    let front = front_of(sources, &[], conversions, Some(&crate_build.krate))?;
+    let front = front_of(sources, &[], language, Some(&crate_build.krate))?;
     let mut prepared = prepare::generate(
         &front,
         &[],
-        conversions,
         prepare::Generation::for_target(options.target),
         options.hooks,
     )?;
     write_layer_one(
         &front,
         &[],
-        conversions,
         options,
         &prepared.generated,
         Some(&crate_build.project),

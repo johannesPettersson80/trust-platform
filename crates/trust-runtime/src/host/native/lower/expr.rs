@@ -643,7 +643,7 @@ impl Lowerer<'_, '_> {
                     && !self.is_null(&right)
                     && !self.is_pointer(&left)
                     && !self.is_pointer(&right)
-                    && crate::harness::dialect_of(self.model.conversions).is_codesys() =>
+                    && self.model.language.is_codesys() =>
             {
                 // Under the CODESYS profile a reference compared with a value or another reference
                 // takes part as the value it names (docs/IEC_DEVIATIONS.md DEV-031), a text too. A

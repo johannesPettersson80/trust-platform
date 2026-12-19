@@ -63,7 +63,7 @@ fn test_program(case: &DiscoveredTest) -> SmolStr {
 /// The program image of the project at `project_root` with every test of `discovered`, each an
 /// instance of its test program that no task runs, compiled for `target` as the project's
 /// `[build] debug` chooses, a debug or a release image like the one the project deploys
-/// (specification 44 §13.2, §14.2), with the conversion rules of its `vendor_profile`, as
+/// (specification 44 §13.2, §14.2), with the language rules of its `vendor_profile`, as
 /// `trust-runtime run` runs the project (docs/specs/07-standard-functions.md 2.10).
 fn build_test_image(
     project_root: &Path,
@@ -72,11 +72,11 @@ fn build_test_image(
     toolchain: &trust_runtime::native::Toolchain,
 ) -> anyhow::Result<trust_runtime::native::Build> {
     use trust_runtime::harness::SourceFile;
-    use trust_runtime::native::{build_project, conversion_profile, debug_hooks, Options};
+    use trust_runtime::native::{build_project_with_language, language_profile, debug_hooks, Options};
 
     let hooks = debug_hooks(project_root)?;
-    // A `vendor_profile` that names no conversion rules refuses the run before anything builds.
-    let conversions = conversion_profile(project_root)?;
+    // A `vendor_profile` that names no language rules refuses the run before anything builds.
+    let language = language_profile(project_root)?;
     // Each file by its path relative to the project folder, as `trust-runtime build` labels it
     // (specification 44 §5.3): a compile error and a device's statement name `src/tests.st`.
     let mut sources = trust_runtime::bundle_builder::collect_project_sources_labelled(project_root, &[])?;
@@ -105,12 +105,12 @@ fn build_test_image(
         .collect();
     let work = work_folder("test", project_root);
     // With the project's Rust crate when it declares Rust POUs (specification 48 RU-57).
-    let built = build_project(
+    let built = build_project_with_language(
         project_root,
         &sources,
         &programs,
         &Options { target, hooks },
-        conversions,
+        language,
         toolchain,
         &work,
     );

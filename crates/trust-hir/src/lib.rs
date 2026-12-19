@@ -49,7 +49,7 @@ pub mod types;
 
 pub use db::{Database, SourceDatabase};
 pub use diagnostics::{Diagnostic, DiagnosticSeverity};
-pub use dialect::Dialect;
+pub use dialect::{Dialect, VENDOR_PROFILES};
 pub use ident::{is_reserved_keyword, is_valid_identifier};
 pub use project::{Project, SourceKey, SourceRegistry};
 pub use symbols::{Symbol, SymbolId, SymbolKind};

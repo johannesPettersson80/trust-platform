@@ -7,10 +7,10 @@
 
 use std::sync::Arc;
 
+use trust_hir::Dialect;
 use trust_runtime::harness::CompileSession;
 use trust_runtime::hmi::binding_checks::{CheckedProgram, Program};
 use trust_runtime::hmi::member_paths::MemberPath;
-use trust_runtime::stdlib::conversions::ConversionProfile;
 
 use super::super::LoadedSource;
 use super::declarations::Declarations;
@@ -93,7 +93,7 @@ END_VAR
 END_PROGRAM
 ";
 
-fn editor(program: &str, profile: ConversionProfile) -> Arc<Declarations> {
+fn editor(program: &str, profile: Dialect) -> Arc<Declarations> {
     Declarations::read(
         &[LoadedSource {
             path: "/g415/main.st".into(),
@@ -110,10 +110,10 @@ fn answer(editor: &Declarations, path: &str) -> Option<Option<String>> {
 
 /// The paths of `paths` that the editor answers otherwise than the compiled program, both under
 /// `profile`.
-fn differences(program: &str, paths: &[&str], profile: ConversionProfile) -> Vec<String> {
+fn differences(program: &str, paths: &[&str], profile: Dialect) -> Vec<String> {
     let editor = editor(program, profile);
     let declarations = CompileSession::from_source(program)
-        .with_conversion_profile(profile)
+        .with_language_profile(profile)
         .declarations()
         .expect("the program compiles");
     let compiled = Program {
@@ -136,12 +136,12 @@ fn differences(program: &str, paths: &[&str], profile: ConversionProfile) -> Vec
 
 #[test]
 fn the_editor_answers_a_property_binding_as_the_program_does() {
-    let differences = differences(PROPERTIES, PROPERTY_PATHS, ConversionProfile::Iec);
+    let differences = differences(PROPERTIES, PROPERTY_PATHS, Dialect::Iec);
     assert!(differences.is_empty(), "{differences:#?}");
 
     // By hand (§7 item 2). Catches an editor that lists `Valve`'s alias `Max` where `BigValve`
     // declares a GET that computes, which is the one a read reaches, also from `HugeValve`.
-    let editor = editor(PROPERTIES, ConversionProfile::Iec);
+    let editor = editor(PROPERTIES, Dialect::Iec);
     for nothing in [
         "Main.V1.Twice",
         "Main.V2.Max",
@@ -196,12 +196,12 @@ fn the_editor_refuses_a_write_for_the_programs_reason() {
         "Main.Count",
         "Main.Limit",
     ];
-    let differences = differences(MEMBERS, &paths, ConversionProfile::Iec);
+    let differences = differences(MEMBERS, &paths, Dialect::Iec);
     assert!(differences.is_empty(), "{differences:#?}");
 
     // By hand (§7 item 6): an input and a variable of a block are written, as a program's
     // variable is; catches the editor's former refusal of a block's own variable.
-    let editor = editor(MEMBERS, ConversionProfile::Iec);
+    let editor = editor(MEMBERS, Dialect::Iec);
     assert_eq!(answer(&editor, "Main.P.Start"), Some(None));
     assert_eq!(answer(&editor, "Main.P.Speed"), Some(None));
     assert_eq!(answer(&editor, "Main.Count"), Some(None));
@@ -316,7 +316,7 @@ fn the_editor_names_a_member_whatever_its_access_as_the_program_does() {
         "Main.C.Total",
         "Main.C.Raw",
     ];
-    for profile in [ConversionProfile::Iec, ConversionProfile::Codesys] {
+    for profile in [Dialect::Iec, Dialect::Codesys] {
         let differences = differences(ACCESS, &paths, profile);
         assert!(differences.is_empty(), "{differences:#?}");
 
@@ -381,8 +381,8 @@ fn the_editor_reads_the_declarations_under_the_projects_profile() {
             .expect("Pump.Start");
         editor.symbols.get(method).expect("the method").visibility
     };
-    assert_eq!(start(ConversionProfile::Iec), Visibility::Protected);
-    assert_eq!(start(ConversionProfile::Codesys), Visibility::Public);
+    assert_eq!(start(Dialect::Iec), Visibility::Protected);
+    assert_eq!(start(Dialect::Codesys), Visibility::Public);
     // A reading is kept by its sources and its profile. The keys are compared, because the
     // cache's other entries change between two readings while other tests read declarations.
     let sources = [LoadedSource {
@@ -390,8 +390,8 @@ fn the_editor_reads_the_declarations_under_the_projects_profile() {
         text: PUMP.into(),
     }];
     assert_ne!(
-        Declarations::cache_key(&sources, ConversionProfile::Iec),
-        Declarations::cache_key(&sources, ConversionProfile::Codesys)
+        Declarations::cache_key(&sources, Dialect::Iec),
+        Declarations::cache_key(&sources, Dialect::Codesys)
     );
 }
 
@@ -426,7 +426,7 @@ fn the_runtime_tree_lists_what_the_editor_lists() {
         .expect("the program compiles");
     let runtime =
         variable_tree(declarations.metadata(), declarations.storage()).expect("the runtime's tree");
-    let editor = editor(PROPERTIES, ConversionProfile::Iec);
+    let editor = editor(PROPERTIES, Dialect::Iec);
     let runtime_rows = main(&runtime);
     assert!(
         runtime_rows.iter().any(|(path, ..)| path == "Main.V3.Trim"),

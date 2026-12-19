@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 
 use super::super::{LoadedSource, ProjectInputs};
 use super::*;
-use trust_runtime::stdlib::conversions::ConversionProfile;
 
 /// The `.st` files below `folder`, in name order.
 fn st_files(folder: &Path) -> Vec<PathBuf> {
@@ -51,7 +50,7 @@ fn inputs(example: &str) -> ProjectInputs {
         root,
         sources,
         open: BTreeMap::new(),
-        profile: ConversionProfile::Iec,
+        profile: trust_hir::Dialect::Iec,
     }
 }
 

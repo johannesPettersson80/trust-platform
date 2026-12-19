@@ -36,10 +36,10 @@ fn runtime_source_options(
 /// (docs/specs/07-standard-functions.md 2.10), so a debug session computes what
 /// `trust-runtime run` computes. The project is found like its io.toml and runtime.toml, or
 /// else as the program's folder or its parent when that holds the project manifest.
-fn project_conversion_profile_for(
+fn project_language_profile_for(
     program_path: &str,
     options: &SourceOptions,
-) -> Result<ConversionProfile, CompileError> {
+) -> Result<Dialect, CompileError> {
     let root = match resolve_project_root_for_config(program_path, options)? {
         Some(root) => Some(root),
         None => {
@@ -54,9 +54,9 @@ fn project_conversion_profile_for(
         }
     };
     match root {
-        Some(root) => trust_runtime::native::conversion_profile(&root)
+        Some(root) => trust_runtime::native::language_profile(&root)
             .map_err(|error| CompileError::new(error.to_string())),
-        None => Ok(ConversionProfile::Iec),
+        None => Ok(Dialect::Iec),
     }
 }
 

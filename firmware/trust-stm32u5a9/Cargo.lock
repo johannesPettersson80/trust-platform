@@ -569,6 +569,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "trust-language"
+version = "0.46.1"
+
+[[package]]
 name = "trust-modbus"
 version = "0.46.1"
 
@@ -620,6 +624,7 @@ dependencies = [
  "sha2",
  "smol_str",
  "thiserror",
+ "trust-language",
  "trust-plc-abi",
 ]
 

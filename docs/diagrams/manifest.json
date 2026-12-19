@@ -7,7 +7,7 @@
   "docs/diagrams/architecture/control-symbolic-acquisition.puml": "c8668665908369ffa0daebe66b9aabc635cef5d5c5d985ef38e244500eaf73bc",
   "docs/diagrams/architecture/controller-bar.puml": "c3fc3cf9f5ab8419dc9e2571ed6ad6a665fbbdbbef36ae1da0d534fc7d9f4181",
   "docs/diagrams/architecture/examples-project-landing.puml": "e8ecc65eca51e9e5a8ac365444f29a84b3d4066745bf28361ab58d6f2d7628df",
-  "docs/diagrams/architecture/full-software-map-generated.puml": "ac06c44af81c689b4c9521fdea170c3dd9d698e4bfcb9566322f0f918e011a68",
+  "docs/diagrams/architecture/full-software-map-generated.puml": "af48374cc3f2a258b056f700d641f9c91014ac706c6ce27639cf7651dd653626",
   "docs/diagrams/architecture/hmi-agent-authoring.puml": "db0c4020f1926a8aee18de27a78d815a9e174216ad81fdadc88e9821d6c22b78",
   "docs/diagrams/architecture/hmi-editor-live.puml": "70d38e644bd6d1b0cd337319c501f379a376be27053920be1ba9c47ccf11847b",
   "docs/diagrams/architecture/hmi-runtime-display.puml": "6899f1a7770187468061ec3b2eade14ca13466f9682f125343e3ec4309fdcadb",
@@ -39,7 +39,7 @@
   "docs/diagrams/debug/debug-state-machine.puml": "ef205c54e5cab922882cc640d0fda0687a11151cbdb8c17c4906ad0eea3a6ad6",
   "docs/diagrams/debug/debug-step-sequence.puml": "5ca64ecc44fe88ba9c41602a9eb935a3e0aa83d414d5f7aab07eacd967a9f336",
   "docs/diagrams/debug/debug-threads.puml": "4fed9498216aba135cca3439ac2efd5e92dbe58f77fb56307a670447a4775859",
-  "docs/diagrams/hir/hir-semantics.puml": "8c53c12ebe302c3c4b4cc119023e46305006e4b4170e12e80782541413c000aa",
+  "docs/diagrams/hir/hir-semantics.puml": "13774268ca5599bcd068eb2e55acffa554fbe827f0184a956580ec9808853db2",
   "docs/diagrams/lsp/compiled-binding-sources.puml": "d239446b9578abb6b71b07ac1ad450e4c89374464a284ae232787f28eb1909c5",
   "docs/diagrams/lsp/lsp-request-flow.puml": "82db12bdc8ffa5f43b9b8ce9db2cefa1b558ef23cd2e138ce0e60155df0d8c30",
   "docs/diagrams/syntax/syntax-pipeline.puml": "082465d51489d70275cde5bd70bb454c4ea683b64f8363568f074a39f5201c8a"

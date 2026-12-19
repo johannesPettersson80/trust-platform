@@ -52,7 +52,7 @@ pub(super) struct FbInit {
 /// or with an output, and for an argument the build does not work out (NX-09).
 pub(super) fn calls(front: &Front, model: &mut Model<'_>) -> Result<FbInit, NativeError> {
     let mut calls = FbInit::default();
-    if !crate::harness::dialect_of(model.conversions).is_codesys() {
+    if !model.language.is_codesys() {
         return Ok(calls);
     }
     let declared: Vec<_> = front
@@ -148,7 +148,7 @@ pub(super) fn frame_calls(
     initializer: Option<&Expr>,
 ) -> Result<(Vec<String>, Vec<Need>), NativeError> {
     let mut calls = FbInit::default();
-    if crate::harness::dialect_of(model.conversions).is_codesys() {
+    if model.language.is_codesys() {
         calls.instance(
             model,
             place,

@@ -33,7 +33,7 @@ pub(super) struct FbReinit {
 /// (NX-09).
 pub(super) fn calls(model: &Model<'_>) -> Result<FbReinit, NativeError> {
     let mut calls = FbReinit::default();
-    if !crate::harness::dialect_of(model.conversions).is_codesys() {
+    if !model.language.is_codesys() {
         return Ok(calls);
     }
     for global in &model.globals {

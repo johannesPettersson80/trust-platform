@@ -5,8 +5,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use trust_hir::Dialect;
 use trust_runtime::control::{ControlEndpoint, ControlState};
-use trust_runtime::stdlib::conversions::ConversionProfile;
 
 /// A started simulator.
 pub(crate) struct Simulator(super::simulator::Simulator);
@@ -34,12 +34,8 @@ pub(crate) fn start(
     (session, Simulator(simulator))
 }
 
-/// The project's image built from `sources` with the conversion rules `conversions`, as a launch
+/// The project's image built from `sources` with the language rules `language`, as a launch
 /// builds it.
-pub(crate) fn build(
-    root: &Path,
-    sources: &[(String, String)],
-    conversions: ConversionProfile,
-) -> Vec<u8> {
-    super::simulator::build_image(root, sources, conversions).expect("the project builds")
+pub(crate) fn build(root: &Path, sources: &[(String, String)], language: Dialect) -> Vec<u8> {
+    super::simulator::build_image(root, sources, language).expect("the project builds")
 }

@@ -41,8 +41,20 @@ pub fn project_expression_types(
     sources: &[SourceFile],
     conversions: crate::stdlib::conversions::ConversionProfile,
 ) -> Result<(TypeRegistry, DateTimeProfile), CompileError> {
+    expression_types_with_language(sources, crate::harness::legacy_language(conversions))
+}
+
+/// [`project_expression_types`] with the source language selected by the project.
+///
+/// # Errors
+///
+/// As [`project_expression_types`].
+pub fn expression_types_with_language(
+    sources: &[SourceFile],
+    language: trust_hir::Dialect,
+) -> Result<(TypeRegistry, DateTimeProfile), CompileError> {
     let (lowered, _) =
-        super::build::lower_application_and_frontend(sources, true, false, conversions)?;
+        super::build::lower_application_and_frontend(sources, true, false, language)?;
     Ok((
         lowered.builder.registry().clone(),
         lowered.builder.profile(),

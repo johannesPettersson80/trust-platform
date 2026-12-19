@@ -64,10 +64,10 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         !project.join(layout.crate_file("Cargo.toml")).try_exists()?,
         "application preview requires a Structured Text project without a Rust crate"
     );
-    let (vendor_profile, conversions) = settings::project_profile(project)?;
+    let (vendor_profile, language) = settings::project_profile(project)?;
     let sources = collect_project_sources_labelled(project, &[])?;
     anyhow::ensure!(!sources.is_empty(), "no Structured Text sources found");
-    let front = Front::analyze(&sources, &[], conversions)?;
+    let front = Front::analyze(&sources, &[], language)?;
     let configuration = front
         .lowered
         .configuration
@@ -149,7 +149,7 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         version: Version::V1,
         source_hash: sources_hash(&sources),
         vendor_profile,
-        conversion_profile: conversions.name().to_owned(),
+        conversion_profile: model.conversions().name().to_owned(),
         configuration: configuration.name.as_ref().map(ToString::to_string),
         resource: configuration
             .resource_name
