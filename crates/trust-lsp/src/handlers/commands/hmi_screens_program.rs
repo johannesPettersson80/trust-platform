@@ -102,9 +102,9 @@ pub(super) fn prepare(arguments: Vec<Value>) -> Value {
         let mut display_programs = Vec::new();
         let mut configured = std::collections::BTreeSet::new();
         for source in &args.sources {
-            if !(source.file.to_ascii_lowercase().ends_with(".st")
-                || source.file.to_ascii_lowercase().ends_with(".pou"))
-                || std::path::Path::new(&source.file)
+            let path = std::path::Path::new(&source.file);
+            if !trust_syntax::source_kind::is_structured_text(path)
+                || path
                     .components()
                     .any(|part| !matches!(part, std::path::Component::Normal(_)))
             {

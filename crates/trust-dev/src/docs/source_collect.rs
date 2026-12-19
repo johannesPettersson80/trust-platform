@@ -26,7 +26,7 @@ fn collect_source_paths(root: &Path, paths: &mut BTreeSet<PathBuf>) -> anyhow::R
         let file_type = entry
             .file_type()
             .with_context(|| format!("failed to inspect source '{}'", path.display()))?;
-        let is_source = is_source_extension(&path);
+        let is_source = trust_syntax::source_kind::is_structured_text(&path);
         if file_type.is_symlink() {
             if is_source {
                 anyhow::bail!("symbolic link is not allowed in source discovery: {}", path.display());
@@ -49,12 +49,6 @@ fn collect_source_paths(root: &Path, paths: &mut BTreeSet<PathBuf>) -> anyhow::R
         paths.insert(path);
     }
     Ok(())
-}
-
-fn is_source_extension(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| {
-        extension.eq_ignore_ascii_case("st") || extension.eq_ignore_ascii_case("pou")
-    })
 }
 
 fn collect_api_items(sources: &[LoadedSource]) -> (Vec<ApiItem>, Vec<DocDiagnostic>) {

@@ -3058,7 +3058,7 @@ The HMI Builder editor and its pages are specified in
 - The language server finds the tests (`trust-lsp.testDiscovery`) by
   specification 22, Test POU discovery: namespace-qualified names and one-based
   declaration lines, from an open editor's text where a file is open; without
-  named files, every `*.st`, `*.ST`, `*.pou` and `*.POU` below the workspace
+  named files, every `.st` and `.pou` file in any letter case (19 §3) below the workspace
   folders outside `node_modules`, `target` and `.git`. A test runs in the
   nearest folder at or above its file that holds `src` or `sources`, else in
   its workspace folder; a `trust-dev test` result belongs to the test with the
