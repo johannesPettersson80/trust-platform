@@ -193,6 +193,12 @@ impl Bridge {
         &self.shared.config.name
     }
 
+    /// The destination of this worker's active configuration.
+    pub(crate) fn address(&self) -> String {
+        let config = &self.shared.config;
+        format!("{}:{}", config.host, config.port)
+    }
+
     /// Puts each point's latest value into its global and its quality into its `_quality`
     /// global, after the scan's inputs are read (§5 item 4). A point whose value is not there
     /// yet, or is older than the quality allows, keeps the global's last value, and a

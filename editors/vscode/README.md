@@ -23,9 +23,17 @@ to install.
   the selected simulation. **Live Values** reads, writes and forces inputs, outputs and memory.
   The truST pane's **…** menu offers **Warm Restart** to keep retained values and **Cold Restart**
   to reset them. Both ask for confirmation.
-- **Install on a computer.** Install, update or remove truST on a Linux computer over SSH, from the
-  computers that Discover finds. Its runtime joins Devices & Connections, and VS Code controls it over
-  TLS (`tls://`), checked against the runtime's recorded certificate.
+- **Install on a computer.** In **Devices & Connections**, choose **Search for devices**.
+  Existing runtimes appear automatically. Choose **Add host** to keep a discovered
+  computer. For manual setup, choose **Edit** and click **+** inside its empty
+  runtime slot. **Install a runtime** uses that computer’s SSH address. The plus
+  inside **This computer** creates a local program. For a board running truST,
+  choose **Connect…** on its preview and confirm the USB port.
+  Click **+** inside a program to see its supported connections. The menu names the
+  program and its computer. You can edit a stopped local program or test a connection
+  on a remote controller while another program stays selected for Run.
+  Control paths are labelled separately from Mesh and device connections.
+  You can update or remove the installation from VS Code.
 - **HMI Builder.** Design operator screens with drag and drop, stored as TOML pages that diff and
   review like code. The runtime serves them at `/hmi`, with trends and alarms. The display fits a
   phone, and a link or a QR code on the machine opens a page or a piece of equipment directly.
@@ -42,7 +50,12 @@ to install.
 - **Libraries and existing code.** OSCAT, PLCopen Motion and truST's control, plant, alarm, HMI and
   communication libraries from **truST: Open Libraries**, and vendor profiles that read the
   Structured Text of CODESYS and TwinCAT, Siemens SCL and Mitsubishi GX Works3. CODESYS socket code
-  (`SysSocket`) runs unchanged.
+  (`SysSocket`) runs unchanged. The language server and simulator recognize mixed-case
+  Structured Text file extensions.
+- **Siemens migration preview.** Run `trust-runtime siemens plan --project DIR --json`
+  in a terminal to inspect task order, program instances, counter calls, shared values
+  and overlapping I/O addresses before migration. Use `--target` to compare a supplied
+  controller inventory with the reference schedule.
 - **Control Studio.** Identify a plant from experiments, tune and validate a controller against the
   model, apply it to a running loop with a bumpless transfer, and restore the previous settings
   when needed.

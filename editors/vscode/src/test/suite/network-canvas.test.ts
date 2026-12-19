@@ -105,6 +105,26 @@ function graphRuntimes(graph: NCGraph) {
   ]);
 }
 
+// §5.2. The single remote report at LINE_ENDPOINT leaves this computer
+// available for setup. Its control route is independent of PLC run state
+// and of any degraded program link reported by the remote runtime.
+function remoteLineHost(graph: NCGraph, reportedId = "host:trust-pi") {
+  assert.deepStrictEqual(graph.hosts.map((host) => host.id), ["host:this-computer", reportedId]);
+  const [local, remote] = graph.hosts;
+  assert.strictEqual(local.hostname, "This computer");
+  assert.strictEqual(local.localSetup, true);
+  assert.strictEqual(local.controlRoute, undefined);
+  assert.deepStrictEqual(local.runtimes, []);
+  assert.deepStrictEqual(local.containers, []);
+  assert.strictEqual(remote.localSetup, undefined);
+  assert.deepStrictEqual(remote.controlRoute, {
+    from: "host:this-computer", label: "TCP", state: "Connected", tone: "ok", established: true,
+  });
+  assert.strictEqual(remote.runtimes.length, 1);
+  assert.strictEqual(remote.runtimes[0].controlEndpoint, LINE_ENDPOINT);
+  return remote;
+}
+
 /** The graph's connection named `name`. */
 function graphEndpoint(graph: NCGraph, name: string) {
   const endpoint = graphRuntimes(graph)
@@ -346,7 +366,7 @@ suite("Network Canvas", function () {
     // connections roll its health up to degraded), but its `status` says its program is stopped, so
     // the card reads `Stopped`, not a word of its health.
     const { graph } = await served(fleetTopology(), { controlStatus: { ok: { state: "stopped" } } });
-    assert.strictEqual(graph.hosts[0]?.runtimes[0]?.stateWord, "Stopped");
+    assert.strictEqual(remoteLineHost(graph).runtimes[0].stateWord, "Stopped");
   });
 
   test("a run target that does not answer reaches the server as its probe", async () => {
@@ -417,7 +437,7 @@ suite("Network Canvas", function () {
     // broker is a shared system named and described from its MQTT link, used by `Line runtime`; the
     // mesh peer is an external system. These prove the wire's field names and the layout's wiring.
     const { graph } = await served(fleetTopology(), { controlStatus: { ok: { state: "stopped" } } });
-    const host = graph.hosts[0];
+    const host = remoteLineHost(graph);
     assert.deepStrictEqual(
       [host?.reachabilityWord, host?.reachabilityTone, host?.look, host?.kindLabel],
       ["Reachable", "ok", "normal", "Computer"]
@@ -465,12 +485,13 @@ suite("Network Canvas", function () {
     // the canvas places it on the runtime it is added to. Catches the draft tile that #944's review found no longer
     // drawn as a draft: in the protocol's colour, without its mark.
     const { graph } = await served(fleetTopology());
-    const runtime = graph.hosts[0]?.runtimes[0];
-    assert.ok(runtime, "the fleet's first runtime");
+    const runtime = remoteLineHost(graph).runtimes[0];
+    assert.ok(runtime, "the connected computer's runtime");
     const node = buildGraph(graph, { runtimeId: runtime.id, protocol: "modbus" }).nodes.find(
       (candidate) => candidate.id === "draft:modbus"
     );
     const data = node?.data as Record<string, unknown> | undefined;
+    assert.strictEqual(node?.parentId, runtime.id);
     assert.deepStrictEqual(
       [data?.name, data?.detail, data?.draft, data?.stateWord, data?.roleWord],
       ["New device", "Draft: configure and Apply", true, "DRAFT", "DRAFT"]
@@ -508,8 +529,8 @@ suite("Network Canvas", function () {
       }
     );
     const { graph } = await served(topology);
-    const runtime = graph.hosts[0]?.runtimes[0];
-    assert.ok(runtime, "the fleet's first runtime");
+    const runtime = remoteLineHost(graph).runtimes[0];
+    assert.ok(runtime, "the connected computer's runtime");
     const nodes = buildGraph(graph, { runtimeId: runtime.id, protocol: "modbus" }).nodes;
     const title = (id: string) =>
       (nodes.find((node) => node.id === id)?.data as EndpointNodeData | undefined)?.protocolName;
@@ -529,8 +550,9 @@ suite("Network Canvas", function () {
     assert.ok(answer.fleet, "expected the server's fleet view");
     // Host status is MACHINE reachability, not a health rollup: a host we reached (arch/os/ips present)
     // is "connected" even with a degraded endpoint inside — the degradation surfaces on the RUNTIME.
-    assert.strictEqual(graph.hosts[0]?.health, "connected");
-    assert.strictEqual(graph.hosts[0]?.runtimes[0]?.health, "degraded");
+    const host = remoteLineHost(graph);
+    assert.strictEqual(host.health, "connected");
+    assert.strictEqual(host.runtimes[0].health, "degraded");
   });
 
   test("fleet host headlines are user-facing, not raw lab machine names", async () => {
@@ -538,6 +560,9 @@ suite("Network Canvas", function () {
     // (specification 25 §5.5); the raw hostname stays as supporting detail.
     const local = fleetTopology();
     const { graph: localGraph } = await served(local, { project: local });
+    assert.strictEqual(localGraph.hosts.length, 1);
+    assert.strictEqual(localGraph.hosts[0].localSetup, true);
+    assert.strictEqual(localGraph.hosts[0].controlRoute, undefined);
     assert.strictEqual(localGraph.hosts[0]?.hostname, "This computer");
     assert.ok(
       localGraph.hosts[0]?.label.includes("trust-pi"),
@@ -548,29 +573,48 @@ suite("Network Canvas", function () {
     remote.hosts[0].hostname = "remote-plc-host";
     remote.hosts[0].ips = ["192.168.77.10"];
     const { graph: remoteGraph } = await served(remote);
-    assert.strictEqual(remoteGraph.hosts[0]?.hostname, "Computer 192.168.77.10");
+    const reported = remoteLineHost(remoteGraph);
+    assert.strictEqual(reported.hostname, "Computer 192.168.77.10");
     assert.ok(
-      remoteGraph.hosts[0]?.label.includes("remote-plc-host"),
+      reported.label.includes("remote-plc-host"),
       "the raw hostname remains available as supporting detail"
     );
   });
 
   test("unreachable configured peers keep their configured label, not 'This computer'", async () => {
     const { graph } = await served(undefined, {
-      peers: [{ endpoint: "tcp://127.0.0.1:5510", label: "discoveredcell", status: "auth_failed", auth_failure_kind: "rejected" }],
+      peers: [{ endpoint: "tcp://192.168.77.10:5510", label: "discoveredcell", status: "auth_failed", auth_failure_kind: "rejected" }],
     });
     assert.deepStrictEqual(
       graph.hosts.map((host) => host.hostname),
       ["This computer", "discoveredcell"]
     );
+    assert.strictEqual(graph.hosts[0].localSetup, true);
+    assert.strictEqual(graph.hosts[1].localSetup, undefined);
+    assert.deepStrictEqual(graph.hosts[1].controlRoute, {
+      from: "host:this-computer", label: "TCP", state: "Authentication failed", tone: "error", established: false,
+    });
+  });
+
+  test("a refused unbound loopback runtime keeps its configured label under the local frame", async () => {
+    const { graph } = await served(undefined, {
+      peers: [{ endpoint: "tcp://127.0.0.1:5510", label: "discoveredcell", status: "auth_failed", auth_failure_kind: "rejected" }],
+    });
+    assert.deepStrictEqual(graph.hosts.map((host) => host.hostname), ["This computer"]);
+    assert.strictEqual(graph.hosts[0].localSetup, true);
+    assert.strictEqual(graph.hosts[0].controlRoute, undefined);
+    const refused = graph.hosts[0].runtimes.find((rt) => rt.controlEndpoint === "tcp://127.0.0.1:5510");
+    assert.strictEqual(refused?.name, "discoveredcell");
+    assert.strictEqual(refused?.health, "error");
   });
 
   test("fleet search never hides degraded endpoints from the runtime rollup", async () => {
     // "modbus" does NOT match the degraded mqtt endpoint.
     const { graph } = await served(fleetTopology(), { searchQuery: "modbus" });
-    assert.strictEqual(graph.hosts[0]?.health, "connected"); // reachability, unaffected by search
-    assert.strictEqual(graph.hosts[0]?.runtimes[0]?.health, "degraded");
-    const mqtt = graph.hosts[0]?.runtimes[0]?.endpoints.find(
+    const host = remoteLineHost(graph);
+    assert.strictEqual(host.health, "connected"); // reachability, unaffected by search
+    assert.strictEqual(host.runtimes[0].health, "degraded");
+    const mqtt = host.runtimes[0].endpoints.find(
       (e) => e.protocol === "mqtt"
     );
     assert.strictEqual(mqtt?.health, "degraded", "raw health preserved");
@@ -677,8 +721,12 @@ suite("Network Canvas", function () {
   test("the canvas maps a real fleet to host/runtime/endpoint nodes + links", async () => {
     const { graph } = await served(fleetTopology());
     assert.strictEqual(graph.kind, "graph");
-    assert.strictEqual(graph.hosts.length, 1);
-    const runtime = graph.hosts[0].runtimes[0];
+    assert.strictEqual(graph.hosts.length, 2);
+    const host = remoteLineHost(graph);
+    const runtime = host.runtimes[0];
+    const { nodes } = buildGraph(graph);
+    assert.strictEqual(nodes.find((node) => node.id === runtime.id)?.parentId, host.id);
+    assert.strictEqual(nodes.find((node) => node.type === "control")?.data.to, host.id);
     assert.strictEqual(runtime.name, "Line runtime");
     const mqtt = graphEndpoint(graph, "MQTT broker");
     assert.ok(runtime.endpoints.some((e) => e.id === mqtt.id));
@@ -754,7 +802,7 @@ suite("Network Canvas", function () {
     });
     const { graph } = await served(topology);
     assert.ok(
-      graph.hosts[0].runtimes.some((runtime) => runtime.name === "Line runtime"),
+      remoteLineHost(graph).runtimes.some((runtime) => runtime.name === "Line runtime"),
       "the runtime itself stays visible"
     );
     assert.ok(
@@ -796,6 +844,8 @@ suite("Network Canvas", function () {
       protocol: "opcua",
       role: "client",
       status: "connected",
+      proven: true,
+      tone: "ok" as const,
       secure: false,
       arrow,
     });
@@ -896,6 +946,8 @@ suite("Network Canvas", function () {
       links: [
         {
           id: "link:openot",
+          proven: false,
+          tone: "neutral",
           from: "endpoint:openot",
           to: "external:openot",
           protocol: "openot",
@@ -905,6 +957,8 @@ suite("Network Canvas", function () {
         },
         {
           id: "link:ads",
+          proven: true,
+          tone: "ok",
           from: "endpoint:ads",
           to: "external:ads",
           protocol: "ads",
@@ -914,6 +968,8 @@ suite("Network Canvas", function () {
         },
         {
           id: "link:degraded",
+          proven: true,
+          tone: "warning",
           from: "endpoint:ads",
           to: "external:ads",
           protocol: "ads",
@@ -923,6 +979,8 @@ suite("Network Canvas", function () {
         },
         {
           id: "link:configured",
+          proven: false,
+          tone: "neutral",
           from: "endpoint:ads",
           to: "external:ads",
           protocol: "ads",
@@ -932,6 +990,8 @@ suite("Network Canvas", function () {
         },
         {
           id: "link:error",
+          proven: true,
+          tone: "error",
           from: "endpoint:ads",
           to: "external:ads",
           protocol: "ads",
@@ -941,6 +1001,8 @@ suite("Network Canvas", function () {
         },
         {
           id: "link:future-status",
+          proven: false,
+          tone: "neutral",
           from: "endpoint:ads",
           to: "external:ads",
           protocol: "ads",
@@ -978,6 +1040,14 @@ suite("Network Canvas", function () {
   test("draft/pending mesh peers drop a dashed bus wire; connected peers stay solid", () => {
     const graph = buildGraph({
       kind: "graph",
+      meshBus: {
+        id: "bus:mesh", label: "Mesh fabric", draft: true,
+        drops: [
+          { item: "endpoint:mesh-draft", proven: false, tone: "muted", hover_text: "Pending" },
+          { item: "endpoint:mesh-live", proven: false, tone: "muted", hover_text: "Connected" },
+          { item: "endpoint:mesh-future", proven: false, tone: "muted", hover_text: "Future Status" },
+        ],
+      },
       title: "Devices & Connections",
       summary: "",
       hosts: [
@@ -1059,6 +1129,13 @@ suite("Network Canvas", function () {
   test("an all-proven degraded/error mesh renders solid", () => {
     const graph = buildGraph({
       kind: "graph",
+      meshBus: {
+        id: "bus:mesh", label: "Mesh fabric", draft: false,
+        drops: [
+          { item: "endpoint:mesh-degraded", proven: true, tone: "warning", hover_text: "Degraded — Mesh peer latency is elevated." },
+          { item: "endpoint:mesh-error", proven: true, tone: "error", hover_text: "Error — Mesh peer authentication failed." },
+        ],
+      },
       title: "Devices & Connections",
       summary: "",
       hosts: [
@@ -1165,6 +1242,10 @@ suite("Network Canvas", function () {
   test("single-peer mesh fabric suppresses redundant bus label", () => {
     const graph = buildGraph({
       kind: "graph",
+      meshBus: {
+        id: "bus:mesh", draft: true,
+        drops: [{ item: "endpoint:mesh-draft", proven: false, tone: "muted", hover_text: "Pending" }],
+      },
       title: "Devices & Connections",
       summary: "",
       hosts: [
@@ -1229,6 +1310,8 @@ suite("Network Canvas", function () {
       links: [
         {
           id: "link:opcua-client",
+          proven: true,
+          tone: "ok",
           from: "endpoint:opcua-client",
           to: "external:opcua:server",
           protocol: "opcua_client",
@@ -1320,7 +1403,7 @@ suite("Network Canvas", function () {
     };
 
     const { graph: canvas } = await served(topology);
-    const endpoint = canvas.hosts[0]?.runtimes[0]?.endpoints[0];
+    const endpoint = remoteLineHost(canvas, "host:local").runtimes[0].endpoints[0];
     assert.deepStrictEqual(endpoint?.live?.value, {
       connected_clients: 3,
       proof_status: "external_client_verified",
@@ -1361,9 +1444,10 @@ suite("Network Canvas", function () {
     assert.strictEqual(report.hiddenFaultCount, 1);
     assert.strictEqual(report.hiddenWarningCount, 1);
     assert.strictEqual(report.hiddenErrorCount, 0);
+    remoteLineHost(filtered);
     assert.strictEqual(
       filtered.summary,
-      "1 host · 1 runtime · 2 endpoints",
+      "2 hosts · 1 runtime · 2 endpoints",
       "footer summary follows visible endpoint nodes after filtering"
     );
   });
@@ -1720,6 +1804,53 @@ suite("Network Canvas", function () {
     const { graph } = await served(liveTopology, { simulator: true });
 
     assert.strictEqual(graph.hosts[0].runtimes[0].name, "Simulator");
+  });
+
+  test("automatic_inventory draws managed programs and unsaved runtime announcements on open and refresh", async () => {
+    // §5.2 and §5.6. A report arrives independently of a user search or a saved controller.
+    // Render the language server answer before opening Edit, then on a fresh inventory round.
+    const announcement = JSON.stringify({
+      event: "device", id: "discovery-card", addresses: ["192.0.2.3"],
+      finds: [{
+        protocol: "trust_runtime", source: "mdns", confidence: "confirmed",
+        identity: { id: "b9e204f976fc4df1af98951f84708327", name: "Sorter", control: "tcp://192.0.2.3:9901" },
+        params: { host: "192.0.2.3", name: "Sorter", control_endpoint: "tcp://192.0.2.3:9901" },
+      }],
+    });
+    const facts = {
+      computers: [{ name: "Cabinet", ssh: "192.0.2.3:22" }],
+      managed: [
+        { name: "Press", control_endpoint: "tcp://127.0.0.1:9901", state: "stopped" },
+        { name: "Mixer", control_endpoint: "tcp://127.0.0.1:9902", state: "running" },
+      ],
+      runtime_inventory: [announcement],
+    };
+    const open = async () => {
+      const { graph } = await served(undefined, { runMode: "simulate", facts });
+      const local = graph.hosts.find((host) => host.hostname === "This computer");
+      const cabinet = graph.hosts.find((host) => host.hostname === "Cabinet");
+      assert.ok(local && cabinet);
+      assert.deepStrictEqual(local.runtimes.map((rt) => rt.name).sort(), ["Mixer", "Press", "Simulator"]);
+      assert.strictEqual(local.runtimes.find((rt) => rt.name === "Press")?.lifecycleState, "stopped");
+      assert.strictEqual(cabinet.runtimes.length, 1);
+      const sorter = cabinet.runtimes[0];
+      assert.strictEqual(sorter.name, "Sorter");
+      assert.strictEqual(sorter.stateWord, "Discovered");
+      assert.strictEqual(sorter.controlAddress, "192.0.2.3:9901");
+      assert.strictEqual(sorter.controlEndpoint, undefined);
+      assert.deepStrictEqual(sorter.controls, []);
+      assert.strictEqual(cabinet.controlRoute, undefined);
+      const { nodes, edges } = buildGraph(graph);
+      assert.strictEqual(edges.length, 0);
+      assert.ok(!nodes.some((node) => node.type === "slot"));
+      assert.strictEqual(nodes.filter((node) => node.type === "runtime").length, 4);
+      assert.strictEqual(nodes.find((node) => node.id === sorter.id)?.parentId, cabinet.id);
+      return nodes.filter((node) => node.type === "runtime").map((node) => node.id).sort();
+    };
+    const ids = await open();
+    facts.runtime_inventory.push(announcement);
+    facts.managed.reverse();
+    assert.deepStrictEqual(await open(), ids, "repeated announcements never add a second program");
   });
 
   test("managed local runtimes are injected under the existing This computer host", async () => {

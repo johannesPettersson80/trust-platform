@@ -51,6 +51,7 @@ export function useDiscoverPaneLifecycle(
 
 export function useDiscoverActions({
   nodes,
+  destination,
   discoveredAds,
   schema,
   post,
@@ -62,6 +63,7 @@ export function useDiscoverActions({
   setEditMode,
 }: {
   nodes: readonly Node[];
+  destination?: string;
   /** What the server says about each ADS device of the last search (`trust-lsp.devicesTopology`). */
   discoveredAds: readonly DiscoveredAdsFacts[];
   schema?: CommSchemaResponse;
@@ -120,9 +122,9 @@ export function useDiscoverActions({
         );
         return;
       }
-      setDraft(draftForDiscoveredCandidate(candidate, factsOf(candidate), nodes));
+      setDraft(draftForDiscoveredCandidate(candidate, factsOf(candidate), nodes, destination));
     },
-    [clearApplyResult, close, factsOf, nodes, openBrowse, post, setDraft, setSelectedId]
+    [clearApplyResult, close, destination, factsOf, nodes, openBrowse, post, setDraft, setSelectedId]
   );
 
   const adopt = useCallback(

@@ -49,6 +49,7 @@ pub use compiled::{
     CompiledDebugger, CompiledRuntime, CompiledState, CompiledVariable, NamedVariable,
 };
 pub(crate) use hmi_methods::InvocationError;
+pub(crate) use link_subsystem::{LinkReading, LinkState};
 pub use metadata::RuntimeMetadata;
 pub use program_access::{Access, Located, PathError, ProgramRead, ProgramWrite, View, Walk};
 pub use socket_subsystem::{

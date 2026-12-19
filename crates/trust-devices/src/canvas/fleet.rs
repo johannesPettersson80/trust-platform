@@ -7,12 +7,15 @@
 //! headings, names and settings summaries are the panel engine's own (`view::health`,
 //! `view::computers`, `view::runtimes` and `view::connections`).
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 use serde_json::{Map, Value};
 use trust_runtime::fleet_topology::{same_params, FleetEndpointChild};
 
 use super::ads::DEFAULT_ADS_PORT;
 use super::ads_tags;
+use super::computer_hosts::ControlRoute;
 use super::controls::{runtime_controls, NodeFacts, NodeOwner, RuntimeNodeControl};
 use super::local::{CanvasBanner, CanvasFailure};
 use super::views::{self, AdsClientSummaryView};
@@ -27,8 +30,8 @@ use crate::topology::{Container, Endpoint, Host, ManagedState, Runtime, RuntimeO
 use crate::view::devices;
 use crate::view::health::{self, Health};
 use crate::view::lifecycle::Owner;
-use crate::view::types::{ArrowAt, Computer, Look, Pill, Row, Tone};
-use crate::view::{address, computers, connections, runtimes};
+use crate::view::types::{ArrowAt, Computer, Look, MeshBus, Pill, Row, RuntimeIcon, Tone};
+use crate::view::{computers, connections, runtimes};
 
 /// The fleet view: the computers with their containers, runtimes and connections, the links, the
 /// shared and external systems, the faults and the summary.
@@ -39,6 +42,9 @@ pub struct CanvasFleet {
     pub hosts: Vec<FleetHostView>,
     /// The links between connections, runtimes, shared and external systems.
     pub links: Vec<FleetLinkView>,
+    /// The panel's mesh projection, including the evidence for every drop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mesh_bus: Option<MeshBus>,
     /// The shared systems, then the external systems, as the nodes the canvas draws for them.
     pub external: Vec<ExternalView>,
     /// How many external systems the topology has.
@@ -60,12 +66,27 @@ pub struct CanvasFleet {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FleetHostView {
+    /// The saved computer to install on, resolved again at the time of the request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer_id: Option<String>,
+    /// Its SSH address, with the port when it differs from 22.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer_address: Option<String>,
+    /// Local runtime creation belongs only on this computer.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub local_setup: bool,
+    /// The editor's control path from this computer, separate from program traffic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control_route: Option<ControlRoute>,
     /// The host's identity.
     pub id: String,
     /// Its heading.
     pub hostname: String,
     /// Its supporting detail: the host name with its operating system and architecture.
     pub label: String,
+    /// The board, operating system and architecture, or the chip model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
     /// Its reachability: `connected` or `runtime_unreachable`.
     pub health: String,
     /// How many runtimes it has, in containers or not.
@@ -122,6 +143,14 @@ pub struct FleetRuntimeView {
     pub id: String,
     /// Its product name: `Simulator` for the simulator, else its own name, else `Runtime`.
     pub name: String,
+    /// The kind of runtime that this card represents.
+    pub icon: RuntimeIcon,
+    /// The runtime card can say that it has no devices yet (§5.12).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub empty_hint: Option<String>,
+    /// The measured cycle time of the running program, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<String>,
     /// Its mode.
     pub mode: String,
     /// Its health, rolled up from its own and its connections' health words.
@@ -133,6 +162,9 @@ pub struct FleetRuntimeView {
     /// The control endpoint it is reached through; none for the extension's own simulator.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub control_endpoint: Option<String>,
+    /// The panel's address for this runtime. A local socket path is never shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control_address: Option<String>,
     /// Its connections.
     pub endpoints: Vec<FleetEndpointView>,
     /// Whether this computer manages it (`fleet.toml`): its node offers Start, Stop and Logs.
@@ -200,7 +232,7 @@ pub struct CanvasActionState {
 pub struct FleetEndpointView {
     /// The connection's identity.
     pub id: String,
-    /// `field`, `service` or `peer`.
+    /// `field`, `service`, `peer` or a read-only `driver` reported by status alone.
     pub kind: String,
     /// The protocol.
     pub protocol: String,
@@ -219,9 +251,8 @@ pub struct FleetEndpointView {
     pub detail: String,
     /// Whether its runtime owns its configuration.
     pub owned: bool,
-    /// Whether it is a connection of the open project's own runtime, whose files the inspector's
-    /// form saves into and which `Apply to running runtime` reaches; a form on another runtime's
-    /// connection changes nothing (specification 25 §5.9).
+    /// The runtime's form may edit this connection (§5.9). Its independent form scope
+    /// determines live availability and whether there is an owning project to save to.
     pub project: bool,
     /// The live evidence.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -300,6 +331,15 @@ pub struct FleetLinkView {
     pub to: String,
     /// The protocol.
     pub protocol: String,
+    /// Its product name.
+    pub protocol_name: String,
+    /// Whether the link is established. Unproven links are dashed (§5.7).
+    pub proven: bool,
+    /// Its health tone.
+    pub tone: Tone,
+    /// Its status in the panel's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_pill: Option<Pill>,
     /// The runtime's role on the link; empty when the report names none.
     pub role: String,
     /// Its health word.
@@ -331,6 +371,9 @@ pub struct ExternalView {
     pub label: String,
     /// What it presents to the runtime, such as `OPC UA server`.
     pub presents: String,
+    /// The system's status when its link supplies one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_pill: Option<Pill>,
     /// What its inspector calls it, as the panel's does: `Shared system` or `External system`.
     pub kind_label: String,
     /// The rows of its inspector, as the panel's system card shows them (specification 25 §5.13):
@@ -369,7 +412,7 @@ pub(super) fn project(
     now_ms: u64,
     query: &str,
     failure: Option<&CanvasFailure>,
-    catalog: Option<&Catalog>,
+    catalogs: &BTreeMap<String, Catalog>,
 ) -> CanvasFleet {
     // The runtime a Connect found without a token, or with one it refused, offers Set auth token
     // (specification 25 §5.5); the Connect classifies it by the refusal's code (`workspace_permission`).
@@ -394,7 +437,7 @@ pub(super) fn project(
                 facts,
                 &search,
                 auth_endpoint,
-                catalog,
+                catalogs,
                 &shared,
             )
         })
@@ -418,9 +461,9 @@ pub(super) fn project(
     CanvasFleet {
         summary: format!(
             "{} · {} · {}",
-            counted(hosts.len(), "host"),
-            counted(runtime_count, "runtime"),
-            counted(endpoint_count, "endpoint")
+            connection_texts::counted(hosts.len(), "host"),
+            connection_texts::counted(runtime_count, "runtime"),
+            connection_texts::counted(endpoint_count, "endpoint")
         ),
         hosts,
         links: topology.links.iter().map(words::link_view).collect(),
@@ -439,6 +482,7 @@ pub(super) fn project(
                 external_view(&graph, &external.id, &external.name, &external.kind)
             }))
             .collect(),
+        mesh_bus: graph.mesh.into_iter().next(),
         external_count: topology.external.len(),
         shared_count: topology.shared.len(),
         faults,
@@ -453,7 +497,7 @@ fn host_view(
     facts: &Facts,
     search: &Search,
     auth_endpoint: Option<&str>,
-    catalog: Option<&Catalog>,
+    catalogs: &BTreeMap<String, Catalog>,
     shared: &runtimes::SharedNames,
 ) -> FleetHostView {
     // The panel's heading, which names a chip by its model (specification 25 §5.12).
@@ -475,7 +519,7 @@ fn host_view(
                 search,
                 &haystack,
                 auth_endpoint,
-                catalog,
+                catalogs.get(&runtime.id),
                 place,
             )
         })
@@ -494,7 +538,7 @@ fn host_view(
                 search,
                 &haystack,
                 auth_endpoint,
-                catalog,
+                catalogs,
                 place,
             );
             if let Some(panel) = computer
@@ -515,8 +559,18 @@ fn host_view(
     };
     let running = host.all_runtimes().any(|runtime| rollup(runtime).running());
     FleetHostView {
+        computer_id: None,
+        computer_address: None,
+        local_setup: false,
+        control_route: None,
         id: host.id.clone(),
-        label: detail(host, &heading),
+        label: words::host_detail(host, &heading),
+        platform: computer.platform.clone().or_else(|| {
+            host.all_runtimes()
+                .filter_map(|runtime| runtime.control_endpoint.as_deref())
+                .filter_map(|endpoint| facts.statuses.get(endpoint))
+                .find_map(|status| status.platform.clone())
+        }),
         hostname: heading,
         health: if health::host_reachable(host, running) {
             "connected"
@@ -543,7 +597,7 @@ fn container_view(
     search: &Search,
     host: &str,
     auth_endpoint: Option<&str>,
-    catalog: Option<&Catalog>,
+    catalogs: &BTreeMap<String, Catalog>,
     place: runtimes::Place<'_>,
 ) -> FleetContainerView {
     let haystack = format!(
@@ -568,12 +622,47 @@ fn container_view(
                     search,
                     &haystack,
                     auth_endpoint,
-                    catalog,
+                    catalogs.get(&runtime.id),
                     place,
                 )
             })
             .collect(),
     }
+}
+
+fn runtime_search_text(parent: &str, runtime: &Runtime) -> String {
+    format!(
+        "{parent} {}",
+        lower(&[
+            &runtime.name,
+            &runtime.mode,
+            &runtime.health,
+            &runtime.detail
+        ])
+    )
+}
+
+fn controls_for(
+    runtime: &Runtime,
+    owner: Owner<'_>,
+    control_endpoint: Option<&str>,
+    auth_token_required: bool,
+    on_disk: bool,
+) -> Vec<RuntimeNodeControl> {
+    if on_disk || (runtime.origin == RuntimeOrigin::Discovered && control_endpoint.is_none()) {
+        return Vec::new();
+    }
+    runtime_controls(&NodeFacts {
+        owner: match owner {
+            Owner::Managed(_) => NodeOwner::Managed,
+            Owner::Simulator => NodeOwner::Simulator,
+            Owner::Session => NodeOwner::Session,
+        },
+        health: health_word(rollup(runtime)),
+        attached: runtime.attached,
+        control_endpoint,
+        auth_token_required,
+    })
 }
 
 fn runtime_view(
@@ -585,21 +674,14 @@ fn runtime_view(
     catalog: Option<&Catalog>,
     place: runtimes::Place<'_>,
 ) -> FleetRuntimeView {
-    let haystack = format!(
-        "{parent} {}",
-        lower(&[
-            &runtime.name,
-            &runtime.mode,
-            &runtime.health,
-            &runtime.detail
-        ])
-    );
+    let haystack = runtime_search_text(parent, runtime);
     let health = health_word(rollup(runtime));
+    let on_disk = facts.separate_project && runtime.origin == RuntimeOrigin::Configured;
     let control_endpoint = runtime
         .control_endpoint
         .as_deref()
         .map(str::trim)
-        .filter(|endpoint| !endpoint.is_empty());
+        .filter(|endpoint| !on_disk && !endpoint.is_empty());
     // A Connect refused for its token names the runtime it tried (§5.1). The project's configured
     // runtime, which stands for the simulator while the project runs in it (§5.6), is then the
     // runtime connected to, under its own name: no Start fixes a refused token.
@@ -614,22 +696,18 @@ fn runtime_view(
     } else {
         runtimes::owner(runtime, facts)
     };
-    let controls = runtime_controls(&NodeFacts {
-        owner: match owner {
-            Owner::Managed(_) => NodeOwner::Managed,
-            Owner::Simulator => NodeOwner::Simulator,
-            Owner::Session => NodeOwner::Session,
-        },
-        health,
-        attached: runtime.attached,
+    let controls = controls_for(
+        runtime,
+        owner,
         control_endpoint,
         auth_token_required,
-    });
+        on_disk,
+    );
     // The node's band and inspector word its state and rows as the panel's card does
     // (specification 25 §5.2 and §5.15), and it has the card's name.
     let card = runtimes::card_for(runtime, place, facts, owner);
     let name = card.name.clone();
-    // Its connections are the open project's when it is the project's own runtime (§5.9).
+    // A peer can edit its own supported connections without access to the open project's files.
     let endpoints: Vec<FleetEndpointView> = runtime
         .endpoints
         .iter()
@@ -641,7 +719,8 @@ fn runtime_view(
                 &runtime.health,
                 traffic_target(runtime, endpoint, control_endpoint),
                 catalog,
-                card.project,
+                card.project
+                    || catalog.is_some_and(|schema| schema.protocol(&endpoint.protocol).is_some()),
             )
         })
         .collect();
@@ -656,16 +735,19 @@ fn runtime_view(
     FleetRuntimeView {
         id: runtime.id.clone(),
         name,
+        icon: card.icon,
+        empty_hint: card.empty_hint.map(|hint| hint.title),
+        cycle: card.cycle,
         mode: runtime.mode.clone(),
-        health: health.to_owned(),
+        health: if runtime.origin == RuntimeOrigin::Discovered || on_disk {
+            "unknown".to_owned()
+        } else {
+            health.to_owned()
+        },
         detail: runtime.detail.clone(),
         endpoint_count: endpoints.len(),
-        control_endpoint: runtime
-            .control_endpoint
-            .as_deref()
-            .map(str::trim)
-            .filter(|endpoint| !endpoint.is_empty())
-            .map(str::to_owned),
+        control_endpoint: control_endpoint.map(str::to_owned),
+        control_address: card.address,
         endpoints,
         managed: runtime.managed.is_some(),
         managed_name: runtime.managed.as_ref().map(|local| local.name.clone()),
@@ -677,7 +759,7 @@ fn runtime_view(
             ManagedState::Unavailable => "unavailable",
         }),
         attached: runtime.attached,
-        run_target: runtime.run_target,
+        run_target: !on_disk && runtime.run_target,
         identify: identify(runtime),
         controls,
         discovery,
@@ -774,7 +856,7 @@ fn endpoint_view(
         health: endpoint.health.clone(),
         detail: endpoint.detail.clone(),
         owned: endpoint.owned,
-        project,
+        project: project && endpoint.kind != "driver",
         live: endpoint.live.clone(),
         connector: endpoint.connector.as_ref().map(wire::connector_json),
         params: endpoint.params.clone(),
@@ -790,9 +872,9 @@ fn endpoint_view(
             .params
             .as_ref()
             .and_then(|params| browse_target(&endpoint.protocol, params)),
-        traffic,
+        traffic: traffic.filter(|_| endpoint.kind != "driver"),
         attention: needs_attention(&endpoint.health),
-        ads_summary: (endpoint.protocol == "ads").then(|| {
+        ads_summary: (endpoint.protocol == "ads" && endpoint.kind != "driver").then(|| {
             views::ads_summary(
                 endpoint.params.as_ref(),
                 &endpoint.health,
@@ -801,6 +883,7 @@ fn endpoint_view(
             )
         }),
         summary: match catalog.and_then(|catalog| catalog.protocol(endpoint.protocol.trim())) {
+            _ if endpoint.kind == "driver" => connections::plain_summary(endpoint),
             Some(_) if endpoint.protocol == "ads" => Vec::new(),
             Some(schema) => connections::settings_summary(endpoint, schema),
             None => connections::plain_summary(endpoint),
@@ -956,36 +1039,7 @@ fn health_word(health: Health) -> &'static str {
     }
 }
 
-/// The supporting detail of a computer: its host name and its operating system and architecture,
-/// joined by ` · `; without them, `local computer` for this computer, else its first address
-/// that is not a loopback address, else its heading.
-fn detail(host: &Host, heading: &str) -> String {
-    let os = host.os.trim();
-    let arch = host.arch.trim();
-    let system = if os.is_empty() && arch.is_empty() {
-        String::new()
-    } else {
-        format!("{os}/{arch}")
-    };
-    let parts: Vec<&str> = [host.hostname.trim(), system.as_str()]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect();
-    if !parts.is_empty() {
-        return parts.join(" · ");
-    }
-    if heading == texts::THIS_COMPUTER {
-        return "local computer".to_owned();
-    }
-    address::remote_address(host).unwrap_or_else(|| heading.to_owned())
-}
-
 /// `parts` in lower case, joined by spaces.
 fn lower(parts: &[&str]) -> String {
     parts.join(" ").to_lowercase()
-}
-
-/// `count noun`, the noun pluralized by a trailing `s`.
-fn counted(count: usize, noun: &str) -> String {
-    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }

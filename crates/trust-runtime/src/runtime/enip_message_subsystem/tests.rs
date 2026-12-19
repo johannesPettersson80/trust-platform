@@ -618,3 +618,63 @@ fn a_block_whose_worker_stopped_fails_in_the_next_scan_and_is_not_busy() {
         "a new worker opened a session for it"
     );
 }
+
+#[test]
+fn live_industrial_links_message_without_a_link_block() {
+    // Specification 50 §9: the block has no destination before its first message. Once the
+    // stand-in has answered, its own address and current link state must reach the fleet.
+    let controller = controller(&[("Speed", 1234)]);
+    let source = message_program(controller.port(), "Speed", 5);
+    let mut harness = built(&source, controller.port());
+    scan(&mut harness);
+    let readings = harness.runtime().industrial_links();
+    assert_eq!(readings.len(), 1);
+    assert_eq!(readings[0].1.name, "enip_msg:P1.m");
+    assert_eq!(readings[0].1.state, crate::runtime::LinkState::Unknown);
+    assert!(readings[0].0.is_none());
+    scan_until(&mut harness, "a message", |harness| {
+        holds(harness, "P1.m.Done", true)
+    });
+    let readings = harness.runtime().industrial_links();
+    let address = format!("127.0.0.1:{}", controller.port());
+    assert_eq!(readings[0].0.as_ref(), Some(&address));
+    assert_eq!(readings[0].1.state, crate::runtime::LinkState::Connected);
+    assert_eq!(
+        readings[0].1.detail,
+        Some(format!("{address} slot 0, tag Speed"))
+    );
+}
+
+#[test]
+fn live_industrial_links_cyclic_without_a_link_block() {
+    // Specification 50 §9: the cyclic client is a different link from the message block.
+    // The program reads its value, without having to declare any link monitoring code.
+    let controller = controller(&[("Speed", 1234)]);
+    let source = format!("{POINT_PROGRAM}{CONFIG}");
+    let mut harness = built(&source, controller.port());
+    let text = format!(
+        "[[connections]]\nname = \"line\"\nhost = \"127.0.0.1\"\nport = {}\ncycle_ms = 10\n\
+         [[connections.points]]\nvar = \"speed\"\ntag = \"Speed\"\n",
+        controller.port()
+    );
+    let config = parse_enip_toml(&text).expect("enip.toml");
+    harness
+        .runtime_mut()
+        .start_enip_connection(&config.connections[0])
+        .expect("start");
+    scan_until(&mut harness, "a cyclic read", |harness| {
+        holds(harness, "P1.good", true)
+    });
+    let readings = harness.runtime().industrial_links();
+    let address = format!("127.0.0.1:{}", controller.port());
+    assert_eq!(readings.len(), 1);
+    assert_eq!(readings[0].0.as_ref(), Some(&address));
+    assert_eq!(readings[0].1.name, "enip:line");
+    assert_eq!(readings[0].1.state, crate::runtime::LinkState::Connected);
+    assert!(readings[0]
+        .1
+        .detail
+        .as_deref()
+        .unwrap()
+        .starts_with(&address));
+}

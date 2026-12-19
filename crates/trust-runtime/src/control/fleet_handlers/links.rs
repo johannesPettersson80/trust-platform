@@ -55,28 +55,6 @@ pub(super) fn topology_links(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) 
                 Some("runtime.cloud link preference".to_string()),
             )
         });
-    let shared_links = inputs
-        .io_drivers
-        .iter()
-        .enumerate()
-        .filter_map(|(index, driver)| {
-            let protocol = protocol_from_driver_name(driver.name.as_str());
-            if protocol != "mqtt" {
-                return None;
-            }
-            let broker = driver_endpoint_address(&driver.params)?;
-            Some(fleet_link(
-                endpoint_instance_id(runtime_id, protocol.as_str(), index),
-                shared_mqtt_id(broker.as_str()),
-                protocol,
-                "publish_subscribe",
-                "publish_subscribe",
-                false,
-                "configured_policy".to_string(),
-                bool_param(&driver.params, "tls"),
-                Some("MQTT broker referenced by io.toml".to_string()),
-            ))
-        });
     let discovery_links = inputs.discovery_entries.iter().filter_map(|entry| {
         if is_self_discovery_entry(runtime_id, entry) {
             return None;
@@ -98,7 +76,7 @@ pub(super) fn topology_links(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) 
     });
     mesh_links
         .chain(cloud_links)
-        .chain(shared_links)
+        .chain(mqtt_links(runtime_id, inputs.io_drivers, inputs.io_health))
         .chain(discovery_links)
         .chain(driver_target_links(
             runtime_id,
@@ -159,6 +137,44 @@ pub(super) fn link_id(from: &str, to: &str, protocol: &str, role: &str) -> Strin
         sanitize_id(from),
         sanitize_id(to)
     )
+}
+
+/// Configuration positions identify the source endpoints. Health rows count only enabled
+/// drivers of this protocol, even when a missing address prevents drawing a broker.
+pub(super) fn mqtt_links(
+    runtime_id: &str,
+    io_drivers: &[IoDriverConfig],
+    io_health: &[IoDriverStatus],
+) -> impl Iterator<Item = FleetLink> {
+    let mut enabled = 0;
+    io_drivers
+        .iter()
+        .enumerate()
+        .filter_map(move |(index, driver)| {
+            let protocol = protocol_from_driver_name(driver.name.as_str());
+            if protocol != "mqtt" {
+                return None;
+            }
+            let status = if driver.enabled {
+                let status = driver_link_status(io_health, enabled, driver);
+                enabled += 1;
+                status
+            } else {
+                "disabled".to_string()
+            };
+            let broker = driver_endpoint_address(&driver.params)?;
+            Some(fleet_link(
+                endpoint_instance_id(runtime_id, protocol.as_str(), index),
+                shared_mqtt_id(broker.as_str()),
+                protocol,
+                "publish_subscribe",
+                "publish_subscribe",
+                false,
+                status,
+                bool_param(&driver.params, "tls"),
+                Some("MQTT broker referenced by io.toml".to_string()),
+            ))
+        })
 }
 
 pub(super) fn driver_target_links(

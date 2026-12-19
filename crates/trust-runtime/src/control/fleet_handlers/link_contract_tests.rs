@@ -218,6 +218,99 @@ fn fleet_link_contract_driver_status_maps_all_health_states() {
 }
 
 #[test]
+fn fleet_link_contract_mqtt_uses_the_driver_session_instead_of_a_constant_policy() {
+    let drivers = [driver_config(
+        "mqtt",
+        true,
+        params("broker = \" 127.0.0.1:29883 \"\ntls = true"),
+    )];
+    for (health, expected) in [
+        (IoDriverHealth::Ok, "connected"),
+        (
+            IoDriverHealth::Degraded {
+                error: SmolStr::new("slow"),
+            },
+            "degraded",
+        ),
+        (
+            IoDriverHealth::Faulted {
+                error: SmolStr::new("lost"),
+            },
+            "error",
+        ),
+    ] {
+        let rows = [driver_status("mqtt", health)];
+        let links: Vec<_> = mqtt_links("Mixing", &drivers, &rows).collect();
+        assert_eq!(links.len(), 1);
+        let link = &links[0];
+        assert_eq!(link.from, "endpoint:Mixing:mqtt");
+        assert_eq!(link.to, "shared:mqtt:127-0-0-1-29883");
+        assert_eq!(link.status, expected);
+        assert_eq!(link.protocol, "mqtt");
+        assert_eq!(link.role.as_deref(), Some("publish_subscribe"));
+        assert_eq!(link.direction, "publish_subscribe");
+        assert!(link.secure);
+    }
+    let policy = mqtt_links("Mixing", &drivers, &[]).next().unwrap();
+    assert_eq!(policy.status, "configured_policy");
+}
+
+#[test]
+fn fleet_link_contract_mqtt_counts_only_enabled_instances_across_aliases() {
+    // Two clients share a broker but only the first is healthy. The disabled client takes no
+    // status row, the Modbus row belongs to neither, and the final broker has no live evidence.
+    let broker = || params(r#"broker = "broker:1883""#);
+    let drivers = [
+        driver_config("mqtt", false, broker()),
+        driver_config("modbus-tcp", true, params(r#"address = "plc:502""#)),
+        driver_config("mqtt-tcp", true, broker()),
+        driver_config("mqtt", true, broker()),
+        driver_config("mqtt", true, params(r#"broker = "other:1883""#)),
+    ];
+    let rows = [
+        driver_status("modbus-tcp", IoDriverHealth::Ok),
+        driver_status("mqtt", IoDriverHealth::Ok),
+        driver_status(
+            "mqtt",
+            IoDriverHealth::Faulted {
+                error: SmolStr::new("lost"),
+            },
+        ),
+    ];
+    let links: Vec<_> = mqtt_links("line", &drivers, &rows).collect();
+    assert_eq!(links.len(), 4);
+    let endpoints = io_endpoints("line", &rows, &drivers, None, 0);
+    for (link, (index, expected)) in links.iter().zip([
+        (0, "disabled"),
+        (2, "connected"),
+        (3, "error"),
+        (4, "configured_policy"),
+    ]) {
+        assert_eq!(link.from, endpoints[index].id);
+        assert_eq!(link.status, expected);
+        assert_eq!(endpoints[index].health, expected);
+        assert!(!link.secure);
+    }
+    assert_eq!(links[1].from, "endpoint:line:mqtt:2");
+    assert_eq!(links[1].to, "shared:mqtt:broker-1883");
+    assert_eq!(links[2].to, links[1].to);
+    assert_eq!(links[3].to, "shared:mqtt:other-1883");
+}
+
+#[test]
+fn fleet_link_contract_mqtt_missing_address_cannot_lend_its_health_to_the_next_broker() {
+    let drivers = [
+        driver_config("mqtt", true, params(r#"broker = " ""#)),
+        driver_config("mqtt", true, params(r#"broker = "broker:1883""#)),
+    ];
+    let rows = [driver_status("mqtt", IoDriverHealth::Ok)];
+    let links: Vec<_> = mqtt_links("line", &drivers, &rows).collect();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].from, "endpoint:line:mqtt:1");
+    assert_eq!(links[0].status, "configured_policy");
+}
+
+#[test]
 fn fleet_link_contract_modbus_target_projects_outbound_client_link() {
     let drivers = [driver_config(
         "modbus-tcp",

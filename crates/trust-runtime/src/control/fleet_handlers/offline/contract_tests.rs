@@ -277,6 +277,12 @@ drivers = [
     assert_eq!(field[1].health, "configured_policy");
     assert_eq!(field[2].health, "disabled");
     assert!(field.iter().all(|endpoint| endpoint.live.is_none()));
+    let broker = topology
+        .links
+        .iter()
+        .find(|link| link.from == field[0].id)
+        .unwrap();
+    assert_eq!(broker.status, "configured_policy");
 }
 
 #[test]
@@ -301,6 +307,12 @@ drivers = [
     assert_eq!(mqtt.health, "disabled");
     assert!(!mqtt.supports_test);
     assert!(mqtt.live.is_none());
+    let broker = topology
+        .links
+        .iter()
+        .find(|link| link.from == mqtt.id)
+        .unwrap();
+    assert_eq!(broker.status, "disabled");
 }
 
 #[test]
@@ -606,4 +618,108 @@ fn fleet_offline_contract_error_does_not_publish_partial_topology() {
     project.write("runtime.toml", runtime_toml(""));
     project.write("io.toml", "[io]\ndriver = 42");
     assert!(build_project_fleet_topology(project.path()).is_err());
+}
+
+#[test]
+fn offline_industrial_links() {
+    // Specification 11 §6.8.1a: a stopped project has one named client per enabled cyclic
+    // connection. Matching names on different protocols cannot collide or prove a connection.
+    let project = TestProject::new("industrial");
+    project.write(
+        "runtime.toml",
+        runtime_toml(
+            r#"
+[runtime.s7]
+enabled = true
+config_path = "machines/press.toml"
+[runtime.enip]
+enabled = true
+"#,
+        ),
+    );
+    project.write(
+        "machines/press.toml",
+        r#"
+[[connections]]
+name = "line"
+host = "press.local"
+slot = 1
+[[connections.points]]
+var = "speed"
+address = "DB10.DBD4"
+type = "REAL"
+"#,
+    );
+    project.write(
+        "enip.toml",
+        r#"
+[[connections]]
+name = "line"
+host = "192.0.2.2"
+port = 44820
+[[connections.points]]
+var = "speed"
+tag = "Line_Speed"
+"#,
+    );
+    let topology = build(&project);
+    let endpoints = &topology.hosts[0].runtimes[0].endpoints;
+    for (protocol, address) in [("s7", "press.local:102"), ("enip", "192.0.2.2:44820")] {
+        let client = endpoints
+            .iter()
+            .find(|e| e.protocol == protocol)
+            .expect("a client");
+        assert_eq!(
+            client.id,
+            format!("endpoint:offline-runtime:{protocol}:line")
+        );
+        assert_eq!(client.name, "line");
+        assert_eq!(client.kind, "client");
+        assert_eq!(client.role.as_deref(), Some("client"));
+        assert_eq!(client.address.as_deref(), Some(address));
+        assert_eq!(client.health, "configured_policy");
+        assert_eq!(client.source.as_deref(), Some("config"));
+        assert_eq!(
+            client.params,
+            Some(json!({"link":format!("{protocol}:line")}))
+        );
+        assert!(!client.supports_test && !client.owned && client.live.is_none());
+    }
+    assert!(topology.links.is_empty() && topology.external.is_empty());
+    assert!(!endpoints.iter().any(|e| e.protocol == "enip_msg"));
+    project.write("runtime.toml", runtime_toml(""));
+    assert!(!build(&project).hosts[0].runtimes[0]
+        .endpoints
+        .iter()
+        .any(|e| matches!(e.protocol.as_str(), "s7" | "enip")));
+}
+
+#[test]
+fn offline_industrial_links_refuse_paths_and_do_not_echo_credentials() {
+    // An unsafe path, parser failure or a login in a host must never disclose its contents.
+    let project = TestProject::new("industrial-refusals");
+    for protocol in ["s7", "enip"] {
+        project.write(
+            "runtime.toml",
+            runtime_toml(&format!(
+                "[runtime.{protocol}]\nenabled = true\nconfig_path = \"../outside.toml\""
+            )),
+        );
+        let refused =
+            build_project_fleet_topology(project.path()).expect_err("outside the project");
+        assert!(refused.contains("confined"), "{refused}");
+        project.write(
+            "runtime.toml",
+            runtime_toml(&format!("[runtime.{protocol}]\nenabled = true")),
+        );
+        let path = format!("{protocol}.toml");
+        for text in [
+            "password = \"private-fixture\"",
+            "[[connections]]\nname = \"line\"\nhost = \"private-fixture@plc\"\n[[connections.points]]\nvar = \"speed\"\ntag = \"Speed\"",
+        ] {
+            project.write(&path, text);
+            let error = build_project_fleet_topology(project.path()).expect_err("unsafe sidecar");
+            assert!(!error.contains("private-fixture"));
+        }
+    }
 }

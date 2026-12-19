@@ -416,6 +416,7 @@ END_PROGRAM
                     ));
                 }
                 ResourceCommand::MeshApply { .. }
+                | ResourceCommand::FleetClientStatus { .. }
                 | ResourceCommand::ProgramInstalled
                 | ResourceCommand::Pause
                 | ResourceCommand::Resume

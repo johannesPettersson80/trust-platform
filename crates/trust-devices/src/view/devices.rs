@@ -97,13 +97,13 @@ pub(crate) fn graph(topology: &Topology, computers: &[Computer], now_ms: u64) ->
         .links
         .iter()
         .filter(|link| {
-            link.protocol != "mesh"
+            mesh_peer(link, &endpoints).is_none()
                 && known.contains(link.from.as_str())
                 && known.contains(link.to.as_str())
         })
         .map(link)
         .collect();
-    let mesh = mesh_bus(&connections, &endpoints, &topology.links, &devices)
+    let mesh = mesh_bus(topology, &endpoints, &devices)
         .into_iter()
         .collect();
     Graph {
@@ -552,38 +552,56 @@ fn drop_tone(draft: bool, status: &str) -> Tone {
     }
 }
 
+/// A cloud policy can use mesh transport without being a drop on the mesh bus.
+/// The other end must be a counterpart, not a second connection (§5.7).
+fn mesh_peer<'a>(link: &'a FleetLink, endpoints: &BTreeMap<&str, &Endpoint>) -> Option<&'a str> {
+    if link.protocol != "mesh" {
+        return None;
+    }
+    match (
+        endpoints.get(link.from.as_str()),
+        endpoints.get(link.to.as_str()),
+    ) {
+        (Some(port), None) if port.protocol == "mesh" => Some(&link.to),
+        (None, Some(port)) if port.protocol == "mesh" => Some(&link.from),
+        _ => None,
+    }
+}
+
 /// The mesh bus (`mesh_bus`, specification 25 §5.7): every mesh connection drops onto it, and so
 /// does every mesh peer that a mesh link reaches. It is a draft unless every peer is proven (the
 /// peers' links, or the connections while no link reaches a peer), and only a bus of several
 /// peers has its label.
 fn mesh_bus(
-    connections: &[&Connection],
+    topology: &Topology,
     endpoints: &BTreeMap<&str, &Endpoint>,
-    links: &[FleetLink],
     devices: &[Device],
 ) -> Option<MeshBus> {
-    let members: Vec<(&Connection, &Endpoint)> = connections
-        .iter()
-        .filter(|connection| connection.protocol == "mesh")
-        .filter_map(|connection| Some((*connection, *endpoints.get(connection.id.as_str())?)))
+    // The canvas and panel share the reported endpoints. Only the panel builds full
+    // connection inspectors, so their presence cannot decide fabric membership.
+    let members: Vec<&Endpoint> = topology
+        .runtimes()
+        .flat_map(|runtime| &runtime.endpoints)
+        .filter(|endpoint| endpoint.protocol == "mesh")
         .collect();
     if members.is_empty() {
         return None;
     }
-    let peers: Vec<(&ItemId, &FleetLink)> = links
+    let peers: Vec<(&ItemId, &FleetLink)> = topology
+        .links
         .iter()
-        .filter(|link| link.protocol == "mesh")
         .filter_map(|link| {
+            let peer = mesh_peer(link, endpoints)?;
             devices
                 .iter()
-                .find(|device| device.id.as_str() == link.to || device.id.as_str() == link.from)
+                .find(|device| device.id.as_str() == peer)
                 .map(|device| (&device.id, link))
         })
         .collect();
     let draft = if peers.is_empty() {
         members
             .iter()
-            .any(|(_, endpoint)| !health::link_proven(&endpoint.health))
+            .any(|endpoint| !health::link_proven(&endpoint.health))
     } else {
         peers
             .iter()
@@ -596,8 +614,8 @@ fn mesh_bus(
     };
     let mut drops: Vec<MeshDrop> = members
         .iter()
-        .map(|(connection, endpoint)| MeshDrop {
-            item: connection.id.clone(),
+        .map(|endpoint| MeshDrop {
+            item: ItemId(endpoint.id.clone()),
             proven: !draft,
             tone: drop_tone(
                 draft,

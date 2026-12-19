@@ -141,3 +141,24 @@ fn a_blank_device_name_cannot_erase_a_saved_label() {
         Some(("warning", form_texts::RUNTIME_ADDRESS_HELP.to_owned()))
     );
 }
+
+#[test]
+fn existing_runtime_accepts_the_control_clients_serial_port() {
+    // Specification 25 §5.2. The ESP32 answered status over USB but the canvas rejected it.
+    let port = if cfg!(unix) {
+        "serial:///dev/ttyACM1"
+    } else {
+        "serial://COM5"
+    };
+    let add = |endpoint: &str| {
+        act_json(json!({
+            "op":"add_host", "args":{"endpoint":endpoint,"token":true,"fleet_endpoints":[]}
+        }))
+    };
+    let reply = add(port);
+    assert!(reply.applied && reply.refresh);
+    let joined = reply.result.expect("USB runtime");
+    assert_eq!(joined["endpoint"], port);
+    assert_eq!(joined["fleet_endpoints"], json!([port]));
+    assert!(add("serial://").result.is_none());
+}

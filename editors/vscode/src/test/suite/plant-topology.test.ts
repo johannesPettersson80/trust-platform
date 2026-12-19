@@ -629,6 +629,8 @@ suite("Plant topology projection", () => {
       faults: [],
     };
 
+    assert.strictEqual(projectPlantRuntimeId(graph), undefined, "a sole runtime need not own the project");
+    graph.defaultRuntimeId = "runtime:offline-topology:9f31";
     assert.strictEqual(projectPlantRuntimeId(graph), "runtime:offline-topology:9f31");
   });
 });

@@ -13,11 +13,8 @@ interface CanvasToolbarProps {
   onFocusFault: (nodeId: string) => void;
   filterOpen: boolean;
   onToggleFilter: () => void;
-  addTargetLabel?: string;
-  addOpen: boolean;
-  onAdd: () => void;
-  discoverOpen: boolean;
-  onToggleDiscover: () => void;
+  searching: boolean;
+  onSearchDevices: () => void;
   editMode: boolean;
   onToggleEdit: () => void;
 }
@@ -36,11 +33,8 @@ export function CanvasToolbar({
   onFocusFault,
   filterOpen,
   onToggleFilter,
-  addTargetLabel,
-  addOpen,
-  onAdd,
-  discoverOpen,
-  onToggleDiscover,
+  searching,
+  onSearchDevices,
   editMode,
   onToggleEdit,
 }: CanvasToolbarProps) {
@@ -49,26 +43,29 @@ export function CanvasToolbar({
       style={{
         display: "flex",
         alignItems: "center",
-        gap: 12,
+        flexWrap: "wrap",
+        gap: 8,
         padding: "10px 16px",
         borderBottom: `1px solid ${t.border}`,
         background: t.surface,
         zIndex: 5,
       }}
     >
-      <div
-        aria-label="truST"
-        title="truST"
-        style={{ fontWeight: 700, fontSize: 14, whiteSpace: "nowrap", color: t.text, letterSpacing: 0.2 }}
+      <button
+        data-search-devices
+        onClick={onSearchDevices}
+        disabled={searching}
+        style={toolbarButton(false, searching)}
+        title="Find computers, USB devices and services on this network"
       >
-        tru<span style={{ color: t.accent }}>ST</span>
-      </div>
+        Search for devices
+      </button>
       <input
         onChange={onSearch}
         value={searchDraft}
-        placeholder="Search nodes, links, faults"
+        aria-label="Find on canvas" placeholder="Find on canvas"
         style={{
-          flex: "1 1 240px",
+          flex: "1 1 168px",
           minWidth: 0,
           background: t.inputBg,
           border: `1px solid ${t.inputBorder}`,
@@ -104,28 +101,10 @@ export function CanvasToolbar({
         Filter
       </button>
       <button
-        data-canvas-add
-        onClick={onAdd}
-        disabled={!addTargetLabel}
-        title={
-          addTargetLabel
-            ? `Add a device or connection to ${addTargetLabel}`
-            : "Open or set up a runtime before adding a device or connection"
-        }
-        style={toolbarButton(addOpen, "primary", !addTargetLabel)}
-      >
-        + Add
-      </button>
-      <button
-        onClick={onToggleDiscover}
-        title="Find devices on the network"
-        style={toolbarButton(discoverOpen)}
-      >
-        Discover
-      </button>
-      <button
         onClick={onToggleEdit}
-        title="Edit mode: shows + on each runtime to add a device or service"
+        data-canvas-edit
+        aria-pressed={editMode}
+        title="Show where you can add devices, runtimes and connections"
         style={toolbarButton(editMode)}
       >
         {editMode ? "Done" : "Edit"}
@@ -136,24 +115,18 @@ export function CanvasToolbar({
 
 function toolbarButton(
   active: boolean,
-  variant: "default" | "primary" = "default",
   disabled = false
 ): React.CSSProperties {
   return {
-    border: `1px solid ${active || variant === "primary" ? t.accent : t.border}`,
-    background:
-      variant === "primary"
-        ? t.accent
-        : active
-          ? tint(t.accent, 0.14)
-          : "transparent",
-    color: disabled ? t.textSubtle : variant === "primary" ? t.onAccent : t.text,
+    border: `1px solid ${active ? t.accent : t.border}`,
+    background: active ? tint(t.accent, 0.14) : "transparent",
+    color: disabled ? t.textMuted : t.text,
     borderRadius: t.radius,
     padding: "6px 12px",
     fontSize: 12,
-    fontWeight: variant === "primary" ? 650 : 500,
+    fontWeight: 500,
     cursor: disabled ? "not-allowed" : "pointer",
-    opacity: disabled ? 0.62 : 1,
+    opacity: disabled ? 0.85 : 1,
     whiteSpace: "nowrap",
     transition: `background ${t.ease}, border-color ${t.ease}`,
   };

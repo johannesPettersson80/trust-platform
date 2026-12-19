@@ -254,6 +254,7 @@ export function useBrowseSession(
         type: "addAdsTagsBatch",
         browseSessionId: sessionId,
         adsImportRequestId,
+        ...panel.source,
         target: panel.target,
         selections,
         writable,
@@ -275,6 +276,7 @@ export function useBrowseSession(
         type: "removeAdsTag",
         browseSessionId: sessionId,
         adsImportRequestId,
+        ...panel.source,
         target: panel.target,
         selection,
       });

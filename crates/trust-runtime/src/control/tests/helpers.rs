@@ -200,6 +200,13 @@ fn control_test_state_with_status_reports(
                 ResourceCommand::OpcUaClientStatus { respond_to } => {
                     let _ = respond_to.send(opcua_status.clone());
                 }
+                ResourceCommand::FleetClientStatus { respond_to } => {
+                    let _ = respond_to.send(crate::scheduler::FleetClientStatus {
+                        ads: ads_status.clone(),
+                        opcua: opcua_status.clone(),
+                        industrial: Vec::new(),
+                    });
+                }
                 ResourceCommand::ActiveAdsDevice { respond_to, .. } => {
                     let _ = respond_to.send(None);
                 }

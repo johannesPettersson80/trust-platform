@@ -165,10 +165,36 @@ fn runtime_json(fleet_root: &Path, runtime: &FleetManifestRuntime) -> Value {
         "name": runtime.name,
         "label": managed_label(&runtime.name),
         "controlEndpoint": control_endpoint,
+        "liveControlEndpoint": live_endpoint(state, control_endpoint),
         "state": state_name(state),
         "projectPath": project_path(fleet_root, project),
         "logPath": status.as_ref().and_then(|status| non_blank(Some(&status.log_path))),
     })
+}
+
+// Only a running managed program owns a live control address. A stopped
+// program's configured port may already have been reused by another process.
+fn live_endpoint(state: ManagedState, endpoint: &str) -> Option<&str> {
+    let endpoint = endpoint.trim();
+    (matches!(state, ManagedState::Running) && !endpoint.is_empty()).then_some(endpoint)
+}
+
+#[test]
+fn managed_canvas_never_contacts_a_stopped_programs_reserved_port() {
+    let endpoint = "tcp://127.0.0.1:9922";
+    assert_eq!(
+        live_endpoint(ManagedState::Running, endpoint),
+        Some(endpoint)
+    );
+    assert_eq!(live_endpoint(ManagedState::Running, " "), None);
+    for state in [
+        ManagedState::Stopped,
+        ManagedState::Starting,
+        ManagedState::Stopping,
+        ManagedState::Unavailable,
+    ] {
+        assert_eq!(live_endpoint(state, endpoint), None);
+    }
 }
 
 /// The name of a managed state as the extension shows it.

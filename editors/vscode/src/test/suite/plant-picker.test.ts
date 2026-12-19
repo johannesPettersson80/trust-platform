@@ -54,8 +54,8 @@ async function withAddPane(
     await act(async () => {
       root.render(
         React.createElement(AddPane, {
+          target: { id: "sim", name: "This computer › Simulator" },
           onChoose: () => undefined,
-          onDiscover: () => undefined,
           onClose: () => undefined,
           ...props,
         }),
@@ -114,13 +114,14 @@ const SERVER_GROUPS = [
 
 suite("Plant add picker", () => {
   // Would catch the pane regrouping or rewording what the server answered, dropping the plant's
-  // own group, or showing the advanced groups before the user asks for them.
+  // own group, or hiding advanced protocols behind another step (§5.14).
   test("draws the plant's Simulation group, then the server's groups in the server's words", async () => {
     const chosen: string[] = [];
     await withAddPane(
       {
         groups: SERVER_GROUPS,
         plantOption: { eligible: true },
+        onChoosePlant: () => chosen.push("plant"),
         onChoose: (protocol: string) => chosen.push(protocol),
       },
       async (container) => {
@@ -133,31 +134,45 @@ suite("Plant add picker", () => {
             label: "Devices and I/O",
             entries: [["MB", "Modbus", "Connect PLCs, drives, meters, and remote I/O."]],
           },
-        ]);
-        const toggle = container.querySelector('[data-testid="add-picker-advanced-toggle"]');
-        assert.strictEqual(toggle?.textContent, "Show advanced integrations1");
-        await act(async () => {
-          toggle.click();
-        });
-        assert.deepStrictEqual(shownGroups(container)[2], {
-          label: "Advanced integrations",
-          entries: [
-            [
-              "MESH",
-              "Mesh / Zenoh",
-              "Configure a peer network; no live link is active until a runtime reports one.",
+          {
+            label: "Advanced integrations",
+            entries: [
+              [
+                "MESH",
+                "Mesh / Zenoh",
+                "Configure a peer network; no live link is active until a runtime reports one.",
+              ],
             ],
-          ],
-        });
+          },
+        ]);
+        assert.strictEqual(container.querySelector('[data-testid="add-picker-advanced-toggle"]'), null);
+        assert.match(container.textContent, /This computer › Simulator/);
         const modbus = Array.from(container.querySelectorAll("button")).find(
           (button: any) => button.getAttribute("title") === "Connect PLCs, drives, meters, and remote I/O.",
         ) as any;
         await act(async () => {
           modbus.click();
+          container.querySelector('[data-protocol="mesh"]').click();
+          container.querySelector('[data-protocol="simulated_plant"]').click();
         });
-        assert.deepStrictEqual(chosen, ["modbus_tcp"], "an entry opens its protocol's form");
+        assert.deepStrictEqual(chosen, ["modbus_tcp", "mesh", "plant"], "each choice opens its own form");
       },
     );
+  });
+
+  test("connection_destinations shows only usable entries for the named controller", async () => {
+    await withAddPane({
+      target: { id: "runtime:b", name: "Builder › Conveyor B" },
+      plantOption: { eligible: false, disabledReason: "Read-only" },
+      groups: [SERVER_GROUPS[1], { label: "Unused", advanced: false, entries: [] }],
+    }, (container) => {
+      const pane = container.querySelector('aside[data-target-runtime-id="runtime:b"]');
+      assert.strictEqual(pane.querySelector(".trust-inspector__title").textContent, "Builder › Conveyor B");
+      assert.deepStrictEqual(shownGroups(pane).map((group) => group.label), ["Advanced integrations"]);
+      assert.doesNotMatch(pane.textContent, /simulated plant|read-only|discover|install|add host|unused/i);
+      assert.strictEqual(pane.querySelectorAll('button:not([aria-label="Close"])').length, 1);
+      assert.strictEqual(pane.querySelector('[data-protocol="mesh"]').disabled, false);
+    });
   });
 
   // Would catch the pane offering protocols while the canvas holds no catalog, or hiding the plant.

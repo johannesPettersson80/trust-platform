@@ -2,7 +2,7 @@ const CANVAS_MESSAGE_TYPES = [
   "ready", "search", "focus", "selectNode", "action", "startLocalSimulator",
   "addSimulatedDevice", "nextStep", "setupProtocol", "adoptDiscovered", "commApply",
   "commSave", "commRemove", "commDisable", "commApplyLive", "commTest",
-  "clearApplyResult", "addHost", "addRuntime", "discover",
+  "clearApplyResult", "addHost", "listSerialPorts", "addRuntime", "discover",
   "cancelDiscover", "browseSymbols", "addAdsDevice", "createRoute", "addTags", "addAdsTagsBatch",
   "removeAdsTag", "checkAdsPort", "openAdsDiscoverySettings", "addEthercatChannels", "addExpose",
   "addOpcuaConnection", "copyText", "setSearch", "setPinnedNode", "focusFault",
@@ -10,7 +10,7 @@ const CANVAS_MESSAGE_TYPES = [
   "runtimeConnect", "runtimeDisconnect", "setRuntimeAuthToken", "setAsRunTarget", "identifyRuntime",
   "trafficRead", "trafficSave", "diagnoseSocket",
   "runtimeManagedStart", "runtimeManagedStop", "runtimeManagedLogs",
-  "plantEdit", "plantSave", "plantRemove", "openControlStudio", "installOverSsh",
+  "plantEdit", "plantSave", "plantRemove", "openControlStudio", "searchDevices", "dismissSearch", "addComputer", "installChip", "installHostRuntime",
 ] as const;
 
 export type CanvasMessageType = (typeof CANVAS_MESSAGE_TYPES)[number];

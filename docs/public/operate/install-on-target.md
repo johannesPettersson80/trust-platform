@@ -34,13 +34,13 @@ The install checks all of this before it writes anything, and says what is missi
 
 ## Install From VS Code
 
-1. Run **truST: Install truST on a Computer over SSH…** from the Command Palette, or in
-   **Devices & Connections** choose **Set up runtime…** on a host and then
-   **Install truST runtime**.
-2. Choose the computer from the list. truST searches your network while the list is open and adds
-   each computer it finds, with its name, its address and its SSH server. A computer that the search
-   does not find is reached with **Enter an address…**: type its address, with `:<port>` when SSH
-   listens on another port than 22.
+1. In the **truST** side panel, open **Devices & Connections** and click **Search for devices**.
+   Find the computer by name and address on the canvas, then choose **Add host**.
+   If it is missing, choose **Edit**, then **+** outside the computer frames and **Add computer by address**.
+   Include `:<port>` for a nonstandard SSH port.
+2. Check that the computer appears beside **This computer**. Adding it
+   saves it in this workspace without signing in or installing software. Existing programs appear automatically. To install another,
+   choose **Edit**, click the empty **+** inside that computer and choose **Install a runtime**. The installer uses that computer's address.
 3. Type the user name on that computer, such as `pi` or `debian`, and a name for the runtime. An
    empty name gives `plc`.
 4. At the first connection VS Code shows the computer's host-key fingerprint. Compare it with the
@@ -55,12 +55,15 @@ A notification shows each step: connecting, signing in, checking the computer, g
 the package, installing, starting the service and waiting for the runtime to answer. An install
 cannot be cancelled once it runs, because a stopped install would leave the computer half changed.
 
-At the end the runtime is in **Devices & Connections**, and **Show in Devices & Connections** opens
-it there. VS Code keeps the runtime's control token in its secret storage and trusts the runtime's
+The runtime appears inside the computer you selected. To install another runtime there,
+use the next empty **+** inside that computer and give the new runtime a different name. To connect a runtime that already
+exists, choose **Edit**, click **+** inside the computer and choose **Connect existing runtime**.
+The Command Palette also offers **truST: Install truST on a Computer over SSH…**. VS Code keeps the runtime's control token in its secret storage and trusts the runtime's
 certificate, so the first connection has no warning.
 
 To run your program there, choose the runtime as the target in the truST side panel, connect, and
-press **Download**: VS Code builds the project for the computer's CPU and installs it.
+press **Download**. VS Code builds the project for the computer's CPU and installs it. Press
+**Start** to run it and **Debug** to attach when debugging is enabled in the project.
 
 ## Install From The Command Line
 

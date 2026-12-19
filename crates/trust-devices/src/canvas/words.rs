@@ -10,10 +10,10 @@ use crate::texts::connections as connection_texts;
 use crate::texts::devices::status_and_detail;
 use crate::texts::forms::{GHOST_DETAIL, GHOST_NAME};
 use crate::texts::graph as texts;
-use crate::topology::Endpoint;
+use crate::topology::{Endpoint, Host};
 use crate::view::devices::{self, Graph};
 use crate::view::types::{Inspector, Row};
-use crate::view::{connections, health};
+use crate::view::{address, connections, health};
 
 /// The rows of every section of a panel inspector, in order.
 pub(super) fn rows_of(inspector: &Inspector) -> Vec<Row> {
@@ -22,6 +22,30 @@ pub(super) fn rows_of(inspector: &Inspector) -> Vec<Row> {
         .iter()
         .flat_map(|section| section.rows.iter().cloned())
         .collect()
+}
+
+/// The supporting detail of a computer: its host name and its operating system and architecture,
+/// joined by ` · `; without them, `local computer` for this computer, else its first address
+/// that is not a loopback address, else its heading.
+pub(super) fn host_detail(host: &Host, heading: &str) -> String {
+    let os = host.os.trim();
+    let arch = host.arch.trim();
+    let system = if os.is_empty() && arch.is_empty() {
+        String::new()
+    } else {
+        format!("{os}/{arch}")
+    };
+    let parts: Vec<&str> = [host.hostname.trim(), system.as_str()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    if !parts.is_empty() {
+        return parts.join(" · ");
+    }
+    if heading == texts::THIS_COMPUTER {
+        return "local computer".to_owned();
+    }
+    address::remote_address(host).unwrap_or_else(|| heading.to_owned())
 }
 
 /// The node of the shared or external system `id`, named `name`: its label, what it presents and
@@ -34,6 +58,7 @@ pub(super) fn external_view(graph: &Graph, id: &str, name: &str, kind: &str) -> 
         kind: kind.to_owned(),
         label: card.map_or_else(|| name.to_owned(), |card| card.name.clone()),
         presents: card.map(|card| card.presents.clone()).unwrap_or_default(),
+        state_pill: card.and_then(|card| card.status.clone()),
         kind_label: card.map_or_else(
             || crate::texts::devices::EXTERNAL_SYSTEM.to_owned(),
             |card| card.inspector.kind.clone(),
@@ -54,6 +79,10 @@ pub(super) fn link_view(link: &FleetLink) -> FleetLinkView {
         from: link.from.clone(),
         to: link.to.clone(),
         protocol: link.protocol.clone(),
+        protocol_name: panel.protocol_label,
+        proven: panel.proven,
+        tone: panel.tone,
+        state_pill: panel.status,
         role: link.role.clone().unwrap_or_default(),
         status: link.status.clone(),
         detail: link.detail.clone(),

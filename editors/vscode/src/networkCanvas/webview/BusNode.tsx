@@ -7,7 +7,8 @@ export interface BusNodeData extends Record<string, unknown> {
   color: string;
   draft?: boolean;
   showLabel?: boolean;
-  handles: Array<{ id: string; x: number }>; // x = px offset from the bus's left edge
+  labelX?: number;
+  handles: Array<{ id: string; x: number; below?: boolean }>; // x = px offset from the bus's left edge
 }
 
 // A horizontal bus-bar: peers drop straight down onto it (T-junctions), so the
@@ -37,7 +38,7 @@ export const BusNode = memo(({ data }: NodeProps) => {
           className="trust-edge-label-knockout trust-bus-label"
           style={{
             position: "absolute",
-            left: "50%",
+            left: d.labelX ?? "50%",
             top: -16,
             transform: "translateX(-50%)",
             display: "inline-flex",
@@ -80,8 +81,20 @@ export const BusNode = memo(({ data }: NodeProps) => {
           key={h.id}
           id={h.id}
           type="target"
-          position={Position.Top}
-          style={{ left: h.x, top: "50%", background: tone, width: 8, height: 8, borderRadius: 2, border: "none" }}
+          position={h.below ? Position.Bottom : Position.Top}
+          // Both directions meet at the centre of the bar. React Flow's
+          // default bottom handle otherwise sits below it by a full square.
+          style={{
+            left: h.x,
+            top: "50%",
+            bottom: "auto",
+            transform: "translate(-50%, -50%)",
+            background: tone,
+            width: 8,
+            height: 8,
+            borderRadius: 2,
+            border: "none",
+          }}
         />
       ))}
     </div>

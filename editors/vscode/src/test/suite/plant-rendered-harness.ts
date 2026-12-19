@@ -145,6 +145,7 @@ export async function captureRenderedWorkbenchCdp(
 export async function beginPlantDraft(
   session: RenderedPlantSession
 ): Promise<{ add: string; plant: string }> {
+  await session.inner("var edit=d.querySelector('[data-canvas-edit]');if(edit&&edit.getAttribute('aria-pressed')!=='true')edit.click();return 'EDIT';");
   const add = await pollValue(
     "enabled Add action",
     async () => session.inner("var button=d.querySelector('[data-canvas-add]');if(!button||button.disabled)return 'WAIT';button.click();return 'ADD';"),
@@ -285,7 +286,7 @@ export async function attachNetworkCanvas(
           sessionId = typeof attached.sessionId === "string" ? attached.sessionId : undefined;
           if (!sessionId) continue;
           await connection.send("Runtime.enable", {}, sessionId);
-          const marker = await evaluateInWebview(connection, sessionId, "return String(Boolean(d.querySelector('[data-canvas-add]')));");
+          const marker = await evaluateInWebview(connection, sessionId, "return String(Boolean(d.querySelector('[data-search-devices]')));");
           if (marker === "true") return sessionId;
           await connection.send("Target.detachFromTarget", { sessionId });
         } catch {
