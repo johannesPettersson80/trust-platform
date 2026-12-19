@@ -44,7 +44,7 @@ PINNED = re.compile(r'^([a-z0-9-]+ = \{ path = "[^"]+", version = "=)([^"]+)(" \
 # machine tests name trust-sim at the version of the runtime they run, which trust-sim checks (RU-58). The bump moves
 # these pins with the release: in the examples' crates, and in the public docs' pages, whose manifests a user copies.
 # A line may end with a comment.
-SDK_PIN = re.compile(r'^((trust-plc|trust-service|trust-sim) = "=)([^"]+)(")', re.M)
+SDK_PIN = re.compile(r'^([ \t]*(trust-plc|trust-service|trust-sim) = "=)([^"]+)(")', re.M)
 
 
 def sdk_pin_files(root: Path) -> list[Path]:
