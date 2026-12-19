@@ -133,6 +133,9 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+#[path = "trust-runtime/siemens.rs"]
+mod siemens;
+
 fn main() -> anyhow::Result<()> {
     // First: a 32-bit ARM CPU without the registers that truST's code uses ends here, naming them.
     #[cfg(all(target_arch = "arm", target_os = "linux"))]
@@ -315,6 +318,7 @@ fn run() -> anyhow::Result<()> {
             format,
         }) => docs::run_docs(project, out_dir, format),
         Some(Command::Plcopen { action }) => plcopen::run_plcopen(action),
+        Some(Command::Siemens { action }) => siemens::run(action),
         Some(Command::Ads { action }) => ads::run_ads(action),
         Some(Command::Comm { action }) => comm::run_comm(action),
         Some(Command::Plant { action }) => plant::run_plant(action),
@@ -426,6 +430,7 @@ fn suggest_subcommand(input: &str) -> Option<&'static str> {
         "test",
         "docs",
         "plcopen",
+        "siemens",
         "ads",
         "comm",
         "discover",
