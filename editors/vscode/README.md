@@ -29,6 +29,9 @@ to install.
   runtime slot. **Install a runtime** uses that computer’s SSH address. The plus
   inside **This computer** creates a local program. For a board running truST,
   choose **Connect…** on its preview and confirm the USB port.
+  Click **+** inside a program to see its supported connections. The menu names the
+  program and its computer. You can edit a stopped local program or test a connection
+  on a remote controller while another program stays selected for Run.
   Control paths are labelled separately from Mesh and device connections.
   You can update or remove the installation from VS Code.
 - **HMI Builder.** Design operator screens with drag and drop, stored as TOML pages that diff and
@@ -47,7 +50,12 @@ to install.
 - **Libraries and existing code.** OSCAT, PLCopen Motion and truST's control, plant, alarm, HMI and
   communication libraries from **truST: Open Libraries**, and vendor profiles that read the
   Structured Text of CODESYS and TwinCAT, Siemens SCL and Mitsubishi GX Works3. CODESYS socket code
-  (`SysSocket`) runs unchanged.
+  (`SysSocket`) runs unchanged. The language server and simulator recognize mixed-case
+  Structured Text file extensions.
+- **Siemens migration preview.** Run `trust-runtime siemens plan --project DIR --json`
+  in a terminal to inspect task order, program instances, counter calls, shared values
+  and overlapping I/O addresses before migration. Use `--target` to compare a supplied
+  controller inventory with the reference schedule.
 - **Control Studio.** Identify a plant from experiments, tune and validate a controller against the
   model, apply it to a running loop with a bumpless transfer, and restore the previous settings
   when needed.

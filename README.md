@@ -88,7 +88,13 @@ you want. For a new computer, choose **Add host** on its preview.
 To add a runtime manually, choose **Edit** and click **+** in an empty slot
 inside the computer. Choose **This computer** for a local program. On another
 Linux computer, choose **Install a runtime**. Select the program under
-**Target**, then choose **Connect**, **Download** and **Start**. See
+**Target**, then choose **Connect**, **Download** and **Start**.
+
+To add a connection, click **+** inside the program that will use it. The
+menu names the computer and program and lists the protocols they support.
+You can configure one program while another remains the run target.
+**Save** writes to the program’s project. **Test** and **Apply to running
+runtime** use the controller named in the form. See
 [Install On Target](https://johannespettersson80.github.io/trust-platform/operate/install-on-target/).
 
 ## Features
@@ -116,11 +122,15 @@ checks the program as you type and knows every symbol of the project and its lib
 
 ### Bring existing code
 
+- The language server and simulator recognize mixed-case Structured Text file extensions.
+  The web IDE analyzes `.pou` files alongside `.st` files.
 - Vendor profiles read the Structured Text of CODESYS and TwinCAT, Siemens SCL and Mitsubishi GX
   Works3: their syntax, naming and formatting, with each vendor's known limits written down.
 - PLCopen XML import and export, with a migration report of what was carried over and what was not.
 - Use `trust-runtime siemens plan --project DIR --json` to inspect declared tasks, call order,
-  instance ownership and I/O before migration. The preview is read-only.
+  instance ownership and I/O before migration. Trace counter calls, conditional writes and shared
+  DINT values to their source. The preview flags overlapping bit addresses. Supply an inventory
+  with `--target` to compare scheduling with the single-task 50 ms reference. The preview is read-only.
 - CODESYS socket code that calls `SysSockCreate`, `SysSockConnect`, `SysSockSend` and the other
   `SysSocket` functions runs unchanged under the CODESYS profile.
 
@@ -137,6 +147,7 @@ x86-64, AArch64 and RISC-V. Programs are not interpreted.
 - IEC configurations, resources and tasks with their intervals and priorities; RETAIN values that
   survive a restart and a power loss; a watchdog and defined fault handling.
 - The simulator runs the program against simulated I/O, scripted scenarios and injected faults.
+  Reading I/O after advancing the command-line simulator returns the last completed scan.
 - The compiler toolchain ships inside the VS Code extension and is checked against its manifest;
   you never install Rust yourself.
 - The runtime also comes as a WebAssembly module that a host drives: a browser page, Node.js or a
