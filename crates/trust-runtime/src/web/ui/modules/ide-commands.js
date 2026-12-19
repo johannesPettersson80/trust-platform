@@ -48,9 +48,9 @@ function renderTaskLinks(locations) {
     button.type = "button";
     button.className = "ide-link-button";
     button.textContent = `${path}:${line}:${column} ${location.message || ""}`.trim();
-    button.disabled = !path.toLowerCase().endsWith(".st");
+    button.disabled = !isStructuredTextPath(path);
     button.addEventListener("click", async () => {
-      if (!path || !path.toLowerCase().endsWith(".st")) {
+      if (!path || !isStructuredTextPath(path)) {
         return;
       }
       await openFile(path);
@@ -286,7 +286,7 @@ async function gotoDefinitionAtCursor() {
     return;
   }
   if (!isStructuredTextPath(tab.path)) {
-    setStatus("Go to definition is available for .st files.");
+    setStatus("Go to definition is available for Structured Text files.");
     return;
   }
   const result = await askAnalysis("definition", tab, {position});
@@ -334,7 +334,7 @@ async function findReferencesAtCursor() {
   }
   const tab = activeTab();
   if (!tab || !isStructuredTextPath(tab.path)) {
-    setStatus("Find references is available for .st files.");
+    setStatus("Find references is available for Structured Text files.");
     return;
   }
   await refreshReferencesAtPosition(position, {quiet: false});
@@ -375,7 +375,7 @@ async function renameSymbolAtCursor() {
     return;
   }
   if (!isStructuredTextPath(tab.path)) {
-    setStatus("Rename symbol is available for .st files.");
+    setStatus("Rename symbol is available for Structured Text files.");
     return;
   }
   const newName = await idePrompt("Rename symbol to:");
@@ -465,7 +465,7 @@ async function fileSymbolSearchFlow() {
     return;
   }
   if (!isStructuredTextPath(path)) {
-    setStatus("File symbol search is available for .st files.");
+    setStatus("File symbol search is available for Structured Text files.");
     return;
   }
   const query = await idePrompt(`File symbol query (${path}):`, "");

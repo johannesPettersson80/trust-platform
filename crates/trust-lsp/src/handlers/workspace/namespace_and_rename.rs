@@ -1,10 +1,3 @@
-fn is_st_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "st" | "pou"))
-        .unwrap_or(false)
-}
-
 fn is_config_file(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
