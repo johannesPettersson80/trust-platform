@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use trust_runtime::search::SourceId;
 
+use super::ads_tags;
 use super::computer_choices::{choice, current, serial_port, Device};
 use super::computers::{read, Computer};
 use crate::actions::runtimes::normalize_endpoint;
@@ -411,10 +412,16 @@ fn service(source: SourceId, find: &Value, id: &str, index: usize, label: &str) 
     }
     text(params.get(fields[0])?)?;
     if source == SourceId::Ads {
+        let ports = discover_ads::responding_ports(raw);
+        let port = ads_tags::ads_port(&raw["ams_port"])
+            .filter(|port| ports.contains(port))
+            .or_else(|| ports.first().copied())?;
         params.insert(
-            "responding_ads_ports".to_owned(),
-            json!(discover_ads::responding_ports(raw)),
+            "name".to_owned(),
+            json!(text(&raw["name"]).unwrap_or(label)),
         );
+        params.insert("ams_port".to_owned(), json!(port));
+        params.insert("responding_ads_ports".to_owned(), json!(ports));
     }
     let method = text(&find["source"]).unwrap_or("scan");
     let confidence = text(&find["confidence"]).unwrap_or("unavailable");
@@ -422,6 +429,24 @@ fn service(source: SourceId, find: &Value, id: &str, index: usize, label: &str) 
         "id":format!("{id}-{index}"),"protocol":protocol,"label":label,
         "params":params,"source":method,"confidence":confidence
     }))
+}
+
+fn preview_ads(candidate: &mut Value, routes: &Value) -> bool {
+    let Some(params) = candidate["params"].as_object_mut() else {
+        return false;
+    };
+    let matching: Vec<_> = ads_tags::device_connections(routes, params)
+        .into_iter()
+        .filter_map(|item| ads_tags::preview_route(&Value::Object(item.clone())))
+        .collect();
+    if matching.is_empty() {
+        return false;
+    }
+    let connections = Value::Array(matching);
+    let imported = ads_tags::imported_selections(&connections, params);
+    params.insert("imported_ads_symbols".to_owned(), json!(imported));
+    params.insert("connections".to_owned(), connections);
+    true
 }
 
 fn service_actions(
@@ -444,7 +469,16 @@ fn service_actions(
             {
                 continue;
             }
-            let label = if services.len() > 1 {
+            let mut candidate = candidate.clone();
+            let label = if protocol == "ads" {
+                let configured = preview_ads(&mut candidate, &options["ads_routes"]);
+                let verb = if configured {
+                    "Manage ADS tags"
+                } else {
+                    "Choose ADS tags"
+                };
+                format!("{verb} for {name}")
+            } else if services.len() > 1 {
                 format!(
                     "Add {} to {name}",
                     crate::texts::connections::protocol_name(protocol.as_str().unwrap_or_default())

@@ -47,6 +47,9 @@ pub struct AddOptions {
     pub plant: bool,
     /// Each connection that can be extended and what its plus does.
     pub connections: BTreeMap<String, &'static str>,
+    /// Public ADS route identities and selected paths for the preview of this owner.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ads_routes: Vec<Value>,
 }
 
 #[derive(Default)]
@@ -278,6 +281,15 @@ fn options(
         groups,
         plant,
         connections,
+        ads_routes: runtime
+            .endpoints
+            .iter()
+            .filter(|endpoint| endpoint.protocol == "ads")
+            .filter_map(|endpoint| endpoint.form_params.as_ref())
+            .filter_map(|params| params["connections"].as_array())
+            .flatten()
+            .filter_map(super::ads_tags::preview_route)
+            .collect(),
     })
 }
 

@@ -92,31 +92,33 @@ export function useDiscoverActions({
     [factsOf]
   );
 
-  const add = useCallback(
-    (candidate: DiscoverCandidate) => {
+  // Both entry points carry a destination chosen by Rust. Only advanced
+  // finds use the accompanying facts from that scan, never a prior scan's.
+  const open = useCallback(
+    (draft: DeviceDraft, label: string) => {
       clearApplyResult();
       close();
       setSelectedId(undefined);
-      const draft = draftForDiscoveredCandidate(candidate, factsOf(candidate), nodes);
-      if (browseAction(candidate.protocol)?.mode === "tags") {
-        const source = { runtimeId: draft.runtimeId };
-        const imported = factsOf(candidate)?.imported_ads_symbols ?? [];
-        const target =
-          candidate.protocol === "ads" && imported.length > 0
-            ? { ...candidate.params, imported_ads_symbols: imported }
-            : candidate.params;
-        // A tag selection creates the connection. Browsing alone never writes.
-        openBrowse(
-          candidate.protocol,
-          target,
-          candidate.label || candidate.protocol,
-          source
-        );
+      if (browseAction(draft.protocol)?.mode === "tags") {
+        openBrowse(draft.protocol, draft.prefillParams ?? {}, label || draft.protocol, { runtimeId: draft.runtimeId });
         return;
       }
       setDraft(draft);
     },
-    [clearApplyResult, close, factsOf, nodes, openBrowse, setDraft, setSelectedId]
+    [clearApplyResult, close, openBrowse, setDraft, setSelectedId]
+  );
+
+  const add = useCallback(
+    (candidate: DiscoverCandidate) => {
+      const facts = factsOf(candidate);
+      const draft = draftForDiscoveredCandidate(candidate, facts, nodes);
+      const imported = facts?.imported_ads_symbols ?? [];
+      const prefillParams = candidate.protocol === "ads" && imported.length > 0
+        ? { ...candidate.params, imported_ads_symbols: imported }
+        : candidate.params;
+      open({ ...draft, prefillParams }, candidate.label);
+    },
+    [factsOf, nodes, open]
   );
 
   const adopt = useCallback(
@@ -131,5 +133,5 @@ export function useDiscoverActions({
     [close, factsOf, post, setEditMode]
   );
 
-  return { origins, add, isOnCanvas, disabledReason, adopt };
+  return { origins, add, open, isOnCanvas, disabledReason, adopt };
 }

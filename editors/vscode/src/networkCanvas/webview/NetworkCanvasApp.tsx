@@ -495,6 +495,7 @@ function Canvas() {
   const {
     origins: discoverOrigins,
     add: onDiscoverAdd,
+    open: openDiscoveredDevice,
     isOnCanvas: isDiscoveredDeviceOnCanvas,
     disabledReason: discoveredDisabledReason,
     adopt: onDiscoverAdopt,
@@ -977,10 +978,10 @@ function Canvas() {
             setAddSlot({ kind: "host", discovery: { endpoint: choice.endpoint, name } });
           } else {
             const owner = graph.addOptions?.[choice.runtimeId];
-            if (owner) setDraft({
+            if (owner) openDiscoveredDevice({
               runtimeId: choice.runtimeId, runtimeName: owner.destination,
               protocol: choice.candidate.protocol, prefillParams: choice.candidate.params,
-            });
+            }, choice.candidate.label);
           }
         }}
       />}

@@ -229,3 +229,44 @@ fn a_program_announcement_cannot_rename_its_usb_computer() {
         );
     }
 }
+
+#[test]
+fn preview_chooses_tags_only_on_the_named_runtime_and_a_responding_port() {
+    // Specification 25 §2. Both programs support ADS. Only B has imported a tag.
+    // The device's previously requested 851 did not answer.
+    let line = device(
+        "mixer",
+        &json!([{"protocol":"ads","source":"ads_identify","confidence":"confirmed",
+        "params":{"host":"192.0.2.7","name":"Mixer","ams_net_id":"5.1.2.3.1.1","ams_port":851,
+        "responding_ads_ports":[853,852,853],"private":"do-not-return"}}]),
+    );
+    let groups = json!([{"entries":[{"protocol":"ads"}]}]);
+    let reply = act_json(
+        json!({"op":"device_search","args":{"lines":[line],"add_options":{
+            "a":{"destination":"Press","groups":groups},
+            "b":{"destination":"Sort","groups":groups,"ads_routes":[{
+                "name":"existing","host":"192.0.2.7","target_net_id":"5.1.2.3.1.1","ams_port":852,
+                "points":[{"symbol":"MAIN.Speed","extra":"do-not-return"}],"private":"do-not-return"
+            }]}
+        }}}),
+    );
+    let actions = &result(&reply)["cards"][0]["actions"];
+    assert_eq!(actions[0]["label"], "Choose ADS tags for Press");
+    assert_eq!(actions[0]["runtimeId"], "a");
+    assert!(actions[0]["candidate"]["params"]
+        .get("imported_ads_symbols")
+        .is_none());
+    assert_eq!(actions[1]["label"], "Manage ADS tags for Sort");
+    assert_eq!(actions[1]["runtimeId"], "b");
+    let params = &actions[1]["candidate"]["params"];
+    assert_eq!(params["responding_ads_ports"], json!([852, 853]));
+    assert_eq!(params["ams_port"], 852);
+    assert_eq!(params["name"], "Mixer");
+    assert_eq!(params["connections"][0]["name"], "existing");
+    assert_eq!(
+        params["imported_ads_symbols"],
+        json!([{"port":852,"paths":["MAIN.Speed"]}])
+    );
+    assert!(!actions.to_string().contains("do-not-return"));
+    assert!(!reply.applied && !reply.refresh);
+}

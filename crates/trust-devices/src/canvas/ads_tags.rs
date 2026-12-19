@@ -289,6 +289,33 @@ pub(super) fn port_selections(value: &Value) -> Vec<PortSelection> {
     selections
 }
 
+/// Only the identity, configured name and selected paths are needed to reopen
+/// a discovered device. Never copy a connection's other settings into a search card.
+pub(super) fn preview_route(connection: &Value) -> Option<Value> {
+    let params = connection.as_object()?;
+    let mut route = Map::new();
+    for field in ["name", "target_net_id", "ams_net_id", "host", "ip"] {
+        if let Some(value) = params.get(field).and_then(Value::as_str) {
+            route.insert(field.to_owned(), json!(value));
+        }
+    }
+    let port = params
+        .get("ams_port")
+        .and_then(ads_port)
+        .unwrap_or(DEFAULT_ADS_PORT);
+    route.insert("ams_port".to_owned(), json!(port));
+    let points: Vec<_> = params
+        .get("points")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|point| point["symbol"].as_str().or_else(|| point["path"].as_str()))
+        .map(|symbol| json!({"symbol":symbol}))
+        .collect();
+    route.insert("points".to_owned(), Value::Array(points));
+    Some(Value::Object(route))
+}
+
 /// The configured ADS connections of `connections` that serve the device `target`: a connection
 /// whose AMS Net ID and host do not contradict the device's, and that shares either with it; with
 /// neither on the device, every connection.

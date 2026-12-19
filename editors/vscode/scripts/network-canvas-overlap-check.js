@@ -653,6 +653,43 @@ async function checkDiscoveryDestination(page) {
   assert.match(await page.locator('aside[aria-label="Add device"]').innerText(), /Line B/);
   await press("Test");
   assert.equal(await page.evaluate(() => window.sent.find(m => m.type === "commTest")?.runtimeId), "rt2");
+
+  // Specification 25 §2. The main preview must also open the picker for B.
+  // An older advanced result with the same ID cannot supply its selection.
+  await press("Search for devices");
+  await page.evaluate(() => {
+    const candidate = {
+      id: "meter", protocol: "ads", label: "Mixer", source: "ads_identify", confidence: "confirmed",
+      params: { name: "Mixer", host: "192.0.2.7", ams_net_id: "5.1.2.3.1.1",
+        ams_port: 852, responding_ads_ports: [852, 853] },
+    };
+    window.postMessage({ type: "meta", discoveredAds: [{ id: "meter", draft_runtime_id: "rt1",
+      imported_ads_symbols: [{ port: 852, paths: ["MAIN.Level"] }] }] }, "*");
+    window.postMessage({ type: "deviceSearchResults", running: false, result: { sources: [], cards: [{
+      id: "mixer", label: "Mixer", address: "192.0.2.7", via: "Ethernet", protocols: ["ADS"],
+      actions: [{ kind: "service", label: "Choose ADS tags for Line B", runtimeId: "rt2", candidate }],
+    }] } }, "*");
+  });
+  await press("Choose ADS tags for Line B");
+  const picker = page.locator('aside[aria-label="Browse ADS tags"]');
+  assert.match(await picker.innerText(), /Line B/);
+  const browse = await page.evaluate(() => window.sent.find(m => m.type === "browseSymbols"));
+  assert.equal(browse.source.runtimeId, "rt2");
+  assert.equal(browse.target.ams_net_id, "5.1.2.3.1.1");
+  assert.equal(browse.target.ams_port, 852);
+  assert.deepEqual(browse.target.responding_ads_ports, [852, 853]);
+  assert.equal(browse.target.imported_ads_symbols, undefined);
+  assert.equal(await page.evaluate(() => window.sent.some(m =>
+    ["addAdsDevice", "addAdsTagsBatch", "commSave", "commApplyLive"].includes(m.type))), false);
+  await page.evaluate(({ browseSessionId, browseRequestId }) => window.postMessage({
+    type: "symbolTree", browseSessionId, browseRequestId, tree: [
+      { id: "ads:symbol:MAIN.Level", name: "Level", path: "MAIN.Level", type: "REAL", children: [] },
+    ],
+  }, "*"), browse);
+  await picker.getByRole("checkbox", { name: "Select MAIN.Level" }).check();
+  const imported = await page.evaluate(() => window.sent.find(m => m.type === "addAdsTagsBatch"));
+  assert.equal(imported.runtimeId, "rt2");
+  assert.deepEqual(imported.selections, [{ port: 852, paths: ["MAIN.Level"] }]);
 }
 
 async function renderFixture(chrome, file, edit, checkDiscovery) {

@@ -288,6 +288,11 @@ package, or end-to-end evidence.
   `Add a runtime first, so that the device has a runtime to connect through.`
   A configured device has an ADS connection matching the find's AMS Net ID.
   The project mark below shows this on the canvas.
+- The main `Search for devices` preview and the advanced results open the
+  same picker for ADS. Each preview action names its destination. Show only
+  that program's selected tags, list every responding port and browse a
+  responding port first. A previously selected Run target or an older scan
+  must not change the destination, the ports or the selected tags.
 - Opening the picker, switching ports and closing without choosing tags
   leave the project and runtime unchanged. Do not send an empty connection
   to the runtime. Show every responding port. The first successful tag

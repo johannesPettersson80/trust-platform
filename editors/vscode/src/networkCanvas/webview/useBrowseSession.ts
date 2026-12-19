@@ -209,6 +209,7 @@ export function useBrowseSession(
       protocol: panel.protocol,
       target,
       kind: "nodes",
+      source: panel.source,
     });
   }, [postBrowseRequest]);
 
