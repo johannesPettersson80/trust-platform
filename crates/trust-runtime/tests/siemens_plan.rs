@@ -9,6 +9,11 @@ use std::process::{Command, Output};
 const MAIN: &str = include_str!("../../../examples/siemens_scl_v1/src/Main.st");
 const CONFIG: &str = include_str!("../../../examples/siemens_scl_v1/src/Configuration.st");
 
+#[path = "siemens_plan/blocks.rs"]
+mod blocks;
+#[path = "siemens_plan/shared.rs"]
+mod shared;
+
 struct Demo(PathBuf);
 
 impl Demo {
@@ -31,14 +36,17 @@ impl Demo {
         Self(root)
     }
 
-    fn command(&self) -> Command {
+    fn text_command(&self) -> Command {
         let runtime = std::env::var_os("CARGO_BIN_EXE_trust-runtime")
             .expect("Cargo provides trust-runtime to its integration tests");
         let mut command = Command::new(runtime);
+        command.args(["siemens", "plan", "--project"]).arg(&self.0);
         command
-            .args(["siemens", "plan", "--project"])
-            .arg(&self.0)
-            .arg("--json");
+    }
+
+    fn command(&self) -> Command {
+        let mut command = self.text_command();
+        command.arg("--json");
         command
     }
 
@@ -156,13 +164,31 @@ fn host_projection_matches_target_fixture() {
     // reordered names, a period in milliseconds, or a leaked host offset.
     let demo = Demo::new();
     let report = demo.report();
-    let expected: Value = serde_json::from_str(include_str!(
+    let mut expected: Value = serde_json::from_str(include_str!(
         "../../trust-tia/tests/fixtures/siemens_demo.json"
     ))
     .unwrap();
+    expected["function_blocks"] =
+        serde_json::from_str(include_str!("../../trust-tia/tests/fixtures/counter.json")).unwrap();
+    expected["programs"] = serde_json::from_str(include_str!(
+        "../../trust-tia/tests/fixtures/counter_program.json"
+    ))
+    .unwrap();
     assert_eq!(report["application"], expected);
+    assert_eq!(
+        report["bit_mappings"],
+        json!([
+            {"path":"P1.Pulse","address":"%I0.0"},
+            {"path":"P1.CountNonZero","address":"%Q0.0"}
+        ])
+    );
     assert_eq!(report["status"], "incomplete");
     assert_eq!(report["issues"], json!(["missing_target"]));
+    let output = demo.text_command().output().unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("Proposed bit P1.Pulse AT %I0.0"));
+    assert!(text.contains("Proposed bit P1.CountNonZero AT %Q0.0"));
     let _: trust_tia::Application = serde_json::from_value(report["application"].clone()).unwrap();
 
     fs::write(
@@ -226,6 +252,19 @@ fn preview_names_each_located_leaf() {
     .unwrap();
     let report = demo.report();
     let bindings = report["application"]["bindings"].as_array().unwrap();
+    // The overlap's two backing bytes have no bit equivalent. Preserve the remaining
+    // paths with the actual array subscripts, byte boundaries and I/Q direction.
+    assert_eq!(
+        report["bit_mappings"],
+        json!([
+            {"path":"P1.Signal.Right","address":"%I4.3"},
+            {"path":"P1.Signal.Left","address":"%Q0.1"},
+            {"path":"P1.Pairs[2].Left","address":"%I0.0"},
+            {"path":"P1.Pairs[2].Right","address":"%I0.1"},
+            {"path":"P1.Pairs[3].Left","address":"%I1.0"},
+            {"path":"P1.Pairs[3].Right","address":"%I1.1"}
+        ])
+    );
     let names = bindings
         .iter()
         .map(|b| (b["path"].as_str().unwrap(), b["address"].as_str().unwrap()))

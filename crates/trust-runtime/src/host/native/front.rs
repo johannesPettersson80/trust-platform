@@ -25,7 +25,7 @@ pub(super) struct Source {
     /// The file's label: its path, or `file_<n>` without one.
     pub(super) label: String,
     /// The file's id in the analysis, by which a symbol names the file that declares it.
-    file_id: FileId,
+    pub(super) file_id: FileId,
     /// The syntax tree.
     pub(super) root: SyntaxNode,
     /// What type checking learned of the file's expressions.

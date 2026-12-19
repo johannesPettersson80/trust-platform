@@ -1,10 +1,13 @@
 //! Specification 53 §7. Compare a single activation boundary without authorizing export.
 
+mod bindings;
+
+pub use bindings::BitMapping;
+
 use serde::Serialize;
 
-use crate::{
-    Application, Area, Deployment, Event, EventKind, Evidence, Inventory, Micros, Partition,
-};
+use crate::instances::InstanceLayout;
+use crate::{Application, Deployment, Event, EventKind, Evidence, Inventory, Micros, Partition};
 
 const SCAN_NS: u64 = 50_000_000;
 
@@ -37,6 +40,8 @@ pub struct Preview<'a> {
     status: Status,
     issues: Vec<&'static str>,
     application: &'a Application,
+    pub instance_layout: InstanceLayout<'a>,
+    pub bit_mappings: Vec<BitMapping<'a>>,
     deployment: Option<&'a Deployment>,
     target: Option<&'a Inventory>,
     pub schedule: Schedule,
@@ -49,7 +54,7 @@ impl<'a> Preview<'a> {
         deployment: Option<&'a Deployment>,
         target: Option<&'a Inventory>,
     ) -> Self {
-        let schedule = assess_schedule(application, deployment, target);
+        let (schedule, bit_mappings) = assess(application, deployment, target);
         let status = if target.is_some() && schedule.status == Status::Incompatible {
             Status::Incompatible
         } else {
@@ -64,6 +69,8 @@ impl<'a> Preview<'a> {
             status,
             issues,
             application,
+            instance_layout: InstanceLayout::new(application),
+            bit_mappings,
             deployment,
             target,
             schedule,
@@ -78,17 +85,26 @@ pub fn assess_schedule(
     deployment: Option<&Deployment>,
     target: Option<&Inventory>,
 ) -> Schedule {
+    assess(app, deployment, target).0
+}
+
+fn assess<'a>(
+    app: &'a Application,
+    deployment: Option<&Deployment>,
+    target: Option<&Inventory>,
+) -> (Schedule, Vec<BitMapping<'a>>) {
     let mut report = Schedule {
         status: Status::Consistent,
         findings: Vec::new(),
     };
     report.source(app, deployment);
     if let Some(target) = target {
-        report.inventory(app, target);
+        report.inventory(target);
     } else {
         report.missing("target", "missing_target");
     }
-    report
+    let mappings = report.bindings(app, target);
+    (report, mappings)
 }
 
 impl Schedule {
@@ -163,7 +179,7 @@ impl Schedule {
         }
     }
 
-    fn inventory(&mut self, app: &Application, target: &Inventory) {
+    fn inventory(&mut self, target: &Inventory) {
         if target.evidence == Evidence::Proposed {
             self.missing("target.evidence", "unconfirmed_proposal");
         }
@@ -206,7 +222,6 @@ impl Schedule {
         } else {
             self.missing("target.event", "missing_event");
         }
-        self.bindings(app, target);
     }
 
     fn event(&mut self, event: &Event) {
@@ -286,43 +301,6 @@ impl Schedule {
                 actual.map(|v| v == expected),
                 code,
             );
-        }
-    }
-
-    fn bindings(&mut self, app: &Application, target: &Inventory) {
-        let Some(links) = &target.bindings else {
-            self.missing("target.bindings", "missing_bindings");
-            return;
-        };
-        let mut mapped = std::collections::BTreeMap::new();
-        for link in links {
-            if mapped.insert(&link.path, link).is_some() {
-                self.reject(&link.path, "duplicate_binding");
-            }
-        }
-        let partition = target.event.as_ref().and_then(|event| event.partition);
-        for source in &app.bindings {
-            if source.area == Area::Memory {
-                self.reject(&source.path, "marker_outside_partition");
-                continue;
-            }
-            let Some(link) = mapped.remove(&source.path) else {
-                self.missing(&source.path, "unbound_io");
-                continue;
-            };
-            self.check(
-                &format!("{}.address", source.path),
-                link.address.as_ref().map(|v| v == &source.address),
-                "address_mismatch",
-            );
-            if link.partition.is_none() {
-                self.missing(&format!("{}.partition", source.path), "missing_observation");
-            } else if partition.is_some() && partition != link.partition {
-                self.reject(&source.path, "partition_mismatch");
-            }
-        }
-        for path in mapped.keys() {
-            self.reject(path, "unexpected_binding");
         }
     }
 }

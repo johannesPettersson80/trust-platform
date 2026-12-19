@@ -1,0 +1,53 @@
+[
+  {
+    "name": "FB_EdgeCounter",
+    "file": "src/Main.st",
+    "span": {"start": 0, "end": 252},
+    "body": {
+      "status": "described",
+      "fields": [
+        {"name": "Enable", "ty": "BOOL", "storage": "input", "span": {"start": 44, "end": 50}},
+        {"name": "Count", "ty": "DINT", "storage": "output", "span": {"start": 82, "end": 87}},
+        {"name": "LastEnable", "ty": "BOOL", "storage": "instance", "span": {"start": 112, "end": 122}}
+      ],
+      "statements": [
+        {
+          "op": "if", "span": {"start": 140, "end": 208},
+          "condition": {
+            "ty": "BOOL", "span": {"start": 143, "end": 170},
+            "operation": {
+              "op": "and",
+              "left": {"ty": "BOOL", "span": {"start": 143, "end": 150}, "operation": {"op": "read", "field": "Enable"}},
+              "right": {
+                "ty": "BOOL", "span": {"start": 155, "end": 170},
+                "operation": {
+                  "op": "not",
+                  "operand": {"ty": "BOOL", "span": {"start": 159, "end": 170}, "operation": {"op": "read", "field": "LastEnable"}}
+                }
+              }
+            }
+          },
+          "then": [
+            {
+              "op": "assign", "span": {"start": 180, "end": 201},
+              "target": "Count", "target_span": {"start": 180, "end": 186},
+              "value": {
+                "ty": "DINT", "span": {"start": 190, "end": 200},
+                "operation": {
+                  "op": "add",
+                  "left": {"ty": "DINT", "span": {"start": 190, "end": 196}, "operation": {"op": "read", "field": "Count"}},
+                  "right": {"ty": "DINT", "span": {"start": 199, "end": 200}, "operation": {"op": "dint", "value": 1}}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "op": "assign", "span": {"start": 210, "end": 233},
+          "target": "LastEnable", "target_span": {"start": 210, "end": 221},
+          "value": {"ty": "BOOL", "span": {"start": 225, "end": 232}, "operation": {"op": "read", "field": "Enable"}}
+        }
+      ]
+    }
+  }
+]

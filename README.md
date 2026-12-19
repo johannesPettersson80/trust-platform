@@ -115,8 +115,8 @@ checks the program as you type and knows every symbol of the project and its lib
 - Vendor profiles read the Structured Text of CODESYS and TwinCAT, Siemens SCL and Mitsubishi GX
   Works3: their syntax, naming and formatting, with each vendor's known limits written down.
 - PLCopen XML import and export, with a migration report of what was carried over and what was not.
-- Use `trust-runtime siemens plan --project DIR --json` to inspect declared tasks, call order
-  and I/O before migration. This read-only preview leaves target compatibility unassessed.
+- Use `trust-runtime siemens plan --project DIR --json` to inspect declared tasks, call order,
+  instance ownership and I/O before migration. The preview is read-only.
 - CODESYS socket code that calls `SysSockCreate`, `SysSockConnect`, `SysSockSend` and the other
   `SysSocket` functions runs unchanged under the CODESYS profile.
 
