@@ -339,6 +339,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
                 &merged,
                 &runtime_ids,
                 &discovery_protocols,
+                &add_options,
                 default_runtime_id.as_deref(),
             )
         })
@@ -486,6 +487,7 @@ fn discovered(
     topology: &Topology,
     runtimes: &[&str],
     discovering: &BTreeMap<String, Vec<String>>,
+    options: &BTreeMap<String, AddOptions>,
     default_runtime_id: Option<&str>,
 ) -> Option<DiscoveredAds> {
     let id = candidate.get("id").and_then(Value::as_str)?.to_owned();
@@ -501,11 +503,17 @@ fn discovered(
     let supported = discovering
         .get(origin.unwrap_or("this_host"))
         .is_some_and(|protocols| protocols.iter().any(|known| known == protocol));
-    let disabled_reason = views::disabled_reason(origin_drawn, supported);
     let draft_runtime_id = match origin {
         Some(id) => origin_drawn.then(|| id.to_owned()),
         None => default_runtime_id.map(str::to_owned),
     };
+    let disabled_reason = views::disabled_reason(origin_drawn, supported).or_else(|| {
+        let can_save = draft_runtime_id
+            .as_ref()
+            .and_then(|id| options.get(id))
+            .is_some_and(|owner| owner.access.can_save);
+        add_eligibility::missing_import_project(protocol, can_save)
+    });
     let host = found_host(candidate);
     if protocol != "ads" {
         return Some(DiscoveredAds {

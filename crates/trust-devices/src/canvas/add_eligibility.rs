@@ -28,6 +28,20 @@ pub struct FormAccess {
     pub can_save: bool,
 }
 
+/// These discovery pickers write the project's files even when the runtime
+/// is reachable. Live Test and Apply through ordinary forms need no folder (§5.9).
+pub(super) fn missing_import_project(protocol: &str, can_save: bool) -> Option<&'static str> {
+    if can_save {
+        return None;
+    }
+    match browse::capability(protocol)?.kind {
+        BrowseKind::AdsTags => Some("Open this runtime’s project to import ADS tags."),
+        BrowseKind::Nodes => Some("Open this runtime’s project to import OPC UA nodes."),
+        BrowseKind::Channels => Some("Open this runtime’s project to add EtherCAT channels."),
+        BrowseKind::Expose => None,
+    }
+}
+
 /// What Edit can add to this runtime and its existing connections.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AddOptions {

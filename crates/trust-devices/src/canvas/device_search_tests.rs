@@ -149,7 +149,7 @@ fn device_search_actions_have_an_explicit_compatible_owner() {
     };
     let reply = search(&json!({
         "a":{"destination":"Press","groups":[{"entries":[{"protocol":"mqtt"}]}]},
-        "b":{"destination":"Line","groups":[{"entries":[{"protocol":"opcua_client"}]}]}
+        "b":{"destination":"Line","can_save":true,"groups":[{"entries":[{"protocol":"opcua_client"}]}]}
     }));
     let actions = &result(&reply)["cards"][0]["actions"];
     assert_eq!(actions.as_array().unwrap().len(), 2);
@@ -243,8 +243,8 @@ fn preview_chooses_tags_only_on_the_named_runtime_and_a_responding_port() {
     let groups = json!([{"entries":[{"protocol":"ads"}]}]);
     let reply = act_json(
         json!({"op":"device_search","args":{"lines":[line],"add_options":{
-            "a":{"destination":"Press","groups":groups},
-            "b":{"destination":"Sort","groups":groups,"ads_routes":[{
+            "a":{"destination":"Press","can_save":true,"groups":groups},
+            "b":{"destination":"Sort","can_save":true,"groups":groups,"ads_routes":[{
                 "name":"existing","host":"192.0.2.7","target_net_id":"5.1.2.3.1.1","ams_port":852,
                 "points":[{"symbol":"MAIN.Speed","extra":"do-not-return"}],"private":"do-not-return"
             }]}
@@ -269,4 +269,67 @@ fn preview_chooses_tags_only_on_the_named_runtime_and_a_responding_port() {
     );
     assert!(!actions.to_string().contains("do-not-return"));
     assert!(!reply.applied && !reply.refresh);
+}
+
+#[test]
+fn discovery_imports_require_the_owning_project_but_modbus_can_still_test_live() {
+    // Specification 25 §2, §5.9. A reachable controller without files cannot
+    // own an import. Adding a local program must not enable that peer's button.
+    for (kind, protocol, params, reason) in [
+        (
+            "ads",
+            "ads",
+            json!({"host":"192.0.2.7","ams_net_id":"5.1.2.3.1.1","responding_ads_ports":[851]}),
+            "import ADS tags",
+        ),
+        (
+            "opcua",
+            "opcua_client",
+            json!({"endpoint_url":"opc.tcp://host:4840"}),
+            "import OPC UA nodes",
+        ),
+        (
+            "ethercat",
+            "ethercat",
+            json!({"adapter":"eth1","slot":1}),
+            "add EtherCAT channels",
+        ),
+    ] {
+        let line = device(
+            "service",
+            &json!([{"protocol":kind,"source":"scan","confidence":"confirmed","params":params}]),
+        );
+        let groups = json!([{"entries":[{"protocol":protocol}]}]);
+        let mut input = json!({"op":"device_search","args":{"lines":[line],"add_options":{
+            "peer":{"destination":"Remote","reachable":true,"can_save":false,"groups":groups}
+        }}});
+        let reply = act_json(input.clone());
+        let card = &result(&reply)["cards"][0];
+        assert_eq!(card["actions"], json!([]), "{protocol}");
+        assert!(
+            card["note"].as_str().is_some_and(|n| n.contains(reason)),
+            "{card}"
+        );
+        input["args"]["add_options"]["local"] =
+            json!({"destination":"Local","can_save":true,"groups":groups});
+        let eligible = act_json(input);
+        let actions = &result(&eligible)["cards"][0]["actions"];
+        assert_eq!(actions.as_array().unwrap().len(), 1);
+        assert_eq!(actions[0]["runtimeId"], "local");
+    }
+    let line = device(
+        "meter",
+        &json!([{"protocol":"modbus_tcp","source":"tcp_connect","confidence":"port_reachable",
+        "params":{"address":"192.0.2.5:502","unit_id":1}}]),
+    );
+    let modbus = act_json(
+        json!({"op":"device_search","args":{"lines":[line],"add_options":{
+            "peer":{"destination":"Remote","reachable":true,"can_save":false,
+              "groups":[{"entries":[{"protocol":"modbus_tcp"}]}]}
+        }}}),
+    );
+    assert_eq!(
+        result(&modbus)["cards"][0]["actions"][0]["runtimeId"],
+        "peer"
+    );
 }

@@ -293,6 +293,11 @@ package, or end-to-end evidence.
   that program's selected tags, list every responding port and browse a
   responding port first. A previously selected Run target or an older scan
   must not change the destination, the ports or the selected tags.
+- ADS tag imports, OPC UA node imports and EtherCAT channel changes write
+  the owning project (§5.9). Offer these preview actions only for programs
+  with a known project. If none qualifies, explain which project is needed.
+  An advanced result for a program without a project shows the same reason.
+  Keep live Test and Apply available for protocols that support them.
 - Opening the picker, switching ports and closing without choosing tags
   leave the project and runtime unchanged. Do not send an empty connection
   to the runtime. Show every responding port. The first successful tag

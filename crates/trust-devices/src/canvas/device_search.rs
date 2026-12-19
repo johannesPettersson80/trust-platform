@@ -348,10 +348,7 @@ fn card(
             addresses.push("No address reported".to_owned());
         }
     }
-    let missing = service_actions(&services, options, &mut actions);
-    if missing {
-        notes.push("No available runtime offers this connection.");
-    }
+    service_actions(&services, options, &mut actions, &mut notes);
     let mut card = json!({"id":id,"label":label,"address":addresses.join(" · "),
         "via":via,"protocols":protocols,"actions":actions});
     if !notes.is_empty() {
@@ -453,9 +450,10 @@ fn service_actions(
     services: &[Value],
     options: &BTreeMap<String, Value>,
     actions: &mut Vec<Value>,
-) -> bool {
-    let mut missing = false;
+    notes: &mut Vec<&'static str>,
+) {
     for candidate in services {
+        let mut reason = "No available runtime offers this connection.";
         let protocol = &candidate["protocol"];
         let before = actions.len();
         for (runtime, options) in options {
@@ -467,6 +465,13 @@ fn service_actions(
                 .flat_map(|group| array(&group["entries"]))
                 .any(|entry| &entry["protocol"] == protocol)
             {
+                continue;
+            }
+            if let Some(message) = super::add_eligibility::missing_import_project(
+                protocol.as_str().unwrap_or_default(),
+                options["can_save"] == true,
+            ) {
+                reason = message;
                 continue;
             }
             let mut candidate = candidate.clone();
@@ -490,9 +495,10 @@ fn service_actions(
                 json!({"label":label,"kind":"service","runtimeId":runtime,"candidate":candidate}),
             );
         }
-        missing |= before == actions.len();
+        if before == actions.len() {
+            push_unique(notes, reason);
+        }
     }
-    missing
 }
 
 fn array(value: &Value) -> &[Value] {

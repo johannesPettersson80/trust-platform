@@ -338,6 +338,42 @@ fn scan_from_another_runtime_uses_its_own_catalog_and_never_redirects_to_run() {
 }
 
 #[test]
+fn advanced_imports_need_the_scan_origins_own_project() {
+    // Specification 25 §2. Both catalogs advertise discovery but only A has files.
+    let a = "tcp://192.0.2.1:5680";
+    let b = "tcp://192.0.2.2:5680";
+    let mut primary = answered(a, "Line A", line("host:a", "Line A"));
+    let mut peer = answered(b, "Line B", line("host:b", "Line B"));
+    let schema = json!({"protocols":[
+        {"id":"ads","actions":["add","discover"]},
+        {"id":"modbus_tcp","actions":["add","discover","test"]}
+    ]});
+    primary["schema"] = schema.clone();
+    peer["schema"] = schema;
+    let mut request = json!({
+        "run_mode":"online","session":{"run_target":a},"project_dir":"/a",
+        "primary":primary,"peers":[peer]
+    });
+    let drawing = merged(request.clone());
+    let fleet = drawing.fleet.as_ref().unwrap();
+    let owner = runtime(fleet, "Line A");
+    let remote = runtime(fleet, "Line B");
+    request["discovered"] = json!([
+        {"protocol":"ads","id":"here","originRuntimeId":owner.id},
+        {"protocol":"ads","id":"there","originRuntimeId":remote.id},
+        {"protocol":"modbus_tcp","id":"meter","originRuntimeId":remote.id}
+    ]);
+    let found = merged(request).discovered;
+    assert_eq!(found[0].disabled_reason, None);
+    assert_eq!(
+        found[1].disabled_reason,
+        Some("Open this runtime’s project to import ADS tags.")
+    );
+    assert_eq!(found[2].disabled_reason, None);
+    assert_eq!(found[2].draft_runtime_id.as_ref(), Some(&remote.id));
+}
+
+#[test]
 fn discovered_ads_tags_use_only_the_runtime_that_found_the_device() {
     // Specification 25 §2. Both controllers offer ADS. A is the Run target.
     // The tags found from B must never be imported at A.
