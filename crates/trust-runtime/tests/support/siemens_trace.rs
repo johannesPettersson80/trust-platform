@@ -1,4 +1,4 @@
-//! Build an instrumented private copy of the real example. Only the chosen
+//! Build a private copy of the real example. Only the chosen
 //! control differs from the ordinary two-instance project (11 §6.8.1).
 
 use super::project_copy::{copy_example, replace_in_file};
@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use trust_runtime_core::native::image::{Image, RetainRecord};
 
 pub enum Control {
+    Plain,
     Ordinary,
     Reversed,
     Doubled,
@@ -48,15 +49,22 @@ impl Project {
 END_VAR
 
 PROGRAM Producer
-VAR
-    Calls : DINT;
-END_VAR
-Calls := Calls + 1;
 SharedDint := 7;
 END_PROGRAM
 ",
         )
         .unwrap();
+        let call = "#Counter(Enable := #Pulse);";
+        if matches!(control, Control::Plain) {
+            replace_in_file(&main, "Total : DINT;", "Total : DINT;\n    Seen : DINT;");
+            replace_in_file(&main, call, &format!("#Seen := SharedDint;\n{call}"));
+            return project;
+        }
+        replace_in_file(
+            &src.join("Shared.st"),
+            "PROGRAM Producer",
+            "PROGRAM Producer\nVAR\n    Calls : DINT;\nEND_VAR\nCalls := Calls + 1;",
+        );
         replace_in_file(
             &main,
             "Count : DINT;",
@@ -72,7 +80,6 @@ END_PROGRAM
             "Total : DINT;",
             "Total : DINT;\n    Calls : DINT;\n    Seen : DINT;",
         );
-        let call = "#Counter(Enable := #Pulse);";
         let repeat = if matches!(control, Control::Doubled) {
             format!("\n{call}")
         } else {
@@ -99,7 +106,7 @@ END_PROGRAM
                 "VAR\n    LastEnable : BOOL;",
                 "VAR RETAIN\n    LastEnable : BOOL;",
             ),
-            Control::Ordinary | Control::Reversed | Control::Doubled => {}
+            Control::Plain | Control::Ordinary | Control::Reversed | Control::Doubled => {}
         }
         project
     }
