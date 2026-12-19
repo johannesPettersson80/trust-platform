@@ -76,13 +76,12 @@ fn source_collection_filters_extension_case_insensitively() {
     tree.write("b.ST", "");
     tree.write("c.St", "");
     tree.write("d.txt", "");
+    tree.write("e.PoU", "");
+    tree.write("f.scl", "");
     let mut files = Vec::new();
     collect_source_files(&tree.root, Path::new(""), &mut files).expect("collect");
     files.sort();
-    assert_eq!(
-        files,
-        vec!["a.st".to_string(), "b.ST".to_string(), "c.St".to_string()]
-    );
+    assert_eq!(files, ["a.st", "b.ST", "c.St", "e.PoU"]);
 }
 
 #[test]
@@ -93,6 +92,19 @@ fn missing_collection_root_returns_typed_internal_error() {
         .expect_err("missing directory");
     assert_eq!(error.kind(), IdeErrorKind::Internal);
     assert!(files.is_empty());
+}
+
+#[test]
+fn tree_marks_only_structured_text_files() {
+    let tree = TempTree::new("source-flags");
+    tree.write("A.pou/B.St", "");
+    tree.write("C.PoU", "");
+    tree.write("D.scl", "");
+    let nodes = collect_workspace_tree(&tree.root, Path::new("")).unwrap();
+    assert!(!nodes[0].structured_text);
+    assert!(nodes[0].children[0].structured_text);
+    assert!(nodes[1].structured_text);
+    assert!(!nodes[2].structured_text);
 }
 
 #[test]

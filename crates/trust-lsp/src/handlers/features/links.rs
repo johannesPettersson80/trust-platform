@@ -17,7 +17,10 @@ pub fn document_link(state: &ServerState, params: DocumentLinkParams) -> Option<
     }
 
     let mut links = Vec::new();
-    if path.as_deref().is_some_and(is_st_file) {
+    if path
+        .as_deref()
+        .is_some_and(trust_syntax::source_kind::is_structured_text)
+    {
         links.extend(document_links_for_using(state, &doc));
     }
     links.extend(config_mention_links(state, uri, &doc.content));
@@ -226,13 +229,6 @@ fn config_root_for_uri(state: &ServerState, uri: &Url) -> Option<PathBuf> {
         .workspace_config_for_uri(uri)
         .map(|config| config.root)
         .or_else(|| uri_to_path(uri).and_then(|path| path.parent().map(Path::to_path_buf)))
-}
-
-fn is_st_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "st" | "pou"))
-        .unwrap_or(false)
 }
 
 fn is_config_file(path: &Path) -> bool {

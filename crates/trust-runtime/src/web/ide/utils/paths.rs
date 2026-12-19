@@ -3,10 +3,10 @@ use std::time::UNIX_EPOCH;
 
 pub(in crate::web::ide) fn normalize_source_path(path: &str) -> Result<String, IdeError> {
     let normalized = normalize_workspace_path(path, false)?;
-    if !normalized.to_ascii_lowercase().ends_with(".st") {
+    if !trust_syntax::source_kind::is_structured_text(Path::new(&normalized)) {
         return Err(IdeError::new(
             IdeErrorKind::InvalidInput,
-            "only .st files are allowed",
+            "only .st and .pou files are allowed",
         ));
     }
     Ok(normalized)

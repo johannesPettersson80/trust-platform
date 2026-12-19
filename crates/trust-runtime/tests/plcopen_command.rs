@@ -93,6 +93,64 @@ fn plcopen_profile_json_emits_contract() {
 }
 
 #[test]
+fn plcopen_round_trip_preserves_declared_calls() -> anyhow::Result<()> {
+    // Specifications 18 §3 and 10 §4.4. Sorting P1 before Zeta changes only the first
+    // observation, so a second scan or a comparison of the program names would miss it.
+    fn first_read(project: &std::path::Path) -> anyhow::Result<i32> {
+        let runtime = std::env::var_os("CARGO_BIN_EXE_trust-runtime")
+            .expect("Cargo provides trust-runtime to its integration tests");
+        let mut sim = trust_sim::Project::open_with_runtime(project, runtime)?.simulator()?;
+        sim.run_cycles(1)?;
+        Ok(sim.read("P1.Seen")?)
+    }
+
+    let write = "PROGRAM Zeta WITH Cycle : Producer;";
+    let read = "PROGRAM P1 WITH Cycle : Consumer;";
+    for (first, second, expected) in [(write, read, 7), (read, write, 0)] {
+        let dir = unique_temp_dir("plcopen-call-order");
+        let source = dir.join("source");
+        let copy = dir.join("copy");
+        for project in [&source, &copy] {
+            std::fs::create_dir_all(project.join("src"))?;
+            std::fs::write(
+                project.join("runtime.toml"),
+                include_str!("../../../examples/siemens_scl_v1/runtime.toml"),
+            )?;
+            std::fs::write(
+                project.join("io.toml"),
+                include_str!("../../../examples/siemens_scl_v1/io.toml"),
+            )?;
+        }
+        std::fs::write(
+            source.join("src/Globals.st"),
+            "NAMESPACE Globals\nVAR_GLOBAL\nSharedDint : DINT := 0;\nEND_VAR\nEND_NAMESPACE\n",
+        )?;
+        std::fs::write(
+            source.join("src/main.st"),
+            format!(
+                "PROGRAM Producer\nGlobals.SharedDint := 7;\nEND_PROGRAM\n\
+                 PROGRAM Consumer\nVAR\nSeen : DINT;\nEND_VAR\n\
+                 Seen := Globals.SharedDint;\nEND_PROGRAM\n\
+                 CONFIGURATION Demo\nRESOURCE SiemensRes ON PLC\n\
+                 TASK Cycle (INTERVAL := T#50ms, PRIORITY := 1);\n\
+                 {first}\n{second}\nEND_RESOURCE\nEND_CONFIGURATION\n"
+            ),
+        )?;
+        let xml = dir.join("application.xml");
+        trust_runtime::plcopen::export_project_to_xml(&source, &xml)?;
+        trust_runtime::plcopen::import_xml_to_project(&xml, &copy)?;
+        assert_eq!(first_read(&source)?, expected, "source starts with {first}");
+        assert_eq!(
+            first_read(&copy)?,
+            expected,
+            "import must start with {first}"
+        );
+        std::fs::remove_dir_all(dir)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn plcopen_export_and_import_round_trip_via_cli() {
     let source_project = unique_temp_dir("plcopen-cli-source");
     let source_dir = source_project.join("src");

@@ -17,6 +17,7 @@ use crate::error::RuntimeError;
 
 #[path = "deployment/configuration.rs"]
 mod configuration;
+pub(crate) use configuration::from_project as project_configuration;
 
 #[path = "deployment/configuration_apply.rs"]
 pub(crate) mod configuration_apply;

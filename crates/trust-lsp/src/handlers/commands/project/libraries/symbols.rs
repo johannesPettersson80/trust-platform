@@ -65,18 +65,10 @@ fn collect_sources(folder: &Path, files: &mut Vec<std::path::PathBuf>) {
         let path = entry.path();
         if file_type.is_dir() {
             collect_sources(&path, files);
-        } else if file_type.is_file() && is_source(&path) {
+        } else if file_type.is_file() && trust_syntax::source_kind::is_structured_text(&path) {
             files.push(path);
         }
     }
-}
-
-fn is_source(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("st") || extension.eq_ignore_ascii_case("pou")
-        })
 }
 
 /// The symbols of `sources` (each a file and its text), deduplicated and ordered.

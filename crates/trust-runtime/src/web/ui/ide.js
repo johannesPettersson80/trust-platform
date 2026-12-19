@@ -41,6 +41,7 @@ const state = {
   sessionToken: null,
   writeEnabled: false,
   files: [],
+  structuredTextPaths: new Set(),
   tree: [],
   activeProject: null,
   startupProject: null,
@@ -262,7 +263,7 @@ function clamp(value, min, max) {
 }
 
 function isStructuredTextPath(path) {
-  return String(path || "").toLowerCase().endsWith(".st");
+  return state.structuredTextPaths.has(path);
 }
 
 function formatTimestampMs(value) {

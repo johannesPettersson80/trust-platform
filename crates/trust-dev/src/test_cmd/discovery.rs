@@ -23,20 +23,11 @@ fn collect_source_paths(root: &Path, paths: &mut BTreeSet<PathBuf>) -> anyhow::R
             .with_context(|| format!("failed to read file type for '{}'", path.display()))?;
         if file_type.is_dir() {
             collect_source_paths(&path, paths)?;
-        } else if file_type.is_file() && is_st_source_path(&path) {
+        } else if file_type.is_file() && trust_syntax::source_kind::is_structured_text(&path) {
             paths.insert(path);
         }
     }
     Ok(())
-}
-
-fn is_st_source_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            let extension = extension.to_ascii_lowercase();
-            extension == "st" || extension == "pou"
-        })
 }
 
 /// The test declarations of `sources`, as `trust_runtime::test_discovery` finds them for every tool

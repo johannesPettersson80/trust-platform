@@ -112,13 +112,19 @@ pub fn debug_hooks(root: &Path) -> Result<bool, NativeError> {
 /// `vendor_profile` that is no vendor profile, with the file and the names it may take, so that a
 /// misspelled profile never builds the program with other conversion rules.
 pub fn conversion_profile(root: &Path) -> Result<ConversionProfile, NativeError> {
-    let Some(name) = settings_file(root)?.project.vendor_profile else {
-        return Ok(ConversionProfile::Iec);
-    };
+    project_profile(root).map(|(_, rules)| rules)
+}
+
+// Keep the selected name alongside the numeric rules. Several names share the same rules.
+pub(super) fn project_profile(root: &Path) -> Result<(String, ConversionProfile), NativeError> {
+    let name = settings_file(root)?
+        .project
+        .vendor_profile
+        .unwrap_or_default();
     if name.trim().is_empty() {
-        return Ok(ConversionProfile::Iec);
+        return Ok(("iec".into(), ConversionProfile::Iec));
     }
-    ConversionProfile::from_vendor_profile(&name).ok_or_else(|| {
+    let rules = ConversionProfile::from_vendor_profile(&name).ok_or_else(|| {
         let path = settings_path(root).unwrap_or_else(|| root.join(PROJECT_SETTINGS_FILES[0]));
         NativeError::Settings(format!(
             "{}: unknown vendor_profile '{}' (supported: {})",
@@ -126,7 +132,8 @@ pub fn conversion_profile(root: &Path) -> Result<ConversionProfile, NativeError>
             name.trim(),
             VENDOR_PROFILES.join(", ")
         ))
-    })
+    })?;
+    Ok((name.trim().to_ascii_lowercase(), rules))
 }
 
 /// Whether the image of the project in folder `root` holds its sources' text: its `[build]
