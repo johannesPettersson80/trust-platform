@@ -38,6 +38,51 @@ fn codesys_program(source: &str, name: &str) -> NativeProgram<'static, HostCode>
     load(image, &device).expect("the image loads")
 }
 
+/// Specifications 07 §2.10 and 44 §§5.2, 12.1. Same source, target and
+/// debug setting. The two programs disagree on a tie. Refusing the change
+/// must leave the running count and its rounding rule usable on the next scan.
+#[test]
+fn online_change_refuses_a_language_profile_switch() {
+    let source = "PROGRAM Main
+VAR
+    half : REAL := 2.5;
+    total : INT;
+END_VAR
+total := total + REAL_TO_INT(half);
+END_PROGRAM";
+    let mut iec = program(source, "profile-iec");
+    let mut codesys = codesys_program(source, "profile-codesys");
+    let a = iec.image();
+    let b = codesys.image();
+    assert_eq!(a.header().source_hash, b.header().source_hash);
+    for (image, flags) in [(a, 0u8), (b, 4)] {
+        assert_eq!(&image.bytes()[16..18], &[6, 0]);
+        assert_eq!(&image.bytes()[120..124], &[flags, 0, 0, 0]);
+    }
+    for (running, first) in [(&mut iec, 2), (&mut codesys, 3)] {
+        running.cold_start(Duration::ZERO).unwrap();
+        running
+            .scan(Duration::ZERO, &mut trust_runtime::native::NoHooks)
+            .unwrap();
+        assert_eq!(running.value("MAIN.TOTAL"), Some(Value::Int(first)));
+    }
+    let now = Duration::from_millis(10);
+    let refusal = codesys
+        .change_from(&mut iec, now)
+        .expect_err("IEC to CODESYS");
+    assert!(matches!(refusal, RuntimeError::InvalidConfig(_)));
+    let refusal = iec
+        .change_from(&mut codesys, now)
+        .expect_err("CODESYS to IEC");
+    assert!(matches!(refusal, RuntimeError::InvalidConfig(_)));
+    for (running, second) in [(&mut iec, 4), (&mut codesys, 6)] {
+        running
+            .scan(now, &mut trust_runtime::native::NoHooks)
+            .unwrap();
+        assert_eq!(running.value("MAIN.TOTAL"), Some(Value::Int(second)));
+    }
+}
+
 /// The running program: `FB_Probe` with one member.
 const PROBE_RUNNING: &str = "
 FUNCTION_BLOCK FB_Probe

@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use super::*;
 
 mod array_bounds;
+mod legacy_profiles;
 mod targets;
 
 const MS: u64 = 1_000_000;
