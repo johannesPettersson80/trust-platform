@@ -10,4 +10,5 @@
 mod declarations;
 mod expressions;
 mod pou;
+pub(super) mod siemens;
 mod statements;

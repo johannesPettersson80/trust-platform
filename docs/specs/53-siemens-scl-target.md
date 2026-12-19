@@ -2,12 +2,12 @@
 
 ## 1. Scope
 
-This increment provides a read-only preview of the source application for
-Siemens migration. Existing IEC and CODESYS language rules and the PLCopen
+Use a read-only application preview, an external-source checker and
+an unqualified draft export for Siemens migration. Existing IEC and CODESYS language rules and the PLCopen
 migration adapter stay independent. The preview makes no claim about
 generated code, scheduling equivalence, TIA acceptance or an actual device.
 The contract in §§3–4 covers both the host projection and its CLI representation.
-The Siemens-authored dialect and checked export remain planned.
+Execution of Siemens-authored files and a validated export remain planned.
 
 ## 2. Qualification
 
@@ -408,3 +408,48 @@ Require the reviewed partition, bit addresses, matching recording and
 review identities, unforced values and ordered observations. Keep logic
 and external results separate. A match from a file establishes consistency
 of those values only. It cannot certify provenance, timing or the lab.
+
+## 10. Offline SCL analysis and draft export
+
+Run `trust-runtime siemens check FILE... [--json]` on UTF-8 external
+sources. Each file is a complete compilation unit. Resolve their declarations
+together. Preserve each file's BOM, comments, line endings and byte offsets.
+Report file, zero-based half-open byte range and a one-based line for each
+diagnostic. Return failure for malformed or unresolvable sources. A successful
+check describes only the supported subset. It cannot certify TIA compilation.
+
+For this entry point only, a double-quoted name denotes a symbolic block or
+global operand. The local spelling `#x` must resolve to a field or parameter
+of the current FB, even if an equally named global exists. Keep typed literals
+and their prefixes intact. Ordinary IEC and CODESYS sources keep their existing
+interpretation of quotes and local names (IEC 61131-3 §§6.1.2, 6.3 and 6.6.3).
+Use the same declaration, expression and statement grammar and type checker.
+Report unknown names, invalid member access, bad calls and assignment errors
+at their source. A declared FB has no implied Siemens library identity.
+
+Accept a quoted FUNCTION_BLOCK name, optional TITLE line, S7_Optimized_Access
+Boolean attribute, AUTHOR line and numeric VERSION, interface and static
+sections, BEGIN and END_FUNCTION_BLOCK. Preserve REGION headings and
+END_REGION delimiters, require a balanced sequence and check every statement
+inside. Treat the quoted ORGANIZATION_BLOCK as a separate declaration with
+a statement scope for checking calls. Its name says nothing about OB number,
+class, period, priority or image partition (IEC §6.8.2, Table 63 and §7 above).
+The [V18 application sources](https://github.com/chad416/cap-strip-thread-tension/tree/c69d3f6583e7d0f2e752cdd49888ec0df3996b6f/plc)
+exercise these forms. Model a quoted DATA_BLOCK as a named group of fields
+or an instance of a declared FB. Accept the generated NON_RETAIN spelling and
+an empty initialization body. Diagnose unsupported block forms and attributes.
+These are offline source checks, independent of the execution profile.
+The public [Smart Factory FB](https://github.com/asier-vega-gutierrez/Smart_Factory/blob/a2fdad2cd4643facb8d175d04ff896fc42c29ad7/src/ProgramBlocks/Standar_blocks/FBs/FB_Coveyor.scl)
+and [conveyor example](https://github.com/Seanye333/scl-field-manual/blob/729ae2a96f68520ed0bccadfff9477af054515f6/src/solutions/FB_ConveyorJam.scl)
+provide comparison cases. Their source text is external to this repository.
+
+Run `trust-runtime siemens export --draft --project DIR --out NEW_DIR [--json]`
+to project the checked source and deployment again. Export the unqualified
+documents of §§6 and 8, including the caller fragment, tags.json and review.json.
+Check the generated FBs and DBs together before publication. Keep the final
+document bytes, names and hashes identical to the review. The output must
+be fresh and outside the project. Reject missing deployment settings, an
+unsupported translation, a failed source check or an existing destination.
+Publish review.json last as the completion record. A failed operation cleans
+up only its own files. Never overwrite an earlier review. This command neither
+imports into TIA nor selects a device. A draft cannot authorize a download.

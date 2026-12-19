@@ -14,6 +14,8 @@ mod project_sharing;
 mod project_types;
 mod project_units;
 mod salsa_backend;
+mod siemens;
+pub use siemens::check_scl;
 
 pub use project_layout::{ProjectId, ProjectLayout};
 pub use salsa_backend::SalsaEventSnapshot;

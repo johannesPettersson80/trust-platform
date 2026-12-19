@@ -28,6 +28,6 @@ mod queries;
 mod symbol_import;
 
 pub use queries::{
-    Database, FileAnalysis, FileId, GlobalOwner, GlobalOwnership, ProjectId, ProjectLayout,
-    SalsaEventSnapshot, SemanticDatabase, SourceDatabase,
+    check_scl, Database, FileAnalysis, FileId, GlobalOwner, GlobalOwnership, ProjectId,
+    ProjectLayout, SalsaEventSnapshot, SemanticDatabase, SourceDatabase,
 };

@@ -280,6 +280,12 @@ macro_rules! define_syntax_kind {
 
             /// Condition expression (for IF, WHILE, etc.)
             Condition,
+
+            /// A global or instance DB in a Siemens external source.
+            SclDataBlock,
+
+            /// A Siemens OB. Its event properties require separate target evidence.
+            SclOrganizationBlock,
         }
     };
 }
@@ -295,6 +301,7 @@ pub const POU_DECLARATION_KINDS: &[SyntaxKind] = &[
     SyntaxKind::Method,
     SyntaxKind::Property,
     SyntaxKind::Interface,
+    SyntaxKind::SclOrganizationBlock,
 ];
 
 impl SyntaxKind {
@@ -507,6 +514,8 @@ macro_rules! define_syntax_kinds {
             SyntaxKind::InitializerList,
             SyntaxKind::ArrayInitializer,
             SyntaxKind::Condition,
+            SyntaxKind::SclDataBlock,
+            SyntaxKind::SclOrganizationBlock,
         ];
     };
 }
@@ -603,6 +612,7 @@ mod tests {
             SyntaxKind::Method,
             SyntaxKind::Property,
             SyntaxKind::Interface,
+            SyntaxKind::SclOrganizationBlock,
         ];
 
         assert_eq!(POU_DECLARATION_KINDS, expected);

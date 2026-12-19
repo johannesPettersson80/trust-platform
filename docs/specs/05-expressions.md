@@ -555,3 +555,7 @@ Expression
    operator compatibility.
 3. Verify operator compatibility and determine the result type.
 4. Report the specific operator, operand types, and precise source location.
+
+## Offline Siemens external sources
+
+In the offline SCL checker, quoted symbolic operands and hash-prefixed locals have separate scopes. IEC expressions and typed literals retain their usual syntax (IEC §§6.3 and 7.3.2). See [53 §10](53-siemens-scl-target.md).

@@ -1332,3 +1332,7 @@ redefine the IEC POU taxonomy.
 6. Abstract class or function block instantiation
 7. Invalid use of THIS/SUPER
 8. OVERRIDE without matching base method
+
+## Offline Siemens external sources
+
+The explicit external-source parser recognizes the FB and OB headers, TITLE, AUTHOR, VERSION, BEGIN, balanced regions and data block forms in addition to the shared FB declaration grammar (IEC §6.6.3.1). See [53 §10](53-siemens-scl-target.md).

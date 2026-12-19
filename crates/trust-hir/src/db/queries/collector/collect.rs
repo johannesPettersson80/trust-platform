@@ -65,7 +65,12 @@ impl SymbolCollector<'_> {
     pub(super) fn visit_node(&mut self, node: &SyntaxNode) {
         match node.kind() {
             SyntaxKind::SourceFile => self.collect_file(node),
-            SyntaxKind::Program => self.collect_pou(node, SymbolKind::Program, TypeId::VOID),
+            SyntaxKind::SclDataBlock => self.collect_scl_data_block(node),
+            // An OB has a program-like scope for checking its body. The
+            // offline source never supplies a task or an event mapping.
+            SyntaxKind::SclOrganizationBlock | SyntaxKind::Program => {
+                self.collect_pou(node, SymbolKind::Program, TypeId::VOID)
+            }
             SyntaxKind::Action => self.collect_action(node),
             SyntaxKind::Configuration => self.collect_configuration(node),
             SyntaxKind::Resource => self.collect_resource(node),
@@ -610,7 +615,11 @@ impl SymbolCollector<'_> {
             || (matches!(symbol.kind, SymbolKind::Variable { .. })
                 && (upper_name == "STEP" || keyword_name))
             || (matches!(symbol.kind, SymbolKind::EnumValue { .. }) && keyword_name);
-        self.validate_identifier(&name, range, allow_reserved);
+        // The external-source parser validates quoted block names. Keep the
+        // quotes in the table so a symbolic name stays distinct from a local.
+        if !(self.scl_external_source && name.starts_with('"') && name.ends_with('"')) {
+            self.validate_identifier(&name, range, allow_reserved);
+        }
 
         // Check for duplicate in current scope
         if let Some(existing) = self.table.resolve_current(&name) {

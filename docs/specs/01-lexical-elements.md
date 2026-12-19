@@ -607,3 +607,7 @@ additions.
 4. Invalid escape sequence in string
 5. Invalid numeric literal format
 6. Invalid duration/date format
+
+## Offline Siemens external sources
+
+The explicit SCL analysis entry point preserves the BOM and interprets quoted symbolic names separately from IEC wide string literals (IEC §§6.1.2 and 6.3). Typed prefixes retain the hash. It uses existing tokens. See [53 §10](53-siemens-scl-target.md).

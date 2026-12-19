@@ -27,7 +27,7 @@ mod parser;
 mod sink;
 mod source;
 
-pub use parser::parse;
+pub use parser::{parse, parse_scl};
 pub(crate) use parser::{BoundedTopLevelScan, CompletedMarker, Parser};
 
 use crate::syntax::SyntaxNode;

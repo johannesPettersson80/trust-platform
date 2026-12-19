@@ -944,3 +944,7 @@ Good error messages should include:
 2. Clear description of the problem
 3. Expected vs actual (for type mismatches)
 4. Suggestions for fixing when possible
+
+## Offline Siemens external sources
+
+Explicit SCL analysis checks each hash-prefixed name in the enclosing FB. A quoted data block and its members use the supplied declarations. The shared type checker handles the body (IEC §§6.6.3 and 7.3.2). See [53 §10](53-siemens-scl-target.md).

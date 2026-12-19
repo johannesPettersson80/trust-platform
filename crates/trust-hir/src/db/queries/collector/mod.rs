@@ -6,6 +6,7 @@ mod const_eval;
 mod const_utils;
 mod internal_access;
 mod precollect;
+mod siemens;
 mod storage;
 mod type_name_scopes;
 mod types;
@@ -37,6 +38,7 @@ pub(crate) fn config_inits_of(roots: &[SyntaxNode]) -> Vec<SyntaxNode> {
 }
 
 pub(super) struct SymbolCollector<'a> {
+    scl_external_source: bool,
     table: SymbolTable,
     diagnostics: DiagnosticBuilder,
     pending_types: Vec<PendingType>,
@@ -101,6 +103,7 @@ impl<'a> SymbolCollector<'a> {
     fn build(project_types: Option<&'a dyn ProjectTypeProvider>) -> Self {
         Self {
             table: SymbolTable::new(),
+            scl_external_source: false,
             diagnostics: DiagnosticBuilder::new(),
             pending_types: Vec::new(),
             parent_stack: Vec::new(),

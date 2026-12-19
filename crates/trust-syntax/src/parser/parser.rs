@@ -13,9 +13,26 @@ use drop_bomb::DropBomb;
 pub fn parse(source: &str) -> Parse {
     let tokens = lex(source);
     let parser = Parser::new(&tokens, source);
-    let (events, errors) = parser.parse();
+    build_tree(&tokens, source, parser.parse())
+}
 
-    let sink = Sink::new(&tokens, source, events);
+/// Parse Siemens external sources for offline analysis (specification 53 §10).
+/// Project language selection and the regular IEC parser are unchanged.
+#[must_use]
+pub fn parse_scl(source: &str) -> Parse {
+    let (tokens, errors) = super::grammar::siemens::tokens(source);
+    let mut parser = Parser::new(&tokens, source);
+    parser.errors = errors;
+    parser.parse_scl_blocks();
+    build_tree(&tokens, source, (parser.events, parser.errors))
+}
+
+fn build_tree(
+    tokens: &[Token],
+    source: &str,
+    (events, errors): (Vec<Event>, Vec<ParseError>),
+) -> Parse {
+    let sink = Sink::new(tokens, source, events);
     let (green_node, mut sink_errors) = sink.finish();
 
     let mut all_errors = errors;

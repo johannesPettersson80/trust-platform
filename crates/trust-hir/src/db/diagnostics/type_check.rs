@@ -35,6 +35,7 @@ pub(in crate::db) fn type_check_file(
     for node in root.descendants() {
         match node.kind() {
             SyntaxKind::Program
+            | SyntaxKind::SclOrganizationBlock
             | SyntaxKind::Function
             | SyntaxKind::FunctionBlock
             | SyntaxKind::Method => {
