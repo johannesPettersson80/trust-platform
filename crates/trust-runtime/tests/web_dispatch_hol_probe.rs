@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -237,6 +237,9 @@ fn raw_post(addr: &str, path: &str, body: &str, timeout: Duration) -> std::io::R
 fn open_incomplete_pair_claim(addr: &str) -> TcpStream {
     let mut stream = TcpStream::connect(addr).expect("connect slow request");
     stream
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .expect("set admission timeout");
+    stream
         .set_write_timeout(Some(Duration::from_millis(250)))
         .expect("set slow request write timeout");
     write!(
@@ -245,12 +248,27 @@ fn open_incomplete_pair_claim(addr: &str) -> TcpStream {
          Host: {addr}\r\n\
          Content-Type: application/json\r\n\
          Content-Length: 4096\r\n\
+         Expect: 100-continue\r\n\
          Connection: keep-alive\r\n\
-         \r\n\
-         {{\"code\":\""
+         \r\n"
     )
-    .expect("write incomplete pair claim");
-    stream.flush().expect("flush incomplete pair claim");
+    .expect("write pair claim headers");
+
+    // tiny_http sends 100 when the handler opens the body reader. At that
+    // point the worker holds its permit until we finish or close the body.
+    let mut reader = BufReader::new(&stream);
+    let mut headers = String::new();
+    while !headers.ends_with("\r\n\r\n") {
+        let bytes = reader.read_line(&mut headers).expect("read admission");
+        assert_ne!(bytes, 0, "connection closed before admission: {headers:?}");
+    }
+    assert!(
+        headers.starts_with("HTTP/1.1 100 "),
+        "expected the worker to start reading the body, got {headers:?}"
+    );
+    stream
+        .write_all(b"{\"code\":\"")
+        .expect("write incomplete pair claim");
     stream
 }
 
@@ -305,7 +323,6 @@ fn incomplete_body_does_not_block_unrelated_hmi_request() {
         .expect("test server base should be http");
 
     let slow_stream = open_incomplete_pair_claim(addr);
-    thread::sleep(Duration::from_millis(100));
 
     let response = raw_get(addr, "/ide", Duration::from_secs(1));
     assert!(
@@ -319,6 +336,8 @@ fn incomplete_body_does_not_block_unrelated_hmi_request() {
     wait_for_web_ready(addr);
 }
 
+/// Specification 11 §6.12 admits four bodies. The fifth must be refused
+/// immediately while the separate read lane still serves the page.
 #[test]
 fn saturated_body_lane_rejects_promptly_without_blocking_hmi_and_recovers() {
     let state = control_state("PROGRAM Main\nEND_PROGRAM\n");
@@ -330,7 +349,6 @@ fn saturated_body_lane_rejects_promptly_without_blocking_hmi_and_recovers() {
     let slow_streams = (0..4)
         .map(|_| open_incomplete_pair_claim(addr))
         .collect::<Vec<_>>();
-    thread::sleep(Duration::from_millis(100));
 
     let overloaded = raw_post(
         addr,
@@ -342,6 +360,13 @@ fn saturated_body_lane_rejects_promptly_without_blocking_hmi_and_recovers() {
     assert!(
         overloaded.starts_with("HTTP/1.1 503"),
         "saturated body lane must return 503, got {overloaded:?}"
+    );
+    assert!(
+        overloaded
+            .lines()
+            .take_while(|line| !line.is_empty())
+            .any(|line| line.eq_ignore_ascii_case("Retry-After: 1")),
+        "saturated response must carry Retry-After: 1, got {overloaded:?}"
     );
     assert!(
         overloaded.contains("\"denial_code\":\"server_busy\""),
