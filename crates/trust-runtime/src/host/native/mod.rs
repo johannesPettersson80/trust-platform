@@ -58,7 +58,7 @@ use std::path::Path;
 
 use crate::harness::SourceFile;
 use crate::stdlib::conversions::ConversionProfile;
-pub use application::project_application;
+pub use application::{project_application, project_schedule};
 pub use bindings::write_bindings;
 pub use build_lock::{lock_project_build, BUILD_LOCK_FILE};
 pub use check::check_project;

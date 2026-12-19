@@ -4,10 +4,51 @@ use std::path::Path;
 
 use trust_runtime_core::io_address::IoSize;
 use trust_runtime_core::memory::IoArea;
-use trust_tia::{Application, Area, Binding, Instance, Task, Version};
+use trust_tia::{Application, Area, Binding, Deployment, Instance, Task, Version};
 
 use super::{front::Front, model::Model, rust_pous, settings, sources_hash};
 use crate::bundle_builder::collect_project_sources_labelled;
+
+/// Project the configured resource without changing the source tasks or opening any drivers.
+///
+/// # Errors
+///
+/// Reports an unreadable or invalid configuration or an interval outside the contract.
+pub fn project_schedule(project: &Path) -> anyhow::Result<Option<Deployment>> {
+    let path = project.join("runtime.toml");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    anyhow::ensure!(path.is_file(), "{} is not a regular file", path.display());
+    let settings = crate::deployment::project_configuration(project)?;
+    let task_overrides = settings
+        .task_overrides
+        .map(|tasks| {
+            tasks
+                .into_iter()
+                .map(|task| {
+                    Ok(Task {
+                        name: task.name.to_string(),
+                        interval_ns: u64::try_from(task.interval.as_nanos())?,
+                        priority: u32::from(task.priority),
+                        single: task.single.map(|value| value.to_string()),
+                        programs: task
+                            .programs
+                            .into_iter()
+                            .map(|name| name.to_string())
+                            .collect(),
+                        blocks: Vec::new(),
+                    })
+                })
+                .collect::<anyhow::Result<Vec<_>>>()
+        })
+        .transpose()?;
+    Ok(Some(Deployment {
+        resource: settings.resource_name.to_string(),
+        cycle_interval_ns: settings.cycle_interval_nanos,
+        task_overrides,
+    }))
+}
 
 /// Read a Structured Text project's checked instance, task and binding declarations (specification 53).
 /// No generated code, program image or deployment settings are involved.

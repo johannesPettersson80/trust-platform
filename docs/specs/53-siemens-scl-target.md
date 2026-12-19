@@ -39,7 +39,7 @@ Use typed values for distinct units and priority domains. Reject an unknown cont
 
 ## 4. Read-only application preview
 
-`trust-runtime siemens plan --project DIR --json` reads the build's labelled
+`trust-runtime siemens plan --project DIR [--target FILE] --json` reads the build's labelled
 Structured Text sources and validated project settings. It checks declarations,
 types and the prepared configuration before native code generation. It neither
 creates build outputs nor emits target code. An unreadable or empty project,
@@ -47,9 +47,10 @@ a bad profile, a source error or an invalid task association fails the request.
 Reject a project containing a Rust crate instead of trying to build it or
 omitting its declarations. Do not select or contact any device.
 
-The machine response has `status: "incomplete"`, `issues: ["missing_target"]`
-and a versioned `application`. No inventory is evaluated in this increment.
-A successfully described source therefore cannot authorize generation.
+Without an inventory the machine response has `status: "incomplete"`,
+`issues: ["missing_target"]` and a versioned `application`. Section 7 defines
+the additional schedule findings and the optional JSON inventory. A successful
+preview cannot authorize generation.
 The application schema is `"1"`. Readers reject other versions. It reports:
 
 - The normalized vendor profile (default `iec`), its conversion rules,
@@ -70,5 +71,49 @@ The application schema is `"1"`. Readers reject other versions. It reports:
 For IEC §6.8.2 and Tables 62–63 the source order Zeta, P1, P2 stays in that
 order. The unmodified Siemens v1 example has P1 of Main on Cycle, 50,000,000 ns,
 priority 1. Its Pulse input is %IX0.0 and CountNonZero output is %QX0.0.
-These are declared source facts. Deployment overrides, target assignments,
-partition checks, body translation and export require later increments.
+These are declared source facts. The schedule report describes deployment
+settings separately. Body translation and export require later increments.
+
+## 7. Scheduling and process images
+
+The host reads the project with the deployment parser (34 §5.1.1). Report
+`deployment` separately from the source, with the resource name, scan in
+nanoseconds and configured task overrides. An absent runtime file gives
+`null`. An absent `resource.tasks` gives `null` and an explicit empty list
+gives `[]`. Preserve a replacement list in order with period, priority,
+trigger and program names. Never rewrite the source task list. The report
+describes configured settings, without claiming a deployed CPU runs them.
+
+IEC 61131-3 §6.8.2 and Table 63 describe task activation. Under specifications
+10 §§4.3–4.7 and 34 §4.4 the resource samples before dispatch, executes ready
+tasks cooperatively by lower priority number, due time and declaration order,
+then publishes outputs. A Siemens cyclic interrupt can preempt other work.
+Do not derive a priority class from a truST priority or infer a partition
+from an OB number. The kernel stays unchanged (44 §16).
+
+Compare one periodic 50,000,000 ns task on a 50,000,000 ns resource scan
+against one 50,000 µs cyclic interrupt. Require the same resource and no
+deployment overrides, SINGLE trigger, background work, separately scheduled
+blocks or competing tasks. Always identify mismatches and missing evidence
+in `schedule.findings` by code and field. Report every failing condition.
+
+The optional target is a separate JSON document, version `"1"`. Use the
+[incomplete example](../../crates/trust-tia/tests/fixtures/pending.json)
+for the field names. A proposed inventory is never a readback. For comparison
+require an observed V18 SP1 template digest, observation time, CPU order
+number `6ES7512-1DM03-0AB0` and configured firmware `V3.0`. Require the
+event's OB number, period, legal priority class confirmed for that CPU,
+phase less than the period, a dedicated linked partition and confirmation
+of input transfer immediately before and output transfer immediately after
+the OB. Each binding must have a unique matching path, address and partition.
+Require exclusive ownership, no additional OB1 caller and no unknown or
+competing effects. A missing field stays unknown. A malformed document,
+unknown version or unknown field is an invalid request.
+
+`schedule.status` is `incompatible` for a known mismatch, `incomplete`
+for missing evidence or a proposal, and `consistent` only when the supplied
+schedule facts agree. The outer report remains incomplete even then.
+An observation is supplied by the file author. No command here verifies its
+provenance, analyzes block bodies, proves timing or admits a plan for export.
+Record first activation separately. Compare the trace, I/O and restart in
+the isolated lab before claiming any Siemens behavior.

@@ -31,15 +31,19 @@ impl Demo {
         Self(root)
     }
 
-    fn preview(&self) -> Output {
+    fn command(&self) -> Command {
         let runtime = std::env::var_os("CARGO_BIN_EXE_trust-runtime")
             .expect("Cargo provides trust-runtime to its integration tests");
-        Command::new(runtime)
+        let mut command = Command::new(runtime);
+        command
             .args(["siemens", "plan", "--project"])
             .arg(&self.0)
-            .arg("--json")
-            .output()
-            .unwrap()
+            .arg("--json");
+        command
+    }
+
+    fn preview(&self) -> Output {
+        self.command().output().unwrap()
     }
 
     fn report(&self) -> Value {
@@ -57,6 +61,93 @@ impl Drop for Demo {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn malformed_inventory_does_not_change_or_hide_the_source() {
+    let demo = Demo::new();
+    let target = demo.0.join("target.json");
+    let pending = include_str!("../../trust-tia/tests/fixtures/pending.json");
+    let preview = demo.report();
+    for invalid in [
+        pending.replace("\"1\"", "\"99\""),
+        pending.replace("phase_us", "phase_ms"),
+        pending.replace("50000", "50.5"),
+    ] {
+        fs::write(&target, invalid).unwrap();
+        let before = snapshot(&demo.0);
+        let output = demo
+            .command()
+            .arg("--target")
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("target.json"));
+        assert_eq!(snapshot(&demo.0), before);
+        assert_eq!(demo.report(), preview);
+    }
+}
+
+#[test]
+fn siemens_override_conflict_is_visible() {
+    let demo = Demo::new();
+    let runtime = demo.0.join("runtime.toml");
+    let settings = include_str!("../../../examples/siemens_scl_v1/runtime.toml");
+    let target = demo.0.join("target.json");
+    fs::write(
+        &target,
+        include_str!("../../trust-tia/tests/fixtures/pending.json"),
+    )
+    .unwrap();
+    assert_eq!(demo.report()["deployment"], Value::Null);
+    let inspect = || {
+        let before = snapshot(&demo.0);
+        let output = demo
+            .command()
+            .arg("--target")
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert_eq!(snapshot(&demo.0), before);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    fs::write(&runtime, settings).unwrap();
+    let declared = inspect();
+    assert_eq!(declared["deployment"]["cycle_interval_ns"], 50_000_000);
+    assert_eq!(declared["deployment"]["task_overrides"], Value::Null);
+    assert_eq!(declared["schedule"]["status"], "incomplete");
+    assert_eq!(declared["target"]["event"]["priority_class"], Value::Null);
+    fs::write(
+        &runtime,
+        settings.replace("[resource]", "[resource]\ntasks = []"),
+    )
+    .unwrap();
+    let empty = inspect();
+    assert_eq!(empty["deployment"]["task_overrides"], json!([]));
+    assert_eq!(empty["schedule"]["status"], "incompatible");
+    fs::write(&runtime, format!("{settings}\n[[resource.tasks]]\nname='Other'\ninterval_ms=10\npriority=4\nprograms=['P1']\n")).unwrap();
+    let conflict = inspect();
+    assert_eq!(conflict["application"], declared["application"]);
+    assert_eq!(
+        conflict["application"]["tasks"][0]["interval_ns"],
+        50_000_000
+    );
+    assert_eq!(
+        conflict["deployment"]["task_overrides"][0]["interval_ns"],
+        10_000_000
+    );
+    assert_eq!(conflict["deployment"]["task_overrides"][0]["priority"], 4);
+    assert_eq!(conflict["status"], "incompatible");
+    assert!(conflict["issues"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("task_override")));
 }
 
 #[test]
