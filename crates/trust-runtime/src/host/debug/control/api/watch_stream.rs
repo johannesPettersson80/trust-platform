@@ -52,12 +52,18 @@ impl std::fmt::Debug for ScanObserver {
 impl DebugControl {
     /// Stream I/O snapshots to a sender.
     pub fn set_io_sender(&self, sender: Sender<IoSnapshot>) {
-        self.lock().io_tx = Some(sender);
+        self.lock().io_delivery = Some(IoDelivery::Stream(sender));
+    }
+
+    /// Publish directly to the simulator's read slot before a scan completes
+    /// (specification 11 §6.8.1). Replaces any previous stream subscription.
+    pub fn set_local_io_slot(&self, slot: Arc<Mutex<Option<IoSnapshot>>>) {
+        self.lock().io_delivery = Some(IoDelivery::Local(slot));
     }
 
     /// Stop streaming I/O snapshots.
     pub fn clear_io_sender(&self) {
-        self.lock().io_tx = None;
+        self.lock().io_delivery = None;
     }
 
     /// Stream runtime events to a sender.
@@ -108,7 +114,7 @@ impl DebugControl {
     }
 
     fn publish_io_snapshot(&self, snapshot: IoSnapshot, scan: Option<ControlScan<'_>>) {
-        let observer = {
+        let (observer, local) = {
             let mut state = self.lock();
             if let Some(scan) = &scan {
                 let state = &mut *state;
@@ -129,13 +135,25 @@ impl DebugControl {
                 state.parameters.record_task_runs(scan.tasks);
             }
             state.latest_io_snapshot = Some(snapshot.clone());
-            if let Some(sender) = &state.io_tx
-                && sender.send(snapshot.clone()).is_err()
-            {
-                tracing::debug!("debug I/O snapshot sender closed");
-            }
-            state.scan_observer.clone()
+            let local = match &state.io_delivery {
+                Some(IoDelivery::Local(slot)) => Some(Arc::clone(slot)),
+                Some(IoDelivery::Stream(sender)) => {
+                    if sender.send(snapshot.clone()).is_err() {
+                        tracing::debug!("debug I/O snapshot sender closed");
+                    }
+                    None
+                }
+                None => None,
+            };
+            (state.scan_observer.clone(), local)
         };
+        // Never nest the read slot lock inside the debug state lock. On
+        // poison, readers report the existing snapshot-unavailable error.
+        if let Some(slot) = local
+            && let Ok(mut current) = slot.lock()
+        {
+            *current = Some(snapshot.clone());
+        }
         // The observer may call back into this handle, which takes the state lock again: it runs
         // only after the lock is free.
         if let (Some(observer), Some(scan)) = (observer, scan) {

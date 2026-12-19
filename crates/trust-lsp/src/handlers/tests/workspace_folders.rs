@@ -12,6 +12,43 @@ use trust_hir::Dialect;
 const MAIN: &str = "PROGRAM Main\nEND_PROGRAM\n";
 const PUMP: &str = "FUNCTION_BLOCK Pump\nEND_FUNCTION_BLOCK\n";
 
+/// Specifications 14 §7.6 and 07 §2.10. Reload one folder so a stale editor
+/// selection cannot hide behind an independently correct native resolver.
+#[tokio::test]
+async fn the_build_and_the_editor_agree_on_the_profile() {
+    let folder = folder_with("ws-language-profile", &[("Main.st", MAIN)]);
+    let state = indexed(&[&folder]).await;
+    let root = Url::from_directory_path(&folder).expect("folder URI");
+    for (name, expected) in [
+        (" BeCkHoFf ", Dialect::Codesys),
+        ("siemens", Dialect::Iec),
+        ("TwinCAT", Dialect::Codesys),
+        ("", Dialect::Iec),
+        ("CODESYS", Dialect::Codesys),
+        ("  ", Dialect::Iec),
+        ("gxworks3", Dialect::Iec),
+        ("mitsubishi", Dialect::Iec),
+        ("iec", Dialect::Iec),
+        ("codesys", Dialect::Codesys),
+        ("codesis", Dialect::Iec),
+    ] {
+        let contents = format!("[project]\nvendor_profile = \"{name}\"\n");
+        std::fs::write(folder.join("trust-lsp.toml"), &contents).expect("change settings");
+        state.set_workspace_config(root.clone(), crate::config::ProjectConfig::load(&folder));
+        assert_eq!(state.with_database(|db| db.dialect()), expected, "{name:?}");
+        let native = trust_runtime::native::language_profile(&folder);
+        let unknown = crate::config::configuration_issues(&contents)
+            .iter()
+            .any(|issue| issue.code == "C006");
+        assert_eq!(unknown, name == "codesis", "{name:?}");
+        if unknown {
+            assert!(native.is_err(), "a typo must refuse the build");
+        } else {
+            assert_eq!(native.expect("valid profile"), expected, "{name:?}");
+        }
+    }
+}
+
 /// A new folder named after `name` holding `files`.
 fn folder_with(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = temp_dir(name);

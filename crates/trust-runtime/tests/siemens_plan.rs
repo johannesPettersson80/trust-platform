@@ -9,6 +9,11 @@ use std::process::{Command, Output};
 const MAIN: &str = include_str!("../../../examples/siemens_scl_v1/src/Main.st");
 const CONFIG: &str = include_str!("../../../examples/siemens_scl_v1/src/Configuration.st");
 
+#[path = "siemens_plan/blocks.rs"]
+mod blocks;
+#[path = "siemens_plan/shared.rs"]
+mod shared;
+
 struct Demo(PathBuf);
 
 impl Demo {
@@ -31,14 +36,17 @@ impl Demo {
         Self(root)
     }
 
-    fn command(&self) -> Command {
+    fn text_command(&self) -> Command {
         let runtime = std::env::var_os("CARGO_BIN_EXE_trust-runtime")
             .expect("Cargo provides trust-runtime to its integration tests");
         let mut command = Command::new(runtime);
+        command.args(["siemens", "plan", "--project"]).arg(&self.0);
         command
-            .args(["siemens", "plan", "--project"])
-            .arg(&self.0)
-            .arg("--json");
+    }
+
+    fn command(&self) -> Command {
+        let mut command = self.text_command();
+        command.arg("--json");
         command
     }
 
@@ -156,13 +164,31 @@ fn host_projection_matches_target_fixture() {
     // reordered names, a period in milliseconds, or a leaked host offset.
     let demo = Demo::new();
     let report = demo.report();
-    let expected: Value = serde_json::from_str(include_str!(
+    let mut expected: Value = serde_json::from_str(include_str!(
         "../../trust-tia/tests/fixtures/siemens_demo.json"
     ))
     .unwrap();
+    expected["function_blocks"] =
+        serde_json::from_str(include_str!("../../trust-tia/tests/fixtures/counter.json")).unwrap();
+    expected["programs"] = serde_json::from_str(include_str!(
+        "../../trust-tia/tests/fixtures/counter_program.json"
+    ))
+    .unwrap();
     assert_eq!(report["application"], expected);
+    assert_eq!(
+        report["bit_mappings"],
+        json!([
+            {"path":"P1.Pulse","address":"%I0.0"},
+            {"path":"P1.CountNonZero","address":"%Q0.0"}
+        ])
+    );
     assert_eq!(report["status"], "incomplete");
     assert_eq!(report["issues"], json!(["missing_target"]));
+    let output = demo.text_command().output().unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("Proposed bit P1.Pulse AT %I0.0"));
+    assert!(text.contains("Proposed bit P1.CountNonZero AT %Q0.0"));
     let _: trust_tia::Application = serde_json::from_value(report["application"].clone()).unwrap();
 
     fs::write(
@@ -173,6 +199,42 @@ fn host_projection_matches_target_fixture() {
     let changed = demo.report();
     assert_eq!(changed["application"]["vendor_profile"], "twincat");
     assert_eq!(changed["application"]["conversion_profile"], "codesys");
+}
+
+#[test]
+fn preview_does_not_change_project_rounding() {
+    use trust_runtime::harness::{CompileSession, TestHarness};
+    use trust_runtime::value::Value;
+
+    // Specifications 07 §2.10 and 53 §4. A destination cannot change a
+    // CODESYS tie (3) to the IEC nearest even integer (2). Reload only the
+    // settings between runs so stale language or source caches are visible.
+    let demo = Demo::new();
+    let main = MAIN
+        .replace(
+            "Total : DINT;",
+            "Total : DINT; Half : REAL := 2.5; Rounded : INT;",
+        )
+        .replace("END_PROGRAM", "Rounded := REAL_TO_INT(Half);\nEND_PROGRAM");
+    fs::write(demo.0.join("src/Main.st"), &main).unwrap();
+    let run = || {
+        let language = trust_runtime::native::language_profile(&demo.0).unwrap();
+        let session = CompileSession::from_source(format!("{main}\n{CONFIG}"))
+            .with_language_profile(language);
+        let mut harness = TestHarness::from_session(session).unwrap();
+        harness.cycle();
+        harness.try_get_output("P1.Rounded").unwrap()
+    };
+    for (profile, expected) in [("codesys", 3), ("siemens", 2)] {
+        fs::write(
+            demo.0.join("trust-lsp.toml"),
+            format!("[project]\nvendor_profile = '{profile}'\n"),
+        )
+        .unwrap();
+        assert_eq!(run(), Value::Int(expected));
+        assert_eq!(demo.report()["application"]["vendor_profile"], profile);
+        assert_eq!(run(), Value::Int(expected));
+    }
 }
 
 #[test]
@@ -226,6 +288,19 @@ fn preview_names_each_located_leaf() {
     .unwrap();
     let report = demo.report();
     let bindings = report["application"]["bindings"].as_array().unwrap();
+    // The overlap's two backing bytes have no bit equivalent. Preserve the remaining
+    // paths with the actual array subscripts, byte boundaries and I/Q direction.
+    assert_eq!(
+        report["bit_mappings"],
+        json!([
+            {"path":"P1.Signal.Right","address":"%I4.3"},
+            {"path":"P1.Signal.Left","address":"%Q0.1"},
+            {"path":"P1.Pairs[2].Left","address":"%I0.0"},
+            {"path":"P1.Pairs[2].Right","address":"%I0.1"},
+            {"path":"P1.Pairs[3].Left","address":"%I1.0"},
+            {"path":"P1.Pairs[3].Right","address":"%I1.1"}
+        ])
+    );
     let names = bindings
         .iter()
         .map(|b| (b["path"].as_str().unwrap(), b["address"].as_str().unwrap()))

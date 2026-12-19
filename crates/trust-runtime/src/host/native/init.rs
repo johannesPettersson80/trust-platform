@@ -379,21 +379,19 @@ pub(super) fn instance_bytes(
     Ok(bytes)
 }
 
-/// Refuses a program built with the CODESYS conversion rules whose declarations call a type
-/// conversion outside a body and outside an initial value: in an array's bounds, a string's
-/// length, a task's interval, the program configuration, an enumerated value. An initial value's
-/// conversion the build works out with the runtime's evaluator, whose standard library converts
-/// by the program's rules (specification 07 §2.10; specification 44 §6.7); the rest the build
-/// does not fold (specification 44 §6.7, NX-09).
+/// Refuses a program `front` built with the CODESYS conversion rules, those of its language rules,
+/// whose declarations call a type conversion outside a body and outside an initial value: in an
+/// array's bounds, a string's length, a task's interval, the program configuration, an enumerated
+/// value. An initial value's conversion the build works out with the runtime's evaluator, whose
+/// standard library converts by the program's rules (specification 07 §2.10; specification 44
+/// §6.7); the rest the build does not fold (specification 44 §6.7, NX-09).
 ///
 /// # Errors
 ///
 /// [`NativeError::Unsupported`] naming the conversion and where it is.
-pub(super) fn check_declared_conversions(
-    front: &super::front::Front,
-    conversions: crate::stdlib::conversions::ConversionProfile,
-) -> Result<(), NativeError> {
+pub(super) fn check_declared_conversions(front: &super::front::Front) -> Result<(), NativeError> {
     use trust_syntax::syntax::SyntaxKind;
+    let conversions = crate::stdlib::conversions::ConversionProfile::from(front.lowered.language);
     if conversions == crate::stdlib::conversions::ConversionProfile::Iec {
         return Ok(());
     }

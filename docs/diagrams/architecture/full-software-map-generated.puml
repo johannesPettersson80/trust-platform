@@ -50,13 +50,14 @@ package "Workspace Crates (cargo metadata)" as workspace #F8F8F8 {
   component "trust-control\ncrates/trust-control\nfiles:729 lines:232062 tests:3216\ntargets:bin:1, lib:1, test:1" as crate_trust_control #FFFFFF
   component "trust-control-math\ncrates/trust-control-math\nfiles:96 lines:22265 tests:355\ntargets:lib:1" as crate_trust_control_math #FFFFFF
   component "trust-control-studio\ncrates/trust-control-studio\nfiles:197 lines:76065 tests:794\ntargets:bin:1, lib:1, test:21" as crate_trust_control_studio #FFFFFF
-  component "trust-debug\ncrates/trust-debug\nfiles:67 lines:13012 tests:117\ntargets:bin:1, lib:1, test:1" as crate_trust_debug #EDE7F6
+  component "trust-debug\ncrates/trust-debug\nfiles:67 lines:13021 tests:117\ntargets:bin:1, lib:1, test:1" as crate_trust_debug #EDE7F6
   component "trust-dev\ncrates/trust-dev\nfiles:69 lines:20590 tests:295\ntargets:bin:1, test:4" as crate_trust_dev #FFF8E1
   component "trust-devices\ncrates/trust-devices\nfiles:194 lines:67307 tests:493\ntargets:lib:1" as crate_trust_devices #FFFFFF
   component "trust-enip\ncrates/trust-enip\nfiles:12 lines:2710 tests:20\ntargets:lib:1, test:2" as crate_trust_enip #FFFFFF
-  component "trust-hir\ncrates/trust-hir\nfiles:240 lines:81502 tests:1831\ntargets:lib:1, test:19" as crate_trust_hir #FFECEC
+  component "trust-hir\ncrates/trust-hir\nfiles:240 lines:81484 tests:1832\ntargets:lib:1, test:19" as crate_trust_hir #FFECEC
   component "trust-ide\ncrates/trust-ide\nfiles:76 lines:20896 tests:198\ntargets:lib:1, test:8" as crate_trust_ide #FFF4D6
-  component "trust-lsp\ncrates/trust-lsp\nfiles:515 lines:147938 tests:1869\ntargets:bin:1, lib:1, test:7" as crate_trust_lsp #E9F2FF
+  component "trust-language\ncrates/trust-language\nfiles:1 lines:88 tests:0\ntargets:lib:1" as crate_trust_language #FFFFFF
+  component "trust-lsp\ncrates/trust-lsp\nfiles:515 lines:147950 tests:1869\ntargets:bin:1, lib:1, test:7" as crate_trust_lsp #E9F2FF
   component "trust-modbus\ncrates/trust-modbus\nfiles:8 lines:2586 tests:52\ntargets:lib:1, test:3" as crate_trust_modbus #FFFFFF
   component "trust-platform-esp32\ncrates/trust-platform-esp32\nfiles:57 lines:14224 tests:134\ntargets:lib:1, test:12" as crate_trust_platform_esp32 #FFFFFF
   component "trust-platform-memory\ncrates/trust-platform-memory\nfiles:10 lines:1691 tests:20\ntargets:lib:1, test:2" as crate_trust_platform_memory #FFFFFF
@@ -70,11 +71,11 @@ package "Workspace Crates (cargo metadata)" as workspace #F8F8F8 {
   component "trust-plc-lib\ncrates/trust-plc-lib\nfiles:24 lines:6576 tests:77\ntargets:lib:1" as crate_trust_plc_lib #FFFFFF
   component "trust-plc-macros\ncrates/trust-plc-macros\nfiles:8 lines:3044 tests:11\ntargets:proc-macro:1" as crate_trust_plc_macros #FFFFFF
   component "trust-plc-mem\ncrates/trust-plc-mem\nfiles:1 lines:113 tests:0\ntargets:lib:1" as crate_trust_plc_mem #FFFFFF
-  component "trust-plcopen\ncrates/trust-plcopen\nfiles:41 lines:15727 tests:231\ntargets:lib:1" as crate_trust_plcopen #E0F2F1
-  component "trust-runtime\ncrates/trust-runtime\nfiles:2366 lines:684365 tests:9190\ntargets:bin:3, custom-build:1, example:2, lib:1, test:483" as crate_trust_runtime #FFF9C4
+  component "trust-plcopen\ncrates/trust-plcopen\nfiles:41 lines:15875 tests:235\ntargets:lib:1" as crate_trust_plcopen #E0F2F1
+  component "trust-runtime\ncrates/trust-runtime\nfiles:2367 lines:685018 tests:9201\ntargets:bin:3, custom-build:1, example:2, lib:1, test:483" as crate_trust_runtime #FFF9C4
   component "trust-runtime-client\ncrates/trust-runtime-client\nfiles:29 lines:7333 tests:112\ntargets:lib:1" as crate_trust_runtime_client #FFFFFF
-  component "trust-runtime-core\ncrates/trust-runtime-core\nfiles:228 lines:71221 tests:644\ntargets:lib:1, test:26" as crate_trust_runtime_core #E8F5E9
-  component "trust-runtime-services\ncrates/trust-runtime-services\nfiles:312 lines:103906 tests:1185\ntargets:lib:1, test:2" as crate_trust_runtime_services #FFFFFF
+  component "trust-runtime-core\ncrates/trust-runtime-core\nfiles:228 lines:71357 tests:644\ntargets:lib:1, test:26" as crate_trust_runtime_core #E8F5E9
+  component "trust-runtime-services\ncrates/trust-runtime-services\nfiles:312 lines:103979 tests:1186\ntargets:lib:1, test:2" as crate_trust_runtime_services #FFFFFF
   component "trust-s7\ncrates/trust-s7\nfiles:13 lines:2845 tests:46\ntargets:lib:1, test:1" as crate_trust_s7 #FFFFFF
   component "trust-service\ncrates/trust-service\nfiles:9 lines:1543 tests:21\ntargets:lib:1, test:1" as crate_trust_service #FFFFFF
   component "trust-signer\ncrates/trust-signer\nfiles:2 lines:609 tests:7\ntargets:lib:1" as crate_trust_signer #FFFFFF
@@ -120,6 +121,7 @@ crate_trust_devices --> crate_trust_chips : direct dep
 crate_trust_devices --> crate_trust_runtime : direct dep
 crate_trust_devices --> crate_trust_runtime_client : direct dep
 crate_trust_devices --> crate_trust_test_support : direct dep
+crate_trust_hir --> crate_trust_language : direct dep
 crate_trust_hir --> crate_trust_syntax : direct dep
 crate_trust_hir --> crate_trust_test_support : direct dep
 crate_trust_hir --> crate_verification_cases : direct dep
@@ -185,6 +187,7 @@ crate_trust_runtime --> crate_trust_wasm_analysis : direct dep
 crate_trust_runtime --> crate_verification_cases : direct dep
 crate_trust_runtime_client --> crate_trust_test_support : direct dep
 crate_trust_runtime_core --> crate_trust_hir : direct dep
+crate_trust_runtime_core --> crate_trust_language : direct dep
 crate_trust_runtime_core --> crate_trust_plc_abi : direct dep
 crate_trust_runtime_core --> crate_verification_cases : direct dep
 crate_trust_runtime_services --> crate_trust_modbus : direct dep
@@ -247,7 +250,7 @@ package "trust-runtime Top-Level Module Use Graph (generated crate::<module> sca
   component "computer_install\nfiles:0 lines:0" as rt_mod_computer_install #F5F5F5
   component "config\nfiles:58 lines:13109" as rt_mod_config #FFCCBC
   component "connectors\nfiles:11 lines:1278" as rt_mod_connectors #FFF4D6
-  component "control\nfiles:272 lines:85963" as rt_mod_control #FFCCBC
+  component "control\nfiles:272 lines:86288" as rt_mod_control #FFCCBC
   component "debug\nfiles:0 lines:0" as rt_mod_debug #F5F5F5
   component "deployment\nfiles:0 lines:0" as rt_mod_deployment #F5F5F5
   component "discovery\nfiles:0 lines:0" as rt_mod_discovery #F5F5F5
@@ -294,7 +297,7 @@ package "trust-runtime Top-Level Module Use Graph (generated crate::<module> sca
   component "ui\nfiles:0 lines:0" as rt_mod_ui #F5F5F5
   component "value\nfiles:5 lines:551" as rt_mod_value #F5F5F5
   component "watchdog\nfiles:1 lines:65" as rt_mod_watchdog #F5F5F5
-  component "web\nfiles:128 lines:35701" as rt_mod_web #FFCCBC
+  component "web\nfiles:128 lines:35699" as rt_mod_web #FFCCBC
   component "runtime\nfiles:75 lines:24007" as rt_mod_runtime #FFCCBC
   component "host_clock\nfiles:0 lines:0" as rt_mod_host_clock #F5F5F5
   rt_mod_config --> rt_mod_ads : 44
@@ -350,8 +353,7 @@ package "trust-runtime Top-Level Module Use Graph (generated crate::<module> sca
   rt_mod_control --> rt_mod_security : 10
   rt_mod_control --> rt_mod_settings : 16
   rt_mod_control --> rt_mod_simulation : 45
-  rt_mod_control --> rt_mod_stdlib : 5
-  rt_mod_control --> rt_mod_value : 134
+  rt_mod_control --> rt_mod_value : 142
   rt_mod_control --> rt_mod_watchdog : 12
   rt_mod_hmi --> rt_mod_bundle_builder : 1
   rt_mod_hmi --> rt_mod_config : 3
@@ -430,7 +432,7 @@ package "trust-runtime Top-Level Module Use Graph (generated crate::<module> sca
   rt_mod_web --> rt_mod_debug : 1
   rt_mod_web --> rt_mod_deployment : 4
   rt_mod_web --> rt_mod_discovery : 4
-  rt_mod_web --> rt_mod_harness : 5
+  rt_mod_web --> rt_mod_harness : 3
   rt_mod_web --> rt_mod_historian : 1
   rt_mod_web --> rt_mod_hmi : 128
   rt_mod_web --> rt_mod_io : 8
@@ -445,10 +447,10 @@ package "trust-runtime Top-Level Module Use Graph (generated crate::<module> sca
 }
 
 package "Runtime Surface Size Overlay (source scan)" as runtime_size #FFF3E0 {
-  component "web\nfiles:128 lines:35701" as rt_size_web
+  component "web\nfiles:128 lines:35699" as rt_size_web
   component "hmi\nfiles:143 lines:31194" as rt_size_hmi
   component "ui\nfiles:0 lines:0" as rt_size_ui
-  component "control\nfiles:272 lines:85963" as rt_size_control
+  component "control\nfiles:272 lines:86288" as rt_size_control
   component "runtime_cloud\nfiles:15 lines:5990" as rt_size_runtime_cloud
 }
 
@@ -471,7 +473,7 @@ root_tracked -[#Orange]-> bin_trust_runtime : repo-root project fixture
 root_ignored -[#Orange,dashed]-> bin_trust_runtime : local runtime working-dir coupling
 
 package "Architecture Risk Overlays (generated counts)" as risks #FFECEC {
-  component "Hotspots\nunsafe occurrences:435\npanic/unwrap/etc:33478\nboundary markers:1154" as risk_hotspots #FFCDD2
+  component "Hotspots\nunsafe occurrences:435\npanic/unwrap/etc:33517\nboundary markers:1154" as risk_hotspots #FFCDD2
   component "Architecture doctor\nxtask/src/main.rs:12369 lines\nsingle binary automation surface" as risk_doctor #FFCDD2
   component "Runtime modules\n60 top-level modules" as risk_runtime_modules #FFCDD2
   component "Largest files" as risk_largest #FFCDD2

@@ -11,6 +11,7 @@ rust-version.workspace = true
 ignored = ["boxcar"]
 
 [dependencies]
+trust-language.workspace = true
 trust-syntax.workspace = true
 salsa.workspace = true
 smol_str = { workspace = true, features = ["std"] }

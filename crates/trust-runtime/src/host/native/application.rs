@@ -9,6 +9,8 @@ use trust_tia::{Application, Area, Binding, Deployment, Instance, Task, Version}
 use super::{front::Front, model::Model, rust_pous, settings, sources_hash};
 use crate::bundle_builder::collect_project_sources_labelled;
 
+mod body;
+
 /// Project the configured resource without changing the source tasks or opening any drivers.
 ///
 /// # Errors
@@ -62,10 +64,10 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         !project.join(layout.crate_file("Cargo.toml")).try_exists()?,
         "application preview requires a Structured Text project without a Rust crate"
     );
-    let (vendor_profile, conversions) = settings::project_profile(project)?;
+    let (vendor_profile, language) = settings::project_profile(project)?;
     let sources = collect_project_sources_labelled(project, &[])?;
     anyhow::ensure!(!sources.is_empty(), "no Structured Text sources found");
-    let front = Front::analyze(&sources, &[], conversions)?;
+    let front = Front::analyze(&sources, &[], language)?;
     let configuration = front
         .lowered
         .configuration
@@ -140,11 +142,14 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         })
         .collect();
 
+    let function_blocks = body::function_blocks(&front)?;
+    let globals = body::shared::declarations(&front);
+    let programs = body::programs(&front, &function_blocks, &globals)?;
     Ok(Application {
         version: Version::V1,
         source_hash: sources_hash(&sources),
         vendor_profile,
-        conversion_profile: conversions.name().to_owned(),
+        conversion_profile: model.conversions().name().to_owned(),
         configuration: configuration.name.as_ref().map(ToString::to_string),
         resource: configuration
             .resource_name
@@ -154,5 +159,8 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         tasks,
         background,
         bindings,
+        function_blocks: Some(function_blocks),
+        programs: Some(programs),
+        shared_dints: globals.into_iter().map(|g| g.declaration).collect(),
     })
 }

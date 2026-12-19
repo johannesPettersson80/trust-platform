@@ -50,7 +50,7 @@ impl Lowerer<'_, '_> {
     /// CODESYS profile. trust-hir numbers the types of each file on its own, so the type it gave
     /// `target` is read in the file's symbols, not in the project's registry.
     fn is_codesys_reference_to_target(&self, target: &SyntaxNode) -> bool {
-        if !crate::harness::dialect_of(self.model.conversions).is_codesys() {
+        if !self.model.language.is_codesys() {
             return false;
         }
         let Some(type_id) = self.src.type_of(target) else {

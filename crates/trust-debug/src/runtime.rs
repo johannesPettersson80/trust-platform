@@ -1,6 +1,7 @@
 //! Debug runtime facade for the adapter: the session's sources and the project's declarations.
 
 use trust_hir::types::TypeRegistry;
+use trust_hir::Dialect;
 use trust_runtime::control::SourceFile as ControlSourceFile;
 use trust_runtime::harness::CompileError;
 use trust_runtime::stdlib::conversions::ConversionProfile;
@@ -40,4 +41,10 @@ pub trait DebugRuntime: Send {
     /// The conversion rules of the launched project's `vendor_profile`, so that a debug session
     /// computes what `trust-runtime run` computes (docs/specs/07-standard-functions.md 2.10).
     fn conversion_profile(&self) -> ConversionProfile;
+
+    /// Language selected when the sources were loaded. Older third-party
+    /// adapters implement only `conversion_profile` for the two original presets.
+    fn language_profile(&self) -> Dialect {
+        trust_runtime::harness::dialect_of(self.conversion_profile())
+    }
 }

@@ -21,7 +21,7 @@ pub(super) struct Snapshot {
     pub process_inputs: Vec<super::process_inputs::ProcessInput>,
     #[serde(default)]
     pub process_inputs_revision: String,
-    /// The conversion rules of the project's `vendor_profile` (`iec` or `codesys`), with which the
+    /// The language rules of the project's `vendor_profile` (`iec` or `codesys`), with which the
     /// worker compiles the sources, as every tool that executes the project's code does
     /// (specification 07 §2.10); empty, from an older caller or a fixture, selects the IEC rules.
     #[serde(default)]
@@ -32,18 +32,13 @@ pub(super) struct Snapshot {
     pub crate_files: Vec<super::crate_files::CrateFile>,
 }
 impl Snapshot {
-    /// The conversion rules the snapshot's sources are compiled with.
-    ///
-    /// # Errors
-    ///
-    /// A `conversion_profile` that names no rules.
-    pub fn conversion_rules(
-        &self,
-    ) -> Result<crate::stdlib::conversions::ConversionProfile, String> {
+    // The existing wire field stores the canonical profile name. Resolve it
+    // directly so the worker checks and builds under the same language.
+    pub(super) fn language_rules(&self) -> Result<trust_hir::Dialect, String> {
         if self.conversion_profile.is_empty() {
-            return Ok(crate::stdlib::conversions::ConversionProfile::Iec);
+            return Ok(trust_hir::Dialect::Iec);
         }
-        crate::stdlib::conversions::ConversionProfile::from_vendor_profile(&self.conversion_profile)
+        trust_hir::Dialect::from_profile_name(&self.conversion_profile)
             .ok_or_else(|| format!("unknown conversion rules '{}'", self.conversion_profile))
     }
 }
@@ -137,7 +132,7 @@ pub(super) fn load(state: &ControlState) -> Result<Snapshot, String> {
     let crate_files = super::crate_files::read(root)?;
     let project_revision = project_revision(&project_identity, &sources, &crate_files, &simulation);
     // A project whose `vendor_profile` names no conversion rules is not run under other rules.
-    let conversion_profile = crate::native::conversion_profile(root)
+    let conversion_profile = crate::native::language_profile(root)
         .map_err(|error| error.to_string())?
         .name()
         .to_string();

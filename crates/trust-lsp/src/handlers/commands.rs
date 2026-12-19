@@ -13,12 +13,12 @@ use tower_lsp::lsp_types::{
 use tower_lsp::Client;
 
 use text_size::{TextRange, TextSize};
+use trust_hir::Dialect;
 use trust_ide::refactor::parse_namespace_path;
 use trust_ide::rename::{RenameResult, TextEdit as IdeTextEdit};
 use trust_runtime::bundle_builder::resolve_sources_root;
 use trust_runtime::debug::DebugSnapshot;
 use trust_runtime::harness::{CompileSession, SourceFile as HarnessSourceFile};
-use trust_runtime::stdlib::conversions::ConversionProfile;
 use trust_syntax::parser::parse;
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
@@ -737,7 +737,7 @@ struct ProjectInputs {
     open: std::collections::BTreeMap<PathBuf, String>,
     /// The rules of the project's `vendor_profile`, which its build compiles it under
     /// (specification 14 §6.6.2).
-    profile: ConversionProfile,
+    profile: Dialect,
 }
 
 fn project_inputs<C: ServerContext>(
@@ -749,7 +749,7 @@ fn project_inputs<C: ServerContext>(
         .ok_or_else(|| format!("unable to resolve workspace root for {command}"))?;
     // Read as the build reads it, so a misspelled profile is refused here too.
     let profile =
-        trust_runtime::native::conversion_profile(&root).map_err(|error| error.to_string())?;
+        trust_runtime::native::language_profile(&root).map_err(|error| error.to_string())?;
     let open = hmi_snapshot::paths(&root, &selection.open)?;
     let (sources_root, sources) = load_hmi_sources_edited(root.as_path(), context, &open)?;
     Ok(ProjectInputs {
@@ -787,7 +787,7 @@ fn compile_inputs(inputs: ProjectInputs) -> Result<CompiledProject, String> {
     // running the program (specification 44 §6.7).
     let runtime = hmi_compilation_cache::compile(&root, profile, &sources, || {
         CompileSession::from_sources(compile_sources)
-            .with_conversion_profile(profile)
+            .with_language_profile(profile)
             .declarations()
             .map_err(|error| error.to_string())
     })?;

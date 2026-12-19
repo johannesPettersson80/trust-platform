@@ -67,7 +67,7 @@ pub struct CompileSession {
     label_errors: bool,
     extra_program_instances: Vec<SmolStr>,
     instrumentation_errors: Vec<String>,
-    conversion_profile: crate::stdlib::conversions::ConversionProfile,
+    language: trust_hir::Dialect,
 }
 
 impl CompileSession {
@@ -81,7 +81,7 @@ impl CompileSession {
             label_errors: false,
             extra_program_instances: Vec::new(),
             instrumentation_errors,
-            conversion_profile: Default::default(),
+            language: Default::default(),
         }
     }
 
@@ -97,7 +97,7 @@ impl CompileSession {
             label_errors,
             extra_program_instances: Vec::new(),
             instrumentation_errors,
-            conversion_profile: Default::default(),
+            language: Default::default(),
         }
     }
 
@@ -127,14 +127,21 @@ impl CompileSession {
         mut self,
         profile: crate::stdlib::conversions::ConversionProfile,
     ) -> Self {
-        self.conversion_profile = profile;
+        self.language = build::legacy_language(profile);
+        self
+    }
+
+    /// Keep a project's resolved language through analysis and native execution.
+    #[must_use]
+    pub fn with_language_profile(mut self, language: trust_hir::Dialect) -> Self {
+        self.language = language;
         self
     }
 
     /// The conversion rules of the session.
     #[must_use]
     pub fn conversion_profile(&self) -> crate::stdlib::conversions::ConversionProfile {
-        self.conversion_profile
+        self.language.into()
     }
 
     /// Access the registered sources.
@@ -151,20 +158,9 @@ impl CompileSession {
     /// The [`CompileError`] of sources whose OpenOT authoring does not validate.
     pub(super) fn build_inputs(
         &self,
-    ) -> Result<
-        (
-            &[SourceFile],
-            &[SmolStr],
-            crate::stdlib::conversions::ConversionProfile,
-        ),
-        CompileError,
-    > {
+    ) -> Result<(&[SourceFile], &[SmolStr], trust_hir::Dialect), CompileError> {
         self.ensure_instrumented()?;
-        Ok((
-            &self.written,
-            &self.extra_program_instances,
-            self.conversion_profile,
-        ))
+        Ok((&self.written, &self.extra_program_instances, self.language))
     }
 
     /// The declared program in its starting state (specification 44 §6.7), which the tools read
@@ -178,16 +174,8 @@ impl CompileSession {
         let _trace =
             trust_hir::timing::CompilerStage::new("compiler.declarations", self.sources.len());
         self.ensure_instrumented()?;
-        let mut lowered = build::lower_application_with(
-            &self.sources,
-            self.label_errors,
-            self.conversion_profile,
-        )?;
-        // The starting values follow the project's conversion rules
-        // (docs/specs/07-standard-functions.md 2.10).
-        lowered
-            .builder
-            .set_conversion_profile(self.conversion_profile);
+        let lowered =
+            build::lower_application_with(&self.sources, self.label_errors, self.language)?;
         let (mut builder, templates) = lowered.construct(&self.extra_program_instances)?;
         let metadata = builder
             .metadata_for_configuration(
