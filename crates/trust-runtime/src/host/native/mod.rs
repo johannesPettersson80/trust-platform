@@ -60,7 +60,7 @@ use std::path::Path;
 use trust_hir::Dialect;
 
 use crate::harness::SourceFile;
-pub use application::project_application;
+pub use application::{project_application, project_schedule};
 pub use bindings::write_bindings_with_language;
 pub use build_lock::{lock_project_build, BUILD_LOCK_FILE};
 pub use check::check_project_with_language;

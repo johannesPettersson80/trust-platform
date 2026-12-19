@@ -41,6 +41,38 @@ fn test_expr_id_type_of_based_literal() {
 }
 
 #[test]
+fn legacy_hash_reference_scope_is_recorded() {
+    // Specifications 05 §5.2.2 and 09 §§1.2–1.3. A future block-only lookup must
+    // leave existing projects alone. Different types expose a wrong shadowing choice.
+    let main = FileId(0);
+    let globals = FileId(1);
+    let source = "PROGRAM Main VAR Total : DINT; END_VAR #Total := #ExternalCount; END_PROGRAM";
+    for dialect in [Dialect::Iec, Dialect::Codesys] {
+        let mut db = Database::new();
+        db.set_dialect(dialect);
+        db.set_source_text(main, source.into());
+        let errors = |db: &Database| {
+            db.diagnostics(main)
+                .iter()
+                .filter(|d| d.is_error())
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(errors(&db), [DiagnosticCode::UndefinedVariable]);
+        db.set_source_text(globals, "VAR_GLOBAL ExternalCount : DINT; END_VAR".into());
+        assert_eq!(errors(&db), [], "{dialect:?} must find the global");
+        db.set_source_text(globals, "VAR_GLOBAL ExternalCount : STRING; END_VAR".into());
+        // A STRING cannot be assigned to DINT (specification 14, E203).
+        assert_eq!(errors(&db), [DiagnosticCode::IncompatibleAssignment]);
+        db.set_source_text(
+            main,
+            source.replace("END_VAR", "ExternalCount : DINT; END_VAR"),
+        );
+        assert_eq!(errors(&db), [], "{dialect:?} must prefer the local");
+    }
+}
+
+#[test]
 fn test_type_of_cache_invalidates_on_change() {
     let mut db = Database::new();
     let file = FileId(0);

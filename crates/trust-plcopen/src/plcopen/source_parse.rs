@@ -6,11 +6,7 @@ fn load_sources(project_root: &Path, sources_root: &Path) -> anyhow::Result<Vec<
             anyhow::bail!("symbolic link is not allowed in source tree: {}", current.display());
         }
         if metadata.is_dir() {
-            let extension = current
-                .extension()
-                .and_then(|value| value.to_str())
-                .unwrap_or_default();
-            if extension.eq_ignore_ascii_case("st") || extension.eq_ignore_ascii_case("pou") {
+            if trust_syntax::source_kind::is_structured_text(current) {
                 anyhow::bail!("source entry is a directory, not a file: {}", current.display());
             }
             let mut children = std::fs::read_dir(current)
@@ -22,11 +18,7 @@ fn load_sources(project_root: &Path, sources_root: &Path) -> anyhow::Result<Vec<
             }
             return Ok(());
         }
-        let extension = current
-            .extension()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default();
-        if extension.eq_ignore_ascii_case("st") || extension.eq_ignore_ascii_case("pou") {
+        if trust_syntax::source_kind::is_structured_text(current) {
             paths.insert(current.to_path_buf());
         }
         Ok(())

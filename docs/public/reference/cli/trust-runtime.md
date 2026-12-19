@@ -874,6 +874,17 @@ Omit `--json` for text output. The example runs `P1` every 50 ms and
 binds `%IX0.0` and `%QX0.0`. Expect `incomplete` with `missing_target`
 when no target is assessed. The preview writes no files and contacts no device.
 
+Add `--target FILE` to compare the declared and configured schedule with a
+separate JSON inventory. To try the incomplete reference from a checkout, run
+
+```bash
+trust-runtime siemens plan --project examples/siemens_scl_v1 --target crates/trust-tia/tests/fixtures/pending.json --json
+```
+
+The sample leaves the interrupt number, priority, phase and partition unknown.
+Inspect `deployment.task_overrides` and `schedule.findings` for configuration
+differences and missing evidence. A consistent schedule alone cannot authorize export.
+
 ### Control
 
 ```text
@@ -1152,7 +1163,9 @@ Open Folder flow remains available.
 
 The standalone control state loads the primary project's sources with the same
 recursive, case-insensitive `.st`/`.pou` discovery and deterministic ordering
-used by project builds, including configured local package dependencies. It
+used by project builds, including configured local package dependencies.
+Opening a `.pou` file in the web editor enables the same Structured Text
+highlighting, formatting and navigation as opening a `.st` file. It
 serves the IDE in `standalone-ide` mode with local authentication and does not
 start a PLC scan cycle, discovery advertisement, or mesh transport. Runtime
 operations that require an executing resource remain unsupported.
