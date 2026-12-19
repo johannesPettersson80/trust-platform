@@ -52,6 +52,38 @@ pub fn run(action: SiemensAction) -> anyhow::Result<()> {
         for binding in &application.bindings {
             outln!("{} AT {}", binding.path, binding.address);
         }
+        for (kind, block) in application
+            .function_blocks
+            .iter()
+            .flatten()
+            .map(|b| ("FB", b))
+            .chain(
+                application
+                    .programs
+                    .iter()
+                    .flatten()
+                    .map(|b| ("PROGRAM", b)),
+            )
+        {
+            match &block.body {
+                trust_tia::body::Body::Described { fields, statements } => outln!(
+                    "{} {} ({} fields, {} top-level statements)",
+                    kind,
+                    block.name,
+                    fields.len(),
+                    statements.len()
+                ),
+                trust_tia::body::Body::Unsupported { reason, span } => outln!(
+                    "{} {} unsupported at {} bytes {}..{} ({})",
+                    kind,
+                    block.name,
+                    block.file,
+                    span.start,
+                    span.end,
+                    reason
+                ),
+            }
+        }
         if let Some(settings) = &deployment {
             outln!(
                 "Resource {} ({} ns)",

@@ -874,6 +874,14 @@ Omit `--json` for text output. The example runs `P1` every 50 ms and
 binds `%IX0.0` and `%QX0.0`. Expect `incomplete` with `missing_target`
 when no target is assessed. The preview writes no files and contacts no device.
 
+Inspect `application.function_blocks` for the counter's fields and operations.
+The JSON shows which inputs the condition reads and which state each assignment
+writes. An unsupported block reports a source byte range and a reason.
+`application.programs` shows the calls and assignments inside each program
+type. The example calls `Counter` with `Enable` bound to `Pulse`, reads
+`Counter.Count` into `Total` and then tests whether `Total` is positive.
+The preview describes the original ST. Export to TIA remains pending.
+
 Add `--target FILE` to compare the declared and configured schedule with a
 separate JSON inventory. To try the incomplete reference from a checkout, run
 
