@@ -22,6 +22,7 @@ the target samples and transfers I/O at the required times.
 
 ## Related
 
+- [Specification 53 Siemens SCL and TIA Portal](../reference/specifications/53-siemens-scl-target.md)
 - [Migration While Programming](index.md)
 - [Vendor Profiles](../develop/vendor-profiles.md)
 - [Vendor profile examples](../examples/vendor-profiles.md)
