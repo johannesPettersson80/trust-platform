@@ -45,6 +45,9 @@ pub struct CanvasTopologyRequest {
     pub project_dir: Option<PathBuf>,
     /// The open project's simulation service returned a plant topology this round.
     pub plant_available: bool,
+    /// The control endpoint whose cached plant status the presentation holds, or `None` for a
+    /// stopped project (specification 25 §5.9 and specification 47 §20.6).
+    pub plant_status_endpoint: Option<String>,
     /// The open project's configured topology (`trust-runtime comm topology`), when it read one.
     pub project: Option<Value>,
     /// The runtime that serves the canvas's live data: the runtime target, or the extension's own
@@ -165,6 +168,9 @@ pub struct CanvasTopology {
     /// Workspace owner for saved plants and their live status (§5.9), independent of Run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plant_runtime_id: Option<String>,
+    /// Whether the presentation's cached plant status is the workspace owner's current runtime at
+    /// its exact endpoint, or from the stopped project when the owner is stopped (§5.9).
+    pub plant_status_current: bool,
 }
 
 /// What the merged topology says about one result of the last search.
@@ -315,6 +321,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         .collect();
     let add_groups = add::groups(catalog.as_ref());
     let add_options = editors.options(&fleet, request.plant_available);
+    let plant_status_current = editors.plant_status_current(request);
     let plant_runtime_id = editors.workspace;
     let default_runtime_id = editors.primary;
     let form_scope = default_runtime_id
@@ -348,6 +355,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         add_groups,
         add_options,
         plant_runtime_id,
+        plant_status_current,
     }
 }
 

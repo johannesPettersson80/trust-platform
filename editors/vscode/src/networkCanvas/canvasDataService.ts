@@ -19,6 +19,10 @@ const plantSessions = new WeakMap<vscode.ExtensionContext, PlantSessionRegistry>
 
 const confirmedPlants = new ConfirmedPlants();
 
+export function savedProjectPlantTopology(projectDir: string): NCPlant[] | undefined {
+  return confirmedPlants.savedFor(projectDir);
+}
+
 /**
  * The project's simulated plants for the canvas (specification 47): their saved configuration through the
  * project's command session and, while the runtime is reachable, their live status. When a load fails, the last

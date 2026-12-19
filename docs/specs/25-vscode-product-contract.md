@@ -1682,6 +1682,11 @@ README that passes fails the check until it is taken off the list.
   service or credentials for another program. If configuration cannot be
   read, explain why on that program in Edit. A status report alone proves
   neither configuration support nor a successful connection.
+- Saved simulated plants stay with the workspace program when the Run
+  target changes. During refresh, keep the saved plants visible. Only show
+  live readings from their current runtime. If the endpoint changes, use
+  the saved configuration without the old readings until the new status
+  arrives (specification 47 §20.6).
 - Rust binds the menu, form and actions to that runtime and its connections.
   Save, Enable, Disable, Remove, tag imports, channel changes and simulated
   plants use the owning project. Only offer project writes when the

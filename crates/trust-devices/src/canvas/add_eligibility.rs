@@ -191,6 +191,17 @@ impl<'a> Editors<'a> {
         }
         result
     }
+
+    pub(super) fn plant_status_current(&self, request: &CanvasTopologyRequest) -> bool {
+        let Some(owner) = self.workspace.as_ref() else {
+            return false;
+        };
+        request.plant_available
+            && self
+                .scopes
+                .get(owner)
+                .is_some_and(|scope| scope.endpoint() == request.plant_status_endpoint.as_deref())
+    }
 }
 
 fn unavailable_reason(runtime: &topology::Runtime, has_project: bool) -> &'static str {

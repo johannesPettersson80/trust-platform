@@ -49,6 +49,7 @@ export interface CanvasTopologyRequest extends CanvasGatheredReports {
   /** Workspace hosts exist even before the first runtime is installed. */
   readonly computers?: readonly unknown[];
   readonly plant_available?: boolean;
+  readonly plant_status_endpoint?: string;
   readonly runtime_inventory?: readonly string[];
   readonly run_mode: string;
   readonly search_query: string;
@@ -136,6 +137,7 @@ export interface CanvasTopologyAnswer {
   readonly edit_unavailable?: Readonly<Record<string, string>>;
   readonly default_runtime_id?: string;
   readonly plant_runtime_id?: string;
+  readonly plant_status_current?: boolean;
   readonly add_options?: import("./webview/types").NCGraph["addOptions"];
   readonly local?: FleetTopologyResponse;
   readonly fleet?: CanvasFleet;
@@ -183,6 +185,7 @@ export async function requestCanvasTopology(
     edit_unavailable: answer.edit_unavailable as CanvasTopologyAnswer["edit_unavailable"],
     add_options: answer.add_options as CanvasTopologyAnswer["add_options"],
     default_runtime_id: typeof answer.default_runtime_id === "string" ? answer.default_runtime_id : undefined,
+    plant_status_current: answer.plant_status_current === true,
     plant_runtime_id: typeof answer.plant_runtime_id === "string" ? answer.plant_runtime_id : undefined,
     local: isRecord(answer.local) ? (answer.local as unknown as FleetTopologyResponse) : undefined,
     fleet: isRecord(answer.fleet) ? (answer.fleet as unknown as CanvasFleet) : undefined,

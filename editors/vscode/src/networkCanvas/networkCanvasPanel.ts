@@ -81,6 +81,7 @@ import {
 import { loadNetworkCanvasRefreshData, type NetworkCanvasRefreshData } from "./refreshData";
 import {
   loadProjectPlantTopology,
+  savedProjectPlantTopology,
   projectPlantEditor,
   removeProjectPlant,
   saveProjectPlant,
@@ -155,7 +156,7 @@ let getLanguageClient:
 let compiledBindings: unknown;
 let compiledBindingsRoot: string | undefined;
 let lastPlantTopology: NCPlant[] | undefined;
-let plantRuntime: CanvasLiveRuntime | undefined;
+let lastPlantEndpoint: string | undefined;
 let lastPlantSignals: PlantSignalCatalog | undefined;
 let lastPlantEditorTables: Record<string, unknown> | undefined;
 const refreshCoordinator = new LatestRefreshCoordinator();
@@ -298,7 +299,7 @@ async function showNetworkCanvasPanel(
       lastTransports = [];
       lastManagedRuntimes = [];
       lastPlantTopology = undefined;
-      plantRuntime = undefined;
+      lastPlantEndpoint = undefined;
       lastPlantSignals = undefined;
       lastPlantEditorTables = undefined;
       pendingIoState = undefined;
@@ -430,21 +431,24 @@ async function refreshNetworkCanvasPanelOnce(
   }
   activeSchema = refreshData.schema;
   lastCapabilities = refreshData.capabilities;
-  if (lastGathered.project_dir !== projectDir) lastPlantTopology = undefined;
+  if (lastGathered.project_dir !== projectDir) {
+    lastPlantTopology = undefined;
+    lastPlantEndpoint = undefined;
+  }
   lastGathered = { ...refreshData.gathered, project_dir: projectDir };
   runtimeSetupMessage = refreshData.runtimeSetupMessage;
   lastManagedRuntimes = refreshData.managed;
   lastTransports = refreshData.targets;
   // The server merges the round with the extension's facts; the plants below read the project's
   // merged topology.
-  await postNetworkCanvasGraph(panelRef, false);
-  if (!refreshContext.isCurrent() || panel !== panelRef || !panelRef.visible) {
+  const drawing = await postNetworkCanvasGraph(panelRef, false);
+  if (!drawing || !refreshContext.isCurrent() || panel !== panelRef || !panelRef.visible) {
     return;
   }
   // The project's simulated plants and the signals they can bind to (specification 47).
   const [plants, plantSignals, plantEditorTables] = await Promise.all([
     extensionContext && projectDir
-      ? loadProjectPlantTopology(extensionContext, projectDir, plantRuntime)
+      ? loadProjectPlantTopology(extensionContext, projectDir, drawing.plantRuntime)
       : Promise.resolve(undefined),
     currentPlantSignals(projectDir, snapshot.ioState, refreshData.schema, lastTopology),
     currentPlantEditorTables(projectDir),
@@ -453,6 +457,7 @@ async function refreshNetworkCanvasPanelOnce(
     return;
   }
   lastPlantTopology = plants;
+  lastPlantEndpoint = drawing.plantRuntime?.endpoint;
   lastPlantSignals = plantSignals;
   lastPlantEditorTables = plantEditorTables;
   await postNetworkCanvasGraph(panelRef, true);
@@ -467,7 +472,7 @@ async function refreshNetworkCanvasPanelOnce(
 async function postNetworkCanvasGraph(
   panelRef: vscode.WebviewPanel,
   applyPendingFocus: boolean,
-): Promise<void> {
+): Promise<{ plantRuntime?: CanvasLiveRuntime } | undefined> {
   const snapshot = lastSnapshot;
   if (!snapshot || panel !== panelRef || !panelRef.visible) {
     return;
@@ -491,9 +496,12 @@ async function postNetworkCanvasGraph(
   graph.addOptions = addOptions = answer.add_options;
   graph.editUnavailable = answer.edit_unavailable;
   const plantRuntimeId = projectPlantRuntimeId(graph);
-  plantRuntime = routeFor({ runtimeId: plantRuntimeId }).runtime;
-  if (plantRuntimeId && lastPlantTopology) {
-    attachPlantsToRuntime(graph, plantRuntimeId, lastPlantTopology);
+  const plantRuntime = routeFor({ runtimeId: plantRuntimeId }).runtime;
+  if (plantRuntimeId && lastGathered.project_dir) {
+    const plants = answer.plant_status_current
+      ? lastPlantTopology
+      : savedProjectPlantTopology(lastGathered.project_dir);
+    if (plants) attachPlantsToRuntime(graph, plantRuntimeId, plants);
   }
   // Reuse the revision across polls of the same sessions so ordinary redraws do not lose clicks.
   if (!drawnSnapshot || drawnSnapshot.simulatorSessionId !== snapshot.simulatorSessionId ||
@@ -523,6 +531,7 @@ async function postNetworkCanvasGraph(
       pendingFocusNodeId = undefined;
     }
   }
+  return { plantRuntime };
 }
 
 function renderNetworkCanvasIoState(ioState: IoState): void {
@@ -1307,6 +1316,7 @@ export function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): Canva
     ...lastGathered,
     computers: workspaceComputers(extensionContext),
     plant_available: lastPlantTopology !== undefined,
+    plant_status_endpoint: lastPlantEndpoint,
     runtime_inventory: deviceSearch.inventory,
     run_mode: trustConfig().get<string>("runtime.mode", "simulate") ?? "simulate",
     search_query: searchQuery,

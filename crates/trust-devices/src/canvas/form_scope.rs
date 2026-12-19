@@ -98,6 +98,10 @@ impl FormScope {
             .is_some_and(|endpoint| !endpoint.trim().is_empty())
     }
 
+    pub(super) fn endpoint(&self) -> Option<&str> {
+        self.endpoint.as_deref()
+    }
+
     pub(super) fn has_project(&self) -> bool {
         self.project_dir
             .as_ref()

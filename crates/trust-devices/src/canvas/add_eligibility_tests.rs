@@ -72,6 +72,18 @@ fn independent_additions_isolate_the_selected_managed_project_from_the_workspace
     assert!(drawing.add_options[&disk.id].plant && !drawing.add_options[&live.id].plant);
     assert_eq!(drawing.plant_runtime_id.as_ref(), Some(&disk.id));
     assert_ne!(drawing.plant_runtime_id, drawing.default_runtime_id);
+    // The selected managed controller at LINE is not the stopped workspace owner: only a
+    // status loaded for the stopped project (no endpoint) is current for its plants.
+    assert!(drawing.plant_status_current);
+    let mut selected = request.clone();
+    selected["plant_status_endpoint"] = json!(LINE);
+    assert!(!merged(selected).plant_status_current);
+    let mut other = request.clone();
+    other["plant_status_endpoint"] = json!(OTHER);
+    assert!(!merged(other).plant_status_current);
+    let mut unloaded = request.clone();
+    unloaded["plant_available"] = json!(false);
+    assert!(!merged(unloaded).plant_status_current);
     // The first pass resolves the owner before loading this project's plant status.
     request["plant_available"] = json!(false);
     assert_eq!(
@@ -88,6 +100,34 @@ fn independent_additions_isolate_the_selected_managed_project_from_the_workspace
         json!(drawing.form_scopes[&disk.id])["project_dir"],
         "/workspace"
     );
+}
+
+#[test]
+fn plant_status_current_matches_only_the_live_workspace_owner_endpoint() {
+    // Specification 25 §5.9: a live workspace's cached plant status is current only when it
+    // was loaded from that workspace owner's own endpoint. Another endpoint, a stopped answer,
+    // no loaded status, or no workspace project is not current.
+    let mut request = json!({
+        "run_mode":"online","session":{"run_target":LINE},
+        "project_dir":"/workspace","schema":catalog(),
+        "primary":answered(LINE, "Line", report("host:a","192.0.2.1","Line","connected",&[])),
+        "plant_available":true,"plant_status_endpoint":LINE
+    });
+    let drawing = merged(request.clone());
+    let owner = runtime(drawing.fleet.as_ref().unwrap(), "Line");
+    assert_eq!(drawing.plant_runtime_id.as_ref(), Some(&owner.id));
+    assert!(drawing.plant_status_current);
+    request["plant_status_endpoint"] = json!(OTHER);
+    assert!(!merged(request.clone()).plant_status_current);
+    request["plant_status_endpoint"] = Value::Null;
+    assert!(!merged(request.clone()).plant_status_current);
+    request["plant_status_endpoint"] = json!(LINE);
+    request["plant_available"] = json!(false);
+    assert!(!merged(request.clone()).plant_status_current);
+    request["plant_available"] = json!(true);
+    request["project_dir"] = Value::Null;
+    assert_eq!(merged(request.clone()).plant_runtime_id, None);
+    assert!(!merged(request).plant_status_current);
 }
 
 fn submit(request: Value) -> CanvasReply {
