@@ -93,6 +93,8 @@ Linux computer, choose **Install a runtime**. Select the program under
 To add a connection, click **+** inside the program that will use it. The
 menu names the computer and program and lists the protocols they support.
 You can configure one program while another remains the run target.
+For a discovered ADS device, click **Choose tags**. The first tag you select
+on a port creates that connection. Reopen it with **Manage tags**.
 **Save** writes to the program’s project. **Test** and **Apply to running
 runtime** use the controller named in the form. See
 [Install On Target](https://johannespettersson80.github.io/trust-platform/operate/install-on-target/).

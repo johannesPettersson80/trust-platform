@@ -301,6 +301,11 @@ suite("Network Canvas — language server commands", function () {
       await config.apply({ runtimeId: "packing", protocol: "mqtt", endpoint: "wrong" });
       await config.test({ target: "meter", protocol: "modbus_tcp" });
       await browser.addExpose({ connection: "tags", protocol: "ads_server", paths: ["global.Speed"] });
+      await browser.addTags({ runtimeId: "feed", protocol: "ads", paths: ["Main.Speed"] });
+      await browser.addTags({ runtimeId: "packing", protocol: "ads", paths: ["Main.Start"] });
+      await browser.addOpcuaConnection({ runtimeId: "feed", nodes: [] });
+      await browser.addEthercatChannels({ runtimeId: "feed", paths: [] });
+      await browser.addTags({ runtimeId: "withdrawn", protocol: "ads", paths: ["Main.Speed"] });
       await config.save({ runtimeId: "withdrawn", protocol: "gpio", form_scope: feed });
       assert.deepStrictEqual(calls.map(c => [c.op, c.project, c.runtime?.endpoint, c.args.form_scope?.runtime_id]), [
         ["comm_save", "/projects/feed", undefined, "feed"],
@@ -308,6 +313,11 @@ suite("Network Canvas — language server commands", function () {
         ["comm_apply", undefined, peer.endpoint, "packing"],
         ["comm_test", undefined, peer.endpoint, "packing"],
         ["expose", "/projects/feed", undefined, "feed"],
+        ["ads_tags_import", "/projects/feed", undefined, "feed"],
+        ["ads_tags_import", undefined, peer.endpoint, "packing"],
+        ["opcua_add", "/projects/feed", undefined, "feed"],
+        ["ethercat_channels", "/projects/feed", undefined, "feed"],
+        ["ads_tags_import", undefined, undefined, undefined],
         ["comm_save", undefined, undefined, undefined],
       ]);
     } finally {

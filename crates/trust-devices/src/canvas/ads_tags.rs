@@ -301,7 +301,7 @@ pub(super) fn device_connections<'a>(
         .into_iter()
         .flatten()
         .filter_map(Value::as_object)
-        .filter(|connection| same_device(connection, target))
+        .filter(|connection| crate::actions::ads_tags::same_device(connection, target))
         .collect()
 }
 
@@ -356,27 +356,6 @@ fn planned_connection(target: &Map<String, Value>, port: u16) -> String {
             port_target.insert("ams_port".to_owned(), Value::from(port));
             ads_connection_name(&port_target, FALLBACK_CONNECTION)
         })
-}
-
-/// Whether `connection` serves the device `target` (see [`device_connections`]).
-fn same_device(connection: &Map<String, Value>, target: &Map<String, Value>) -> bool {
-    let target_net_id = text(target, &["target_net_id", "ams_net_id"]);
-    let connection_net_id = text(connection, &["target_net_id", "ams_net_id"]);
-    if let (Some(target), Some(connection)) = (&target_net_id, &connection_net_id)
-        && target != connection
-    {
-        return false;
-    }
-    let target_host = text(target, &["host", "ip"]);
-    let connection_host = text(connection, &["host", "ip"]);
-    if let (Some(target), Some(connection)) = (&target_host, &connection_host)
-        && target != connection
-    {
-        return false;
-    }
-    (target_net_id.is_some() && connection_net_id.is_some())
-        || (target_host.is_some() && connection_host.is_some())
-        || (target_net_id.is_none() && target_host.is_none())
 }
 
 /// Imports `paths` at the runtime that serves the live data (`ads.import_symbols.apply`).
@@ -530,16 +509,32 @@ pub(super) fn offline_import_params(
     {
         identity.insert("tc_version".to_owned(), version.clone());
     }
-    let count = symbols.len();
-    Ok((
-        json!({
-            "connection_name": connection_name,
-            "symbols": symbols,
-            "target": identity,
-            "write_acknowledged": false,
-        }),
-        count,
-    ))
+    let mut params = json!({
+        "connection_name": connection_name,
+        "symbols": symbols,
+        "target": identity,
+        "write_acknowledged": false,
+    });
+    // The local route and cached symbols belong to this port. The importer
+    // checks the snapshot route and validates the selected points (§11).
+    if let Some(port) = params["target"]["ams_port"]
+        .as_u64()
+        .and_then(|p| u16::try_from(p).ok())
+    {
+        if let Some(local) = crate::actions::ads_tags::local_identity(target, port) {
+            params["local"] = local;
+        }
+        if let Some(snapshot) = target
+            .get("ads_port_browse_results")
+            .and_then(Value::as_array)
+            .and_then(|ports| ports.iter().find(|entry| entry["port"] == port))
+            .and_then(|entry| entry.get("snapshot"))
+            .filter(|value| value.is_object())
+        {
+            params["snapshot"] = snapshot.clone();
+        }
+    }
+    Ok((params, symbols.len()))
 }
 
 /// What one removal of an ADS tag did, as the tag browser shows it.

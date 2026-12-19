@@ -71,6 +71,6 @@ pub(crate) fn typed_port(session: &Session, request: &ActRequest) -> ActReply {
     };
     session
         .browse()
-        .open(&resolved.key, pane_request.seq, move || run::execute(&work));
+        .open(&resolved, pane_request.seq, move || run::execute(&work));
     actions::reply(true, None, Vec::new(), false, Refresh::Now)
 }

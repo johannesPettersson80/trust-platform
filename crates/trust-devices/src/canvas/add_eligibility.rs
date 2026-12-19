@@ -55,7 +55,7 @@ pub(super) struct Editors<'a> {
     pub scopes: BTreeMap<String, FormScope>,
     pub catalogs: BTreeMap<String, Catalog>,
     pub unavailable: BTreeMap<String, String>,
-    schemas: BTreeMap<String, &'a Value>,
+    pub(super) schemas: BTreeMap<String, &'a Value>,
     pub workspace: Option<String>,
 }
 

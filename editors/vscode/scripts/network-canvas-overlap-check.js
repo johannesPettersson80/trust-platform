@@ -578,7 +578,7 @@ function harnessHtml(fixture) {
 <link rel="stylesheet" href="${pathToFileURL(CSS).href}"/>
 <style>*{box-sizing:border-box;margin:0;padding:0}html,body,#root{width:100%;height:100%;overflow:hidden;background:#0f1116;color:#eef1f5;font-family:system-ui,sans-serif}</style>
 </head><body><div id="root"></div>
-<script>window.acquireVsCodeApi=function(){return{postMessage(){},getState(){},setState(){}}};</script>
+<script>window.sent=[];window.acquireVsCodeApi=function(){return{postMessage(m){window.sent.push(m);},getState(){},setState(){}}};</script>
 <script>window.__NC__=${JSON.stringify(fixture.nc)};</script>
 <script>${MEASURE}
 // The parent launches a real-time browser. Its measurements run after ResizeObserver
@@ -606,7 +606,56 @@ function resolveExecutable(selected) {
 
 // Keep the browser and its profile within the bounded Rust browser-command process.
 // Chrome's virtual clock can expire before ResizeObserver delivers the first layout.
-async function renderFixture(chrome, file, edit) {
+// Specification 25 §2. Exercise the actual toolbar, Scan from, result and form together.
+// Both programs can take this protocol. The one selected for Run must never win over the scan origin.
+async function checkDiscoveryDestination(page) {
+  const assert = require("node:assert/strict");
+  const graph = structuredClone(FIXTURES[0].nc);
+  graph.defaultRuntimeId = "rt1";
+  graph.hosts[0].runtimes[0].runTarget = true;
+  graph.hosts[0].runtimes.push({
+    ...rt("rt2", "Line B", ["modbus_tcp"]),
+    discovery: { ready: true }, controlEndpoint: "tcp://192.0.2.2:5680",
+  });
+  const protocol = {
+    id: "modbus_tcp", title: "Modbus TCP", actions: ["add", "test", "discover"],
+    supports_test: true, supports_multi_instance: true, fields: [], instances: [],
+  };
+  const choices = { groups: GROUPS, menu: true, schema: { protocols: [protocol] },
+    reachable: true, can_save: true, connections: {} };
+  graph.addOptions = {
+    rt1: { ...choices, destination: "pi-1 › Line A" },
+    rt2: { ...choices, destination: "pi-1 › Line B" },
+  };
+  graph.discoveryProtocols = { this_host: ["ads"], rt1: ["ads"], rt2: ["modbus_tcp"] };
+  await page.evaluate(graph => window.postMessage({ type: "graph", graph }, "*"), graph);
+  const press = name => page.getByRole("button", { name, exact: typeof name === "string" }).click();
+  await press("Search for devices");
+  await press("More search options");
+  await press(/Advanced scan settings/);
+  const pane = page.locator('aside[aria-label="Discover devices"]');
+  await pane.locator("select").selectOption("rt2");
+  await pane.getByText("Modbus devices", { exact: true }).waitFor();
+  await pane.getByRole("checkbox").first().check();
+  await press("Scan");
+  const scan = await page.evaluate(() => window.sent.find(m => m.type === "discover"));
+  assert.equal(scan.request.origin, "rt2");
+  await page.evaluate(({ sessionId, requestId }) => {
+    window.postMessage({ type: "meta", discoveredAds: [
+      { id: "meter", draft_runtime_id: "rt2", on_canvas: false, imported_ads_symbols: [] },
+    ] }, "*");
+    window.postMessage({ type: "discoverResults", sessionId, requestId, candidates: [
+      { id: "meter", originRuntimeId: "rt2", protocol: "modbus_tcp", label: "Pump meter",
+        source: "scan", confidence: "confirmed", params: { address: "192.0.2.7:502", unit_id: 7 } },
+    ] }, "*");
+  }, scan);
+  await press("+ Add");
+  assert.match(await page.locator('aside[aria-label="Add device"]').innerText(), /Line B/);
+  await press("Test");
+  assert.equal(await page.evaluate(() => window.sent.find(m => m.type === "commTest")?.runtimeId), "rt2");
+}
+
+async function renderFixture(chrome, file, edit, checkDiscovery) {
   const { chromium } = require("playwright-core");
   const executablePath = resolveExecutable(chrome);
   const browser = await chromium.launch({ executablePath, args: ["--disable-gpu", "--hide-scrollbars"] });
@@ -641,6 +690,7 @@ async function renderFixture(chrome, file, edit) {
       requestAnimationFrame(measureWhenReady);
     }, edit);
     const result = await page.locator("#nc-geom-result").textContent();
+    if (checkDiscovery) await checkDiscoveryDestination(page);
     if (errors.length) throw errors[0];
     process.stdout.write(result);
   } finally {
@@ -674,6 +724,7 @@ function main() {
       console.error(`[canvas-geometry] fixture=${fixture.name} start`);
       payload = runBrowser("render", process.execPath, [
         __filename, "--render-fixture", chrome, file, fixture.edit ? "edit" : "view",
+        fixture === FIXTURES[0] ? "discovery" : "geometry",
       ]);
     } catch (err) {
       console.error(`[canvas-geometry] ${fixture.name}: chromium failed — ${err.message}`);
@@ -729,7 +780,7 @@ function main() {
 }
 
 if (process.argv[2] === "--render-fixture") {
-  renderFixture(process.argv[3], process.argv[4], process.argv[5] === "edit").catch(error => {
+  renderFixture(process.argv[3], process.argv[4], process.argv[5] === "edit", process.argv[6] === "discovery").catch(error => {
     console.error(error);
     process.exitCode = 1;
   });

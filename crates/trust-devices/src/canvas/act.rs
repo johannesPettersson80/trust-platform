@@ -119,7 +119,8 @@ pub fn act(request: &CanvasActRequest) -> Result<CanvasReply, ReplyError> {
         "comm_apply" => comm::apply(request, &args(request)?),
         "comm_test" => comm::test(request, &args(request)?),
         "comm_save" => comm::save(request, &args(request)?),
-        "ads_add_device" => ads::add_device(request, &args(request)?),
+        // An older extension may still submit the device before any tags are chosen.
+        "ads_add_device" => CanvasReply::warning("Choose tags to create the ADS connection."),
         "ads_finds" => ads::finds(&args(request)?),
         "ads_port" => ads::port(&args(request)?),
         "ads_tags_add" => ads_tags::add_batch(request, &args(request)?),

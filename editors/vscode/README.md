@@ -39,6 +39,8 @@ to install.
   phone, and a link or a QR code on the machine opens a page or a piece of equipment directly.
 - **Devices & Connections.** Find and configure Modbus TCP, MQTT with Sparkplug B, OPC UA, Beckhoff
   ADS, EtherCAT and GPIO devices, and the runtimes of a project.
+  On a discovered ADS device, **Choose tags** opens the picker. Selecting
+  the first tag on a port creates its connection. Use **Manage tags** to edit it.
 - **Other PLCs and sockets.** The runtime talks to Siemens S7-300, S7-400, S7-1200 and S7-1500 CPUs
   over S7 communication and to Logix controllers over EtherNet/IP, both tested against simulated
   controllers so far. The program opens TCP and UDP connections of its own with `Comm.TcpClient`,

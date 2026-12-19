@@ -72,6 +72,7 @@
                   "source": {
                     "found": "dev:netid:192.168.1.20.1.1",
                     "protocol": "ads",
+                    "runtime": "runtime:cell",
                     "target": {
                       "ams_net_id": "192.168.1.20.1.1",
                       "host": "192.168.1.20",
@@ -143,6 +144,7 @@
                   "source": {
                     "found": "dev:netid:192.168.1.20.1.1",
                     "protocol": "ads",
+                    "runtime": "runtime:cell",
                     "target": {
                       "ams_net_id": "192.168.1.20.1.1",
                       "host": "192.168.1.20",

@@ -160,6 +160,8 @@ pub struct CanvasTopology {
     /// Each ADS device of `discovered`: whether a configured connection already serves it, and
     /// the tags already imported from it per ADS port.
     pub discovered: Vec<DiscoveredAds>,
+    /// Scan choices per origin. The selected Run target never supplies another runtime's rows.
+    pub discovery_protocols: BTreeMap<String, Vec<String>>,
     /// The add picker's groups for the request's catalog (specification 25 §5.9); `None` while the
     /// canvas holds no catalog.
     pub add_groups: Option<Vec<CanvasAddGroup>>,
@@ -279,7 +281,6 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         );
     }
     let topology_error = banner(&merged.issues);
-    let configured = configured_connections(&merged);
     let catalog = catalog::of(request.schema.as_ref());
     // The facts the panel words a runtime's card by (specification 25 §5.15): the run mode, the
     // simulator's lifecycle and failed start as the panel reads them, its speed words, the project's
@@ -328,16 +329,16 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         .as_ref()
         .and_then(|id| editors.scopes.get(id))
         .cloned();
-    let discovering = discovering_protocols(request.schema.as_ref());
+    let discovery_protocols = protocols_by_origin(&editors.schemas, request);
     let discovered = request
         .discovered
         .iter()
         .filter_map(|candidate| {
             discovered(
                 candidate,
-                &configured,
+                &merged,
                 &runtime_ids,
-                &discovering,
+                &discovery_protocols,
                 default_runtime_id.as_deref(),
             )
         })
@@ -352,6 +353,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         fleet: (!fleet.hosts.is_empty()).then_some(fleet),
         topology_error,
         discovered,
+        discovery_protocols,
         add_groups,
         add_options,
         plant_runtime_id,
@@ -422,6 +424,22 @@ fn statuses(request: &CanvasTopologyRequest) -> BTreeMap<String, RuntimeStatus> 
         .collect()
 }
 
+/// Scan from B uses B's catalog even while Run targets A (specification 25 §2).
+fn protocols_by_origin(
+    schemas: &BTreeMap<String, &Value>,
+    request: &CanvasTopologyRequest,
+) -> BTreeMap<String, Vec<String>> {
+    let mut discovery_protocols: BTreeMap<_, _> = schemas
+        .iter()
+        .map(|(id, schema)| (id.clone(), discovering_protocols(Some(schema))))
+        .collect();
+    discovery_protocols.insert(
+        "this_host".to_owned(),
+        discovering_protocols(request.offline_schema.as_ref().or(request.schema.as_ref())),
+    );
+    discovery_protocols
+}
+
 /// The protocols that the catalog says offer discovery (`actions` holds `discover`).
 fn discovering_protocols(schema: Option<&Value>) -> Vec<String> {
     schema
@@ -444,12 +462,12 @@ fn discovering_protocols(schema: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-/// Every configured client connection of the topology: the `connections` of every endpoint's
-/// parameters, in the topology's order.
-fn configured_connections(topology: &Topology) -> Value {
+/// Only the scan owner's connections supply selected tags. A peer can use the same PLC.
+fn configured_connections(topology: &Topology, owner: Option<&str>) -> Value {
     Value::Array(
         topology
             .runtimes()
+            .filter(|runtime| owner.is_none_or(|id| runtime.id == id))
             .flat_map(|runtime| &runtime.endpoints)
             .filter_map(|endpoint| endpoint.params.as_ref())
             .filter_map(|params| params.get("connections").and_then(Value::as_array))
@@ -465,9 +483,9 @@ fn configured_connections(topology: &Topology) -> Value {
 /// protocol is not among `discovering`. `None` for a result without an ID.
 fn discovered(
     candidate: &Value,
-    configured: &Value,
+    topology: &Topology,
     runtimes: &[&str],
-    discovering: &[String],
+    discovering: &BTreeMap<String, Vec<String>>,
     default_runtime_id: Option<&str>,
 ) -> Option<DiscoveredAds> {
     let id = candidate.get("id").and_then(Value::as_str)?.to_owned();
@@ -475,21 +493,17 @@ fn discovered(
         .get("protocol")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let origin_drawn = candidate
+    let origin = candidate
         .get("originRuntimeId")
         .and_then(Value::as_str)
-        .filter(|origin| !origin.is_empty())
-        .is_none_or(|origin| runtimes.contains(&origin));
-    let disabled_reason = views::disabled_reason(
-        origin_drawn,
-        discovering.iter().any(|known| known == protocol),
-    );
-    let draft_runtime_id = match candidate
-        .get("originRuntimeId")
-        .and_then(Value::as_str)
-        .filter(|origin| !origin.is_empty())
-    {
-        Some(origin) => origin_drawn.then(|| origin.to_owned()),
+        .filter(|origin| !origin.is_empty());
+    let origin_drawn = origin.is_none_or(|id| runtimes.contains(&id));
+    let supported = discovering
+        .get(origin.unwrap_or("this_host"))
+        .is_some_and(|protocols| protocols.iter().any(|known| known == protocol));
+    let disabled_reason = views::disabled_reason(origin_drawn, supported);
+    let draft_runtime_id = match origin {
+        Some(id) => origin_drawn.then(|| id.to_owned()),
         None => default_runtime_id.map(str::to_owned),
     };
     let host = found_host(candidate);
@@ -503,6 +517,7 @@ fn discovered(
             host,
         });
     }
+    let configured = configured_connections(topology, origin.or(default_runtime_id));
     let device = candidate
         .get("params")
         .and_then(Value::as_object)
@@ -510,8 +525,8 @@ fn discovered(
         .unwrap_or_default();
     Some(DiscoveredAds {
         id,
-        on_canvas: !ads_tags::device_connections(configured, &device).is_empty(),
-        imported_ads_symbols: ads_tags::imported_selections(configured, &device),
+        on_canvas: !ads_tags::device_connections(&configured, &device).is_empty(),
+        imported_ads_symbols: ads_tags::imported_selections(&configured, &device),
         disabled_reason,
         draft_runtime_id,
         host,

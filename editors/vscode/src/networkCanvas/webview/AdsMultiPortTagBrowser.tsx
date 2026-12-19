@@ -242,6 +242,9 @@ export function AdsMultiPortTagBrowser({
 
       <section className="trust-section" style={{ paddingBottom: 10 }}>
         <strong style={PORT_SUMMARY}>{portSummary}</strong>
+        <p className="trust-help" style={{ margin: "6px 0" }}>
+          Changes save as you tick or untick tags. The first tag on a port creates its connection.
+        </p>
         <details style={{ marginTop: 6 }}>
           <summary style={DETAILS_SUMMARY}>Connection details</summary>
           <div style={DETAILS_BODY}>
@@ -565,7 +568,7 @@ function ImportResult({ result }: { result: AdsTagBatchImportResult }) {
     <div style={result.applied ? SUCCESS : ROUTE_WARNING}>
       <strong>{result.summary}</strong>
       {result.restartRequired && (
-        <div style={{ marginTop: 4 }}>Start or restart the simulator to use the new tags.</div>
+        <div style={{ marginTop: 4 }}>Start or restart this runtime to use the new tags.</div>
       )}
       {failures.map((failure) => (
         <div key={failure.port} style={{ marginTop: 4 }}>
@@ -577,7 +580,7 @@ function ImportResult({ result }: { result: AdsTagBatchImportResult }) {
 }
 
 const PANEL: React.CSSProperties = { position: "absolute", inset: "0 0 0 auto", width: 390, maxWidth: "95vw", zIndex: 8 };
-const TARGET_LABEL: React.CSSProperties = { color: "var(--trust-text-muted)", fontSize: 10.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+const TARGET_LABEL: React.CSSProperties = { color: "var(--trust-text-muted)", fontSize: 11, overflowWrap: "anywhere" };
 const PORT_SUMMARY: React.CSSProperties = { display: "block", color: "var(--trust-text)", fontSize: 12 };
 const DETAILS_SUMMARY: React.CSSProperties = { color: "var(--trust-text-muted)", cursor: "pointer", fontSize: 10.5 };
 const DETAILS_BODY: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 2, marginTop: 5, color: "var(--trust-text-muted)", fontSize: 10.5 };

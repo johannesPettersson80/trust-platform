@@ -8,7 +8,7 @@ import type {
   DiscoverRequest,
   DiscoverRequestItem,
 } from "./discoverPaneModel";
-import { shouldShowDiscoveryUnavailable } from "./discoverPaneModel";
+import { discoverableProtocols, shouldShowDiscoveryUnavailable } from "./discoverPaneModel";
 import { protocolName } from "./protocolMeta";
 
 // §0.5 Discover pane: goal-first device discovery. Recommended tier (zero input, safe) is checked
@@ -47,7 +47,7 @@ const RUNTIME_ONLY: Row[] = [
 
 export function DiscoverPane({
   origins,
-  discoverProtocols,
+  protocolsByOrigin,
   scanning,
   progress,
   results,
@@ -61,7 +61,7 @@ export function DiscoverPane({
   onClose,
 }: {
   origins: DiscoverOrigin[];
-  discoverProtocols: ReadonlySet<string>;
+  protocolsByOrigin: Readonly<Record<string, readonly string[]>>;
   scanning: boolean;
   progress: readonly DiscoverProgressRow[];
   results: readonly DiscoverCandidate[];
@@ -77,6 +77,8 @@ export function DiscoverPane({
   // Honesty: offer ONLY what the backend advertises as discover-capable (comm.schema actions ∋
   // "discover"). EtherCAT/GPIO/etc. surface automatically the moment the runtime advertises them —
   // never a hardcoded list, never a tier that scans nothing.
+  const [origin, setOrigin] = useState(origins[0]?.id ?? "this_host");
+  const discoverProtocols = discoverableProtocols(protocolsByOrigin, origin);
   const can = (r: Row) => discoverProtocols.has(r.protocol);
   const recommended = RECOMMENDED.filter(can);
   const targeted = TARGETED.filter(can);
@@ -91,7 +93,6 @@ export function DiscoverPane({
   const targetedRows = [...targeted, ...extra];
   const allRows = [...recommended, ...targetedRows, ...runtimeOnly];
 
-  const [origin, setOrigin] = useState(origins[0]?.id ?? "this_host");
   const [checked, setChecked] = useState<ReadonlySet<string>>(
     () => restoredProtocolSelection()
   );
@@ -402,7 +403,7 @@ export function DiscoverPane({
                       : isAds
                         ? onCanvas
                           ? "Manage tags"
-                          : "Add to canvas"
+                          : "Choose tags"
                         : "+ Add"}
                   </button>
                 </div>

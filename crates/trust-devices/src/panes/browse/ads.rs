@@ -397,18 +397,26 @@ fn project_node(node: &BrowsedNode, port: u16, data: &Browse<'_>) -> TreeNode {
 
 /// The action that ticking or unticking an ADS tag posts (specification 25 §5.4; design §4.3 B7):
 /// `ads.tags_set` at the card's runtime, connection and port, with the tag's path as `ticked` while
-/// the project does not have it, and as `unticked` once it does. A pane that browses a found device
-/// has no connection to import into, so its tags carry no action and cannot be ticked.
+/// the project does not have it, and as `unticked` once it does. A new device uses the
+/// scan owner's cached browse until the first import creates its connection.
 fn tick_action(data: &Browse<'_>, port: u16, node: &BrowsedNode, is_added: bool) -> Option<Action> {
     let runtime = data.runtime?;
-    let connection = data.request.source.connection()?;
     let key = if is_added { "unticked" } else { "ticked" };
     let mut payload = json!({
         "pane": pane_id(data.protocol),
         "runtime": runtime.0,
-        "connection": connection,
         "port": port,
     });
+    if let Some(connection) = data.request.source.connection() {
+        payload["connection"] = json!(connection);
+    } else {
+        if data.request.source.runtime.as_deref() != Some(runtime.as_str()) {
+            return None;
+        }
+        payload["found"] = json!(data.request.source.found()?);
+        payload["browse_port"] = json!(data.port);
+        payload["browse_seq"] = json!(data.request.seq);
+    }
     payload[key] = json!([node.path]);
     Some(Action {
         id: format!("{port}:{}", node.key()),

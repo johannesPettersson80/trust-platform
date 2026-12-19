@@ -88,6 +88,14 @@ package, or end-to-end evidence.
   reason texts below. `Scan from` chooses this computer or a runtime. The
   per-type checkboxes become an optional `Only search` list, which keeps the
   remembered selection.
+- When Run targets A and `Scan from` names B, B supplies the advertised
+  protocols and owns the results. Opening a form, editing credentials,
+  adding a connection, browsing and importing tags or channels, Save, Test
+  and Apply keep that destination. Selecting another Run target does not
+  redirect them. Rust names the destination and checks its current scope.
+  If B disappears or withdraws support, ask the user to scan again. A scan
+  from this computer uses the unambiguous project destination supplied by
+  Rust. Never substitute another program when that destination is absent.
 - Fieldbus scans (EtherCAT, Modbus RTU) are not part of the automatic search.
   Each runs only after the user confirms a scan of that bus, and the
   confirmation names the bus, the adapter or port, and what the scan does.
@@ -274,20 +282,21 @@ package, or end-to-end evidence.
 - An ADS card (old lines 326-373 and 400-408) shows `{n} responding ADS port`
   (singular for one, `ports` for more; old line 345), one button per responding
   port that browses that port's tags of the found device (old lines 358-373 showed
-  the ports as chips; they now act), and its primary action: `Add to canvas`
-  (old line 407), which adds one ADS connection per responding port to the owning
-  runtime, or `Manage tags` (old line 406) once the device is on the canvas. The
-  device is on the canvas when a connection of a known runtime has the find's AMS
-  Net ID; its mark `On canvas` (old line 356) is the project mark below. Adding is
-  disabled with `Add a runtime first, so that the device has a runtime to connect
-  through.` when no runtime owns the search.
-  A successful `Add to canvas` is followed by the tag browser of the found device,
-  as the old pane opened it after the add (old `useDiscoverPane.ts` lines 98-109).
-  The view carries that browse as the action's follow-up: the action's `op` is
-  `followed`, whose `first` is the `connection.ads_add` action and whose `then` is
-  the browse that `Manage tags` opens. The webview runs `then` only when the final
-  reply to `first` is `ok` (a `pending` reply is not final, specification 25 §5.13);
-  a failed add opens nothing.
+  the ports as chips). Its primary action is `Choose tags` for a new device
+  and `Manage tags` for a configured one. Both open the device's tag browser
+  directly. When no runtime owns the search, disable adding and explain
+  `Add a runtime first, so that the device has a runtime to connect through.`
+  A configured device has an ADS connection matching the find's AMS Net ID.
+  The project mark below shows this on the canvas.
+- Opening the picker, switching ports and closing without choosing tags
+  leave the project and runtime unchanged. Do not send an empty connection
+  to the runtime. Show every responding port. The first successful tag
+  selection on a port creates that port's connection on the scan's owning
+  program via ADS symbol import (specification 11, "ADS symbol-import apply
+  and merge"). Later selections preserve existing tags, other ports and
+  other devices. The picker stays open for more selections. Show an import
+  failure at the selection and keep the last confirmed state. The browser,
+  including a reopened port, retains the runtime named by the search.
 - The project mark (specification 11, "Compare with the project"). A card carries the
   project's view of its device: `project`, a word with its tone, and `differs`, one
   row for each fact that differs. The view compares the finds of the status with the

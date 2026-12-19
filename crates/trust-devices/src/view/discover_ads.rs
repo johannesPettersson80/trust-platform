@@ -1,6 +1,6 @@
 //! The `TwinCAT` cards of the Discover pane (specification 25 §2; old `DiscoverPane.tsx` lines 326-373 and
 //! 400-408): the responding ports of an ADS find, the find that no port answered (left out), the text of an
-//! identity that no port answered, the ports' buttons, and the card's action, `Add to canvas` or
+//! identity that no port answered, the ports' buttons, and the card's action, `Choose tags` or
 //! `Manage tags` once the canvas holds the device (the project mark of `discover_compare` says so).
 
 use serde_json::{json, Value};
@@ -57,7 +57,12 @@ pub(crate) fn unverified_text(
 /// The button of each responding port, which browses that port's tags of the found device (`DiscoverPane.tsx`
 /// lines 358-373 showed the ports as chips; here they are buttons).
 #[must_use]
-pub(crate) fn port_actions(device_id: &str, params: &Value, ports: &[u16]) -> Vec<Action> {
+pub(crate) fn port_actions(
+    device_id: &str,
+    params: &Value,
+    ports: &[u16],
+    owner: Option<&str>,
+) -> Vec<Action> {
     ports
         .iter()
         .map(|port| Action {
@@ -67,74 +72,52 @@ pub(crate) fn port_actions(device_id: &str, params: &Value, ports: &[u16]) -> Ve
             reason: None,
             emphasis: Emphasis::Secondary,
             confirm: None,
-            op: browse_op(device_id, params, Some(*port)),
+            op: browse_op(device_id, params, Some(*port), owner),
         })
         .collect()
 }
 
-/// The card's own action: `Manage tags` once the canvas holds the device, which browses its tags (old line
-/// 406); else `Add to canvas`, which adds one ADS connection per responding port to the owning runtime (old
-/// line 407; `connection.ads_add`). A successful add is followed by the tag browser of the device, as the old
-/// pane opened it after the add (`useDiscoverPane.ts` lines 98-109): the follow-up is the browse that
-/// `Manage tags` opens. Without an owning runtime it is disabled with its reason.
+/// A new device and a configured one both open the picker. Only a tag import
+/// can create a connection, and the find retains the runtime that made it (§2).
 #[must_use]
 pub(crate) fn primary_action(
     device_id: &str,
     params: &Value,
-    title: &str,
     on_canvas: bool,
     owner: Option<&str>,
 ) -> Action {
-    if on_canvas {
-        return Action {
-            id: "manage_tags".to_owned(),
-            label: texts::MANAGE_TAGS.to_owned(),
-            enabled: true,
-            reason: None,
-            emphasis: Emphasis::Primary,
-            confirm: None,
-            op: browse_op(device_id, params, None),
-        };
-    }
-    let Some(runtime) = owner else {
-        return Action {
-            id: "add_to_canvas".to_owned(),
-            label: texts::ADD_TO_CANVAS.to_owned(),
-            enabled: false,
-            reason: Some(texts::ADD_NEEDS_RUNTIME.to_owned()),
-            emphasis: Emphasis::Quiet,
-            confirm: None,
-            op: Op::Rust {
-                action: "connection.ads_add".to_owned(),
-                payload: json!({}),
-            },
-        };
+    let (id, label) = if on_canvas {
+        ("manage_tags", texts::MANAGE_TAGS)
+    } else {
+        ("choose_tags", texts::CHOOSE_TAGS)
     };
+    let owner_missing = !on_canvas && owner.is_none();
     Action {
-        id: "add_to_canvas".to_owned(),
-        label: texts::ADD_TO_CANVAS.to_owned(),
-        enabled: true,
-        reason: None,
-        emphasis: Emphasis::Primary,
-        confirm: None,
-        op: Op::Followed {
-            first: Box::new(Op::Rust {
-                action: "connection.ads_add".to_owned(),
-                payload: json!({ "runtime": runtime, "label": title, "target": params }),
-            }),
-            then: Box::new(browse_op(device_id, params, None)),
+        id: id.to_owned(),
+        label: label.to_owned(),
+        enabled: !owner_missing,
+        reason: owner_missing.then(|| texts::ADD_NEEDS_RUNTIME.to_owned()),
+        emphasis: if owner_missing {
+            Emphasis::Quiet
+        } else {
+            Emphasis::Primary
         },
+        confirm: None,
+        op: browse_op(device_id, params, None, owner),
     }
 }
 
 /// The browse of a found ADS device's tags, which runs against the device's own target (`BrowseSource`,
 /// specification 25 §5.4); `port` names the one port to browse.
-fn browse_op(device_id: &str, params: &Value, port: Option<u16>) -> Op {
+fn browse_op(device_id: &str, params: &Value, port: Option<u16>, owner: Option<&str>) -> Op {
     let mut request = json!({
         "source": { "found": device_id, "protocol": "ads", "target": params },
         "kind": "symbols",
         "trust_server_certificate": false,
     });
+    if let Some(owner) = owner {
+        request["source"]["runtime"] = json!(owner);
+    }
     if let (Some(port), Some(object)) = (port, request.as_object_mut()) {
         object.insert("port".to_owned(), json!(port));
     }

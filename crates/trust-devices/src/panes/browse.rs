@@ -542,6 +542,9 @@ fn source_body(data: &Browse<'_>) -> Value {
         (Some(connection), _) => json!({ "connection": connection, "connection_name": data.name }),
         (None, Some(found)) => {
             let mut source = json!({ "found": found, "protocol": data.protocol });
+            if let Some(runtime) = &data.request.source.runtime {
+                source["runtime"] = json!(runtime);
+            }
             if let Some(target) = data.request.source.target() {
                 source["target"] = Value::Object(target.clone());
             }

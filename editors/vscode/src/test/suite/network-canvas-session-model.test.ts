@@ -285,16 +285,13 @@ suite("Network Canvas session models", function () {
     assert.strictEqual(origins[2].runtimeDiscoveryReady, true);
     assert.strictEqual(origins[2].controlEndpoint, "tcp://192.168.10.20:5680");
 
-    assert.deepStrictEqual(
-      [...discoverableProtocols({
-        protocols: [
-          { id: "ads", actions: ["discover"] },
-          { id: "mqtt", actions: ["apply"] },
-          { id: "ethercat", actions: ["discover", "apply"] },
-        ],
-      })],
-      ["ads", "ethercat"]
-    );
+    const protocols = { this_host: ["mqtt"], "runtime:live": ["ads", "ethercat"] };
+    assert.deepStrictEqual([...discoverableProtocols(protocols, "runtime:live")], ["ads", "ethercat"]);
+    assert.deepStrictEqual([...discoverableProtocols(protocols, "runtime:missing")], []);
+    const found = planBrowseOpen("ads", { host: "192.0.2.1" }, "PLC", { runtimeId: "runtime:live" });
+    assert.ok(found);
+    assert.deepStrictEqual(found.request?.source, { runtimeId: "runtime:live" });
+    assert.strictEqual(browseAddMessage(found.panel, [], false).runtimeId, "runtime:live");
 
     const candidate = {
       id: "mqtt:broker",

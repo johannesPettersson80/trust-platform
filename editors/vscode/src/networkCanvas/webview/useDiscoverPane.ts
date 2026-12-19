@@ -7,13 +7,12 @@ import {
 } from "react";
 
 import type { Node } from "@xyflow/react";
-import type { CommSchemaResponse } from "../../communication/schemaForm";
+import type { BrowseSource } from "./browseSessionModel";
 import type { DiscoverCandidate } from "../offlineComm";
 import type { DiscoveredAdsFacts } from "../canvasCommands";
 import { browseAction } from "./browseActions";
 import {
   buildDiscoverOrigins,
-  discoverableProtocols,
   draftForDiscoveredCandidate,
   hostForDiscoveredRuntime,
   type DeviceDraft,
@@ -51,9 +50,7 @@ export function useDiscoverPaneLifecycle(
 
 export function useDiscoverActions({
   nodes,
-  destination,
   discoveredAds,
-  schema,
   post,
   openBrowse,
   clearApplyResult,
@@ -63,15 +60,14 @@ export function useDiscoverActions({
   setEditMode,
 }: {
   nodes: readonly Node[];
-  destination?: string;
   /** What the server says about each ADS device of the last search (`trust-lsp.devicesTopology`). */
   discoveredAds: readonly DiscoveredAdsFacts[];
-  schema?: CommSchemaResponse;
   post: (message: unknown) => void;
   openBrowse: (
     protocol: string,
     target: Record<string, unknown>,
-    label: string
+    label: string,
+    source: BrowseSource
   ) => void;
   clearApplyResult: () => void;
   close: () => void;
@@ -80,7 +76,6 @@ export function useDiscoverActions({
   setEditMode: Dispatch<SetStateAction<boolean>>;
 }) {
   const origins = useMemo(() => buildDiscoverOrigins(nodes), [nodes]);
-  const protocols = useMemo(() => discoverableProtocols(schema), [schema]);
   const factsOf = useCallback(
     (candidate: DiscoverCandidate) =>
       discoveredAds.find((facts) => facts.id === candidate.id),
@@ -102,29 +97,26 @@ export function useDiscoverActions({
       clearApplyResult();
       close();
       setSelectedId(undefined);
+      const draft = draftForDiscoveredCandidate(candidate, factsOf(candidate), nodes);
       if (browseAction(candidate.protocol)?.mode === "tags") {
+        const source = { runtimeId: draft.runtimeId };
         const imported = factsOf(candidate)?.imported_ads_symbols ?? [];
         const target =
           candidate.protocol === "ads" && imported.length > 0
             ? { ...candidate.params, imported_ads_symbols: imported }
             : candidate.params;
-        if (candidate.protocol === "ads") {
-          post({
-            type: "addAdsDevice",
-            label: candidate.label,
-            target: candidate.params,
-          });
-        }
+        // A tag selection creates the connection. Browsing alone never writes.
         openBrowse(
           candidate.protocol,
           target,
-          candidate.label || candidate.protocol
+          candidate.label || candidate.protocol,
+          source
         );
         return;
       }
-      setDraft(draftForDiscoveredCandidate(candidate, factsOf(candidate), nodes, destination));
+      setDraft(draft);
     },
-    [clearApplyResult, close, destination, factsOf, nodes, openBrowse, post, setDraft, setSelectedId]
+    [clearApplyResult, close, factsOf, nodes, openBrowse, setDraft, setSelectedId]
   );
 
   const adopt = useCallback(
@@ -139,5 +131,5 @@ export function useDiscoverActions({
     [close, factsOf, post, setEditMode]
   );
 
-  return { origins, protocols, add, isOnCanvas, disabledReason, adopt };
+  return { origins, add, isOnCanvas, disabledReason, adopt };
 }

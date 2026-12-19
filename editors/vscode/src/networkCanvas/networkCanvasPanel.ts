@@ -491,6 +491,7 @@ async function postNetworkCanvasGraph(
     searchQuery,
     topologyError: answer.topology_error,
   });
+  graph.discoveryProtocols = answer.discovery_protocols;
   graph.defaultRuntimeId = answer.default_runtime_id;
   graph.plantRuntimeId = answer.plant_runtime_id;
   graph.addOptions = addOptions = answer.add_options;
@@ -850,9 +851,6 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
       break;
     case "browseSymbols":
       await protocolActions.browseSymbols(message);
-      break;
-    case "addAdsDevice":
-      await protocolActions.addAdsDevice(message);
       break;
     case "createRoute":
       // The browse pane owns the visible recovery instructions. Keep this notification aligned with

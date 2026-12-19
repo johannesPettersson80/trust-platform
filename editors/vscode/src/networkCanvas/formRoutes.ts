@@ -29,7 +29,7 @@ export function formRoutes(answer: CanvasTopologyAnswer, transports: readonly Pi
     for (const id of Object.keys(scope.connections)) routes.set(id, route);
   }
   return (message) => {
-    const id = message.connection ?? message.runtimeId ?? message.target;
+    const id = message.connection ?? message.runtimeId ?? message.runtime_id ?? message.target;
     return typeof id === "string" ? routes.get(id) ?? {} : {};
   };
 }

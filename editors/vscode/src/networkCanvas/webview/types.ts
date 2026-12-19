@@ -352,6 +352,7 @@ export interface NCAddOptions {
 export interface NCGraph {
   addOptions?: Readonly<Record<string, NCAddOptions>>;
   editUnavailable?: Readonly<Record<string, string>>;
+  discoveryProtocols?: Readonly<Record<string, readonly string[]>>;
   defaultRuntimeId?: string;
   plantRuntimeId?: string;
   /** The host's opaque revision of the sessions shown by this graph. */

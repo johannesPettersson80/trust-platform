@@ -262,6 +262,33 @@ impl BrowseWrite {
     }
 }
 
+/// Search results have a runtime owner before they have a connection (§2).
+#[derive(Deserialize)]
+struct DiscoveryWrite {
+    form_scope: FormScope,
+    run_target: String,
+    runtime_id: String,
+}
+
+impl DiscoveryWrite {
+    fn accepts(&self, request: &CanvasActRequest) -> bool {
+        let scope = &self.form_scope;
+        let protocol = match request.op.as_str() {
+            "ads_add_device" | "ads_tags_import" | "ads_tags_add" | "ads_tag_remove" => "ads",
+            "ethercat_channels" => "ethercat",
+            "opcua_add" => "opcua_client",
+            _ => return false,
+        };
+        scope.current(&self.run_target)
+            && scope.runtime_id == self.runtime_id
+            && scope.project_matches(request)
+            && scope.add_protocols.contains(protocol)
+            && request
+                .live()
+                .is_none_or(|live| scope.endpoint.as_ref() == Some(&live.endpoint))
+    }
+}
+
 fn refused_browse(op: &str) -> CanvasReply {
     let message = "This connection is no longer available for that action. Refresh and reopen the connection.";
     let mut reply = CanvasReply::warning(message);
@@ -286,16 +313,25 @@ pub fn act(request: &CanvasActRequest) -> Result<CanvasReply, ReplyError> {
     // supported action on that exact connection in the current drawing.
     if matches!(
         request.op.as_str(),
-        "expose"
+        "ads_add_device"
+            | "expose"
             | "ethercat_channels"
             | "opcua_add"
             | "ads_tags_import"
             | "ads_tags_add"
             | "ads_tag_remove"
-    ) && request.args.get("connection").is_some()
-        && !BrowseWrite::deserialize(&request.args).is_ok_and(|write| write.accepts(request))
-    {
-        return Ok(refused_browse(&request.op));
+    ) {
+        let valid = if request.args.get("connection").is_some() {
+            BrowseWrite::deserialize(&request.args).is_ok_and(|write| write.accepts(request))
+        } else if request.args.get("runtime_id").is_some() {
+            DiscoveryWrite::deserialize(&request.args).is_ok_and(|write| write.accepts(request))
+        } else {
+            // Callers outside the canvas have no drawing.
+            request.args.get("form_scope").is_none()
+        };
+        if !valid {
+            return Ok(refused_browse(&request.op));
+        }
     }
     // With no live endpoint the handlers return their specific connection guidance.
     if matches!(request.op.as_str(), "comm_apply" | "comm_test") && request.live().is_none() {

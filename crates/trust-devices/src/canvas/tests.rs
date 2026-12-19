@@ -446,6 +446,26 @@ fn a_client_connection_browses_its_first_connection_and_others_their_parameters(
 }
 
 #[test]
+fn an_ads_scan_on_a_peer_does_not_inherit_the_run_targets_tags() {
+    // Specification 25 §2. Only A imports this device. B must offer a new selection.
+    let mut request = json!({
+        "primary": answered("tcp://10.0.0.5:9901", "Line 1", report(
+            "host:plc-01", "10.0.0.5", "line", "connected",
+            &[endpoint_with("endpoint:RESOURCE:ads", "ads", ads_connections())])),
+        "peers": [answered("tcp://10.0.0.6:9901", "Line 2", report(
+            "host:plc-02", "10.0.0.6", "peer", "connected", &[]))],
+        "run_mode":"online","session":{"run_target":"tcp://10.0.0.5:9901"}
+    });
+    let fleet = fleet_of(request.clone());
+    request["discovered"] = json!([{"id":"plc","protocol":"ads",
+        "params":{"ams_net_id":"5.1.2.3.1.1","host":"10.0.0.2"},
+        "originRuntimeId":runtime(&fleet,"peer").id}]);
+    let found = merged(request);
+    assert!(!found.discovered[0].on_canvas);
+    assert_eq!(json!(found.discovered[0].imported_ads_symbols), json!([]));
+}
+
+#[test]
 fn a_discovered_ads_device_says_whether_the_project_uses_it() {
     // A search's ADS find is `On canvas` when a configured ADS connection serves the same device
     // (its AMS Net ID and host do not contradict the find's and it shares one of them), with the

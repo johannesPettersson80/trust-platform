@@ -6,15 +6,16 @@ import type { AdsTagBatchImportResult } from "./types";
 /**
  * The connection whose node a browse pane was opened from, as the server's view gave it to that
  * node: the pane's channels and globals name it, and Rust decides which connection they are
- * written on and from which parameters (specification 25 §5.8). The pane of a device that a search
- * found has none.
+ * written on and from which parameters (specification 25 §5.8). A discovery names the runtime
+ * projected by Rust before a connection exists (§2).
  */
-export interface BrowseSource {
+export type BrowseSource = { readonly runtimeId: string; readonly connection?: never } | {
+  readonly runtimeId?: never;
   readonly connection: string;
   readonly project: boolean;
   readonly expectedParams?: Record<string, unknown>;
   readonly projectParams?: Record<string, unknown>;
-}
+};
 
 /**
  * The connection that a browse pane opened from the canvas node `node` names: the node, the server's

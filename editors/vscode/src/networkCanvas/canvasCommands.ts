@@ -135,6 +135,7 @@ export interface CanvasTopologyAnswer {
   readonly form_scope?: CanvasFormScope;
   readonly form_scopes?: Readonly<Record<string, CanvasFormScope>>;
   readonly edit_unavailable?: Readonly<Record<string, string>>;
+  readonly discovery_protocols?: Readonly<Record<string, readonly string[]>>;
   readonly default_runtime_id?: string;
   readonly plant_runtime_id?: string;
   readonly plant_status_current?: boolean;
@@ -184,6 +185,7 @@ export async function requestCanvasTopology(
     form_scopes: answer.form_scopes as CanvasTopologyAnswer["form_scopes"],
     edit_unavailable: answer.edit_unavailable as CanvasTopologyAnswer["edit_unavailable"],
     add_options: answer.add_options as CanvasTopologyAnswer["add_options"],
+    discovery_protocols: answer.discovery_protocols as CanvasTopologyAnswer["discovery_protocols"],
     default_runtime_id: typeof answer.default_runtime_id === "string" ? answer.default_runtime_id : undefined,
     plant_status_current: answer.plant_status_current === true,
     plant_runtime_id: typeof answer.plant_runtime_id === "string" ? answer.plant_runtime_id : undefined,

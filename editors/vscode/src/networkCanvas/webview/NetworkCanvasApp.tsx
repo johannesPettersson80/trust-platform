@@ -227,7 +227,7 @@ function Canvas() {
     (message: unknown) => handlePlantMessage(message) || handleSocketMessage(message),
     [handlePlantMessage, handleSocketMessage],
   );
-  const { graph, schema, discoveredAds } = useCanvasHostState({
+  const { graph, discoveredAds } = useCanvasHostState({
     handleDiscoveryMessage,
     handleBrowseMessage,
     handleMessage: handleFeatureMessage,
@@ -494,16 +494,13 @@ function Canvas() {
 
   const {
     origins: discoverOrigins,
-    protocols: discoverProtocols,
     add: onDiscoverAdd,
     isOnCanvas: isDiscoveredDeviceOnCanvas,
     disabledReason: discoveredDisabledReason,
     adopt: onDiscoverAdopt,
   } = useDiscoverActions({
     nodes: built.nodes,
-    destination: graph.defaultRuntimeId,
     discoveredAds,
-    schema,
     post,
     openBrowse,
     clearApplyResult,
@@ -515,7 +512,7 @@ function Canvas() {
   const sourceId = browseTags?.source?.connection;
   const browseRuntimeId = sourceId
     ? built.nodes.find((node) => node.id === sourceId)?.parentId
-    : graph.defaultRuntimeId;
+    : browseTags?.source?.runtimeId;
   const browseOwner = browseRuntimeId ? graph.addOptions?.[browseRuntimeId] : undefined;
   useEffect(() => {
     if (sourceId && !browseOwner?.connections[sourceId]) closeBrowse();
@@ -688,7 +685,7 @@ function Canvas() {
   if (discoverOpen) {
     drawerRoutes.discover = {
       origins: discoverOrigins,
-      discoverProtocols,
+      protocolsByOrigin: graph.discoveryProtocols ?? {},
       scanning: discoverScanning,
       progress: discoverProgress,
       results: discoverResults,
@@ -837,10 +834,11 @@ function Canvas() {
       },
     };
   }
+  const browseLabel = [browseOwner?.destination, browseTags?.label].filter(Boolean).join(" › ");
   if (browseTags?.protocol === "ads") {
     // An ADS PLC's tags are picked per AMS port (main 3abbbb6c3).
     drawerRoutes.adsBrowse = {
-      targetLabel: browseTags.label,
+      targetLabel: browseLabel,
       target: browseTags.target,
       tree: browseTree,
       routeMissing: browseRouteMissing,
@@ -861,7 +859,7 @@ function Canvas() {
     drawerRoutes.browseTags = {
       title: browseTags.title,
       actionLabel: browseTags.actionLabel,
-      targetLabel: browseTags.label,
+      targetLabel: browseLabel,
       protocol: browseTags.protocol,
       target: browseTags.target,
       tree: browseTree,

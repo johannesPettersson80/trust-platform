@@ -318,7 +318,7 @@ suite("Network Canvas GitHub issues #94-#97", function () {
     assert.ok(!source.includes('data-role="ads-port"'));
     assert.ok(source.includes('data-role="responding-ads-ports"'));
     assert.ok(source.includes('? "Manage tags"'));
-    assert.ok(source.includes(': "Add to canvas"'));
+    assert.ok(source.includes(': "Choose tags"'));
 
     const browser = readSrc(
       "networkCanvas/webview/AdsMultiPortTagBrowser.tsx",

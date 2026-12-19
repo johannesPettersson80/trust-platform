@@ -36,30 +36,37 @@ pub(crate) fn tags_set(session: &Session, request: &ActRequest) -> ActReply {
     let Some(runtime_id) = super::payload_text(&request.op.payload, "runtime") else {
         return super::error(&pane, form_texts::NO_RUNTIME);
     };
-    let Some(connection_id) = super::payload_text(&request.op.payload, "connection") else {
-        return super::error(&pane, NO_CONNECTION);
-    };
     let Some(runtime) = session.runtime(&runtime_id) else {
         return super::error(&pane, &form_texts::runtime_not_shown(&runtime_id));
     };
-    let Some(connection) = runtime.connection(&connection_id) else {
-        return super::error(&pane, &browse_texts::connection_not_shown(&connection_id));
+    let found;
+    let params = if let Some(id) = super::payload_text(&request.op.payload, "connection") {
+        let Some(connection) = runtime.connection(&id) else {
+            return super::error(&pane, &browse_texts::connection_not_shown(&id));
+        };
+        if connection.protocol != "ads" {
+            return super::error(&pane, &browse_texts::not_browsable(&connection.protocol));
+        }
+        &connection.params
+    } else {
+        let Some(target) = found_params(session, request, runtime) else {
+            return super::error(&pane, NO_CONNECTION);
+        };
+        found = target;
+        &found
     };
-    if connection.protocol != "ads" {
-        return super::error(&pane, &browse_texts::not_browsable(&connection.protocol));
-    }
     let Some(writes) = write::writes(runtime) else {
         return super::error(&pane, &form_texts::runtime_did_not_answer(&runtime.name));
     };
-    let port = match ads_port(request, connection.params.get("ams_port")) {
+    let port = match ads_port(request, params.get("ams_port")) {
         Ok(port) => port,
         Err(message) => return super::error(&pane, &message),
     };
-    let Some(route_name) = route_name(&connection.params) else {
+    let Some(route_name) = route_name(params) else {
         return super::error(&pane, texts::TAGS_NEED_ROUTE);
     };
-    let target = ads_target(&connection.params, port);
-    let ticked = paths_of(request, "ticked");
+    let target = ads_target(params, port);
+    let (ticked, requested) = import_selection(request, params, port);
     let unticked = paths_of(request, "unticked");
     let writable = request
         .values
@@ -82,14 +89,14 @@ pub(crate) fn tags_set(session: &Session, request: &ActRequest) -> ActReply {
             &route_name,
             &ticked,
             &target,
-            &connection.params,
+            params,
             port,
             writable,
             request,
         );
         match send(request, &writes, "ads.import_symbols.apply", &params) {
             Ok(report) if applied(&report) => {
-                added = selected_count(&report, ticked.len());
+                added = selected_count(&report, ticked.len()).min(requested);
                 generated = generated_path(&report);
                 restart = true;
             }
@@ -123,6 +130,130 @@ pub(crate) fn tags_set(session: &Session, request: &ActRequest) -> ActReply {
         .map(|path| vec![HostEffect::OpenDocument { path }])
         .unwrap_or_default();
     super::reply(true, Some(notice), effects, false, Refresh::Now)
+}
+
+/// The full set the port needs after a tick, and the number of additions to report.
+fn import_selection(
+    request: &ActRequest,
+    params: &Map<String, Value>,
+    port: u16,
+) -> (Vec<String>, usize) {
+    let mut ticked = paths_of(request, "ticked");
+    let requested = ticked.len();
+    if requested > 0
+        && params
+            .get("ams_port")
+            .and_then(Value::as_u64)
+            .unwrap_or(u64::from(DEFAULT_ADS_PORT))
+            == u64::from(port)
+    {
+        // Symbol import replaces the selected set on this port (§11). Keep its other tags.
+        for path in point_paths(params) {
+            if !ticked.contains(&path) {
+                ticked.push(path);
+            }
+        }
+    }
+    (ticked, requested)
+}
+
+/// Whether `connection` serves the device `target` from this search.
+pub(crate) fn same_device(connection: &Map<String, Value>, target: &Map<String, Value>) -> bool {
+    let target_net_id = string_of(target, &["target_net_id", "ams_net_id"]);
+    let connection_net_id = string_of(connection, &["target_net_id", "ams_net_id"]);
+    if let (Some(target), Some(connection)) = (&target_net_id, &connection_net_id)
+        && target != connection
+    {
+        return false;
+    }
+    let target_host = string_of(target, &["host", "ip"]);
+    let connection_host = string_of(connection, &["host", "ip"]);
+    if let (Some(target), Some(connection)) = (&target_host, &connection_host)
+        && target != connection
+    {
+        return false;
+    }
+    (target_net_id.is_some() && connection_net_id.is_some())
+        || (target_host.is_some() && connection_host.is_some())
+        || (target_net_id.is_none() && target_host.is_none())
+}
+
+/// The scan owner's connections to this ADS device. A sibling may use the same PLC.
+fn known_routes<'a>(
+    runtime: &'a crate::session::KnownRuntime,
+    target: &Map<String, Value>,
+) -> Vec<&'a Map<String, Value>> {
+    let mut routes = Vec::new();
+    for connection in runtime.connections.iter().filter(|c| c.protocol == "ads") {
+        if let Some(items) = connection
+            .params
+            .get("connections")
+            .and_then(Value::as_array)
+        {
+            routes.extend(items.iter().filter_map(Value::as_object));
+        } else {
+            routes.push(&connection.params);
+        }
+    }
+    routes.retain(|route| same_device(route, target));
+    routes
+}
+
+fn point_paths(params: &Map<String, Value>) -> Vec<String> {
+    params
+        .get("points")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+        .filter_map(|p| string_of(p, &["symbol", "path"]))
+        .collect()
+}
+
+/// Project the selected tags for the found device from the same owner used for writes.
+pub(crate) fn found_target(
+    runtime: &crate::session::KnownRuntime,
+    mut target: Map<String, Value>,
+) -> Map<String, Value> {
+    let selections: Vec<Value> = known_routes(runtime, &target)
+        .into_iter()
+        .map(|route| {
+            json!({"port":route.get("ams_port").and_then(Value::as_u64).unwrap_or(851),
+            "paths":point_paths(route)})
+        })
+        .collect();
+    target.insert("imported_ads_symbols".to_owned(), Value::Array(selections));
+    target
+}
+
+/// A found device's route comes from the session's browse, never the clicked tag.
+fn found_params(
+    session: &Session,
+    request: &ActRequest,
+    runtime: &crate::session::KnownRuntime,
+) -> Option<Map<String, Value>> {
+    let source = &request.op.payload;
+    let id = source.get("found")?.as_str()?;
+    let seq = source.get("browse_seq")?.as_u64()?;
+    let browsed = u16::try_from(source.get("browse_port")?.as_u64()?).ok()?;
+    let port = ads_port(request, None).ok()?;
+    let mut params = session.browse().found_target(runtime, id, browsed, seq)?;
+    if port != browsed && !super::plans::ads_responding_ports(&params).contains(&port) {
+        return None;
+    }
+    params.insert("ams_port".to_owned(), json!(port));
+    let name = if let Some(known) = known_routes(runtime, &params).into_iter().find(|route| {
+        route.get("ams_port").and_then(Value::as_u64).unwrap_or(851) == u64::from(port)
+    }) {
+        if let Some(points) = known.get("points") {
+            params.insert("points".to_owned(), points.clone());
+        }
+        route_name(known)?
+    } else {
+        super::plans::ads_connection_name(&params, id)
+    };
+    params.insert("name".to_owned(), json!(name));
+    Some(params)
 }
 
 /// The ADS port of the request: the payload's own port, checked as a whole number from 1 through
@@ -180,7 +311,7 @@ fn ads_target(params: &Map<String, Value>, port: u16) -> Value {
 /// (`adsPortBrowseEvidence` and `localAdsNetId`, `NC/adsDiscoveryPorts.ts:50-77`): the port's route
 /// plan carries the identity the offline import writes. `None` when the evidence has none, and the
 /// import then derives it.
-fn local_identity(params: &Map<String, Value>, port: u16) -> Option<Value> {
+pub(crate) fn local_identity(params: &Map<String, Value>, port: u16) -> Option<Value> {
     params
         .get("ads_port_browse_results")
         .and_then(Value::as_array)

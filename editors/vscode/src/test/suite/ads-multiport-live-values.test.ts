@@ -77,7 +77,7 @@ suite("ADS multi-port discovery and existing Live Values contract", function () 
     const discoverActions = fs.readFileSync(path.join(root, "useDiscoverPane.ts"), "utf8");
 
     assert.ok(discover.includes('label: "ADS devices"'));
-    assert.ok(discover.includes('"Add to canvas"'));
+    assert.ok(discover.includes('"Choose tags"'));
     assert.ok(discover.includes('"Manage tags"'));
     assert.ok(discover.includes("Advanced scan settings"));
     assert.ok(!discover.includes('data-role="ads-port"'));
@@ -88,13 +88,14 @@ suite("ADS multi-port discovery and existing Live Values contract", function () 
       "the checkbox must be the configured-state control",
     );
     assert.ok(browser.includes(">\n          Done\n"));
-    assert.ok(browser.includes("Start or restart the simulator to use the new tags."));
+    assert.ok(browser.includes("Start or restart this runtime to use the new tags."));
     assert.ok(session.includes('type: "addAdsTagsBatch"'));
     assert.ok(session.includes('type: "removeAdsTag"'));
-    assert.ok(discoverActions.includes('type: "addAdsDevice"'));
+    assert.ok(!discoverActions.includes('type: "addAdsDevice"'), "browsing must not submit an empty ADS connection");
+    assert.ok(browser.includes("The first tag on a port creates its connection."));
     assert.ok(
       !discoverActions.includes("configuredAdsConnections(nodes, candidate.params).length === 0"),
-      "Manage tags must merge newly discovered ports into an existing ADS device",
+      "Manage tags must offer newly discovered ports alongside configured ports",
     );
     const adsAddHandler = session.slice(
       session.indexOf("const addAdsTags ="),

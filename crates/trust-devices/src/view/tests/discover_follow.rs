@@ -1,5 +1,5 @@
-//! Native tests of the Discover pane's follow-ups and advertised finds (specification 25 §2): the tag browser that
-//! a successful `Add to canvas` opens on a `TwinCAT` card, and a find of a protocol that a runtime advertises beyond
+//! Native tests of the Discover pane's ADS cards and advertised finds (specification 25 §2): the tag browser that
+//! `Choose tags` opens on a `TwinCAT` card, and a find of a protocol that a runtime advertises beyond
 //! the eleven sources. Each expected value is a literal worked out from specification 25 §2 or from the old pane's
 //! `useDiscoverPane.ts`; none is read back from the code under test.
 
@@ -46,12 +46,12 @@ fn view_of(answer: &Map<String, Value>, ctx: &Context) -> DiscoverView {
 }
 
 #[test]
-fn add_to_canvas_on_a_twincat_card_opens_its_tag_browser() {
-    // Specification 25 §2 (old `useDiscoverPane.ts` lines 98-109): a successful `Add to canvas` is followed by the
-    // tag browser of the found device. The view carries it as the action's follow-up: the op is `followed`, its
-    // `first` is the add to the owning runtime, and its `then` is the browse that `Manage tags` opens, of the
-    // device's own target and with no port. A wrong implementation drops the follow-up, makes the browse the first
-    // step, or browses another target.
+fn choose_tags_on_a_twincat_card_opens_its_tag_browser() {
+    // Specification 25 §2: a `TwinCAT` card whose canvas holds no connection opens the tag browser of the found
+    // device directly, so that the user picks the tags before anything is saved: no ADS connection is written and
+    // no port is opened on the owning runtime. The browse runs against the device's own target (`BrowseSource`)
+    // and names no port, so the browser shows a card for every responding port. A wrong implementation writes the
+    // connection first, browses the owning runtime instead of the device, or browses one port only.
     let params = json!({
         "ams_net_id": "5.6.7.8.1.1",
         "host": "10.0.0.5",
@@ -79,39 +79,24 @@ fn add_to_canvas_on_a_twincat_card_opens_its_tag_browser() {
     );
     let view = view_of(&answer, &Context::default());
     let card = view.cards.first().expect("the TwinCAT device is a card");
-    let add = card
+    let choose = card
         .actions
         .iter()
-        .find(|action| action.id == "add_to_canvas")
-        .expect("the card offers Add to canvas");
-    assert!(add.enabled, "the owning runtime takes the connection");
-    let Op::Followed { first, then } = &add.op else {
-        panic!("the add is followed by the tag browser: {:?}", add.op);
-    };
-    assert_eq!(
-        **first,
-        Op::Rust {
-            action: "connection.ads_add".to_owned(),
-            payload: json!({
-                "runtime": "runtime:cell",
-                "label": "PLC-A",
-                "target": {
-                    "ams_net_id": "5.6.7.8.1.1",
-                    "host": "10.0.0.5",
-                    "name": "PLC-A",
-                    "responding_ads_ports": [852, 851],
-                },
-            }),
-        },
-        "the first step adds one connection per responding port to the owning runtime"
+        .find(|action| action.id == "choose_tags")
+        .expect("the card offers Choose tags");
+    assert!(
+        choose.enabled,
+        "the owning runtime lets the tags be imported"
     );
+    assert_eq!(choose.label, "Choose tags");
     assert_eq!(
-        **then,
+        choose.op,
         Op::Ui {
             ui: UiOp::Open {
                 pane: Pane::Browse {
                     request: json!({
                         "source": {
+                            "runtime": "runtime:cell",
                             "found": "dev:ads:5.6.7.8.1.1",
                             "protocol": "ads",
                             "target": {
@@ -127,7 +112,7 @@ fn add_to_canvas_on_a_twincat_card_opens_its_tag_browser() {
                 },
             },
         },
-        "the follow-up browses the found device's own target, with no port"
+        "Choose tags browses the found device's own target, with no port, and writes no connection"
     );
 }
 

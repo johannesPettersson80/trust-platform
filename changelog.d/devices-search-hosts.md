@@ -1,5 +1,9 @@
 ### Changed
 
+- **Scan from** keeps connections and tag imports on the runtime you chose.
+  On a new ADS device, **Choose tags** lets you browse without changing the
+  project. Selecting the first tag saves the connection for that port.
+
 - In VS Code, **Search for devices** previews USB and network equipment together on
   the **Devices & Connections** canvas. Choose what to keep. Add an empty computer
   before installing a runtime, or connect a controller that already runs truST.

@@ -293,6 +293,161 @@ fn a_live_simulators_hidden_endpoint_is_used_only_for_its_own_form() {
 }
 
 #[test]
+fn scan_from_another_runtime_uses_its_own_catalog_and_never_redirects_to_run() {
+    // Specification 25 §2. Run targets A. Only B advertises GPIO. Its result cannot
+    // be borrowed by A when B withdraws GPIO or disappears.
+    let a = "tcp://192.0.2.1:5680";
+    let b = "tcp://192.0.2.2:5680";
+    let mut primary = answered(a, "Line A", line("host:a", "Line A"));
+    primary["schema"] = json!({"protocols":[
+        {"id":"ads","actions":["discover"]},
+        {"id":"mqtt","actions":["apply"]},
+        {"id":"ethercat","actions":["discover","apply"]}]});
+    let mut peer = answered(b, "Line B", line("host:b", "Line B"));
+    peer["schema"] = json!({"protocols":[{"id":"gpio","actions":["add","discover"]}]});
+    let mut request = json!({
+        "run_mode":"online","session":{"run_target":a},
+        "primary":primary,"peers":[peer]
+    });
+    let drawing = merged(request.clone());
+    let fleet = drawing.fleet.as_ref().unwrap();
+    let owner = runtime(fleet, "Line B");
+    let selected = runtime(fleet, "Line A");
+    assert_eq!(
+        drawing.discovery_protocols[&selected.id],
+        ["ads", "ethercat"]
+    );
+    assert_eq!(drawing.discovery_protocols[&owner.id], ["gpio"]);
+    request["discovered"] = json!([{"id":"pin","protocol":"gpio","originRuntimeId":owner.id}]);
+    let found = merged(request.clone());
+    assert_eq!(found.default_runtime_id.as_ref(), Some(&selected.id));
+    assert_eq!(
+        found.discovered[0].draft_runtime_id.as_ref(),
+        Some(&owner.id)
+    );
+    assert_eq!(found.discovered[0].disabled_reason, None);
+    request["primary"]["schema"] = request["peers"][0]["schema"].clone();
+    request["peers"][0]["schema"]["protocols"][0]["actions"] = json!(["add"]);
+    assert!(merged(request.clone()).discovered[0]
+        .disabled_reason
+        .is_some());
+    request["peers"] = json!([]);
+    let gone = merged(request);
+    assert_eq!(gone.discovered[0].draft_runtime_id, None);
+    assert!(gone.discovered[0].disabled_reason.is_some());
+}
+
+#[test]
+fn discovered_ads_tags_use_only_the_runtime_that_found_the_device() {
+    // Specification 25 §2. Both controllers offer ADS. A is the Run target.
+    // The tags found from B must never be imported at A.
+    let a = FakeRuntime::start(Script::running());
+    let b = FakeRuntime::start(Script::running().answer(
+        "ads.import_symbols.apply",
+        Reply::Result(json!({"applied":true, "selected_count":1})),
+    ));
+    let mut primary = answered(&a.endpoint, "Line A", line("host:a", "Line A"));
+    primary["schema"] = catalog();
+    let mut peer = answered(&b.endpoint, "Line B", line("host:b", "Line B"));
+    peer["schema"] = catalog();
+    let drawing = merged(json!({
+        "run_mode":"online","session":{"run_target":a.endpoint,"attached_endpoint":a.endpoint},
+        "project_dir":"/a","offline_schema":catalog(),"primary":primary,"peers":[peer],
+        "managed":[{"name":"Sort","state":"running","control_endpoint":b.endpoint,
+             "project_dir":"/b","project":line("host:b","Line B")}]
+    }));
+    let owner = runtime(drawing.fleet.as_ref().unwrap(), "Sort");
+    let request = json!({"op":"ads_tags_add","project":"/b","runtime":{"endpoint":b.endpoint},"args":{
+        "runtime_id":owner.id,"run_target":a.endpoint,"form_scope":drawing.form_scopes[&owner.id],
+        "target":{"host":"192.0.2.3","ams_net_id":"5.1.2.3.1.1","responding_ads_ports":[851]},
+        "selections":[{"port":851,"paths":["GVL.Speed"]}]
+    }});
+    let mut misplaced = request.clone();
+    misplaced["runtime"]["endpoint"] = json!(a.endpoint);
+    assert!(!submit(misplaced).applied);
+    let mut wrong_project = request.clone();
+    wrong_project["project"] = json!("/a");
+    assert!(!submit(wrong_project).applied);
+    let imported = submit(request);
+    assert!(imported.applied, "{imported:?}");
+    assert_eq!(a.count("ads.import_symbols.apply"), 0);
+    assert_eq!(b.count("ads.import_symbols.apply"), 1);
+}
+
+#[test]
+fn a_discovered_ads_device_can_write_only_the_project_of_its_scan_origin() {
+    // §2 and §5.9. Even with the selected project's valid path or live endpoint,
+    // a find from B must never create a connection on A.
+    use crate::canvas::plans_tests::project_of;
+    let io = "[[io.drivers]]\nname = \"modbus-tcp\"\nparams = { address = \"10.0.0.1:502\", unit_id = 1 }\n";
+    let a = project_of("ads-scan-a", io);
+    let b = project_of("ads-scan-b", io);
+    let snapshot = merged(json!({
+        "run_mode":"online","session":{"run_target":"Press"},"offline_schema":catalog(),
+        "managed":[
+            {"name":"Press","state":"stopped","control_endpoint":"tcp://127.0.0.1:9111",
+             "project_dir":a.path,"project":trust_runtime::control::offline_fleet_topology_json(&a.path).unwrap()},
+            {"name":"Sort","state":"stopped","control_endpoint":"tcp://127.0.0.1:9112",
+             "project_dir":b.path,"project":trust_runtime::control::offline_fleet_topology_json(&b.path).unwrap()}
+        ]
+    }));
+    let owner = runtime(snapshot.fleet.as_ref().unwrap(), "Sort");
+    let add = json!({"op":"ads_tags_add","project":b.path,"args":{
+        "runtime_id":owner.id,"run_target":"Press","form_scope":snapshot.form_scopes[&owner.id],
+        "target":{"name":"Mixer","host":"192.0.2.3","ams_net_id":"5.1.2.3.1.1",
+            "responding_ads_ports":[851,852],
+            "ads_port_browse_results":[{"port":851,"routePlan":{"local":{
+                "host_name":"line-b","chosen_ip":"192.0.2.4","ams_net_id":"192.0.2.4.1.1",
+                "nic":"eth0","candidates":[],"classification":"lan"}},
+                "snapshot":{"schema_version":1,"route_name":"Mixer_port_851","symbols":[
+                    {"name":"MAIN.Speed","data_type":{"source_name":"REAL","iec_type":"REAL"},
+                     "index_group":16416,"index_offset":4,"byte_size":4,"flags":["read"]},
+                    {"name":"MAIN.Level","data_type":{"source_name":"REAL","iec_type":"REAL"},
+                     "index_group":16416,"index_offset":8,"byte_size":4,"flags":["read"]}
+                ]}}]},
+        "selections":[{"port":851,"paths":["MAIN.Speed"]}]
+    }});
+    let mut eager = add.clone();
+    eager["op"] = json!("ads_add_device");
+    assert!(!submit(eager).applied);
+    let mut empty = add.clone();
+    empty["args"]["selections"] = json!([]);
+    assert!(!submit(empty).applied);
+    assert!(!b.join("ads.toml").exists());
+    let mut wrong = add.clone();
+    wrong["project"] = json!(a.path);
+    assert!(!submit(wrong).applied);
+    for (field, invalid) in [
+        ("runtime_id", json!("")),
+        ("run_target", json!("Sort")),
+        ("form_scope", Value::Null),
+    ] {
+        let mut stale = add.clone();
+        stale["args"][field] = invalid;
+        assert!(!submit(stale).applied);
+    }
+    let mut mismatch = add.clone();
+    mismatch["runtime"] = json!({"endpoint":"tcp://127.0.0.1:9111"});
+    assert!(!submit(mismatch).applied);
+    assert!(!b.join("ads.toml").exists());
+    let reply = submit(add.clone());
+    assert!(reply.applied, "{reply:?}");
+    let configured = || std::fs::read_to_string(b.join("ads.toml")).unwrap();
+    let first = configured();
+    assert!(first.contains("Mixer_port_851") && first.contains("MAIN.Speed"));
+    assert!(!first.contains("MAIN.Level") && !first.contains("Mixer_port_852"));
+    let mut next = add;
+    // The checkbox sends the complete selected set on this port (§5.4).
+    // The import replaces that port's exact selection (specification 11).
+    next["args"]["selections"][0]["paths"] = json!(["MAIN.Speed", "MAIN.Level"]);
+    let reply = submit(next);
+    assert!(reply.applied, "{reply:?}");
+    let both = configured();
+    assert!(both.contains("MAIN.Speed") && both.contains("MAIN.Level"));
+    assert!(!a.join("ads.toml").exists());
+}
+
+#[test]
 fn independent_additions_target_the_nonselected_live_owner() {
     // A and B have identical resource and instance IDs. B's add and edit must use B's
     // own catalog and endpoint, without selecting B, borrowing A's project or touching A.

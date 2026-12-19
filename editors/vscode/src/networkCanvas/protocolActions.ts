@@ -33,13 +33,6 @@ const START_RUNTIME = "start_runtime";
 export class NetworkCanvasProtocolActions {
   constructor(private readonly dependencies: ProtocolActionDependencies) {}
 
-  async addAdsDevice(message: Record<string, unknown>): Promise<void> {
-    await this.perform("ads_add_device", {
-      target: record(message.target),
-      label: typeof message.label === "string" ? message.label : "",
-    });
-  }
-
   async browseSymbols(message: Record<string, unknown>): Promise<void> {
     const panel = this.dependencies.panel();
     const context = this.dependencies.extensionContext();
@@ -64,7 +57,7 @@ export class NetworkCanvasProtocolActions {
     // in its `bundle` folder too: its files name the bus, and its certificate store is the one that
     // the runtime trusts (specification 11). A folder without one stays the canvas's project.
     const origin = source(record(message.source));
-    const projectDir = origin.connection && this.dependencies.route
+    const projectDir = (origin.connection !== undefined || origin.runtime_id !== undefined) && this.dependencies.route
       ? this.dependencies.route(origin).project
       : (await resourceProjectDir(vscode.window.activeTextEditor?.document.uri)) ??
         vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -208,7 +201,8 @@ export class NetworkCanvasProtocolActions {
       return;
     }
     const reply = await this.request(op, args, true);
-    await presentCanvasReply(reply);
+    // The browser needs its batch result even while a warning is still visible.
+    void presentCanvasReply(reply);
     if (reply.refresh) {
       await this.dependencies.refresh();
     }
@@ -240,9 +234,9 @@ export class NetworkCanvasProtocolActions {
   }
 
   private request(op: string, args: Record<string, unknown>, live: boolean) {
-    // A discovery starts outside a connection. A node action always carries Rust's
-    // own route, including an empty reply when the connection disappeared.
-    const route = args.connection !== undefined ? this.dependencies.route?.(args) : undefined;
+    // A discovery names its runtime before a connection exists. Keep an empty
+    // route when that owner has disappeared, so the server refuses the write.
+    const route = this.dependencies.route?.(args);
     const context = route
       ? { project: route.project, runtime: live ? route.runtime : undefined }
       : this.context(live);
@@ -274,6 +268,7 @@ export class NetworkCanvasProtocolActions {
  */
 function source(message: Record<string, unknown>): Record<string, unknown> {
   return {
+    runtime_id: typeof message.runtimeId === "string" ? message.runtimeId : undefined,
     connection: typeof message.connection === "string" ? message.connection : undefined,
     project: message.project === true,
     expected_params: isRecord(message.expectedParams) ? message.expectedParams : undefined,

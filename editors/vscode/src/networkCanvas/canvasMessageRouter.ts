@@ -3,7 +3,7 @@ const CANVAS_MESSAGE_TYPES = [
   "addSimulatedDevice", "nextStep", "setupProtocol", "adoptDiscovered", "commApply",
   "commSave", "commRemove", "commDisable", "commApplyLive", "commTest",
   "clearApplyResult", "addHost", "listSerialPorts", "addRuntime", "discover",
-  "cancelDiscover", "browseSymbols", "addAdsDevice", "createRoute", "addTags", "addAdsTagsBatch",
+  "cancelDiscover", "browseSymbols", "createRoute", "addTags", "addAdsTagsBatch",
   "removeAdsTag", "checkAdsPort", "openAdsDiscoverySettings", "addEthercatChannels", "addExpose",
   "addOpcuaConnection", "copyText", "setSearch", "setPinnedNode", "focusFault",
   "openQuickAdd", "setStage", "openRuntimePane", "openRuntimeSettings", "openRuntimeLogs",
