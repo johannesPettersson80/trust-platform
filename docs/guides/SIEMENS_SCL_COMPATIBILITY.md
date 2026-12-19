@@ -21,6 +21,9 @@ to see how `FB_EdgeCounter` reads `Enable` and `LastEnable`, increments
 an unsupported block by file and byte range without translating it.
 
 Look in `instance_layout.definitions` to see which roots own a counter.
+Check `application.configuration_effects` for per-instance retention,
+startup values and program parameter connections. Their source locations
+identify settings to review separately from the type declaration.
 Two roots of `Main` have separate `P1.Counter` and `P2.Counter` state.
 Calling `P1.Counter` twice acts on the same state both times.
 Read `application.tasks` for the order the roots run in.

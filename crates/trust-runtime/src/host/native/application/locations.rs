@@ -1,11 +1,11 @@
-//! Locate a resolved bit's VAR_CONFIG entry in the checked syntax tree (53 §4).
+//! Locate resolved bits and configuration effects in checked syntax (53 §§4, 4.4).
 //! The model is authoritative. Never choose between ambiguous declarations.
 
 use std::collections::BTreeMap;
 
 use trust_runtime_core::io_address::{IoAddress, IoSize};
-use trust_syntax::syntax::SyntaxKind;
-use trust_tia::{body::Span, BindingOrigin};
+use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
+use trust_tia::{body::Span, BindingOrigin, ConfigurationEffect, EffectKind};
 
 use crate::native::front::{first_token_start, last_token_end, Front};
 use crate::native::model::Binding;
@@ -25,14 +25,44 @@ impl Origins {
     }
 }
 
-pub(super) fn binding_origins(front: &Front) -> Origins {
+// Inspect only the direct operator of a checked configuration node. An
+// assignment in a comment or a nested expression is not a connection.
+fn effect(node: &SyntaxNode) -> Option<EffectKind> {
+    use SyntaxKind as K;
+    node.children_with_tokens()
+        .find_map(|token| match (node.kind(), token.kind()) {
+            (K::ProgramConfig, K::KwRetain) => Some(EffectKind::RetainedProgram),
+            (K::ConfigInit, K::Assign) => Some(EffectKind::ConfiguredInitializer),
+            (K::ProgramConfigElem, K::Assign) => Some(EffectKind::ProgramInput),
+            (K::ProgramConfigElem, K::Arrow) => Some(EffectKind::ProgramOutput),
+            _ => None,
+        })
+}
+
+pub(super) fn configuration(front: &Front) -> (Origins, Vec<ConfigurationEffect>) {
     let mut origins = BTreeMap::new();
+    let mut effects = Vec::new();
     for source in &front.sources {
-        for node in source
-            .root
-            .descendants()
-            .filter(|n| n.kind() == SyntaxKind::ConfigInit)
-        {
+        for node in source.root.descendants().filter(|n| {
+            matches!(
+                n.kind(),
+                SyntaxKind::ConfigInit | SyntaxKind::ProgramConfig | SyntaxKind::ProgramConfigElem
+            )
+        }) {
+            let span = Span {
+                start: first_token_start(&node),
+                end: last_token_end(&node),
+            };
+            if let Some(kind) = effect(&node) {
+                effects.push(ConfigurationEffect {
+                    kind,
+                    file: source.label.clone(),
+                    span,
+                });
+            }
+            if node.kind() != SyntaxKind::ConfigInit {
+                continue;
+            }
             let Some(path) = node.children().find(|n| n.kind() == SyntaxKind::AccessPath) else {
                 continue;
             };
@@ -65,13 +95,10 @@ pub(super) fn binding_origins(front: &Front) -> Origins {
                 .or_insert_with(|| {
                     Some(BindingOrigin {
                         file: source.label.clone(),
-                        span: Span {
-                            start: first_token_start(&node),
-                            end: last_token_end(&node),
-                        },
+                        span,
                     })
                 });
         }
     }
-    Origins(origins)
+    (Origins(origins), effects)
 }

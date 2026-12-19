@@ -96,6 +96,14 @@ pub fn render<'a>(app: &'a Application, settings: &Deployment) -> Result<Draft<'
         return Err(gap("tasks", "expected_one_task"));
     };
     name(&task.name)?;
+    match app.configuration_effects.as_deref() {
+        None => return Err(gap("configuration", "unexamined_configuration")),
+        Some([effect, ..]) => {
+            source_file(&effect.file)?;
+            return Err(gap(&effect.file, effect.kind.code()));
+        }
+        Some([]) => {}
+    }
     let definitions = match preview.instance_layout {
         InstanceLayout::Described { definitions } => definitions,
         InstanceLayout::Unsupported { field, reason } => return Err(gap(&field, reason)),

@@ -124,7 +124,7 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         });
     }
 
-    let locations = locations::binding_origins(&front);
+    let (locations, effects) = locations::configuration(&front);
     let bindings = model
         .bindings
         .iter()
@@ -162,6 +162,7 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         tasks,
         background,
         bindings,
+        configuration_effects: Some(effects),
         function_blocks: Some(function_blocks),
         programs: Some(programs),
         shared_dints: globals.into_iter().map(|g| g.declaration).collect(),

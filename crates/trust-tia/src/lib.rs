@@ -11,7 +11,10 @@ mod inventory;
 pub mod origins;
 pub mod review;
 
-pub use application::{Application, Area, Binding, BindingOrigin, Instance, Task, Version};
+pub use application::{
+    Application, Area, Binding, BindingOrigin, ConfigurationEffect, EffectKind, Instance, Task,
+    Version,
+};
 pub use assess::{assess_schedule, BitMapping, Finding, Preview, Schedule, Status};
 pub use inventory::{
     Deployment, Event, EventKind, Evidence, Inventory, Link, Micros, Partition, PriorityClass,

@@ -163,6 +163,9 @@ impl Context<'_> {
                     value,
                     span,
                 } => {
+                    if value.ty != Scalar::Dint {
+                        return Err(gap(global, "field_type_mismatch"));
+                    }
                     file.token(&self.global(global)?, self.source, *target_span);
                     file.text.push_str(" := ");
                     self.expression(file, value)?;
@@ -193,6 +196,12 @@ impl Context<'_> {
                         self.expression(file, &input.value)?;
                         file.mark(arg, self.source, input.span);
                     }
+                    if child
+                        .iter()
+                        .any(|port| port.storage == Storage::Input && !seen.contains(&port.name))
+                    {
+                        return Err(gap(instance, "omitted_input"));
+                    }
                     file.text.push(')');
                     span
                 }
@@ -201,6 +210,9 @@ impl Context<'_> {
                     then,
                     span,
                 } => {
+                    if condition.ty != Scalar::Bool {
+                        return Err(gap(self.source, "operand_type_mismatch"));
+                    }
                     file.text.push_str("IF ");
                     self.expression(file, condition)?;
                     file.text.push_str(" THEN\r\n");
@@ -219,6 +231,7 @@ impl Context<'_> {
 
     fn expression(&self, file: &mut Document, value: &Expression) -> Result<(), Gap> {
         let start = file.text.len();
+        let mismatch = || gap(self.source, "operand_type_mismatch");
         match &value.operation {
             Operation::Read { field: id } => {
                 if field(self.fields, id)?.ty != FieldType::Scalar(value.ty) {
@@ -226,7 +239,12 @@ impl Context<'_> {
                 }
                 let _ = write!(file.text, "#{}", name(id)?);
             }
-            Operation::ReadGlobal { global } => file.text.push_str(&self.global(global)?),
+            Operation::ReadGlobal { global } => {
+                if value.ty != Scalar::Dint {
+                    return Err(mismatch());
+                }
+                file.text.push_str(&self.global(global)?);
+            }
             Operation::Output {
                 instance,
                 field: id,
@@ -237,10 +255,16 @@ impl Context<'_> {
                 }
                 let _ = write!(file.text, "#{}.{}", name(instance)?, name(id)?);
             }
-            Operation::Dint { value } => {
-                let _ = write!(file.text, "DINT#{value}");
+            Operation::Dint { value: literal } => {
+                if value.ty != Scalar::Dint {
+                    return Err(mismatch());
+                }
+                let _ = write!(file.text, "DINT#{literal}");
             }
             Operation::Not { operand } => {
+                if value.ty != Scalar::Bool || operand.ty != Scalar::Bool {
+                    return Err(mismatch());
+                }
                 file.text.push_str("NOT (");
                 self.expression(file, operand)?;
                 file.text.push(')');
@@ -248,11 +272,14 @@ impl Context<'_> {
             Operation::Add { left, right }
             | Operation::And { left, right }
             | Operation::Greater { left, right } => {
-                let op = match value.operation {
-                    Operation::Add { .. } => " + ",
-                    Operation::And { .. } => " AND ",
-                    _ => " > ",
+                let (op, operand, result) = match value.operation {
+                    Operation::Add { .. } => (" + ", Scalar::Dint, Scalar::Dint),
+                    Operation::And { .. } => (" AND ", Scalar::Bool, Scalar::Bool),
+                    _ => (" > ", Scalar::Dint, Scalar::Bool),
                 };
+                if value.ty != result || left.ty != operand || right.ty != operand {
+                    return Err(mismatch());
+                }
                 file.text.push('(');
                 self.expression(file, left)?;
                 file.text.push_str(op);

@@ -9,6 +9,7 @@ mod review;
 fn input() -> (Application, Deployment) {
     let mut app: Application =
         serde_json::from_str(include_str!("fixtures/siemens_demo.json")).unwrap();
+    app.configuration_effects = Some(Vec::new());
     app.programs =
         Some(serde_json::from_str(include_str!("fixtures/counter_program.json")).unwrap());
     app.function_blocks =
@@ -19,6 +20,19 @@ fn input() -> (Application, Deployment) {
         task_overrides: None,
     };
     (app, deployment)
+}
+
+#[test]
+fn legacy_previews_cannot_imply_an_empty_configuration() {
+    let (mut app, settings) = input();
+    app.configuration_effects = None;
+    let old = serde_json::to_string(&app).unwrap();
+    assert!(!old.contains("configuration_effects"));
+    let parsed = serde_json::from_str(&old).unwrap();
+    assert_eq!(
+        render(&parsed, &settings).unwrap_err().reason,
+        "unexamined_configuration"
+    );
 }
 
 #[test]
@@ -111,6 +125,28 @@ fn calls_follow_the_task_even_when_instance_declarations_are_reversed() {
     assert_eq!(
         render(&app, &settings).unwrap_err().reason,
         "inconsistent_root_ports"
+    );
+}
+
+#[test]
+fn a_saved_preview_cannot_drop_an_input_or_retype_a_comparison() {
+    let (app, settings) = input();
+    let mut json = serde_json::to_value(app).unwrap();
+    let mut wrong = json.clone();
+    wrong["programs"][0]["body"]["statements"][0]["inputs"] = serde_json::json!([]);
+    let missing = serde_json::from_value(wrong).unwrap();
+    assert_eq!(
+        render(&missing, &settings).unwrap_err().reason,
+        "omitted_input"
+    );
+    // The corrupted description claims the integer zero is BOOL.
+    // The greater-than result must be BOOL, while its operands must be DINT.
+    json["programs"][0]["body"]["statements"][2]["value"]["operation"]["right"]["ty"] =
+        serde_json::json!("BOOL");
+    let mistyped = serde_json::from_value(json).unwrap();
+    assert_eq!(
+        render(&mistyped, &settings).unwrap_err().reason,
+        "operand_type_mismatch"
     );
 }
 

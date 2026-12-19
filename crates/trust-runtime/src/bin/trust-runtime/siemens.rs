@@ -67,6 +67,15 @@ pub fn run(action: SiemensAction) -> anyhow::Result<()> {
         for binding in &application.bindings {
             outln!("{} AT {}", binding.path, binding.address);
         }
+        for effect in application.configuration_effects.iter().flatten() {
+            outln!(
+                "Configuration {} at {} bytes {}..{}",
+                effect.kind.code(),
+                effect.file,
+                effect.span.start,
+                effect.span.end
+            );
+        }
         for bit in &report.bit_mappings {
             outln!("Proposed bit {} AT {}", bit.path, bit.address);
         }

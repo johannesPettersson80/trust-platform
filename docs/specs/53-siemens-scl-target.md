@@ -164,6 +164,27 @@ The text view gives the shared name, type and initial value once, and
 summarizes each described program or FB by its field count and top-level
 statement count. The JSON view retains the individual operations.
 
+### 4.4 Configuration effects
+
+Program bodies alone cannot describe startup and parameter transfer.
+Under IEC 61131-3 §§6.5.6.2, 6.8.1 and 6.8.2, Table 62 and Figure 28,
+a program instance can be retained or connected to an actual argument.
+A VAR_CONFIG entry can supply an initial value separately from its address.
+Keep these facts separate from the block type and the task schedule.
+
+The preview lists `application.configuration_effects` in source order.
+Identify `retained_program`, `configured_initializer`, `program_input`
+and `program_output` with the file and UTF-8 byte span of the respective
+program declaration, initialization entry or connection. A VAR_CONFIG
+address alone, explicit NON_RETAIN and an FB task binding are distinct
+from these effects. Continue to report the binding and schedule separately.
+
+An examined configuration with none of these effects gives an empty
+array. Earlier v1 previews without this information can still be read.
+An offline draft needs a fresh projection. Refuse an unexamined
+configuration or an effect without a supported translation. Never
+replace a configured value with a type default or drop a transfer.
+
 ## 5. Instance ownership and call order
 
 The preview groups state by definition in `instance_layout` (IEC 61131-3
@@ -233,6 +254,13 @@ Keep inputs and outputs on the correct side of the call. Require an
 unambiguous flat BOOL binding for each port. Preserve unbound private
 state. Reject conflicting directions, aliasing, writes to a bound input,
 unrepresented bodies, invalid names and source scheduling conflicts.
+For a saved preview, require exactly one actual for every input in the
+described child interface. Check that the scalar operand and result
+types agree with the described operations in §§4.1–4.3. Never infer
+an omitted value or insert a conversion to repair inconsistent input.
+Check the source without test counters as well as the instrumented run.
+The three roots and the nested call must keep their order and number
+of invocations even when the statement counters are absent.
 Never render a partial result as a complete candidate. The fixture
 exercises values in range. V18 arithmetic faults, identifiers, storage
 attributes, syntax and import properties still require lab evidence.

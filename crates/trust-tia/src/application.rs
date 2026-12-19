@@ -22,6 +22,10 @@ pub struct Application {
     pub tasks: Vec<Task>,
     pub background: Vec<String>,
     pub bindings: Vec<Binding>,
+    /// Settings outside the body which can affect startup and program entry.
+    /// Absent in older v1 previews, distinct from an examined empty list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configuration_effects: Option<Vec<ConfigurationEffect>>,
     /// Absent in older v1 reports. An examined source with no FBs gives an empty list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function_blocks: Option<Vec<crate::body::Block>>,
@@ -31,6 +35,34 @@ pub struct Application {
     /// Top-level shared DINT declarations supported by the preview.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared_dints: Vec<crate::body::SharedDint>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigurationEffect {
+    pub kind: EffectKind,
+    pub file: String,
+    pub span: crate::body::Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectKind {
+    RetainedProgram,
+    ConfiguredInitializer,
+    ProgramInput,
+    ProgramOutput,
+}
+
+impl EffectKind {
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::RetainedProgram => "retained_program",
+            Self::ConfiguredInitializer => "configured_initializer",
+            Self::ProgramInput => "program_input",
+            Self::ProgramOutput => "program_output",
+        }
+    }
 }
 
 /// A program declaration can have multiple independently stateful roots.

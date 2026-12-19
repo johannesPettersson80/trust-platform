@@ -11,6 +11,8 @@ const CONFIG: &str = include_str!("../../../examples/siemens_scl_v1/src/Configur
 
 #[path = "siemens_plan/blocks.rs"]
 mod blocks;
+#[path = "siemens_plan/configuration.rs"]
+mod configuration;
 #[path = "siemens_plan/shared.rs"]
 mod shared;
 
@@ -34,6 +36,14 @@ impl Demo {
         )
         .unwrap();
         Self(root)
+    }
+
+    fn install_runtime_settings(&self) {
+        fs::write(
+            self.0.join("runtime.toml"),
+            include_str!("../../../examples/siemens_scl_v1/runtime.toml"),
+        )
+        .unwrap();
     }
 
     fn text_command(&self) -> Command {
@@ -178,6 +188,7 @@ fn host_projection_matches_target_fixture() {
         json!({"file":"src/Configuration.st", "span":{"start":159,"end":184}});
     expected["bindings"][1]["origin"] =
         json!({"file":"src/Configuration.st", "span":{"start":190,"end":222}});
+    expected["configuration_effects"] = json!([]);
     assert_eq!(report["application"], expected);
     assert_eq!(
         report["bit_mappings"],
@@ -203,42 +214,6 @@ fn host_projection_matches_target_fixture() {
     let changed = demo.report();
     assert_eq!(changed["application"]["vendor_profile"], "twincat");
     assert_eq!(changed["application"]["conversion_profile"], "codesys");
-}
-
-#[test]
-fn missing_tag_points_to_configuration() {
-    let demo = Demo::new();
-    let declaration = "p1 (* %QX0.0 *) . pUlSe AT %IX0.0 : BOOL";
-    let config = format!("// Å🌱\n{CONFIG}")
-        .replace("P1.Pulse AT %IX0.0 : BOOL", declaration)
-        .replace("\r\n", "\n")
-        .replace('\n', "\r\n");
-    fs::write(demo.0.join("src/Configuration.st"), &config).unwrap();
-    fs::write(
-        demo.0.join("runtime.toml"),
-        include_str!("../../../examples/siemens_scl_v1/runtime.toml"),
-    )
-    .unwrap();
-    let preview = demo.report();
-    let app = serde_json::from_value(preview["application"].clone()).unwrap();
-    let deployment = serde_json::from_value(preview["deployment"].clone()).unwrap();
-    let draft = trust_tia::draft::render(&app, &deployment).unwrap();
-    let caller = draft.documents.last().unwrap();
-    for (tag, entry) in [
-        ("P1_Pulse", declaration),
-        ("P1_CountNonZero", "P1.CountNonZero AT %QX0.0 : BOOL"),
-    ] {
-        let origin = caller.origin_at(caller.text.find(tag).unwrap()).unwrap();
-        assert_eq!(origin.file, "src/Configuration.st");
-        assert_eq!(
-            &config[origin.source.start as usize..origin.source.end as usize],
-            entry
-        );
-    }
-    // Neither the DB nor the arrow is a tag reference.
-    for glue in ["DB_P1", "=>"] {
-        assert!(caller.origin_at(caller.text.find(glue).unwrap()).is_none());
-    }
 }
 
 #[test]
