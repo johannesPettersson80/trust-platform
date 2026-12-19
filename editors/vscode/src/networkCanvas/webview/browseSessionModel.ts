@@ -216,6 +216,7 @@ export function browseAddMessage(
   if (panel.protocol === "opcua_client") {
     return {
       type: "addOpcuaConnection",
+      ...panel.source,
       target: panel.target,
       label: panel.label,
       nodes,
@@ -235,7 +236,7 @@ export function browseAddMessage(
       ...panel.source,
     };
   }
-  return { type: "addTags", protocol: panel.protocol, target: panel.target, paths, writable };
+  return { type: "addTags", protocol: panel.protocol, target: panel.target, paths, writable, ...panel.source };
 }
 
 export function browseRequestFor(

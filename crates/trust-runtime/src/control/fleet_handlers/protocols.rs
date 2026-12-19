@@ -286,22 +286,17 @@ pub(super) fn ads_server_connected_clients(state: &ControlState) -> Option<usize
     }
 }
 
-pub(super) fn ads_status_report(state: &ControlState) -> Option<AdsStatusReport> {
+/// Read all client protocols in one scheduler round trip, even when the program has no
+/// `Comm.Link` blocks. A timeout does not establish a connection.
+pub(super) fn fleet_client_status(
+    state: &ControlState,
+) -> Option<crate::scheduler::FleetClientStatus> {
     let (tx, rx) = mpsc::channel();
     state
         .resource
-        .send_command(ResourceCommand::AdsStatus { respond_to: tx })
+        .send_command(ResourceCommand::FleetClientStatus { respond_to: tx })
         .ok()?;
-    rx.recv_timeout(ADS_STATUS_TIMEOUT).ok()
-}
-
-pub(super) fn opcua_client_status_report(state: &ControlState) -> Option<OpcUaClientStatusReport> {
-    let (tx, rx) = mpsc::channel();
-    state
-        .resource
-        .send_command(ResourceCommand::OpcUaClientStatus { respond_to: tx })
-        .ok()?;
-    rx.recv_timeout(OPCUA_CLIENT_STATUS_TIMEOUT).ok()
+    rx.recv_timeout(CLIENT_STATUS_TIMEOUT).ok()
 }
 
 pub(super) fn ads_client_endpoint_health_and_detail(

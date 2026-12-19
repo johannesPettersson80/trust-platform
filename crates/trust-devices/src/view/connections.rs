@@ -172,6 +172,9 @@ pub(crate) fn role_word(protocol: &str, role: &str) -> String {
         "realtime" | "realtime_t0" => texts::ROLE_SAME_HOST,
         "runtime_cloud" | "federation" => texts::ROLE_POLICY,
         "gpio" | "simulated" | "loopback" => texts::ROLE_IO,
+        _ if role == "owned_driver" && trust_runtime::io::link_protocol(protocol).is_some() => {
+            texts::ROLE_IO
+        }
         _ => return role.to_uppercase(),
     };
     word.to_owned()

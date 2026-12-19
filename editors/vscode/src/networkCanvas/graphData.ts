@@ -4,7 +4,7 @@
 // Connect, the runtimes' state words and inspector rows, the faults, the banner and the summary.
 // Here the answer gets the canvas's title and the project's simulated plants.
 import type { CanvasFleet, CanvasFleetRuntime } from "./fleetModel";
-import { canvasGraphSummary, LOCAL_RUNTIME_NODE_ID } from "./webview/types";
+import { canvasGraphSummary } from "./webview/types";
 import type { NCGraph, NCPlant, NCRuntime } from "./webview/types";
 
 export { canvasGraphSummary, runtimeEmptyMessage } from "./webview/types";
@@ -27,26 +27,22 @@ export function attachPlantsToRuntime(
 }
 
 export function projectPlantRuntimeId(graph: NCGraph): string | undefined {
-  const runtimes = graph.hosts.flatMap((host) => [
-    ...host.runtimes,
-    ...host.containers.flatMap((container) => container.runtimes),
-  ]);
-  const local = runtimes.find((runtime) => runtime.id === LOCAL_RUNTIME_NODE_ID);
-  if (local) return local.id;
-  const selected = runtimes.filter((runtime) => runtime.runTarget);
-  if (selected.length === 1) return selected[0].id;
-  return runtimes.length === 1 ? runtimes[0].id : undefined;
+  return graph.defaultRuntimeId;
 }
 
 function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
   const runtime: NCRuntime = {
     id: rt.id,
     name: rt.name,
+    emptyHint: rt.emptyHint,
+    icon: rt.icon,
+    cycle: rt.cycle,
     mode: rt.mode,
     health: rt.health,
     lifecycleState: rt.lifecycleState,
     detail: rt.detail,
     controlEndpoint: rt.controlEndpoint,
+    controlAddress: rt.controlAddress,
     attached: rt.attached,
     managed: rt.managed,
     managedName: rt.managedName,
@@ -122,6 +118,11 @@ export function canvasGraph(
     summary: fleet.summary,
     hosts: fleet.hosts.map((host) => ({
       id: host.id,
+      computerId: host.computerId,
+      computerAddress: host.computerAddress,
+      localSetup: host.localSetup,
+      controlRoute: host.controlRoute,
+      platform: host.platform,
       hostname: host.hostname,
       label: host.label,
       health: host.health,
@@ -144,6 +145,7 @@ export function canvasGraph(
       })),
     })),
     links: fleet.links.map((link) => ({ ...link })),
+    meshBus: fleet.meshBus,
     external: fleet.external.map((external) => ({ ...external })),
     faults: fleet.faults.map((fault) => ({ ...fault })),
     banner: fleet.banner

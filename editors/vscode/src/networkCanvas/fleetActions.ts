@@ -21,7 +21,10 @@ export class NetworkCanvasFleetActions {
    * the typed name (specification 25 §5.1, §5.2); this stores the typed token and those names,
    * focuses the runtime the answer names, and writes the fleet setting.
    */
-  async addHost(message: Record<string, unknown>): Promise<void> {
+  async addHost(
+    message: Record<string, unknown>,
+    bind?: (endpoint: string) => Promise<boolean>
+  ): Promise<boolean> {
     const authToken =
       typeof message.authToken === "string" ? message.authToken.trim() : "";
     const reply = await requestAddHost(
@@ -32,6 +35,7 @@ export class NetworkCanvasFleetActions {
     const added = addedHost(reply);
     const endpoint = typeof added?.endpoint === "string" ? added.endpoint : undefined;
     if (endpoint) {
+      if (bind && !(await bind(endpoint))) return false;
       if (authToken) {
         await setControlAuthToken(endpoint, authToken);
       }
@@ -47,21 +51,26 @@ export class NetworkCanvasFleetActions {
     if (reply.refresh) {
       await this.dependencies.refresh();
     }
+    return Boolean(endpoint);
   }
 
-  async addRuntime(message: Record<string, unknown>): Promise<void> {
-    const name = typeof message.name === "string" ? message.name.trim() : "";
-    const template = message.template === "empty" ? "empty" : "simulate";
+  async addRuntime(message: Record<string, unknown>): Promise<boolean> {
     const context = this.dependencies.extensionContext();
-    if (!name || !context) {
-      return;
+    if (!context) return false;
+    const reply = await requestCanvasAct("local_creation", {
+      name: message.name, template: message.template,
+    });
+    if (!reply.result) {
+      void presentCanvasReply(reply);
+      return false;
     }
+    const { name, template } = reply.result as { name: string; template: "empty" | "simulate" };
     const fleetRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!fleetRoot) {
-      await vscode.window.showWarningMessage(
+      void vscode.window.showWarningMessage(
         "Open a workspace folder to add a runtime."
       );
-      return;
+      return false;
     }
     const result = await offlineFleetRuntimeAdd(
       context,
@@ -70,16 +79,17 @@ export class NetworkCanvasFleetActions {
       template
     );
     if (!result) {
-      await vscode.window.showWarningMessage(
+      void vscode.window.showWarningMessage(
         `Could not create runtime "${name}" (it may already exist, or needs a newer trust-runtime).`
       );
-      return;
+      return false;
     }
     await joinFleet(result.control_endpoint, false);
-    await vscode.window.showInformationMessage(
-      `Created runtime "${result.name}" at ${result.path} (${result.control_endpoint}). Start it to see it on the canvas.`
+    void vscode.window.showInformationMessage(
+      `Created “${result.name}” on this computer. Select its card and choose Start.`
     );
     await this.dependencies.refresh();
+    return true;
   }
 }
 

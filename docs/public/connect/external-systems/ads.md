@@ -28,7 +28,7 @@ reviewed ST globals.
 
 1. Open **truST: Open Devices & Connections** and select the runtime that will
    run the connection.
-2. Click **+ Add** and choose **ADS client** under **Read tags from another PLC
+2. Choose **Edit**, then the empty **+** inside that runtime. Choose **ADS client** under **Read tags from another PLC
    or server**, or open the runtime-host setup page at `/setup/ads`.
 3. Discover the TwinCAT target. Broadcast discovery is easiest when UDP 48899 is
    allowed; otherwise enter the TwinCAT IP and AMS Net ID manually.
@@ -123,7 +123,7 @@ Connections**), on the runtime the connection belongs to:
 | Action | Use |
 | --- | --- |
 | The ADS node | Shows the connection state of that runtime's ADS client or server. |
-| **+ Add** → **ADS client** or **ADS server** | Opens the typed form of the connection. |
+| **Edit → +** inside the runtime → **ADS client** or **ADS server** | Opens the typed form of the connection. |
 | **Browse tags** on an ADS client | Reads the target's symbol table, one ADS port at a time; **Add tags** imports the chosen symbols. |
 | **Create route** in Browse tags | Plans the missing AMS route for that runtime host. |
 

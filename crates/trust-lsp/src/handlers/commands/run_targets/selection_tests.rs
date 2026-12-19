@@ -892,3 +892,27 @@ fn the_selected_target_names_what_the_controller_bar_reads() {
         })
     );
 }
+
+#[test]
+fn the_managed_runtime_is_one_target_even_when_the_fleet_also_names_its_endpoint() {
+    // §5.1. On the Pi the Target picker offered Sort twice and repeated
+    // "(this computer)" after its name when Start attached to its address.
+    let address = "tcp://127.0.0.1:9901";
+    for selected in [address, "Sort"] {
+        let mut active = snapshot("online", "connected", address);
+        active["targetLabel"] = json!("Sort (this computer)");
+        let result = select(json!({
+            "snapshot":active,
+            "managed":[{"name":"Sort","controlEndpoint":address,"state":"running"}],
+            "fleetEndpoints":[address, "tcp://10.0.0.1:9901"],
+            "selectedId": selected,
+        }));
+        assert_eq!(ids(&result), ["simulator", "Sort", "tcp://10.0.0.1:9901"]);
+        assert_eq!(
+            labels(&result),
+            ["Simulator", "Sort (this computer)", "10.0.0.1:9901"]
+        );
+        assert_eq!(result["selected"]["id"], "Sort");
+        assert_eq!(result["selected"]["controller"]["owner"], "managed");
+    }
+}

@@ -20,15 +20,6 @@ const MANAGED_HOST: &str = "host:managed-local";
 pub(crate) const SIMULATOR_FALLBACK_ID: &str = "runtime:local";
 /// The run target that selects the simulator.
 const SIMULATOR_RUN_TARGET: &str = "simulator";
-/// The protocols of the local I/O connections that the simulator's node draws.
-const LOCAL_IO_PROTOCOLS: [&str; 6] = [
-    "simulated",
-    "loopback",
-    "modbus_tcp",
-    "mqtt",
-    "ethercat",
-    "gpio",
-];
 
 /// The host identity that the view draws for a configured endpoint while no report gives it
 /// (specification 25 §5.6).
@@ -170,10 +161,7 @@ pub(super) fn stand_in_for_simulator(topology: &mut Topology, simulator: &Simula
 /// simulator runs, its protocol reports `connected`, and, for simulated and loopback I/O, the
 /// simulator reports I/O values (specification 25 §5.5).
 fn local_connection(device: &ConfiguredDevice, simulator: &Simulator) -> Option<Endpoint> {
-    let protocol = device.protocol.as_str();
-    if !LOCAL_IO_PROTOCOLS.contains(&protocol) {
-        return None;
-    }
+    let protocol = trust_runtime::io::link_protocol(&device.protocol)?;
     let health = device.health.as_deref();
     let evidence = simulator.io_values || !matches!(protocol, "simulated" | "loopback");
     let (health, detail) =
@@ -189,7 +177,7 @@ fn local_connection(device: &ConfiguredDevice, simulator: &Simulator) -> Option<
     Some(Endpoint {
         id: device.id.clone(),
         kind: "field".to_owned(),
-        protocol: device.protocol.clone(),
+        protocol: protocol.to_owned(),
         name: device.name.clone(),
         address: None,
         role: Some("owned_driver".to_owned()),
@@ -206,8 +194,8 @@ fn local_connection(device: &ConfiguredDevice, simulator: &Simulator) -> Option<
     })
 }
 
-/// Matches managed runtimes by control endpoint, using the name only when either endpoint is
-/// missing. The managed lifecycle state decides the runtime's health and detail.
+/// Matches managed runtimes by control endpoint. Only a local project configuration can fall
+/// back to a name when an endpoint is missing. Discovery cannot confer process ownership.
 /// A managed runtime that no runtime shows joins this computer's host. While no report draws that
 /// host, as while the project's runtime runs on a board, it is drawn with this computer's host ID
 /// when one is known, so that it keeps one identity whether or not the board answers.
@@ -221,6 +209,9 @@ pub(super) fn inject_managed(
     }
     let mut shown = BTreeSet::new();
     for runtime in topology.runtimes_mut() {
+        if runtime.origin == RuntimeOrigin::Discovered {
+            continue;
+        }
         let endpoint = runtime
             .control_endpoint
             .as_deref()
@@ -233,6 +224,9 @@ pub(super) fn inject_managed(
                     .find(|local| local.control_endpoint.as_deref() == Some(endpoint))
             })
             .or_else(|| {
+                if runtime.origin != RuntimeOrigin::Configured {
+                    return None;
+                }
                 managed.iter().rev().find(|local| {
                     let address = local.control_endpoint.as_deref().unwrap_or_default();
                     local.name == runtime.name && (endpoint.is_none() || address.trim().is_empty())
@@ -348,6 +342,9 @@ pub(super) fn mark_session(topology: &mut Topology, session: &Session, simulator
         .unwrap_or(SIMULATOR_RUN_TARGET);
     let running = simulator.state == SimulatorState::Running && simulator.failure.is_none();
     for runtime in topology.runtimes_mut() {
+        if runtime.origin == RuntimeOrigin::Discovered {
+            continue;
+        }
         let is_simulator = match runtime.origin {
             RuntimeOrigin::Simulator | RuntimeOrigin::SimulatorFallback => true,
             RuntimeOrigin::Configured => simulator.runs_project,

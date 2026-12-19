@@ -81,10 +81,14 @@ install the compiler toolchain on the first build, also without a network connec
 
 **On a Linux computer**
 
-To run the program on a Raspberry Pi, a BeagleBone or another Linux computer, run **truST: Install
-truST on a Computer over SSH…** in VS Code, or `trust-runtime computer install --ssh <user>@<computer>`.
-truST finds the computer on your network, installs its runtime as a service and adds it to Devices &
-Connections; choose it as the target in the truST side panel and press **Download**. See
+Open **truST → Devices & Connections**. Existing runtimes appear automatically.
+Choose **Search for devices** for USB and network equipment and keep the devices
+you want. For a new computer, choose **Add host** on its preview.
+
+To add a runtime manually, choose **Edit** and click **+** in an empty slot
+inside the computer. Choose **This computer** for a local program. On another
+Linux computer, choose **Install a runtime**. Select the program under
+**Target**, then choose **Connect**, **Download** and **Start**. See
 [Install On Target](https://johannespettersson80.github.io/trust-platform/operate/install-on-target/).
 
 ## Features
@@ -201,7 +205,7 @@ LIC-101's setpoint, and the level follows.</em>
 ### Operate in production
 
 - Install, update or remove truST on a Linux computer over SSH from VS Code, from the computers that
-  Discover finds, and control its runtime from another computer over TLS (`tls://`), where every
+  **Search for devices** finds, and control its runtime from another computer over TLS (`tls://`), where every
   tool checks the runtime's certificate against its recorded SHA-256.
 - Deploy to a runtime and roll back, and change a running program online.
 - Operators log in at `/hmi` with their roles, and an audit log, once switched on, records control

@@ -263,7 +263,16 @@ impl Machine {
     /// The link as it stands now.
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
+        Self::snapshot_of(&lock(&self.info))
+    }
+
+    /// The destination and state must be read together: the next message can change both.
+    pub(crate) fn fleet_snapshot(&self) -> (Option<String>, Snapshot) {
         let info = lock(&self.info);
+        (info.recorder.peer(), Self::snapshot_of(&info))
+    }
+
+    fn snapshot_of(info: &Info) -> Snapshot {
         let detail = match info.state {
             BlockState::Unknown => String::new(),
             _ if info.tag.is_empty() => info.place.clone(),

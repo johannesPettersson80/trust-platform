@@ -58,6 +58,7 @@ fn fleet_io_contract_normalizes_case_whitespace_and_generic_hyphens() {
 fn fleet_io_contract_same_driver_name_uses_canonical_protocol() {
     assert!(same_driver_name(" MODBUS_TCP ", "modbus-tcp"));
     assert!(same_driver_name("MQTT", "mqtt"));
+    assert!(same_driver_name("mqtt-tcp", "mqtt"));
     assert!(!same_driver_name("mqtt", "modbus-tcp"));
 }
 

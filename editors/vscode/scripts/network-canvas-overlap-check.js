@@ -66,6 +66,16 @@ function rt(id, name, protocols) {
   };
 }
 
+// Contextual menus in the order supplied by devicesTopology (§5.14).
+const GROUPS = [
+  { label: "Devices and I/O", advanced: false, entries: [
+    { protocol: "modbus_tcp", title: "Modbus TCP", badge: "MB", purpose: "Connect a meter." },
+  ] },
+  { label: "Advanced integrations", advanced: true, entries: [
+    { protocol: "mesh", title: "Mesh / Zenoh", badge: "MESH", purpose: "Configure a peer network." },
+  ] },
+];
+
 const FIXTURES = [
   {
     name: "single (view)",
@@ -74,8 +84,8 @@ const FIXTURES = [
       kind: "graph",
       title: "NC",
       summary: "",
-      hosts: [{ id: "h1", hostname: "pi-1", label: "pi", health: "connected", reachabilityWord: "Reachable", containers: [], runtimes: [rt("rt1", "Line A", ["modbus_tcp", "opcua"])] }],
-      links: [{ id: "l1", from: "rt1-ep1", to: "ext-scada", protocol: "opcua", role: "server", status: "connected", secure: true }],
+      hosts: [{ id: "h1", localSetup: true, hostname: "pi-1", label: "pi", health: "connected", reachabilityWord: "Reachable", containers: [], runtimes: [rt("rt1", "Line A", ["modbus_tcp", "opcua"])] }],
+      links: [{ id: "l1", from: "rt1-ep1", to: "ext-scada", protocol: "opcua", role: "server", status: "connected", proven: true, tone: "ok", secure: true }],
       external: [{ id: "ext-scada", name: "SCADA", kind: "client", label: "SCADA", presents: "OPC UA client" }],
       faults: [],
     },
@@ -83,12 +93,16 @@ const FIXTURES = [
   {
     name: "single (edit)",
     edit: true,
+    menuTarget: "rt1",
     nc: {
       kind: "graph",
       title: "NC",
       summary: "",
-      hosts: [{ id: "h1", hostname: "pi-1", label: "pi", health: "connected", reachabilityWord: "Reachable", containers: [], runtimes: [rt("rt1", "Line A", ["modbus_tcp", "opcua"])] }],
-      links: [{ id: "l1", from: "rt1-ep1", to: "ext-scada", protocol: "opcua", role: "server", status: "connected", secure: true }],
+      addOptions: {
+        rt1: { menu: true, destination: "pi-1 › Line A", groups: GROUPS, plant: true, connections: {} },
+      },
+      hosts: [{ id: "h1", localSetup: true, hostname: "pi-1", label: "pi", health: "connected", reachabilityWord: "Reachable", containers: [], runtimes: [rt("rt1", "Line A", ["modbus_tcp", "opcua"])] }],
+      links: [{ id: "l1", from: "rt1-ep1", to: "ext-scada", protocol: "opcua", role: "server", status: "connected", proven: true, tone: "ok", secure: true }],
       external: [{ id: "ext-scada", name: "SCADA", kind: "client", label: "SCADA", presents: "OPC UA client" }],
       faults: [],
     },
@@ -96,13 +110,21 @@ const FIXTURES = [
   {
     name: "dense fleet (edit)",
     edit: true,
+    menuTarget: "rtA",
     nc: {
       kind: "graph",
       title: "NC",
       summary: "",
+      addOptions: {
+        rtA: {
+          menu: true, destination: "pi-1 › Line A", groups: GROUPS, plant: false,
+          connections: { "rtA-ep3": "Add channels" },
+        },
+      },
       hosts: [
         {
           id: "h1",
+          localSetup: true,
           hostname: "pi-1",
           label: "pi",
           health: "connected",
@@ -113,17 +135,33 @@ const FIXTURES = [
         {
           id: "h2",
           hostname: "ipc-2",
+          computerId: "saved-2",
+          computerAddress: "192.168.77.2",
+          controlRoute: { from: "h1", label: "TCP", state: "2 of 3 online", established: false, tone: "warning" },
           label: "ipc",
           health: "degraded",
           reachabilityWord: "Unreachable",
           containers: [{ id: "c1", name: "pkr", image: "trust:0.24", status: "running", runtimes: [rt("rtB", "Packer", ["modbus_tcp", "mesh"]), rt("rtC", "Filler", ["gpio"])] }],
           runtimes: [rt("rtD", "Edge", ["opcua", "mesh"])],
         },
+        {
+          id: "h3", hostname: "Empty cabinet", label: "192.168.77.3", computerId: "saved-3",
+          computerAddress: "192.168.77.3", health: "unknown", reachabilityWord: "No runtime",
+          containers: [], runtimes: [],
+        },
       ],
+      meshBus: {
+        id: "bus:mesh", label: "Mesh fabric", draft: false,
+        drops: [
+          { item: "rtA-ep4", proven: true, tone: "neutral" },
+          { item: "rtD-ep1", proven: true, tone: "neutral" },
+          { item: "rtB-ep1", proven: true, tone: "neutral" },
+        ],
+      },
       links: [
-        { id: "l1", from: "rtA-ep1", to: "ext-scada", protocol: "opcua", role: "server", status: "connected", secure: true },
-        { id: "l2", from: "rtA-ep2", to: "ext-broker", protocol: "mqtt", role: "client", status: "connected", secure: false },
-        { id: "l3", from: "rtD-ep0", to: "ext-hist", protocol: "opcua", role: "server", status: "degraded", secure: false },
+        { id: "l1", from: "rtA-ep1", to: "ext-scada", protocol: "opcua", role: "server", status: "connected", proven: true, tone: "ok", secure: true },
+        { id: "l2", from: "rtA-ep2", to: "ext-broker", protocol: "mqtt", role: "client", status: "connected", proven: true, tone: "ok", secure: false },
+        { id: "l3", from: "rtD-ep0", to: "ext-hist", protocol: "opcua", role: "server", status: "degraded", proven: true, tone: "warning", secure: false },
       ],
       external: [
         { id: "ext-scada", name: "SCADA", kind: "client", label: "SCADA", presents: "OPC UA client" },
@@ -144,6 +182,7 @@ const FIXTURES = [
       hosts: [
         {
           id: "host:status-truth",
+          localSetup: true,
           hostname: "this-computer",
           label: "This computer",
           health: "connected",
@@ -234,14 +273,22 @@ const FIXTURES = [
           ],
         },
       ],
+      meshBus: {
+        id: "bus:mesh", label: "Mesh fabric", draft: false,
+        drops: [
+          { item: "endpoint:mesh", proven: true, tone: "neutral" },
+          { item: "external:mesh-degraded", proven: true, tone: "warning", hover_text: "Degraded — Mesh peer latency is elevated." },
+          { item: "external:mesh-error", proven: true, tone: "error", hover_text: "Error — Mesh peer authentication failed." },
+        ],
+      },
       links: [
-        { id: "link:connected", from: "endpoint:connected", to: "external:connected", protocol: "opcua", role: "client", status: "connected", secure: false, detail: "Session established.", hoverText: "Connected — Session established." },
-        { id: "link:degraded", from: "endpoint:degraded", to: "external:degraded", protocol: "opcua", role: "client", status: "degraded", secure: false, detail: "Peer handshake is retrying.", hoverText: "Degraded — Peer handshake is retrying." },
-        { id: "link:error", from: "endpoint:error", to: "external:error", protocol: "opcua", role: "client", status: "error", secure: false, detail: "Peer certificate was rejected.", hoverText: "Error — Peer certificate was rejected." },
-        { id: "link:future", from: "endpoint:future", to: "external:future", protocol: "opcua", role: "client", status: "future_status", secure: false, hoverText: "Future Status" },
-        { id: "link:configured", from: "endpoint:configured", to: "external:configured", protocol: "opcua", role: "client", status: "configured_policy", secure: false, detail: "Waiting for runtime restart.", hoverText: "Configured — Waiting for runtime restart." },
-        { id: "link:mesh-degraded", from: "endpoint:mesh", to: "external:mesh-degraded", protocol: "mesh", role: "peer", status: "degraded", secure: true, detail: "Mesh peer latency is elevated.", hoverText: "Degraded — Mesh peer latency is elevated." },
-        { id: "link:mesh-error", from: "endpoint:mesh", to: "external:mesh-error", protocol: "mesh", role: "peer", status: "error", secure: true, detail: "Mesh peer authentication failed.", hoverText: "Error — Mesh peer authentication failed." },
+        { id: "link:connected", from: "endpoint:connected", to: "external:connected", protocol: "opcua", role: "client", status: "connected", proven: true, tone: "ok", secure: false, detail: "Session established.", hoverText: "Connected — Session established." },
+        { id: "link:degraded", from: "endpoint:degraded", to: "external:degraded", protocol: "opcua", role: "client", status: "degraded", proven: true, tone: "warning", secure: false, detail: "Peer handshake is retrying.", hoverText: "Degraded — Peer handshake is retrying." },
+        { id: "link:error", from: "endpoint:error", to: "external:error", protocol: "opcua", role: "client", status: "error", proven: true, tone: "error", secure: false, detail: "Peer certificate was rejected.", hoverText: "Error — Peer certificate was rejected." },
+        { id: "link:future", from: "endpoint:future", to: "external:future", protocol: "opcua", role: "client", status: "future_status", proven: false, tone: "neutral", secure: false, hoverText: "Future Status" },
+        { id: "link:configured", from: "endpoint:configured", to: "external:configured", protocol: "opcua", role: "client", status: "configured_policy", proven: false, tone: "neutral", secure: false, detail: "Waiting for runtime restart.", hoverText: "Configured — Waiting for runtime restart." },
+        { id: "link:mesh-degraded", from: "endpoint:mesh", to: "external:mesh-degraded", protocol: "mesh", role: "peer", status: "degraded", proven: true, tone: "warning", secure: true, detail: "Mesh peer latency is elevated.", hoverText: "Degraded — Mesh peer latency is elevated." },
+        { id: "link:mesh-error", from: "endpoint:mesh", to: "external:mesh-error", protocol: "mesh", role: "peer", status: "error", proven: true, tone: "error", secure: true, detail: "Mesh peer authentication failed.", hoverText: "Error — Mesh peer authentication failed." },
       ],
       external: [
         { id: "external:connected", name: "Connected peer", kind: "server", label: "Connected peer", presents: "OPC UA server" },
@@ -305,7 +352,121 @@ function __checkHealthTooltip(result,id,status,detail){
     __check(result,(tooltip.textContent||'').replace(/\\s+/g,' ').trim()===status+' — '+detail,id+' tooltip text must preserve status detail');
   }
 }
-function __measure(renderContractRuntimeId){
+const __cells='button[data-runtime-slot],button[data-canvas-add],button[data-connection-add],button[data-workspace-add]';
+function __checkCells(result,id){
+  var node=function(name){return document.querySelector('.react-flow__node[data-id="'+name+'"]');};
+  var cells=Array.from(document.querySelectorAll(__cells));
+  __check(result,!document.querySelector('.react-flow__node-host button'),'setup control in a computer header');
+  if(!id){
+    __check(result,cells.length===0&&!document.querySelector('.react-flow__node-slot'),'normal view contains setup placeholders');
+    return;
+  }
+  var dense=id==='rtA';
+  var paths=Array.from(document.querySelectorAll('.react-flow__edge-path,[data-control-path] path'));
+  __check(result,paths.length>=(dense?7:1),'program, mesh or control wires missing during Edit');
+  __check(result,cells.length===(dense?6:3),'unexpected number of empty cells: '+cells.length);
+  function checkCell(selector,ownerId,action,destination,after){
+    var button=document.querySelector(selector);
+    if(!button){__check(result,false,'missing '+selector);return;}
+    var rect=button.getBoundingClientRect();
+    var style=getComputedStyle(button);
+    var title=button.title;
+    __check(result,title.includes(action)&&title.includes(destination)&&button.getAttribute('aria-label')===title,
+      selector+' needs an accessible action and destination');
+    __check(result,button.textContent.trim()==='+'&&style.borderTopStyle==='dashed'&&
+      style.visibility==='visible'&&rect.width>0&&rect.height>0,selector+' must be a visible dashed plus cell');
+    __check(result,button.scrollWidth<=button.clientWidth+1&&button.scrollHeight<=button.clientHeight+1,selector+' clips its plus');
+    if(ownerId){
+      var owner=node(ownerId);
+      if(!owner){__check(result,false,'missing owner '+ownerId);return;}
+      var parent=owner.getBoundingClientRect();
+      var margin=owner.classList.contains('react-flow__node-endpoint')?0:56*parent.width/owner.offsetWidth;
+      __check(result,rect.left>parent.left&&rect.top>=parent.top+margin&&rect.right<parent.right&&rect.bottom<parent.bottom,
+        selector+' crosses its owner frame or header');
+    }
+    if(after){
+      var sibling=node(after);
+      __check(result,sibling&&sibling.getBoundingClientRect().right<rect.left,selector+' must follow '+after);
+    }
+    for(var path of paths){
+      var transform=path.getScreenCTM();
+      if(!transform)continue;
+      for(var d=0,len=path.getTotalLength();d<=len;d+=2){
+        var p=path.getPointAtLength(d).matrixTransform(transform);
+        if(p.x>=rect.left&&p.x<=rect.right&&p.y>=rect.top&&p.y<=rect.bottom){
+          __check(result,false,selector+' overlaps a wire at '+Math.round(p.x)+','+Math.round(p.y));
+          break;
+        }
+      }
+    }
+  }
+  checkCell('[data-runtime-slot="h1"]','h1','Add runtime','pi-1',id);
+  checkCell('[data-canvas-add="'+id+'"]',id,'Add connection','Line A',id+'-ep1');
+  checkCell('[data-workspace-add]',null,'Add device','Workspace',dense?'h3':'h1');
+  if(dense){
+    checkCell('[data-runtime-slot="h2"]','h2','Add runtime','ipc-2','c1');
+    checkCell('[data-runtime-slot="h3"]','h3','Add runtime','Empty cabinet');
+    checkCell('[data-connection-add="rtA-ep3"]','rtA-ep3','Add channels','ethercat 3');
+  }
+}
+async function __checkMenus(result,id){
+  var settle=function(){return new Promise(function(done){setTimeout(done,180);});};
+  async function open(selector,drawerSelector){
+    var control=document.querySelector(selector);
+    if(control)control.click();
+    await settle();
+    var drawer=document.querySelector(drawerSelector);
+    __check(result,drawer&&!document.querySelector(__cells),selector+' did not open its own drawer');
+    return drawer;
+  }
+  async function close(drawer){
+    var button=drawer&&drawer.querySelector('button[aria-label="Close"]');
+    if(button)button.click();
+    await settle();
+    __check(result,button&&document.querySelector('[data-runtime-slot="h1"]'),'Cancel should restore Edit');
+  }
+  var local=await open('[data-runtime-slot="h1"]','aside[aria-label="Add a runtime"]');
+  __check(result,local&&local.querySelector('#local-runtime-name'),'local slot must start local creation');
+  await close(local);
+  if(id==='rtA'){
+    var host=await open('[data-runtime-slot="h2"]','aside[aria-label="Add runtime"]');
+    var actions=host&&Array.from(host.querySelectorAll('[data-host-action]'),b=>b.dataset.hostAction).sort();
+    __check(result,host&&host.textContent.includes('ipc-2')&&actions.join('|')==='connect|install'&&
+      !host.querySelector('select,button:disabled,[data-workspace-action]'),'incorrect remote host menu');
+    await close(host);
+  }
+  var button=document.querySelector('[data-canvas-add="'+id+'"]');
+  var workspace=document.querySelector('[data-workspace-add]');
+  __check(result,document.querySelectorAll('[data-canvas-add]').length===1 && !!button,'only the eligible runtime offers Add connection');
+  __check(result,document.querySelectorAll('[data-workspace-add]').length===1 && !!workspace,'one workspace Add device expected');
+  if(id==='rtA'){
+    __check(result,document.querySelectorAll('.react-flow__node-endpoint button').length===1,'unexpected plus on an unrelated connection');
+  }
+  if(!button || !workspace){__finishMeasure(result);return;}
+  button.click();
+  setTimeout(function(){
+    var drawer=document.querySelector('aside[data-target-runtime-id="'+id+'"]');
+    __check(result,drawer&&drawer.textContent.includes('pi-1 › Line A'),'wrong runtime destination');
+    if(!drawer){__finishMeasure(result);return;}
+    var labels=Array.from(drawer.querySelectorAll('section[role="group"]'),group=>group.getAttribute('aria-label'));
+    var expected=id==='rt1'?'Simulation|Devices and I/O|Advanced integrations':'Devices and I/O|Advanced integrations';
+    __check(result,labels.join('|')===expected,'incorrect or hidden groups: '+labels.join('|'));
+    __check(result,drawer.textContent.includes('Modbus TCP') && drawer.textContent.includes('Mesh / Zenoh'),'protocol names absent');
+    __check(result,!drawer.querySelector('button:disabled')&&!document.querySelector('[data-workspace-add]'),'unavailable actions while picking a connection');
+    var close=drawer.querySelector('button[aria-label="Close"]');
+    if(close)close.click();
+    setTimeout(function(){
+      var add=document.querySelector('[data-workspace-add]');
+      if(add)add.click();
+      setTimeout(function(){
+        var choices=document.querySelectorAll('aside [data-workspace-action]');
+        __check(result,choices.length===3&&Array.from(choices).every(choice=>!choice.disabled),'workspace menu did not offer three usable choices');
+        __finishMeasure(result);
+      },180);
+    },180);
+  },180);
+}
+function __measure(renderContractRuntimeId,menuTarget){
   function rc(el){var r=el.getBoundingClientRect();return {x:r.left,y:r.top,r:r.right,b:r.bottom};}
   function ov(a,b){return a.x<b.r&&b.x<a.r&&a.y<b.b&&b.y<a.b;}
   function contains(a,b){var t=3;return a.x<=b.x+t&&a.y<=b.y+t&&a.r>=b.r-t&&a.b>=b.b-t;}
@@ -320,6 +481,8 @@ function __measure(renderContractRuntimeId){
     }
   }
   var result={count:items.length,overlaps:bad,renderFailures:[]};
+  __checkCells(result,menuTarget);
+  if(menuTarget){__checkMenus(result,menuTarget);return;}
   if(!renderContractRuntimeId){__finishMeasure(result);return;}
 
   __check(result,__edgeIsDashed(result,'link:degraded')===false,'degraded proven link must render solid');
@@ -426,7 +589,7 @@ function __click(t){var b=[].slice.call(document.querySelectorAll("button")).fin
 // nor a cold user font cache reproduced it on the builder (G283): the fixture now starts once the page's fonts are ready,
 // and a failure also prints how many nodes React Flow measured, the fonts' status and whether its viewport exists.
 function __afterEdges(then){var started=Date.now(),deadline=started+3000;(function poll(){if(document.querySelector('.react-flow__edge path[d]')||Date.now()>=deadline){var nodes=[].slice.call(document.querySelectorAll('.react-flow__node'));window.__edgeWait={waitedMs:Date.now()-started,edges:document.querySelectorAll('.react-flow__edge').length,paths:document.querySelectorAll('.react-flow__edge path[d]').length,nodes:nodes.length,measured:nodes.filter(function(n){return getComputedStyle(n).visibility!=='hidden';}).length,fonts:document.fonts?document.fonts.status:'none',viewport:!!document.querySelector('.react-flow__viewport')};setTimeout(then,100);}else{setTimeout(poll,50);}})();}
-(document.fonts?document.fonts.ready:Promise.resolve()).then(function(){ setTimeout(function(){ ${fixture.edit ? '__click("Edit");' : ""} setTimeout(function(){__afterEdges(function(){__measure(${JSON.stringify(fixture.renderContractRuntimeId ?? null)});});},1100); },800); });
+(document.fonts?document.fonts.ready:Promise.resolve()).then(function(){ setTimeout(function(){ ${fixture.edit ? '__click("Edit");' : ""} setTimeout(function(){__afterEdges(function(){__measure(${JSON.stringify(fixture.renderContractRuntimeId ?? null)},${JSON.stringify(fixture.menuTarget ?? null)});});},1100); },800); });
 </script>
 <script src="file://${BUNDLE}"></script>
 </body></html>`;

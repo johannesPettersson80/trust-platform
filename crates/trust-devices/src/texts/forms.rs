@@ -350,7 +350,7 @@ pub const RUNTIME_ADDRESS: &str = "Runtime address";
 pub const RUNTIME_ADDRESS_PLACEHOLDER: &str = "10.0.0.5:5680";
 /// Its help.
 pub const RUNTIME_ADDRESS_HELP: &str =
-    "Host name or IP plus port. Advanced: tcp://host:port, tls://host:port or unix:///path/to/socket.";
+    "Host name or IP plus port. For USB use serial:///dev/ttyACM0 or serial://COM5. Also accepts tcp://host:port, tls://host:port and unix:///path/to/socket.";
 /// The runtime's token.
 pub const RUNTIME_TOKEN: &str = "Runtime auth token (optional)";
 /// Its placeholder.

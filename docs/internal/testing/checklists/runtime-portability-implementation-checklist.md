@@ -7,6 +7,38 @@ it does not create additional product requirements. Existing closed extraction b
 
 ## Current checkpoint
 
+**19 December 2026. Devices & Connections, specification 25 §§2, 5.2 and 5.14.**
+The second review found that only the run target had a connection slot.
+Under specification 25 §5.9 the Pi, builder and BeagleBone now had five
+independent program slots in one view. Their menus opened with plc selected.
+A Modbus Test on Capping reached the software meter. Apply on Packing
+changed only its I/O configuration. After restarting Packing, Loopback
+appeared on that program alone. The ESP32-C6 served status and GPIO but
+no catalog for configuration. Edit explains this. Its firmware is unchanged.
+The isolated UI run saved an EtherCAT channel on a mock bus and exposed a
+read-only OPC UA global. All fourteen picker protocols passed native Save
+and reopen checks. These are configuration checks, with physical device
+qualification limited to the cases below.
+
+The packaged Pi extension showed an advertised runtime on opening the canvas.
+Creating two managed runtimes in empty Edit slots and reopening showed both
+stopped programs automatically. Normal view had no setup buttons. Edit placed
+a runtime slot inside the Pi, builder and BeagleBone frames. The chip had no
+computer installation slot. The verified USB session replaced the matching
+ESP32-C6 network announcement without duplicating its runtime.
+
+One search showed the BeagleBone Black on USB networking and the ESP32-C6
+on USB serial. Dismissing the results left the project unchanged. Keeping the
+BeagleBone created a separate host before the SSH install. The controller bar
+downloaded and started its test program. After reload, the same view showed
+six running programs across the Pi, builder, BeagleBone and ESP32-C6.
+The ESP32-C6 reported its GPIO driver and lacked per-connection telemetry.
+The live run exercised Mesh, Modbus TCP with a software meter, MQTT with a
+local Mosquitto broker and each link's loss or recovery where tested. Losing
+one forwarded control port left the other builder program reachable. The test
+installation was removed. No chip firmware or physical outputs were changed.
+Owner review is pending. The CAN safe-state checkpoint below remains open.
+
 **10 December 2026 (lead): the CAN safe state on a computer and on a chip (Rust-logic checklist
 G603).** Specification 11 §6.5 now has the safe state of a stop or a fault send a frame of every `can`
 transmit at once, and keep the safe frames at their periods while the resource stays stopped or faulted, on

@@ -15,6 +15,7 @@ export interface ManagedRuntime {
   /** The runtime's name in the sidebar and the canvas: `<name> (this computer)`. */
   readonly label: string;
   readonly controlEndpoint: string;
+  readonly liveControlEndpoint?: string;
   readonly state: ManagedRuntimeState;
   readonly projectPath?: string;
   readonly logPath?: string;

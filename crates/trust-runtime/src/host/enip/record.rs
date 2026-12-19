@@ -73,6 +73,11 @@ impl Recorder {
         self.slot = slot;
     }
 
+    /// The destination of the last message, absent until the first attempt.
+    pub(super) fn peer(&self) -> Option<String> {
+        (!self.peer.is_empty()).then(|| self.peer.clone())
+    }
+
     /// A session opened at `now`; after failed attempts, their number and how long the link was
     /// down.
     pub fn connected(&mut self, session: u32, attempts: u32, down_ms: Option<u64>, now: Instant) {

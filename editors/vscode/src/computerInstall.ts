@@ -67,13 +67,14 @@ export function registerComputerInstall(context: vscode.ExtensionContext): void 
  * operation under a progress notification and shows how it ended. Dismissing any question ends the command before
  * the operation starts.
  */
-async function runComputerCommand(
+export async function runComputerCommand(
   context: vscode.ExtensionContext,
   operation: Operation,
-  argument: unknown
+  argument: unknown,
+  onInstalled?: (endpoint: string) => Promise<void>
 ): Promise<void> {
   const binary = getBinaryPath(context, "trust-runtime", "runtime.cli.path");
-  const computer = givenComputer(argument) ?? (await pickComputer(binary));
+  const computer = givenComputer(argument) ?? (await pickComputer(binary))?.ssh;
   if (computer === undefined) {
     return;
   }
@@ -122,7 +123,7 @@ async function runComputerCommand(
     },
     (progress) => runOperation(binary, args, (message) => progress.report({ message }))
   );
-  await presentEnd(ended);
+  await presentEnd(ended, onInstalled);
 }
 
 /** The computer that a command was given, `{ ssh }` as the `params` of a computer find hold it. */
@@ -216,14 +217,14 @@ function runOperation(
 }
 
 /** Shows how the operation ended, in the words of the command. */
-async function presentEnd(ended: Ended): Promise<void> {
+async function presentEnd(ended: Ended, onInstalled?: (endpoint: string) => Promise<void>): Promise<void> {
   if (ended.kind === "failure") {
     void vscode.window.showErrorMessage(ended.message);
     return;
   }
   const { line } = ended;
   if (line.result === "installed") {
-    await presentInstalled(line);
+    await presentInstalled(line, onInstalled);
   } else if (line.result === "failed") {
     void vscode.window.showErrorMessage(words(line.error));
   } else {
@@ -235,7 +236,7 @@ async function presentEnd(ended: Ended): Promise<void> {
  * An install's end: the token is stored for the runtime's endpoint, which joins the fleet by `add_host`'s rule, and the
  * result's text offers Devices & Connections.
  */
-async function presentInstalled(line: Record<string, unknown>): Promise<void> {
+async function presentInstalled(line: Record<string, unknown>, onInstalled?: (endpoint: string) => Promise<void>): Promise<void> {
   const endpoint = words(line.endpoint);
   const token = words(line.token);
   if (endpoint !== "") {
@@ -244,6 +245,7 @@ async function presentInstalled(line: Record<string, unknown>): Promise<void> {
       await setControlAuthToken(endpoint, token);
     }
     try {
+      await onInstalled?.(endpoint);
       void presentCanvasReply(await joinFleet(endpoint, true));
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);

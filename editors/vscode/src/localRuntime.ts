@@ -5,6 +5,7 @@ import { getBinaryPath } from "./binary";
 import type { ManagedLifecycleResult, ManagedRuntime } from "./localRuntimeModel";
 import { projectRequest } from "./projectRequest";
 import { resolveProjectControlEndpoint } from "./projectControlEndpoint";
+import { ensureToolchain } from "./toolchain";
 import { setControlAuthToken } from "./runtimeAuth";
 
 // §0.6.1 / Phase 9 — managed local runtimes: fleet.toml runtime projects on THIS computer whose process
@@ -124,10 +125,15 @@ async function lifecycle(
   return { ...outcome, ok: success };
 }
 
-export function startManagedRuntime(
+export async function startManagedRuntime(
   context: vscode.ExtensionContext,
   name: string
 ): Promise<ManagedLifecycleResult> {
+  // Fleet start builds a native program as well. A fresh profile has no
+  // toolchain until the first launch, whichever Start the user chooses.
+  if (!(await ensureToolchain(context))) {
+    return { ok: false, message: "Install the truST toolchain before starting this runtime." };
+  }
   return lifecycle(context, "start", name);
 }
 

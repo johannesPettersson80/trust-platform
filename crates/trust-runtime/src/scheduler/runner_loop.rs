@@ -1157,6 +1157,13 @@ fn apply_resource_command(runtime: &mut CompiledRuntime, command: ResourceComman
         ResourceCommand::OpcUaClientStatus { respond_to } => {
             let _ = respond_to.send(runtime.opcua_client_status_report());
         }
+        ResourceCommand::FleetClientStatus { respond_to } => {
+            let _ = respond_to.send(FleetClientStatus {
+                ads: runtime.ads_status_report(),
+                opcua: runtime.opcua_client_status_report(),
+                industrial: runtime.industrial_links(),
+            });
+        }
         ResourceCommand::ActiveAdsDevice {
             target,
             local,

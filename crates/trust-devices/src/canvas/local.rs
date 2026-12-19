@@ -5,6 +5,8 @@
 //! simulator, the faults of a start failure and of a refused form, and the banner and summary of
 //! the canvas.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -19,16 +21,6 @@ use crate::topology::{
     SIMULATOR_FALLBACK_ID,
 };
 
-/// The protocols of the drawn simulator's connections; the add form's draft is one of them, else
-/// simulated I/O.
-const LOCAL_PROTOCOLS: [&str; 6] = [
-    "simulated",
-    "loopback",
-    "modbus_tcp",
-    "mqtt",
-    "ethercat",
-    "gpio",
-];
 /// The kind of failure that only says the runtime answered with its debugging disabled: its node
 /// keeps its own health (specification 25 §5.1).
 const DEBUG_DISABLED: &str = "debug_disabled";
@@ -77,6 +69,10 @@ pub struct CanvasManaged {
     pub control_endpoint: String,
     /// `running`, `stopped`, `starting`, `stopping`, or anything else for an unknown state.
     pub state: String,
+    /// Local project directory from the managed runtime registry, never from a network report.
+    pub project_dir: Option<PathBuf>,
+    /// This program's configured topology, read from that directory.
+    pub project: Option<Value>,
 }
 
 /// The extension's session.
@@ -254,6 +250,7 @@ pub(super) fn add_setup_devices(
                 format!("{DRAFT_PREFIX}{protocol}"),
                 protocol,
                 name,
+                "draft",
                 "pending",
                 texts::DRAFT_SETUP,
             ));
@@ -266,6 +263,7 @@ pub(super) fn add_setup_devices(
             FIRST_RUN_DEVICE_ID.to_owned(),
             "simulated",
             texts::FIRST_RUN_DEVICE.to_owned(),
+            "owned_driver",
             if connected { "connected" } else { "pending" },
             if connected {
                 texts::CONNECTED
@@ -411,14 +409,15 @@ pub(super) fn summary(fleet: &CanvasFleet, simulator_drawn: bool, simulator: &Si
     fleet.summary.clone()
 }
 
-/// A protocol of the drawn simulator's connections: `protocol` trimmed, `-` as `_`, in lower case,
-/// when it is one, else simulated I/O.
-fn local_protocol(protocol: &str) -> &'static str {
-    let normalized = protocol.trim().replace('-', "_").to_lowercase();
-    LOCAL_PROTOCOLS
-        .into_iter()
-        .find(|known| *known == normalized)
-        .unwrap_or("simulated")
+/// Use the driver's canonical protocol for aliases. Keep the exact catalog ID for every
+/// other connection, including services, peers and protocols added by a newer runtime.
+fn local_protocol(protocol: &str) -> &str {
+    let protocol = protocol.trim();
+    if protocol.is_empty() {
+        "simulated"
+    } else {
+        trust_runtime::io::link_protocol(protocol).unwrap_or(protocol)
+    }
 }
 
 /// The title that the catalog gives `protocol`.
@@ -437,6 +436,7 @@ fn local_endpoint(
     id: String,
     protocol: &str,
     name: String,
+    role: &str,
     health: &str,
     detail: &str,
 ) -> Endpoint {
@@ -446,7 +446,7 @@ fn local_endpoint(
         protocol: protocol.to_owned(),
         name,
         address: None,
-        role: Some("owned_driver".to_owned()),
+        role: Some(role.to_owned()),
         health: health.to_owned(),
         detail: detail.to_owned(),
         live: None,

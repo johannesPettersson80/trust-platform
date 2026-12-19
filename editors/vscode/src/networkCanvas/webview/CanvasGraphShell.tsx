@@ -13,12 +13,16 @@ import {
 } from "@xyflow/react";
 
 import { CasedEdge } from "./CasedEdge";
+import { ControlBadge, ControlRoutes } from "./ControlRoutes";
 import { EditModeContext, type EditModeValue } from "./editMode";
+import { wireBounds } from "./layout";
 import { nodeTypes } from "./nodes";
 import { t, tint } from "./theme";
+import { canvasFitOptions } from "./useCanvasViewport";
 import type { NCGraph } from "./types";
 
 const edgeTypes = { cased: CasedEdge };
+const canvasNodeTypes = { ...nodeTypes, control: ControlBadge };
 
 interface CanvasGraphShellProps {
   flowWrapRef: React.RefObject<HTMLDivElement | null>;
@@ -56,11 +60,16 @@ export function CanvasGraphShell({
   onSelectNode,
   post,
 }: CanvasGraphShellProps) {
+  const flowNodes = React.useMemo(() => {
+    const bounds = wireBounds(nodes, edges);
+    return bounds ? [...nodes, bounds] : nodes;
+  }, [nodes, edges]);
+  const showKey = edges.length > 0 || nodes.some((node) => node.type === "control");
   return (
     <div ref={flowWrapRef} style={{ position: "relative", flex: 1, minWidth: 0 }}>
       <EditModeContext.Provider value={editMode}>
         <ReactFlow
-          nodes={nodes}
+          nodes={flowNodes}
           edges={edges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
@@ -68,16 +77,17 @@ export function CanvasGraphShell({
           onDrop={onDrop}
           onDragOver={onDragOver}
           onNodeContextMenu={onNodeContextMenu}
-          nodeTypes={nodeTypes}
+          nodeTypes={canvasNodeTypes}
           edgeTypes={edgeTypes}
           minZoom={0.2}
           maxZoom={1.75}
           style={{ width: "100%", height: "100%" }}
           proOptions={{ hideAttribution: true }}
-          onNodeClick={(_, node) => onSelectNode(node)}
+          onNodeClick={(_, node) => { if (node.type !== "control") onSelectNode(node); }}
         >
           <Background variant={BackgroundVariant.Dots} gap={26} size={1} color="var(--trust-grid-line)" />
-          <Controls showInteractive={false} />
+          <ControlRoutes nodes={nodes} />
+          <Controls showInteractive={false} fitViewOptions={canvasFitOptions(nodes.length, Boolean(graph.banner))} />
         </ReactFlow>
       </EditModeContext.Provider>
 
@@ -154,7 +164,19 @@ export function CanvasGraphShell({
         </div>
       )}
 
-      {graph.summary && <div className="trust-canvas-summary">{graph.summary}</div>}
+      {(graph.summary || showKey) && (
+        <div className="trust-canvas-summary" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 16px" }}>
+          {graph.summary && <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{graph.summary}</span>}
+          {showKey && (
+            <span role="group" aria-label="Connection key" style={{ display: "inline-flex", alignItems: "center", gap: 6, color: t.textMuted }}>
+              <span aria-label="Solid" role="img" style={{ width: 20, borderTop: "2px solid" }} />
+              Established
+              <span aria-label="Dashed" role="img" style={{ marginLeft: 6, width: 20, borderTop: "2px dashed" }} />
+              Unconfirmed or partial
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

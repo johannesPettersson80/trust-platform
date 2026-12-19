@@ -15,15 +15,6 @@ export interface NetworkCanvasStep {
   readonly label: string;
 }
 
-/** The protocols of the drawn simulator's connections, which the add flow's form can set up. */
-export type NetworkCanvasProtocolId =
-  | "modbus_tcp"
-  | "mqtt"
-  | "ethercat"
-  | "gpio"
-  | "simulated"
-  | "loopback";
-
 export const NETWORK_CANVAS_STEPS: readonly NetworkCanvasStep[] = [
   { id: "welcome", label: "Welcome" },
   { id: "runtime_live", label: "Runtime live" },
@@ -35,15 +26,6 @@ export const NETWORK_CANVAS_STEPS: readonly NetworkCanvasStep[] = [
 const STAGE_ORDER: readonly NetworkCanvasStage[] = NETWORK_CANVAS_STEPS.map(
   (step) => step.id
 );
-
-export const NETWORK_CANVAS_IO_PROTOCOLS: readonly NetworkCanvasProtocolId[] = [
-  "simulated",
-  "loopback",
-  "modbus_tcp",
-  "mqtt",
-  "ethercat",
-  "gpio",
-];
 
 export function nextNetworkCanvasStage(
   stage: NetworkCanvasStage

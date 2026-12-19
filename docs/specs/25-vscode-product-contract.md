@@ -82,7 +82,7 @@ package, or end-to-end evidence.
 
 ## 2. Discover
 
-- `Search` runs one search (specification 11, "One search, device identity,
+- `Search for devices` runs one search (specification 11, "One search, device identity,
   and presence") over every source its origin can run. Each source shows
   `searching`, `{n} found`, `timed out`, or `skipped` with its reason, using the
   reason texts below. `Scan from` chooses this computer or a runtime. The
@@ -1079,6 +1079,12 @@ README that passes fails the check until it is taken off the list.
   online mode for a target without one (the Simulator, a stopped managed
   runtime). Selecting opens no session. When the previous session does not end,
   the selection stays as it was and a warning says why.
+- A managed local runtime and its stored control address are one Target
+  entry. Selecting its address resolves to the same managed runtime, including
+  its lifecycle and project. A stopped managed runtime retains its name.
+  If the project on disk is shown separately from a managed runtime, it
+  cannot inherit the managed endpoint or state, even while that runtime is
+  stopped. A discovery-only host shows `Discovered` until reached directly.
 - Stop or Disconnect while the extension holds no session leaves a runtime it
   is connected to by turning the control endpoint off
   (`runtime.controlEndpointEnabled` false, `Runtime endpoint disabled.`); with
@@ -1097,12 +1103,111 @@ README that passes fails the check until it is taken off the list.
 
 ### 5.2 Setup tasks and stable panes
 
-- The setup wizard offers Connect existing and local managed runtime in v1,
-  `Install truST runtime` (`Install on another computer over SSH.`), which runs
-  the install over SSH below, and `Install truST on a chip` for every chip of
-  truST's chip files (§5.12). Docker remains visible but unavailable with its
-  reason, and shows its detail `Run the runtime as a container.`. Wording is
-  generic to another computer/controller and avoids IPC-only jargon.
+**Add a host before its runtime** (owner, 19 December 2026, Devices & Connections).
+
+- One primary action, `Search for devices`, starts discovery in a click (§2).
+  Show the results **on the canvas automatically** as temporary cards, clearly
+  separated from saved equipment. Keep the existing layout and connections
+  visible. Each card names the device, its address or port, and how it was
+  found. Show the real transport where known (USB, Ethernet, Wi-Fi), or
+  Network when the medium is unknown. Show all discovered protocols together.
+  A computer can have a USB network connection. If its runtime is also
+  discovered, keep the computer’s name on the card and identify the runtime
+  separately. A serial port alone proves
+  neither a running controller nor communication. Never invent a link.
+- The user chooses which discoveries to keep. A computer offers `Add host`,
+  a runtime or USB serial port opens confirmation with its endpoint filled in,
+  and a service opens the appropriate connection form for its explicit owner.
+  Mark existing items, allow discovery to be dismissed and repeated, and
+  remove merged duplicates. Searching, dismissing and cancelling do not write
+  to a project, open a serial port, install software or create any targets.
+  Preserve advanced search by origin and the explicit fieldbus confirmations
+  of §2. `Edit` also allows adding a computer by address without discovery.
+- Choosing `Add host` adds that computer to this workspace as a separate host
+  beside `This computer`, even with zero runtimes. Searching or cancelling adds
+  nothing. Adding a host neither signs in nor installs software. It creates no
+  runtime, control endpoint, target, link or evidence of connectivity. Keep the
+  host across refresh and reopening. Repeating the addition does not duplicate it.
+- **Existing runtimes appear automatically** (owner correction, 19 December
+  2026). Opening the canvas, returning to it and refreshing its inventory show
+  each computer with all its existing programs, including stopped managed
+  runtimes, configured controllers and runtime reports. A computer can have
+  zero, one or many children. Include runtime announcements automatically
+  without requiring Edit, a manual search, a saved target or opening a port.
+  Show announced runtimes as discovered until verified. Reconcile them with
+  known programs by stable identity or unambiguous endpoint (§5.6).
+  Displaying an announcement never saves a device, signs in, opens a control
+  session or claims a working link. The operator chooses what to keep.
+- **Manual additions use empty slots**. Normal view shows the equipment
+  and connections. Keep setup controls and placeholders out of computer
+  headers. There is no permanent Add runtime or Connect existing runtime
+  button. In Edit, restore the empty dashed slot with a plus beside a
+  computer's existing runtimes or in the first position of an empty host.
+  Use the same visual treatment at the workspace, connection and signal
+  positions (§5.14). The plus is the action. Its accessible name and tooltip
+  identify the position. Done hides the slots without changing the inventory.
+- On this computer the runtime slot opens local creation, names its
+  destination and explains how to start the created runtime. On an added
+  computer the slot opens the menu for that computer only. Never direct
+  local creation to a chip or remote host.
+  An explicitly managed runtime uses the name in the local fleet even when
+  its stopped control address also appears in the workspace. Its stopped
+  state offers Start without a connection warning. Start from the canvas
+  or controller bar prepares the same toolchain as the simulator (§5.10,
+  specification 44 §4.6) before launching the managed program.
+- If a runtime does not advertise an address, its operator can still enter
+  an address or choose a USB port from the appropriate Edit slot.
+  Listing ports only reads the local device inventory. It must not open a
+  port or imply that a controller runs there. Choosing a port fills the
+  address. Only the user's confirmation adds the endpoint.
+- An inspector identifies the owner of the selected connection and keeps
+  the selected item legible. Make the distinction between an active link
+  and a configured link clear without relying on colour. The canvas labels
+  the control routes separately from Mesh and other program traffic.
+- Show how this computer reaches other hosts. Draw a labelled control
+  connection between the local frame and the appropriate remote frame for
+  the runtime control addresses used by the editor. Show the transport
+  (for example USB serial, TCP or TLS) and whether the runtime answered.
+  Distinguish forwarded addresses assigned to another computer. If several
+  runtimes share a route, show partial availability when only some answer.
+  A saved SSH address alone supplies no control connection. Keep a known
+  failed route visibly distinct from an answering one. Do not infer a
+  physical medium from an IP address. Keep these connections distinct
+  from program traffic, mesh membership, cloud policies and field wiring.
+  The ends, transport and state must be understandable without hovering,
+  opening an inspector or consulting a manual. This applies in both modes.
+- On an added computer, installing
+  from that host uses its own SSH address and port and asks for sign-in and
+  the runtime name there. Never ask the user to select the computer again,
+  silently target another computer, or offer a local process as a remote install.
+  A cancellation or failure leaves the added host available for another attempt.
+  The standalone commands below still work.
+  The saved computer’s Edit slot offers `Connect existing runtime`. The
+  runtime address can be a forwarded control endpoint. Its explicit association
+  with this host takes precedence over guessing from its address.
+- The installed runtime joins the host on which the operation began. A second
+  runtime on the same host is a separate child. Retain the host's identity,
+  including when the runtime reports its own topology. Distinguish computers
+  by address and reported identity, never by display name alone. An ambiguous
+  match cannot move a runtime. Preserve chip, local, managed and previously
+  configured runtimes, their states, and the owners and ends of every connection
+  (§§5.5–5.6). The host name, address, runtime membership, and connection
+  endpoints must be legible together. Show only links supported by evidence.
+- The canvas must represent every supported kind of hardware, runtime and
+  simulator, every available communication protocol and I/O driver (including
+  GPIO), and the mesh and cloud systems and relationships that the runtime
+  reports. Use the protocol names in specification 42 §2 for driver and
+  program links. Distinguish the reported EtherNet/IP cyclic and message
+  links (specification 50), Siemens S7 (51) and MQTT with Sparkplug B (32).
+  Preserve the reported kind, owner, identity, status and connections
+  for hardware the editor has no special illustration for. Show unavailable or
+  unknown status honestly. A rendered example does not prove a live connection.
+- Rust validates and reconciles workspace host identities, installation targets
+  and membership. Keep credentials out of the host list. The webview displays
+  the result and forwards the selected identity.
+
+- Manual setup uses the contextual actions in §5.14, including installing
+  truST on a chip from the supported chip files (§5.12).
 - **Install over SSH** (specification 34 TARGET-11; owner, 16 December 2026:
   "We need sidebar and ssh in the release"). The commands
   `truST: Install truST on a Computer over SSH…`,
@@ -1113,10 +1218,11 @@ README that passes fails the check until it is taken off the list.
   - The computer is chosen in a quick pick that lists the computers that
     `trust-runtime discover --only computer --json` finds, as they are found:
     each with its name, its address and its SSH server's identification line,
-    and the first item `Enter an address…`, which asks for the computer's
+    and `Enter an address…`, which asks for the computer's
     address, with `:<port>` when SSH listens on another port than 22. A command
     given a computer (`{"ssh": "<address>:<port>"}`, the `params` of a computer
-    find) asks no quick pick.
+    find) asks no quick pick. On the canvas show named computers before the
+    manual entry, with a clear message when the search is still running or empty.
   - Then the user name on that computer, proposing the one used last, and for an
     install the runtime's name, where an empty answer keeps the command's
     default. Dismissing any of them ends the command before it starts.
@@ -1137,15 +1243,21 @@ README that passes fails the check until it is taken off the list.
     first asks in a modal dialog whether the computer's projects go too
     (`Remove truST` or `Remove truST and its projects`) and ends with its
     `text`. A failure shows its `error` (17 December 2026, G758).
-- Setup slots read `Set up runtime`, `Add connection`, and `Add host`. Add host
-  occupies the host body row without overlapping header/setup slots.
-- Runtime setup uses shared inspector/header/section/button/help chrome and the
-  breadcrumb `Devices & Connections / Runtime setup`.
+- The workspace slot opens the device menu. A host slot adds a runtime
+  there. A runtime slot adds a connection there. The empty cells sit beside
+  their siblings in the body of the corresponding frame, clear of the
+  header, links and each other. Keep these positions in dense layouts too.
+- Setup uses shared inspector, header, section, button and help roles. The
+  workspace menu is labelled `Workspace`. A chip install requires a supported
+  USB target, release firmware folder and explicit confirmation naming the
+  chip and port. The installer verifies the chip before programming it
+  (specification 34 TARGET-04). A search never starts installation.
 - Connect-existing uses shared chrome, password-masked optional token input,
-  plain `Runtime address` host:port guidance, a Discover recovery hint, and
-  `Add runtime`. Host:port normalizes to a control endpoint; a `tcp://`,
-  `tls://` or `unix://` endpoint is kept as typed. Any other text is no control endpoint:
-  it is refused with the address help and is not added to the fleet
+  plain `Runtime address` guidance, a search hint, and `Connect runtime`. Host:port normalizes to a control endpoint; a `tcp://`,
+  `tls://` or `unix://` endpoint is kept as typed. A `serial://` endpoint
+  follows the runtime client's serial port rules (specification 11 §6.8.1).
+  Requests on one serial line must not interleave. Invalid input
+  is refused with the address help and is not added to the fleet
   (26 October 2026; the canvas used to add such text as an endpoint). An
   endpoint already in the fleet is not added twice. A runtime that the canvas
   creates joins the fleet by the same rule: Rust's `add_host` answers the
@@ -1180,8 +1292,8 @@ README that passes fails the check until it is taken off the list.
   and Adopt success return to a clean graph without edit placeholders. The
   webview content MUST NOT repeat the `Devices & Connections` page title that
   is already present in the VS Code tab.
-- `+ Add` is a first-class toolbar action and is named by empty runtime
-  guidance. Hidden Edit mode is not a prerequisite.
+- Empty equipment guides the user to `Search for devices` or to the
+  applicable `+` in Edit. There is no global Add action.
 - Endpoint removal is a two-step action with explanatory confirmation and
   Cancel.
 - Identical topology or schema refreshes MUST NOT erase an in-progress edit.
@@ -1196,8 +1308,7 @@ README that passes fails the check until it is taken off the list.
 
 - Add, edit, node-summary, and protocol panes use shared inspector, section,
   field, input, button, and message chrome.
-- Picker taxonomy is: `Add device, connection, or simulated plant`,
-  `Discover devices and runtimes`, `Devices and I/O`,
+- The `Add connection` picker shows the applicable groups `Devices and I/O`,
   `Read tags from another PLC or server`, `Share truST values`,
   `Send and receive messages`, `Simulation`, and `Advanced integrations`.
 - Schema `json_array` fields use list editors and serialize to arrays. Boolean
@@ -1205,7 +1316,7 @@ README that passes fails the check until it is taken off the list.
   globals use product language, and secret help states saved secrets are not
   shown.
 - Browse access labels spell out `read/write` and `read-only`.
-- Add/write actions remain visible but neutral-disabled with a reason when
+- Inside forms, Add/write actions remain visible but neutral-disabled when
   there is no valid selection or a browse/route error blocks the operation.
 - ADS route recovery stays inline in Browse, offers `Create route`, and
   explains TwinCAT administrator/manual PowerShell requirements without
@@ -1290,11 +1401,13 @@ README that passes fails the check until it is taken off the list.
   `tcp-only` MUST NOT be shown. Signal summaries report good points separately
   and combine degraded and unavailable points as `<N> need attention`, for
   example `1 good, 2 need attention`.
-- A reachable local host is headed `This computer`; a reachable remote host is
-  headed `Computer <IP>`. The local host is the host whose ID this computer's
+- A host saved by §5.2 shows its name and address together, including while
+  it holds no runtime. An empty host shows `No runtime` without claiming reachability.
+  A reachable local host is headed `This computer`. Other reachable remote hosts
+  are headed `Computer <IP>`. The local host is the host whose ID this computer's
   runtimes report (specification 11), else the host of the project's
   configuration, which is read on this computer, else the host that the
-  simulator reports. A remote host is headed by its first address that is not
+  simulator reports. An unnamed remote host is headed by its first address that is not
   a loopback address, and `Computer <host name>` when it reports none. The raw
   hostname remains supporting detail. An unreachable configured peer keeps its
   configured label and MUST NOT be relabelled `This computer`.
@@ -1369,6 +1482,16 @@ README that passes fails the check until it is taken off the list.
   stopped copy of it on this computer, and the board's connections had no
   parameters from the project's files, so that a Save of one, while the board
   ran other settings, was refused as a changed connection.)
+- A runtime that answers directly and appears in a sibling's discovery
+  report is one runtime. Reconcile discovery with the answering instance
+  using its stable ID. A matching display name or resource name alone
+  never establishes ownership. An unrelated discovered runtime must not
+  gain local Start, Stop or Run target. Discovery alone does not establish
+  a working control connection.
+- When the answering resource differs from the configuration on disk,
+  the separate project card must be clearly identified as a configuration.
+  It cannot borrow the running state, control address, commands, cycle time
+  or run target of the answering program. Preserve the project's connections.
 - Each runtime's connector reports attach to the endpoints of that runtime's
   report with the same protocol; an ADS report of a supervisory server describes
   `ads_server`, and an OPC UA report of a supervisory client describes
@@ -1392,6 +1515,13 @@ README that passes fails the check until it is taken off the list.
   missing-token and rejected-token recovery text. A reachable peer uses its
   real topology instead of a synthetic node, and a target without an endpoint
   produces no peer node.
+- A reachable runtime that answers `status` but reports `unsupported request`
+  for `fleet.topology` stays visible. Show the reported platform, program state,
+  cycle, control address and I/O drivers on that runtime. Mark the missing
+  topology in context. Driver health alone does not prove a field connection.
+  Never invent links, parameters or connection actions from that answer.
+  A full report replaces this view. Other failed or invalid answers retain
+  their error. The same rules apply to the selected target and other runtimes.
 - Synthetic authentication-error nodes retain their control endpoint for
   inspector actions. Peer topology failure remains an inline error while the
   local view stays visible.
@@ -1431,6 +1561,10 @@ README that passes fails the check until it is taken off the list.
   renders it solid; every other status, including an unrecognized future
   status, fails closed and renders dashed. A proven link expresses health
   through its distinct status tone and detail.
+- A mesh peer link joins a mesh endpoint to a peer. A truST Cloud policy
+  starting at a runtime remains a separate link even when it uses mesh
+  transport. It cannot change the mesh fabric's status. Rust supplies
+  the fabric, its membership and each link's evidence to both views.
 - A mesh fabric remains draft and dashed unless every peer has an established
   `connected`, `degraded`, or `error` status. Every other peer status,
   including an unrecognized future status, fails closed as unproven. A
@@ -1469,8 +1603,8 @@ README that passes fails the check until it is taken off the list.
 - `Expose selected` of a server's `Choose globals` and `Add channels` of an
   EtherCAT bus's `Browse channels` change the connection whose pane they came
   from, as its inspector's form does (§5.9). The canvas writes them into the
-  open project's files, so a connection of another runtime than the open
-  project's own is refused with the reason, and nothing is written. Expose
+  connection owner's project files. If that project cannot be identified,
+  explain why and leave every project unchanged. Expose
   adds the chosen globals, each without its `global.` prefix, to the server's
   lists with `comm.apply` `expose`
   (specification 11, "Communication apply mutation and security"): the
@@ -1514,8 +1648,8 @@ README that passes fails the check until it is taken off the list.
   target. The pane of a SubDevice that a search found lists the bus of the
   project's files on that SubDevice's adapter, the bus that its `Add channels`
   writes. Where the pane has no such bus, it lists nothing and says why: in the
-  words of `Add channels` for a bus of another runtime than the open project's
-  own, for a node that names no `io.toml` instance, for a bus or SubDevice
+  words of `Add channels` for a bus without an identified owning project,
+  for a node that names no `io.toml` instance, for a bus or SubDevice
   without settings or adapter, and for an adapter on which the project's files
   configure no bus, or several; with the reason when no project folder is open
   or the project's files cannot be read. The canvas asks for the browse that a
@@ -1534,6 +1668,34 @@ README that passes fails the check until it is taken off the list.
   channels` listed nothing, and a browse that names no bus lists the first.)
 
 ### 5.9 Forms and add-picker taxonomy
+
+- Each runtime owns its connection actions independently of which program
+  is selected for Run or debugging. In Edit, show an empty connection slot
+  on every runtime that can take additions, including several on the same
+  computer at once. Choosing that slot must leave the run target, existing
+  session and all other programs unchanged. Show the computer and program
+  in the menu and form. Adding from a connection uses its parent runtime.
+- Use each runtime's own reported communication schema or its matching
+  project's offline schema. A managed program has its own project even
+  when stopped. Show its saved connections again on refresh and reopening.
+  Do not borrow the selected controller’s catalog, project, simulation
+  service or credentials for another program. If configuration cannot be
+  read, explain why on that program in Edit. A status report alone proves
+  neither configuration support nor a successful connection.
+- Rust binds the menu, form and actions to that runtime and its connections.
+  Save, Enable, Disable, Remove, tag imports, channel changes and simulated
+  plants use the owning project. Only offer project writes when the
+  project is known. A live controller without a local project can still
+  accept its own supported Test and Apply operations. Name the live
+  destination and keep applying to a controller distinct from saving to disk.
+  Recheck the destination and supported actions on submission. A missing,
+  ambiguous or changed owner, project, endpoint or withdrawn capability
+  must never redirect a command. Keep unrelated programs untouched and
+  tell the user how to recover.
+- Changing between the inspector, connection picker, Filter, Discover, runtime
+  setup and Edit must expose the requested controls. A focused item remains
+  legible when the drawer opens. Show whose connection is being inspected.
+  A failed connection entry retains the typed address for correction.
 
 - Editing a rejected add form hides only its stale apply fault; unrelated
   live faults remain visible.
@@ -1556,10 +1718,10 @@ README that passes fails the check until it is taken off the list.
 - Runtime discovery is a separate action, not a protocol card. Empty picker
   groups are omitted. Unknown protocols are never dropped and appear last in
   an advanced `Other choices` group.
-- The canonical nonempty group order is `Runtimes` (§5.14), `Devices and I/O`,
+- The connection menu shows applicable groups from `Simulation`, `Devices and I/O`,
   `Read tags from another PLC or server`, `Share truST values`,
   `Send and receive messages`, and `Advanced integrations`. Entry titles,
-  badges, and purposes stay as listed here; new entries (chips, `Modbus RTU`,
+  badges, and purposes stay as listed here. New entries (`Modbus RTU`,
   an EtherCAT device from its ESI file) are added beside them, never in their
   place. Picker and form texts both come from the Rust catalog.
 - The add form's Save and `Apply to running runtime` apply `add` to a protocol
@@ -1660,11 +1822,9 @@ README that passes fails the check until it is taken off the list.
   it is given, it counts as one (specification 11, communication apply
   mutation and security). (14 December 2026, checklist G580: such a form could
   not be applied at a runtime on another computer.)
-- The form writes into the open project's files and applies at its run target,
-  so it changes only a connection of the open project's own runtime: the
-  project's configured runtime, the simulator that runs the project, or the
-  runtime that answered at the project's control endpoint. A connection of
-  another runtime, a node that names no configured `io.toml` instance, and
+- The form writes into its owner's project and applies at that owner's
+  control endpoint. A connection of a different owner from the one named
+  in the form, a node that needs but lacks a configured `io.toml` instance, and
   Remove or Disable of a connection that is not saved yet are refused with the
   reason, and nothing is written or sent.
 - The OPC UA server's form shows of a login that the project's files save for
@@ -1757,8 +1917,7 @@ tomake sure we dont loose any information".
 - The panel keeps its tab title `Devices & Connections`; Live Values chooses
   its column by that title (§4.1).
 - A toolbar runs across the top: the project name; search with `Clear search`;
-  `Filter`; the issues button; a `Topology`/`List` switch; `Discover`;
-  `+ Add`; and `Edit`/`Done`. The `truST` wordmark is not repeated.
+  `Filter`; the issues button; a `Topology`/`List` switch; `Search for devices`; and `Edit`/`Done`. The `truST` wordmark is not repeated.
 - The project name lists the truST projects of the workspace; choosing one
   shows that project. Rust uses the chosen project for the topology, the
   configuration, and the runtimes this computer manages, so they can no longer
@@ -1771,7 +1930,7 @@ tomake sure we dont loose any information".
   writes under the chosen project, not under the first workspace folder.
 - Search covers computers, runtimes, connections, links, devices, signals, and
   issues, with one dimming rule decided in Rust (§5.5); its placeholder is
-  `Search devices, connections, signals, issues`. Ignoring case, an item
+  `Find on canvas`. Ignoring case, an item
   matches when its cells in `List` (§5.14) other than its kind, the texts of
   its issues, or, for a connection or a device, its inspector rows (its
   settings and signals) contain the search; a connection also matches by its
@@ -1836,9 +1995,10 @@ is specific to boards.
 - Every host, a computer or a chip, can hold several runtimes (owner, 17
   October 2026: "every host shall be able to have several runtimes"). Its
   frame holds all of them side by side; nothing in the panel assumes one
-  runtime per host, and the `Runtimes` group of `+ Add` (§5.14) offers another
-  runtime on any host shown (specification 34 ARCH-15).
-- A computer frame is headed `This computer` or `Computer <IP>` (§5.5), or the
+  runtime per host, and host actions (§5.14) offer another
+  runtime at its destination (specification 34 ARCH-15).
+- A computer frame shows its name and address (§5.2), `This computer` or
+  `Computer <IP>` (§5.5), or the
   chip name and address for a chip, and shows the platform (board, operating
   system and architecture, or chip) and a `Reachable`/`Unreachable` pill. Its
   inspector shows the address, state, runtimes, connections, host name, board,
@@ -1866,8 +2026,7 @@ is specific to boards.
   `Degraded`. Only a running runtime is green, and a state that nothing proves
   yet is drawn dashed. A local control socket's path is never shown as its
   address.
-  A card without connections shows `No devices yet` with the `+ Add` and
-  `Discover` hint, on the simulator and on a runtime that answers and runs; a
+  A card without connections shows `No devices yet` with the search and Edit hint, on the simulator and on a runtime that answers and runs; a
   stopped runtime may have connections that it shows once it runs.
 - The runtime inspector starts with its actions: the lifecycle action of §5.1
   (a runtime that the extension does not launch offers `Connect`/`Disconnect`
@@ -1936,7 +2095,8 @@ is specific to boards.
   `Connect`, and a chip whose truST is not confirmed offers `Connect` and
   `Install truST`; `Connect` connects at `usb://<serial number>`, and it stays
   disabled, with its reason, for a device without a serial number and while
-  this version of truST cannot connect over USB. A runtime that the panel
+  USB control is unavailable. A verified USB serial port can instead open
+  the serial confirmation of §5.2. A runtime that the panel
   shows offers `Show`: the runtime the panel reaches at that `usb://`
   endpoint, or the one whose runtime ID the device carries. The item then
   names that runtime and the network address where it is also reachable: the
@@ -2088,31 +2248,31 @@ is specific to boards.
 
 ### 5.14 Add, Discover, issues, and the list
 
-- `+ Add` opens one dialog. It adds to the selected runtime, else to the
-  Simulator, else to the first runtime shown; opened from a runtime's menu or
-  its `Add connection` slot, it adds to that runtime. Its catalog always comes
-  from Rust, from the runtime when one serves it and otherwise from
-  `trust-runtime comm schema`, so it works before anything runs; a runtime
-  whose catalog predates the picker words of specification 11 gets the words
-  of the same protocol from the tool's own catalog. `Catalog unavailable` is
-  reserved for a missing `trust-runtime`. The groups are §5.9's, preceded by
-  `Runtimes`: `Computer`
-  with `Connect existing runtime` and `Run a runtime on this computer`
-  (`Install over SSH` and `Run in Docker` stay visible as later: until this
-  panel replaces the canvas, the install over SSH of §5.2 runs from the
-  canvas's setup wizard and the command palette), and one
-  entry per chip of truST's chip files, which leads to `Install truST`. Results
-  of the last search appear at the top as `Found on the network`, each with its
-  protocol, source, and confidence labels (§2), its details (for example the
-  AMS Net ID and host), whether the project already uses it, its host and port,
-  and `Add`, or `Adopt` for a runtime. `Discover devices and runtimes` and its
-  help `Scan first when hardware is already on the network.` stay at the top.
-  When a runtime has no connections yet, the dialog also offers the quick
-  starts the extension already defines: `Local simulated counter`,
-  `Loopback sanity check`, `Modbus drive or meter`, and `MQTT broker`.
+- `Edit` reveals `+` controls **at the position being extended**. A menu
+  names that exact destination. Show only actions that work there, omitting
+  unavailable items and empty groups. A single action may open its form directly.
+  - At workspace level add a computer by address, connect an existing
+    controller by address or USB, or install on a supported chip.
+  - On this computer create a local runtime. On an added computer install a
+    runtime there or attach one running there. The empty runtime slot stays
+    inside that computer (§5.2). No host choice after choosing the host.
+  - On a runtime show its applicable protocol groups (§5.9) and compatible
+    simulation actions. Use the runtime's catalog or the matching offline
+    project schema. Show protocol names before opening a form. No host,
+    installation or unrelated setup actions in this menu.
+  - On a connection, offer only additions supported by that connection.
+    If no addition is available, omit the plus. Preserve existing inspection,
+    browsing and configuration. Rust decides eligibility and validates the
+    destination again on submission. A selection change, reordering or a
+    removed device never redirects an operation to a different runtime.
+- Configured connections show the protocol, their owner, destination and
+  actual status. Distinguish configuration, active communication, lost
+  communication and unknown status. Show reported traffic or values when
+  available. A running program or an open control session alone cannot prove
+  a protocol is exchanging data. Preserve §5.2 and §5.12 connection details.
 - The form column keeps §5.4 and §5.9. `Save` writes to the runtime chosen in
   the form, and `Test` and `Apply to running runtime` act on that runtime.
-- `Discover` runs one search (§2). Each device card shows every protocol found
+- `Search for devices` runs one search (§2). Each device card shows every protocol found
   on it, its identity, its source and confidence labels, and when it was last
   seen, and offers what fits it: `Add`, `Adopt` for a runtime, `Browse tags`,
   `Identify` for a runtime, `Copy address`, and `Ignore` (the rules of the TwinCAT
@@ -2349,7 +2509,7 @@ test checks each family.
 | Search and `Clear search` | Toolbar search over more kinds of items (§5.11) |
 | Filter panel: protocol choices, `Show all`, hidden counts and hidden issues | Toolbar `Filter`, unchanged contents |
 | Field-issue pill and fault pill (only the first fault's text) | Issues button and a list of every fault (§5.11) |
-| `+ Add`, `Discover`, `Edit`/`Done` and the Edit slots | Toolbar and canvas, unchanged (§5.11) |
+| Search, manual additions and Edit slots | `Search for devices`, preview cards and contextual `+` in Edit (§5.14) |
 | Banner: `Start simulator`, `Stop simulator`, `Retry`, `Open logs`, topology errors | Unchanged (§5.10, §5.11) |
 | Summary chip with host, runtime and endpoint counts | Summary strip with these and the running, fault and warning counts |
 | Zoom, fit, pan, dragged positions | Unchanged; `Focus` zooms to the item; positions persist |
@@ -2366,7 +2526,7 @@ test checks each family.
 | Edit view: fields, `Save`/`Enable`, `Cancel`, `Test`, `Disable`, `Remove` with its confirmation, `Apply to running runtime` | The same; advanced fields under `Advanced` (§5.13) |
 | Add picker: groups, entries, badges, purposes, the advanced toggle | Add dialog with `Runtimes`, found devices and quick starts (§5.9, §5.14) |
 | Add form: protocol, purpose, fields, result, `Save`, `Cancel`, `Test`, `Apply to running runtime` | Form column; `Save` writes to the runtime chosen in it (§5.14) |
-| `Set up runtime`, `Connect existing runtime`, `Add a runtime`, `Add host` | `Runtimes` group, with `Install truST on a chip` (§5.2, §5.14) |
+| Computers, runtime creation, installation and existing controllers | Search cards, workspace additions and actions on each host (§5.2, §5.14) |
 | Discover: scan types, address or subnet, `Scan from`, ADS ports setting, progress, results and their actions | One search with progress per source (§2) and device cards (§5.14) |
 | Browse panes: OPC UA nodes, EtherCAT channels, `Choose globals`, ADS tags per port | Unchanged, with the ADS port suggestions and route help (§5.13) |
 | Notifications about actions started in the panel | Results in the pane that started the action (§5.13) |

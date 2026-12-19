@@ -117,9 +117,10 @@ export function shouldShowDiscoveryUnavailable(
 export function draftForDiscoveredCandidate(
   candidate: DiscoverCandidate,
   facts: DiscoveredAdsFacts | undefined,
-  nodes: readonly DiscoverCanvasNode[]
+  nodes: readonly DiscoverCanvasNode[],
+  destination?: string
 ): DeviceDraft {
-  const runtimeId = facts?.draft_runtime_id ?? "";
+  const runtimeId = destination ?? facts?.draft_runtime_id ?? "";
   const runtime = nodes.find((node) => node.type === "runtime" && node.id === runtimeId);
   return {
     runtimeId,

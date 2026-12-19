@@ -59,3 +59,92 @@ fn ads_server_params_humanize_allowed_clients_without_raw_pin_objects() {
     assert!(!payload.contains("source_ip"), "{payload}");
     assert!(!payload.contains("source_cidr"), "{payload}");
 }
+
+#[test]
+fn live_industrial_links() {
+    // Specification 11 §6.8.1a and specifications 50–51 §9. The runtime can report all three
+    // protocols, even when the program has no Comm.Link blocks. Unavailable evidence cannot
+    // become green or acquire the last address of another block.
+    use crate::runtime::{LinkReading, LinkState};
+
+    let reading = |name: &str, address: Option<&str>, state: LinkState, detail: &str| {
+        (
+            address.map(str::to_owned),
+            LinkReading {
+                name: SmolStr::new(name),
+                state,
+                error: None,
+                response_ms: 0,
+                detail: Some(detail.to_owned()),
+            },
+        )
+    };
+    let links = [
+        reading(
+            "s7:press",
+            Some("press.local:102"),
+            LinkState::Connecting,
+            "press.local:102",
+        ),
+        reading(
+            "enip:line",
+            Some("line:44818"),
+            LinkState::Degraded,
+            "line:44818 slot 1, 1 point in error",
+        ),
+        reading(
+            "enip_msg:Main.Speed",
+            Some("line:44818"),
+            LinkState::Connected,
+            "line:44818 slot 1, tag Speed",
+        ),
+        reading("enip_msg:Main.Waiting", None, LinkState::Unknown, ""),
+        reading(
+            "s7:down",
+            Some("plc:102"),
+            LinkState::Failed,
+            "plc:102, attempt 1",
+        ),
+        reading(
+            "enip_msg:Main.Idle",
+            Some("line:44818"),
+            LinkState::Disabled,
+            "line:44818 slot 1",
+        ),
+        reading(
+            "enip_msg:Main.Refused",
+            Some("hidden@plc:44818"),
+            LinkState::Failed,
+            "hidden@plc:44818",
+        ),
+    ];
+    let endpoints = super::industrial::live("Main", &links);
+    assert_eq!(endpoints.len(), 7);
+    for (index, (protocol, name, health)) in [
+        ("s7", "press", "connecting"),
+        ("enip", "line", "degraded"),
+        ("enip_msg", "Main.Speed", "connected"),
+        ("enip_msg", "Main.Waiting", "unknown"),
+        ("s7", "down", "error"),
+        ("enip_msg", "Main.Idle", "disabled"),
+        ("enip_msg", "Main.Refused", "error"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let endpoint = &endpoints[index];
+        assert_eq!(endpoint.id, format!("endpoint:Main:{protocol}:{name}"));
+        assert_eq!(endpoint.name, name);
+        assert_eq!(endpoint.protocol, protocol);
+        assert_eq!(endpoint.health, health);
+        assert_eq!(endpoint.role.as_deref(), Some("client"));
+        assert_eq!(endpoint.source.as_deref(), Some("self"));
+        assert!(!endpoint.owned && !endpoint.supports_test);
+    }
+    assert_eq!(endpoints[0].address.as_deref(), Some("press.local:102"));
+    assert_eq!(endpoints[2].address.as_deref(), Some("line:44818"));
+    assert_eq!(endpoints[2].detail, "line:44818 slot 1, tag Speed");
+    assert!(endpoints[3].address.is_none());
+    assert!(!json!(endpoints).to_string().contains("hidden@plc"));
+    assert!(super::industrial::live("Main", &[]).is_empty());
+}
