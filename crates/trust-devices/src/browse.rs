@@ -40,7 +40,7 @@ pub fn open(session: &Session, request: &BrowseRequest) -> BrowseView {
     };
     let answer = session
         .browse()
-        .open(&resolved.key, request.seq, move || run::execute(&work));
+        .open(&resolved, request.seq, move || run::execute(&work));
     let cached = cached_ports(session, &resolved);
     browse::view(
         browse::Browse {

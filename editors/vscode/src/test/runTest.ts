@@ -231,6 +231,7 @@ async function main(): Promise<void> {
       : {}),
   };
   const renderedTestFullTitles = [
+    "Hardware canvas renders hardware and protocol ownership without implying live cloud links",
     "Rendered example open recovery CPEX-009 retries the same copied destination from the real notification",
     "Rendered retained lesson projects CPEX-012 selected lesson detail offers Open existing project",
     "Rendered retained lesson projects CPEX-012 a lesson copy that the window could not open counts and reopening needs the language server answer",

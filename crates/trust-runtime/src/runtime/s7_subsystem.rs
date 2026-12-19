@@ -10,6 +10,7 @@ use trust_runtime_core::native::variables::CompiledVariables;
 use trust_runtime_core::sockets::SocketAllowList;
 use trust_runtime_services::events::S7Record;
 
+use super::link_subsystem::{s7_state, LinkReading, LinkState};
 use super::program_access::ProgramWrite;
 use super::s7_blocks::S7Blocks;
 use super::socket_subsystem::Written;
@@ -173,6 +174,30 @@ impl S7Subsystem {
                 None => S7LinkStatus::idle(&connection.config),
             })
             .collect()
+    }
+
+    /// Read only the state and detail of each link, without copying its points or starting
+    /// the worker. Before the first scan and after a stop there is no live reading.
+    pub(super) fn fleet_links(&self) -> impl Iterator<Item = (Option<String>, LinkReading)> + '_ {
+        self.connections.iter().map(|connection| {
+            let config = &connection.config;
+            let address = format!("{}:{}", config.host, config.port);
+            let mut link = LinkReading {
+                name: format!("s7:{}", config.name).into(),
+                state: LinkState::Unknown,
+                detail: None,
+                error: None,
+                response_ms: 0,
+            };
+            if let Some(running) = &connection.running {
+                let shared = running.bridge.shared();
+                let now = shared.now_ms();
+                let state = shared.lock();
+                link.state = s7_state(state.link());
+                link.detail = Some(state.detail(now));
+            }
+            (Some(address), link)
+        })
     }
 
     /// Tells each worker that the program stops, before the rest of the stop closes anything: an end

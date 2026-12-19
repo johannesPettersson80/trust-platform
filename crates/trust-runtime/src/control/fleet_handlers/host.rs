@@ -239,6 +239,7 @@ pub(super) fn endpoint_instance_id(runtime_id: &str, protocol: &str, index: usiz
 pub(super) fn protocol_from_driver_name(value: &str) -> String {
     match value.trim().to_ascii_lowercase().as_str() {
         "modbus-tcp" | "modbus_tcp" => "modbus_tcp".to_string(),
+        "mqtt-tcp" => "mqtt".to_string(),
         other => other.replace('-', "_"),
     }
 }

@@ -244,6 +244,8 @@ export function run(): Promise<void> {
   require("./network-canvas.test");
   require("./network-canvas-message-router.test");
   require("./computer-install.test");
+  require("./host-canvas.test");
+  require("./hardware-canvas-render.test");
   require("./network-canvas-inspector-summary.test");
   require("./network-canvas-form-requests.test");
   require("./plant-contract.test");

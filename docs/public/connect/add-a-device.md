@@ -3,29 +3,27 @@
 Add and configure any device or service from [Devices & Connections](communication-panel.md), using a
 typed form — you never hand-edit `io.toml`.
 
-## 1. Open the add flow
+## 1. Find equipment or add it manually
 
-In Devices & Connections, click the first-class **+ Add** toolbar action. You do not need to enter a
-hidden Edit mode first.
+Choose **Search for devices**. Computers, USB equipment and network services
+appear on the canvas as truST finds them. Pick the items to keep. **Dismiss**
+clears the preview. To enter an address yourself, choose **Edit** and use the empty **+** outside the computer frames.
 
-## 2. Pick what to add
+## 2. Choose a runtime and protocol
 
-A drawer opens for the runtime you add to: **Add device, connection, or simulated plant**. At its top,
-**Discover devices and runtimes** scans the network first, when the hardware is already connected.
-Below it each choice says what it is for, grouped by what you want to do:
+Choose **Edit** and click the empty **+** inside the program that will use
+the device. Check the computer and runtime at the top of the picker. It shows
+what you can add there. The run target stays selected while you work on
+another program.
 
-- **Simulation**: a simulated plant that models the process behind the program's I/O, where the
-  runtime supports one
-- **Devices and I/O**: Modbus, EtherCAT, GPIO, Simulated I/O and Loopback I/O
-- **Read tags from another PLC or server**: OPC UA client and ADS client (Beckhoff)
-- **Share truST values**: OPC UA server and ADS server (Beckhoff)
-- **Send and receive messages**: MQTT broker
+- **Simulation** offers simulated plants where supported.
+- **Devices and I/O** includes Modbus, EtherCAT, GPIO, simulated and loopback I/O.
+- **Read tags from another PLC or server** offers OPC UA and ADS clients.
+- **Share truST values** offers OPC UA and ADS servers.
+- **Send and receive messages** includes MQTT.
+- **Advanced integrations** includes Mesh, OpenOT, Realtime T0 and Cloud.
 
-**Show advanced integrations** adds Mesh / Zenoh, OpenOT, Realtime T0 and Runtime cloud.
-
-![The drawer of + Add with Discover devices and runtimes at its top and the Simulation, Devices and I/O, Read tags from another PLC or server and Share truST values groups](../assets/images/vscode/vscode-add-device-picker.png)
-
-*+ Add on the Simulator of `examples/memory_marker_counter`.*
+![The Add connection picker for the Simulator on This computer](../assets/images/vscode/vscode-add-device-picker.png)
 
 ## 3. Fill the typed form
 
@@ -39,8 +37,10 @@ on the canvas.
 what the runtime does on an error, each with a default and help. The **DRAFT** node on the canvas
 previews the device until you save it.*
 
-Click **Save** to write the configuration. truST applies it to the project (`io.toml` or the relevant
-config), and the draft becomes a real endpoint node. If the runtime is running, you can also apply it live.
+Use **Save** to write the connection to the named program’s project, even
+if the program is stopped. **Test** and **Apply to running runtime** use
+the named controller. If only a live connection is available, the form
+offers the operations that controller supports. **Save** needs its project.
 
 The OPC UA server's form never shows the user name and password that the project saves for the
 server. Leave both fields empty and **Save** keeps the saved login; type a new value to replace it,
@@ -58,10 +58,9 @@ server, or over a connection, that it was not saved for.
 
 ## Discover and browse
 
-Some protocols can find devices for you, instead of typing addresses:
-
-- **Discover** (toolbar) scans for devices, servers, and other runtimes — *discovered means seen*, not
-  connected. Modbus and MQTT use an address/topic setup rather than a tag tree.
+- Choose **Search for devices** to find available devices, servers and runtimes.
+  Look at the protocol and address before connecting. A result means the device
+  was seen. Its connection status shows whether it responds.
 - **Browse** (on a saved OPC UA client, ADS client, or EtherCAT node) reads the target's live address
   space or PDO channels so you can select symbols to add, instead of naming them by hand.
 

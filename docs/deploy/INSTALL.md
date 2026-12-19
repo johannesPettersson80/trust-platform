@@ -9,9 +9,12 @@ The full guide is Install On Target:
 
 ## Linux Computer, Over SSH (Recommended)
 
-truST installs itself on a Linux computer, such as a Raspberry Pi, a BeagleBone or an industrial
-PC, over SSH: in VS Code with **truST: Install truST on a Computer over SSH…**, or with this
-bundle's `trust-runtime` on your own computer:
+In VS Code, open **truST → Devices & Connections → Search for devices**. Select the Linux
+computer, such as a Raspberry Pi, BeagleBone or industrial PC, and choose **Add host**.
+Existing programs appear automatically. To install another, choose **Edit**, click
+**+** inside that computer and choose **Install a runtime**.
+
+You can also run this bundle's command on your own computer.
 
 ```
 trust-runtime computer install --ssh <user>@<computer>

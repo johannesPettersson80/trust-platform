@@ -34,9 +34,10 @@ test("capture the add flow of Devices & Connections", async ({ page }, testInfo)
   const graph = await openDevicesAndConnections(page);
   await expect(graph.getByText(DEVICES_SUMMARY)).toHaveText("1 host · 1 runtime · 1 endpoint");
 
-  // + Add opens the choices of what the runtime can gain, grouped by what the user wants to do.
+  // The simulator owns the available connections on this project.
+  await graph.getByRole("button", { name: "Edit", exact: true }).click();
   await graph.locator("[data-canvas-add]").click();
-  const choices = graph.getByRole("complementary", { name: "Add device, connection, or simulated plant" });
+  const choices = graph.getByRole("complementary", { name: "Add connection" });
   await expect(choices.getByRole("group", { name: "Devices and I/O" })).toBeVisible({ timeout: 30_000 });
   await page.screenshot({ path: picker, ...FINISHED_ANIMATIONS });
 

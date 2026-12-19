@@ -20,14 +20,20 @@
 
 mod act;
 mod add;
+mod add_eligibility;
 mod ads;
 mod ads_tags;
 mod browse;
 mod catalog;
 mod comm;
+mod computer_choices;
+mod computer_hosts;
+mod computers;
 mod controls;
+mod device_search;
 mod diagnose;
 mod fleet;
+mod form_scope;
 mod hosts;
 mod identify;
 mod local;
@@ -38,13 +44,14 @@ mod views;
 mod wire;
 mod words;
 
-pub use act::{act, CanvasActRequest, CanvasNotice, CanvasNoticeAction, CanvasReply, LiveRuntime};
+pub use act::{CanvasActRequest, CanvasNotice, CanvasNoticeAction, CanvasReply, LiveRuntime};
 pub use add::{CanvasAddEntry, CanvasAddGroup};
 pub use ads_tags::PortSelection;
 pub use fleet::{
     CanvasActionState, CanvasFleet, ExternalView, FleetContainerView, FleetEndpointView,
     FleetFault, FleetHostView, FleetLinkView, FleetRuntimeView, TrafficTarget,
 };
+pub use form_scope::{act, FormScope};
 pub use local::{
     CanvasBanner, CanvasBannerAction, CanvasFailure, CanvasManaged, CanvasSession, CanvasSetup,
     CanvasSimulator,
@@ -60,6 +67,8 @@ pub use words::AddDraftView;
 pub const CANVAS_SCHEMA_VERSION: u32 = 1;
 
 #[cfg(test)]
+mod add_eligibility_tests;
+#[cfg(test)]
 mod add_form_action_tests;
 #[cfg(test)]
 mod add_tests;
@@ -70,9 +79,17 @@ mod client_form_tests;
 #[cfg(test)]
 mod client_section_form_tests;
 #[cfg(test)]
+mod computer_tests;
+#[cfg(test)]
+mod device_search_tests;
+#[cfg(test)]
 mod form_params_tests;
 #[cfg(test)]
+mod hardware_tests;
+#[cfg(test)]
 mod host_names_tests;
+#[cfg(test)]
+mod inventory_tests;
 #[cfg(test)]
 mod local_tests;
 #[cfg(test)]

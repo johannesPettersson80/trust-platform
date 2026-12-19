@@ -3,7 +3,6 @@ import type * as vscode from "vscode";
 import type { CommCapabilitiesResponse } from "../communication/capability";
 import type { CommSchemaResponse } from "../communication/schemaForm";
 import { fetchCommSchema } from "../communication/runtimeComm";
-import { listManagedRuntimes } from "../localRuntime";
 import type { ManagedRuntime } from "../localRuntimeModel";
 import type { RuntimeTarget } from "../runtimeTarget";
 import { sendRuntimeControlRequest } from "../runtimeControlClient";
@@ -13,12 +12,14 @@ import { fetchFleetTopology, type FleetTopologyResponse } from "./fleetTopology"
 import { offlineCommSchema, offlineCommTopology } from "./offlineComm";
 
 export interface NetworkCanvasRefreshData {
+  /** Extension host transport only. Never include these targets in gathered reports or webview messages. */
+  readonly targets: readonly RuntimeTarget[];
   readonly schema?: CommSchemaResponse;
   readonly capabilities?: CommCapabilitiesResponse;
   /** What the runtimes and the project's configuration answered this round. */
   readonly gathered: CanvasGatheredReports;
   readonly runtimeSetupMessage?: string;
-  readonly managed: ManagedRuntime[];
+  readonly managed: Array<ManagedRuntime & { project?: FleetTopologyResponse }>;
 }
 
 /**
@@ -29,6 +30,7 @@ export interface NetworkCanvasRefreshData {
  */
 export async function loadNetworkCanvasRefreshData(options: {
   readonly context?: vscode.ExtensionContext;
+  readonly programs?: Promise<ManagedRuntime[]>;
   readonly projectDir?: string;
   readonly runtime: RuntimeTarget;
   /** The endpoint of the extension's own simulator while it serves the live data. */
@@ -39,22 +41,44 @@ export async function loadNetworkCanvasRefreshData(options: {
   const [offline, live, managed, peers] = await Promise.all([
     loadOfflineData(options.context, options.projectDir),
     loadLiveData(options.runtime),
-    options.context ? listManagedRuntimes(options.context) : Promise.resolve([]),
-    options.loadPeers().then((targets) => Promise.all(targets.map((target) => runtimeReport(target)))),
+    managedReports(options.context, options.programs),
+    options.loadPeers().then(async (targets) => ({
+      targets,
+      reports: await Promise.all(targets.map(async (target) => {
+        const report = await runtimeReport(target);
+        // Keep exchanges sequential on a serial controller.
+        if (target.status !== "online_reachable") return report;
+        const schema = await fetchCommSchema(target).catch(() => undefined);
+        return schema ? { ...report, schema } : report;
+      })),
+    })),
   ]);
   const schema = live.schema ?? offline.schema;
   return {
     schema,
+    targets: [options.runtime, ...peers.targets],
     capabilities: live.capabilities,
     gathered: {
       project: offline.topology,
-      primary: live.report,
-      peers,
+      offline_schema: offline.schema,
+      primary: live.report && live.schema ? { ...live.report, schema: live.schema } : live.report,
+      peers: peers.reports,
       simulator_endpoint: options.simulatorEndpoint,
     },
     runtimeSetupMessage: schema ? undefined : live.schemaError,
     managed,
   };
+}
+
+async function managedReports(context?: vscode.ExtensionContext, managed?: Promise<ManagedRuntime[]>) {
+  if (!context || !managed) return [];
+  const programs = await managed;
+  return Promise.all(programs.map(async (program) => ({
+    ...program,
+    project: program.projectPath
+      ? await offlineCommTopology(context, program.projectPath).catch(() => undefined)
+      : undefined,
+  })));
 }
 
 async function loadOfflineData(
@@ -120,11 +144,11 @@ async function runtimeReport(target: RuntimeTarget): Promise<CanvasRuntimeReport
   if (target.status !== "online_reachable") {
     return report;
   }
-  const [topology, connectors, controlStatus] = await Promise.all([
-    answerOf(fetchFleetTopology(target)),
-    answerOf(fetchConnectorStatus(target)),
-    answerOf(fetchRuntimeStatus(target)),
-  ]);
+  // Keep one exchange in flight per target, including a chip on a single serial line.
+  // Distinct targets still refresh concurrently.
+  const controlStatus = await answerOf(fetchRuntimeStatus(target));
+  const topology = await answerOf(fetchFleetTopology(target));
+  const connectors = await answerOf(fetchConnectorStatus(target));
   return { ...report, topology, connectors, control_status: controlStatus };
 }
 

@@ -263,7 +263,10 @@ fn a_board_that_runs_the_project_edits_the_settings_that_its_files_hold() {
         .iter()
         .map(|host| host.hostname.as_str())
         .collect();
-    assert_eq!(headings, ["Computer 10.0.0.5"]);
+    assert_eq!(headings, ["This computer", "Computer 10.0.0.5"]);
+    assert!(fleet.hosts[0].local_setup);
+    assert_eq!(fleet.hosts[0].runtime_count, 0);
+    assert_eq!(fleet.hosts[1].runtime_count, 1);
     let nodes = drawn(&fleet, "line");
     assert_eq!(nodes.len(), 1, "{nodes:?}");
     assert_eq!(nodes[0]["project"], json!(true));

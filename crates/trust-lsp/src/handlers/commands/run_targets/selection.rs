@@ -217,13 +217,27 @@ pub(super) fn with_saved_names(
     names
 }
 
+// A managed project also registers its control address in the workspace
+// fleet. The address and the project have one lifecycle and one Target.
+fn managed_at<'a>(managed: &'a [Managed], endpoint: &str) -> Option<&'a Managed> {
+    let endpoint = endpoint.trim();
+    if endpoint.is_empty() {
+        return None;
+    }
+    managed
+        .iter()
+        .find(|local| local.control_endpoint.trim() == endpoint)
+}
+
 /// `{ ok: true, options, remotes, selected, selectionValid }` for `argument`, a runtime named as
 /// Devices & Connections names it in `names` and two of one name told apart (§5.1).
 pub(super) fn answer(argument: Value, names: &[(String, String)]) -> Result<Value, String> {
     let args: Args = decode(argument)?;
     let names = with_saved_names(&args.endpoint_labels, names);
-    let remotes = remotes(&args.fleet_endpoints);
-    let requested = args.selected_id.as_deref().unwrap_or_default();
+    let mut remotes = remotes(&args.fleet_endpoints);
+    remotes.retain(|(id, _)| managed_at(&args.managed, id).is_none());
+    let saved = args.selected_id.as_deref().unwrap_or_default();
+    let requested = managed_at(&args.managed, saved).map_or(saved, |local| local.name.as_str());
     let mut options = options(&remotes, &args.managed, &args.snapshot, requested, &names);
     let project_endpoint = args.snapshot.project_endpoint.as_str();
     let labels = names::placed(
@@ -563,7 +577,7 @@ fn options(
     };
     if !online.is_empty()
         && !options.iter().any(|option| option.id == online)
-        && !managed.iter().any(|local| local.control_endpoint == online)
+        && managed_at(managed, online).is_none()
         && !(project_listed && online == project_endpoint)
     {
         options.push(Target {

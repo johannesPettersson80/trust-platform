@@ -25,7 +25,7 @@
 //! a name of the closed set that this task does not perform yet answers that it is not available.
 
 mod ads;
-mod ads_tags;
+pub(crate) mod ads_tags;
 pub(crate) mod config;
 mod effects;
 pub(crate) mod plans;

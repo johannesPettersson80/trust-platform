@@ -113,14 +113,13 @@ pub(crate) fn card_for(
         facts,
     );
     let health = rollup(runtime);
-    let state = state(&subject, health);
+    let (state, detail) = card_state(runtime, &subject, facts, health);
     let status = match contact {
         Contact::Answered(status) => Some(status),
         _ => None,
     };
     let icon = icon(owner, status);
     let address = endpoint.as_deref().and_then(address::host_and_port);
-    let detail = detail_of(runtime, owner, contact);
     // The simulator's speed words name its mode while it runs (specification 35 B9.2).
     let speed = (owner == Owner::Simulator && state.running).then_some(&facts.simulator_speed_text);
     let mode = mode_value(&runtime.mode, speed.map_or("", |speed| speed.trim()));
@@ -194,6 +193,29 @@ pub(crate) fn card_for(
         dimmed: false,
         hidden: false,
     }
+}
+
+fn card_state(
+    runtime: &topology::Runtime,
+    subject: &Subject<'_>,
+    facts: &Facts,
+    health: Health,
+) -> (State, String) {
+    if runtime.origin == RuntimeOrigin::Discovered
+        && runtime.source.as_deref() == Some("announcement")
+    {
+        return (State::pending("Discovered"), runtime.detail.clone());
+    }
+    if facts.separate_project && runtime.origin == RuntimeOrigin::Configured {
+        return (
+            State::pending("Project configuration"),
+            "This is the project on disk. A different runtime is selected.".to_owned(),
+        );
+    }
+    (
+        state(subject, health),
+        detail_of(runtime, subject.owner, subject.contact),
+    )
 }
 
 /// What the actions and the state of `runtime` are decided from.
@@ -330,7 +352,10 @@ pub(crate) fn display_name(runtime: &topology::Runtime, owner: Owner<'_>) -> Str
     if owner == Owner::Simulator {
         return texts::SIMULATOR.to_owned();
     }
-    let name = runtime.name.trim();
+    let name = match owner {
+        Owner::Managed(local) => local.name.trim(),
+        _ => runtime.name.trim(),
+    };
     if name.is_empty() {
         texts::KIND_RUNTIME.to_owned()
     } else {
@@ -346,7 +371,11 @@ fn trimmed(text: Option<&str>) -> Option<&str> {
 /// simulator that runs the project, or the runtime that answered at the project's control
 /// endpoint (specification 25 §5.14). An action writes such a runtime in process into the
 /// project's files while it does not answer.
-fn is_project(runtime: &topology::Runtime, facts: &Facts, endpoint: Option<&str>) -> bool {
+pub(crate) fn is_project(
+    runtime: &topology::Runtime,
+    facts: &Facts,
+    endpoint: Option<&str>,
+) -> bool {
     match runtime.origin {
         RuntimeOrigin::Configured | RuntimeOrigin::Simulator | RuntimeOrigin::SimulatorFallback => {
             true
@@ -377,6 +406,7 @@ fn contact<'f>(
             return (Contact::AuthFailed(failure), own.map(str::to_owned));
         }
         RuntimeOrigin::Unreachable => return (Contact::Unreachable, own.map(str::to_owned)),
+        RuntimeOrigin::Configured if facts.separate_project => return (Contact::NotAsked, None),
         RuntimeOrigin::Configured if owner == Owner::Session => {
             if let Some(target) = &facts.project_target {
                 let endpoint = trimmed(Some(target.endpoint.as_str())).or(own);
@@ -538,6 +568,14 @@ pub(crate) fn state(subject: &Subject<'_>, health: Health) -> State {
 /// configured runtime that nothing asked; else the runtime's own detail ([`clean_detail`]). A
 /// configuration's `runtime is not running` never stands beside `Unknown` or `Status unavailable`.
 fn detail_of(runtime: &topology::Runtime, owner: Owner<'_>, contact: Contact<'_>) -> String {
+    // A stopped process cannot answer its probe. Use its local lifecycle
+    // instead of suggesting a missing network connection to the user.
+    if let Owner::Managed(managed) = owner {
+        if managed.state == ManagedState::Stopped {
+            return "Choose Start to run this program.".to_owned();
+        }
+        return clean_detail(&runtime.detail);
+    }
     let evidence = match contact {
         Contact::Unreachable => Some(texts::UNREACHABLE_PEER_DETAIL),
         Contact::AuthFailed(AuthFailure::Missing) => Some(texts::AUTH_MISSING_DETAIL),

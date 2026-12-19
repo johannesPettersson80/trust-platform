@@ -601,3 +601,31 @@ fn the_library_names_the_causes_and_qualities_the_driver_gives() {
         );
     }
 }
+
+#[test]
+fn live_industrial_links_s7_without_a_link_block() {
+    // Specification 11 §6.8.1a: this program has no Comm.Link. Reading the fleet before the
+    // first scan cannot start the worker. After a successful cycle the same link is live.
+    let mut rig = Rig::start(
+        Behaviour::default(),
+        Some(&data_block([0x42, 0xC8, 0, 0], [0; 4])),
+    );
+    let address = format!("127.0.0.1:{}", rig.cpu.port());
+    let readings = rig.harness.runtime().industrial_links();
+    assert_eq!(readings.len(), 1);
+    assert_eq!(readings[0].0.as_ref(), Some(&address));
+    assert_eq!(readings[0].1.name, "s7:press1");
+    assert_eq!(readings[0].1.state, crate::runtime::LinkState::Unknown);
+    assert!(rig.cpu.seen().is_empty());
+    rig.scan_until("the first CPU read", |rig| {
+        rig.quality("press1_speed_quality").0 == "Good"
+    });
+    let readings = rig.harness.runtime().industrial_links();
+    assert_eq!(readings[0].1.state, crate::runtime::LinkState::Connected);
+    assert!(readings[0]
+        .1
+        .detail
+        .as_deref()
+        .unwrap()
+        .starts_with(&address));
+}

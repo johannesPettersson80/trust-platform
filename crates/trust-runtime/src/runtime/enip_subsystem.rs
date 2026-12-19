@@ -81,6 +81,14 @@ impl EnipSubsystem {
             .collect()
     }
 
+    /// The same readings as `Comm.Link`, with each connection's configured destination.
+    pub(super) fn fleet_links(&self) -> impl Iterator<Item = (Option<String>, LinkReading)> + '_ {
+        self.connections.iter().map(|connection| {
+            let bridge = &connection.bridge;
+            (Some(bridge.address()), reading(&bridge.link()))
+        })
+    }
+
     /// Ends every session and closes every connection (§5 item 7), and gives what each link
     /// recorded to the end, for the event store: what it counted with its `repeats`, and then
     /// `closed` for the session that was open (§8 item 2). A connection's records are taken

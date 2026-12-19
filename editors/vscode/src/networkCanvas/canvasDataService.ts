@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 
 import { sendRuntimeControlRequest } from "../runtimeControlClient";
-import type { RuntimeTarget } from "../runtimeTarget";
+import type { CanvasLiveRuntime } from "./canvasCommands";
 import { getBinaryPath } from "../binary";
 import {
   createPlantSessionRegistry,
@@ -19,6 +19,10 @@ const plantSessions = new WeakMap<vscode.ExtensionContext, PlantSessionRegistry>
 
 const confirmedPlants = new ConfirmedPlants();
 
+export function savedProjectPlantTopology(projectDir: string): NCPlant[] | undefined {
+  return confirmedPlants.savedFor(projectDir);
+}
+
 /**
  * The project's simulated plants for the canvas (specification 47): their saved configuration through the
  * project's command session and, while the runtime is reachable, their live status. When a load fails, the last
@@ -27,15 +31,15 @@ const confirmedPlants = new ConfirmedPlants();
 export async function loadProjectPlantTopology(
   context: vscode.ExtensionContext,
   projectDir: string,
-  runtime: RuntimeTarget
+  runtime: CanvasLiveRuntime | undefined
 ): Promise<NCPlant[] | undefined> {
   const stopped = plantSessionRegistry(context).forProject(projectDir);
   const liveRequest =
-    runtime.status === "online_reachable" && runtime.endpoint
+    runtime?.endpoint
       ? async (operation: string, params: Record<string, unknown>) =>
           await sendRuntimeControlRequest(
-            runtime.endpoint as string,
-            runtime.authToken,
+            runtime.endpoint,
+            runtime.token,
             operation,
             params,
             { timeoutMs: 2_000 }

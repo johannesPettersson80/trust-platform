@@ -68,7 +68,7 @@ suite("ADS discovery rendered results", () => {
         root?.render(
           React.createElement(DiscoverPane, {
             origins: [{ id: "this_host", label: "This computer" }],
-            discoverProtocols: new Set(["ads"]),
+            protocolsByOrigin: { this_host: ["ads"] },
             scanning: false,
             progress: [{ protocol: "ads", label: "ADS", status: "done", count: 0 }],
             results: [],
@@ -104,7 +104,7 @@ suite("ADS discovery rendered results", () => {
       );
       assert.strictEqual(
         [...container.querySelectorAll("button")].some(
-          (button) => button.textContent === "Add to canvas",
+          (button) => button.textContent === "Choose tags",
         ),
         false,
         "an unverified ADS identity must not offer an action",

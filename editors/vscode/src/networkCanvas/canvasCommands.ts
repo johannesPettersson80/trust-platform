@@ -29,6 +29,7 @@ export interface CanvasRuntimeReport {
   readonly auth_failure_kind?: string;
   readonly topology?: CanvasAnswer;
   readonly connectors?: CanvasAnswer;
+  readonly schema?: import("../communication/schemaForm").CommSchemaResponse;
   /** The target's `status` answer; Rust words the runtime's card from it (specification 25, 5.5). */
   readonly control_status?: CanvasAnswer;
 }
@@ -36,6 +37,7 @@ export interface CanvasRuntimeReport {
 /** What the canvas gathered from the runtimes this round. */
 export interface CanvasGatheredReports {
   readonly project?: unknown;
+  readonly offline_schema?: unknown;
   readonly primary?: CanvasRuntimeReport;
   readonly peers: readonly CanvasRuntimeReport[];
   readonly simulator_endpoint?: string;
@@ -43,6 +45,12 @@ export interface CanvasGatheredReports {
 
 /** One round of the canvas's answers and the extension's own facts, which the server merges. */
 export interface CanvasTopologyRequest extends CanvasGatheredReports {
+  readonly project_dir?: string;
+  /** Workspace hosts exist even before the first runtime is installed. */
+  readonly computers?: readonly unknown[];
+  readonly plant_available?: boolean;
+  readonly plant_status_endpoint?: string;
+  readonly runtime_inventory?: readonly string[];
   readonly run_mode: string;
   readonly search_query: string;
   readonly discovered: readonly unknown[];
@@ -68,6 +76,8 @@ export interface CanvasTopologyRequest extends CanvasGatheredReports {
   readonly managed?: ReadonlyArray<{
     readonly name: string;
     readonly control_endpoint: string;
+    readonly project_dir?: string;
+    readonly project?: FleetTopologyResponse;
     readonly state: string;
   }>;
   readonly session?: { readonly attached_endpoint?: string; readonly run_target?: string };
@@ -112,8 +122,24 @@ export interface CanvasAddGroup {
   }>;
 }
 
+/** Host-only routing facts. The webview supplies a node ID, never a path or a control address. */
+export interface CanvasFormScope {
+  readonly runtime_id: string;
+  readonly connections: Readonly<Record<string, string>>;
+  readonly endpoint?: string | null;
+  readonly project_dir?: string | null;
+}
+
 /** The server's merged topology and fleet view. */
 export interface CanvasTopologyAnswer {
+  readonly form_scope?: CanvasFormScope;
+  readonly form_scopes?: Readonly<Record<string, CanvasFormScope>>;
+  readonly edit_unavailable?: Readonly<Record<string, string>>;
+  readonly discovery_protocols?: Readonly<Record<string, readonly string[]>>;
+  readonly default_runtime_id?: string;
+  readonly plant_runtime_id?: string;
+  readonly plant_status_current?: boolean;
+  readonly add_options?: import("./webview/types").NCGraph["addOptions"];
   readonly local?: FleetTopologyResponse;
   readonly fleet?: CanvasFleet;
   readonly topology_error?: string;
@@ -155,6 +181,14 @@ export async function requestCanvasTopology(
     return { topology_error: serverError(answer), discovered: [] };
   }
   return {
+    form_scope: answer.form_scope as CanvasFormScope | undefined,
+    form_scopes: answer.form_scopes as CanvasTopologyAnswer["form_scopes"],
+    edit_unavailable: answer.edit_unavailable as CanvasTopologyAnswer["edit_unavailable"],
+    add_options: answer.add_options as CanvasTopologyAnswer["add_options"],
+    discovery_protocols: answer.discovery_protocols as CanvasTopologyAnswer["discovery_protocols"],
+    default_runtime_id: typeof answer.default_runtime_id === "string" ? answer.default_runtime_id : undefined,
+    plant_status_current: answer.plant_status_current === true,
+    plant_runtime_id: typeof answer.plant_runtime_id === "string" ? answer.plant_runtime_id : undefined,
     local: isRecord(answer.local) ? (answer.local as unknown as FleetTopologyResponse) : undefined,
     fleet: isRecord(answer.fleet) ? (answer.fleet as unknown as CanvasFleet) : undefined,
     topology_error: typeof answer.topology_error === "string" ? answer.topology_error : undefined,

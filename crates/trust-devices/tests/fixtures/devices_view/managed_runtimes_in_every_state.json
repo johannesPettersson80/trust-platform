@@ -890,7 +890,7 @@
               },
               {
                 "label": "Detail",
-                "value": "Stopped — Start it from this node.",
+                "value": "Choose Start to run this program.",
                 "wide": false
               }
             ]
@@ -1034,7 +1034,7 @@
                 "rows": [
                   {
                     "label": "State",
-                    "value": "Stopped · Stopped — Start it from this node.",
+                    "value": "Stopped · Choose Start to run this program.",
                     "tone": "neutral",
                     "wide": false
                   },
@@ -1144,7 +1144,7 @@
             "cells": {
               "address": "127.0.0.1:9903",
               "belongs_to": "This computer",
-              "detail": "Stopped — Start it from this node.",
+              "detail": "Choose Start to run this program.",
               "kind": "Runtime",
               "name": "cell2",
               "state": "Stopped",

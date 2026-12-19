@@ -84,7 +84,7 @@ suite("Network Canvas session models", function () {
     // it is the open project's and the parameters that the view gave the node; Rust decides which
     // bus a browse lists and which connection they are written on. Would catch the pane dropping
     // the node, so that the server browsed or wrote the project's first bus, or naming a
-    // connection for a found device's pane, for ADS tags or for OPC UA nodes.
+    // connection for a found device or dropping the identity of configured ADS and OPC UA clients.
     const source = {
       connection: "trust-fleet-v1:bus",
       project: true,
@@ -168,7 +168,18 @@ suite("Network Canvas session models", function () {
       target: plc,
       paths: ["global.Level"],
       writable: false,
+      connection: "trust-fleet-v1:ads",
+      project: true,
     });
+    const discovery = planBrowseOpen("ads", plc, "PLC");
+    assert.ok(discovery);
+    assert.deepStrictEqual(browseAddMessage(discovery.panel, [level], false), {
+      type: "addTags", protocol: "ads", target: plc, paths: ["global.Level"], writable: false,
+    });
+    const ua = planBrowseOpen("opcua_client", { endpoint_url: "opc.tcp://plc:4840" }, "PLC",
+      { connection: "trust-fleet-v1:ua", project: true });
+    assert.ok(ua);
+    assert.strictEqual(browseAddMessage(ua.panel, [level], false).connection, "trust-fleet-v1:ua");
   });
 
   test("browse reducer clears request data and retains completed data when the drawer closes", () => {
@@ -274,16 +285,13 @@ suite("Network Canvas session models", function () {
     assert.strictEqual(origins[2].runtimeDiscoveryReady, true);
     assert.strictEqual(origins[2].controlEndpoint, "tcp://192.168.10.20:5680");
 
-    assert.deepStrictEqual(
-      [...discoverableProtocols({
-        protocols: [
-          { id: "ads", actions: ["discover"] },
-          { id: "mqtt", actions: ["apply"] },
-          { id: "ethercat", actions: ["discover", "apply"] },
-        ],
-      })],
-      ["ads", "ethercat"]
-    );
+    const protocols = { this_host: ["mqtt"], "runtime:live": ["ads", "ethercat"] };
+    assert.deepStrictEqual([...discoverableProtocols(protocols, "runtime:live")], ["ads", "ethercat"]);
+    assert.deepStrictEqual([...discoverableProtocols(protocols, "runtime:missing")], []);
+    const found = planBrowseOpen("ads", { host: "192.0.2.1" }, "PLC", { runtimeId: "runtime:live" });
+    assert.ok(found);
+    assert.deepStrictEqual(found.request?.source, { runtimeId: "runtime:live" });
+    assert.strictEqual(browseAddMessage(found.panel, [], false).runtimeId, "runtime:live");
 
     const candidate = {
       id: "mqtt:broker",

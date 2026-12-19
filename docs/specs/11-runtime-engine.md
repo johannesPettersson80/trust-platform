@@ -6263,6 +6263,18 @@ canonical Modbus TCP or MQTT endpoint, regardless of accepted hyphen,
 underscore, or ASCII-case spelling. Health-only endpoints use the same
 canonical protocol, role, health, ID, and Test rules.
 
+**Siemens S7 and EtherNet/IP connections** (specifications 42 §2, 50 and 51).
+Devices & Connections receives one client endpoint for each configured S7
+and EtherNet/IP cyclic connection, using its link identity, name, protocol
+(`s7` or `enip`) and configured destination. A running program's EtherNet/IP
+messages use `enip_msg` and their own instance paths. These endpoints
+belong to their reporting runtime. A project can show its configured cyclic
+connections offline. An offline configuration or an unavailable reading
+does not establish a connection. Use only the corresponding link's own
+evidence for health and detail, including when a program does not declare
+a `Comm.Link` block. Merely viewing the topology neither initiates a
+connection nor sends a message. The report never includes credentials.
+
 I/O snapshot live evidence exists only when both a snapshot and a nonzero
 observation timestamp exist. It reports exact input, output, and memory counts
 and at most eight deterministic samples in input-then-output-then-memory order.
@@ -6370,6 +6382,11 @@ absent, and otherwise `configured_policy`. Merely having a configured target
 does not prove a live mesh link.
 
 Shared MQTT nodes are grouped by exact trimmed broker address in lexical order.
+Each MQTT link takes its status from its own driver instance, exactly as its
+endpoint does. A disabled instance consumes no live driver row. A configured
+broker without matching driver evidence stays `configured_policy`. A healthy,
+degraded or failed session must not leave the broker labelled as merely
+configured. One connected client cannot prove another client's link.
 Duplicate configured drivers contribute the local runtime ID once. Drivers
 without a non-empty broker create neither a shared node nor a shared link.
 

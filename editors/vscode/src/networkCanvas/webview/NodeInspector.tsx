@@ -26,6 +26,7 @@ import { PlantInspector } from "./PlantInspector";
 // one is online). Non-configurable nodes (host/container/external) are summary-only.
 
 export interface InspectorNode {
+  owner?: string;
   id: string;
   type?: string;
   data: Record<string, unknown>;
@@ -33,9 +34,11 @@ export interface InspectorNode {
 
 interface Props {
   node: InspectorNode;
+  inspectOwner?: () => void;
   schema?: CommSchemaResponse;
   params?: Record<string, unknown>; // the endpoint's current config values
   reachable: boolean; // a runtime is online → "Apply live" is possible
+  canSave?: boolean;
   applyResult?: CommApplyResponse;
   onClose: () => void;
   onFocus: (nodeId: string) => void;
@@ -74,7 +77,7 @@ function editBreadcrumb(protocol: string): string {
 }
 
 
-export function NodeInspector({ node, schema, params, reachable, applyResult, onClose, onFocus, onBrowse, onTraffic, onDiagnose, onConfigurePlant, onOpenControlStudio, post, busy = false }: Props) {
+export function NodeInspector({ node, inspectOwner, schema, params, reachable, canSave = true, applyResult, onClose, onFocus, onBrowse, onTraffic, onDiagnose, onConfigurePlant, onOpenControlStudio, post, busy = false }: Props) {
   const protocol = str(node.data.protocol);
   const protoSchema = useMemo(
     () => (node.type === "endpoint" ? schema?.protocols.find((p) => p.id === protocol) : undefined),
@@ -88,7 +91,7 @@ export function NodeInspector({ node, schema, params, reachable, applyResult, on
       : undefined;
   const [editing, setEditing] = useState(false);
   // Every node opens on its summary; reset when a different node is selected.
-  useEffect(() => setEditing(false), [node.id]);
+  useEffect(() => setEditing(false), [node.id, protoSchema?.id]);
 
   // A simulated plant opens in the shared inspector like every runtime child (specification 47 §5).
   if (node.data.kind === "plant") {
@@ -101,6 +104,12 @@ export function NodeInspector({ node, schema, params, reachable, applyResult, on
         onClose={onClose}
       />
     );
+  }
+
+  // A reported driver is a hardware fact. The server supplies its summary,
+  // independently of any editable connection that uses the same protocol.
+  if (node.data.kind === "driver") {
+    return <SummaryView node={node} busy={busy} onFocus={onFocus} onClose={onClose} />;
   }
 
   // §8 P3b: a runtime node is where per-runtime lifecycle lives. Honest verbs — Start/Stop for the
@@ -157,13 +166,14 @@ export function NodeInspector({ node, schema, params, reachable, applyResult, on
     }
   };
 
-  if (editing && protoSchema) {
+  if (editing && protoSchema && !inspectOwner) {
     return (
       <EditableEndpoint
         node={node}
         protoSchema={protoSchema}
         params={params}
         reachable={reachable}
+        canSave={canSave}
         applyResult={applyResult}
         onBack={() => setEditing(false)}
         onClose={onClose}
@@ -178,9 +188,10 @@ export function NodeInspector({ node, schema, params, reachable, applyResult, on
         node={node}
         protoSchema={protoSchema}
         applyResult={applyResult}
-        onEdit={protoSchema ? () => setEditing(true) : undefined}
+        inspectOwner={node.type === "endpoint" ? inspectOwner : undefined}
+        onEdit={protoSchema && !inspectOwner ? () => setEditing(true) : undefined}
         onTest={
-          node.type === "endpoint" && protoSchema?.supports_test && reachable
+          node.type === "endpoint" && !inspectOwner && protoSchema?.supports_test && reachable
             ? () => post({ type: "commTest", protocol, params: params ?? {}, target: node.id })
             : undefined
         }
@@ -215,6 +226,7 @@ function SummaryView({
   protoSchema,
   applyResult,
   onEdit,
+  inspectOwner,
   onTest,
   busy,
   onBrowse,
@@ -231,6 +243,7 @@ function SummaryView({
   protoSchema?: CommProtocolSchema;
   applyResult?: CommApplyResponse;
   onEdit?: () => void;
+  inspectOwner?: () => void;
   onTest?: () => void;
   busy: boolean;
   onBrowse?: () => void;
@@ -318,7 +331,7 @@ function SummaryView({
       case "endpoint":
         // Endpoint without a loaded schema: the server's rows, its protocol, role and state.
         title = str(d.name) || protocolName(protocol);
-        kindLabel = `${str(d.roleCaption)} · endpoint`;
+        kindLabel = d.kind === "driver" ? str(d.roleCaption) : `${str(d.roleCaption)} · endpoint`;
         health = str(d.health);
         rows.push(...serverSummaryRows(d));
         break;
@@ -343,6 +356,7 @@ function SummaryView({
         <button onClick={onClose} aria-label="Close" style={iconBtn}>✕</button>
       </header>
       <div className="trust-section trust-section--grow" style={{ paddingBottom: 18 }}>
+        {node.owner && <div className="trust-help" style={{ marginBottom: 10, overflowWrap: "anywhere" }}>{node.owner}</div>}
         {adsSummary ? (
           <AdsClientSummary model={adsSummary} onEdit={onEdit} />
         ) : shown.length === 0 ? (
@@ -371,12 +385,10 @@ function SummaryView({
         </div>
       )}
       <footer className="trust-section" style={{ display: "flex", flexWrap: "wrap", gap: 8, borderBottom: "none", borderTop: `1px solid ${t.border}`, background: t.surface }}>
-        {adsSummary ? (
+        {adsSummary && onBrowse ? (
           <button
             type="button"
             onClick={onBrowse}
-            disabled={!onBrowse}
-            title={onBrowse ? undefined : "Tag browsing is not available in this runtime."}
             className="trust-button trust-button--primary"
             style={{ flex: 1 }}
           >
@@ -421,6 +433,9 @@ function SummaryView({
           </>
         ) : (
           <>
+            {inspectOwner && (
+              <button onClick={inspectOwner} className="trust-button">Show runtime</button>
+            )}
             {onEdit && (
               <button onClick={onEdit} className="trust-button trust-button--primary" style={{ flex: 1 }}>Edit settings</button>
             )}
@@ -450,6 +465,7 @@ function EditableEndpoint({
   protoSchema,
   params,
   reachable,
+  canSave,
   applyResult,
   onBack,
   onClose,
@@ -460,6 +476,7 @@ function EditableEndpoint({
   protoSchema: CommProtocolSchema;
   params?: Record<string, unknown>;
   reachable: boolean;
+  canSave: boolean;
   applyResult?: CommApplyResponse;
   onBack: () => void;
   onClose: () => void;
@@ -511,6 +528,7 @@ function EditableEndpoint({
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="trust-inspector__eyebrow">Devices & Connections / {editBreadcrumb(protocol)}</div>
           <div className="trust-inspector__title">{protocolName(protocol)}</div>
+          {node.owner && <div className="trust-inspector__eyebrow" style={{ overflowWrap: "anywhere" }}>{node.owner}</div>}
         </div>
         {health && (
           <span title={health} style={{ flex: "none", width: 10, height: 10, borderRadius: "50%", background: healthColor(health), boxShadow: `0 0 0 2px ${tint(healthColor(health), 0.18)}` }} />
@@ -546,7 +564,7 @@ function EditableEndpoint({
           {applyResult.message || (ok ? "Saved." : "")}
         </div>
       )}
-      {isDisabled && !applyResult && (
+      {canSave && isDisabled && !applyResult && (
         <div className="trust-message" style={{ margin: "0 14px 10px" }}>
           This endpoint is disabled. Use Enable to turn it back on; restart the runtime to apply the change.
         </div>
@@ -555,17 +573,18 @@ function EditableEndpoint({
       <footer className="trust-section" style={{ display: "flex", flexWrap: "wrap", gap: 8, borderBottom: "none" }}>
         <RemoveBrickActions
           identity={node.id}
+          canRemove={canSave}
           description="Remove this endpoint from the project? This writes the config file and takes effect after restart."
           onRemove={() => send("commRemove")}
           busy={busy}
         >
           <>
-            <button disabled={busy} onClick={() => send("commSave", { action: "upsert" })} className="trust-button trust-button--primary" style={{ flex: 1 }}>{isDisabled ? "Enable" : "Save"}</button>
+            {canSave && <button disabled={busy} onClick={() => send("commSave", { action: "upsert" })} className="trust-button trust-button--primary" style={{ flex: 1 }}>{isDisabled ? "Enable" : "Save"}</button>}
             <button onClick={onClose} className="trust-button">Cancel</button>
             {protoSchema.supports_test && reachable && (
               <button disabled={busy} onClick={() => send("commTest")} className="trust-button">Test</button>
             )}
-            {canDisable && (
+            {canSave && canDisable && (
               <button disabled={busy} onClick={() => send("commDisable", { action: "disable" })} className="trust-button">
                 Disable
               </button>

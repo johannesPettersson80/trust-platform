@@ -17,6 +17,7 @@ pub(super) struct FleetRuntimeInputs<'a> {
     pub(super) ads_status: Option<&'a AdsStatusReport>,
     pub(super) opcua_client_config: Option<&'a OpcUaClientConfig>,
     pub(super) opcua_client_status: Option<&'a OpcUaClientStatusReport>,
+    pub(super) industrial: &'a [(Option<String>, crate::runtime::LinkReading)],
 }
 
 pub(super) fn runtime_node(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) -> FleetRuntime {
@@ -30,6 +31,7 @@ pub(super) fn runtime_node(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) ->
     endpoints.extend(service_endpoints(runtime_id, inputs));
     endpoints.extend(service_client_endpoints(runtime_id, inputs.state));
     endpoints.extend(socket_link_endpoints(runtime_id, &inputs.state.traffic));
+    endpoints.extend(industrial::live(runtime_id, inputs.industrial));
 
     let metrics = inputs
         .state

@@ -201,10 +201,9 @@ fn ticking_an_ads_tag_posts_ticked_when_unadded_and_unticked_when_added() {
 }
 
 #[test]
-fn a_found_device_tag_has_no_connection_to_import_into_so_it_cannot_be_ticked() {
-    // Specification 25 §5.4: an import writes to a connection the project has. A tag of a device that
-    // a search found has none yet, so it carries no tick action and no tick box. A wrong
-    // implementation posts `ads.tags_set` with no connection, which the action refuses.
+fn a_found_device_tag_without_an_identified_owner_cannot_be_ticked() {
+    // Specification 25 §2. A legacy search without an owner must never turn
+    // a tag tick into a write to whichever program is currently selected.
     let found = found_request(851);
     let answer = json!({
         "schema_version": 1, "protocol": "ads", "kind": "symbols",

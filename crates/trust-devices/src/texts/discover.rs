@@ -276,8 +276,10 @@ pub fn responding_ads_ports(count: usize) -> String {
     format!("{count} responding ADS {noun}")
 }
 
-/// The ADS card's action that adds the device to the canvas (`DiscoverPane.tsx` line 407).
-pub const ADD_TO_CANVAS: &str = "Add to canvas";
+/// The ADS card's action that opens the tag browser of the found device, so that its tags are chosen
+/// before anything is saved (the old pane's `Add to canvas`, `DiscoverPane.tsx` line 407, added the
+/// connection first).
+pub const CHOOSE_TAGS: &str = "Choose tags";
 /// The ADS card's action on a device that the canvas holds (`DiscoverPane.tsx` line 406).
 pub const MANAGE_TAGS: &str = "Manage tags";
 /// The mark of a device that the canvas holds (`DiscoverPane.tsx` line 356).

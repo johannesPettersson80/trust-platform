@@ -162,12 +162,18 @@ fn a_found_device_is_browsed_at_its_own_target() {
     // Requirement R2; design §4.3 B8, line 261, and specification 11, "Symbol browsing": a found
     // device is browsed at its own address, ADS net id and port. A wrong implementation browses
     // the project's runtime (B8a sent an empty target) or the project's own ADS connection.
-    let runtime = FakeRuntime::start(script(ads_answer(json!([ads_leaf(
-        "ads:symbol:MAIN.x",
-        "MAIN.x",
-        "INT",
-        Some(false)
-    )]))));
+    let runtime = FakeRuntime::start(
+        script(ads_answer(json!([ads_leaf(
+            "ads:symbol:MAIN.x",
+            "MAIN.x",
+            "INT",
+            Some(false)
+        )])))
+        .answer(
+            "ads.import_symbols.apply",
+            super::Reply::Result(json!({"applied":true,"selected_count":1})),
+        ),
+    );
     let project = report(
         "host:line",
         "line-pc",
@@ -187,7 +193,7 @@ fn a_found_device_is_browsed_at_its_own_target() {
             )],
         ),
     );
-    let (mut panel, _view) = seen(
+    let (mut panel, before) = seen(
         inputs(None),
         vec![fx::answered(
             TargetOrigin::Project,
@@ -202,6 +208,7 @@ fn a_found_device_is_browsed_at_its_own_target() {
         "seq": 1,
         "source": {
             "found": "card:ads",
+            "runtime": runtime_named(&before,"line").id.as_str(),
             "protocol": "ads",
             "target": {
                 "name": "CX-1234",
@@ -243,6 +250,47 @@ fn a_found_device_is_browsed_at_its_own_target() {
         "the device's port 852 has its tag"
     );
     assert_eq!(view.ports[1].tags[0].key, "852:ads:symbol:MAIN.x");
+    assert_eq!(runtime.count("comm.apply"), 0, "opening is read-only");
+    assert_eq!(runtime.count("ads.import_symbols.apply"), 0);
+    let select = view.ports[1].tags[0]
+        .action
+        .as_ref()
+        .expect("choose the first tag");
+    import_first_tag(&mut panel, &select.op, &runtime);
+}
+
+fn import_first_tag(panel: &mut Sessions, op: &Op, runtime: &FakeRuntime) {
+    // Specification 25 §2. Until the first tick there is no connection. The tick
+    // must use the exact controller and the specific port from this browse.
+    let Op::Rust { action, payload } = op else {
+        panic!("missing first-tag action")
+    };
+    let request = ActRequest {
+        session: "dc-test".to_owned(),
+        op: ActOp {
+            action: action.clone(),
+            payload: payload.clone(),
+        },
+        values: Map::new(),
+        project: None,
+        host: HostFacts::default(),
+    };
+    let session = panel.session("dc-test", Instant::now());
+    let mut stale = request.clone();
+    stale.op.payload["browse_seq"] = json!(99);
+    assert!(!act(session, stale).ok);
+    let mut wrong = request.clone();
+    wrong.op.payload["runtime"] = json!("runtime:vanished");
+    assert!(!act(session, wrong).ok);
+    assert!(act(session, request).ok);
+    let written = requests_of(runtime, "ads.import_symbols.apply");
+    assert_eq!(written.len(), 1);
+    let params = &written[0]["params"];
+    assert_eq!(params["target"]["ams_port"], 852);
+    assert_eq!(params["target"]["ip"], "192.168.10.5");
+    assert_eq!(params["connection_name"], "CX-1234_port_852");
+    assert_eq!(params["symbols"], json!(["MAIN.x"]));
+    assert_eq!(runtime.count("comm.apply"), 0);
 }
 
 #[test]

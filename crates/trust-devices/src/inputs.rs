@@ -55,6 +55,8 @@ pub(crate) struct Facts {
     pub(crate) simulator_speed_text: String,
     /// In online mode, the target of the project's control endpoint and how it answered.
     pub(crate) project_target: Option<ProjectTarget>,
+    /// An answering target has its own live card beside the project on disk.
+    pub(crate) separate_project: bool,
     /// Each runtime's `status` answer, by the control endpoint it answered on.
     pub(crate) statuses: BTreeMap<String, RuntimeStatus>,
     /// The control endpoint of the extension's own simulator, which the canvas's node of the
@@ -138,6 +140,7 @@ pub(crate) fn read(gathered: &Gathered, host: &HostFacts, this_computer: Option<
         // The panel's gather asks the simulator for no status, so it has no speed words to name;
         // the canvas sends its latest read (specification 25 §5.15).
         simulator_speed_text: String::new(),
+        separate_project: false,
         project_target: gathered
             .targets
             .iter()

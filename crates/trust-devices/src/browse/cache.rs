@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use super::run::Browsed;
+use super::run::{self, Browsed, Resolved};
+use crate::session::KnownRuntime;
+use serde_json::{Map, Value};
 
 /// The browse answers of one session. A copy shares the answers, so an action's copy of the session
 /// reads the same browse answers (design §1.5).
@@ -24,6 +26,8 @@ struct BrowseSlots {
 /// One browse: the number of the request that owns it, and its answer once the run finished.
 #[derive(Debug, Default)]
 struct Slot {
+    /// A find must keep its target until the first tag creates its connection (§2).
+    found: Option<Map<String, Value>>,
     /// The number of the request that owns the slot.
     seq: Option<u64>,
     /// The answer, once the run finished.
@@ -36,10 +40,16 @@ impl BrowseCache {
     /// The answer of the browse `key`, read at once: the finished answer when it is at least as
     /// new as `seq`, else `None` while the background run fills it. An answer older than the
     /// cached one never replaces it, and a request older than the cached one starts no run.
-    pub(crate) fn open<F>(&self, key: &str, seq: u64, run: F) -> Option<Result<Browsed, String>>
+    pub(crate) fn open<F>(
+        &self,
+        resolved: &Resolved,
+        seq: u64,
+        run: F,
+    ) -> Option<Result<Browsed, String>>
     where
         F: FnOnce() -> Result<Browsed, String> + Send + 'static,
     {
+        let key = resolved.key.as_str();
         {
             let mut table = lock(&self.slots.slots);
             if table
@@ -52,6 +62,8 @@ impl BrowseCache {
             table.insert(
                 key.to_owned(),
                 Slot {
+                    found: (resolved.connection.is_none() && resolved.protocol == "ads")
+                        .then(|| resolved.params.clone()),
                     seq: Some(seq),
                     answer: None,
                     asking: true,
@@ -77,6 +89,23 @@ impl BrowseCache {
             }
         }
         None
+    }
+
+    /// Only a still-open find on this controller can supply an ADS import target.
+    pub(crate) fn found_target(
+        &self,
+        runtime: &KnownRuntime,
+        id: &str,
+        port: u16,
+        seq: u64,
+    ) -> Option<Map<String, Value>> {
+        let key = run::found_key(runtime, id, "symbols", port);
+        let slots = lock(&self.slots.slots);
+        let slot = slots.get(&key)?;
+        if slot.seq != Some(seq) {
+            return None;
+        }
+        slot.found.clone()
     }
 
     /// The finished answer of the browse `key`, when one is there.

@@ -1677,7 +1677,7 @@ suite("Devices & Connections Discover pane", () => {
 
   test("a_followed_add_runs_its_browse_only_when_its_final_reply_is_ok", async () => {
     const App = loadDevicesApp();
-    // Specification 25 §2 and §5.13: `Add to canvas` posts its first step, and the browse that the view names as the
+    // Compatibility with a pre-picker server (§5.13). Its Add posts a first step and its
     // follow-up opens only when the final reply to that step is ok. A pending reply is not final, and a failed add
     // opens nothing. A wrong implementation posts the browse at once, drops it after a pending reply, or runs it
     // after a failure.

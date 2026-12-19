@@ -34,13 +34,6 @@ export interface DiscoverCanvasNode {
   readonly data: Record<string, unknown>;
 }
 
-export interface DiscoverSchema {
-  readonly protocols: readonly {
-    readonly id: string;
-    readonly actions: readonly string[];
-  }[];
-}
-
 export interface DeviceDraft {
   readonly runtimeId: string;
   readonly runtimeName: string;
@@ -86,14 +79,12 @@ export function buildDiscoverOrigins(
   ];
 }
 
+/** The rows for the selected Scan from option, in the order Rust supplies them. */
 export function discoverableProtocols(
-  schema: DiscoverSchema | undefined
+  protocolsByOrigin: Readonly<Record<string, readonly string[]>>,
+  origin: string
 ): ReadonlySet<string> {
-  return new Set(
-    (schema?.protocols ?? [])
-      .filter((protocol) => protocol.actions.includes("discover"))
-      .map((protocol) => protocol.id)
-  );
+  return new Set(protocolsByOrigin[origin]);
 }
 
 export function shouldShowDiscoveryUnavailable(
