@@ -17,7 +17,7 @@ TIA V18 SP1 project with PLCSIM Advanced V5.0. No lab evidence is implied
 by a successful source projection. Distinguish source checks, generated
 artifacts, TIA compilation, simulation and physical measurements.
 
-[Planned architecture](../diagrams/generated/siemens-scl-target.svg)
+[Architecture diagram](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/diagrams/generated/siemens-scl-target.svg)
 
 ## 3. Source selection and host boundary
 
@@ -269,8 +269,15 @@ The review representation uses UTF-8 with a leading byte order mark and
 CRLF for reproducible inspection. This is a working encoding choice.
 Capture each origin in final bytes, including those prefixes, and keep
 the project-relative file and half-open source byte range of the original
-operand or declaration. A diagnostic within nested ranges selects the
-smallest matching span. A location in synthetic glue has only the
+operand or declaration.
+
+Reject a saved preview if a mapped range is empty, reversed or outside
+its enclosing block. Check these limits before publishing the review.
+The range checks alone cannot tell whether the source has changed.
+Create a fresh preview after editing the project.
+
+A diagnostic within nested ranges selects the smallest matching span.
+A location in synthetic glue has only the
 supported object identity. Never guess an origin or a column. Record
 the declared source digest and version and keep generated paths relative.
 Each generated tag use carries the matching binding location when known.
@@ -302,7 +309,7 @@ blocks or competing tasks. Always identify mismatches and missing evidence
 in `schedule.findings` by code and field. Report every failing condition.
 
 The optional target is a separate JSON document, version `"1"`. Use the
-[incomplete example](../../crates/trust-tia/tests/fixtures/pending.json)
+[incomplete example](https://github.com/johannesPettersson80/trust-platform/blob/main/crates/trust-tia/tests/fixtures/pending.json)
 for the field names. A proposed inventory is never a readback. For comparison
 require an observed V18 SP1 template digest, observation time, CPU order
 number `6ES7512-1DM03-0AB0` and configured firmware `V3.0`. Require the

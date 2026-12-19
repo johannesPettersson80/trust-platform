@@ -231,6 +231,49 @@ fn a_root_cannot_overwrite_the_shared_storage_even_with_different_case() {
 }
 
 #[test]
+fn a_saved_origin_cannot_point_into_a_different_block_or_an_empty_range() {
+    // Main covers bytes 254..465. A reference at 44..50 would take a
+    // diagnostic to the FB's Enable declaration in the very same file.
+    for span in [
+        Span { start: 44, end: 50 },
+        Span {
+            start: 390,
+            end: 390,
+        },
+        Span {
+            start: 396,
+            end: 390,
+        },
+        Span {
+            start: 390,
+            end: 466,
+        },
+    ] {
+        let (mut app, settings) = input();
+        let Body::Described { statements, .. } = &mut app.programs.as_mut().unwrap()[0].body else {
+            unreachable!()
+        };
+        let Statement::Call { inputs, .. } = &mut statements[0] else {
+            unreachable!()
+        };
+        inputs[0].value.span = span;
+        let err = render(&app, &settings).expect_err("invalid saved operand location");
+        assert_eq!(err.reason, "invalid_source_range");
+        assert_eq!(err.object, "Main");
+    }
+    let (mut app, settings) = input();
+    app.shared_dints.push(SharedDint {
+        name: "SharedDint".into(),
+        file: "src/Shared.st".into(),
+        span: Span { start: 25, end: 15 },
+        initial: 7,
+    });
+    let err = render(&app, &settings).expect_err("backwards shared declaration");
+    assert_eq!(err.reason, "invalid_source_range");
+    assert_eq!(err.object, "SharedDint");
+}
+
+#[test]
 fn stale_references_and_non_project_origins_are_rejected() {
     for path in [
         "../secret.st",

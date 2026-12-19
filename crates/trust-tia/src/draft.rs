@@ -117,6 +117,9 @@ pub fn render<'a>(app: &'a Application, settings: &Deployment) -> Result<Draft<'
         claim(&mut names, "DB_Shared")?;
         for var in &app.shared_dints {
             source_file(&var.file)?;
+            if var.span.start >= var.span.end {
+                return Err(gap(&var.name, "invalid_source_range"));
+            }
             claim(&mut globals, &var.name)?;
         }
         documents.push(emit::shared(&app.shared_dints));

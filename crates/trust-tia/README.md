@@ -33,7 +33,10 @@ the current review and a list of `messages`. Each message has a
 `diagnostic` and optional child messages in `children`. See
 [the engineering test](tests/draft/review.rs) for byte and UTF-16 examples.
 Obtain the compiler's actual coordinate convention before normalizing a
-message. Unknown locations stay empty.
+message. A file path alone identifies its block. Unknown positions stay
+empty. The reviewer rejects an empty or reversed source range and a block
+operand outside the reported block. Recreate the preview after editing
+the project so the offsets refer to the current source text.
 
 ## Check a counter recording
 

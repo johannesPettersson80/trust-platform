@@ -89,6 +89,16 @@ pub(super) fn block(
         blocks,
     };
     context.statements(&mut file, statements, "    ")?;
+    // Check the final map so even a deeply nested operand in a saved
+    // preview cannot redirect a diagnostic to another block in this file.
+    if source.span.start >= source.span.end
+        || file.origins.iter().any(|origin| {
+            let span = origin.source;
+            span.start >= span.end || span.start < source.span.start || span.end > source.span.end
+        })
+    {
+        return Err(gap(&source.name, "invalid_source_range"));
+    }
     file.text.push_str("END_FUNCTION_BLOCK\r\n");
     Ok(file)
 }
