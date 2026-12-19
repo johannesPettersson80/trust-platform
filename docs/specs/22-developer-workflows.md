@@ -1713,9 +1713,9 @@ Configuration extraction preserves complete `CONFIGURATION`, `RESOURCE`,
 `TASK`, and `PROGRAM` bindings under the scheduling rules above. The exporter
 normalizes supported interval literals but does not invent meaning for invalid
 durations, priorities, ambiguous scheduling modes, missing resource ends, or
-unresolved task references. Those are preflight failures. Deterministic XML
-order is case-insensitive configuration name, then tasks, programs, and
-resources; resource tasks and programs use the same ordering.
+unresolved task references. Those are preflight failures. Sort configurations
+and resources by case-insensitive name. Preserve declaration order within the
+task and program instance lists of each scope (18 §3, IEC §6.8.2, Tables 62–63).
 
 Function-block methods are exported in their owning POU metadata. Method
 identity is case-insensitively unique within the owner. Header visibility,
@@ -1738,6 +1738,14 @@ PLCopen XML import and export are project migration operations, not IEC
 caller has already completed any required overwrite confirmation. The library
 still owns safe path resolution, complete artifact planning, and
 failure-atomic publication.
+
+An interactive caller can request a conditional export. In the ask step
+Rust refuses a directory, symbolic link or other nonregular XML destination.
+An existing regular XML file yields an overwrite question without writing.
+An absent file is created exclusively, so an intervening file creation cannot
+grant overwrite permission. A confirmed call uses the ordinary publication
+checks. The regular CLI and library entry points retain their report format
+and caller-confirmed semantics. See 25 §11.3 for editor handling.
 
 Import reads and parses the complete XML document and validates the `project`
 root before creating a source directory or changing any project artifact. It
