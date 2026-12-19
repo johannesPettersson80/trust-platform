@@ -1,6 +1,14 @@
+/// The simulator reads the completed scan in process. Other consumers
+/// can subscribe to a stream without making their work part of a scan.
+#[derive(Debug)]
+enum IoDelivery {
+    Stream(Sender<IoSnapshot>),
+    Local(Arc<Mutex<Option<IoSnapshot>>>),
+}
+
 #[derive(Debug)]
 struct DebugState {
-    io_tx: Option<Sender<IoSnapshot>>,
+    io_delivery: Option<IoDelivery>,
     latest_io_snapshot: Option<IoSnapshot>,
     recordings: recording::IoRecordingRegistry,
     parameters: parameters::ParameterRegistry,

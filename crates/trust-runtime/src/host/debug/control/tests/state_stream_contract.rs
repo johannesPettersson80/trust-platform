@@ -129,6 +129,31 @@ fn live_io_sender_receives_an_owned_coherent_snapshot() {
 }
 
 #[test]
+fn local_io_is_published_before_return_and_stops_when_replaced() {
+    // Specification 11 §6.8.1. No reader thread and no polling. A safe
+    // state may update an already completed scan without changing its number.
+    let control = DebugControl::new();
+    let slot = Arc::new(Mutex::new(None));
+    control.set_local_io_slot(Arc::clone(&slot));
+    assert!(slot.lock().unwrap().is_none());
+    control.push_io_snapshot(io_snapshot(7, 42));
+    let first = slot.lock().unwrap().take().expect("scan already visible");
+    assert_eq!(first.scan, Some(7));
+
+    control.push_io_snapshot(io_snapshot(7, 0));
+    let (tx, rx) = channel();
+    control.set_io_sender(tx);
+    control.push_io_snapshot(io_snapshot(8, 43));
+    assert_eq!(rx.try_recv().expect("new receiver").scan, Some(8));
+    let last = slot.lock().unwrap().take().expect("previous snapshot");
+    assert_eq!(last.scan, Some(7));
+    assert!(matches!(
+        last.outputs[0].value,
+        IoSnapshotValue::Value(Value::LInt(0))
+    ));
+}
+
+#[test]
 fn replacing_io_sender_routes_only_to_the_new_receiver() {
     let control = DebugControl::new();
     let (first_tx, first_rx) = channel();
