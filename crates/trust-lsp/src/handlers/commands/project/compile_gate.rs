@@ -150,7 +150,7 @@ fn problem_counts(diagnostics: &[DiagnosticCount]) -> ErrorCounts {
             if diagnostic.errors > 0 {
                 counts.config_files.insert(place);
             }
-        } else if is_source_file(&diagnostic.path) {
+        } else if trust_syntax::source_kind::is_structured_text(Path::new(&diagnostic.path)) {
             counts.source += diagnostic.errors;
         }
     }
@@ -278,16 +278,6 @@ fn configuration_file(path: &str) -> Option<usize> {
 /// The place of the file `name` among [`configuration_files`], in any letter case.
 fn place_of(name: &str) -> Option<usize> {
     configuration_files().position(|file| file.eq_ignore_ascii_case(name))
-}
-
-/// A Structured Text source: `.st` or `.pou`, in any letter case.
-fn is_source_file(path: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("st") || extension.eq_ignore_ascii_case("pou")
-        })
 }
 
 /// The last part of `path`, with either separator.

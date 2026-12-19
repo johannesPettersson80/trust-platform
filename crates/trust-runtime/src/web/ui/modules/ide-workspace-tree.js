@@ -1,12 +1,19 @@
-function flattenFiles(nodes, out = []) {
-  for (const node of nodes) {
-    if (node.kind === "file") {
-      out.push(node.path);
-    } else if (Array.isArray(node.children)) {
-      flattenFiles(node.children, out);
+function setWorkspaceTree(nodes) {
+  state.tree = nodes;
+  state.files = [];
+  state.structuredTextPaths.clear();
+  function visit(entries) {
+    for (const node of entries) {
+      if (node.kind === "file") {
+        state.files.push(node.path);
+        if (node.structured_text) state.structuredTextPaths.add(node.path);
+      } else if (Array.isArray(node.children)) {
+        visit(node.children);
+      }
     }
   }
-  return out;
+  visit(nodes);
+  state.files.sort((a, b) => a.localeCompare(b));
 }
 
 function nodeKindForPath(path, nodes = state.tree) {
@@ -424,8 +431,7 @@ async function submitNewProject() {
   });
   applyProjectSelection(selection || {});
   saveRecentProject(state.activeProject || `${location}/${name}`);
-  state.tree = [];
-  state.files = [];
+  setWorkspaceTree([]);
   state.openTabs.clear();
   state.secondaryOpenTabs.clear();
   state.activePath = null;
@@ -466,7 +472,7 @@ async function doOpenProject(pathStr) {
     }
   }
 
-  // US-2.2: Warn if the folder has no .st files
+  // US-2.2: Warn if the folder has no Structured Text files
   try {
     const browseResult = await apiJson(`/api/ide/browse?path=${encodeURIComponent(path)}`, {
       method: "GET",
@@ -474,11 +480,9 @@ async function doOpenProject(pathStr) {
       timeoutMs: 2000,
     });
     const entries = Array.isArray(browseResult.entries) ? browseResult.entries : [];
-    const hasSt = entries.some((e) =>
-      e.kind === "file" && e.name.toLowerCase().endsWith(".st")
-    );
+    const hasSt = entries.some((entry) => entry.structured_text || entry.st_count > 0);
     if (!hasSt) {
-      const proceed = await ideConfirm("No ST files", "No .st files found in this folder. Open anyway?");
+      const proceed = await ideConfirm("No ST files", "No Structured Text files found in this folder. Open anyway?");
       if (!proceed) return;
     }
   } catch {
@@ -493,8 +497,7 @@ async function doOpenProject(pathStr) {
   applyProjectSelection(selection || {});
   saveRecentProject(state.activeProject || path);
 
-  state.tree = [];
-  state.files = [];
+  setWorkspaceTree([]);
   state.openTabs.clear();
   state.secondaryOpenTabs.clear();
   state.activePath = null;
@@ -537,8 +540,7 @@ async function openProjectFlow() {
 
 async function bootstrapFiles() {
   if (!state.activeProject) {
-    state.tree = [];
-    state.files = [];
+    setWorkspaceTree([]);
     renderFileTree();
     renderBreadcrumbs(null);
     return;
@@ -553,8 +555,7 @@ async function bootstrapFiles() {
     const message = String(error?.message || error).toLowerCase();
     if (message.includes("project root unavailable")) {
       applyProjectSelection({active_project: null, startup_project: state.startupProject});
-      state.tree = [];
-      state.files = [];
+      setWorkspaceTree([]);
       renderFileTree();
       renderBreadcrumbs(null);
       setStatus("No project selected. Use Open Folder.");
@@ -562,8 +563,7 @@ async function bootstrapFiles() {
     }
     throw error;
   }
-  state.tree = Array.isArray(result.tree) ? result.tree : [];
-  state.files = flattenFiles(state.tree, []).sort((a, b) => a.localeCompare(b));
+  setWorkspaceTree(Array.isArray(result.tree) ? result.tree : []);
   renderFileTree();
   if (!state.activePath) {
     await restoreOpenEditors();

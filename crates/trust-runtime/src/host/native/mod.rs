@@ -8,6 +8,7 @@
 //! the starting memory (`init`); the toolchain compiles and links the crate (`toolchain`), the
 //! module is checked (`module`) and the image is written (`tables`).
 
+mod application;
 mod bindings;
 mod build_lock;
 pub mod bundle;
@@ -57,6 +58,7 @@ use std::path::Path;
 
 use crate::harness::SourceFile;
 use crate::stdlib::conversions::ConversionProfile;
+pub use application::{project_application, project_schedule};
 pub use bindings::write_bindings;
 pub use build_lock::{lock_project_build, BUILD_LOCK_FILE};
 pub use check::check_project;

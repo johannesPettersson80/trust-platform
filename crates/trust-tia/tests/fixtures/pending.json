@@ -1,0 +1,28 @@
+{
+  "version": "1",
+  "evidence": "proposed",
+  "observed_at": null,
+  "template_sha256": null,
+  "engineering": "V18 SP1",
+  "cpu_order_number": "6ES7512-1DM03-0AB0",
+  "configured_firmware": "V3.0",
+  "event": {
+    "kind": "cyclic_interrupt",
+    "ob_number": null,
+    "interval_us": 50000,
+    "phase_us": null,
+    "priority_class": null,
+    "class_confirmed": null,
+    "partition": null,
+    "dedicated_partition": null,
+    "inputs_before": null,
+    "outputs_after": null,
+    "exclusive_owner": null,
+    "ob1_calls": null,
+    "shared_effects": null
+  },
+  "bindings": [
+    {"path":"P1.Pulse", "address":"%IX0.0", "partition":null},
+    {"path":"P1.CountNonZero", "address":"%QX0.0", "partition":null}
+  ]
+}
