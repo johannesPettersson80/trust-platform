@@ -19,7 +19,7 @@ use anyhow::{anyhow, Context};
 use trust_hir::project::strip_windows_device_prefix;
 
 /// The include glob when a session names none: every Structured Text file below the root.
-pub const DEFAULT_INCLUDE_GLOB: &str = "**/*.{st,ST,pou,POU}";
+pub const DEFAULT_INCLUDE_GLOB: &str = "**/*.{[sS][tT],[pP][oO][uU]}";
 /// The pragma that keeps a file out when a session names no pragmas.
 pub const DEFAULT_IGNORE_PRAGMAS: &[&str] = &["@trustlsp:runtime-ignore"];
 /// How many lines at the top of a file are searched for an ignore pragma.
@@ -96,7 +96,7 @@ pub fn launch_sources(
         let candidate = canonicalize_lossy(&candidate);
         if !unique.insert(candidate.clone())
             || !candidate.is_file()
-            || !is_structured_text_file(&candidate)
+            || !trust_syntax::source_kind::is_structured_text(&candidate)
         {
             continue;
         }
@@ -149,7 +149,7 @@ pub fn project_sources(
         let candidate = canonicalize_lossy(&candidate);
         if !unique.insert(candidate.clone())
             || !candidate.is_file()
-            || !is_structured_text_file(&candidate)
+            || !trust_syntax::source_kind::is_structured_text(&candidate)
             || is_excluded(&candidate, &excluded_files, &excluded_dirs)
         {
             continue;
@@ -342,14 +342,6 @@ fn resolve_excludes(
 
 fn is_excluded(path: &Path, excluded_files: &HashSet<PathBuf>, excluded_dirs: &[PathBuf]) -> bool {
     excluded_files.contains(path) || excluded_dirs.iter().any(|dir| path.starts_with(dir))
-}
-
-fn is_structured_text_file(path: &Path) -> bool {
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or("");
-    matches!(extension, "st" | "ST" | "pou" | "POU")
 }
 
 #[cfg(test)]

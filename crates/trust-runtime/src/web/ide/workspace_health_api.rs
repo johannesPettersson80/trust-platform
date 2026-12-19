@@ -110,11 +110,10 @@ impl WebIdeState {
             let st_count = if is_dir {
                 std::fs::read_dir(&entry_path).ok().map(|rd| {
                     rd.flatten()
-                        .filter(|e| {
-                            e.file_name()
-                                .to_string_lossy()
-                                .to_ascii_lowercase()
-                                .ends_with(".st")
+                        .filter(|entry| {
+                            !entry.file_name().to_string_lossy().starts_with('.')
+                                && entry.file_type().is_ok_and(|kind| kind.is_file())
+                                && trust_syntax::source_kind::is_structured_text(&entry.path())
                         })
                         .count() as u32
                 })
@@ -124,6 +123,8 @@ impl WebIdeState {
             let item = IdeBrowseEntry {
                 name: name.clone(),
                 path: entry_path.to_string_lossy().to_string(),
+                structured_text: entry.file_type().is_ok_and(|kind| kind.is_file())
+                    && trust_syntax::source_kind::is_structured_text(&entry_path),
                 kind: if is_dir {
                     "directory".to_string()
                 } else {

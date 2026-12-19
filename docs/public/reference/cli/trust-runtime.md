@@ -1163,7 +1163,9 @@ Open Folder flow remains available.
 
 The standalone control state loads the primary project's sources with the same
 recursive, case-insensitive `.st`/`.pou` discovery and deterministic ordering
-used by project builds, including configured local package dependencies. It
+used by project builds, including configured local package dependencies.
+Opening a `.pou` file in the web editor enables the same Structured Text
+highlighting, formatting and navigation as opening a `.st` file. It
 serves the IDE in `standalone-ide` mode with local authentication and does not
 start a PLC scan cycle, discovery advertisement, or mesh transport. Runtime
 operations that require an executing resource remain unsupported.

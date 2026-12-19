@@ -48,6 +48,19 @@ impl Drop for Project {
 const CONFIG: &str = "CONFIGURATION Config\nRESOURCE Res ON PLC\n  TASK T (INTERVAL := T#10ms, PRIORITY := 1);\n  PROGRAM P1 WITH T : Main;\nEND_RESOURCE\nEND_CONFIGURATION\n";
 
 #[test]
+fn entry_discovery_accepts_mixed_case_sources_only() {
+    let project = Project::new();
+    let main = project.write("Main.St", "");
+    let block = project.write("Pump.PoU", "");
+    project.write("Generated.scl", "");
+    project.write("Main.st.bak", "");
+    let mut files = Vec::new();
+    collect_structured_text(&project.0, &mut files);
+    files.sort();
+    assert_eq!(files, [main, block]);
+}
+
+#[test]
 fn a_configuration_of_a_declared_program_can_start() {
     let project = Project::new();
     project.write("src/Main.st", "PROGRAM Main\nEND_PROGRAM\n");

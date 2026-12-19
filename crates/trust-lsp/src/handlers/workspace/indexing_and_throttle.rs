@@ -26,7 +26,7 @@ fn collect_st_files(root: &Path, out: &mut Vec<PathBuf>) {
                     continue;
                 }
                 stack.push(path);
-            } else if file_type.is_file() && is_st_file(&path) {
+            } else if file_type.is_file() && trust_syntax::source_kind::is_structured_text(&path) {
                 out.push(path);
             }
         }
@@ -208,7 +208,7 @@ pub async fn did_rename_files(
         }
 
         if let (Some(old_uri), Some(path)) = (old_uri.as_ref(), old_path.as_ref())
-            && is_st_file(path)
+            && trust_syntax::source_kind::is_structured_text(path)
         {
             let cache_dir = state
                 .workspace_config_for_uri(old_uri)
@@ -226,7 +226,7 @@ pub async fn did_rename_files(
         }
 
         if let (Some(new_uri), Some(path)) = (new_uri.as_ref(), new_path.as_ref())
-            && is_st_file(path)
+            && trust_syntax::source_kind::is_structured_text(path)
         {
             let cache_dir = state
                 .workspace_config_for_uri(new_uri)
@@ -320,7 +320,7 @@ pub async fn did_change_watched_files(
             lists_changed = true;
             continue;
         }
-        if !is_st_file(&path) {
+        if !trust_syntax::source_kind::is_structured_text(&path) {
             continue;
         }
         let cache_dir = state

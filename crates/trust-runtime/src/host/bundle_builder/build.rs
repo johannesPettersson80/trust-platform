@@ -485,13 +485,7 @@ fn collect_source_paths(root: &Path, paths: &mut BTreeSet<PathBuf>) -> anyhow::R
         if !file_type.is_file() {
             continue;
         }
-        let supported = path
-            .extension()
-            .and_then(std::ffi::OsStr::to_str)
-            .is_some_and(|extension| {
-                extension.eq_ignore_ascii_case("st") || extension.eq_ignore_ascii_case("pou")
-            });
-        if supported {
+        if trust_syntax::source_kind::is_structured_text(&path) {
             paths.insert(
                 path.canonicalize()
                     .with_context(|| format!("resolve source file {}", path.display()))?,

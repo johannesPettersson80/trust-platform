@@ -32,6 +32,18 @@ project/
 
 ## 3. Separation of Concerns
 
+The shared Structured Text file classifier accepts `.st` and `.pou` in any
+ASCII letter case. It compares the final extension, so `Main.PoU` is a source
+and `Main.st.bak` and `Main.scl` are not. Classification does not select a
+language dialect. IEC 61131-3 §§6.6 and 6.8 define program units and
+configurations. File names and project membership are truST rules.
+
+The build, simulator, language server, web IDE and interchange tools use
+the same classifier. Each reader still applies its own source roots, explicit
+include and exclude patterns, dependency boundaries, ignore pragmas and path
+checks. With the same roots and no filters they must agree on source files.
+An explicit include pattern keeps its case and scope.
+
 - `trust-lsp.toml` defines authoring and semantic context; its `[project]
   vendor_profile` also selects the conversion rules with which every tool that
   runs the project executes it (`trust-runtime build`/`check`/`run`,

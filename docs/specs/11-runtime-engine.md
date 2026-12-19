@@ -7577,10 +7577,14 @@ text it left as it was.)
 Workspace path normalization trims outer whitespace, removes `.` components,
 uses `/` in returned paths, and rejects an empty non-root path, absolute or
 rooted input, every `..` component, and every component beginning with `.`.
-Source paths additionally end in `.st` case-insensitively. File and tree
-enumeration omit hidden entries, return project-relative `/`-separated paths,
-and sort tree siblings by name. Source enumeration includes only `.st` files
+Source paths additionally end in `.st` or `.pou` case-insensitively (19 §3).
+File and tree enumeration omit hidden entries, return project-relative `/`-separated paths,
+and sort tree siblings by name. Source enumeration includes both source extensions
 and does not follow a path outside the selected root.
+The tree and browse results mark each regular Structured Text file with
+`structured_text: true`. Other entries carry `false`. The web editor
+uses the server's mark for language features, highlighting and navigation.
+Directory source counts use the same test for visible regular files.
 
 Reads decode UTF-8 and admit a file whose exact byte length equals the
 configured limit; one byte over returns `too_large`. The IDE checks a project
