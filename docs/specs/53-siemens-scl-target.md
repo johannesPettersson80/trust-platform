@@ -204,6 +204,43 @@ cannot clear a source overlap. Report an unverified width or hierarchy
 as `unverified_io_shape` pending independent checks. Keep the existing
 marker and partition diagnostics.
 
+## 6. Offline source review
+
+The engineering library can render an **unqualified draft** of the
+counter subset from the checked application (§§4–5). This is an in-memory
+review of a proposed translation. The product preview remains read-only.
+An offline draft cannot become a validated export or authorize import,
+simulation or download. No new language profile or native behavior follows.
+
+For IEC 61131-3 §§6.5.6.2, 6.6.3, 6.6.4 and 6.8.2, Tables 47, 63 and 72,
+use the declared state owners, operand types, and the actual statement
+and task sequences. Render the shared DINT storage once before its users.
+Keep the FB definition before the parent program FB, one instance DB
+per configured root, and one static child per declared FB field.
+Write the proposed caller as a fragment for an owned cyclic interrupt.
+Do not infer an OB number, period or priority from the generated text.
+
+For a program type, the same fields must map to input and output ports
+on every root. A proposed PLC tag combines the root and field names.
+Keep inputs and outputs on the correct side of the call. Require an
+unambiguous flat BOOL binding for each port. Preserve unbound private
+state. Reject conflicting directions, aliasing, writes to a bound input,
+unrepresented bodies, invalid names and source scheduling conflicts.
+Never render a partial result as a complete candidate. The fixture
+exercises values in range. V18 arithmetic faults, identifiers, storage
+attributes, syntax and import properties still require lab evidence.
+
+The review representation uses UTF-8 with a leading byte order mark and
+CRLF for reproducible inspection. This is a working encoding choice.
+Capture each origin in final bytes, including those prefixes, and keep
+the project-relative file and half-open source byte range of the original
+operand or declaration. A diagnostic within nested ranges selects the
+smallest matching span. A location in synthetic glue has only the
+supported object identity. Never guess an origin or a column. Record
+the declared source digest and version and keep generated paths relative.
+The review format does not claim comment fidelity, template ownership
+or TIA diagnostic coordinate conventions.
+
 ## 7. Scheduling and process images
 
 The host reads the project with the deployment parser (34 §5.1.1). Report

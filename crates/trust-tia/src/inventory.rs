@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::{Task, Version};
 
 /// Parsed runtime settings. An empty override list is distinct from no list.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Deployment {
     pub resource: String,
     pub cycle_interval_ns: u64,
