@@ -12,6 +12,7 @@ const { runBrowser } = require("./browser-command.js");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { pathToFileURL } = require("url");
 
 const ROOT = path.resolve(__dirname, "..");
 const BUNDLE = path.join(ROOT, "media", "networkCanvasWebview.js");
@@ -481,6 +482,8 @@ function __measure(renderContractRuntimeId,menuTarget){
     }
   }
   var result={count:items.length,overlaps:bad,renderFailures:[]};
+  __check(result,nodes.length>0&&window.__edgeWait.measured===nodes.length,'unmeasured canvas nodes');
+  __check(result,document.querySelector('.react-flow__edge path[d]'),'no drawn connections');
   __checkCells(result,menuTarget);
   if(menuTarget){__checkMenus(result,menuTarget);return;}
   if(!renderContractRuntimeId){__finishMeasure(result);return;}
@@ -572,31 +575,77 @@ function __measure(renderContractRuntimeId,menuTarget){
 
 function harnessHtml(fixture) {
   return `<!DOCTYPE html><html><head><meta charset="UTF-8"/>
-<link rel="stylesheet" href="file://${CSS}"/>
+<link rel="stylesheet" href="${pathToFileURL(CSS).href}"/>
 <style>*{box-sizing:border-box;margin:0;padding:0}html,body,#root{width:100%;height:100%;overflow:hidden;background:#0f1116;color:#eef1f5;font-family:system-ui,sans-serif}</style>
 </head><body><div id="root"></div>
 <script>window.acquireVsCodeApi=function(){return{postMessage(){},getState(){},setState(){}}};</script>
 <script>window.__NC__=${JSON.stringify(fixture.nc)};</script>
 <script>${MEASURE}
-function __click(t){var b=[].slice.call(document.querySelectorAll("button")).find(function(x){return x.textContent.replace(/\\s+/g," ").indexOf(t)>=0;});if(b)b.click();}
-// React Flow draws the edges only after it has measured the nodes: every fixture has edges, so the
-// measurement waits until one is drawn instead of taking them as drawn after the settle time below,
-// and at the deadline the missing edges fail the check as before. On 14 November 2026 the "status
-// truth" fixture failed in CI with all its edges missing at the measurement (23 failures, which a
-// mutant that removes the drawn edges just before the measurement reproduces) and passed when run
-// again; a failure now prints what the page held (G175).
-// It failed again twice on 22 and 23 November 2026, each time in a VS Code job's first attempt only, and neither CPU load
-// nor a cold user font cache reproduced it on the builder (G283): the fixture now starts once the page's fonts are ready,
-// and a failure also prints how many nodes React Flow measured, the fonts' status and whether its viewport exists.
-function __afterEdges(then){var started=Date.now(),deadline=started+3000;(function poll(){if(document.querySelector('.react-flow__edge path[d]')||Date.now()>=deadline){var nodes=[].slice.call(document.querySelectorAll('.react-flow__node'));window.__edgeWait={waitedMs:Date.now()-started,edges:document.querySelectorAll('.react-flow__edge').length,paths:document.querySelectorAll('.react-flow__edge path[d]').length,nodes:nodes.length,measured:nodes.filter(function(n){return getComputedStyle(n).visibility!=='hidden';}).length,fonts:document.fonts?document.fonts.status:'none',viewport:!!document.querySelector('.react-flow__viewport')};setTimeout(then,100);}else{setTimeout(poll,50);}})();}
-(document.fonts?document.fonts.ready:Promise.resolve()).then(function(){ setTimeout(function(){ ${fixture.edit ? '__click("Edit");' : ""} setTimeout(function(){__afterEdges(function(){__measure(${JSON.stringify(fixture.renderContractRuntimeId ?? null)},${JSON.stringify(fixture.menuTarget ?? null)});});},1100); },800); });
+// The parent launches a real-time browser. Its measurements run after ResizeObserver
+// and React Flow have had a chance to draw the graph, including Edit's extra nodes.
+window.measureCanvas = function() {
+  __measure(${JSON.stringify(fixture.renderContractRuntimeId ?? null)},${JSON.stringify(fixture.menuTarget ?? null)});
+};
 </script>
-<script src="file://${BUNDLE}"></script>
+<script src="${pathToFileURL(BUNDLE).href}"></script>
 </body></html>`;
 }
 
-function unescapeHtml(s) {
-  return s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+// Playwright expects an absolute path even when the probe used a name on PATH.
+function resolveExecutable(selected) {
+  if (path.basename(selected) !== selected) return path.resolve(selected);
+  const suffixes = process.platform === "win32" ? ["", ".exe"] : [""];
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    for (const suffix of suffixes) {
+      const candidate = path.resolve(dir, selected + suffix);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  throw new Error("Cannot locate " + selected);
+}
+
+// Keep the browser and its profile within the bounded Rust browser-command process.
+// Chrome's virtual clock can expire before ResizeObserver delivers the first layout.
+async function renderFixture(chrome, file, edit) {
+  const { chromium } = require("playwright-core");
+  const executablePath = resolveExecutable(chrome);
+  const browser = await chromium.launch({ executablePath, args: ["--disable-gpu", "--hide-scrollbars"] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    const errors = [];
+    page.on("pageerror", error => errors.push(error));
+    await page.goto(pathToFileURL(file).href);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    if (edit) await page.locator("[data-canvas-edit]").click();
+    await page.evaluate((editing) => {
+      const start = performance.now();
+      let stable = 0;
+      function measureWhenReady() {
+        const nodes = Array.from(document.querySelectorAll(".react-flow__node"));
+        const measured = nodes.filter(n => {
+          const rect = n.getBoundingClientRect();
+          return rect.width && rect.height && getComputedStyle(n).visibility !== "hidden";
+        }).length;
+        const paths = document.querySelectorAll(".react-flow__edge path[d]").length;
+        const modeReady = !editing || document.querySelector(".react-flow__node-slot");
+        stable = modeReady && paths && nodes.length === measured ? stable + 1 : 0;
+        const waitedMs = Math.round(performance.now() - start);
+        if (stable < 2 && waitedMs < 3000) return requestAnimationFrame(measureWhenReady);
+        window.__edgeWait = {
+          waitedMs, paths, measured, nodes: nodes.length, fonts: document.fonts.status,
+          edges: document.querySelectorAll(".react-flow__edge").length,
+          viewport: !!document.querySelector(".react-flow__viewport"),
+        };
+        window.measureCanvas();
+      }
+      requestAnimationFrame(measureWhenReady);
+    }, edit);
+    const result = await page.locator("#nc-geom-result").textContent();
+    if (errors.length) throw errors[0];
+    process.stdout.write(result);
+  } finally {
+    await browser.close();
+  }
 }
 
 function main() {
@@ -619,16 +668,13 @@ function main() {
   let failures = 0;
   for (const fixture of FIXTURES) {
     const file = path.join(tmp, `${fixture.name.replace(/\W+/g, "_")}.html`);
-    // Never reuse a developer's default Chrome profile or its singleton lock.
-    const profile = fs.mkdtempSync(path.join(tmp, "chrome-profile-"));
     fs.writeFileSync(file, harnessHtml(fixture));
-    let dom = "";
+    let payload;
     try {
       console.error(`[canvas-geometry] fixture=${fixture.name} start`);
-      dom = runBrowser(
-        "render", chrome,
-        ["--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars", `--user-data-dir=${profile}`, "--window-size=1600,900", "--virtual-time-budget=8000", "--dump-dom", `file://${file}`]
-      );
+      payload = runBrowser("render", process.execPath, [
+        __filename, "--render-fixture", chrome, file, fixture.edit ? "edit" : "view",
+      ]);
     } catch (err) {
       console.error(`[canvas-geometry] ${fixture.name}: chromium failed — ${err.message}`);
       console.error(`[canvas-geometry] executable=${chrome} status=${err.status} signal=${err.signal}`);
@@ -636,15 +682,9 @@ function main() {
       failures++;
       continue;
     }
-    const m = dom.match(/<pre id="nc-geom-result">([\s\S]*?)<\/pre>/);
-    if (!m) {
-      console.error(`[canvas-geometry] ${fixture.name}: no measurement produced (render failed?)`);
-      failures++;
-      continue;
-    }
     let result;
     try {
-      result = JSON.parse(unescapeHtml(m[1]));
+      result = JSON.parse(payload);
     } catch (e) {
       console.error(`[canvas-geometry] ${fixture.name}: bad measurement JSON`);
       failures++;
@@ -688,4 +728,11 @@ function main() {
   console.log("[canvas-geometry] OK");
 }
 
-main();
+if (process.argv[2] === "--render-fixture") {
+  renderFixture(process.argv[3], process.argv[4], process.argv[5] === "edit").catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+} else {
+  main();
+}
