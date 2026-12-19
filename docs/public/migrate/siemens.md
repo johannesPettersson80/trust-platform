@@ -1,7 +1,10 @@
 # Siemens
 
-Siemens/TIA migration covers SCL syntax/style, local references, formatting
-expectations, and `.scl` import/export workflows.
+The `siemens` preset keeps IEC execution rules. Use the read-only preview
+to inspect a project before migration. The PLCopen v1 adapter exports
+source files for manual review in TIA Portal. An offline draft or a
+matching schedule cannot establish that the project compiles or that
+the target samples and transfers I/O at the required times.
 
 | If the issue is... | Treat it as... |
 | --- | --- |

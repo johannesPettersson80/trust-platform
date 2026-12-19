@@ -51,7 +51,7 @@ The parser accepts Siemens-style `#` prefixes for local and instance references 
 
 Malformed `#` usage reports a targeted parse diagnostic:
 
-- `expected identifier after '#'
+- `expected identifier after '#'`
 
 ### 2) Siemens formatting defaults
 
