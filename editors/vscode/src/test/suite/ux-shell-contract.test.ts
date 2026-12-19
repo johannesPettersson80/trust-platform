@@ -3351,20 +3351,22 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
     // The word `Disabled` is the server's: the Rust test
     // `an_endpoint_and_a_link_carry_the_panels_words` (crates/trust-devices/src/canvas/node_rows_tests.rs).
 
-    const panel = readSrcSet(
-      "networkCanvas/networkCanvasPanel.ts",
-      "networkCanvas/configurationActions.ts"
-    );
+    const panel = readSrc("networkCanvas/networkCanvasPanel.ts");
     assert.ok(
-      panel.includes('case "commDisable"') &&
-        panel.includes('configurationActions.save(message, "disable")') &&
-        panel.includes('requestCanvasAct("comm_save", form, { project })'),
-      "Disable must write the project config through the same offline comm apply path as Save/Remove"
+      panel.includes('case "commSave":') &&
+        panel.includes("await configurationActions.save(message);") &&
+        panel.includes('case "commRemove":') &&
+        panel.includes('await configurationActions.save(message, "remove");') &&
+        panel.includes('case "commDisable":') &&
+        panel.includes('await configurationActions.save(message, "disable");'),
+      "Save, Remove and Disable must route through the same offline comm save path"
     );
     const actions = readSrc("networkCanvas/configurationActions.ts");
     assert.ok(
-      actions.includes('action?: "remove" | "disable"'),
-      "the offline save must allow the disable action"
+      actions.includes('action?: "remove" | "disable"') &&
+        actions.includes("const { form, project } = this.request(message);") &&
+        actions.includes('return requestCanvasAct("comm_save", action ? { ...form, action } : form, { project });'),
+      "Disable and Remove must add their action to the form and pass the owner project through comm_save"
     );
   });
 

@@ -279,7 +279,7 @@ suite("Network Canvas — language server commands", function () {
     const commands = vscode.commands as unknown as Record<string, unknown>;
     const original = commands.executeCommand;
     const calls: Array<{ op: string; project?: string; runtime?: { endpoint: string };
-      args: { form_scope?: { runtime_id: string } } }> = [];
+      args: { action?: string; form_scope?: { runtime_id: string } } }> = [];
     commands.executeCommand = async (command: string, arg: typeof calls[number]) => {
       assert.strictEqual(command, DEVICES_CANVAS_ACT_COMMAND);
       calls.push(arg);
@@ -296,11 +296,14 @@ suite("Network Canvas — language server commands", function () {
       const browser = new NetworkCanvasProtocolActions({ route, refresh, panel: () => undefined,
         extensionContext: () => undefined, runtimeTarget: () => undefined, startRuntime: refresh });
       await config.save({ runtimeId: "feed", protocol: "gpio", project_dir: "/wrong" });
+      await config.save({ connection: "pins", protocol: "gpio", action: "upsert", project_dir: "/wrong" }, "disable");
+      assert.strictEqual(calls[1].args.action, "disable", "Disable must override a previous Save on the same form");
       await config.apply({ runtimeId: "packing", protocol: "mqtt", endpoint: "wrong" });
       await config.test({ target: "meter", protocol: "modbus_tcp" });
       await browser.addExpose({ connection: "tags", protocol: "ads_server", paths: ["global.Speed"] });
       await config.save({ runtimeId: "withdrawn", protocol: "gpio", form_scope: feed });
       assert.deepStrictEqual(calls.map(c => [c.op, c.project, c.runtime?.endpoint, c.args.form_scope?.runtime_id]), [
+        ["comm_save", "/projects/feed", undefined, "feed"],
         ["comm_save", "/projects/feed", undefined, "feed"],
         ["comm_apply", undefined, peer.endpoint, "packing"],
         ["comm_test", undefined, peer.endpoint, "packing"],
