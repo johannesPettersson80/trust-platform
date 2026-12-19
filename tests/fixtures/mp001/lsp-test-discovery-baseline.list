@@ -188,3 +188,4 @@ handlers::tests::workspace_folders::a_removed_workspace_folder_takes_its_closed_
 handlers::tests::workspace_folders::a_workspace_folder_added_inside_another_is_a_project_of_its_own: test
 handlers::tests::workspace_folders::a_workspace_folder_added_while_the_server_runs_is_indexed_as_a_project_of_its_own: test
 handlers::tests::workspace_folders::removing_the_last_workspace_folder_drops_its_closed_files_and_its_language_rules: test
+handlers::tests::workspace_folders::the_build_and_the_editor_agree_on_the_profile: test
