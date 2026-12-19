@@ -30,6 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .split_first()
         .ok_or("expected counter case and input mode")?;
     let case = match case.as_str() {
+        "startup_high" => Case::StartupHigh,
         "nominal" => Case::Nominal,
         "doubled" => Case::Doubled,
         "reversed" => Case::Reversed,

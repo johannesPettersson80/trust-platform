@@ -50,7 +50,10 @@ cargo run --locked -p trust-tia --example check_counter -- nominal --host < repl
 cargo run --locked -p trust-tia --example check_counter -- nominal --recording "$digest" "$partition" < capture.json
 ```
 
-Select `nominal`, `reversed`, `doubled`, `reset`, `retained`, `count_only`
+Select `startup_high` for the four cold activations with P1 high at
+startup. Supply (1,0), (1,1), (0,1), (1,0) without a restart. Check
+the actual point names, bit addresses and sampled values together.
+For restart cases select `nominal`, `reversed`, `doubled`, `reset`, `retained`, `count_only`
 or `edge_only`. The latter three exercise restart controls and do not imply
 support for generating retained storage. The host reader expects consecutive
 request IDs from 1, two input writes per scan, one advance and immediate

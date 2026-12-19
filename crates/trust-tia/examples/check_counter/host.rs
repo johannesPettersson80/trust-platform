@@ -55,7 +55,9 @@ pub(super) fn read(input: impl BufRead) -> Result<Vec<Row>, String> {
             _ => return Err(format!("unexpected or out-of-order host reply {id}")),
         }
     }
-    if advanced.is_some() || writes != 0 || !warm || !rows.last().is_some_and(|row| row.warm) {
+    // The scenario chooses whether a restart is required. A restart
+    // acknowledgement with no completed scan is never a complete run.
+    if advanced.is_some() || writes != 0 || rows.last().is_none_or(|row| row.warm != warm) {
         return Err("incomplete host trace".into());
     }
     Ok(rows)
@@ -111,18 +113,8 @@ fn sample(warm: bool, time: u64, read: &Value, image: &Value) -> Result<Row, Str
     let v = &read["values"];
     let inputs = [field(v, "P1.Pulse")?, field(v, "P2.Pulse")?];
     let outputs = [field(v, "P1.CountNonZero")?, field(v, "P2.CountNonZero")?];
-    for (area, prefix, pair) in [("inputs", "%IX0", inputs), ("outputs", "%QX0", outputs)] {
-        for (index, value) in pair.iter().enumerate() {
-            let address = format!("{prefix}.{index}");
-            let point = unique(&image[area], "address", &address)?;
-            if point["forced"] != false
-                || point["valueType"] != "BOOL"
-                || point["value"] != format!("Bool({value})")
-            {
-                return Err(format!("image disagrees at scan {scan} on {address}"));
-            }
-        }
-    }
+    check_pair(&image["inputs"], scan, "%IX0", "Pulse", inputs)?;
+    check_pair(&image["outputs"], scan, "%QX0", "CountNonZero", outputs)?;
     Ok(Row {
         warm,
         activation: scan.checked_add(1).ok_or("scan overflow")?,
@@ -145,4 +137,42 @@ fn sample(warm: bool, time: u64, read: &Value, image: &Value) -> Result<Row, Str
             field(v, "P2.Counter.NestedCalls")?,
         ],
     })
+}
+
+fn check_pair(
+    points: &Value,
+    scan: u64,
+    prefix: &str,
+    member: &str,
+    values: [bool; 2],
+) -> Result<(), String> {
+    for (index, value) in values.iter().enumerate() {
+        let address = format!("{prefix}.{index}");
+        let point = unique(points, "address", &address)?;
+        if point["name"] != format!("P{}.{member}", index + 1) {
+            return Err(format!("wrong binding at scan {scan} on {address}"));
+        }
+        if point["forced"] != false
+            || point["valueType"] != "BOOL"
+            || point["value"] != format!("Bool({value})")
+        {
+            return Err(format!("image disagrees at scan {scan} on {address}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn coincident_low_samples_cannot_hide_swapped_input_labels() {
+    let mut points = serde_json::json!([
+        {"address":"%IX0.0", "name":"P1.Pulse", "valueType":"BOOL", "value":"Bool(false)", "forced":false},
+        {"address":"%IX0.1", "name":"P2.Pulse", "valueType":"BOOL", "value":"Bool(false)", "forced":false}
+    ]);
+    check_pair(&points, 0, "%IX0", "Pulse", [false; 2]).unwrap();
+    points[0]["name"] = "P2.Pulse".into();
+    points[1]["name"] = "P1.Pulse".into();
+    assert_eq!(
+        check_pair(&points, 0, "%IX0", "Pulse", [false; 2]).unwrap_err(),
+        "wrong binding at scan 0 on %IX0.0"
+    );
 }

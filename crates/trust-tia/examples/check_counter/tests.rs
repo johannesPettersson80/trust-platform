@@ -2,22 +2,12 @@
 
 use super::{host, oracle, transfer, Case, Row, Trace};
 
-fn nominal() -> Vec<Row> {
-    [
-        (false, 1, [0, 0], [0, 0], [0, 0]),
-        (false, 2, [1, 0], [1, 0], [1, 0]),
-        (false, 3, [1, 1], [1, 1], [1, 1]),
-        (false, 4, [0, 1], [1, 1], [1, 1]),
-        (false, 5, [1, 1], [2, 1], [1, 1]),
-        (true, 1, [1, 1], [1, 1], [1, 1]),
-        (true, 2, [0, 0], [1, 1], [1, 1]),
-        (true, 3, [1, 0], [2, 1], [1, 1]),
-    ]
-    .into_iter()
-    .map(|(warm, activation, inputs, totals, outputs)| Row {
+fn sample(warm: bool, activation: u64, bits: [u8; 2], totals: [i32; 2], outputs: [u8; 2]) -> Row {
+    let inputs = bits.map(|v| v == 1);
+    Row {
         warm,
         activation,
-        inputs: inputs.map(|v| v == 1),
+        inputs,
         totals,
         outputs: outputs.map(|v| v == 1),
         seen: [7; 2],
@@ -27,9 +17,21 @@ fn nominal() -> Vec<Row> {
         nested: [activation; 2],
         discarded: 0,
         count: Some(totals),
-        last_enable: Some(inputs.map(|v| v == 1)),
-    })
-    .collect()
+        last_enable: Some(inputs),
+    }
+}
+
+fn nominal() -> Vec<Row> {
+    vec![
+        sample(false, 1, [0, 0], [0, 0], [0, 0]),
+        sample(false, 2, [1, 0], [1, 0], [1, 0]),
+        sample(false, 3, [1, 1], [1, 1], [1, 1]),
+        sample(false, 4, [0, 1], [1, 1], [1, 1]),
+        sample(false, 5, [1, 1], [2, 1], [1, 1]),
+        sample(true, 1, [1, 1], [1, 1], [1, 1]),
+        sample(true, 2, [0, 0], [1, 1], [1, 1]),
+        sample(true, 3, [1, 0], [2, 1], [1, 1]),
+    ]
 }
 
 #[test]
@@ -102,15 +104,14 @@ fn nested_values_are_checked_independently_of_the_program_total() {
         .contains("nested count"));
 }
 
-#[test]
-fn external_io_trace_exposes_one_scan_delay() {
+fn recording(logic: Vec<Row>) -> (Trace, transfer::Capture) {
     let record = Trace {
         recording: "test".into(),
         review_sha256: "a".repeat(64),
-        logic: nominal(),
+        logic,
         external: None,
     };
-    let mut capture = transfer::Capture {
+    let capture = transfer::Capture {
         recording: record.recording.clone(),
         review_sha256: record.review_sha256.clone(),
         partition: 2,
@@ -132,6 +133,51 @@ fn external_io_trace_exposes_one_scan_delay() {
             })
             .collect(),
     };
+    (record, capture)
+}
+
+#[test]
+fn startup_high_counts_the_first_edge_once_and_rejects_swapped_outputs() {
+    // P1 starts high, stays high, then falls and rises. P2 rises only
+    // on the second sample. No restart may split the four observations.
+    let rows = vec![
+        sample(false, 1, [1, 0], [1, 0], [1, 0]),
+        sample(false, 2, [1, 1], [1, 1], [1, 1]),
+        sample(false, 3, [0, 1], [1, 1], [1, 1]),
+        sample(false, 4, [1, 0], [2, 1], [1, 1]),
+    ];
+    let (mut record, mut capture) = recording(rows);
+    oracle::check(Case::StartupHigh, &record.logic).unwrap();
+    assert!(oracle::check(Case::Nominal, &record.logic).is_err());
+    transfer::check(&record, &capture, 2).unwrap();
+    capture.rows[0].observed.swap(0, 1);
+    assert!(transfer::check(&record, &capture, 2)
+        .unwrap_err()
+        .contains("row 1"));
+    record.logic[1].totals[0] = 2;
+    assert!(oracle::check(Case::StartupHigh, &record.logic)
+        .unwrap_err()
+        .contains("totals"));
+}
+
+#[test]
+fn reset_exposes_an_output_stuck_high_despite_correct_program_values() {
+    let mut rows = nominal();
+    rows.truncate(5);
+    rows.push(sample(false, 6, [0, 0], [2, 1], [1, 1]));
+    rows.push(sample(true, 1, [0, 0], [0, 0], [0, 0]));
+    let (record, mut capture) = recording(rows);
+    oracle::check(Case::Reset, &record.logic).unwrap();
+    transfer::check(&record, &capture, 2).unwrap();
+    capture.rows[6].observed[1] = true;
+    assert!(transfer::check(&record, &capture, 2)
+        .unwrap_err()
+        .contains("row 7"));
+}
+
+#[test]
+fn external_io_trace_exposes_one_scan_delay() {
+    let (record, mut capture) = recording(nominal());
     transfer::check(&record, &capture, 2).unwrap();
     assert!(transfer::check(&record, &capture, 1).is_err());
     capture.rows[1].observed = [false; 2];

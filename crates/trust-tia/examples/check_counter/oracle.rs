@@ -5,6 +5,7 @@ use serde::Deserialize;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Case {
+    StartupHigh,
     Nominal,
     Doubled,
     Reversed,
@@ -33,9 +34,12 @@ pub(super) struct Row {
 }
 
 pub(super) fn check(case: Case, rows: &[Row]) -> Result<(), String> {
-    let reset = case == Case::Reset;
-    let cold = if reset { 6 } else { 5 };
-    let count = cold + if reset { 1 } else { 3 };
+    let (cold, restarted) = match case {
+        Case::StartupHigh => (4, 0),
+        Case::Reset => (6, 1),
+        _ => (5, 3),
+    };
+    let count = cold + restarted;
     if rows.len() != count {
         return Err(format!("expected {count} activations, got {}", rows.len()));
     }
@@ -54,7 +58,14 @@ pub(super) fn check(case: Case, rows: &[Row]) -> Result<(), String> {
             return Err(bad("observed times"));
         }
         previous = Some(row);
-        let (inputs, totals) = if !warm {
+        let (inputs, totals) = if case == Case::StartupHigh {
+            [
+                ([true, false], [1, 0]),
+                ([true, true], [1, 1]),
+                ([false, true], [1, 1]),
+                ([true, false], [2, 1]),
+            ][step]
+        } else if !warm {
             [
                 ([false, false], [0, 0]),
                 ([true, false], [1, 0]),
@@ -63,7 +74,7 @@ pub(super) fn check(case: Case, rows: &[Row]) -> Result<(), String> {
                 ([true, true], [2, 1]),
                 ([false, false], [2, 1]),
             ][step]
-        } else if reset {
+        } else if case == Case::Reset {
             ([false; 2], [0; 2])
         } else {
             let totals = match case {

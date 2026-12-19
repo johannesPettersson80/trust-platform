@@ -389,6 +389,14 @@ After a warm restart sample (1,1), (0,0), (1,0) in that order.
 | Count only | 3, 3, 4 | 2, 2, 2 | 1, 2, 3 |
 | Edge memory only | 0, 0, 1 | 0, 0, 0 | 1, 2, 3 |
 
+For the separate high-start control, start with cleared state and
+sample (1,0), (1,1), (0,1), (1,0) on four consecutive activations
+without a restart. P1 counts 1, 1, 1, 2 and P2 counts 0, 1, 1, 1.
+Both roots and both nested blocks run once on each activation.
+Check each host image point by its declared name as well as its bit
+address, even when both sampled values agree. The observed first
+release time remains independent of the activation count.
+
 In the separate reset case, sample (0,0) at activation six. Both outputs
 stay high until the warm restart, then both clear with the same low pair.
 For normalized lab rows record both counters' Count and LastEnable
