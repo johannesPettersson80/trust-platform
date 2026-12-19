@@ -44,6 +44,38 @@ impl Drop for SemanticExportFixture {
 }
 
 #[test]
+fn plcopen_export_keeps_declared_program_order() {
+    // IEC task ties and calls within a task both depend on order (specification 18 §3).
+    // Names deliberately sort in the opposite order in each scope.
+    for (open, close) in [("", ""), ("RESOURCE Plant ON PLC", "END_RESOURCE")] {
+        let fixture = SemanticExportFixture::new("execution-order");
+        fixture.write_source(
+            "main.st",
+            &format!(
+                "PROGRAM Main\nEND_PROGRAM\nCONFIGURATION Demo\n{open}\n\
+                 TASK ZTick(INTERVAL := T#50ms, PRIORITY := 1);\n\
+                 TASK ATick(INTERVAL := T#50ms, PRIORITY := 1);\n\
+                 PROGRAM Zeta WITH ZTick : Main;\n\
+                 PROGRAM P1 WITH ZTick : Main;\n\
+                 PROGRAM Other WITH ATick : Main;\n{close}\nEND_CONFIGURATION\n"
+            ),
+        );
+        fixture.export().unwrap();
+        let xml = fixture.xml();
+        let document = roxmltree::Document::parse(&xml).unwrap();
+        let names = |element: &str| {
+            document
+                .descendants()
+                .filter(|node| node.has_tag_name(element))
+                .map(|node| node.attribute("name").unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("task"), ["ZTick", "ATick"]);
+        assert_eq!(names("pouInstance"), ["Zeta", "P1", "Other"]);
+    }
+}
+
+#[test]
 fn semantic_export_pou_extraction_supports_three_standard_kinds() {
     let source = export_loaded(
         "src/all.st",
