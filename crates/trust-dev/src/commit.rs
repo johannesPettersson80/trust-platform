@@ -259,7 +259,7 @@ impl CommitSummary {
         let mut other_files = Vec::new();
         for entry in entries {
             let path = entry.path.clone();
-            if is_st_file(&path) {
+            if trust_syntax::source_kind::is_structured_text(Path::new(&path)) {
                 st_files.push(path);
             } else if is_config_file(&path) {
                 config_files.push(path);
@@ -309,11 +309,6 @@ fn summarize_list(items: &[String], limit: usize) -> String {
     let mut out = items[..limit].join(", ");
     out.push_str(&format!(", +{} more", items.len() - limit));
     out
-}
-
-fn is_st_file(path: &str) -> bool {
-    let path = path.to_ascii_lowercase();
-    path.ends_with(".st") || path.ends_with(".pou")
 }
 
 fn is_config_file(path: &str) -> bool {

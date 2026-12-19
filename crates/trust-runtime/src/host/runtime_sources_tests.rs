@@ -225,6 +225,36 @@ fn project_sources_take_every_structured_text_file_by_default() {
 }
 
 #[test]
+fn every_reader_lists_the_same_sources() {
+    // Specifications 19 §3 and 11 §6.8.1. A case-sensitive glob used to drop
+    // these files before the simulator could even check the extension.
+    let project = Scratch::new("source-kinds");
+    let entry = project.write("src/Main.St", "PROGRAM Main END_PROGRAM");
+    project.write("src/Block.PoU", "FUNCTION_BLOCK Block END_FUNCTION_BLOCK");
+    project.write("src/Old.st.bak", "");
+    project.write("src/Target.scl", "");
+    let selection = options(&project.0, &[]);
+    let expected = ["Block.PoU", "Main.St"];
+    let debug = project_sources(&selection, &read_from_disk).unwrap();
+    assert_eq!(names(&debug), expected);
+    let launch = launch_sources(&entry, &selection, &read_from_disk).unwrap();
+    assert_eq!(names(&launch), expected);
+    let build = crate::bundle_builder::collect_project_sources_labelled(&project.0, &[]).unwrap();
+    let paths: Vec<_> = build
+        .iter()
+        .map(|file| file.path.as_deref().unwrap())
+        .collect();
+    assert_eq!(paths, ["src/Block.PoU", "src/Main.St"]);
+
+    // Classifying a file must never add it back to an explicit selection.
+    let selected = options(&project.0, &["src/*.PoU"]);
+    assert_eq!(
+        names(&project_sources(&selected, &read_from_disk).unwrap()),
+        ["Block.PoU"]
+    );
+}
+
+#[test]
 fn project_sources_need_a_root() {
     let error =
         project_sources(&RuntimeSourceOptions::default(), &read_from_disk).expect_err("no root");

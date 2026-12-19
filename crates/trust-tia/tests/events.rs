@@ -1,7 +1,7 @@
-//! Specification 53 §7. Invented event values exercise comparisons, never V18 qualification.
+//! Specification 53 §7. Synthetic inventories exercise comparisons, never V18 qualification.
 
 use trust_tia::{
-    assess_schedule, Application, Deployment, Evidence, Inventory, Micros, Partition,
+    assess_schedule, Application, Deployment, EventKind, Evidence, Inventory, Micros, Partition,
     PriorityClass, Status,
 };
 
@@ -108,6 +108,47 @@ fn siemens_one_periodic_task_requires_confirmed_partition() {
     changed.evidence = Evidence::Observed;
     changed.event.as_mut().unwrap().interval_us = Some(Micros(50));
     assert_eq!(check(&changed).status, Status::Incompatible);
+}
+
+#[test]
+fn an_imported_ob_must_match_both_the_event_class_and_the_period() {
+    // IEC 61131-3 §6.8.2, Table 63 and specification 53 §7. The source's
+    // 50,000,000 ns is 50,000 us. An OB number cannot establish its class.
+    let (app, settings, _) = example();
+    let mut target = synthetic_readback();
+    for (number, kind, period, code) in [
+        (123, EventKind::ProgramCycle, 50_000, "wrong_event_kind"),
+        (30, EventKind::ProgramCycle, 50_000, "wrong_event_kind"),
+        (
+            30,
+            EventKind::CyclicInterrupt,
+            100_000,
+            "event_period_mismatch",
+        ),
+        (
+            30,
+            EventKind::CyclicInterrupt,
+            10_000,
+            "event_period_mismatch",
+        ),
+    ] {
+        let event = target.event.as_mut().unwrap();
+        event.ob_number = Some(number);
+        event.kind = Some(kind);
+        event.interval_us = Some(Micros(period));
+        let result = assess_schedule(&app, Some(&settings), Some(&target));
+        assert_eq!(result.status, Status::Incompatible);
+        assert_eq!(result.findings.len(), 1);
+        assert_eq!(result.findings[0].code, code);
+    }
+
+    // Correcting the period cannot turn a proposal into a readback.
+    target.event.as_mut().unwrap().interval_us = Some(Micros(50_000));
+    target.evidence = Evidence::Proposed;
+    let result = assess_schedule(&app, Some(&settings), Some(&target));
+    assert_eq!(result.status, Status::Incomplete);
+    assert_eq!(result.findings.len(), 1);
+    assert_eq!(result.findings[0].code, "unconfirmed_proposal");
 }
 
 #[test]

@@ -249,18 +249,11 @@ fn collect_files(folder: &Path, files: &mut BTreeSet<PathBuf>) {
                 collect_files(&path, files);
             }
         } else if (file_type.is_file() || (file_type.is_symlink() && path.is_file()))
-            && is_structured_text(&path)
+            && trust_syntax::source_kind::is_structured_text(&path)
         {
             files.insert(path);
         }
     }
-}
-
-fn is_structured_text(path: &Path) -> bool {
-    matches!(
-        path.extension().and_then(|extension| extension.to_str()),
-        Some("st" | "ST" | "pou" | "POU")
-    )
 }
 
 /// Whether `folder` holds `src` or `sources`.

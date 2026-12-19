@@ -229,10 +229,7 @@ fn collect_structured_text(folder: &Path, files: &mut Vec<PathBuf>) {
             if !skipped {
                 collect_structured_text(&path, files);
             }
-        } else if matches!(
-            path.extension().and_then(|extension| extension.to_str()),
-            Some("st" | "ST" | "pou" | "POU")
-        ) {
+        } else if trust_syntax::source_kind::is_structured_text(&path) {
             files.push(path);
         }
     }
