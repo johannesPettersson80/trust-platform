@@ -8219,6 +8219,7 @@ dependencies = [
  "text-size",
  "toml",
  "tracing",
+ "trust-language",
  "trust-syntax",
  "trust-test-support",
  "verification-cases",
@@ -8236,6 +8237,10 @@ dependencies = [
  "trust-hir",
  "trust-syntax",
 ]
+
+[[package]]
+name = "trust-language"
+version = "0.46.1"
 
 [[package]]
 name = "trust-lsp"
@@ -8570,6 +8575,7 @@ dependencies = [
  "smol_str",
  "thiserror 2.0.21",
  "trust-hir",
+ "trust-language",
  "trust-plc-abi",
  "verification-cases",
  "wasmparser",

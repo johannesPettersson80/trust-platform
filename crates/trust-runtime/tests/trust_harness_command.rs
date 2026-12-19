@@ -656,9 +656,10 @@ END_PROGRAM
         json!({"cmd": "load", "source": program}),
         json!({"cmd": "snapshot", "watch": ["rounded"]}),
         json!({"cmd": "load", "source": program, "vendor_profile": "nonesuch"}),
+        json!({"cmd": "load", "source": program, "vendor_profile": "  "}),
     ]);
 
-    assert_eq!(responses.len(), 5, "stderr was:\n{stderr}");
+    assert_eq!(responses.len(), 6, "stderr was:\n{stderr}");
     assert_eq!(
         responses[1]["data"]["values"]["rounded"],
         json!({"status": "ok", "value": {"type": "INT", "value": 3}})
@@ -670,6 +671,9 @@ END_PROGRAM
     );
     assert_eq!(responses[4]["ok"], json!(false));
     assert_eq!(responses[4]["error"]["kind"], json!("invalid_argument"));
+    // An explicit blank load override must not silently select the project default.
+    assert_eq!(responses[5]["ok"], json!(false));
+    assert_eq!(responses[5]["error"]["kind"], json!("invalid_argument"));
 }
 
 /// A project folder whose `trust-lsp.toml` sets `vendor_profile`, removed on drop.

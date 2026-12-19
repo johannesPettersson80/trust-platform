@@ -6,12 +6,12 @@ use std::io::{self, BufRead, Write};
 use anyhow::{anyhow, Context};
 use serde::Deserialize;
 use serde_json::{json, Map, Value as JsonValue};
+use trust_hir::{Dialect, VENDOR_PROFILES};
 use trust_runtime::harness::{
     decode_json_value, encode_json_value, BoundaryEntry, BoundaryError, HarnessAutomation,
     HarnessAutomationError,
 };
-use trust_runtime::native::conversion_profile;
-use trust_runtime::stdlib::conversions::{ConversionProfile, VENDOR_PROFILES};
+use trust_runtime::native::language_profile;
 use trust_runtime::RestartMode;
 
 #[derive(Debug, Deserialize)]
@@ -50,14 +50,14 @@ impl ProtocolVersion {
 fn main() -> anyhow::Result<()> {
     let options = parse_command_line()?;
     let protocol = options.protocol;
-    // `--project DIR`: the conversion rules of that project's vendor_profile, for every
+    // `--project DIR`: the language rules of that project's vendor_profile, for every
     // load that does not name its own
     let default_profile = match &options.project {
         Some(project) if !project.is_dir() => {
             return Err(anyhow!("project folder not found: {}", project.display()));
         }
-        Some(project) => conversion_profile(project)?,
-        None => ConversionProfile::Iec,
+        Some(project) => language_profile(project)?,
+        None => Dialect::Iec,
     };
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -89,7 +89,7 @@ fn handle_request(
     request: Request,
     harness: &mut HarnessAutomation,
     protocol: ProtocolVersion,
-    default_profile: ConversionProfile,
+    default_profile: Dialect,
 ) -> JsonValue {
     let response = match dispatch_request(request, harness, protocol, default_profile) {
         Ok(data) => json!({
@@ -109,7 +109,7 @@ fn dispatch_request(
     request: Request,
     harness: &mut HarnessAutomation,
     protocol: ProtocolVersion,
-    default_profile: ConversionProfile,
+    default_profile: Dialect,
 ) -> anyhow::Result<JsonValue> {
     match request.cmd.as_str() {
         "load" => handle_load(request, harness, default_profile),
@@ -133,20 +133,20 @@ fn dispatch_request(
 fn handle_load(
     request: Request,
     harness: &mut HarnessAutomation,
-    default_profile: ConversionProfile,
+    default_profile: Dialect,
 ) -> anyhow::Result<JsonValue> {
-    // each load chooses its conversion rules; without the field, those of the `--project`
+    // Each load chooses its language rules. Without the field, those of the `--project`
     // given at startup, or else the IEC rules
     let profile = match request.vendor_profile.as_deref() {
         None => default_profile,
-        Some(name) => ConversionProfile::from_vendor_profile(name).ok_or_else(|| {
+        Some(name) => Dialect::from_profile_name(name).ok_or_else(|| {
             anyhow::Error::from(HarnessAutomationError::InvalidArgument(format!(
                 "unknown vendor_profile '{name}' (supported: {})",
                 VENDOR_PROFILES.join(", ")
             )))
         })?,
     };
-    harness.set_conversion_profile(profile);
+    harness.set_language_profile(profile);
     let summary = harness
         .load_sources(&source_list(&request)?)
         .map_err(anyhow::Error::from)?;

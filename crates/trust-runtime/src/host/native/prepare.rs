@@ -11,7 +11,6 @@ use super::init::{self, StartingMemory};
 use super::model::Model;
 use super::recursion;
 use super::NativeError;
-use crate::stdlib::conversions::ConversionProfile;
 
 /// The facts the generator takes from the output it prepares (specification 44 §3.1): the calling
 /// convention of its entry points (§8.3), and whether it links the freestanding memory functions
@@ -63,9 +62,10 @@ impl Prepared<'_> {
 }
 
 /// Generates the program of `front` once for the output `generation`: its model, laid out with the
-/// test programs `tests` under the conversion rules `conversions`, and its generated crate. The
-/// build, the generated source and the check share this preparation, whether the project is
-/// entirely Structured Text or its crate declares Rust POUs (specification 44 §3.1).
+/// test programs `tests` under the language rules the front was checked under and their conversion
+/// rules, and its generated crate. The build, the generated source and the check share this
+/// preparation, whether the project is entirely Structured Text or its crate declares Rust POUs
+/// (specification 44 §3.1); the output does not change the rules.
 ///
 /// # Errors
 ///
@@ -73,14 +73,12 @@ impl Prepared<'_> {
 pub(super) fn generate<'a>(
     front: &'a Front,
     tests: &[SmolStr],
-    conversions: ConversionProfile,
     generation: Generation,
     hooks: bool,
 ) -> Result<Prepared<'a>, NativeError> {
     let ids = front.statement_ids();
     let registry = front.lowered.builder.registry().clone();
     let mut model = Model::new(&front.lowered, registry, tests, &front.direct_addresses()?)?;
-    model.conversions = conversions;
     let generated = recursion::generate(front, &mut model, &ids, generation, hooks)?;
     Ok(Prepared {
         front,

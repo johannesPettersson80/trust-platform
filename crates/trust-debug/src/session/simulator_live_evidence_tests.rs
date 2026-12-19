@@ -81,8 +81,7 @@ fn a_reloaded_simulator_reports_its_driver_health_to_the_control_list() {
     let sources = session
         .launch_sources(config.to_string_lossy().as_ref())
         .expect("the project's sources");
-    let image =
-        crate::adapter::test_simulator::build(&root, &sources, session.conversion_profile());
+    let image = crate::adapter::test_simulator::build(&root, &sources, session.language_profile());
     let (sender, receiver) = std::sync::mpsc::channel();
     simulator
         .state()

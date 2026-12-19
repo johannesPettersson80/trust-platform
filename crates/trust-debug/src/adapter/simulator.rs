@@ -10,18 +10,18 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use smol_str::SmolStr;
+use trust_hir::Dialect;
 use trust_runtime::config::{IoConfig, RuntimeConfig};
 use trust_runtime::control::ControlEndpoint;
 use trust_runtime::harness::SourceFile;
 use trust_runtime::native::{
-    build_project, debug_hooks, triple, NativeError, Options, RustDiagnostic, RustSeverity, Target,
-    Toolchain,
+    build_project_with_language, debug_hooks, triple, NativeError, Options, RustDiagnostic,
+    RustSeverity, Target, Toolchain,
 };
 use trust_runtime::scheduler::{
     ResourceHandle, ResourceRunner, SimulationSpeed, StartGate, StdClock,
 };
 use trust_runtime::simulation::SimulationController;
-use trust_runtime::stdlib::conversions::ConversionProfile;
 use trust_runtime::value::Duration;
 use trust_runtime::{CompiledRuntime, RestartMode};
 
@@ -61,9 +61,9 @@ fn labelled(root: &Path, sources: &[(String, String)]) -> Vec<SourceFile> {
 pub(super) fn build_image(
     root: &Path,
     sources: &[(String, String)],
-    conversions: ConversionProfile,
+    language: Dialect,
 ) -> Result<Vec<u8>, String> {
-    build_reporting(root, sources, conversions)
+    build_reporting(root, sources, language)
         .map(|(image, _)| image)
         .map_err(|failure| failure.message)
 }
@@ -78,8 +78,8 @@ pub(super) struct BuildFailure {
 }
 
 /// The project's image built from `sources` as `trust-runtime build` builds it, a debug image
-/// unless `[build] debug` says otherwise (specification 44 §13.2), with the conversion rules
-/// `conversions` of the project's `vendor_profile`, which the session resolved with the sources
+/// unless `[build] debug` says otherwise (specification 44 §13.2), with the language rules
+/// `language` of the project's `vendor_profile`, which the session resolved with the sources
 /// (docs/specs/07-standard-functions.md 2.10), in the project's build folder, with the toolchain
 /// of §4.6, and with the project's Rust crate when it has one (specification 48 RU-76, §9.1);
 /// with the crate's warnings, which the build's event reports (specification 25 §6.10).
@@ -91,7 +91,7 @@ pub(super) struct BuildFailure {
 pub(super) fn build_reporting(
     root: &Path,
     sources: &[(String, String)],
-    conversions: ConversionProfile,
+    language: Dialect,
 ) -> Result<(Vec<u8>, Vec<RustDiagnostic>), BuildFailure> {
     let failed = |message: String| BuildFailure {
         message,
@@ -102,12 +102,12 @@ pub(super) fn build_reporting(
         .ok_or_else(|| failed(String::from("this computer's CPU runs no compiled program")))?;
     let hooks = debug_hooks(root).map_err(|error| failed(error.to_string()))?;
     let work = root.join("build").join("simulator").join(triple(target));
-    match build_project(
+    match build_project_with_language(
         root,
         &labelled(root, sources),
         &[],
         &Options { target, hooks },
-        conversions,
+        language,
         &toolchain,
         &work,
     ) {
@@ -337,7 +337,7 @@ impl DebugAdapter {
         };
         // Each build reports the crate's diagnostics, which replace the last build's in Problems
         // (specification 25 §6.10).
-        let image = match build_reporting(&root, &sources, self.session.conversion_profile()) {
+        let image = match build_reporting(&root, &sources, self.session.language_profile()) {
             Ok((image, diagnostics)) => {
                 events.push(self.build_diagnostics_event(&root, &diagnostics));
                 image
@@ -469,7 +469,7 @@ impl DebugAdapter {
         let time_scale = load_project_simulation(&root)
             .map_err(|error| error.to_string())?
             .map_or(1, |(config, _)| config.time_scale);
-        let image = match build_reporting(&root, &sources, self.session.conversion_profile()) {
+        let image = match build_reporting(&root, &sources, self.session.language_profile()) {
             Ok((image, diagnostics)) => {
                 events.push(self.build_diagnostics_event(&root, &diagnostics));
                 image

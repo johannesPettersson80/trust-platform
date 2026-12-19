@@ -35,18 +35,7 @@ pub fn run_simulator(project: PathBuf) -> anyhow::Result<()> {
     let identify = trust_runtime::io::IdentifyHandle::new();
     let io_snapshot = Arc::new(Mutex::new(None));
     let io_snapshot_seen_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (io_tx, io_rx) = std::sync::mpsc::channel();
-    debug.set_io_sender(io_tx);
-    {
-        let io_snapshot = io_snapshot.clone();
-        std::thread::spawn(move || {
-            for snapshot in io_rx {
-                if let Ok(mut guard) = io_snapshot.lock() {
-                    *guard = Some(snapshot);
-                }
-            }
-        });
-    }
+    debug.set_local_io_slot(Arc::clone(&io_snapshot));
     let event_capacity = bundle.runtime.event_store_capacity();
     let events = Arc::new(Mutex::new(VecDeque::with_capacity(event_capacity + 1)));
     {

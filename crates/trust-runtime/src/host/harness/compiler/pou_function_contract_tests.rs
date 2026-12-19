@@ -11,7 +11,7 @@ fn runtime(source: &str) -> RuntimeBuilder {
     lower_application_with(
         &[SourceFile::new(source)],
         false,
-        ConversionProfile::Codesys,
+        trust_hir::Dialect::Codesys,
     )
     .and_then(|lowered| lowered.construct(&[]))
     .map(|(builder, _)| builder)

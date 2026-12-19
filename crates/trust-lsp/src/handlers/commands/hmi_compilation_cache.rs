@@ -6,8 +6,8 @@ use std::collections::VecDeque;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use trust_hir::Dialect;
 use trust_runtime::harness::Declarations;
-use trust_runtime::stdlib::conversions::ConversionProfile;
 
 const CAPACITY: usize = 2;
 const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
@@ -15,7 +15,7 @@ const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone, PartialEq, Eq)]
 struct Key {
     root: PathBuf,
-    profile: ConversionProfile,
+    profile: Dialect,
     sources: Vec<(PathBuf, String)>,
 }
 struct Entry {
@@ -101,7 +101,7 @@ impl Cache {
     fn compile(
         self: &Arc<Self>,
         root: &Path,
-        profile: ConversionProfile,
+        profile: Dialect,
         sources: &[LoadedSource],
         build: impl FnOnce() -> Result<Declarations, String>,
     ) -> Result<CachedRuntime, String> {
@@ -163,7 +163,7 @@ impl Cache {
 
 pub(super) fn compile(
     root: &Path,
-    profile: ConversionProfile,
+    profile: Dialect,
     sources: &[LoadedSource],
     build: impl FnOnce() -> Result<Declarations, String>,
 ) -> Result<CachedRuntime, String> {
@@ -188,7 +188,7 @@ fn binding_responses() -> &'static Mutex<BindingResponses> {
 pub(super) fn bindings_key(
     root: &Path,
     sources_root: &Path,
-    profile: ConversionProfile,
+    profile: Dialect,
     sources: &[LoadedSource],
 ) -> Option<BindingsKey> {
     (sources
@@ -260,7 +260,7 @@ mod tests {
         let one = source("1");
         let two = source("2");
         let compile = |root: &str, sources: &[LoadedSource]| {
-            cache.compile(Path::new(root), ConversionProfile::Iec, sources, || {
+            cache.compile(Path::new(root), Dialect::Iec, sources, || {
                 builds.set(builds.get() + 1);
                 declarations(&sources[0].text)
             })
@@ -305,18 +305,18 @@ mod tests {
             path: "src/main.st".into(),
             text: "FUNCTION_BLOCK FB_PI\nVAR\n    integral : REAL;\nEND_VAR\nMETHOD Reset\nintegral := 0.0;\nEND_METHOD\nEND_FUNCTION_BLOCK\nPROGRAM Main\nVAR\n    pi : FB_PI;\nEND_VAR\npi.Reset();\nEND_PROGRAM\n".into(),
         }];
-        let compile = |profile: ConversionProfile| {
+        let compile = |profile: Dialect| {
             cache.compile(Path::new("profiles"), profile, &sources, || {
                 builds.set(builds.get() + 1);
                 CompileSession::from_source(&sources[0].text)
-                    .with_conversion_profile(profile)
+                    .with_language_profile(profile)
                     .declarations()
                     .map_err(|error| error.to_string())
             })
         };
-        drop(compile(ConversionProfile::Codesys).expect("PUBLIC under the CODESYS rules"));
+        drop(compile(Dialect::Codesys).expect("PUBLIC under the CODESYS rules"));
         assert!(
-            compile(ConversionProfile::Iec).is_err(),
+            compile(Dialect::Iec).is_err(),
             "PROTECTED under the IEC rules"
         );
         assert_eq!(builds.get(), 2);
@@ -337,15 +337,10 @@ mod tests {
                 scope.spawn(|| {
                     start.wait();
                     let runtime = cache
-                        .compile(
-                            Path::new("concurrent"),
-                            ConversionProfile::Iec,
-                            &sources,
-                            || {
-                                builds.fetch_add(1, Ordering::SeqCst);
-                                declarations(&sources[0].text)
-                            },
-                        )
+                        .compile(Path::new("concurrent"), Dialect::Iec, &sources, || {
+                            builds.fetch_add(1, Ordering::SeqCst);
+                            declarations(&sources[0].text)
+                        })
                         .unwrap();
                     assert_eq!(
                         resolve_member(
@@ -372,15 +367,10 @@ mod tests {
         }];
         let builds = Cell::new(0);
         let compile = || {
-            cache.compile(
-                Path::new("execution"),
-                ConversionProfile::Iec,
-                &sources,
-                || {
-                    builds.set(builds.get() + 1);
-                    declarations(&sources[0].text)
-                },
-            )
+            cache.compile(Path::new("execution"), Dialect::Iec, &sources, || {
+                builds.set(builds.get() + 1);
+                declarations(&sources[0].text)
+            })
         };
         let mut first = compile().unwrap();
         let borrowed: &mut Declarations = &mut first;

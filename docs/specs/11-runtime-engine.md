@@ -4238,9 +4238,67 @@ that drives it, on a clock that only the test moves: the simulator of a machine 
   still moves to the duration's end. A restart that a `restart` request queued, which answers
   before the restart runs, takes effect before the advance's cycles: the advance waits until the
   resource has run it, so that its cycles are the restarted program's, after a halting fault too.
-  A
-  runtime on the wall clock, every runtime but a simulator, refuses it as `clock_not_manual`, so
+  Before answering, the simulator publishes the I/O snapshot of the last completed
+  scan, including any safe-state update. An immediate `io.read` or `io.list`
+  needs no wait or retry to see it. An advance without a completed scan does
+  not invent a snapshot (IEC 61131-3 §6.8.2, specification 10 §§4.3–4.7).
+  A runtime on the wall clock refuses the advance as `clock_not_manual`, so
   that every runtime answers it alike (specification 34 STATE-08).
+
+**Reference scan for two instances.** The simulator control for
+`examples/siemens_scl_v1` uses an instrumented copy of the ST project.
+It exercises IEC 61131-3 §§6.5.6.2, 6.6.3 and 6.8.2, Table 63, under
+specification 10 §§4.3–4.7. It establishes truST observations only.
+Run Zeta, P1 and P2 on the same 50 ms task. Zeta writes 7 to an initially
+zero global. Both readers must see 7 on the first scan. Moving P1 before
+Zeta changes only P1's first read to zero.
+
+| Scan | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| %IX0.0 | 0 | 1 | 1 | 0 | 1 |
+| %IX0.1 | 0 | 0 | 1 | 1 | 1 |
+| P1 count | 0 | 1 | 1 | 1 | 2 |
+| P2 count | 0 | 0 | 1 | 1 | 1 |
+| %QX0.0 | 0 | 1 | 1 | 1 | 1 |
+| %QX0.1 | 0 | 0 | 1 | 1 | 1 |
+
+After each advance, match the actual sampled bits, each counter's edge
+memory and count, both totals and the published outputs on the same scan.
+Each program and each nested FB runs once per scan. A duplicated nested
+call doubles the FB entry count without changing either total.
+
+Run the same sequence and non-retentive restart without any entry
+counters. The reads of the shared value, both FB states, totals and
+I/O samples must be unchanged. Only the instrumented run can establish
+how many times a block ran.
+
+For a separate fresh start, present (1,0), (1,1), (0,1), (1,0) at
+scans 0 through 3. With cleared edge memory P1 counts 1, 1, 1, 2 and
+P2 counts 0, 1, 1, 1. Repeat with and without the entry counters.
+This tests the first sampled value. A pulse that ends before the first
+sample cannot be inferred from these observations.
+
+With the standard input image, hold P1 high at scan 0 and queue its
+fall at 25 ms. Queue P2 high at 10 ms and low at 30 ms. The advances
+to 10, 25 and 30 ms run no task and leave scan 0 visible. At 50 ms
+both inputs are low, the counts remain 1 and 0, and only the first
+output is high. This is a sampled-input control under IEC §6.8.2.
+It supplies no measurement of a device interrupt or its start time.
+
+After scan 4, both inputs are high. A warm restart with P1 samples
+1, 0, 1 and P2 samples 1, 0, 0 distinguishes four cases (§6.7).
+
+| Retained state | P1 count | P2 count | Nested entries per FB |
+|---|---|---|---|
+| None | 1, 1, 2 | 1, 1, 1 | 1, 2, 3 |
+| Whole counter | 2, 2, 3 | 1, 1, 1 | 6, 7, 8 |
+| Count alone | 3, 3, 4 | 2, 2, 2 | 1, 2, 3 |
+| LastEnable alone | 0, 0, 1 | 0, 0, 0 | 1, 2, 3 |
+
+The first post-restart scan uses the existing input image. As a separate
+control, sample both inputs low before restarting. Both outputs stay
+high for that low sample and clear on the first fresh scan after restart.
+These cases exercise in-process restart without a persistent retain backend.
 
 ###### Calling a method (`method.call`)
 

@@ -261,7 +261,7 @@ fn execute(
     let mut program = IsolatedProgram::compile(
         &sources,
         &input.snapshot,
-        input.snapshot.conversion_rules()?,
+        input.snapshot.language_rules()?,
         build,
     )?;
     // The first scan sees every bound input as the live plant had it; the run's plant then

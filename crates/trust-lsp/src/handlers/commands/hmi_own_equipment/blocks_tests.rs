@@ -17,10 +17,7 @@ fn own_names(sources: &[(PathBuf, &str)], root: &Path, libraries: &[PathBuf]) ->
             text: text.to_string(),
         })
         .collect();
-    let index = Declarations::read(
-        &sources,
-        trust_runtime::stdlib::conversions::ConversionProfile::Iec,
-    );
+    let index = Declarations::read(&sources, trust_hir::Dialect::Iec);
     own_blocks(index.as_ref(), root, libraries)
         .into_iter()
         .map(|block| block.name)

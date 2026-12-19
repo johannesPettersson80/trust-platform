@@ -37,6 +37,84 @@ END_CONFIGURATION
     )
 }
 
+/// Specifications 07 §2.10 and 48 RU-60. Identical ST does not guarantee
+/// identical outputs. A replay must run the new build and compare the
+/// output word even when only the project's conversion rules changed.
+#[test]
+fn replay_compares_the_output_when_only_the_vendor_profile_changes() {
+    let source = "
+VAR_GLOBAL
+    rounded AT %QW0 : INT;
+END_VAR
+PROGRAM Main
+VAR
+    half : REAL := 2.5;
+END_VAR
+rounded := REAL_TO_INT(half);
+END_PROGRAM
+CONFIGURATION Plant
+RESOURCE Probe ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM P1 WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+";
+    let project = project_with(source);
+    let mut recorder = Simulator::start(&project);
+    let started = recorder.request(1, "trace.record", json!({"cycles": 1}));
+    recorder.advance(2, 1);
+    let (_, file) = recorder.trace(3, started["trace"].as_u64().unwrap());
+    drop(recorder.input.take());
+    assert!(recorder.child.wait().unwrap().success());
+
+    // IEC ties go to even, while CODESYS rounds this tie away from zero.
+    // Include a switch back in the very same project to expose stale builds.
+    for (profile, expected) in [("siemens", 2), ("codesys", 3), ("twincat", 3), ("iec", 2)] {
+        std::fs::write(
+            project.join("trust-lsp.toml"),
+            format!("[project]\nvendor_profile = \"{profile}\"\n"),
+        )
+        .unwrap();
+        let built = simulator_support::trust_runtime()
+            .args(["build", "--project"])
+            .arg(&project)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.join("src/main.st")).unwrap(),
+            source
+        );
+        let mut simulator = Simulator::start(&project);
+        let transfer = upload_trace(&mut simulator, 10, &file);
+        let report = simulator.request(20, "simulator.replay", json!({"transfer": transfer}));
+        println!("IEC recording replayed under {profile}: {report}");
+        assert_eq!(report["cycles"], 1);
+        assert_eq!(report["matched"], expected == 2);
+        assert_eq!(report["later_differing_cycles"], 0);
+        if expected == 2 {
+            assert!(report["first_difference"].is_null());
+        } else {
+            assert_eq!(
+                report["first_difference"],
+                json!({
+                    "cycle": 0, "time_ns": 0, "outputs": [
+                        {"path": "rounded", "address": "%QW0", "trace": 2, "build": 3}
+                    ]
+                })
+            );
+        }
+        assert_eq!(simulator.read(21, "rounded"), expected);
+        drop(simulator.input.take());
+        assert!(simulator.child.wait().unwrap().success());
+    }
+    std::fs::remove_dir_all(project).unwrap();
+}
+
 /// A program that counts its cycles and divides 100 by `divisor` less the count, on line 8 of
 /// `src/main.st` (the source starts with an empty line), which faults in the cycle whose count
 /// reaches `divisor`; `guarded` divides only by a count that is not zero.

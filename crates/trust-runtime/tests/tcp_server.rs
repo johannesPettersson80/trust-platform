@@ -31,6 +31,9 @@ use trust_runtime_core::sockets::{ConnectEntry, ListenEntry, SocketAllowList};
 const ALARM: &str = include_str!("../../../libraries/alarm/src/alarm.st");
 const COMM: &str = include_str!("../../../libraries/comm/src/comm.st");
 
+#[path = "tcp_server/profile_change.rs"]
+mod profile_change;
+
 /// A program with two servers, each called as the test's variables say.
 const PROGRAM: &str = r#"
 PROGRAM Main

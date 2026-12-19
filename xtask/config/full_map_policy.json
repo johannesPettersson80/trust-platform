@@ -92,6 +92,14 @@
     },
     {
       "from": "trust-hir",
+      "to": "trust-language",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "HIR",
+      "rationale": "analysis consumes the common source dialect and vendor profile names (specification 07 section 2.10)"
+    },
+    {
+      "from": "trust-hir",
       "to": "verification-cases",
       "kind": "dev",
       "status": "allowed",
@@ -249,6 +257,14 @@
       "status": "allowed",
       "owner": "verification",
       "rationale": "runtime tests consume the shared digest-bound verification case artifact contract"
+    },
+    {
+      "from": "trust-runtime-core",
+      "to": "trust-language",
+      "kind": "normal",
+      "status": "allowed",
+      "owner": "runtime/core",
+      "rationale": "portable conversions derive from the same source dialect without HIR or std (specification 07 section 2.10)"
     },
     {
       "from": "trust-runtime-core",

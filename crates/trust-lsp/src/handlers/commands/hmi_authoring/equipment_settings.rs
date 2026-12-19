@@ -571,7 +571,7 @@ mod tests {
                 path: "/equipment/main.st".into(),
                 text: SOURCE.into(),
             }],
-            trust_runtime::stdlib::conversions::ConversionProfile::Iec,
+            trust_hir::Dialect::Iec,
         )
     }
 

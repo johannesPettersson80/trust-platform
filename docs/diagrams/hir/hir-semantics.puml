@@ -89,11 +89,12 @@ package "Database Layer" as dbLayer #LightGreen {
         invalidating affected queries
         through Salsa dependency tracking.
 
-        The project's Dialect (vendor_profile:
-        IEC, or CODESYS's departures DEV-028
-        to DEV-032) is a project input: the
-        collector and the checks read it from
-        the symbol table.
+        trust-language resolves vendor_profile
+        to a Dialect. The editor and native build
+        use this project input for collection,
+        checks and lowering. The runtime derives
+        its conversions from the same Dialect.
+        Export targets never select the language.
 
         Unused-POU analysis reuses scoped
         POU identity. Test declarations

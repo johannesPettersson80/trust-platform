@@ -20,6 +20,7 @@ impl LoweredApplication {
         extra_program_instances: &[SmolStr],
     ) -> Result<(RuntimeBuilder, IndexMap<SmolStr, ProgramDef>), CompileError> {
         let Self {
+            language: _, // The builder already carries its conversions from lowering.
             builder,
             program_defs,
             mut globals,

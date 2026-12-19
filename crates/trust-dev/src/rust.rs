@@ -6,7 +6,7 @@ use anyhow::{bail, Context};
 use trust_runtime::bundle::detect_bundle_path;
 use trust_runtime::bundle_builder::collect_project_sources_labelled;
 use trust_runtime::native::rust_pous::{layout, read, write_generated, Written, BINDINGS_FOLDER};
-use trust_runtime::native::{conversion_profile, write_bindings};
+use trust_runtime::native::{language_profile, write_bindings_with_language};
 
 /// `trust-dev rust declarations`: writes the generated declarations of the project's crate
 /// (specification 48 RU-24), a Rust-first project's configuration (RU-67) and, for a crate that
@@ -65,8 +65,8 @@ pub fn run_declarations(project: Option<PathBuf>) -> anyhow::Result<()> {
     // rust-analyzer and the crate's own cargo find before the first build (RU-39, RU-77).
     if matches!(read(&project), Ok(Some(krate)) if !krate.structured_text.is_empty()) {
         let sources = collect_project_sources_labelled(&project, &[])?;
-        let conversions = conversion_profile(&project)?;
-        if let Err(error) = write_bindings(&project, &sources, conversions) {
+        let language = language_profile(&project)?;
+        if let Err(error) = write_bindings_with_language(&project, &sources, language) {
             bail!("{BINDINGS_FOLDER} is not written: {error}");
         }
         outln!("Wrote {BINDINGS_FOLDER}: the bindings of the Structured Text the crate calls.");
