@@ -90,7 +90,8 @@ pub(super) fn check_inherited_names(
 /// `VAR_TEMP` variable. A chain that comes back to `derived_id`, an inheritance cycle reported on its
 /// own, stops there, so a member never conflicts with itself.
 fn reserved_names(symbols: &SymbolTable, derived_id: SymbolId) -> ReservedNames {
-    let codesys = symbols.dialect().is_codesys();
+    let rules = symbols.dialect().rules();
+    let temps_may_shadow = rules.inheritance.inherited_temp_shadowing;
     let mut reserved = ReservedNames::default();
     let mut visited = FxHashSet::default();
     visited.insert(derived_id);
@@ -103,7 +104,7 @@ fn reserved_names(symbols: &SymbolTable, derived_id: SymbolId) -> ReservedNames 
             let names = match member.kind {
                 SymbolKind::Variable {
                     qualifier: VarQualifier::Temp,
-                } if codesys => continue,
+                } if temps_may_shadow => continue,
                 SymbolKind::Variable { .. }
                 | SymbolKind::Constant
                 | SymbolKind::Parameter { .. } => &mut reserved.variables,

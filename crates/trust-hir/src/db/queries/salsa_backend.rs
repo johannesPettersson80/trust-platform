@@ -344,7 +344,12 @@ fn declared_size_expressions(
     project: ProjectInputs,
     files: &[(FileId, SourceInput)],
 ) -> ConstantExpressions {
-    if project.dialect(db).is_codesys() {
+    if project
+        .dialect(db)
+        .rules()
+        .declarations
+        .variable_size_expressions
+    {
         project_declared_expressions(db, files)
     } else {
         ConstantExpressions::default()

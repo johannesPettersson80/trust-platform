@@ -72,7 +72,7 @@ impl<'a, 'b> ResolveCheckerRef<'a, 'b> {
             }),
             // Under the CODESYS profile, calling a PROGRAM runs its body; IEC instantiates programs
             // only in resources (IEC 61131-3 Ed.3 §6.6.4 item 3; docs/IEC_DEVIATIONS.md DEV-030).
-            SymbolKind::Program if self.checker.symbols.dialect().is_codesys() => {
+            SymbolKind::Program if self.checker.symbols.dialect().rules().members.program_calls => {
                 Some(CallTargetInfo {
                     return_type: TypeId::VOID,
                     param_owner: symbol_id,
@@ -159,7 +159,8 @@ impl<'a, 'b> ResolveCheckerRef<'a, 'b> {
         &self,
         node: &SyntaxNode,
     ) -> Option<SymbolId> {
-        if !self.checker.symbols.dialect().is_codesys() {
+        let rules = self.checker.symbols.dialect().rules();
+        if !rules.members.program_member_access {
             return None;
         }
         let parts = self.qualified_name_from_field_expr(node)?;
@@ -198,6 +199,7 @@ impl<'a, 'b> ResolveCheckerRef<'a, 'b> {
         &self,
         node: &SyntaxNode,
     ) -> Option<TypeId> {
+        let rules = self.checker.symbols.dialect().rules();
         let parts = self.qualified_name_from_field_expr(node)?;
         if parts.len() < 2 {
             return None;
@@ -208,7 +210,7 @@ impl<'a, 'b> ResolveCheckerRef<'a, 'b> {
         // type `__SYSTEM.ExceptionCode` is accepted under every profile, as
         // `__TRY` is (specification 06 §15).
         let system = parts[0].eq_ignore_ascii_case("__SYSTEM");
-        if parts.len() > 2 && !system && !self.checker.symbols.dialect().is_codesys() {
+        if parts.len() > 2 && !system && !rules.names.qualified_enum_members {
             return None;
         }
         let type_name = parts[..parts.len() - 1].join(".");

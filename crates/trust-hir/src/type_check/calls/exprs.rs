@@ -9,6 +9,7 @@ impl<'a, 'b> CallChecker<'a, 'b> {
     }
 
     fn infer_index_expr_outcome(&mut self, node: &SyntaxNode) -> SemanticOutcome<TypeId> {
+        let rules = self.checker.symbols.dialect().rules();
         let children: Vec<_> = node.children().collect();
         if children.is_empty() {
             return self.checker.unknown_type_outcome(node.text_range());
@@ -19,7 +20,7 @@ impl<'a, 'b> CallChecker<'a, 'b> {
         // Under the CODESYS profile, indexing a reference to an array or string indexes the
         // referenced value (DEV-031).
         let resolved_base = match self.checker.symbols.type_by_id(resolved_base) {
-            Some(Type::Reference { target, .. }) if self.checker.symbols.dialect().is_codesys() => {
+            Some(Type::Reference { target, .. }) if rules.references.implicit_reference_deref => {
                 self.checker.resolve_alias_type(*target)
             }
             _ => resolved_base,
@@ -134,7 +135,8 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                 format!("expected 1 index value, found {}", index_exprs.len()),
             );
         }
-        let by_offset = self.checker.symbols.dialect().is_codesys();
+        let by_offset = self.checker.symbols.dialect().rules().values.string_index
+            == crate::dialect::StringIndex::CodeUnitOffset;
         if let Some(max_len) = max_len {
             self.check_index_bounds(
                 &index_exprs[0].0,
@@ -158,6 +160,7 @@ impl<'a, 'b> CallChecker<'a, 'b> {
     }
 
     fn infer_field_expr_outcome(&mut self, node: &SyntaxNode) -> SemanticOutcome<TypeId> {
+        let rules = self.checker.symbols.dialect().rules();
         let children: Vec<_> = node.children().collect();
         if children.len() < 2 {
             return self.checker.unknown_type_outcome(node.text_range());
@@ -240,7 +243,7 @@ impl<'a, 'b> CallChecker<'a, 'b> {
         // Under the CODESYS profile, member access on a reference resolves against the referenced
         // type (DEV-031).
         let (base_type, resolved_base) = match self.checker.symbols.type_by_id(resolved_base) {
-            Some(Type::Reference { target, .. }) if self.checker.symbols.dialect().is_codesys() => {
+            Some(Type::Reference { target, .. }) if rules.references.implicit_reference_deref => {
                 let deref_type = *target;
                 (deref_type, self.checker.resolve_alias_type(deref_type))
             }

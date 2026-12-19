@@ -5,6 +5,33 @@
 
 use super::*;
 
+/// IEC 61131-3 §6.4.2.2, specification 09 and DEV-046. Both presets accept
+/// index 1. The declared result catches a checker using the wrong type and
+/// the different letters catch native code using the wrong starting index.
+#[test]
+fn profile_selects_both_the_type_and_the_position_of_a_string_element() {
+    for (preset, result_type, expected) in [
+        ("siemens", "CHAR", Value::Char(b'A')),
+        ("twincat", "BYTE", Value::Byte(b'B')),
+    ] {
+        let source = format!(
+            "PROGRAM Main
+VAR
+    letters : STRING[2] := 'AB';
+    picked : {result_type};
+END_VAR
+picked := letters[1];
+END_PROGRAM"
+        );
+        let language = trust_hir::Dialect::from_vendor_profile(preset).expect("known preset");
+        let session = CompileSession::from_source(source).with_language_profile(language);
+        let mut harness = TestHarness::from_session(session).expect("well-typed index");
+        let cycle = harness.cycle();
+        assert!(cycle.errors.is_empty(), "{preset}: {:?}", cycle.errors);
+        assert_eq!(harness.get_output("picked"), Some(expected), "{preset}");
+    }
+}
+
 /// #453's `MemCopySecure(pDest := ADR(sJson[1]), ...)`: a `POINTER TO BYTE` argument from the address
 /// of a string's byte; reads and writes by offset; and the CODESYS scan of a full text for its 0.
 const BY_OFFSET: &str = r#"

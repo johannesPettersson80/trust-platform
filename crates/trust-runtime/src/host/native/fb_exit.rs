@@ -39,7 +39,7 @@ pub(super) struct FbExit {
 /// with an output or a result other than `BOOL` (NX-09).
 pub(super) fn calls(front: &Front, model: &Model<'_>) -> Result<FbExit, NativeError> {
     let mut calls = FbExit::default();
-    if !model.language.is_codesys() {
+    if !model.language.rules().lifecycle.fb_exit {
         return Ok(calls);
     }
     for instance in model.instances.iter().rev() {
@@ -107,7 +107,7 @@ pub(super) fn frame_calls(
     no_exit: bool,
 ) -> Result<(Vec<String>, Vec<Need>), NativeError> {
     let mut calls = FbExit::default();
-    if model.language.is_codesys() {
+    if model.language.rules().lifecycle.fb_exit {
         calls.instance(model, place, ty, no_exit, 0)?;
     }
     Ok((calls.statements, calls.needs))

@@ -10,8 +10,8 @@ use super::*;
 impl TypeChecker<'_> {
     /// Under the CODESYS profile, whether `resolved` is an input whose type is a reference, so that
     /// whether an assignment to it writes the input itself depends on the value's type.
-    pub(super) fn is_codesys_reference_input(&self, resolved: Option<&ResolvedSymbol>) -> bool {
-        if !self.symbols.dialect().is_codesys() {
+    pub(super) fn binds_reference_input(&self, resolved: Option<&ResolvedSymbol>) -> bool {
+        if !self.symbols.dialect().rules().references.reference_inputs {
             return false;
         }
         let Some(symbol) = resolved.and_then(|resolved| self.symbols.get(resolved.id)) else {
@@ -41,7 +41,7 @@ impl TypeChecker<'_> {
         source: TypeId,
         range: TextRange,
     ) {
-        if !self.symbols.dialect().is_codesys() {
+        if !self.symbols.dialect().rules().references.reference_inputs {
             return;
         }
         let Some(Type::Reference {

@@ -4,6 +4,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod rules;
+pub use rules::*;
+
 /// The rules a project's Structured Text follows where a vendor departs from IEC 61131-3.
 ///
 /// The `[project] vendor_profile` of the project selects it, also determining the

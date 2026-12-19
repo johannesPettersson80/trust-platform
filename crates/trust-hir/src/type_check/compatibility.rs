@@ -86,7 +86,8 @@ impl<'a> TypeChecker<'a> {
     /// (`REFERENCE TO T` denotes `T`); pointers are not dereferenced. IEC dereferences explicitly
     /// with `^` (IEC 61131-3 Ed.3 §6.4.4.10.3; docs/IEC_DEVIATIONS.md DEV-031).
     pub(super) fn deref_reference_type(&self, type_id: TypeId) -> TypeId {
-        if !self.symbols.dialect().is_codesys() {
+        let rules = self.symbols.dialect().rules();
+        if !rules.references.implicit_reference_deref {
             return type_id;
         }
         let resolved = self.resolve_alias_type(type_id);
@@ -146,7 +147,8 @@ impl<'a> TypeChecker<'a> {
         // side above keeps closed (base-less) enums rejecting integer
         // assignment.
         if let Some(Type::Enum { base, .. }) = self.symbols.type_by_id(source)
-            && (self.symbols.is_named_value_type(source) || self.symbols.dialect().is_codesys())
+            && (self.symbols.is_named_value_type(source)
+                || self.symbols.dialect().rules().values.enum_base_values)
         {
             if self.is_generic_type(target) {
                 return matches!(
@@ -177,10 +179,11 @@ impl<'a> TypeChecker<'a> {
     /// warning; everything else (REAL, enums, strings, aggregates) keeps
     /// the error.
     pub(crate) fn is_integer_bit_string_binding(&self, target: TypeId, source: TypeId) -> bool {
+        let rules = self.symbols.dialect().rules();
         // Only the CODESYS profile narrows integer/bit-string values with a
         // warning; other profiles keep the rejection, so this demotion
         // decision itself is the profile gate.
-        if !self.symbols.dialect().is_codesys() {
+        if !rules.values.integer_narrowing_warning {
             return false;
         }
         let integer_or_bit_string = |type_id: TypeId| {
@@ -218,10 +221,11 @@ impl<'a> TypeChecker<'a> {
     /// (the vendor buffer idiom, specification 02 §4.4). Element/record-
     /// boundary mismatches outside these forms keep the error.
     pub(crate) fn is_pointer_target_lenient_binding(&self, target: TypeId, source: TypeId) -> bool {
+        let rules = self.symbols.dialect().rules();
         // Only the CODESYS profile lenient-binds these vendor pointer
         // idioms; other profiles keep the rejection, so this demotion
         // decision itself is the profile gate.
-        if !self.symbols.dialect().is_codesys() {
+        if !rules.arguments.byte_buffer_pointers {
             return false;
         }
         let pointee = |type_id: TypeId| {
@@ -280,6 +284,7 @@ impl<'a> TypeChecker<'a> {
     }
 
     pub(super) fn types_compatible(&self, target: &Type, source: &Type) -> bool {
+        let rules = self.symbols.dialect().rules();
         let target = self.normalize_subrange(target);
         let source = self.normalize_subrange(source);
 
@@ -339,13 +344,17 @@ impl<'a> TypeChecker<'a> {
             // Under the CODESYS profile, with exactly one reference side the reference denotes the
             // referenced value (DEV-031). Reference-to-reference above rebinds; `REF=` rebinds
             // explicitly.
-            (Type::Reference { target: tt, .. }, source) if self.symbols.dialect().is_codesys() => {
+            (Type::Reference { target: tt, .. }, source)
+                if rules.references.implicit_reference_deref =>
+            {
                 let Some(deref) = self.symbols.type_by_id(self.resolve_alias_type(*tt)) else {
                     return false;
                 };
                 self.types_compatible(deref, source)
             }
-            (target, Type::Reference { target: ts, .. }) if self.symbols.dialect().is_codesys() => {
+            (target, Type::Reference { target: ts, .. })
+                if rules.references.implicit_reference_deref =>
+            {
                 let Some(deref) = self.symbols.type_by_id(self.resolve_alias_type(*ts)) else {
                     return false;
                 };

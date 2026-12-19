@@ -25,7 +25,7 @@ pub(crate) fn check_fb_init_arguments(
         else {
             continue;
         };
-        if !symbols.dialect().is_codesys() {
+        if !symbols.dialect().rules().lifecycle.fb_init {
             diagnostics.error(
                 DiagnosticCode::InvalidOperation,
                 arguments.text_range(),

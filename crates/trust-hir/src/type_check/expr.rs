@@ -320,6 +320,7 @@ impl<'a, 'b> ExprChecker<'a, 'b> {
     }
 
     fn infer_binary_expr(&mut self, node: &SyntaxNode) -> TypeId {
+        let rules = self.checker.symbols.dialect().rules();
         let children: Vec<_> = node.children().collect();
         if children.len() < 2 {
             return self
@@ -436,7 +437,7 @@ impl<'a, 'b> ExprChecker<'a, 'b> {
             // wider operand's width — the same family the logical operators
             // already admit. MOD keeps its integer-only gate above; other
             // profiles keep the rejection.
-            if self.checker.symbols.dialect().is_codesys() {
+            if rules.values.bit_string_arithmetic {
                 let bit_string = |type_id: TypeId| {
                     matches!(
                         self.checker.resolved_type(type_id),

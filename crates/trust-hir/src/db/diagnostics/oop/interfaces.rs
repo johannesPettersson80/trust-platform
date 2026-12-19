@@ -238,7 +238,8 @@ fn check_redeclared_prototypes(
     properties: &FxHashMap<SmolStr, (SmolStr, PropertySignature)>,
     diagnostics: &mut DiagnosticBuilder,
 ) {
-    if symbols.dialect().is_codesys() {
+    let rules = symbols.dialect().rules();
+    if rules.inheritance.redeclare_interface_prototypes {
         return;
     }
     for member in symbols

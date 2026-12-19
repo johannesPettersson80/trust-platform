@@ -67,6 +67,7 @@ impl SymbolCollector<'_> {
         scope: ScopeId,
         constancy: Constancy,
     ) {
+        let rules = self.table.dialect().rules();
         let resolved = self.table.resolve_alias_type(type_id);
         let Some(target) = self.table.type_by_id(resolved) else {
             return;
@@ -136,7 +137,7 @@ impl SymbolCollector<'_> {
         // (specification 03), is not an integer this check works out: the build converts it by
         // the program's conversion rules (specification 44 §6.7). The structural check of the
         // other types judges it.
-        if self.table.dialect().is_codesys() && contains_conversion_call(expr) {
+        if rules.declarations.constant_conversions && contains_conversion_call(expr) {
             if let Some(violation) = self.initializer_const_violation(expr, scope) {
                 self.report_initializer_violation(expr, violation);
             }
@@ -296,6 +297,7 @@ impl SymbolCollector<'_> {
         expr: &SyntaxNode,
         scope: ScopeId,
     ) -> Option<InitializerConstViolation> {
+        let rules = self.table.dialect().rules();
         let mut children = expr.children();
         let callee = children.next()?;
         let constructor_or_repetition = match callee.kind() {
@@ -316,7 +318,7 @@ impl SymbolCollector<'_> {
                     // arguments are (specification 03): the build works it out by the program's
                     // conversion rules (specification 44 §6.7). Every other standard function
                     // is not.
-                    (!(self.table.dialect().is_codesys()
+                    (!(rules.declarations.constant_conversions
                         && is_conversion_function_name(name.as_str())))
                     .then_some(InitializerConstViolation::NonConstant)
                 } else {

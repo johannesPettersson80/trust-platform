@@ -16,7 +16,8 @@ impl TypeChecker<'_> {
     /// that copies ([`Self::copies_into`]), any value but `NULL`; for any other reference, a value
     /// of the type it references (`is_referenced_value`).
     pub(super) fn writes_through_reference(&self, target: TypeId, source: TypeId) -> bool {
-        if !self.symbols.dialect().is_codesys() {
+        let rules = self.symbols.dialect().rules();
+        if !rules.references.reference_value_copies {
             return false;
         }
         if self.copies_into(target) {
@@ -59,7 +60,8 @@ impl TypeChecker<'_> {
     /// ([`Self::same_base_type`]): `None` when they do not. Otherwise they are `target` and
     /// `source`.
     pub(super) fn copied_types(&self, target: TypeId, source: TypeId) -> Option<(TypeId, TypeId)> {
-        if !self.symbols.dialect().is_codesys() || !self.copies_into(target) {
+        let rules = self.symbols.dialect().rules();
+        if !rules.references.reference_value_copies || !self.copies_into(target) {
             return Some((target, source));
         }
         let resolved = |type_id: TypeId| self.symbols.type_by_id(self.resolve_alias_type(type_id));

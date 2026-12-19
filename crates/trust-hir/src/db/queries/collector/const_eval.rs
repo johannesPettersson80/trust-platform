@@ -126,6 +126,7 @@ impl SymbolCollector<'_> {
         guard: &mut FxHashSet<(Option<SmolStr>, SmolStr)>,
         declared: bool,
     ) -> Result<i64, ConstEvalError> {
+        let rules = self.table.dialect().rules();
         match node.kind() {
             SyntaxKind::Literal => {
                 parse_int_literal_from_node(node).ok_or(ConstEvalError::NotConstant)
@@ -159,7 +160,7 @@ impl SymbolCollector<'_> {
                         return Err(ConstEvalError::NotConstant);
                     }
                     if declared
-                        && self.table.dialect().is_codesys()
+                        && rules.declarations.variable_size_expressions
                         && matches!(resolved, Err(ConstEvalError::UndefinedName(_)))
                         && !self.reference_root_is_non_namespace_value(parts[0].as_str())
                         && let Some(value) =

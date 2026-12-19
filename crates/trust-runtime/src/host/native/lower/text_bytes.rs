@@ -27,7 +27,9 @@ impl Lowerer<'_, '_> {
     /// profile, where `ADR(ws[i])`, `REF(ws[i])` and an in-out given `ws[i]` name one, so that a
     /// write through it sets the string's length (docs/IEC_DEVIATIONS.md DEV-046).
     pub(super) fn names_text_unit(&self, ty: Ty) -> bool {
-        matches!(self.info(ty).scalar(), Some(Elem::Word)) && self.model.language.is_codesys()
+        matches!(self.info(ty).scalar(), Some(Elem::Word))
+            && self.model.language.rules().values.string_index
+                == trust_hir::dialect::StringIndex::CodeUnitOffset
     }
 
     /// The reference to the bytes of `place`, a `STRING`, where a pointer to `target`, a byte or a
@@ -52,7 +54,8 @@ impl Lowerer<'_, '_> {
     /// build follows the CODESYS profile (docs/IEC_DEVIATIONS.md DEV-046).
     pub(super) fn elements_by_offset(&self, ty: Ty) -> bool {
         matches!(self.info(ty).kind, Kind::Str(_) | Kind::WStr(_))
-            && self.model.language.is_codesys()
+            && self.model.language.rules().values.string_index
+                == trust_hir::dialect::StringIndex::CodeUnitOffset
     }
 
     /// `text[index]` under the CODESYS profile as a place: the `BYTE` at offset `index` of a
