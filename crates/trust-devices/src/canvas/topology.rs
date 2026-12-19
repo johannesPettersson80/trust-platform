@@ -260,6 +260,7 @@ fn gather(request: &CanvasTopologyRequest) -> TopologyInputs {
 /// Merges one round of the canvas's answers (specification 25 §5.6) and projects the fleet view.
 #[must_use]
 pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
+    let request = &*managed::owned_reports(request);
     let inputs = gather(request);
     let MergedReports {
         mut local,

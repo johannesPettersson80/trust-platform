@@ -560,6 +560,80 @@ fn independent_additions_target_the_nonselected_live_owner() {
 }
 
 #[test]
+fn stopped_managed_port_reuse_never_grants_live_form_access() {
+    // §5.9. A fleet probe can reach another process at a stopped program's
+    // reserved port. Neither the live routes nor that process's meter belong to Sort.
+    use crate::canvas::plans_tests::project_of;
+    let folder = project_of("reserved-port", "[[io.drivers]]\nname = 'loopback'\n");
+    let loopback = endpoint(
+        "endpoint:RESOURCE:loopback",
+        "loopback",
+        "Local I/O",
+        "configured_policy",
+        "Saved.",
+    );
+    let other = FakeRuntime::start(Script::running());
+    let mut reply = answered(&other.endpoint, "Other", line("host:other", "Other"));
+    reply["schema"] = json!({"protocols":[{"id":"modbus_tcp","actions":["add","upsert","test"]}]});
+    let mut request = json!({
+        "run_mode":"online","session":{"run_target":"Sort"},"offline_schema":catalog(),
+        "peers":[reply],"managed":[{"name":"Sort","control_endpoint":other.endpoint,
+            "state":"running","project_dir":folder.path,
+            "project":report("host:pc", "127.0.0.1", "Sort", "stopped", &[loopback])}]
+    });
+    let live = merged(request.clone());
+    let id = &runtime(live.fleet.as_ref().unwrap(), "Sort").id;
+    assert_eq!(
+        live.form_scopes[id].endpoint(),
+        Some(other.endpoint.as_str())
+    );
+    assert!(live.add_options[id].access.reachable);
+
+    for state in ["stopped", "starting", "stopping", "unavailable"] {
+        request["managed"][0]["state"] = json!(state);
+        for primary in [false, true] {
+            let mut probe = request.clone();
+            if primary {
+                probe["primary"] = probe["peers"][0].take();
+                probe["peers"] = json!([]);
+                probe["schema"] = reply["schema"].clone();
+            }
+            let drawing = merged(probe);
+            let owner = runtime(drawing.fleet.as_ref().unwrap(), "Sort");
+            let options = &drawing.add_options[&owner.id];
+            assert!(!options.access.reachable, "{state} primary={primary}");
+            assert!(options.access.can_save);
+            assert_eq!(owner.endpoints.len(), 1);
+            assert_eq!(owner.endpoints[0].protocol, "loopback");
+            let scope = &drawing.form_scopes[&owner.id];
+            assert_eq!(scope.endpoint(), None);
+            for op in ["comm_test", "comm_apply"] {
+                refuses(
+                    json!({"op":op,"runtime":{"endpoint":other.endpoint},"args":{
+                        "form_scope":scope,"run_target":"Sort","runtime_id":owner.id,
+                        "protocol":"modbus_tcp","schema":options.schema,
+                        "params":{"address":"192.0.2.3:502","unit_id":9}
+                    }}),
+                );
+            }
+        }
+    }
+    request["managed"][0]["state"] = json!("stopped");
+    let offline = merged(request);
+    let id = &runtime(offline.fleet.as_ref().unwrap(), "Sort").id;
+    let saved = submit(json!({"op":"comm_save","project":folder.path,"args":{
+        "form_scope":offline.form_scopes[id],"run_target":"Sort","runtime_id":id,
+        "protocol":"modbus_tcp","schema":offline.add_options[id].schema,
+        "values":form_values("modbus_tcp",&[("address","10.0.0.9:502"),("unit_id","9")])
+    }}));
+    assert!(saved.applied, "{saved:?}");
+    let meters = crate::canvas::plans_tests::configured_params(&folder, "modbus_tcp");
+    assert_eq!(meters[0]["address"], "10.0.0.9:502");
+    assert_eq!(other.count("comm.test"), 0);
+    assert_eq!(other.count("comm.apply"), 0);
+}
+
+#[test]
 fn independent_additions_save_and_reload_only_the_stopped_managed_project() {
     // Two locally managed programs declare the same resource. Their first drivers still
     // have different identities. Saving on B must leave A's file and run target alone.

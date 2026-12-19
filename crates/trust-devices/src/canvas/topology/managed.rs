@@ -1,13 +1,39 @@
 //! Project ownership for the programs this computer manages (§5.9). Registry entries bind
 //! a folder to a runtime. A resource name in an offline or network report cannot bind one.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use super::{CanvasTopologyRequest, RuntimeOrigin, Topology, TopologyInputs};
+use super::{CanvasRuntime, CanvasTopologyRequest, RuntimeOrigin, Topology, TopologyInputs};
 use crate::canvas::comm;
 use crate::texts::graph::RESTART_TO_APPLY;
-use crate::topology::{self, Runtime};
+use crate::topology::{self, ManagedState, Runtime};
+
+/// A saved fleet address may answer after its managed process stopped. Exclude such
+/// replies before merging, so neither the other process's connections nor its live
+/// forms get attached to the local project. Keep the registry and its offline data.
+pub(super) fn owned_reports(request: &CanvasTopologyRequest) -> Cow<'_, CanvasTopologyRequest> {
+    let reserved = |target: &CanvasRuntime| {
+        let endpoint = target.endpoint.trim();
+        !endpoint.is_empty()
+            && request.managed.iter().any(|entry| {
+                entry.control_endpoint.trim() == endpoint
+                    && ManagedState::from_status(Some(&entry.state)) != ManagedState::Running
+            })
+    };
+    let mut filtered = Cow::Borrowed(request);
+    if request.primary.as_ref().is_some_and(reserved) {
+        let clean = filtered.to_mut();
+        clean.primary = None;
+        clean.schema.clone_from(&request.offline_schema);
+        clean.capabilities = None;
+    }
+    if request.peers.iter().any(reserved) {
+        filtered.to_mut().peers.retain(|peer| !reserved(peer));
+    }
+    filtered
+}
 
 pub(super) fn different_project(request: &CanvasTopologyRequest) -> bool {
     let Some(target) = &request.primary else {

@@ -1697,6 +1697,10 @@ README that passes fails the check until it is taken off the list.
 - Use each runtime's own reported communication schema or its matching
   project's offline schema. A managed program has its own project even
   when stopped. Show its saved connections again on refresh and reopening.
+  A reserved address does not prove that the managed process owns a reply.
+  Only use its live report and offer Test or Apply when the managed program
+  is running. Otherwise retain offline editing of its own project, even
+  if another process answers on that address.
   Do not borrow the selected controller’s catalog, project, simulation
   service or credentials for another program. If configuration cannot be
   read, explain why on that program in Edit. A status report alone proves
