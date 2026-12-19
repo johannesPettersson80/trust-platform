@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::{body, claim, find, gap, name, Gap};
 use crate::body::{Block, FieldType, Scalar, Storage};
 use crate::origins::Document;
-use crate::{Application, Area, BitMapping, Task};
+use crate::{Application, Area, BindingOrigin, BitMapping, Task};
 
 pub(super) type Interface = BTreeMap<String, Storage>;
 
@@ -19,6 +19,8 @@ pub struct Tag {
     pub name: String,
     pub address: String,
     pub direction: Storage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<BindingOrigin>,
 }
 
 pub(super) fn tags(
@@ -57,12 +59,19 @@ pub(super) fn tags(
         };
         let tag = format!("{}_{}", name(&root.name)?, name(&field.name)?);
         claim(names, &tag)?;
+        if let Some(origin) = &binding.origin {
+            super::source_file(&origin.file)?;
+            if origin.span.end <= origin.span.start {
+                return Err(gap(path, "invalid_binding_range"));
+            }
+        }
         tags.push(Tag {
             root: root.name.clone(),
             field: field.name.clone(),
             name: tag,
             address: bit.address,
             direction,
+            origin: binding.origin.clone(),
         });
     }
     if tags.len() != app.bindings.len() {
@@ -105,7 +114,12 @@ pub(super) fn calls(app: &Application, task: &Task, tags: &[Tag]) -> Result<Docu
             } else {
                 "=>"
             };
-            let _ = write!(file.text, "{} {operator} \"{}\"", t.field, t.name);
+            let _ = write!(file.text, "{} {operator} ", t.field);
+            let start = file.text.len();
+            let _ = write!(file.text, "\"{}\"", t.name);
+            if let Some(origin) = &t.origin {
+                file.mark(start, &origin.file, origin.span);
+            }
         }
         file.text.push_str(");\r\n");
     }

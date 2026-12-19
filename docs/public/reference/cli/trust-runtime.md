@@ -890,6 +890,8 @@ Compare `bit_mappings` with the original `application.bindings`. The inventory
 can identify a flat bit as `%I0.0` or `%IX0.0` for the same input. A second
 path at that input raises `overlapping_bit`. Wider and hierarchical addresses
 still need separate verification.
+Where a bit has a unique matching `VAR_CONFIG` binding, its `origin` gives
+the source file and UTF-8 byte range of that configuration entry.
 The preview describes the original ST. Export to TIA remains pending.
 
 Add `--target FILE` to compare the declared and configured schedule with a

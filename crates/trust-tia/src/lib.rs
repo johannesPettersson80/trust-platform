@@ -10,7 +10,7 @@ pub mod instances;
 mod inventory;
 pub mod origins;
 
-pub use application::{Application, Area, Binding, Instance, Task, Version};
+pub use application::{Application, Area, Binding, BindingOrigin, Instance, Task, Version};
 pub use assess::{assess_schedule, BitMapping, Finding, Preview, Schedule, Status};
 pub use inventory::{
     Deployment, Event, EventKind, Evidence, Inventory, Link, Micros, Partition, PriorityClass,

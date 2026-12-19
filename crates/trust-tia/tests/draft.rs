@@ -79,6 +79,7 @@ fn calls_follow_the_task_even_when_instance_declarations_are_reversed() {
     ] {
         app.bindings.push(trust_tia::Binding {
             path: format!("P2.{field}"),
+            origin: None,
             area,
             address: address.into(),
             byte: 0,

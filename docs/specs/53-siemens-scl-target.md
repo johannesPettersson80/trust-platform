@@ -67,6 +67,13 @@ The application schema is `"1"`. Readers reject other versions. It reports:
   are distinct leaves. A whole overlapping structure maps its shared backing
   bytes in wire order, identified by zero-based byte index (`View[%B0]`,
   `View[%B1]`). These display names do not imply an IEC operand syntax.
+- For a flat BOOL with a unique matching `VAR_CONFIG` entry (IEC §6.8.2,
+  Table 62), include `binding.origin`. Record the project-relative `file`
+  and half-open UTF-8 byte `span` from the access path through the last
+  token of the configuration entry, excluding the semicolon. Match the
+  resolved path and address. A bit number alone cannot identify its owner.
+  Leave the origin absent for an ambiguous or unavailable source location.
+  Older v1 reports without this optional field remain readable.
 
 For IEC §6.8.2 and Tables 62–63 the source order Zeta, P1, P2 stays in that
 order. The unmodified Siemens v1 example has P1 of Main on Cycle, 50,000,000 ns,
@@ -238,6 +245,8 @@ operand or declaration. A diagnostic within nested ranges selects the
 smallest matching span. A location in synthetic glue has only the
 supported object identity. Never guess an origin or a column. Record
 the declared source digest and version and keep generated paths relative.
+Each generated tag use carries the matching binding location when known.
+Keep synthetic operators and instance calls separate from that location.
 The review format does not claim comment fidelity, template ownership
 or TIA diagnostic coordinate conventions.
 

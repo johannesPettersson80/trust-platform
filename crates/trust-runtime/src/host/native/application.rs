@@ -10,6 +10,7 @@ use super::{front::Front, model::Model, rust_pous, settings, sources_hash};
 use crate::bundle_builder::collect_project_sources_labelled;
 
 mod body;
+mod locations;
 
 /// Project the configured resource without changing the source tasks or opening any drivers.
 ///
@@ -123,6 +124,7 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
         });
     }
 
+    let locations = locations::binding_origins(&front);
     let bindings = model
         .bindings
         .iter()
@@ -138,6 +140,7 @@ pub fn project_application(project: &Path) -> anyhow::Result<Application> {
                 address: address.to_string(),
                 byte: address.byte,
                 bit: (address.size == IoSize::Bit).then_some(address.bit),
+                origin: locations.get(binding),
             }
         })
         .collect();

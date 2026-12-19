@@ -60,6 +60,13 @@ pub enum Area {
     Memory,
 }
 
+/// A configuration entry in the sources identified by the application hash.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BindingOrigin {
+    pub file: String,
+    pub span: crate::body::Span,
+}
+
 /// One resolved leaf. The full IEC address retains its size and any hierarchical path.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Binding {
@@ -68,4 +75,6 @@ pub struct Binding {
     pub address: String,
     pub byte: u32,
     pub bit: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<BindingOrigin>,
 }
