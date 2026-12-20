@@ -88,7 +88,17 @@ you want. For a new computer, choose **Add host** on its preview.
 To add a runtime manually, choose **Edit** and click **+** in an empty slot
 inside the computer. Choose **This computer** for a local program. On another
 Linux computer, choose **Install a runtime**. Select the program under
-**Target**, then choose **Connect**, **Download** and **Start**.
+**Target** and use the plug beside it to **Connect**. You can also connect
+from the runtime card in **Devices & Connections**. Both views share one
+connection. **Live Values** works as soon as you connect. Choose **Debug**
+to attach the debugger separately.
+
+If the controller is empty, choose **Download**, then **Start**. On a
+controller that stays connected when stopped, either view can start or
+stop the program. **Starting** and **Stopping** stay visible until the
+controller confirms the change. If truST cannot verify the installed
+program, it blocks **Start**, **Download** and **Online Change** until
+the check succeeds. You can still **Stop** a running program if authorized.
 
 To add a connection, click **+** inside the program that will use it. The
 menu names the computer and program and lists the protocols they support.
