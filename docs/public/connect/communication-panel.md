@@ -99,7 +99,8 @@ checks the connection and selects that PLC on success. The plug beside
 **Target** and the inspector use the same connection. A reachable PLC can
 still be disconnected from this window. Selecting another target closes the
 connection to the previous external PLC. Its program keeps its state. To
-return, select it and press **Connect** again.
+return, select it and press **Connect** again. Live Values shows **Connected**
+and the current scan for that PLC when its values arrive.
 
 Connecting to another PLC first checks that PLC, then closes the previous
 target's debugger or stops its local Simulator. If the previous session

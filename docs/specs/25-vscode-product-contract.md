@@ -911,7 +911,10 @@ README that passes fails the check until it is taken off the list.
   through its window connection. Changing editor focus does not change the
   target. A debug session for another PLC cannot supply the connected
   controller's values or receive its writes, forces or releases. Ignore
-  delayed I/O events from the previous session.
+  delayed I/O events from the previous session. After reconnecting, even to
+  the same address, the Live Values header and rows MUST reflect the current
+  connection. A delayed status, failure or repeated disconnect notice from
+  an earlier view MUST NOT clear those rows or change the current header.
   Losing the connection clears stale values, capabilities, operation
   banners and Connected state. A status message
   changes the runtime header only when the host says the session was lost
@@ -2695,7 +2698,9 @@ For the same endpoint and controller ID, both control surfaces report the
 same connection even without a debugger. The inspector shows both program
 controls for an external runtime that reports `keeps_control`. Until connected
 they are disabled. Once connected, Start or Resume and Stop use the bar's
-permissions, reasons, confirmation and recheck. A changed target invalidates
+permissions, reasons, confirmation and recheck. The language server compares
+the inspector's original selection with the current selection before preparing
+the action and again after preparation and any confirmation. A changed target invalidates
 the pending choice. Reconnecting to the same controller invalidates any
 choice from the previous connection. Disconnect ends only the matching connection and its
 debug session. End Debug leaves the connection and PLC state intact.

@@ -103,6 +103,7 @@ fn run_targets(state: &ServerState, argument: Value) -> Result<Value, String> {
         "controllerAccept" => runtime_controller::accept(state, argument),
         "controllerDisconnect" => Ok(runtime_controller::disconnect(state, &argument)),
         "controllerInspector" => runtime_controller::inspector::prepare(state, argument),
+        "controllerInspectorAccept" => runtime_controller::inspector::accept(state, argument),
         "controllerAct" => runtime_controller::act(state, argument),
         "controllerDeploy" => runtime_controller::deploy(state, argument),
         "controllerSpeed" => runtime_controller::speed(state, argument),

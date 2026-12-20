@@ -76,6 +76,9 @@ deploy --> install : the built container | image
 install --> runtime : transfer.begin, transfer.part;\nprogram.install | bytecode.reload
 
 note right of commands
+    For an inspector action, check the selection before
+    preparation and again with the connection identity
+    after preparation and any confirmation.
     controllerAct reads the target again, then refuses
     when the runtime, the program's state, a debugger's
     hold or the installed program changed since the bar

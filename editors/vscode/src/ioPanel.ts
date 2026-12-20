@@ -95,6 +95,16 @@ function getStructuredTextSession(): vscode.DebugSession | undefined {
 
 let panel: vscode.WebviewPanel | undefined;
 
+// A fresh view can show the same endpoint after Disconnect and Connect. Cancel delayed
+// redraws by the view that requested them, independently of the address (§4.4).
+let viewGeneration = 0;
+let latestStatus = 0;
+let latestNotice = 0;
+
+function viewIsCurrent(view: number): boolean {
+  return panel !== undefined && view === viewGeneration;
+}
+
 export function registerIoPanel(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("trust-lsp.debug.openIoPanel", () => {
@@ -122,6 +132,7 @@ export function registerIoPanel(context: vscode.ExtensionContext): void {
       const changed = key !== barConnectionKey;
       barConnectionKey = key;
       if (panel && changed) {
+        viewGeneration += 1;
         void sendRuntimeStatus();
       }
     })
@@ -147,6 +158,7 @@ export function registerIoPanel(context: vscode.ExtensionContext): void {
       if (session.type !== DEBUG_TYPE) {
         return;
       }
+      viewGeneration += 1;
       trackStructuredTextSession(session);
       void requestIoState();
       void sendRuntimeStatus();
@@ -160,6 +172,7 @@ export function registerIoPanel(context: vscode.ExtensionContext): void {
       }
       untrackStructuredTextSession(session);
       if (windowConnection) return;
+      viewGeneration += 1;
       postUnavailableLiveValues(terminatedSessionStatus(session));
     })
   );
@@ -168,9 +181,12 @@ export function registerIoPanel(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.debug.onDidChangeActiveDebugSession((session) => {
       if (!session || session.type !== DEBUG_TYPE) {
+        if (windowConnection) return;
+        viewGeneration += 1;
         postUnavailableLiveValues();
         return;
       }
+      viewGeneration += 1;
       if (panel) {
         void requestIoState();
       }
@@ -238,6 +254,7 @@ function showPanel(
   panel.onDidDispose(() => {
     panel = undefined;
     windowConnection = undefined;
+    viewGeneration += 1;
     connectionReader.stop();
   });
   panel.onDidChangeViewState((event) => {
@@ -251,6 +268,7 @@ function showPanel(
 
   panel.webview.onDidReceiveMessage(handleWebviewMessage);
 
+  viewGeneration += 1;
   void requestIoState();
   void sendRuntimeStatus();
   if (options.openSettings) {
@@ -316,9 +334,13 @@ function postUnavailableLiveValues(
   status?: RuntimeStatusPayload,
   message?: string
 ): void {
+  if (!panel) return;
+  const view = viewGeneration;
+  const notice = ++latestNotice;
   postEmptyIoState();
   void unavailable(status).then((guidance) => {
     const publish = () => {
+      if (notice !== latestNotice || !viewIsCurrent(view)) return;
       if (status) {
         panel?.webview.postMessage({
           type: "runtimeStatus",
@@ -529,30 +551,37 @@ async function sendRuntimeStatus(): Promise<void> {
   if (!panel) {
     return;
   }
+  const request = ++latestStatus;
+  const view = viewGeneration;
   const status = await runtimeStatusPayload();
-  // The panel can close while the status is read.
-  if (!panel) {
+  // The panel can close, or another view start, while the status is read.
+  if (!panel || request !== latestStatus || view !== viewGeneration) {
     return;
   }
   // Connect can learn that the runtime keeps debugging disabled while this panel is open: say so now.
   const guidance = await unavailable(status);
-  panel?.webview.postMessage({
+  if (!panel || request !== latestStatus || view !== viewGeneration) {
+    return;
+  }
+  const now = status.windowConnection === true ? status : undefined;
+  const left = windowConnection !== undefined && !(now && sameTarget(windowConnection, now));
+  const entered = now !== undefined && !(windowConnection && sameTarget(windowConnection, now));
+  if (left || entered) viewGeneration += 1;
+  windowConnection = now;
+  panel.webview.postMessage({
     type: "runtimeStatus",
     payload: withDebugState(status, guidance),
   });
   if (guidance.debugDisabled) {
-    panel?.webview.postMessage({ type: "status", payload: guidance.message, lifetime: "untilValues" });
+    panel.webview.postMessage({ type: "status", payload: guidance.message, lifetime: "untilValues" });
   }
   // The window's connection ended, or names another runtime now: the rows it showed are stale. They go before the
   // other runtime's values arrive, and when it ended they take the unavailable route, unless a session gives the
   // values now (specification 25 §4.4).
-  const now = status.windowConnection === true ? status : undefined;
-  const left = windowConnection !== undefined && !(now && sameTarget(windowConnection, now));
-  windowConnection = now;
   if (left) {
     postEmptyIoState();
   }
-  connectionReader.follow(status, panel?.visible === true);
+  connectionReader.follow(status, panel.visible === true);
   if (left) {
     await requestIoState();
   }
@@ -563,16 +592,18 @@ async function requestIoState(): Promise<void> {
   if (connectionReader.target()) {
     return;
   }
+  const view = viewGeneration;
   const result = await runtimeLifecycleService.requestIoState();
-  await handleIoStateRequestResult(result);
+  await handleIoStateRequestResult(result, view);
 }
 
 async function requestIoStateAfterScan(previousScan: number | undefined): Promise<void> {
   if (connectionReader.target()) {
     return;
   }
+  const view = viewGeneration;
   const result = await runtimeLifecycleService.requestIoStateAfterScan(previousScan);
-  await handleIoStateRequestResult(result);
+  await handleIoStateRequestResult(result, view);
 }
 
 /** An answer of the window's connection (§4.1): its values, or its failure's route (§4.4); when the window is no
@@ -584,7 +615,7 @@ async function showConnectionRead(read: ConnectionRead): Promise<void> {
     return;
   }
   if ("failure" in read) {
-    await handleIoStateRequestResult({ ok: false, failure: read.failure });
+    await handleIoStateRequestResult({ ok: false, failure: read.failure }, viewGeneration);
     return;
   }
   panel?.webview.postMessage({ type: "ioState", payload: normalizeIoState(read.state) });
@@ -596,25 +627,23 @@ async function currentIoScan(): Promise<number | undefined> {
 
 // The language server names the kind of a failed I/O state request (specification 25 §4.4): without a session and with
 // a lost connection the rows are cleared, else the failure is the panel's status.
-async function handleIoStateRequestResult(result: RuntimeLifecycleResult): Promise<void> {
-  if (!result.ok) {
+async function handleIoStateRequestResult(result: RuntimeLifecycleResult, view: number): Promise<void> {
+  if (result.ok || !viewIsCurrent(view)) return;
+  if (result.failure.kind === "no_session" || result.failure.kind === "connection_lost") {
+    const status = await runtimeStatusPayload().catch(() => undefined);
+    if (!viewIsCurrent(view)) return;
     if (result.failure.kind === "no_session") {
-      const status = await runtimeStatusPayload().catch(() => undefined);
       postUnavailableLiveValues(status);
-      return;
-    }
-    if (result.failure.kind === "connection_lost") {
-      const status = await runtimeStatusPayload().catch(() => undefined);
+    } else {
       postUnavailableLiveValues(status, result.failure.message);
-      return;
     }
-    panel?.webview.postMessage({
-      type: "status",
-      payload: result.failure.message,
-      treatment: "error",
-    });
     return;
   }
+  panel?.webview.postMessage({
+    type: "status",
+    payload: result.failure.message,
+    treatment: "error",
+  });
 }
 
 async function writeInput(address: string, value: string): Promise<void> {

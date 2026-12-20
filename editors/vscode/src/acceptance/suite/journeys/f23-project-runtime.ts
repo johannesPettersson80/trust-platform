@@ -97,6 +97,51 @@ function clickInspector(s: Session, canvas: string, label: string): Promise<stri
   ].join("\n"));
 }
 
+type LiveValues = {
+  state: string;
+  target: string;
+  scan: number | null;
+  rows: { name: string; address: string; value: string }[];
+};
+
+/** Read the open pane in place. Refocusing it would refresh the header and mask a stale status (§4.4). */
+async function readLive(s: Session, live: string): Promise<LiveValues> {
+  const raw = await cdp.evalWebview(s.wb, live, `
+    const text = (selector, root = d) => root.querySelector(selector)?.innerText.trim() || "";
+    const scan = text("#scanLabel").match(/^scan #([0-9]+)$/);
+    return JSON.stringify({
+      state: text("#runtimeStatusText"),
+      target: text("#targetLabel"),
+      scan: scan ? Number(scan[1]) : null,
+      rows: [...d.querySelectorAll("#sections .row")].map(row => ({
+        name: text(".name div", row), address: text(".name .address", row), value: text(".value", row)
+      }))
+    });`);
+  return JSON.parse(raw) as LiveValues;
+}
+
+function connectedLiveValues(view: LiveValues): boolean {
+  return view.state === "Connected" && view.target === PROJECT && view.scan !== null &&
+    ["%IL0", "%QL0"].every((address) =>
+      view.rows.some((row) => row.address === address && row.name && row.value));
+}
+
+async function advancingLiveValues(s: Session, live: string, stableMs = 0): Promise<LiveValues> {
+  const first = await cdp.pollValue("the project's connected Live Values and tank rows",
+    () => readLive(s, live), connectedLiveValues, 30_000);
+  const started = Date.now();
+  // After reconnect, check every sample beyond both delayed disconnect notices (100 and 500 ms).
+  // Fail immediately on a regression, even if a later refresh would recover.
+  let shown = first;
+  do {
+    await cdp.sleep(100);
+    shown = await readLive(s, live);
+    expect(connectedLiveValues(shown), `Live Values lost its connected header, scan or rows: ${JSON.stringify(shown)}`);
+    if (Date.now() - started >= stableMs && (shown.scan ?? -1) > (first.scan ?? -1)) return shown;
+  } while (Date.now() - started < 15_000);
+  throw new Error(`The live scan did not advance from ${first.scan}: ${JSON.stringify(shown)}`);
+}
+
 /** Finds the open Devices & Connections webview again, keeping `current` when it is still alive. */
 async function canvasWebview(s: Session, current: string): Promise<string> {
   try {
@@ -116,6 +161,7 @@ const names = (status: string[], label: string) => (status || []).some((item) =>
 
 suite("F23: the project's own runtime in the Target picker", () => {
   let s: Session;
+  let live = "";
   let canvas = "";
   const debugStarts: string[] = [];
   let debugListener: vscode.Disposable | undefined;
@@ -157,11 +203,11 @@ suite("F23: the project's own runtime in the Target picker", () => {
     await step(s, "live-values", async () => {
       // Connect may have opened Live Values to say why there is no session; a closed one opens anew.
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
-      const live = await openScreen(s, "Live Values", () => pressHome(s, "Live Values"));
-      await cdp.sleep(5_000);
+      live = await openScreen(s, "Live Values", () => pressHome(s, "Live Values"));
+      const shown = await advancingLiveValues(s, live);
       const text = (await describeScreen(s, live)).body.slice(0, 900);
       expect(!/Target\s+Simulator/.test(text), `Live Values is on the project's runtime, not the Simulator: ${text}`);
-      return { text };
+      return { text, live: shown };
     });
     await step(s, "canvas", async () => {
       // The external keeps_control runtime that the sidebar connected owns only its session and its program's
@@ -198,14 +244,19 @@ suite("F23: the project's own runtime in the Target picker", () => {
     await step(s, "inspector-disconnect-reconnect", async () => {
       // One controller session is shared by the side panel and the active inspector (specification 25 sections 5.1,
       // 5.12 and 6.1). Disconnect ends only the connection; the inspector's Connect reconnects without starting the
-      // program or attaching a debugger, and the program stays running throughout.
+      // program or attaching a debugger, and the program stays running throughout. Live Values stays where it was
+      // opened: opening or refocusing it would take a fresh snapshot and hide a delayed status from the old view.
       canvas = await canvasWebview(s, canvas);
+      const connectedLive = await advancingLiveValues(s, live);
       const clickedDisconnect = await clickInspector(s, canvas, "Disconnect");
       expect(clickedDisconnect === "CLICKED", `the inspector's Disconnect: ${clickedDisconnect}`);
-      const disconnected = await cdp.pollValue("the sidebar and inspector offer Connect", async () => ({
+      const disconnected = await cdp.pollValue("both controls offer Connect and Live Values clears the old scan", async () => ({
+        live: await readLive(s, live),
         side: await panel(s),
         inspector: await inspector(s, canvas),
       }), (value) =>
+        value.live.state === "Not connected" && value.live.target === PROJECT &&
+        value.live.rows.length === 0 && value.live.scan === null &&
         value.side.buttons.some((button) => /^Connect$/.test(button)) &&
         value.inspector.buttons.some((button) => button.label === "Connect" && !button.disabled) &&
         !value.inspector.debugNotice && !value.inspector.buttons.some((button) => button.label === "Disconnect"), 30_000);
@@ -216,6 +267,7 @@ suite("F23: the project's own runtime in the Target picker", () => {
         `the inspector offers enabled Connect after Disconnect: ${JSON.stringify(disconnected.inspector)}`);
       const clickedConnect = await clickInspector(s, canvas, "Connect");
       expect(clickedConnect === "CLICKED", `the inspector's Connect: ${clickedConnect}`);
+      const reconnectedLive = await advancingLiveValues(s, live, 1_500);
       const reconnected = await cdp.pollValue("the sidebar and inspector show Disconnect with the running target", async () => ({
         side: await panel(s),
         inspector: await inspector(s, canvas),
@@ -249,6 +301,11 @@ suite("F23: the project's own runtime in the Target picker", () => {
         clickedConnect,
         reconnected: reconnected.inspector,
         sidebar: reconnected.side.buttons,
+        live: {
+          connected: connectedLive,
+          disconnected: disconnected.live,
+          reconnected: reconnectedLive,
+        },
       };
     });
     await step(s, "runtime-stopped", async () => {

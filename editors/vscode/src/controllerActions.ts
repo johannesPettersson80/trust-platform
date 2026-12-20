@@ -131,25 +131,35 @@ function perform(
 }
 
 /** The active inspector uses the bar's action and confirmation, with the view that drew its buttons.
- * Rust checks the originating node against the selected controller and reads the controller again. */
+ * Rust checks the originating node and selection against the selected controller and reads the
+ * controller again before preparing, then rechecks the selection and connection after confirmation. */
 export async function performInspectorControl(
   view: ControllerView,
   nodeEndpoint: unknown,
   id: unknown
 ): Promise<ControlOutcome | undefined> {
-  const prepared = await projectRequest<{ control: ControllerControl }>(CONTROLLER, {
-    action: "controllerInspector",
+  const selection = () => ({
     ...view.target,
     nodeEndpoint,
     control: id,
     expected: view.expected,
+    selectionId: view.selectionId,
+    currentSelectionId: getSelectedRuntimeId(),
+  });
+  const prepared = await projectRequest<{ control: ControllerControl }>(CONTROLLER, {
+    action: "controllerInspector",
+    ...selection(),
   });
   if (!prepared.ok) return { message: prepared.error, failed: true };
   const { control } = prepared;
   if (control.confirm && await vscode.window.showWarningMessage(
     control.confirm, { modal: true }, control.label
   ) !== control.label) return undefined;
-  if (view.selectionId !== getSelectedRuntimeId()) return undefined;
+  const accepted = await projectRequest<object>(CONTROLLER, {
+    action: "controllerInspectorAccept",
+    ...selection(),
+  });
+  if (!accepted.ok) return { message: accepted.error, failed: true };
   switch (control.id) {
     case "liveValues":
       await vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");

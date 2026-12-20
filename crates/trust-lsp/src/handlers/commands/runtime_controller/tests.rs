@@ -554,6 +554,8 @@ fn reconnecting_to_the_same_runtime_invalidates_confirmations() {
     live["control"] = json!("liveValues");
     live["expected"] = stale;
     live["nodeEndpoint"] = json!(runtime.endpoint);
+    live["selectionId"] = json!("controller-a");
+    live["currentSelectionId"] = json!("controller-a");
     assert_eq!(
         super::inspector::prepare(&state, live).unwrap_err(),
         texts::CHANGED
@@ -563,6 +565,8 @@ fn reconnecting_to_the_same_runtime_invalidates_confirmations() {
     live["control"] = json!("liveValues");
     live["expected"] = fresh["expected"].clone();
     live["nodeEndpoint"] = json!(runtime.endpoint);
+    live["selectionId"] = json!("controller-a");
+    live["currentSelectionId"] = json!("controller-a");
     assert_eq!(
         super::inspector::prepare(&state, live).expect("fresh Live Values"),
         json!({ "ok": true, "control": { "id": "liveValues" } })
