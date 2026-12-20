@@ -24,7 +24,7 @@ use super::status::{ProgramState, RuntimeStatus};
 use super::types::{
     EmptyHint, HoverCard, Inspector, ItemId, Look, Pill, Row, Runtime, RuntimeIcon, Section, Tone,
 };
-use crate::controller::names;
+use crate::controller::{names, Transition};
 use crate::gather::Reach;
 use crate::inputs::Facts;
 use crate::request::RunMode;
@@ -85,7 +85,7 @@ impl SharedNames {
 
 /// The card of `runtime`, drawn at `place`.
 pub(crate) fn runtime(runtime: &topology::Runtime, place: Place<'_>, facts: &Facts) -> Runtime {
-    card_for(runtime, place, facts, owner(runtime, facts))
+    card_for(runtime, place, facts, owner(runtime, facts), None)
 }
 
 /// The card of `runtime`, drawn at `place`, whose program `owner` starts and stops it. Today's
@@ -96,6 +96,7 @@ pub(crate) fn card_for(
     place: Place<'_>,
     facts: &Facts,
     owner: Owner<'_>,
+    transition: Option<Transition>,
 ) -> Runtime {
     let id = ItemId(runtime.id.clone());
     let base_name = display_name(runtime, owner);
@@ -113,7 +114,11 @@ pub(crate) fn card_for(
         facts,
     );
     let health = rollup(runtime);
-    let (state, detail) = card_state(runtime, &subject, facts, health);
+    let (state, detail) = match transition {
+        Some(Transition::Starting) => (State::pending(texts::STARTING), String::new()),
+        Some(Transition::Stopping) => (State::pending(texts::STOPPING), String::new()),
+        None => card_state(runtime, &subject, facts, health),
+    };
     let status = match contact {
         Contact::Answered(status) => Some(status),
         _ => None,

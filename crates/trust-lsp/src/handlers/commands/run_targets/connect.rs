@@ -25,6 +25,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use trust_devices::texts::controller as texts;
 use trust_runtime_client::AuthFailure;
 
 use super::super::runtime_controller::keep;
@@ -77,13 +78,19 @@ const TRANSPORT_WORDS: [&str; 14] = [
 #[serde(rename_all = "camelCase")]
 pub(in crate::handlers::commands) struct ConnectArgs {
     #[serde(default)]
-    pub(super) endpoint: Option<String>,
+    pub(in crate::handlers::commands) endpoint: Option<String>,
+    #[serde(default)]
+    pub(in crate::handlers::commands) project_endpoint: Option<String>,
+    #[serde(default)]
+    pub(in crate::handlers::commands) project_auth_token: Option<String>,
     #[serde(default)]
     pub(in crate::handlers::commands) auth_token: Option<String>,
     #[serde(default)]
     problem: Option<String>,
     #[serde(default)]
     pub(in crate::handlers::commands) target_label: Option<String>,
+    #[serde(default)]
+    pub(in crate::handlers::commands) expected: Value,
 }
 
 #[derive(Deserialize)]
@@ -122,7 +129,7 @@ pub(super) fn answer(state: &ServerState, action: &str, argument: Value) -> Resu
         return Ok(json!({ "ok": true, "failure": failure }));
     }
     let args: ConnectArgs = decode(argument)?;
-    Ok(connect(state, &args, &Network))
+    connect(state, &args, &Network)
 }
 
 /// The runtime a Connect asks: the network, or a test's stand-in.
@@ -148,30 +155,72 @@ impl Contact for Network {
     }
 }
 
-fn connect(state: &ServerState, args: &ConnectArgs, contact: &dyn Contact) -> Value {
+/// Report the runtime's debug capability separately from a successful connection.
+pub(in crate::handlers::commands) fn debug_notice(endpoint: &str, label: Option<&str>) -> Value {
+    let mut notice = failure_json("debug_disabled", DEBUG_DISABLED, None, Some(endpoint));
+    if let Some(label) = non_blank(label) {
+        notice["label"] = json!(label);
+    }
+    notice
+}
+
+fn connect(
+    state: &ServerState,
+    args: &ConnectArgs,
+    contact: &dyn Contact,
+) -> Result<Value, String> {
     let (endpoint, status) = match authenticate(args, contact) {
         Ok(answered) => answered,
-        Err(failed) => return failed,
+        Err(failed) => return Ok(failed),
     };
-    // A runtime that answered is the window's connection, as the controller bar's Connect makes
-    // it, whether or not a debug session attaches (§6.1).
-    keep(state, &endpoint, &status, args.auth_token.as_deref());
+    let expected_id = args
+        .expected
+        .get("connectionId")
+        .filter(|value| !value.is_null());
+    if let Some(expected_id) = expected_id {
+        let current = state.controller.connection.read().clone();
+        let Some(connection) = current else {
+            return Err(texts::CHANGED.to_owned());
+        };
+        let runtime_id = status["runtime_id"]
+            .as_str()
+            .map(str::trim)
+            .unwrap_or_default();
+        let expected_runtime = args
+            .expected
+            .get("runtimeId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        let held = !status["debug_hold"].is_null();
+        let matches = expected_id.as_u64() == Some(connection.id)
+            && connection.endpoint == endpoint
+            && runtime_id == connection.runtime_id
+            && runtime_id == expected_runtime
+            && args.expected.get("state") == Some(&status["state"])
+            && args.expected.get("held").and_then(Value::as_bool) == Some(held);
+        if !matches {
+            return Err(texts::CHANGED.to_owned());
+        }
+        // A validated attach keeps the engineering connection and its pending state.
+    } else {
+        // A runtime that answered is the window's connection, as the controller bar's Connect makes
+        // it, whether or not a debug session attaches (§6.1).
+        keep(state, &endpoint, &status, args.auth_token.as_deref());
+    }
     let target_label = non_blank(args.target_label.as_deref());
     if debug_disabled(&status) {
         // The runtime answered, so it is the target; Live Values says why it has no session. The
         // name Connect was given names it while it has no session (§6.9).
-        let mut failure = failure_json("debug_disabled", DEBUG_DISABLED, None, Some(&endpoint));
-        if let Some(label) = &target_label {
-            failure["label"] = json!(label);
-        }
-        return json!({ "ok": true, "outcome": "debugDisabled", "failure": failure });
+        let failure = debug_notice(&endpoint, target_label.as_deref());
+        return Ok(json!({ "ok": true, "outcome": "debugDisabled", "failure": failure }));
     }
     let label = target_label.unwrap_or_else(|| sentence_label(&endpoint));
-    json!({
+    Ok(json!({
         "ok": true,
         "outcome": "attach",
         "sessionName": format!("truST Remote ({label})"),
-    })
+    }))
 }
 
 /// Checks that the runtime at the Connect's endpoint accepts a connection and answers `status`

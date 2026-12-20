@@ -21,6 +21,7 @@ fn connected_to(endpoint: &str) -> ServerState {
         endpoint: endpoint.to_owned(),
         runtime_id: "line-3".to_owned(),
         auth_token: Some(TOKEN.to_owned()),
+        pending: None,
         debug_disabled: true,
     });
     state

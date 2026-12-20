@@ -2,6 +2,8 @@ import * as vscode from "vscode";
 import * as path from "path";
 import { randomUUID } from "crypto";
 
+import { controllerModel, type ControllerView } from "../controllerBar";
+import { performInspectorControl } from "../controllerActions";
 import { getTrustConfiguration } from "../configuration";
 import { debugChannel } from "../debug/configuration";
 import type { CommCapabilitiesResponse } from "../communication/capability";
@@ -127,6 +129,7 @@ let lastCapabilities: CommCapabilitiesResponse | undefined;
 let lastSnapshot: RuntimeLifecycleSnapshot | undefined;
 // The sessions shown by the graph, never a session id supplied by the webview.
 let drawnSnapshot: RuntimeLifecycleSnapshot | undefined;
+let drawnController: ControllerView | undefined;
 let controlRevision = 0;
 let lastTopology: FleetTopologyResponse | undefined;
 // What the runtimes and the project's configuration answered in the last round; the server merges it
@@ -216,6 +219,9 @@ export function registerNetworkCanvasPanel(
     })
   );
   context.subscriptions.push(
+    controllerModel.onDidChange(() => {
+      void refreshNetworkCanvasPanel();
+    }),
     runtimeLifecycleService.onDidChange(() => {
       void refreshNetworkCanvasPanel();
     })
@@ -289,6 +295,7 @@ async function showNetworkCanvasPanel(
       lastCapabilities = undefined;
       lastSnapshot = undefined;
       drawnSnapshot = undefined;
+      drawnController = undefined;
       lastTopology = undefined;
       lastGathered = { peers: [] };
       lastSimulatorTarget = undefined;
@@ -479,7 +486,8 @@ async function postNetworkCanvasGraph(
   }
   graphFocusDue = graphFocusDue || applyPendingFocus;
   const sequence = ++graphPostSequence;
-  const answer = await requestCanvasTopology(canvasTopologyRequest(snapshot));
+  const controller = controllerModel.current();
+  const answer = await requestCanvasTopology(canvasTopologyRequest(snapshot, controller));
   if (sequence !== graphPostSequence || panel !== panelRef || !panelRef.visible) {
     return;
   }
@@ -506,11 +514,15 @@ async function postNetworkCanvasGraph(
   }
   // Reuse the revision across polls of the same sessions so ordinary redraws do not lose clicks.
   if (!drawnSnapshot || drawnSnapshot.simulatorSessionId !== snapshot.simulatorSessionId ||
-      drawnSnapshot.sessionId !== snapshot.sessionId) {
+      drawnSnapshot.sessionId !== snapshot.sessionId ||
+      drawnController?.target.endpoint !== controller?.target.endpoint ||
+      drawnController?.selectionId !== controller?.selectionId ||
+      JSON.stringify(drawnController?.expected) !== JSON.stringify(controller?.expected)) {
     controlRevision = sequence;
   }
   graph.controlRevision = controlRevision;
   drawnSnapshot = snapshot;
+  drawnController = controller;
   void panelRef.webview.postMessage({ type: "graph", graph });
   void panelRef.webview.postMessage({
     type: "meta",
@@ -941,26 +953,38 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
     case "diagnoseSocket":
       await socketDiagnosis(message);
       break;
+    case "runtimeController": {
+      if (!drawnController || message.controlRevision !== controlRevision) break;
+      const result = await performInspectorControl(drawnController, message.endpoint, message.control);
+      if (result?.failed) void vscode.window.showWarningMessage(result.message);
+      await controllerModel.refresh();
+      await refreshNetworkCanvasPanel();
+      break;
+    }
     case "runtimeConnect":
-      // Connect (attach) to a remote runtime by its control endpoint — never a remote "Start". A failed
+      if (message.controlRevision !== controlRevision) break;
+      // Connect authenticates without attaching a debugger. A failed
       // Connect changed nothing; its failure stays on this runtime's node (spec 25 §5.1).
       {
         const endpoint =
           typeof message.endpoint === "string" ? message.endpoint : "";
         const label =
           typeof message.label === "string" ? message.label : undefined;
-        // The canvas reads its runtimes for this folder, so the session starts there (spec 25 §6.8).
+        const selection = getSelectedRuntimeId();
+        // Resolve credentials in the scope of the workspace that drew the inspector.
         const result = await runtimeLifecycleService.connectRemote(
           endpoint,
           label,
           workspaceConfigResource()
         );
+        if (selection !== getSelectedRuntimeId()) break;
         lastFailure = result.ok ? undefined : result.failure;
         // Connecting also makes this runtime the active Run target (§0.5.11) — one source of truth.
         if (result.ok && endpoint) {
           await setSelectedRuntimeId(endpoint);
         }
       }
+      await controllerModel.refresh();
       await refreshNetworkCanvasPanel();
       break;
     case "runtimeDisconnect": {
@@ -969,6 +993,7 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
       if (!endpoint) break;
       // Use the same Rust attachment check as a managed Stop, matching only the endpoint.
       const shown = drawnSnapshot;
+      const expected = drawnController?.expected;
       if (shown?.sessionId) {
         const match = await projectRequest<{ ends: boolean }>("trust-lsp.runTargets", {
           action: "managedStopEndsSession",
@@ -984,8 +1009,9 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
           }
         }
       }
-      await projectRequest("trust-lsp.runTargets", { action: "controllerDisconnect", endpoint });
+      await projectRequest("trust-lsp.runTargets", { action: "controllerDisconnect", endpoint, expected });
       lastFailure = undefined;
+      await controllerModel.refresh();
       await refreshNetworkCanvasPanel();
       break;
     }
@@ -1306,7 +1332,10 @@ function localRuntimeAddresses() {
 }
 
 /** The request that draws the canvas: the last round's answers and the extension's own facts. */
-export function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): CanvasTopologyRequest {
+export function canvasTopologyRequest(
+  snapshot: RuntimeLifecycleSnapshot,
+  controller = controllerModel.current()
+): CanvasTopologyRequest {
   const status = snapshot.status;
   const io = snapshot.ioState;
   const failure = lastFailure ?? snapshot.failure;
@@ -1338,11 +1367,13 @@ export function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): Canva
     schema: activeSchema,
     capabilities: lastCapabilities,
     ...localRuntimeAddresses(),
+    controller: controller?.bar && controller.target.endpoint ? {
+      endpoint: controller.target.endpoint,
+      expected: controller.expected,
+      bar: controller.bar,
+    } : undefined,
     session: {
-      attached_endpoint:
-        status.runtimeMode === "online" && status.runtimeState === "connected"
-          ? status.endpoint
-          : undefined,
+      attached_endpoint: snapshot.sessionEndpoint,
       run_target: getSelectedRuntimeId(),
     },
     setup: {

@@ -239,7 +239,7 @@ function Canvas() {
   // Bind both the banner and inspector clicks to the graph React actually drew.
   const postFromGraph = useCallback((message: unknown) => {
     const type = (message as { type?: string } | null)?.type;
-    formRequests.post(type === "action" || type === "runtimeDisconnect"
+    formRequests.post(type === "action" || type === "runtimeConnect" || type === "runtimeDisconnect" || type === "runtimeController"
       ? { ...(message as object), controlRevision: graph.controlRevision }
       : message);
   }, [formRequests.post, graph.controlRevision]);

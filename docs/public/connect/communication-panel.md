@@ -92,6 +92,29 @@ The footer summarizes the topology (**1 host · 1 runtime · 1 endpoint**).
   to choose a runtime to search from or enter a known network address.
 - **Edit** shows a plus at each available destination. **Done** returns to the normal view.
 
+## Control a PLC program
+
+Select the runtime card. **Set as run target** selects the PLC. **Connect**
+checks the connection and selects that PLC on success. The plug beside
+**Target** and the inspector use the same connection. A reachable PLC can
+still be disconnected from this window. Selecting another target closes the
+connection to the previous external PLC. Its program keeps its state. To
+return, select it and press **Connect** again.
+
+For a controller that stays online when its program stops, use **Start**
+or **Resume** and **Stop** in the inspector or the sidebar. If the controller
+is empty, use **Download** in the sidebar first. A stopped PLC stays connected.
+Confirm the named target before stopping a program. Its outputs take their
+configured stop state. While the command is pending, the card shows
+**Starting** or **Stopping** until the PLC confirms its state.
+
+**Debug** attaches the debugger. **End Debug** leaves the connection open.
+**Disconnect** leaves the PLC program in its current state. You can use
+**Live Values** even when the controller has debugging disabled.
+
+See [the controller bar](../operate/debugging-and-runtime-panel.md) for
+program transfers, status messages and the local Simulator.
+
 ## Add a device
 
 Click **Edit**. On the intended runtime, click the empty **+** slot and pick a protocol.

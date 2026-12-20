@@ -18,6 +18,7 @@ use super::ads_tags;
 use super::computer_hosts::ControlRoute;
 use super::controls::{runtime_controls, NodeFacts, NodeOwner, RuntimeNodeControl};
 use super::local::{CanvasBanner, CanvasFailure};
+use super::topology::controller::{project_node, transition, CanvasController};
 use super::views::{self, AdsClientSummaryView};
 use super::wire;
 use super::words::{self, external_view, rows_of};
@@ -413,6 +414,7 @@ pub(super) fn project(
     query: &str,
     failure: Option<&CanvasFailure>,
     catalogs: &BTreeMap<String, Catalog>,
+    controller: Option<&CanvasController>,
 ) -> CanvasFleet {
     // The runtime a Connect found without a token, or with one it refused, offers Set auth token
     // (specification 25 §5.5); the Connect classifies it by the refusal's code (`workspace_permission`).
@@ -439,6 +441,7 @@ pub(super) fn project(
                 auth_endpoint,
                 catalogs,
                 &shared,
+                controller,
             )
         })
         .collect();
@@ -491,6 +494,7 @@ pub(super) fn project(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn host_view(
     host: &Host,
     computer: &Computer,
@@ -499,6 +503,7 @@ fn host_view(
     auth_endpoint: Option<&str>,
     catalogs: &BTreeMap<String, Catalog>,
     shared: &runtimes::SharedNames,
+    controller: Option<&CanvasController>,
 ) -> FleetHostView {
     // The panel's heading, which names a chip by its model (specification 25 §5.12).
     let heading = computer.heading.clone();
@@ -521,6 +526,7 @@ fn host_view(
                 auth_endpoint,
                 catalogs.get(&runtime.id),
                 place,
+                controller,
             )
         })
         .collect();
@@ -540,6 +546,7 @@ fn host_view(
                 auth_endpoint,
                 catalogs,
                 place,
+                controller,
             );
             if let Some(panel) = computer
                 .containers
@@ -591,6 +598,7 @@ fn host_view(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn container_view(
     container: &Container,
     facts: &Facts,
@@ -599,6 +607,7 @@ fn container_view(
     auth_endpoint: Option<&str>,
     catalogs: &BTreeMap<String, Catalog>,
     place: runtimes::Place<'_>,
+    controller: Option<&CanvasController>,
 ) -> FleetContainerView {
     let haystack = format!(
         "{host} {}",
@@ -624,6 +633,7 @@ fn container_view(
                     auth_endpoint,
                     catalogs.get(&runtime.id),
                     place,
+                    controller,
                 )
             })
             .collect(),
@@ -665,6 +675,23 @@ fn controls_for(
     })
 }
 
+fn needs_token(
+    runtime: &Runtime,
+    control_endpoint: Option<&str>,
+    auth_endpoint: Option<&str>,
+) -> bool {
+    // A Connect refused for its token names the runtime it tried (§5.1). The project's configured
+    // runtime, which stands for the simulator while the project runs in it (§5.6), is then the
+    // runtime connected to, under its own name: no Start fixes a refused token.
+    runtime.managed.is_none()
+        && !matches!(
+            runtime.origin,
+            RuntimeOrigin::Simulator | RuntimeOrigin::SimulatorFallback
+        )
+        && control_endpoint.is_some_and(|endpoint| auth_endpoint == Some(endpoint))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn runtime_view(
     runtime: &Runtime,
     facts: &Facts,
@@ -673,6 +700,7 @@ fn runtime_view(
     auth_endpoint: Option<&str>,
     catalog: Option<&Catalog>,
     place: runtimes::Place<'_>,
+    controller: Option<&CanvasController>,
 ) -> FleetRuntimeView {
     let haystack = runtime_search_text(parent, runtime);
     let health = health_word(rollup(runtime));
@@ -682,21 +710,13 @@ fn runtime_view(
         .as_deref()
         .map(str::trim)
         .filter(|endpoint| !on_disk && !endpoint.is_empty());
-    // A Connect refused for its token names the runtime it tried (§5.1). The project's configured
-    // runtime, which stands for the simulator while the project runs in it (§5.6), is then the
-    // runtime connected to, under its own name: no Start fixes a refused token.
-    let auth_token_required = runtime.managed.is_none()
-        && !matches!(
-            runtime.origin,
-            RuntimeOrigin::Simulator | RuntimeOrigin::SimulatorFallback
-        )
-        && control_endpoint.is_some_and(|endpoint| auth_endpoint == Some(endpoint));
+    let auth_token_required = needs_token(runtime, control_endpoint, auth_endpoint);
     let owner = if auth_token_required {
         Owner::Session
     } else {
         runtimes::owner(runtime, facts)
     };
-    let controls = controls_for(
+    let mut controls = controls_for(
         runtime,
         owner,
         control_endpoint,
@@ -705,8 +725,24 @@ fn runtime_view(
     );
     // The node's band and inspector word its state and rows as the panel's card does
     // (specification 25 §5.2 and §5.15), and it has the card's name.
-    let card = runtimes::card_for(runtime, place, facts, owner);
+    let progress = transition(controller, runtime, control_endpoint);
+    let card = runtimes::card_for(runtime, place, facts, owner, progress);
     let name = card.name.clone();
+    let mut summary: Vec<Row> = card
+        .inspector
+        .sections
+        .into_iter()
+        .flat_map(|section| section.rows)
+        .collect();
+    project_node(
+        controller,
+        runtime,
+        owner,
+        control_endpoint,
+        facts,
+        &mut controls,
+        &mut summary,
+    );
     // A peer can edit its own supported connections without access to the open project's files.
     let endpoints: Vec<FleetEndpointView> = runtime
         .endpoints
@@ -766,12 +802,7 @@ fn runtime_view(
         state_word: card.state.word.clone(),
         state_pill: card.state,
         look: card.look,
-        summary: card
-            .inspector
-            .sections
-            .into_iter()
-            .flat_map(|section| section.rows)
-            .collect(),
+        summary,
         hover: card.hover.rows,
     }
 }

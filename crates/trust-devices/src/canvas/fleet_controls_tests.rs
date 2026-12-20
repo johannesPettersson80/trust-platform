@@ -21,11 +21,13 @@ fn actions(node: &NodeFacts<'_>) -> Vec<(&'static str, &'static str, bool)> {
         .collect()
 }
 
-/// A runtime whose process the extension does not own is connected and disconnected, never
-/// started or stopped; without an endpoint Connect cannot run; it has no logs. Catches a Stop
-/// offered for a remote runtime, a Connect enabled without an endpoint, and Logs for a remote.
+/// A remote runtime keeps its Connect/Disconnect session control and endpoint protection: without
+/// an endpoint Connect is disabled, it has no Logs, and its base controls never invent a remote
+/// Start or Stop. Its `keeps_control` program controls come from the controller bar projection
+/// (`canvas::topology`), never from a blanket process rule. Catches a Connect enabled without an
+/// endpoint, Logs offered for a remote runtime, and base lifecycle controls for a legacy process.
 #[test]
-fn a_remote_runtime_is_connected_and_disconnected_never_stopped() {
+fn a_remote_runtime_keeps_its_session_control_and_endpoint_protection() {
     assert_eq!(
         actions(&node("connected")),
         [
@@ -42,11 +44,17 @@ fn a_remote_runtime_is_connected_and_disconnected_never_stopped() {
         actions(&attached)[0],
         ("runtimeDisconnect", "primary", true)
     );
+    assert!(!actions(&attached)
+        .iter()
+        .any(|(action, _, _)| matches!(*action, "start" | "resume" | "stop")));
     let nowhere = NodeFacts {
         control_endpoint: None,
         ..node("unknown")
     };
     assert_eq!(actions(&nowhere)[0], ("runtimeConnect", "primary", false));
+    assert!(!actions(&nowhere)
+        .iter()
+        .any(|(action, _, _)| *action == "openRuntimeLogs"));
 }
 
 /// A Connect that needs a token makes Set auth token the primary control with Connect kept as the

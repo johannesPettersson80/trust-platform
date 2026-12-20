@@ -907,8 +907,10 @@ README that passes fails the check until it is taken off the list.
   disabled, is `Debugging disabled` in Live Values, not `Not connected`.
 - The lifecycle pill contains only lifecycle state and MUST NOT append ADS or
   other protocol commentary.
-- Debug termination or active-session loss immediately clears stale rows,
-  capabilities, operation banners, and Connected state. A status message
+- Ending Debug drops the debugger's values and reads the selected controller
+  through its window connection. Changing editor focus does not change the
+  target. Losing the connection clears stale values, capabilities, operation
+  banners and Connected state. A status message
   changes the runtime header only when the host says the session was lost
   without a runtime status to send, as when the active debug session becomes
   one that is not Structured Text; the header then shows the target it last
@@ -938,9 +940,9 @@ README that passes fails the check until it is taken off the list.
   use Connect/Disconnect because the extension owns only their sessions. Every
   runtime reports in its `status` what `shutdown` does to it, as
   `program_control`: `keeps_control` when it still answers after `shutdown`
-  and `restart` starts its program again, as the truST firmware of a chip does
-  (specification 34 STATE-08), and `process` when `shutdown` ends its process,
-  as it ends trust-runtime on a computer. A runtime that does not report the
+  and `restart` starts its program again (specification 34 STATE-08), and
+  `process` for a legacy runtime whose `shutdown` ends its process.
+  A runtime that does not report the
   field counts as `process`. This is a lifecycle fact of every runtime, not a
   board flag. A runtime that the extension does not launch and that reports
   `keeps_control` also offers its program's `Start` (or `Resume`) and `Stop`,
@@ -1041,12 +1043,15 @@ README that passes fails the check until it is taken off the list.
   control endpoint cannot be selected and says why.
 - Connect changes nothing until it succeeds. It probes the runtime's control
   endpoint and requests `status` with the token stored for that endpoint; it
-  succeeds when the runtime answers and then either opens an attach session or
-  reports debugging disabled. Only a successful Connect points the runtime
+  succeeds when the controller authenticates and answers. The sidebar and
+  the active Devices & Connections inspector use the same Rust controller
+  session (§6.1). Connect never attaches a debugger. The runtime can report
+  debugging disabled and still provide program control and Live Values.
+  Only a successful Connect points the runtime
   settings at the runtime and selects it. A failed Connect (runtime not
-  reachable, missing or rejected token, failed status request, failed attach)
+  reachable, missing or rejected token or failed status request)
   leaves the previous target, runtime settings and status bar as they were.
-- Start in online mode with an empty `runtime.controlEndpoint` connects to the
+- Connect in online mode with an empty `runtime.controlEndpoint` connects to the
   workspace project's own runtime, whose endpoint and token `trust-runtime ctl
   --project <dir> endpoint --json` reports at each attempt (specification 11
   §6.8.0a), and uses that token. Its successful Connect leaves
@@ -1058,9 +1063,10 @@ README that passes fails the check until it is taken off the list.
   line: `trust-runtime ctl --project <dir> endpoint --json` reports its endpoint
   (specification 11 §6.8.0a), and it answers there. Selecting it puts the runtime
   settings online with an empty `runtime.controlEndpoint`, so that each connection
-  asks for the endpoint again, as Start in online mode does (above), and follows
+  asks for the endpoint again and follows
   the runtime when it restarts on another port. It is a runtime the extension
-  connects to: Connect and Disconnect, never Start or Stop. It stays in the list
+  connects to. Once connected, its program controls follow `program_control`
+  just like any other external runtime. It stays in the list
   while it is selected; when its runtime does not answer, its status says that it
   is not running and Connect is disabled with that reason. It is that runtime's
   only entry: being online with the project's endpoint adds no second one, and a
@@ -1097,8 +1103,10 @@ README that passes fails the check until it is taken off the list.
   `runtime.toml`, and it does not direct the user to Devices & Connections.
 - Selecting a run target, in the sidebar Target or with `Set as run target`,
   makes it the target that Start, the status bar, Live Values and HMI Live act
-  on. A session with another target ends first, as Disconnect or Stop ends it,
-  and a failure reported for another target is cleared. The runtime settings
+  on. A session with another target ends first. For an external controller
+  this releases the window's connection even when no debugger is attached.
+  Returning to that target requires Connect again. The program keeps its
+  state. The extension also clears failures for the old target. The runtime settings
   then name the selected runtime's control endpoint in online mode, or leave
   online mode for a target without one (the Simulator, a stopped managed
   runtime). Selecting opens no session. When the previous session does not end,
@@ -1109,12 +1117,13 @@ README that passes fails the check until it is taken off the list.
   If the project on disk is shown separately from a managed runtime, it
   cannot inherit the managed endpoint or state, even while that runtime is
   stopped. A discovery-only host shows `Discovered` until reached directly.
-- Stop or Disconnect while the extension holds no session leaves a runtime it
-  is connected to by turning the control endpoint off
+- The lifecycle helper for ending a debug session (`trust-lsp.runTargets`,
+  action `stop`) is separate from the controller bar's program Stop and
+  Disconnect (§6.1). When no debug session exists it leaves an online runtime
+  by turning the control endpoint off
   (`runtime.controlEndpointEnabled` false, `Runtime endpoint disabled.`); with
   no runtime connected it changes nothing and succeeds (`Runtime already
-  stopped.`). The language server answers which (`trust-lsp.runTargets`, action
-  `stop`).
+  stopped.`).
 - Managed Start/Stop uses fleet lifecycle. Successful managed Start attaches
   through the shared helper with the reached endpoint and friendly label,
   selects the target, and makes Live Values usable. A static fake local-runtime
@@ -2057,7 +2066,9 @@ is specific to boards.
   for a runtime that does not answer, or `Authentication failed`; a running
   runtime whose connections report an error or degradation reads `Error` or
   `Degraded`. Only a running runtime is green, and a state that nothing proves
-  yet is drawn dashed. A local control socket's path is never shown as its
+  yet is drawn dashed. On the connected controller the runtime card and
+  its hover show `Starting` or `Stopping` while the sidebar and inspector
+  await confirmation of that command (§6.1). A local control socket's path is never shown as its
   address.
   A card without connections shows `No devices yet` with the search and Edit hint, on the simulator and on a runtime that answers and runs; a
   stopped runtime may have connections that it shows once it runs.
@@ -2513,8 +2524,12 @@ notices:
 - The fleet view gives each runtime node its controls, the primary one first:
   the simulator and a managed runtime are started and stopped by their health
   (`Starting…`/`Updating…` while pending, a disabled Start while a managed
-  runtime's state is unknown), any other runtime is connected and disconnected
-  and never stopped, Connect needs a control endpoint, a Connect refused for a
+  runtime's state is unknown). For external controllers the inspector shows
+  Connect or Disconnect from the window connection. It takes its program
+  controls from the same Rust decision as the sidebar (§5.1 and §6.1).
+  A stopped program on a `keeps_control` runtime can be started again.
+  The panel cannot terminate a remote process. Connect needs a control
+  endpoint. A Connect refused for a
   missing or rejected token (told by its code) makes `Set auth token` the
   primary control with Connect kept as the retry, every node offers `Set as
   run target` and `Settings`, and `Logs` exists for the simulator and managed
@@ -2655,6 +2670,27 @@ attention line (`trust-lsp.runTargets`, `controller`); the extension draws its a
 forwards the user's choice. Devices & Connections' runtime inspector (§5.12) names the actions it
 offers with the same words.
 
+**Shared controller state.** The active inspector opened by
+`trust-lsp.networkCanvas.open`, the sidebar, Live Values, HMI Live and
+the status bar refer to the same selected controller. Reachability, selection,
+connection, program state and debugger attachment are separate facts.
+For the same endpoint and controller ID, both control surfaces report the
+same connection even without a debugger. The inspector shows both program
+controls for an external runtime that reports `keeps_control`. Until connected
+they are disabled. Once connected, Start or Resume and Stop use the bar's
+permissions, reasons, confirmation and recheck. A changed target invalidates
+the pending choice. Reconnecting to the same controller invalidates any
+choice from the previous connection. Disconnect ends only the matching connection and its
+debug session. End Debug leaves the connection and PLC state intact.
+
+**Command acknowledgement.** Acceptance of a queued request does not prove a
+state transition. For program Start or Stop, show `Starting…` or `Stopping…`
+until status from that controller confirms the transition. On a fault or
+loss of connection show the observed fault or connection loss. A stale
+refresh cannot clear the pending state or apply it to a different target.
+Never report the program started or stopped from acknowledgement alone.
+A lost reply is reconciled by reading status, without resending the command.
+
 **Checking the installed program.** The controller bar and Devices &
 Connections use the same rule for `program.active` (specification 34 §11.2).
 A valid answer reports an empty store or identifies the installed program
@@ -2667,9 +2703,10 @@ If the runtime explicitly reports that the lookup is unsupported, the
 existing controls remain available according to its status and permissions.
 An unsupported lookup is distinct from an empty store.
 
-**A runtime that the extension does not launch.** The extension owns only its session. Every
-truST runtime reports `program_control` `keeps_control`: it stays reachable when its program is
-stopped (§5.1; specification 34 STATE-08).
+**A runtime that the extension does not launch.** The extension owns only its session. Current
+truST runtimes report `program_control` `keeps_control` and stay reachable
+when stopped (§5.1 and specification 34 STATE-08). A legacy runtime with
+`process` or no such field retains the process protections of §5.1.
 
 - `Connect` checks the endpoint, authenticates with the endpoint's credential (§6.4) and reads
   the runtime's `status` and `program.active`. It starts, stops, changes and attaches nothing: a
@@ -2940,8 +2977,8 @@ refresh.
   control token is refused this way stops with that refusal instead of starting
   without a token. A language-model tool never sends or receives such a
   command, whatever the trace.
-- Remote Connect verifies control authentication and `debug_enabled` before
-  opening an attach session. Managed token parsing accepts only root
+- Remote Connect verifies control authentication. Debug checks `debug_enabled`
+  before opening an attach session. Managed token parsing accepts only root
   `runtime.control`, including its root dotted form; an identically named key
   below another table does not supply runtime-control authority.
 
@@ -3065,7 +3102,7 @@ attached runtime's values while the session lasts (specification 14 §7.1.2);
 two sessions of one folder keep their own records, and the later serves the
 folder's documents.
 It names no token: the language server finds the token of the folder's own
-runtime itself. A Connect's attach session starts in the workspace folder of
+runtime itself. A Debug attach session starts in the workspace folder of
 the runtime's project, which is the folder it names: the folder whose settings
 named the endpoint and token, the project folder of a managed runtime that
 Start started, or the folder whose settings Devices & Connections reads; that

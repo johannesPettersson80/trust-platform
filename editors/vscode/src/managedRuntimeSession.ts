@@ -38,15 +38,15 @@ export async function attachManagedRuntimeAfterStart(
 
   // The session takes the runtime's name in the sidebar, which the language server gives with the outcome.
   // The session starts in the folder of the runtime's own project (specification 25 §6.8).
-  const connect = await runtimeLifecycleService.connectRemote(
+  const attached = await runtimeLifecycleService.attachRemote(
     result.controlEndpoint,
     result.label ?? name,
     result.projectPath ? vscode.Uri.file(result.projectPath) : undefined
   );
-  if (!connect.ok) {
+  if (!attached.ok) {
     return {
       ok: false,
-      message: `Runtime started, but Live Values could not connect: ${connect.failure.message}`,
+      message: `Runtime started, but Live Values could not connect: ${attached.failure.message}`,
     };
   }
   await setSelectedRuntimeId(name);

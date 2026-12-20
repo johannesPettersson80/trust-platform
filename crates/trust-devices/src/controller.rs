@@ -320,10 +320,21 @@ impl Control {
     }
 }
 
+/// A program command awaiting confirmation from an external controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Transition {
+    Starting,
+    Stopping,
+}
+
 /// The bar of one target.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bar {
+    /// Shared with the runtime card so it never needs to interpret the translated status line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) transition: Option<Transition>,
     /// Where the target runs, in words, under its name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<String>,
@@ -434,6 +445,8 @@ impl Phase {
         };
         match facts.owner {
             Owner::Session if !facts.connected => Self::NotConnected,
+            Owner::Session if facts.process == Process::Starting => Self::Starting,
+            Owner::Session if facts.process == Process::Stopping => Self::Stopping,
             Owner::Session => from_status(status),
             Owner::Simulator | Owner::Managed => match facts.process {
                 Process::Stopped => Self::Stopped,
@@ -580,6 +593,11 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
         Owner::Simulator | Owner::Managed => tone,
     };
     let mut bar = Bar {
+        transition: match (facts.owner, facts.process, phase) {
+            (Owner::Session, Process::Starting, Phase::Starting) => Some(Transition::Starting),
+            (Owner::Session, Process::Stopping, Phase::Stopping) => Some(Transition::Stopping),
+            _ => None,
+        },
         location: location(facts),
         state,
         tone,

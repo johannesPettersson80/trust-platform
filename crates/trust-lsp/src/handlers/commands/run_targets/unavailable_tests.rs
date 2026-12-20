@@ -102,6 +102,7 @@ fn a_runtime_the_bar_is_connected_to_is_waited_for() {
         endpoint: ENDPOINT.to_owned(),
         runtime_id: "runtime-1".to_owned(),
         auth_token: None,
+        pending: None,
         debug_disabled: false,
     });
     let told = |snapshot: Value| unavailable_in(&state, snapshot)["message"].clone();

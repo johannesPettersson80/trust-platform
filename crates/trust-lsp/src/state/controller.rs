@@ -9,7 +9,7 @@ use parking_lot::{Mutex, RwLock};
 /// The connection to one runtime that the extension does not launch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Connection {
-    /// A number of its own, so that a late answer cannot end a later connection.
+    /// Changes on reconnect and on each transition so a late read cannot overwrite either.
     pub(crate) id: u64,
     /// The control endpoint, as Connect was given it.
     pub(crate) endpoint: String,
@@ -22,6 +22,42 @@ pub(crate) struct Connection {
     /// Whether the runtime said at Connect that it keeps debugging disabled, which its
     /// `runtime.toml` sets for the run (specification 25 §4.4).
     pub(crate) debug_disabled: bool,
+    /// A command awaiting confirmation from this specific controller.
+    pub(crate) pending: Option<Pending>,
+}
+
+/// A queued transition belongs to the connection that requested it (specification 25 §6.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Pending {
+    Starting,
+    /// Stop may have been requested while the controller already reported a fault.
+    Stopping {
+        /// The fault text at Stop, when the controller reported one.
+        previous_fault: Option<String>,
+        /// Whether the controller already reported a fault at Stop, so that the same faulted
+        /// state does not confirm the Stop.
+        previously_faulted: bool,
+    },
+}
+
+impl Pending {
+    /// A new fault supersedes progress. An existing fault may still be clearing on Stop.
+    pub(crate) fn finished(&self, status: &serde_json::Value) -> bool {
+        let state = status["state"].as_str().unwrap_or_default();
+        let fault = status["fault"].as_str().filter(|s| !s.is_empty());
+        match self {
+            Self::Starting => matches!(state, "running" | "paused" | "faulted") || fault.is_some(),
+            Self::Stopping {
+                previous_fault,
+                previously_faulted,
+            } => {
+                state == "stopped"
+                    || ((state == "faulted" || fault.is_some())
+                        && (fault != previous_fault.as_deref()
+                            || (state == "faulted" && !previously_faulted)))
+            }
+        }
+    }
 }
 
 /// The window's connection, and the lock that lets one control request run at a time.
@@ -36,6 +72,15 @@ impl Controller {
     /// A new connection's number.
     pub(crate) fn next_id(&self) -> u64 {
         self.sequence.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Update the same connection only. A concurrent change invalidates the read.
+    pub(crate) fn transition(&self, id: u64, pending: Option<Pending>) -> Option<u64> {
+        let mut slot = self.connection.write();
+        let connection = slot.as_mut().filter(|c| c.id == id)?;
+        connection.id = self.next_id();
+        connection.pending = pending;
+        Some(connection.id)
     }
 
     /// Ends the connection numbered `id`, and no later one.

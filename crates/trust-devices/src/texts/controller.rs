@@ -268,9 +268,9 @@ pub const NO_ANSWER: &str =
 #[must_use]
 pub fn done(control: &str) -> &'static str {
     match control {
-        "start" => "The program started.",
+        "start" => STARTING,
         "resume" => "The program continues.",
-        "stop" => "The program stopped. The runtime stays connected.",
+        "stop" => STOPPING,
         "warmRestart" => "Warm restart queued.",
         "coldRestart" => "Cold restart queued.",
         _ => "Done.",

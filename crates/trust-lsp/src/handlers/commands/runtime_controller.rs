@@ -45,14 +45,17 @@ use trust_runtime::scheduler::validate_time_scale;
 
 use super::project::{save_time_scale, saved_time_scale};
 use super::run_targets::connect::{
-    authenticate, debug_disabled, ConnectArgs, Network, OPEN_DEVICES,
+    authenticate, debug_disabled, debug_notice, ConnectArgs, Network, OPEN_DEVICES,
 };
 use super::run_targets::request::{send, Outcome};
 use super::run_targets::{decode, non_blank};
-use crate::state::controller::Connection;
+use crate::state::controller::{Connection, Pending};
 use crate::state::ServerState;
 
 mod deploy;
+pub(super) mod inspector;
+#[cfg(test)]
+mod pending_tests;
 #[cfg(test)]
 mod program_read_tests;
 #[cfg(test)]
@@ -160,15 +163,19 @@ struct Observed {
     connected: bool,
     status: Option<Value>,
     installed: Installed,
+    /// The connection whose `status` and `program.active` this observation belongs to.
+    connection_id: Option<u64>,
+    transition: Option<Process>,
 }
 
 impl Observed {
-    /// What the bar was drawn from: the runtime, the program's state and hold, and the installed
-    /// program. A control acts only on the target it was drawn for.
+    /// What the bar was drawn from: the connection, the runtime, the program's state and hold,
+    /// and the installed program. A control acts only on the target it was drawn for.
     fn expected(&self) -> Value {
         let status = self.status.as_ref();
         json!({
             "connected": self.connected,
+            "connectionId": self.connection_id,
             "runtimeId": status.map_or(Value::Null, |status| status["runtime_id"].clone()),
             "state": status.map_or(Value::Null, |status| status["state"].clone()),
             "held": status.is_some_and(|status| !status["debug_hold"].is_null()),
@@ -198,14 +205,37 @@ fn process(word: Option<&str>) -> Process {
 
 /// `controllerConnect`: the checks of a Connect, then the window's connection.
 pub(super) fn connect(state: &ServerState, argument: Value) -> Result<Value, String> {
-    let args: ConnectArgs = decode(argument)?;
+    let mut args: ConnectArgs = decode(argument)?;
+    // The inspector resolves the workspace runtime afresh. Its credential is valid only for
+    // that exact endpoint, even if several computers give their programs the same name.
+    let project = super::run_targets::is_project_runtime(
+        args.endpoint.as_deref().unwrap_or_default(),
+        args.project_endpoint.as_deref().unwrap_or_default(),
+    );
+    if project {
+        args.auth_token = args.project_auth_token.take().or(args.auth_token);
+    }
     let _one = state.controller.command.try_lock().ok_or(texts::BUSY)?;
     let (endpoint, status) = match authenticate(&args, &Network) {
         Ok(answered) => answered,
-        Err(failed) => return Ok(in_the_bar(failed, args.target_label.as_deref())),
+        Err(failed) => {
+            let raw = failed["failure"].clone();
+            let mut answer = in_the_bar(failed, args.target_label.as_deref());
+            answer["canvasFailure"] = raw;
+            return Ok(answer);
+        }
     };
-    keep(state, &endpoint, &status, args.auth_token.as_deref());
-    Ok(json!({ "ok": true, "outcome": "connected" }))
+    let connection = keep(state, &endpoint, &status, args.auth_token.as_deref());
+    let mut reply = json!({
+        "ok": true, "outcome": "connected", "expected": {"connectionId": connection.id}
+    });
+    if project {
+        reply["projectRuntime"] = json!(true);
+    }
+    if debug_disabled(&status) {
+        reply["notice"] = debug_notice(&endpoint, args.target_label.as_deref());
+    }
+    Ok(reply)
 }
 
 /// A failed Connect as the bar's message line shows it: the target and the reason, and the step
@@ -237,6 +267,7 @@ pub(super) fn keep(
         runtime_id: non_blank(status["runtime_id"].as_str()).unwrap_or_default(),
         auth_token: non_blank(token),
         debug_disabled: debug_disabled(status),
+        pending: None,
     };
     *state.controller.connection.write() = Some(connection.clone());
     connection
@@ -253,14 +284,30 @@ fn adopt(state: &ServerState, endpoint: Option<&str>, token: Option<&str>) -> Op
 }
 
 /// `controllerDisconnect`: ends the window's connection, or, given an `endpoint`, the connection
-/// to that endpoint only, as Devices & Connections' Disconnect of one runtime ends it.
+/// to that endpoint only, as Devices & Connections' Disconnect of one runtime ends it. With an
+/// `expected.connectionId`, the endpoint and connection generation must both match; `{}` remains
+/// the explicit reset of the window's connection.
 pub(super) fn disconnect(state: &ServerState, argument: &Value) -> Value {
     let endpoint = non_blank(argument.get("endpoint").and_then(Value::as_str));
+    let expected = argument.get("expected").filter(|value| !value.is_null());
     let mut connection = state.controller.connection.write();
-    if endpoint.is_none()
-        || connection.as_ref().map(|kept| kept.endpoint.as_str()) == endpoint.as_deref()
-    {
-        connection.take();
+    match expected {
+        Some(expected) => {
+            let expected_id = expected.get("connectionId").and_then(Value::as_u64);
+            let matches = connection.as_ref().is_some_and(|kept| {
+                expected_id == Some(kept.id) && endpoint.as_deref() == Some(kept.endpoint.as_str())
+            });
+            if matches {
+                connection.take();
+            }
+        }
+        None => {
+            if argument.get("endpoint").is_none()
+                || connection.as_ref().map(|kept| kept.endpoint.as_str()) == endpoint.as_deref()
+            {
+                connection.take();
+            }
+        }
     }
     json!({ "ok": true })
 }
@@ -357,17 +404,48 @@ pub(super) fn act(state: &ServerState, argument: Value) -> Result<Value, String>
     }
     let Reach { endpoint, token } = reach(state, &args.target);
     let endpoint = endpoint.ok_or(texts::CHANGED)?;
-    match send(
+    let transition = match control.id {
+        "start" => Some(Pending::Starting),
+        "stop" => {
+            let status = observed.status.as_ref();
+            let previous_fault = status.and_then(|status| non_blank(status["fault"].as_str()));
+            let previously_faulted = status.is_some_and(|status| status["state"] == "faulted")
+                || previous_fault.is_some();
+            Some(Pending::Stopping {
+                previous_fault,
+                previously_faulted,
+            })
+        }
+        _ => None,
+    };
+    let pending_id = transition
+        .map(|pending| {
+            let id = observed.connection_id.ok_or(texts::CHANGED)?;
+            state
+                .controller
+                .transition(id, Some(pending))
+                .ok_or(texts::CHANGED)
+        })
+        .transpose()?;
+    let result = match send(
         &endpoint,
         token.as_deref(),
         request.kind,
         request.params.clone(),
         ACT_TIMEOUT,
     ) {
-        Outcome::Result(_) => Ok(json!({ "ok": true, "message": texts::done(control.id) })),
+        Outcome::Result(_) => Ok(json!({
+            "ok": true, "message": texts::done(control.id), "pending": pending_id.is_some()
+        })),
         Outcome::Refused { error, .. } => Err(texts::refused(&error)),
         Outcome::Transport(_) | Outcome::Malformed(_) => Err(texts::NO_ANSWER.to_owned()),
+    };
+    if result.is_err()
+        && let Some(id) = pending_id
+    {
+        state.controller.transition(id, None);
     }
+    result
 }
 
 /// The control `id` of the bar drawn from `observed`, when the target is still the one that the
@@ -481,7 +559,10 @@ fn facts<'a>(target: &'a Target, observed: &'a Observed) -> Facts<'a> {
         owner: observed.owner,
         name: target.name.trim(),
         endpoint: target.endpoint.as_deref(),
-        process: process(target.process.as_deref()),
+        process: match observed.owner {
+            Owner::Session => observed.transition.unwrap_or(Process::Unavailable),
+            _ => process(target.process.as_deref()),
+        },
         connected: observed.connected,
         status: observed.status.as_ref(),
         installed: observed.installed.clone(),
@@ -540,12 +621,13 @@ fn installed(endpoint: Option<&str>, token: Option<&str>) -> Installed {
 /// Reads the target's `status` and, for a connected runtime, `program.active`. A runtime that a
 /// debug session of this window is attached to is connected as after a Connect, with the
 /// session's credential. A connected runtime that does not answer `status`, or answers with
-/// another `runtime_id`, loses the connection: the bar then offers Connect again.
+/// another `runtime_id`, loses the connection: the bar then offers Connect again. A read that
+/// began before a pending transition changed is discarded and read again.
 fn observe(state: &ServerState, target: &Target) -> Result<Observed, String> {
     let owner = owner(target.owner.trim())?;
     let Reach { endpoint, token } = reach(state, target);
-    let read = |kind: &str| match &endpoint {
-        Some(endpoint) => match send(endpoint, token.as_deref(), kind, None, READ_TIMEOUT) {
+    let read = |endpoint: Option<&str>, token: Option<&str>, kind: &str| match endpoint {
+        Some(endpoint) => match send(endpoint, token, kind, None, READ_TIMEOUT) {
             Outcome::Result(result) => Some(result),
             _ => None,
         },
@@ -556,6 +638,8 @@ fn observe(state: &ServerState, target: &Target) -> Result<Observed, String> {
         connected: false,
         status: None,
         installed: Installed::Unknown,
+        connection_id: None,
+        transition: None,
     };
     match owner {
         Owner::Session => {
@@ -573,20 +657,62 @@ fn observe(state: &ServerState, target: &Target) -> Result<Observed, String> {
             let Some(connection) = connection else {
                 return Ok(observed);
             };
-            let status = read("status").filter(|status| {
-                status["runtime_id"].as_str().unwrap_or_default().trim() == connection.runtime_id
-            });
-            let Some(status) = status else {
-                state.controller.lose(connection.id);
-                return Ok(observed);
-            };
-            observed.connected = true;
-            observed.installed = installed(endpoint.as_deref(), token.as_deref());
-            observed.status = Some(status);
+            // A command may finish while status is in flight. Read the new generation
+            // once more, then let the next refresh handle any further change.
+            let mut connection = connection;
+            for attempt in 0..2 {
+                // An explicit session credential belongs to the original read only.
+                // A retry after reconnect uses the replacement connection's credential.
+                let explicit = (attempt == 0)
+                    .then(|| non_blank(target.auth_token.as_deref()))
+                    .flatten();
+                let attempt_token = explicit.as_deref().or(connection.auth_token.as_deref());
+                let status = read(endpoint.as_deref(), attempt_token, "status");
+                let valid = status.as_ref().is_some_and(|s| {
+                    s["runtime_id"].as_str().unwrap_or_default().trim() == connection.runtime_id
+                });
+                let program = valid.then(|| installed(endpoint.as_deref(), attempt_token));
+                let current = state.controller.connection.read().clone();
+                let Some(current) = current.filter(|c| {
+                    c.endpoint == connection.endpoint && c.runtime_id == connection.runtime_id
+                }) else {
+                    return Ok(observed);
+                };
+                if current.id != connection.id {
+                    if attempt != 0 {
+                        return Err(texts::CHANGED.to_owned());
+                    }
+                    connection = current;
+                    continue;
+                }
+                let (Some(status), Some(installed)) = (status, program) else {
+                    state.controller.lose(connection.id);
+                    return Ok(observed);
+                };
+                let mut id = connection.id;
+                if let Some(pending) = &connection.pending {
+                    if pending.finished(&status) {
+                        id = state
+                            .controller
+                            .transition(id, None)
+                            .ok_or(texts::CHANGED)?;
+                    } else {
+                        observed.transition = Some(match pending {
+                            Pending::Starting => Process::Starting,
+                            Pending::Stopping { .. } => Process::Stopping,
+                        });
+                    }
+                }
+                observed.connected = true;
+                observed.installed = installed;
+                observed.status = Some(status);
+                observed.connection_id = Some(id);
+                break;
+            }
         }
         Owner::Managed => {
             if process(target.process.as_deref()) == Process::Running {
-                observed.status = read("status");
+                observed.status = read(endpoint.as_deref(), token.as_deref(), "status");
                 if observed.status.is_some() {
                     observed.installed = installed(endpoint.as_deref(), token.as_deref());
                 }
@@ -594,7 +720,7 @@ fn observe(state: &ServerState, target: &Target) -> Result<Observed, String> {
         }
         Owner::Simulator => {
             if process(target.process.as_deref()) == Process::Running {
-                observed.status = read("status");
+                observed.status = read(endpoint.as_deref(), token.as_deref(), "status");
             }
         }
     }

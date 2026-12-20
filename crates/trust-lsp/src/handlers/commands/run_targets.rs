@@ -40,6 +40,7 @@ mod project_name;
 // One control request to a runtime; HMI Deploy asks its runtime's topology through it.
 pub(super) mod request;
 mod selection;
+pub(super) use selection::is_project_runtime;
 mod simulator_lifecycle;
 mod target;
 mod unavailable;
@@ -99,6 +100,7 @@ fn run_targets(state: &ServerState, argument: Value) -> Result<Value, String> {
         "controller" => runtime_controller::answer(state, argument),
         "controllerConnect" => runtime_controller::connect(state, argument),
         "controllerDisconnect" => Ok(runtime_controller::disconnect(state, &argument)),
+        "controllerInspector" => runtime_controller::inspector::prepare(state, argument),
         "controllerAct" => runtime_controller::act(state, argument),
         "controllerDeploy" => runtime_controller::deploy(state, argument),
         "controllerSpeed" => runtime_controller::speed(state, argument),

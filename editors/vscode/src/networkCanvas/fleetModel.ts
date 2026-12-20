@@ -134,8 +134,10 @@ export interface CanvasFleetRuntime {
 export interface CanvasRuntimeControl {
   readonly action: string;
   readonly label: string;
-  readonly kind: "primary" | "secondary";
+  readonly kind: "primary" | "secondary" | "controller";
   readonly enabled: boolean;
+  /** Why a disabled control cannot run now. */
+  readonly reason?: string;
 }
 
 export interface CanvasFleetContainer {

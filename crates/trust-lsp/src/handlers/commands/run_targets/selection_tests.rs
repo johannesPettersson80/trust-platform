@@ -781,6 +781,105 @@ fn switching_targets_ends_only_the_session_of_the_target_being_left() {
     assert!(same["endSessionId"].is_null());
 }
 
+/// Specification 25 §5.1: changing the target ends the previous controller's connection, also
+/// when it has no debug session, and never disconnects an endpoint that is not the previous
+/// target's. Catches a target change that leaves the old runtime connected, a same-target
+/// selection that disconnects it, a Simulator selection that names an unrelated endpoint, and a
+/// project or fallback selection that cannot name the previous endpoint.
+#[test]
+fn changing_target_releases_the_previous_controller_only() {
+    let previous = "tcp://10.0.0.2:9901";
+    let next = "tcp://10.0.0.3:9901";
+    fn change(
+        snapshot: Value,
+        previous_id: Option<&str>,
+        previous_endpoint: Option<&str>,
+        id: &str,
+        endpoint: Option<&str>,
+    ) -> Value {
+        super::select(json!({
+            "snapshot": snapshot,
+            "previousId": previous_id,
+            "previousEndpoint": previous_endpoint,
+            "id": id,
+            "endpoint": endpoint,
+        }))
+        .expect("an answer")
+    }
+
+    let same = change(
+        snapshot("online", "connected", previous),
+        Some(previous),
+        Some(previous),
+        previous,
+        Some(previous),
+    );
+    assert_eq!(same["changesTarget"], false);
+    assert!(same["disconnectEndpoint"].is_null());
+
+    let moved = change(
+        snapshot("online", "connected", previous),
+        Some(previous),
+        Some(previous),
+        next,
+        Some(next),
+    );
+    assert_eq!(moved["changesTarget"], true);
+    assert_eq!(moved["disconnectEndpoint"], previous);
+
+    let from_simulator = change(
+        snapshot("online", "connected", previous),
+        Some("simulator"),
+        None,
+        next,
+        Some(next),
+    );
+    assert_eq!(from_simulator["changesTarget"], true);
+    assert!(from_simulator["disconnectEndpoint"].is_null());
+
+    let project = with_project(snapshot("simulate", "stopped", ""), true);
+    let from_project = change(project.clone(), Some("project"), None, next, Some(next));
+    assert_eq!(from_project["disconnectEndpoint"], PROJECT_ENDPOINT);
+    let from_project_id = change(project, Some(PROJECT_ENDPOINT), None, next, Some(next));
+    assert_eq!(from_project_id["disconnectEndpoint"], PROJECT_ENDPOINT);
+
+    let fallback = change(
+        snapshot("online", "connected", previous),
+        Some(previous),
+        None,
+        next,
+        Some(next),
+    );
+    assert_eq!(fallback["disconnectEndpoint"], previous);
+
+    let unrelated = change(
+        snapshot("online", "connected", "tcp://10.0.0.9:9901"),
+        Some(previous),
+        None,
+        next,
+        Some(next),
+    );
+    assert!(unrelated["disconnectEndpoint"].is_null());
+
+    let scoped = change(
+        snapshot("simulate", "stopped", ""),
+        Some(previous),
+        Some(previous),
+        next,
+        Some(next),
+    );
+    assert_eq!(scoped["disconnectEndpoint"], previous);
+
+    let to_simulator = change(
+        snapshot("online", "connected", previous),
+        Some(previous),
+        Some(previous),
+        "simulator",
+        None,
+    );
+    assert_eq!(to_simulator["disconnectEndpoint"], previous);
+}
+
 /// Stop or Disconnect while the extension holds no session leaves a runtime it is connected to by
 /// turning the control endpoint off, and changes nothing when no runtime is connected (§5.1).
 /// Catches the endpoint turned off for a runtime that is not connected, and a connected runtime
