@@ -945,14 +945,19 @@ README that passes fails the check until it is taken off the list.
   board flag. A runtime that the extension does not launch and that reports
   `keeps_control` also offers its program's `Start` (or `Resume`) and `Stop`,
   decided by the controller bar's rules of §6.1, so that the panel and the bar
-  never disagree (16 December 2026): `Start`, sent as `restart`, while it
-  answers with the state `stopped`; `Resume`, sent as `resume`, in Start's
-  place while its program is paused and no debugger holds it; `Stop`, sent as
-  `shutdown`, while the program runs, is paused or is faulted, after the
-  confirmation of §6.1. Both show in every state, a disabled one with the
-  bar's reason. Before it sends, the panel reads the runtime's `status` again
-  with the endpoint's credential; when the program's state or its hold changed
-  since the panel showed it, it sends nothing and says so. It sends the
+  never disagree. For a stopped program the panel reads `program.active`
+  with the endpoint's credential (specification 34 §11.2). An empty store
+  (`active: null`) disables Start with the same Download guidance as the
+  bar. An unsuccessful lookup follows the rule in §6.1. When enabled,
+  Start sends `restart`. When the program is paused without
+  a debugger hold, Resume takes Start's place and sends `resume`. While the
+  program runs, is paused or is faulted, Stop sends `shutdown` after the
+  confirmation of §6.1. The panel shows both controls in every state and
+  gives the bar's reason for each disabled control. Before sending, the
+  panel reads `status` again and, for Start, rechecks the installed program.
+  If the reported `runtime_id`, state, debugger hold or installed program
+  changed since the panel showed it, the panel sends nothing and says so.
+  It sends the
   request once: a lost answer is followed by a reading of the state, never by
   the request again, and one request to a runtime runs at a time, from the
   panel or the bar (§6.1). Start sends the mode
@@ -2650,6 +2655,18 @@ attention line (`trust-lsp.runTargets`, `controller`); the extension draws its a
 forwards the user's choice. Devices & Connections' runtime inspector (§5.12) names the actions it
 offers with the same words.
 
+**Checking the installed program.** The controller bar and Devices &
+Connections use the same rule for `program.active` (specification 34 §11.2).
+A valid answer reports an empty store or identifies the installed program
+by sequence and full SHA-256. A timeout, malformed answer or refusal
+disables Start, Download and Online Change until a successful read.
+The reason is `Cannot verify the installed program. Check the connection and try again.`
+The check also applies when the action reads the target again. A failed
+lookup must not prevent Stop or substitute a different controller.
+If the runtime explicitly reports that the lookup is unsupported, the
+existing controls remain available according to its status and permissions.
+An unsupported lookup is distinct from an empty store.
+
 **A runtime that the extension does not launch.** The extension owns only its session. Every
 truST runtime reports `program_control` `keeps_control`: it stays reachable when its program is
 stopped (§5.1; specification 34 STATE-08).
@@ -2708,7 +2725,12 @@ stopped (§5.1; specification 34 STATE-08).
   project with the extension's `trust-runtime` for the platform that the target's `status`
   reports (the rule of the web IDE's deployment, specification 11), reads the target again, and
   sends the build once; a cancelled confirmation, a failed build, which names its first error,
-  and a target that changed during the build send nothing. A Download is verified with
+  and a target that changed during the build send nothing. The comparison
+  includes the install sequence and complete program SHA-256 from
+  `program.active`, both for a connected controller and for Online Change
+  on a running managed controller. A plain project folder always reports
+  sequence zero, so the sequence alone cannot identify its program.
+  A Download is verified with
   `program.active` and leaves the program stopped. A runtime with a program store installs an
   applied Online Change (specification 34 §11.3), and its message names the program as a
   Download's does: `Online Change applied: installed program #<n> (<the first 12 hexadecimal

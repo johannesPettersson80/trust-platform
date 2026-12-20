@@ -4,3 +4,6 @@
   build, even in a plain project folder where every program has install sequence zero.
 - Devices & Connections now disables Start when the runtime reports that it has no program,
   just like the controller bar.
+- If the runtime cannot confirm which program is installed, Start, Download and Online Change
+  wait for a successful read. Stop stays available. Older runtimes that explicitly report
+  the lookup as unsupported keep their existing controls.

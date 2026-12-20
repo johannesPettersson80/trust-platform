@@ -8,7 +8,7 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use trust_runtime::security::required_role_for_control_request;
-use trust_runtime_client::ControlEndpoint;
+use trust_runtime_client::{ControlEndpoint, ControlError};
 
 use crate::texts::{controller as texts, graph};
 use crate::view::status::{ProgramControl, ProgramState, RuntimeStatus};
@@ -58,9 +58,11 @@ pub enum Process {
 /// What `program.active` answered about the installed program.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Installed {
-    /// No answer: the runtime does not report its program store, or the read failed.
+    /// No answer: not queried, or the runtime reports the lookup unsupported.
     #[default]
     Unknown,
+    /// The lookup failed: timeout, malformed answer or refusal.
+    Unavailable,
     /// The store holds no program.
     Empty,
     /// The installed program, by its install sequence and the SHA-256 of its image.
@@ -82,7 +84,36 @@ impl Installed {
                 json!({ "sequence": sequence, "program_sha256": sha256 })
             }
             Self::Empty => json!("empty"),
+            Self::Unavailable => json!("unavailable"),
             Self::Unknown => Value::Null,
+        }
+    }
+
+    /// Both the panel and its last check before Start use the same lookup result.
+    pub(crate) fn from_lookup(reply: &Result<Value, ControlError>) -> Self {
+        match reply {
+            Ok(reply) => Self::from_result(reply),
+            Err(ControlError::Refused { error, code }) => Self::refused(error, code.as_deref()),
+            Err(ControlError::Transport { .. } | ControlError::Malformed(_)) => Self::Unavailable,
+        }
+    }
+
+    /// Reads a `program.active` result; a missing `active` member is unavailable.
+    #[must_use]
+    pub fn from_result(reply: &Value) -> Self {
+        match reply.get("active") {
+            Some(active) => Self::read(Some(active)),
+            None => Self::Unavailable,
+        }
+    }
+
+    /// Classifies a refused `program.active`: only an explicit unsupported request is `Unknown`.
+    #[must_use]
+    pub fn refused(error: &str, code: Option<&str>) -> Self {
+        if error.trim() == "unsupported request" || code == Some("unsupported_request") {
+            Self::Unknown
+        } else {
+            Self::Unavailable
         }
     }
 
@@ -90,18 +121,23 @@ impl Installed {
     #[must_use]
     pub fn read(active: Option<&Value>) -> Self {
         match active {
+            None => Self::Unknown,
             Some(Value::Null) => Self::Empty,
             Some(active) => match (
                 active["sequence"].as_u64(),
                 active["program_sha256"].as_str(),
             ) {
-                (Some(sequence), Some(sha256)) => Self::Program {
-                    sequence,
-                    sha256: sha256.to_owned(),
-                },
-                _ => Self::Unknown,
+                (Some(sequence), Some(sha256))
+                    if sha256.len() == 64
+                        && sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+                {
+                    Self::Program {
+                        sequence,
+                        sha256: sha256.to_owned(),
+                    }
+                }
+                _ => Self::Unavailable,
             },
-            None => Self::Unknown,
         }
     }
 }
@@ -614,13 +650,17 @@ pub(crate) fn program_controls(name: &str, status: &RuntimeStatus) -> [Control; 
     ]
 }
 
-/// A control acts only while the runtime reports the same state, hold and installed program.
+/// A control acts only while the runtime reports the same controller, state, hold and installed
+/// program.
 #[must_use]
 pub(crate) fn program_expected(status: &RuntimeStatus) -> Value {
     let mut expected = json!({
         "state": status.state.map(ProgramState::word),
         "held": status.hold.is_some(),
     });
+    if let Some(runtime_id) = &status.runtime_id {
+        expected["runtimeId"] = json!(runtime_id);
+    }
     if status.installed != Installed::Unknown {
         expected["installed"] = status.installed.identity();
     }
@@ -731,6 +771,9 @@ fn start(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Con
         }
         Phase::Held => Control::disabled("resume", texts::RESUME, texts::HELD_CONTINUE),
         Phase::NoProgram => start.off(texts::NO_PROGRAM_INSTALLED),
+        Phase::Stopped if facts.installed == Installed::Unavailable => {
+            start.off(texts::INSTALLED_UNVERIFIED)
+        }
         // The Start of Devices & Connections, a warm restart (specification 25 §5.1).
         Phase::Stopped => start
             .sends("restart", Some(json!({ "mode": START_MODE })))
@@ -830,6 +873,9 @@ fn download(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> 
         return download.off(texts::WAIT_FOR_STATE);
     };
     match phase {
+        Phase::NoProgram | Phase::Stopped if facts.installed == Installed::Unavailable => {
+            download.off(texts::INSTALLED_UNVERIFIED)
+        }
         Phase::NoProgram | Phase::Stopped => download
             .sends("program.install", None)
             .asks(texts::confirm_download(
@@ -858,6 +904,11 @@ fn online_change(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>
     }
     match phase {
         Phase::Held => change.off(texts::HELD_ONLINE_CHANGE),
+        Phase::Running | Phase::Paused | Phase::Faulted
+            if facts.installed == Installed::Unavailable =>
+        {
+            change.off(texts::INSTALLED_UNVERIFIED)
+        }
         Phase::Running | Phase::Paused | Phase::Faulted => match status {
             Some(status) => change
                 .sends("bytecode.reload", None)

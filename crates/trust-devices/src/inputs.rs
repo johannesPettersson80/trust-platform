@@ -338,8 +338,8 @@ fn statuses(gathered: &Gathered) -> BTreeMap<String, RuntimeStatus> {
                 Reach::Probe(_) | Reach::Unanswered => None,
             }?;
             let mut status = RuntimeStatus::read(status);
-            if let Some(Ok(program)) = &report.live.program {
-                status.installed = Installed::read(program.get("active"));
+            if let Some(program) = &report.live.program {
+                status.installed = Installed::from_lookup(program);
             }
             Some((report.target.endpoint.trim().to_owned(), status))
         })

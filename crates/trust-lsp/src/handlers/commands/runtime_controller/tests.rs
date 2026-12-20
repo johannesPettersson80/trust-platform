@@ -34,7 +34,11 @@ fn runtime(
                 "simulation_enabled": false,
             }),
             "program.active" => json!({
-                "active": { "sequence": 3, "program_sha256": "0123456789abcdef0123" }
+                "active": {
+                    "sequence": 3,
+                    "program_sha256":
+                        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                }
             }),
             _ => json!({}),
         };
@@ -84,7 +88,11 @@ fn connect_reads_status_and_changes_nothing() {
             "runtimeId": "runtime-1",
             "state": "stopped",
             "held": false,
-            "installed": { "sequence": 3, "program_sha256": "0123456789abcdef0123" },
+            "installed": {
+                "sequence": 3,
+                "program_sha256":
+                    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            },
         })
     );
     // Devices & Connections' Disconnect of another runtime leaves this connection as it was.
@@ -439,6 +447,54 @@ fn a_request_to_a_runtime_that_devices_and_connections_sends_to_is_refused() {
     assert!(
         trust_devices::controller::Sending::take(&runtime.endpoint).is_some(),
         "the bar gave the right back"
+    );
+}
+
+#[test]
+fn an_explicitly_empty_stopped_session_has_no_program_and_refuses_a_restart() {
+    // Catches a Session runtime whose `program.active` reports an empty store shown as stopped
+    // with Start enabled, and a toolbar action that sends a restart without an installed program.
+    let state = ServerState::new();
+    let runtime = FakeRuntime::start(|request| {
+        let result = match request["type"].as_str().unwrap_or_default() {
+            "status" => json!({
+                "state": "stopped",
+                "runtime_id": "runtime-1",
+                "access": { "role": "admin" },
+                "program_control": "keeps_control",
+                "debug_enabled": true,
+                "debug_hold": null,
+                "fault": null,
+                "simulation_enabled": false,
+            }),
+            "program.active" => json!({ "active": null }),
+            _ => json!({}),
+        };
+        Some(json!({ "id": request["id"], "ok": true, "result": result }).to_string())
+    });
+    connected(&state, &runtime);
+    let shown = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    assert_eq!(shown["bar"]["state"], "No program", "{shown}");
+    assert_eq!(shown["bar"]["line"], "Connected · Empty", "{shown}");
+    assert_eq!(shown["bar"]["start"]["enabled"], false, "{shown}");
+    assert_eq!(
+        shown["bar"]["start"]["reason"],
+        "No program is installed. Download one first."
+    );
+    assert_eq!(shown["bar"]["restart"]["enabled"], false, "{shown}");
+    assert_eq!(
+        shown["bar"]["restart"]["reason"],
+        "No program is installed. Download one first."
+    );
+    let mut request = target(&runtime.endpoint);
+    request["control"] = json!("start");
+    request["expected"] = shown["expected"].clone();
+    let refused = act(&state, request).expect_err("no program to start");
+    assert_eq!(refused, "No program is installed. Download one first.");
+    assert!(
+        !kinds(&runtime).contains(&"restart".to_owned()),
+        "{:?}",
+        kinds(&runtime)
     );
 }
 

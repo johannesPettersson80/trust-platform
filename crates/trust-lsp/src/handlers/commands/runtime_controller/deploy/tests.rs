@@ -22,6 +22,9 @@ const PROGRAM_BASE64: &str = "YSBidWlsdCBwcm9ncmFt";
 const PROGRAM_SHA256: &str = "2a6cc7a8b38746a8bd74934d5d2fd81c970684684d5ba7a6048129874059bbc2";
 /// The SHA-256 that the runtime names for the program it held before.
 const EARLIER_SHA256: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+/// Why a failed `program.active` lookup blocks a transfer (specification 25 §6.1).
+const CANNOT_VERIFY: &str =
+    "Cannot verify the installed program. Check the connection and try again.";
 /// The transfer that the runtime opens.
 const TRANSFER: &str = "0000000100000001";
 /// The project's folder that the extension names.
@@ -510,6 +513,131 @@ fn replacing_the_program_in_a_plain_folder_during_a_build_cancels_the_transfer()
             "The target or its program changed since this was shown. Check it and try again."
         );
         assert!(sent(&runtime).is_empty());
+    }
+}
+
+#[test]
+fn managed_plain_folder_replacement_blocks_online_change() {
+    // Catches a managed Online Change that never reads `program.active`: a plain folder reports
+    // sequence zero for every program, so a replacement during the build changes only its digest.
+    let state = ServerState::new();
+    let replaced = Arc::new(AtomicBool::new(false));
+    let runtime = plain_folder("running", Arc::clone(&replaced));
+    let target = json!({
+        "owner": "managed",
+        "name": "Line 3",
+        "endpoint": runtime.endpoint,
+        "process": "running",
+        "project": "Bottling",
+    });
+    let shown = answer(&state, target.clone()).expect("the bar");
+    assert_eq!(
+        shown["expected"]["installed"],
+        json!({ "sequence": 0, "program_sha256": EARLIER_SHA256 })
+    );
+    assert_eq!(shown["bar"]["onlineChange"]["enabled"], true, "{shown}");
+    let mut request = target;
+    request["control"] = json!("onlineChange");
+    request["expected"] = shown["expected"].clone();
+    request["confirmed"] = json!(true);
+    request["folder"] = json!(FOLDER);
+    let args: DeployArgs = serde_json::from_value(request).expect("the arguments");
+    let refused = transfer(&state, &args, |_, _, _| {
+        replaced.store(true, Ordering::SeqCst);
+        Ok(PROGRAM.to_vec())
+    })
+    .expect_err("the program changed while the runtime state stayed the same");
+    assert_eq!(
+        refused,
+        "The target or its program changed since this was shown. Check it and try again."
+    );
+    assert!(sent(&runtime).is_empty(), "no request reaches the runtime");
+}
+
+#[test]
+fn an_unreadable_program_blocks_download_and_online_change() {
+    // Specification 25 §6.1: a failed `program.active` lookup disables Download and Online Change,
+    // builds nothing and sends nothing; a successful read restores the transfer.
+    for (phase, control) in [("stopped", "download"), ("running", "onlineChange")] {
+        let state = ServerState::new();
+        let broken = Arc::new(AtomicBool::new(true));
+        let flag = Arc::clone(&broken);
+        let runtime = with_active(
+            phase,
+            "linux-x86_64",
+            &Arc::default(),
+            false,
+            Change::InMemory,
+            4,
+            move || {
+                if flag.load(Ordering::SeqCst) {
+                    json!({ "sequence": 3 })
+                } else {
+                    json!({ "sequence": 3, "program_sha256": EARLIER_SHA256, "bytes": 9 })
+                }
+            },
+        );
+        let blocked = args(&state, &runtime, control, true);
+        let asked = Asked::default();
+        let refused = transfer(&state, &blocked, recorded(&asked))
+            .expect_err("unreadable program blocks the transfer");
+        assert_eq!(refused, CANNOT_VERIFY, "{control}");
+        assert_eq!(asked.take(), None, "{control}: nothing is built");
+        assert!(
+            sent(&runtime).is_empty(),
+            "{control}: no request reaches the runtime"
+        );
+
+        broken.store(false, Ordering::SeqCst);
+        let args = args(&state, &runtime, control, true);
+        let reply = transfer(&state, &args, recorded(&Asked::default()))
+            .expect("the transfer works once the program can be read");
+        assert_eq!(reply["ok"], true, "{control}: {reply}");
+        assert!(
+            !sent(&runtime).is_empty(),
+            "{control}: the transfer was sent"
+        );
+    }
+}
+
+#[test]
+fn a_failed_program_read_after_the_build_sends_nothing() {
+    // Specification 25 §6.1: the installed program check also applies when the action reads the
+    // target again after its build.
+    for (phase, control) in [("stopped", "download"), ("running", "onlineChange")] {
+        let state = ServerState::new();
+        let broken = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&broken);
+        let runtime = with_active(
+            phase,
+            "linux-x86_64",
+            &Arc::default(),
+            false,
+            Change::InMemory,
+            4,
+            move || {
+                if flag.load(Ordering::SeqCst) {
+                    json!({ "sequence": 3 })
+                } else {
+                    json!({ "sequence": 3, "program_sha256": EARLIER_SHA256, "bytes": 9 })
+                }
+            },
+        );
+        let args = args(&state, &runtime, control, true);
+        let refused = transfer(&state, &args, move |_, _, _| {
+            broken.store(true, Ordering::SeqCst);
+            Ok(PROGRAM.to_vec())
+        })
+        .expect_err("the program changed while the build ran");
+        assert_eq!(
+            refused,
+            "The target or its program changed since this was shown. Check it and try again.",
+            "{control}"
+        );
+        assert!(
+            sent(&runtime).is_empty(),
+            "{control}: no request reaches the runtime"
+        );
     }
 }
 

@@ -51,12 +51,7 @@ pub(crate) fn act(session: &Session, request: &ActRequest, control: &str) -> Act
         Err(error) => return read_again(&pane, &write::error_text(error)),
     };
     if status.needs_program() {
-        match client.request("program.active", None) {
-            Ok(program) => status.installed = Installed::read(program.get("active")),
-            // A runtime without a store refuses this read (specification 34 §11.2).
-            Err(ControlError::Refused { .. }) => {}
-            Err(error) => return read_again(&pane, &write::error_text(error)),
-        }
+        status.installed = Installed::from_lookup(&client.request("program.active", None));
     }
     if controller::program_expected(&status) != request.op.payload["expected"] {
         return read_again(&pane, texts::CHANGED);

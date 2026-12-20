@@ -111,6 +111,9 @@ pub const CONNECT_FIRST: &str = "Connect to the target first.";
 pub const WAIT_FOR_STATE: &str = "Wait until the runtime reports its state.";
 /// Start, Restart and Debug of a runtime without an installed program.
 pub const NO_PROGRAM_INSTALLED: &str = "No program is installed. Download one first.";
+/// Start, Download and Online Change after `program.active` could not be read.
+pub const INSTALLED_UNVERIFIED: &str =
+    "Cannot verify the installed program. Check the connection and try again.";
 /// Start of a running program.
 pub const IS_RUNNING: &str = "The program is running.";
 /// Stop, Online Change and Debug of a stopped program.

@@ -54,6 +54,8 @@ use crate::state::ServerState;
 
 mod deploy;
 #[cfg(test)]
+mod program_read_tests;
+#[cfg(test)]
 mod speed_tests;
 #[cfg(test)]
 mod tests;
@@ -376,7 +378,12 @@ fn enabled_control(
     id: &str,
     expected: &Value,
 ) -> Result<Control, String> {
-    if observed.expected() != *expected {
+    let same_target = if id == "stop" {
+        stop_expected_matches(observed, expected)
+    } else {
+        observed.expected() == *expected
+    };
+    if !same_target {
         return Err(texts::CHANGED.to_owned());
     }
     let bar = bar(&facts(target, observed));
@@ -390,6 +397,29 @@ fn enabled_control(
             .unwrap_or_else(|| texts::CHANGED.to_owned()));
     }
     Ok(control.clone())
+}
+
+/// A Stop still acts when only the installed program lookup failed since the bar was drawn, or
+/// recovered after it: an unreadable lookup must not block Stop. The connection, runtime
+/// identity, state and hold that the bar was drawn from must still match.
+fn stop_expected_matches(observed: &Observed, expected: &Value) -> bool {
+    let mut actual = observed.expected();
+    if actual == *expected {
+        return true;
+    }
+    if !expected.is_object() {
+        return false;
+    }
+    let unavailable = Installed::Unavailable.identity();
+    if observed.installed != Installed::Unavailable
+        && expected.get("installed") != Some(&unavailable)
+    {
+        return false;
+    }
+    let mut wanted = expected.clone();
+    actual["installed"] = Value::Null;
+    wanted["installed"] = Value::Null;
+    actual == wanted
 }
 
 /// The right to send to the target's runtime (specification 25 §6.1), taken before the target is
@@ -493,6 +523,20 @@ fn facts<'a>(target: &'a Target, observed: &'a Observed) -> Facts<'a> {
     }
 }
 
+/// Reads `program.active` and maps its answer: a result through `Installed::from_result`, a
+/// refusal through `Installed::refused`, and no answer or a malformed one to
+/// `Installed::Unavailable`, which fails closed until the program can be read again.
+fn installed(endpoint: Option<&str>, token: Option<&str>) -> Installed {
+    let Some(endpoint) = endpoint else {
+        return Installed::Unknown;
+    };
+    match send(endpoint, token, "program.active", None, READ_TIMEOUT) {
+        Outcome::Result(reply) => Installed::from_result(&reply),
+        Outcome::Refused { error, code, .. } => Installed::refused(&error, code.as_deref()),
+        Outcome::Transport(_) | Outcome::Malformed(_) => Installed::Unavailable,
+    }
+}
+
 /// Reads the target's `status` and, for a connected runtime, `program.active`. A runtime that a
 /// debug session of this window is attached to is connected as after a Connect, with the
 /// session's credential. A connected runtime that does not answer `status`, or answers with
@@ -537,12 +581,18 @@ fn observe(state: &ServerState, target: &Target) -> Result<Observed, String> {
                 return Ok(observed);
             };
             observed.connected = true;
-            let active = read("program.active");
-            observed.installed =
-                Installed::read(active.as_ref().and_then(|reply| reply.get("active")));
+            observed.installed = installed(endpoint.as_deref(), token.as_deref());
             observed.status = Some(status);
         }
-        Owner::Simulator | Owner::Managed => {
+        Owner::Managed => {
+            if process(target.process.as_deref()) == Process::Running {
+                observed.status = read("status");
+                if observed.status.is_some() {
+                    observed.installed = installed(endpoint.as_deref(), token.as_deref());
+                }
+            }
+        }
+        Owner::Simulator => {
             if process(target.process.as_deref()) == Process::Running {
                 observed.status = read("status");
             }
