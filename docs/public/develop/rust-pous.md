@@ -30,7 +30,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-trust-plc = "=0.47.0" # exactly your truST version
+trust-plc = "=0.47.1" # exactly your truST version
 ```
 
 ```rust
@@ -362,7 +362,7 @@ bindings that the build generates in the project's `build/trust_st/`. Name them 
 
 ```toml
 [dependencies]
-trust-plc = "=0.47.0"
+trust-plc = "=0.47.1"
 trust_st = { path = "../build/trust_st" }
 ```
 
