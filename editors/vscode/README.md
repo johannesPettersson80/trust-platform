@@ -34,6 +34,14 @@ to install.
   on a remote controller while another program stays selected for Run.
   Control paths are labelled separately from Mesh and device connections.
   You can update or remove the installation from VS Code.
+- **Connect to a controller.** Use the plug beside **Target** or choose **Connect** in
+  the runtime inspector. Both views share one connection. **Live Values** works without
+  a debugger. Choose **Debug** to attach and **End Debug** to keep monitoring.
+  If the controller is empty, **Download** a program before pressing **Start**.
+  On controllers that stay connected when stopped, either view can start or stop the
+  program. **Starting** and **Stopping** mean the controller has yet to confirm the change.
+  If truST cannot verify the installed program, **Start**, **Download** and **Online Change**
+  wait for a successful check. Authorized users can still **Stop** a running program.
 - **HMI Builder.** Design operator screens with drag and drop, stored as TOML pages that diff and
   review like code. The runtime serves them at `/hmi`, with trends and alarms. The display fits a
   phone, and a link or a QR code on the machine opens a page or a piece of equipment directly.
