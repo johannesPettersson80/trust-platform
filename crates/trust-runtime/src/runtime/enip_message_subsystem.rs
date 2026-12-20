@@ -201,6 +201,14 @@ impl EnipMessageSubsystem {
         self.blocks.iter().map(Block::reading).collect()
     }
 
+    /// Each message block has its own link, even while it has no destination yet.
+    pub(super) fn fleet_links(&self) -> impl Iterator<Item = (Option<String>, LinkReading)> + '_ {
+        self.blocks.iter().map(|block| {
+            let (address, snapshot) = block.machine.fleet_snapshot();
+            (address, block.reading_of(snapshot))
+        })
+    }
+
     /// Finds the program's blocks in a program other than the one they were found in: at the
     /// start, and after an online change, whose places are that program's alone. A block found at
     /// the same path keeps its session, and the session of a block that is gone closes (§6 item
@@ -438,12 +446,16 @@ impl Block {
 
     /// Its link as `Comm.Link` shows it (§9).
     fn reading(&self) -> LinkReading {
+        self.reading_of(self.machine.snapshot())
+    }
+
+    fn reading_of(&self, snapshot: Snapshot) -> LinkReading {
         let Snapshot {
             state,
             last_error,
             detail,
             ..
-        } = self.machine.snapshot();
+        } = snapshot;
         let state = match state {
             BlockState::Unknown => LinkState::Unknown,
             BlockState::Connecting => LinkState::Connecting,

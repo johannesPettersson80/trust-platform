@@ -9,7 +9,6 @@ import type {
   CommApplyResponse,
   CommSchemaResponse,
 } from "../communication/schemaForm";
-import { normalizeProtocolId } from "../communication/runtimeComm";
 import {
   openRuntimePane,
   resolveRuntimeTarget,
@@ -32,12 +31,13 @@ import { latestSimulatorSpeedRead } from "../simulationSpeed";
 import { selectRunTarget } from "../runTargetSelection";
 import { SIMULATOR_RUNTIME_ID } from "../trustHomeModel";
 import {
+  listManagedRuntimes,
   onDidChangeManagedRuntimes,
   showManagedRuntimeLogs,
   startManagedRuntime,
   stopManagedRuntime,
 } from "../localRuntime";
-import type { ManagedRuntime } from "../localRuntimeModel";
+import { formRoutes, type RouteFor } from "./formRoutes";
 import {
   attachManagedRuntimeAfterStart,
   disconnectManagedRuntimeAfterStop,
@@ -56,9 +56,7 @@ import { diagnoseSocket } from "./socketDiagnosis";
 import { readSocketTraffic, replyToAsker, saveSocketCapture, trafficMessageOf } from "./socketTraffic";
 import {
   isNetworkCanvasStage,
-  NETWORK_CANVAS_IO_PROTOCOLS,
   nextNetworkCanvasStage,
-  type NetworkCanvasProtocolId,
   type NetworkCanvasStage,
 } from "./model";
 import { attachPlantsToRuntime, canvasGraph, projectPlantRuntimeId } from "./graphData";
@@ -80,16 +78,17 @@ import {
   LatestRefreshCoordinator,
   type LatestRefreshContext,
 } from "./refreshCoordinator";
-import { loadNetworkCanvasRefreshData } from "./refreshData";
+import { loadNetworkCanvasRefreshData, type NetworkCanvasRefreshData } from "./refreshData";
 import {
   loadProjectPlantTopology,
+  savedProjectPlantTopology,
   projectPlantEditor,
   removeProjectPlant,
   saveProjectPlant,
 } from "./canvasDataService";
 import { decodeCanvasMessage, decodeOpenControlStudioMessage } from "./canvasMessageRouter";
 import { CONTROL_STUDIO_OPEN_COMMAND } from "../controlStudio/panel";
-import { COMPUTER_INSTALL_COMMAND } from "../computerInstall";
+import { listSerialPorts, bindComputer, installHostRuntime, addComputer, workspaceComputers } from "./computers";
 import { EquipmentHardwareHandoff } from "./equipmentHandoff";
 import {
   type PlantSignalCatalog,
@@ -97,7 +96,9 @@ import {
 } from "./plant/signalCatalog";
 import { decodePlantContractError } from "./plant/contract";
 import { plantSaveResultLabel } from "./plant/service";
-import type { NCPlant } from "./webview/types";
+import { DeviceSearch } from "./deviceSearch";
+import { installChip } from "./chipInstall";
+import type { NCGraph, NCPlant } from "./webview/types";
 
 export const NETWORK_CANVAS_COMMAND = "trust-lsp.networkCanvas.open";
 
@@ -106,6 +107,8 @@ const REFRESH_INTERVAL_MS = 1500;
 const IO_RENDER_INTERVAL_MS = 100;
 
 let panel: vscode.WebviewPanel | undefined;
+const deviceSearch = new DeviceSearch();
+let addOptions: NCGraph["addOptions"];
 const equipmentHandoff = new EquipmentHardwareHandoff((message) => {
   void panel?.webview.postMessage(message);
 });
@@ -118,14 +121,17 @@ let refreshPollRunning = false;
 let refreshPollGeneration = 0;
 let ioRenderTimer: NodeJS.Timeout | undefined;
 let pendingIoState: IoState | undefined;
-let activeProtocol: NetworkCanvasProtocolId = "simulated";
+let activeProtocol = "simulated";
 let activeSchema: CommSchemaResponse | undefined;
 let lastCapabilities: CommCapabilitiesResponse | undefined;
 let lastSnapshot: RuntimeLifecycleSnapshot | undefined;
+// The sessions shown by the graph, never a session id supplied by the webview.
+let drawnSnapshot: RuntimeLifecycleSnapshot | undefined;
+let controlRevision = 0;
 let lastTopology: FleetTopologyResponse | undefined;
 // What the runtimes and the project's configuration answered in the last round; the server merges it
 // with the extension's own facts each time the canvas draws.
-let lastGathered: CanvasGatheredReports = { peers: [] };
+let lastGathered: CanvasGatheredReports & { project_dir?: string } = { peers: [] };
 // The simulator target adopted in the last round, which a simulator node's Identify asks.
 let lastSimulatorTarget: RuntimeTarget | undefined;
 let graphPostSequence = 0;
@@ -134,7 +140,9 @@ let lastTopologyError: string | undefined;
 // The candidates of the last search, which the server matches against the configured ADS devices.
 let lastDiscovered: readonly unknown[] = [];
 let lastDiscoveredAds: readonly DiscoveredAdsFacts[] = [];
-let lastManagedRuntimes: ManagedRuntime[] = [];
+let lastManagedRuntimes: NetworkCanvasRefreshData["managed"] = [];
+let lastTransports: NetworkCanvasRefreshData["targets"] = [];
+let routeFor: RouteFor = () => ({});
 let activeRuntimeTarget: RuntimeTarget | undefined;
 let lastApplyResult: CommApplyResponse | undefined;
 let searchQuery = "";
@@ -148,6 +156,7 @@ let getLanguageClient:
 let compiledBindings: unknown;
 let compiledBindingsRoot: string | undefined;
 let lastPlantTopology: NCPlant[] | undefined;
+let lastPlantEndpoint: string | undefined;
 let lastPlantSignals: PlantSignalCatalog | undefined;
 let lastPlantEditorTables: Record<string, unknown> | undefined;
 const refreshCoordinator = new LatestRefreshCoordinator();
@@ -158,6 +167,7 @@ let activeDiscoveryRequest:
 let activeWebviewSessionId: string | undefined;
 
 const protocolActions = new NetworkCanvasProtocolActions({
+  route: (message) => routeFor(message),
   panel: () => panel,
   extensionContext: () => extensionContext,
   runtimeTarget: () => activeRuntimeTarget,
@@ -173,12 +183,9 @@ const fleetActions = new NetworkCanvasFleetActions({
   refresh: refreshNetworkCanvasPanel,
 });
 const configurationActions = new NetworkCanvasConfigurationActions({
-  schema: () => activeSchema,
+  route: (message) => routeFor(message),
   commit: (protocol, result) => {
-    const normalized = normalizeCanvasProtocol(protocol);
-    if (normalized) {
-      activeProtocol = normalized;
-    }
+    activeProtocol = protocol;
     lastApplyResult = result;
   },
   refresh: refreshNetworkCanvasPanel,
@@ -256,6 +263,8 @@ async function showNetworkCanvasPanel(
     panel.webview.html = networkCanvasWebviewHtml(panel.webview, context);
     let wasVisible = panel.visible;
     panel.onDidDispose(() => {
+      deviceSearch.dispose();
+      addOptions = undefined;
       equipmentHandoff.dispose();
       refreshCoordinator.invalidate();
       discoveryRequests.invalidate();
@@ -268,6 +277,7 @@ async function showNetworkCanvasPanel(
       activeProtocol = "simulated";
       activeSchema = undefined;
       lastTopology = undefined;
+      configurationActions.dismissResult();
       lastApplyResult = undefined;
       searchQuery = "";
       pinnedNodeId = undefined;
@@ -278,14 +288,18 @@ async function showNetworkCanvasPanel(
       activeSchema = undefined;
       lastCapabilities = undefined;
       lastSnapshot = undefined;
+      drawnSnapshot = undefined;
       lastTopology = undefined;
       lastGathered = { peers: [] };
       lastSimulatorTarget = undefined;
       lastTopologyError = undefined;
       lastDiscovered = [];
       lastDiscoveredAds = [];
+      routeFor = () => ({});
+      lastTransports = [];
       lastManagedRuntimes = [];
       lastPlantTopology = undefined;
+      lastPlantEndpoint = undefined;
       lastPlantSignals = undefined;
       lastPlantEditorTables = undefined;
       pendingIoState = undefined;
@@ -302,6 +316,7 @@ async function showNetworkCanvasPanel(
       );
       wasVisible = webviewPanel.visible;
       if (panelBecameVisible) {
+        deviceSearch.observe(context, () => void refreshNetworkCanvasPanel());
         startPolling();
         discoveryRequests.invalidate();
         activeDiscoveryRequest = undefined;
@@ -315,6 +330,7 @@ async function showNetworkCanvasPanel(
         void refreshNetworkCanvasPanel();
       } else if (!webviewPanel.visible) {
         stopPolling();
+        deviceSearch.suspend();
         refreshCoordinator.invalidate();
         discoveryRequests.invalidate();
         activeDiscoveryRequest = undefined;
@@ -370,9 +386,10 @@ async function refreshNetworkCanvasPanelOnce(
   let simulatorTarget: RuntimeTarget | undefined;
   if (
     runtime.status !== "online_reachable" &&
-    runtimeLifecycleService.getStructuredTextSession()
+    snapshot.simulatorSessionId
   ) {
-    const sim = await localSimControl(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
+    const launch = runtimeLifecycleService.getSimulatorSession();
+    const sim = await localSimControl(launch?.workspaceFolder?.uri.fsPath ?? workspaceConfigResource()?.fsPath);
     if (sim) {
       const simTarget = await resolveRuntimeTargetFromSettings({
         mode: "online",
@@ -396,13 +413,16 @@ async function refreshNetworkCanvasPanelOnce(
   lastSimulatorTarget = simulatorTarget;
   void postNetworkCanvasGraph(panelRef, false);
 
+  const projectDir = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const programs = extensionContext ? listManagedRuntimes(extensionContext) : Promise.resolve([]);
   const refreshData = await loadNetworkCanvasRefreshData({
+    programs,
     context: extensionContext,
-    projectDir: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+    projectDir,
     runtime,
     simulatorEndpoint,
     loadPeers: async () =>
-      (await resolveFleetTargets(runtime)).filter(
+      (await resolveFleetTargets(runtime, await programs)).filter(
         (target) => target.endpoint && target.endpoint !== runtime.endpoint
       ),
   });
@@ -411,20 +431,24 @@ async function refreshNetworkCanvasPanelOnce(
   }
   activeSchema = refreshData.schema;
   lastCapabilities = refreshData.capabilities;
-  lastGathered = refreshData.gathered;
+  if (lastGathered.project_dir !== projectDir) {
+    lastPlantTopology = undefined;
+    lastPlantEndpoint = undefined;
+  }
+  lastGathered = { ...refreshData.gathered, project_dir: projectDir };
   runtimeSetupMessage = refreshData.runtimeSetupMessage;
   lastManagedRuntimes = refreshData.managed;
+  lastTransports = refreshData.targets;
   // The server merges the round with the extension's facts; the plants below read the project's
   // merged topology.
-  await postNetworkCanvasGraph(panelRef, false);
-  if (!refreshContext.isCurrent() || panel !== panelRef || !panelRef.visible) {
+  const drawing = await postNetworkCanvasGraph(panelRef, false);
+  if (!drawing || !refreshContext.isCurrent() || panel !== panelRef || !panelRef.visible) {
     return;
   }
   // The project's simulated plants and the signals they can bind to (specification 47).
-  const projectDir = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   const [plants, plantSignals, plantEditorTables] = await Promise.all([
     extensionContext && projectDir
-      ? loadProjectPlantTopology(extensionContext, projectDir, runtime)
+      ? loadProjectPlantTopology(extensionContext, projectDir, drawing.plantRuntime)
       : Promise.resolve(undefined),
     currentPlantSignals(projectDir, snapshot.ioState, refreshData.schema, lastTopology),
     currentPlantEditorTables(projectDir),
@@ -433,6 +457,7 @@ async function refreshNetworkCanvasPanelOnce(
     return;
   }
   lastPlantTopology = plants;
+  lastPlantEndpoint = drawing.plantRuntime?.endpoint;
   lastPlantSignals = plantSignals;
   lastPlantEditorTables = plantEditorTables;
   await postNetworkCanvasGraph(panelRef, true);
@@ -447,7 +472,7 @@ async function refreshNetworkCanvasPanelOnce(
 async function postNetworkCanvasGraph(
   panelRef: vscode.WebviewPanel,
   applyPendingFocus: boolean,
-): Promise<void> {
+): Promise<{ plantRuntime?: CanvasLiveRuntime } | undefined> {
   const snapshot = lastSnapshot;
   if (!snapshot || panel !== panelRef || !panelRef.visible) {
     return;
@@ -458,6 +483,7 @@ async function postNetworkCanvasGraph(
   if (sequence !== graphPostSequence || panel !== panelRef || !panelRef.visible) {
     return;
   }
+  routeFor = formRoutes(answer, lastTransports);
   lastTopology = answer.local;
   lastTopologyError = answer.topology_error;
   lastDiscoveredAds = answer.discovered;
@@ -465,10 +491,26 @@ async function postNetworkCanvasGraph(
     searchQuery,
     topologyError: answer.topology_error,
   });
+  graph.discoveryProtocols = answer.discovery_protocols;
+  graph.defaultRuntimeId = answer.default_runtime_id;
+  graph.plantRuntimeId = answer.plant_runtime_id;
+  graph.addOptions = addOptions = answer.add_options;
+  graph.editUnavailable = answer.edit_unavailable;
   const plantRuntimeId = projectPlantRuntimeId(graph);
-  if (plantRuntimeId && lastPlantTopology) {
-    attachPlantsToRuntime(graph, plantRuntimeId, lastPlantTopology);
+  const plantRuntime = routeFor({ runtimeId: plantRuntimeId }).runtime;
+  if (plantRuntimeId && lastGathered.project_dir) {
+    const plants = answer.plant_status_current
+      ? lastPlantTopology
+      : savedProjectPlantTopology(lastGathered.project_dir);
+    if (plants) attachPlantsToRuntime(graph, plantRuntimeId, plants);
   }
+  // Reuse the revision across polls of the same sessions so ordinary redraws do not lose clicks.
+  if (!drawnSnapshot || drawnSnapshot.simulatorSessionId !== snapshot.simulatorSessionId ||
+      drawnSnapshot.sessionId !== snapshot.sessionId) {
+    controlRevision = sequence;
+  }
+  graph.controlRevision = controlRevision;
+  drawnSnapshot = snapshot;
   void panelRef.webview.postMessage({ type: "graph", graph });
   void panelRef.webview.postMessage({
     type: "meta",
@@ -479,7 +521,6 @@ async function postNetworkCanvasGraph(
     plantSignals: lastPlantSignals,
     plantEditor: lastPlantEditorTables,
     discoveredAds: lastDiscoveredAds,
-    addGroups: answer.add_groups,
   });
   if (graphFocusDue) {
     graphFocusDue = false;
@@ -491,6 +532,7 @@ async function postNetworkCanvasGraph(
       pendingFocusNodeId = undefined;
     }
   }
+  return { plantRuntime };
 }
 
 function renderNetworkCanvasIoState(ioState: IoState): void {
@@ -566,12 +608,15 @@ async function currentPlantEditorTables(
 
 // §12.10 hybrid source: the primary runtime plus any configured fleet peers, each probed.
 // Peers that don't resolve to a reachable online runtime contribute nothing to the merge.
-async function resolveFleetTargets(primary: RuntimeTarget): Promise<RuntimeTarget[]> {
+async function resolveFleetTargets(
+  primary: RuntimeTarget,
+  programs: readonly { liveControlEndpoint?: string }[],
+): Promise<RuntimeTarget[]> {
   const fleetEndpointLabels = new Map(Object.entries(getRuntimeLabels()));
   const extra = trustConfig().get<string[]>("runtime.fleetEndpoints", []);
   const endpoints = [
     ...new Set(
-      (extra ?? [])
+      [...(extra ?? []), ...programs.map(program => program.liveControlEndpoint ?? "")]
         .map((endpoint) => endpoint.trim())
         .filter((endpoint) => endpoint.length > 0 && endpoint !== primary.endpoint)
     ),
@@ -681,6 +726,8 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
   }
   switch (message.type) {
     case "ready":
+      deviceSearch.dispose();
+      if (extensionContext && panel?.visible) deviceSearch.observe(extensionContext, () => void refreshNetworkCanvasPanel());
       discoveryRequests.invalidate();
       activeDiscoveryRequest = undefined;
       activeWebviewSessionId =
@@ -706,6 +753,7 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
       await refreshNetworkCanvasPanel();
       break;
     case "action":
+      if (message.action === "stopLocalSimulator" && message.controlRevision !== controlRevision) break;
       await handleCanvasAction(
         typeof message.action === "string" ? message.action : ""
       );
@@ -729,16 +777,12 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
     case "setupProtocol":
     case "adoptDiscovered":
       {
-        const protocol = normalizeCanvasProtocol(message.protocol);
-        if (!protocol) {
-          await vscode.window.showInformationMessage(
-            "That device protocol isn't available yet."
-          );
-          return;
-        }
-        activeProtocol = protocol;
+        // devicesTopology resolves driver aliases and the runtime catalog's protocol IDs.
+        if (typeof message.protocol !== "string") return;
+        activeProtocol = message.protocol;
         currentStage = "add_device";
         quickAddOpen = false;
+        configurationActions.dismissResult();
         lastApplyResult = undefined;
         await refreshNetworkCanvasPanel();
       }
@@ -764,15 +808,34 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
       await configurationActions.test(message);
       break;
     case "clearApplyResult":
+      configurationActions.dismissResult();
       lastApplyResult = undefined;
       await refreshNetworkCanvasPanel();
       break;
+    case "listSerialPorts": {
+      const current = panel;
+      const ports = extensionContext ? await listSerialPorts(extensionContext).catch(() => undefined) : undefined;
+      void current?.webview.postMessage({ type: "serialPorts", ports });
+      break;
+    }
     case "addHost":
-      await fleetActions.addHost(message);
+    case "addRuntime": {
+      const current = panel;
+      const context = extensionContext;
+      const bind = context && message.computerId !== undefined
+        ? (endpoint: string) => bindComputer(context, message.computerId, endpoint, localRuntimeAddresses())
+        : undefined;
+      let ok = false;
+      try {
+        ok = message.type === "addHost" ? await fleetActions.addHost(message, bind) : await fleetActions.addRuntime(message);
+        if (ok) deviceSearch.refresh();
+      } finally {
+        void current?.webview.postMessage({
+          type: message.type === "addHost" ? "existingRuntimeAdded" : "localRuntimeAdded", ok,
+        });
+      }
       break;
-    case "addRuntime":
-      await fleetActions.addRuntime(message);
-      break;
+    }
     case "discover":
       await handleDiscover(message);
       break;
@@ -788,9 +851,6 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
       break;
     case "browseSymbols":
       await protocolActions.browseSymbols(message);
-      break;
-    case "addAdsDevice":
-      await protocolActions.addAdsDevice(message);
       break;
     case "createRoute":
       // The browse pane owns the visible recovery instructions. Keep this notification aligned with
@@ -903,16 +963,32 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
       }
       await refreshNetworkCanvasPanel();
       break;
-    case "runtimeDisconnect":
-      // Disconnect drops OUR connection (ends the attach session, and the window's connection to this runtime that the
-      // controller bar shows, specification 25 §6.1) — it never kills a remote we don't own.
-      await runtimeLifecycleService.stopRuntime();
-      if (typeof message.endpoint === "string" && message.endpoint.trim()) {
-        await projectRequest("trust-lsp.runTargets", { action: "controllerDisconnect", endpoint: message.endpoint });
+    case "runtimeDisconnect": {
+      if (message.controlRevision !== controlRevision) break;
+      const endpoint = typeof message.endpoint === "string" ? message.endpoint.trim() : "";
+      if (!endpoint) break;
+      // Use the same Rust attachment check as a managed Stop, matching only the endpoint.
+      const shown = drawnSnapshot;
+      if (shown?.sessionId) {
+        const match = await projectRequest<{ ends: boolean }>("trust-lsp.runTargets", {
+          action: "managedStopEndsSession",
+          stoppedEndpoint: endpoint,
+          attached: { mode: shown.status.runtimeMode, state: shown.status.runtimeState, endpoint: shown.sessionEndpoint },
+        });
+        if (match.ok && match.ends) {
+          const ended = await runtimeLifecycleService.stopSessionById(shown.sessionId);
+          if (!ended.ok) {
+            lastFailure = ended.failure;
+            await refreshNetworkCanvasPanel();
+            break;
+          }
+        }
       }
+      await projectRequest("trust-lsp.runTargets", { action: "controllerDisconnect", endpoint });
       lastFailure = undefined;
       await refreshNetworkCanvasPanel();
       break;
+    }
     case "setRuntimeAuthToken":
       {
         const endpoint =
@@ -993,9 +1069,37 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
     case "plantRemove":
       await handlePlantRemove(message);
       break;
-    case "installOverSsh":
-      // The wizard's Install truST runtime: the command asks in VS Code's own dialogs (specification 25 §5.2).
-      await vscode.commands.executeCommand(COMPUTER_INSTALL_COMMAND);
+    case "searchDevices": {
+      const current = panel;
+      const context = extensionContext;
+      if (context && current) deviceSearch.start(context, () => ({
+        computers: workspaceComputers(context),
+        endpoints: trustConfig().get<string[]>("runtime.fleetEndpoints", []),
+        activeEndpoint: activeRuntimeTarget?.endpoint,
+        add_options: addOptions,
+      }), (data) => void current.webview.postMessage(data));
+      break;
+    }
+    case "dismissSearch":
+      deviceSearch.dismiss();
+      break;
+    case "addComputer":
+      if (extensionContext && await addComputer(extensionContext,
+        typeof message.name === "string" ? message.name : undefined,
+        typeof message.ssh === "string" ? message.ssh : undefined
+      )) {
+        deviceSearch.refresh();
+        await refreshNetworkCanvasPanel();
+      }
+      break;
+    case "installChip":
+      if (extensionContext) await installChip(extensionContext);
+      break;
+    case "installHostRuntime":
+      if (extensionContext) {
+        await installHostRuntime(extensionContext, message.computerId, localRuntimeAddresses());
+        await refreshNetworkCanvasPanel();
+      }
       break;
     case "openControlStudio":
       {
@@ -1188,6 +1292,19 @@ async function socketDiagnosis(message: Record<string, unknown>): Promise<void> 
   await diagnoseSocket(request, await liveRuntimeOf(message), post);
 }
 
+function localRuntimeAddresses() {
+  return {
+    simulator_endpoint: lastGathered.simulator_endpoint,
+    managed: lastManagedRuntimes.map((runtime) => ({
+      name: runtime.name,
+      control_endpoint: runtime.controlEndpoint,
+      project_dir: runtime.projectPath,
+      project: runtime.project,
+      state: runtime.state,
+    })),
+  };
+}
+
 /** The request that draws the canvas: the last round's answers and the extension's own facts. */
 export function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): CanvasTopologyRequest {
   const status = snapshot.status;
@@ -1195,10 +1312,15 @@ export function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): Canva
   const failure = lastFailure ?? snapshot.failure;
   return {
     ...lastGathered,
+    computers: workspaceComputers(extensionContext),
+    plant_available: lastPlantTopology !== undefined,
+    plant_status_endpoint: lastPlantEndpoint,
+    runtime_inventory: deviceSearch.inventory,
     run_mode: trustConfig().get<string>("runtime.mode", "simulate") ?? "simulate",
     search_query: searchQuery,
     discovered: lastDiscovered,
     simulator: {
+      simulator_session_id: snapshot.simulatorSessionId ?? "",
       running: status.running,
       runtime_state: status.runtimeState,
       starting: snapshot.starting === true,
@@ -1215,11 +1337,7 @@ export function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): Canva
       : undefined,
     schema: activeSchema,
     capabilities: lastCapabilities,
-    managed: lastManagedRuntimes.map((runtime) => ({
-      name: runtime.name,
-      control_endpoint: runtime.controlEndpoint,
-      state: runtime.state,
-    })),
+    ...localRuntimeAddresses(),
     session: {
       attached_endpoint:
         status.runtimeMode === "online" && status.runtimeState === "connected"
@@ -1237,14 +1355,6 @@ export function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): Canva
   };
 }
 
-function normalizeCanvasProtocol(value: unknown): NetworkCanvasProtocolId | undefined {
-  const normalized = normalizeProtocolId(value);
-  return normalized &&
-    NETWORK_CANVAS_IO_PROTOCOLS.includes(normalized as NetworkCanvasProtocolId)
-    ? (normalized as NetworkCanvasProtocolId)
-    : undefined;
-}
-
 async function handleCanvasAction(action: string): Promise<void> {
   switch (action) {
     case "startLocalSimulator":
@@ -1257,11 +1367,12 @@ async function handleCanvasAction(action: string): Promise<void> {
       }
       await refreshNetworkCanvasPanel();
       break;
-    case "stopLocalSimulator":
-      await runtimeLifecycleService.stopRuntime();
-      lastFailure = undefined;
+    case "stopLocalSimulator": {
+      const result = await runtimeLifecycleService.stopSimulatorSession(drawnSnapshot?.simulatorSessionId ?? "");
+      lastFailure = result.ok ? undefined : result.failure;
       await refreshNetworkCanvasPanel();
       break;
+    }
     case "openRuntimePane":
       await openRuntimePane();
       break;

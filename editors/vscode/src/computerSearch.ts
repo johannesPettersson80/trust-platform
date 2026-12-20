@@ -6,8 +6,9 @@
 import { spawn } from "child_process";
 import * as readline from "readline";
 import * as vscode from "vscode";
+import { requestCanvasAct } from "./networkCanvas/canvasCommands";
 
-/** The pick's first item: it asks for an address instead of naming a found computer. */
+/** The manual entry: it asks for an address instead of naming a found computer. */
 const ENTER_ADDRESS = "Enter an address…";
 const ADDRESS_PROMPT = "The computer's address, with :<port> when SSH listens on another port than 22";
 
@@ -31,41 +32,49 @@ export function parseJsonObject(text: string): Record<string, unknown> | undefin
  * chooses, or the address the user types after `Enter an address…`. Answers undefined when the user dismisses either.
  * The search ends when the pick closes.
  */
-export async function pickComputer(binary: string): Promise<string | undefined> {
+export async function pickComputer(binary: string, title?: string): Promise<ComputerItem | undefined> {
   const pick = vscode.window.createQuickPick<ComputerItem>();
   const enterAddress: ComputerItem = { label: ENTER_ADDRESS };
-  // One item per device ID, in the order the devices were first found; a device printed again replaces its item.
-  const computers = new Map<string, ComputerItem>();
+  pick.title = title;
+  if (title) pick.placeholder = "Searching for computers…";
+  pick.matchOnDescription = true;
   pick.items = [enterAddress];
   pick.busy = true;
 
   const search = spawn(binary, ["discover", "--only", "computer", "--json"], { windowsHide: true });
   search.stderr.resume();
-  const searchEnded = (): void => {
-    pick.busy = false;
+  const output = readline.createInterface({ input: search.stdout });
+  let closed = false;
+  const failed = () => {
+    if (!closed) {
+      pick.placeholder = "Host search unavailable. Enter an address to continue.";
+      pick.busy = false;
+    }
   };
-  // A search that cannot run leaves the pick with `Enter an address…`.
-  search.on("error", searchEnded);
-  search.on("close", searchEnded);
-  readline.createInterface({ input: search.stdout }).on("line", (text) => {
-    const line = parseJsonObject(text);
-    if (!line || typeof line.id !== "string") {
-      return;
-    }
-    if (line.event === "device") {
-      const item = computerItem(line);
-      if (item) {
-        computers.set(line.id, item);
-      } else {
-        computers.delete(line.id);
+  search.on("error", failed);
+  // Forward the stream in order. Rust handles replacements and merged devices.
+  const showResults = async (): Promise<void> => {
+    const lines: string[] = [];
+    for await (const line of output) {
+      if (closed) return;
+      lines.push(line);
+      const reply = await requestCanvasAct("computer_choices", { lines });
+      if (closed) return;
+      const result = reply.result as { items: ComputerItem[] } | undefined;
+      if (!result) {
+        failed();
+        return;
       }
-    } else if (line.event === "merged") {
-      computers.delete(line.id);
-    } else {
-      return;
+      pick.items = title ? [...result.items, enterAddress] : [enterAddress, ...result.items];
     }
-    pick.items = [enterAddress, ...computers.values()];
-  });
+    if (!closed) {
+      pick.busy = false;
+      if (title) pick.placeholder = pick.items.length > 1
+        ? "Choose a computer to add to the canvas"
+        : "No computers found. Enter a host name or IP address.";
+    }
+  };
+  void showResults().catch(failed);
 
   let chosen: ComputerItem | undefined;
   try {
@@ -80,6 +89,8 @@ export async function pickComputer(binary: string): Promise<string | undefined> 
       pick.show();
     });
   } finally {
+    closed = true;
+    output.close();
     search.kill();
     pick.dispose();
   }
@@ -87,40 +98,27 @@ export async function pickComputer(binary: string): Promise<string | undefined> 
     return undefined;
   }
   if (chosen.ssh !== undefined) {
-    return chosen.ssh;
+    return chosen;
   }
   const typed = await vscode.window.showInputBox({ prompt: ADDRESS_PROMPT });
-  return typed?.trim();
-}
-
-/** The pick's item for a device whose finds hold a computer; none for any other device. */
-function computerItem(device: Record<string, unknown>): ComputerItem | undefined {
-  const finds: unknown[] = Array.isArray(device.finds) ? device.finds : [];
-  for (const find of finds) {
-    if (!isRecord(find) || find.protocol !== "computer") {
-      continue;
-    }
-    const ssh = recordOf(find.params).ssh;
-    if (typeof ssh !== "string") {
-      continue;
-    }
-    const identity = recordOf(find.identity);
-    const address = typeof identity.address === "string" ? identity.address : undefined;
-    const name = typeof identity.name === "string" && identity.name !== "" ? identity.name : undefined;
-    return {
-      label: name ?? address ?? ssh,
-      description: address,
-      detail: typeof identity.ssh === "string" ? identity.ssh : undefined,
-      ssh,
-    };
-  }
-  return undefined;
-}
-
-function recordOf(value: unknown): Record<string, unknown> {
-  return isRecord(value) ? value : {};
+  return typed === undefined ? undefined : { label: typed.trim(), ssh: typed.trim() };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Listing the local inventory never opens a serial port. Rust names and checks the choices. */
+export async function serialChoices(binary: string, operation: "serial_choices" | "firmware_choices" = "serial_choices"): Promise<unknown> {
+  const child = spawn(binary, ["discover", "--only", "serial", "--json"], { windowsHide: true });
+  const result = new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", resolve);
+  });
+  child.stderr.resume();
+  const lines: string[] = [];
+  const output = readline.createInterface({ input: child.stdout });
+  output.on("line", (line) => lines.push(line));
+  if (await result !== 0) return undefined;
+  return (await requestCanvasAct(operation, { lines })).result;
 }

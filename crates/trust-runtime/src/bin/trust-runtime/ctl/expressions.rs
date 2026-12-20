@@ -9,7 +9,7 @@ use anyhow::{anyhow, bail, Context};
 use base64::Engine as _;
 use serde_json::{json, Value as JsonValue};
 use trust_hir::types::TypeRegistry;
-use trust_runtime::harness::{compile_debug_expression, project_expression_types};
+use trust_runtime::harness::{compile_debug_expression, expression_types_with_language};
 use trust_runtime::value::DateTimeProfile;
 use trust_runtime_services::debug::expression::EXPR_VERSION;
 
@@ -40,8 +40,8 @@ impl Expressions {
             });
         };
         let sources = trust_runtime::bundle_builder::collect_project_sources_labelled(&root, &[])?;
-        let conversions = trust_runtime::native::conversion_profile(&root)?;
-        let (registry, profile) = project_expression_types(&sources, conversions)
+        let language = trust_runtime::native::language_profile(&root)?;
+        let (registry, profile) = expression_types_with_language(&sources, language)
             .map_err(|error| anyhow!("the project's types for debug expressions: {error}"))?;
         Ok(Self { registry, profile })
     }

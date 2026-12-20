@@ -9,7 +9,7 @@ use std::path::Path;
 use super::ads::typed_port;
 use super::ads_tags::{batch_summary, offline_import_params, removal, remove_offline, Removal};
 use super::comm::{apply_action, endpoints_of, tested_params, unambiguous};
-use super::{act, topology, CanvasActRequest, CanvasFleet, CanvasReply, CanvasTopologyRequest};
+use super::{topology, CanvasActRequest, CanvasFleet, CanvasReply, CanvasTopologyRequest};
 use super::{FleetEndpointView, FleetRuntimeView};
 use crate::test_project::TempFolder;
 use crate::texts::forms as form_texts;
@@ -99,9 +99,11 @@ pub(super) fn connection<'a>(runtime: &'a FleetRuntimeView, name: &str) -> &'a F
         .unwrap_or_else(|| panic!("a connection named {name} in {runtime:?}"))
 }
 
+/// Unit fixtures of the handlers supply protocol inputs directly. The public command's
+/// owner checks, with the scope from a real topology, are exercised in `form_scope_tests`.
 pub(super) fn act_json(request: Value) -> CanvasReply {
     let request: CanvasActRequest = serde_json::from_value(request).expect("an action");
-    act(&request).expect("an action of the canvas")
+    super::act::act(&request).expect("an action of the canvas")
 }
 
 pub(super) fn result(reply: &CanvasReply) -> &Value {
@@ -199,7 +201,9 @@ fn runtime_health_rolls_up_its_connections_and_the_computer_shows_reachability()
     }));
     let line = runtime(&fleet, "line");
     assert_eq!(line.health, "degraded");
-    assert_eq!(fleet.hosts[0].health, "connected");
+    assert!(fleet.hosts[0].local_setup);
+    assert_eq!(fleet.hosts[1].id, "host:plc-01");
+    assert_eq!(fleet.hosts[1].health, "connected");
     let broker = connection(line, "Broker");
     assert_eq!(
         fleet
@@ -213,7 +217,7 @@ fn runtime_health_rolls_up_its_connections_and_the_computer_shows_reachability()
             .collect::<Vec<_>>(),
         vec![("Broker: Broker is slow.", "warning", broker.id.as_str())]
     );
-    assert_eq!(fleet.summary, "1 host · 1 runtime · 2 endpoints");
+    assert_eq!(fleet.summary, "2 hosts · 1 runtime · 2 endpoints");
 }
 
 #[test]
@@ -439,6 +443,26 @@ fn a_client_connection_browses_its_first_connection_and_others_their_parameters(
             .map(|target| target["ams_port"].clone()),
         Some(json!(851))
     );
+}
+
+#[test]
+fn an_ads_scan_on_a_peer_does_not_inherit_the_run_targets_tags() {
+    // Specification 25 §2. Only A imports this device. B must offer a new selection.
+    let mut request = json!({
+        "primary": answered("tcp://10.0.0.5:9901", "Line 1", report(
+            "host:plc-01", "10.0.0.5", "line", "connected",
+            &[endpoint_with("endpoint:RESOURCE:ads", "ads", ads_connections())])),
+        "peers": [answered("tcp://10.0.0.6:9901", "Line 2", report(
+            "host:plc-02", "10.0.0.6", "peer", "connected", &[]))],
+        "run_mode":"online","session":{"run_target":"tcp://10.0.0.5:9901"}
+    });
+    let fleet = fleet_of(request.clone());
+    request["discovered"] = json!([{"id":"plc","protocol":"ads",
+        "params":{"ams_net_id":"5.1.2.3.1.1","host":"10.0.0.2"},
+        "originRuntimeId":runtime(&fleet,"peer").id}]);
+    let found = merged(request);
+    assert!(!found.discovered[0].on_canvas);
+    assert_eq!(json!(found.discovered[0].imported_ads_symbols), json!([]));
 }
 
 #[test]
@@ -933,7 +957,7 @@ fn an_action_the_canvas_does_not_have_is_an_error() {
     // stable code instead of doing anything. A wrong implementation answers an empty reply.
     let request: CanvasActRequest =
         serde_json::from_value(json!({ "op": "format_disk" })).expect("an action");
-    let error = act(&request).expect_err("an unknown action");
+    let error = super::act(&request).expect_err("an unknown action");
     assert_eq!(error.code, "unknown_canvas_action");
 }
 

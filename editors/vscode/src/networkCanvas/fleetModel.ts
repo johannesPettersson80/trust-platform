@@ -94,14 +94,19 @@ export interface CanvasActionState {
 }
 
 export interface CanvasFleetRuntime {
+  readonly emptyHint?: string;
   readonly id: string;
   readonly name: string;
+  readonly icon?: "simulator" | "computer" | "chip";
+  readonly cycle?: string;
   readonly mode: string;
   readonly health: string;
   readonly detail: string;
   readonly endpointCount: number;
   /** The control endpoint the runtime is reached through; none for the extension's own simulator. */
   readonly controlEndpoint?: string;
+  /** The display address supplied by Rust, without local socket paths. */
+  readonly controlAddress?: string;
   readonly endpoints: readonly CanvasFleetEndpoint[];
   readonly managed: boolean;
   readonly managedName?: string;
@@ -158,8 +163,23 @@ export interface CanvasPill {
 /** How an item is drawn, as the server gives it: solid, dashed while not proven, or as a draft. */
 export type CanvasLook = "normal" | "pending" | "draft";
 
+/** The editor's route to the runtimes on one computer or chip (§5.2). */
+export interface CanvasControlRoute {
+  readonly from: string;
+  readonly label: string;
+  readonly state: string;
+  readonly tone: CanvasTone;
+  readonly established: boolean;
+}
+
 export interface CanvasFleetHost {
   readonly id: string;
+  /** Workspace computer and display address supplied by Rust (§5.2). */
+  readonly computerId?: string;
+  readonly computerAddress?: string;
+  readonly localSetup?: boolean;
+  readonly controlRoute?: CanvasControlRoute;
+  readonly platform?: string;
   readonly hostname: string;
   readonly label: string;
   readonly health: string;
@@ -186,6 +206,10 @@ export interface CanvasFleetLink {
   readonly from: string;
   readonly to: string;
   readonly protocol: string;
+  readonly protocolName?: string;
+  readonly proven?: boolean;
+  readonly tone?: CanvasTone;
+  readonly statePill?: CanvasPill;
   readonly role: string;
   readonly status: string;
   readonly detail?: string;
@@ -194,6 +218,19 @@ export interface CanvasFleetLink {
   readonly hoverText: string;
   /** The end its arrow points at, by its direction: `to` the counterpart, `from` it, or `none`. */
   readonly arrow: "from" | "to" | "none";
+}
+
+/** The bus and its individual drops as projected by Rust (specification 25 §5.7). */
+export interface CanvasMeshBus {
+  readonly id: string;
+  readonly label?: string | null;
+  readonly draft: boolean;
+  readonly drops: readonly {
+    readonly item: string;
+    readonly proven: boolean;
+    readonly tone: CanvasTone;
+    readonly hover_text?: string | null;
+  }[];
 }
 
 /** The connection that the add flow places on a runtime before Apply, as the server words it (specification 25 §5.13). */
@@ -215,6 +252,7 @@ export interface CanvasFleetExternal {
   readonly id: string;
   readonly name: string;
   readonly kind: string;
+  readonly statePill?: CanvasPill;
   /** Its label, as the panel's card of the system names it from its link. */
   readonly label: string;
   /** What it presents to the runtime, such as `OPC UA server`. */
@@ -245,6 +283,7 @@ export interface CanvasBanner {
 export interface CanvasFleet {
   readonly hosts: readonly CanvasFleetHost[];
   readonly links: readonly CanvasFleetLink[];
+  readonly meshBus?: CanvasMeshBus | null;
   /** The shared systems, then the external systems, as the nodes the canvas draws for them. */
   readonly external: readonly CanvasFleetExternal[];
   readonly externalCount: number;

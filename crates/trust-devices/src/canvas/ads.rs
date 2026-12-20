@@ -1,18 +1,10 @@
-//! The ADS device of the canvas: the finds of a search that its Discover cards show
-//! (specification 25 §2), a discovered device added to the open project with one ADS connection
-//! per responding port, each with this computer's AMS Net ID for that port (specification 11,
-//! "Communication discovery scope and symbol browsing"; specification 25 §5.4), and the ADS port
-//! typed into the browse pane checked before it is browsed. The rules are the panel engine's own
-//! (`view::discover_ads` and `actions::plans::ads_device_connections`).
-
+//! Search evidence and ADS port validation for the canvas (specification 25 §2).
+//! Only a tag import creates a connection. A browse never writes one.
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
-use super::act::{CanvasActRequest, CanvasReply};
-use super::plans::{apply_offline, connections, Applied};
+use super::act::CanvasReply;
 use super::views;
-use crate::actions::plans::ads_device_connections;
-use crate::texts::plans as texts;
 use crate::view::discover_ads;
 
 /// The ADS port of an empty port field: the first PLC runtime's (specification 11).
@@ -22,15 +14,6 @@ pub(super) const DEFAULT_ADS_PORT: u16 = 851;
 const PORT_NOT_A_NUMBER: &str = "Enter a whole-number ADS port from 1 to 65535.";
 /// Why a typed ADS port is outside the ports ADS has.
 const PORT_OUT_OF_RANGE: &str = "ADS port must be between 1 and 65535.";
-
-/// The arguments of `ads_add_device`: the discovered device and its label.
-#[derive(Debug, Deserialize)]
-pub(super) struct AddDeviceArgs {
-    #[serde(default)]
-    target: Map<String, Value>,
-    #[serde(default)]
-    label: String,
-}
 
 /// The arguments of `ads_port`: the text typed into the port field.
 #[derive(Debug, Deserialize)]
@@ -101,30 +84,6 @@ fn with_error_views(mut candidate: Value) -> Value {
         result["error_view"] = serde_json::to_value(view).unwrap_or_default();
     }
     candidate
-}
-
-/// `ads_add_device`: adds the device's connections and reads the data again; a device that cannot
-/// be added, or a refused write, warns with the reason.
-pub(super) fn add_device(request: &CanvasActRequest, args: &AddDeviceArgs) -> CanvasReply {
-    let Some(project) = request.project() else {
-        return CanvasReply::warning(texts::ADS_NO_ADDRESS);
-    };
-    let label = match args.label.trim() {
-        "" => texts::ADS_DEVICE,
-        label => label,
-    };
-    let connections_of_ports = match ads_device_connections(&args.target, label) {
-        Ok(connections) => connections,
-        Err(reason) => return CanvasReply::warning(reason),
-    };
-    match apply_offline(project, "ads", "add", &connections(connections_of_ports)) {
-        Applied::Ok(_) => CanvasReply {
-            applied: true,
-            refresh: true,
-            ..CanvasReply::nothing()
-        },
-        Applied::Failed(reason) => CanvasReply::warning(texts::ads_failed(reason.as_deref())),
-    }
 }
 
 /// `ads_port`: the port that the typed text names, as `{ "port": n }`, or why it names none, as

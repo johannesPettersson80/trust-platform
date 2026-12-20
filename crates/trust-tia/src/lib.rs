@@ -1,0 +1,15 @@
+//! Siemens target inputs and preview, independent of the host compiler (specification 53).
+
+#![forbid(unsafe_code)]
+
+mod application;
+mod assess;
+pub mod body;
+pub mod instances;
+mod inventory;
+
+pub use application::{Application, Area, Binding, Instance, Task, Version};
+pub use assess::{assess_schedule, BitMapping, Finding, Preview, Schedule, Status};
+pub use inventory::{
+    Deployment, Event, EventKind, Evidence, Inventory, Link, Micros, Partition, PriorityClass,
+};

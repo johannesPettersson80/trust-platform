@@ -182,6 +182,7 @@ function sidebarPage(): Page {
         new dom.window.MessageEvent("message", {
           data: {
             type: "state",
+            controlRevision: 7,
             projectOpen: true,
             workspaceKind: "trust",
             workspaceName: "Bottling",
@@ -297,7 +298,7 @@ suite("The sidebar's controller bar (spec 25 section 6.1)", () => {
     assert.strictEqual(change.disabled, false);
     assert.strictEqual(change.getAttribute("aria-label"), "Change simulation speed · 1×");
     page.click("speedChange");
-    assert.deepStrictEqual(page.posted, [{ type: "changeSpeed" }]);
+    assert.deepStrictEqual(page.posted, [{ type: "changeSpeed", controlRevision: 7 }]);
     page.show({ bar: HELD });
     assert.strictEqual(text(page, "speedValue"), "1×");
     assert.strictEqual(text(page, "speedReason"), "Paused");
@@ -360,17 +361,17 @@ suite("The sidebar's controller bar (spec 25 section 6.1)", () => {
     page.click("ctl-run");
     page.click("ctl-transfer");
     page.click("ctl-session");
-    page.show({ bar: DEBUGGED });
+    page.show({ bar: DEBUGGED, controlRevision: 8 });
     page.click("ctl-run");
     page.click("ctl-transfer");
     page.click("ctl-debug");
     assert.deepStrictEqual(page.posted, [
-      { type: "control", id: "start" },
-      { type: "control", id: "download" },
-      { type: "control", id: "disconnect" },
-      { type: "control", id: "stop" },
-      { type: "control", id: "onlineChange" },
-      { type: "control", id: "endDebug" },
+      { type: "control", id: "start", controlRevision: 7 },
+      { type: "control", id: "download", controlRevision: 7 },
+      { type: "control", id: "disconnect", controlRevision: 7 },
+      { type: "control", id: "stop", controlRevision: 8 },
+      { type: "control", id: "onlineChange", controlRevision: 8 },
+      { type: "control", id: "endDebug", controlRevision: 8 },
     ]);
   });
 

@@ -281,6 +281,10 @@ same way when it is missing.
 - A release-notable change bumps `[workspace.package].version` in `Cargo.toml`. Keep
   `editors/vscode/package.json` and the root entries of `editors/vscode/package-lock.json` at the same
   version.
+- Before the version bump, `README.md` and `editors/vscode/README.md`, which is the extension's
+  Marketplace page, describe the release's features: compare them with the gathered changelog and
+  update them in a pull request that merges before the bump (owner, 18 December 2026: "When you
+  release you have an updated readme, right?").
 - A release is a pull request that only bumps the version and moves the changelog section. It
   merges like any other once CI, including the release rehearsal of its packages, is green; the
   Release workflow then tags the merge commit, publishes the GitHub release and the Marketplace

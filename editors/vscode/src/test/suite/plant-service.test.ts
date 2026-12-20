@@ -307,6 +307,9 @@ suite("Plant service projection", () => {
     const onFailure = (error: unknown) => failures.push(error);
 
     assert.deepStrictEqual(await confirmed.load("/project", answering, onFailure), [running]);
+    assert.deepStrictEqual(confirmed.savedFor("/project"), [saved],
+      "a change of owner can draw the saved plants immediately without the previous endpoint's live sample");
+    assert.strictEqual(confirmed.savedFor("/other"), undefined, "a different project has no saved projection");
     assert.deepStrictEqual(await confirmed.load("/project", failing, onFailure), [saved]);
     assert.strictEqual(await confirmed.load("/other", failing, onFailure), undefined, "another project has none");
     assert.strictEqual(failures.length, 2, "each failure is still reported");

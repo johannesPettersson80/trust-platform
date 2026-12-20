@@ -296,6 +296,42 @@ fn ticking_imports_and_unticking_removes_at_the_owning_runtime() {
 }
 
 #[test]
+fn ticking_one_tag_keeps_the_other_points_of_the_same_port() {
+    // Specification 25 §2. An import replaces the port's set. A one-checkbox
+    // action must retain the tag already on that port and report only the new one.
+    let runtime = FakeRuntime::start(Script::running().answer(
+        "ads.import_symbols.apply",
+        Reply::Result(json!({"applied":true, "selected_count":2})),
+    ));
+    let mut params = ads_params("192.168.10.5", "5.23.91.12.1.1", 851);
+    params["points"] = json!([{"symbol":"MAIN.Speed","var":"speed"}]);
+    let topology = ads_topology("connected", &params);
+    let (mut panel, view) = seen(inputs(None), vec![answered_target(&runtime, topology)]);
+    let owner = named(&view, "line").id.as_str().to_owned();
+    let connection = connection_id(&view, "line", "ads");
+    let mut add = request(
+        "ads.tags_set",
+        json!({
+            "pane":"browse:ads","runtime":owner,"connection":connection,"port":851,"ticked":["MAIN.Level"]
+        }),
+    );
+    add.host
+        .tokens
+        .insert(runtime.endpoint.clone(), Token::new(TOKEN));
+    let reply = act(panel.session("dc-test", Instant::now()), add);
+    assert!(reply.ok);
+    let applied = requests_of(&runtime, "ads.import_symbols.apply");
+    assert_eq!(
+        applied[0]["params"]["symbols"],
+        json!(["MAIN.Level", "MAIN.Speed"])
+    );
+    assert_eq!(
+        reply.notice.unwrap().text,
+        "Added 1 ADS tag from ADS port 851."
+    );
+}
+
+#[test]
 fn a_stopped_project_imports_and_removes_offline_and_enables_ads() {
     // Specification 25:399-401 and design §3.3 I19, I23 and I29: a stopped project imports the
     // ticked tags and removes the unticked ones in its own files, with the same Rust functions the

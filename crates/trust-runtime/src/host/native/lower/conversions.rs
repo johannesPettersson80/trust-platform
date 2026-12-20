@@ -70,7 +70,7 @@ impl Lowerer<'_, '_> {
         let Some(src) = self.info(from).scalar() else {
             return Err(self.unsupported(node, format!("{name} of a value that is no scalar")));
         };
-        let codesys = self.model.conversions == ConversionProfile::Codesys;
+        let codesys = self.model.conversions() == ConversionProfile::Codesys;
         // Under the CODESYS rules `TO_STRING` and `TO_WSTRING` write an enumerated value as its
         // value's name when its enumeration is declared `{attribute 'to_string'}`, and as its
         // number otherwise, as a typed `<type>_TO_STRING` always does (specification 07 §2.7,
@@ -479,7 +479,7 @@ impl Lowerer<'_, '_> {
             return Err(self.unsupported(node, format!("{name} to a type that is no scalar")));
         };
         let rust = dst.rust();
-        let codesys = self.model.conversions == ConversionProfile::Codesys;
+        let codesys = self.model.conversions() == ConversionProfile::Codesys;
         let converted = if codesys && (dst.is_integer() || dst.is_bits()) {
             // One CODESYS parse for every integer and bit string (specification 07 §2.10, round 2,
             // `docs/IEC_DEVIATIONS.md` DEV-045): the number's digits up to the first character that

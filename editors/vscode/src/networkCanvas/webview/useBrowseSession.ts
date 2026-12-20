@@ -209,6 +209,7 @@ export function useBrowseSession(
       protocol: panel.protocol,
       target,
       kind: "nodes",
+      source: panel.source,
     });
   }, [postBrowseRequest]);
 
@@ -254,6 +255,7 @@ export function useBrowseSession(
         type: "addAdsTagsBatch",
         browseSessionId: sessionId,
         adsImportRequestId,
+        ...panel.source,
         target: panel.target,
         selections,
         writable,
@@ -275,6 +277,7 @@ export function useBrowseSession(
         type: "removeAdsTag",
         browseSessionId: sessionId,
         adsImportRequestId,
+        ...panel.source,
         target: panel.target,
         selection,
       });

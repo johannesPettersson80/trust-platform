@@ -468,6 +468,8 @@ handling after the resulting cycle fault is a separate policy boundary.
 
 #### 6.5 I/O Drivers
 
+**Specification 52.** Its steps 5 to 8 move the protocol code of the drivers into the program image under its drivers' contract, except the board I/O, `simulated` and `loopback` (RC-30 to RC-32). This section describes the drivers until those steps rewrite it.
+
 I/O exchange is explicit and deterministic: inputs are read into the input image at the start of each resource cycle, and outputs are written after all ready tasks complete.
 Marker bindings (`%M`) are synchronized with program storage at both cycle boundaries:
 - Start of cycle: `%M` process image -> bound variables (same phase as `%I` input latch).
@@ -2627,7 +2629,10 @@ execution model, not an IEC deviation.
 - The scan thread publishes the active-execution deadline of the cycle it is
   running and withdraws it when the cycle ends. A debugger hold suspends the
   deadline exactly as it suspends the watchdog, so operator dwell time never
-  counts.
+  counts. The scan thread publishes a deadline the same way for each call of
+  library code that it makes outside a cycle, and the runtime's communication
+  worker for each call it makes; a hold suspends neither (specification 44
+  NX-33).
 - The supervisor checks the published deadline at least every
   `clamp(timeout / 4, 1 ms, 100 ms)`. A cycle still running one check interval
   after its deadline is hung. The supervisor then sets the resource to Faulted,
@@ -4233,9 +4238,67 @@ that drives it, on a clock that only the test moves: the simulator of a machine 
   still moves to the duration's end. A restart that a `restart` request queued, which answers
   before the restart runs, takes effect before the advance's cycles: the advance waits until the
   resource has run it, so that its cycles are the restarted program's, after a halting fault too.
-  A
-  runtime on the wall clock, every runtime but a simulator, refuses it as `clock_not_manual`, so
+  Before answering, the simulator publishes the I/O snapshot of the last completed
+  scan, including any safe-state update. An immediate `io.read` or `io.list`
+  needs no wait or retry to see it. An advance without a completed scan does
+  not invent a snapshot (IEC 61131-3 §6.8.2, specification 10 §§4.3–4.7).
+  A runtime on the wall clock refuses the advance as `clock_not_manual`, so
   that every runtime answers it alike (specification 34 STATE-08).
+
+**Reference scan for two instances.** The simulator control for
+`examples/siemens_scl_v1` uses an instrumented copy of the ST project.
+It exercises IEC 61131-3 §§6.5.6.2, 6.6.3 and 6.8.2, Table 63, under
+specification 10 §§4.3–4.7. It establishes truST observations only.
+Run Zeta, P1 and P2 on the same 50 ms task. Zeta writes 7 to an initially
+zero global. Both readers must see 7 on the first scan. Moving P1 before
+Zeta changes only P1's first read to zero.
+
+| Scan | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| %IX0.0 | 0 | 1 | 1 | 0 | 1 |
+| %IX0.1 | 0 | 0 | 1 | 1 | 1 |
+| P1 count | 0 | 1 | 1 | 1 | 2 |
+| P2 count | 0 | 0 | 1 | 1 | 1 |
+| %QX0.0 | 0 | 1 | 1 | 1 | 1 |
+| %QX0.1 | 0 | 0 | 1 | 1 | 1 |
+
+After each advance, match the actual sampled bits, each counter's edge
+memory and count, both totals and the published outputs on the same scan.
+Each program and each nested FB runs once per scan. A duplicated nested
+call doubles the FB entry count without changing either total.
+
+Run the same sequence and non-retentive restart without any entry
+counters. The reads of the shared value, both FB states, totals and
+I/O samples must be unchanged. Only the instrumented run can establish
+how many times a block ran.
+
+For a separate fresh start, present (1,0), (1,1), (0,1), (1,0) at
+scans 0 through 3. With cleared edge memory P1 counts 1, 1, 1, 2 and
+P2 counts 0, 1, 1, 1. Repeat with and without the entry counters.
+This tests the first sampled value. A pulse that ends before the first
+sample cannot be inferred from these observations.
+
+With the standard input image, hold P1 high at scan 0 and queue its
+fall at 25 ms. Queue P2 high at 10 ms and low at 30 ms. The advances
+to 10, 25 and 30 ms run no task and leave scan 0 visible. At 50 ms
+both inputs are low, the counts remain 1 and 0, and only the first
+output is high. This is a sampled-input control under IEC §6.8.2.
+It supplies no measurement of a device interrupt or its start time.
+
+After scan 4, both inputs are high. A warm restart with P1 samples
+1, 0, 1 and P2 samples 1, 0, 0 distinguishes four cases (§6.7).
+
+| Retained state | P1 count | P2 count | Nested entries per FB |
+|---|---|---|---|
+| None | 1, 1, 2 | 1, 1, 1 | 1, 2, 3 |
+| Whole counter | 2, 2, 3 | 1, 1, 1 | 6, 7, 8 |
+| Count alone | 3, 3, 4 | 2, 2, 2 | 1, 2, 3 |
+| LastEnable alone | 0, 0, 1 | 0, 0, 0 | 1, 2, 3 |
+
+The first post-restart scan uses the existing input image. As a separate
+control, sample both inputs low before restarting. Both outputs stay
+high for that low sample and clear on the first fresh scan after restart.
+These cases exercise in-process restart without a persistent retain backend.
 
 ###### Calling a method (`method.call`)
 
@@ -4515,9 +4578,13 @@ as the image's file table names it, and `"line"`, the statement's first line, fo
 runtime names it from the image's statement, symbol and file tables when it replies. A fault
 from outside the program, such as a watchdog's, a fault of an image without a statement table
 (a release image, specification 44 §13.2), and a fault of an image that a restart or an online
-change has replaced name no place. The `runtime_fault` line of `trust-runtime run`'s log names
-the same place with the same members, `pou`, `file` and `line`, beside its `error` and
-`time_ms`.
+change has replaced name no place. A fault of library code (specification 44 §8.11, NX-32)
+names its place, in a release image too, by `"library"`, the library's name, `"family"`, the
+block family's name, and `"part"`, `exchange`, `operation` or `lifecycle`, and for a
+fault that concerns an instance by `"block"`, its type, and `"instance"`, its path, in place of
+`pou`, `file` and `line`. The `runtime_fault` line of `trust-runtime run`'s log names
+the same place with the same members, `pou`, `file` and `line`, or a library fault's `library`,
+`family`, `part`, `block` and `instance`, beside its `error` and `time_ms`.
 
 The event store keeps the newest `runtime.events.capacity` events, 1,000 when
 the project sets none on a computer; a device without an operating system takes
@@ -6196,6 +6263,18 @@ canonical Modbus TCP or MQTT endpoint, regardless of accepted hyphen,
 underscore, or ASCII-case spelling. Health-only endpoints use the same
 canonical protocol, role, health, ID, and Test rules.
 
+**Siemens S7 and EtherNet/IP connections** (specifications 42 §2, 50 and 51).
+Devices & Connections receives one client endpoint for each configured S7
+and EtherNet/IP cyclic connection, using its link identity, name, protocol
+(`s7` or `enip`) and configured destination. A running program's EtherNet/IP
+messages use `enip_msg` and their own instance paths. These endpoints
+belong to their reporting runtime. A project can show its configured cyclic
+connections offline. An offline configuration or an unavailable reading
+does not establish a connection. Use only the corresponding link's own
+evidence for health and detail, including when a program does not declare
+a `Comm.Link` block. Merely viewing the topology neither initiates a
+connection nor sends a message. The report never includes credentials.
+
 I/O snapshot live evidence exists only when both a snapshot and a nonzero
 observation timestamp exist. It reports exact input, output, and memory counts
 and at most eight deterministic samples in input-then-output-then-memory order.
@@ -6303,6 +6382,11 @@ absent, and otherwise `configured_policy`. Merely having a configured target
 does not prove a live mesh link.
 
 Shared MQTT nodes are grouped by exact trimmed broker address in lexical order.
+Each MQTT link takes its status from its own driver instance, exactly as its
+endpoint does. A disabled instance consumes no live driver row. A configured
+broker without matching driver evidence stays `configured_policy`. A healthy,
+degraded or failed session must not leave the broker labelled as merely
+configured. One connected client cannot prove another client's link.
 Duplicate configured drivers contribute the local runtime ID once. Drivers
 without a non-empty broker create neither a shared node nor a shared link.
 
@@ -7211,6 +7295,17 @@ parameters.
 
 ##### PLCopen CLI surface contract
 
+The Siemens and Schneider adapters flag an unqualified `TONR` in a call or
+type position for timer review (`PLCO7SI3` and `PLCO7SC3` respectively).
+This includes `POINTER TO` and `REFERENCE TO` targets, but a loop bound
+after `TO` alone is not a type use.
+IEC 61131-3 §6.1.2 and Table 46 provide identifier and timer context. A name
+alone cannot establish a vendor or retentive behaviour. The warning asks the
+engineer to verify the declaration and retention semantics. Ignore comments,
+strings, longer names, qualified members, explicit `#` locals and declarations
+of a symbol named `TONR`. Preserve the existing import mapping when the
+source ecosystem is known. The returned diagnostics and adapter report agree.
+
 `trust-runtime plcopen export` accepts an optional project, optional output
 path, optional export target, and JSON-output selection. An omitted export
 target selects `generic`. The canonical targets are `generic`, `ab`, `siemens`,
@@ -7557,10 +7652,14 @@ text it left as it was.)
 Workspace path normalization trims outer whitespace, removes `.` components,
 uses `/` in returned paths, and rejects an empty non-root path, absolute or
 rooted input, every `..` component, and every component beginning with `.`.
-Source paths additionally end in `.st` case-insensitively. File and tree
-enumeration omit hidden entries, return project-relative `/`-separated paths,
-and sort tree siblings by name. Source enumeration includes only `.st` files
+Source paths additionally end in `.st` or `.pou` case-insensitively (19 §3).
+File and tree enumeration omit hidden entries, return project-relative `/`-separated paths,
+and sort tree siblings by name. Source enumeration includes both source extensions
 and does not follow a path outside the selected root.
+The tree and browse results mark each regular Structured Text file with
+`structured_text: true`. Other entries carry `false`. The web editor
+uses the server's mark for language features, highlighting and navigation.
+Directory source counts use the same test for visible regular files.
 
 Reads decode UTF-8 and admit a file whose exact byte length equals the
 configured limit; one byte over returns `too_large`. The IDE checks a project
@@ -8543,9 +8642,9 @@ when enabled:
   cold initialization first (specification 34 STATE-06).
 - `restart` takes the mode `cold` or `warm`. A new trust-runtime process starts
   `cold` unless it is launched with `--restart warm` (`trust-runtime run` and
-  `trust-runtime play`), so a tool that starts a stopped program with `restart`
-  sends `cold`, the mode of a new process; Devices & Connections does so for a
-  runtime that keeps control after `shutdown` (specification 25 §5.1).
+  `trust-runtime play`). On a runtime that keeps control after `shutdown`,
+  `Start` in Devices & Connections and the controller bar sends `restart` with
+  mode `warm` (specification 25 §5.1 and §6.1).
 - `shutdown` stops the program by the ordinary stop path below and leaves the
   runtime running in the Stopped state on every runtime: the control server, the
   web UI and the other services stay up, `status` reports the state `stopped`,

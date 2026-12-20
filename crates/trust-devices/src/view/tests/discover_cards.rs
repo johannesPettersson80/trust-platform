@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 
 use crate::view::discover::{project_in, RuntimeOrigin, Scan};
 use crate::view::discover_context::{Context, Discover, OriginFacts};
-use crate::view::types::{DiscoverView, Op, Pane, Pill, Tone, UiOp};
+use crate::view::types::{DiscoverView, Emphasis, Op, Pane, Pill, Tone, UiOp};
 use trust_runtime::search::configured::ConfiguredDevice;
 use trust_runtime::search::project_choices::Memory;
 
@@ -94,11 +94,12 @@ fn two_ads_devices() -> Map<String, Value> {
 #[test]
 fn an_ads_card_lists_its_responding_ports_and_hides_without_one() {
     // Specification 25 §2: a TwinCAT card counts its responding ports (old line 345), shows each as a
-    // button in port order (old lines 358-373), and offers `Add to canvas` (old line 407) with the
-    // connection it adds (`connection.ads_add`). An ADS find that no port answered is left out (old lines
-    // 131-134), and then the ADS source row carries the verification text (old lines 237-241) with the
-    // default ports (`adsDiscoveryPorts.ts`). A wrong implementation keeps the silent find as a card, lists
-    // the ports unsorted, or offers the form `+ Add` instead of the connection.
+    // button in port order (old lines 358-373), and offers `Choose tags`, which opens the tag browser of
+    // the found device directly so that the tags are picked before anything is saved; no connection is
+    // written (`connection.ads_add`). An ADS find that no port answered is left out (old lines 131-134),
+    // and then the ADS source row carries the verification text (old lines 237-241) with the default ports
+    // (`adsDiscoveryPorts.ts`). A wrong implementation keeps the silent find as a card, lists the ports
+    // unsorted, writes the connection before the tags are chosen, or offers the form `+ Add`.
     let answer = two_ads_devices();
     let view = view_with(&answer, &Scan::ThisHost, &cell(), &Context::default());
     assert_eq!(
@@ -122,31 +123,36 @@ fn an_ads_card_lists_its_responding_ports_and_hides_without_one() {
         [("ads_port_851", "851"), ("ads_port_852", "852")],
         "one button per responding port, in port order"
     );
-    let add = &card.actions[0];
+    let choose = &card.actions[0];
     assert_eq!(
-        (add.id.as_str(), add.label.as_str(), add.enabled),
-        ("add_to_canvas", "Add to canvas", true),
-        "the card's action on a device the canvas does not hold (old line 407)"
+        (choose.id.as_str(), choose.label.as_str(), choose.enabled),
+        ("choose_tags", "Choose tags", true),
+        "the card's action on a device the canvas does not hold"
     );
-    let Op::Followed { first, .. } = &add.op else {
-        panic!("the add is followed by the tag browser: {:?}", add.op);
-    };
     assert_eq!(
-        **first,
-        Op::Rust {
-            action: "connection.ads_add".to_owned(),
-            payload: json!({
-                "runtime": "runtime:cell",
-                "label": "PLC-A",
-                "target": {
-                    "ams_net_id": "5.6.7.8.1.1",
-                    "host": "10.0.0.5",
-                    "name": "PLC-A",
-                    "responding_ads_ports": [852, 851]
-                }
-            }),
+        choose.op,
+        Op::Ui {
+            ui: UiOp::Open {
+                pane: Pane::Browse {
+                    request: json!({
+                        "source": {
+                            "runtime": "runtime:cell",
+                            "found": "dev:ads:5.6.7.8.1.1",
+                            "protocol": "ads",
+                            "target": {
+                                "ams_net_id": "5.6.7.8.1.1",
+                                "host": "10.0.0.5",
+                                "name": "PLC-A",
+                                "responding_ads_ports": [852, 851]
+                            }
+                        },
+                        "kind": "symbols",
+                        "trust_server_certificate": false
+                    }),
+                },
+            },
         },
-        "one ADS connection per responding port is added to the owning runtime"
+        "Choose tags opens the found device's tag browser, for every responding port, and writes no connection"
     );
     assert_eq!(
         card.project, None,
@@ -197,10 +203,33 @@ fn an_ads_card_lists_its_responding_ports_and_hides_without_one() {
 }
 
 #[test]
+fn an_ads_find_without_an_owner_explains_why_tags_cannot_be_chosen() {
+    // Specification 25 §2. An originless card must not offer a write into a guessed folder.
+    let answer = two_ads_devices();
+    let ownerless = view_with(&answer, &Scan::ThisHost, &[], &Context::default());
+    let choose = &ownerless.cards[0].actions[0];
+    assert_eq!(
+        (choose.id.as_str(), choose.label.as_str(), choose.enabled),
+        ("choose_tags", "Choose tags", false),
+        "without a runtime to import into, the card cannot choose tags"
+    );
+    assert_eq!(
+        choose.reason.as_deref(),
+        Some("Add a runtime first, so that the device has a runtime to connect through."),
+        "the disabled action keeps its reason"
+    );
+    assert_eq!(
+        choose.emphasis,
+        Emphasis::Quiet,
+        "a disabled action is quiet"
+    );
+}
+
+#[test]
 fn an_ads_card_of_a_device_on_the_canvas_marks_it_and_offers_manage_tags() {
     // Specification 25 §2 (old lines 355-357 and 406): a device whose AMS Net ID a connection on the canvas
     // holds is marked `On canvas` and offers `Manage tags`, which browses the device's own tags. A wrong
-    // implementation marks the device by its address, or keeps `Add to canvas` for it.
+    // implementation marks the device by its address, or keeps `Choose tags` for it.
     let answer = two_ads_devices();
     let on_canvas = ConfiguredDevice::from_connection(
         "ads",
@@ -235,6 +264,7 @@ fn an_ads_card_of_a_device_on_the_canvas_marks_it_and_offers_manage_tags() {
                 pane: Pane::Browse {
                     request: json!({
                         "source": {
+                            "runtime": "runtime:cell",
                             "found": "dev:ads:5.6.7.8.1.1",
                             "protocol": "ads",
                             "target": {

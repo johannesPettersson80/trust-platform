@@ -1,0 +1,249 @@
+# 53. Siemens SCL and the TIA Portal target
+
+## 1. Scope
+
+This increment provides a read-only preview of the source application for
+Siemens migration. Existing IEC and CODESYS language rules and the PLCopen
+migration adapter stay independent. The preview makes no claim about
+generated code, scheduling equivalence, TIA acceptance or an actual device.
+The contract in §§3–4 covers both the host projection and its CLI representation.
+The Siemens-authored dialect and checked export remain planned.
+
+## 2. Qualification
+
+Qualify application generation and Siemens source analysis separately. The
+first reference is one 50 ms periodic task on an S7-1500 in a disposable
+TIA V18 SP1 project with PLCSIM Advanced V5.0. No lab evidence is implied
+by a successful source projection. Distinguish source checks, generated
+artifacts, TIA compilation, simulation and physical measurements.
+
+[Planned architecture](../diagrams/generated/siemens-scl-target.svg)
+
+## 3. Source selection and host boundary
+
+[19 §3](19-project-model.md) and [14 §7.6](14-lsp.md) own source interpretation. One `[project] vendor_profile` selects the effective language of an analysis. `siemens` retains its existing IEC rules and vendor presets. `siemens-scl` is reserved for future opt-in and remains unavailable. Projecting an IEC or CODESYS project to TIA never selects another language. The target inventory is a separate, explicitly supplied file. Local builds, analysis caches, execution and image compatibility are independent of its presence and contents.
+
+The full engineering host projects facts from its checked compiler model. The `trust-tia` crate defines the versioned `Application` contract and has no dependency on another truST crate. Target inventory is a later input. Keep private compiler types, memory offsets, process-local identifiers and the native image layout on the compiler side. The kernel, language server, browser analysis and debugger need no target dependency.
+
+The complete target contract will require the following facts. Section 4 defines the first projection.
+
+| Input | Required information |
+|---|---|
+| Application identity | Contract version, source digests and relative labels, effective semantic rules, relevant libraries and block properties |
+| Execution | Selected resource, ordered tasks and calls, period in integer ns, priority, trigger, background work, declared and effective deployment settings. Preserve the difference between absent and empty overrides |
+| Definitions and state | Stable identities, dependency order constraints, types, declarations, initial values, storage, retention, nested instance paths and actual bindings |
+| Operations | Source-resolved operations and conversions with types, evaluation order, operands, effects and source ranges. Carry only the supported subset. Raw text alone cannot establish equivalence |
+| Target inventory | Version, template identity, CPU, modules, occupied names/numbers, ownership, tag addresses, access mode, IEC check, event properties, partition and transfer boundaries. Record source and observation time for each readback |
+
+Use typed values for distinct units and priority domains. Reject an unknown contract version, missing required identity, contradictory facts or lossy unit conversion. For a known source subset the compiler may traverse its private expression tree, but the target must decide representability before rendering. Preserve original text and source spans for comments and verified pass-through. Never reconstruct meaning from text substitutions.
+
+## 4. Read-only application preview
+
+`trust-runtime siemens plan --project DIR [--target FILE] --json` reads the build's labelled
+Structured Text sources and validated project settings. It checks declarations,
+types and the prepared configuration before native code generation. It neither
+creates build outputs nor emits target code. An unreadable or empty project,
+a bad profile, a source error or an invalid task association fails the request.
+Reject a project containing a Rust crate instead of trying to build it or
+omitting its declarations. Do not select or contact any device.
+
+Without an inventory the machine response has `status: "incomplete"`,
+`issues: ["missing_target"]` and a versioned `application`. Section 7 defines
+the additional schedule findings and the optional JSON inventory. A successful
+preview cannot authorize generation.
+The application schema is `"1"`. Readers reject other versions. It reports:
+
+- The normalized vendor profile (default `iec`), its conversion rules,
+  the build's SHA-256 of labelled source text (44 §5.2), configuration and resource.
+- Program instance names and types in declaration order. Tasks name the entries
+  they actually run, including separately assigned FB instances after program
+  calls, with declared interval in ns, priority and SINGLE source. Represent
+  background work separately without manufacturing a periodic task.
+- Resolved process image bindings including VAR_CONFIG. Each gives the path,
+  area, IEC address, byte and optional bit (IEC §6.5.5, Table 16). Preserve
+  the compiler's leaf order without exposing internal offsets. Each path names
+  the selected member and each declared array subscript, including nonzero
+  lower bounds. For example, `P1.Pairs[2].Left` and `P1.Pairs[2].Right`
+  are distinct leaves. A whole overlapping structure maps its shared backing
+  bytes in wire order, identified by zero-based byte index (`View[%B0]`,
+  `View[%B1]`). These display names do not imply an IEC operand syntax.
+
+For IEC §6.8.2 and Tables 62–63 the source order Zeta, P1, P2 stays in that
+order. The unmodified Siemens v1 example has P1 of Main on Cycle, 50,000,000 ns,
+priority 1. Its Pulse input is %IX0.0 and CountNonZero output is %QX0.0.
+These are declared source facts. The schedule report describes deployment
+settings separately. Body translation and export require later increments.
+
+### 4.1 Checked function block bodies
+
+The additive `application.function_blocks` list describes source-defined
+function blocks in source order. A missing list in an earlier version 1
+report means the bodies were not examined. An empty list means no source
+function blocks were found. Neither state authorizes generation.
+
+Each entry gives a qualified name, project-relative file, source range
+and a `body`. Ranges are half-open UTF-8 byte offsets into the labelled
+source, excluding leading and trailing trivia. Keep the ranges of fields,
+statements and expressions so a later diagnostic can identify the operand.
+Never expose a compiler index, memory address or absolute path as a name.
+
+For the counter subset (IEC 61131-3 §§6.5.6.2, 6.6.3, 7.3 and Table 72),
+`described` means the host can report the following **source** facts.
+
+- Record declared BOOL and DINT inputs, outputs and instance variables in
+  declaration order. They have their type's default initial value and no
+  explicit retention override. Instance variables survive between calls.
+- Resolve each field read and write to the declaration in this FB. Use its
+  spelling even for mixed-case or `#` references. A global with the same
+  spelling cannot stand in for an instance field.
+- Preserve the order of assignments and conditional writes. Record the
+  operands of BOOL AND and NOT and DINT addition in evaluation order.
+  The decimal increment in `Count + 1` has value one in that DINT operation.
+  These operations describe the native source semantics of specification
+  44 §§6.5–6.6. BOOL AND skips the right operand when the left is false.
+  DINT addition faults on integer overflow. These facts do not prove
+  equivalent arithmetic or overflow handling on V18.
+
+For any unrepresented declaration, binding, operation or branch report
+`unsupported` with the reason and offending range instead of a partial
+body. Keep the rest of the preview available. Source errors still fail
+analysis. The schedule assessment stays independent.
+
+### 4.2 Program calls
+
+The additive `application.programs` list describes each source PROGRAM
+type once, in source order. The existing `instances` and `tasks` identify
+the roots and their execution order (IEC 61131-3 §§6.6.3, 6.6.4 and 6.8.2,
+Tables 47 and 63). Each root owns the nested FB state declared by its type.
+The same byte ranges and refusal rules as §4.1 apply. A missing list
+in an older report means programs were not examined.
+
+In the reference program, resolve `Counter` to the declared instance of
+`FB_EdgeCounter`. A call writes the named input `Enable` from `Pulse`
+and executes that instance once. Keep repeated calls as separate statements.
+Keep the following read of `Counter.Count` after the call. Record the
+assignment to `Total` and the DINT comparison `Total > 0` whose BOOL
+result is assigned to `CountNonZero` (IEC §7.3, Tables 71 and 72).
+The BOOL result alone does not determine the operand types. Use the
+checked integer context of 05 §5.2.1. In particular `1 > 0` has no
+DINT operand and cannot be reported as a DINT comparison.
+The reference subset uses named input assignments in source order.
+Report a gap for an unrepresented argument form, an unresolved or unsupported
+callee, or an unrepresented output read. Never substitute a block of the
+same spelling or discard a call. No part of this preview emits SCL.
+
+### 4.3 Shared value in the two-instance control
+
+The application preview distinguishes the reference program's shared
+DINT from each root's private fields (IEC 61131-3 §§6.5.6.2, 6.6.4 and
+6.8.2, Tables 47 and 63). `application.shared_dints` lists the supported
+top-level declarations in source order, with name, file, declaration
+range and initial value. Omit the list when empty. The control uses
+ordinary mutable, unlocated DINTs with default or literal initialization
+and no explicit retention settings. This list is not a global inventory.
+
+Use the compiler-resolved declaration for each program read or write.
+`write_global` and `read_global` name the same declaration across source
+files. A local of the same name stays local. A `#` fallback to a global
+or a reference to unrepresented storage leaves the program unsupported.
+Do not silently rebind or change existing source-language lookup.
+
+Starting from zero, Zeta's Producer writes 7. P1 and P2 each copy the
+shared value into their own `Seen` before calling their own counter.
+The task call list determines the order. Reversing P1 and Zeta changes
+the first value P1 sees to zero (11 §6.8.1). The source preview reports
+these operations without allocating a Siemens DB or proving target execution.
+The text view gives the shared name, type and initial value once, and
+summarizes each described program or FB by its field count and top-level
+statement count. The JSON view retains the individual operations.
+
+## 5. Instance ownership and call order
+
+The preview groups state by definition in `instance_layout` (IEC 61131-3
+§§6.6.3.1, 6.6.4 and 6.8.2, Tables 47 and 63). This view describes
+storage for configured roots and their declared FB fields. It does not
+assign Siemens names, DB numbers or offsets.
+
+For a `described` layout, `definitions` lists each used `function_block`
+before the `program` definitions that use it. Preserve source order within
+each group. Each entry gives the declaration's `name`, `kind` and
+`instances`. Use the configured root order, then field declaration order
+within a root. Include uncalled fields. A repeated call uses the same
+state. Exclude unused types and keep shared globals separate.
+
+For example, P1 and P2 of Main give one program definition with instances
+`P1`, `P2` and one FB_EdgeCounter definition with `P1.Counter`,
+`P2.Counter`. A third root Zeta of Producer can run first. Read
+`application.tasks` for call order and `application.programs` for actual
+calls, including repeated or conditional calls. Never infer calls from
+the storage list or override them with a deployment setting.
+
+If a required definition is missing, ambiguous or unsupported, or ownership
+is ambiguous, report `unsupported` with the affected `field` and `reason`.
+Omit the entire list of definitions in that case. The application facts,
+including any unsupported source ranges, and the separate schedule remain
+available. No layout is evidence of target compatibility.
+
+### 5.1 Process image bit addresses
+
+For each flat IEC input or output bit (IEC §6.5.5, Table 16), the read-only
+preview lists the source `path` and proposed Siemens `address` in
+`bit_mappings`, in binding order. For example, `%IX0.0` maps to `%I0.0`
+and `%QX0.1` to `%Q0.1`. Retain the original IEC address in
+`application.bindings`. Keep the direction, byte and bit. A bit index
+must be 0 through 7. A hierarchical address, marker or wider value has no
+flat bit proposal. The list describes spellings only. It cannot verify
+a module, ownership or a transfer boundary.
+
+For the schedule comparison, accept the original IEC spelling or the
+exact proposed address for the same path. Never remove an address
+component to make a match. If two paths claim the same flat bit in the
+same area, flag both as `overlapping_bit`. Input and output areas are
+distinct even at identical byte and bit numbers. A matching inventory
+cannot clear a source overlap. Report an unverified width or hierarchy
+as `unverified_io_shape` pending independent checks. Keep the existing
+marker and partition diagnostics.
+
+## 7. Scheduling and process images
+
+The host reads the project with the deployment parser (34 §5.1.1). Report
+`deployment` separately from the source, with the resource name, scan in
+nanoseconds and configured task overrides. An absent runtime file gives
+`null`. An absent `resource.tasks` gives `null` and an explicit empty list
+gives `[]`. Preserve a replacement list in order with period, priority,
+trigger and program names. Never rewrite the source task list. The report
+describes configured settings, without claiming a deployed CPU runs them.
+
+IEC 61131-3 §6.8.2 and Table 63 describe task activation. Under specifications
+10 §§4.3–4.7 and 34 §4.4 the resource samples before dispatch, executes ready
+tasks cooperatively by lower priority number, due time and declaration order,
+then publishes outputs. A Siemens cyclic interrupt can preempt other work.
+Do not derive a priority class from a truST priority or infer a partition
+from an OB number. The kernel stays unchanged (44 §16).
+
+Compare one periodic 50,000,000 ns task on a 50,000,000 ns resource scan
+against one 50,000 µs cyclic interrupt. Require the same resource and no
+deployment overrides, SINGLE trigger, background work, separately scheduled
+blocks or competing tasks. Always identify mismatches and missing evidence
+in `schedule.findings` by code and field. Report every failing condition.
+
+The optional target is a separate JSON document, version `"1"`. Use the
+[incomplete example](../../crates/trust-tia/tests/fixtures/pending.json)
+for the field names. A proposed inventory is never a readback. For comparison
+require an observed V18 SP1 template digest, observation time, CPU order
+number `6ES7512-1DM03-0AB0` and configured firmware `V3.0`. Require the
+event's OB number, period, legal priority class confirmed for that CPU,
+phase less than the period, a dedicated linked partition and confirmation
+of input transfer immediately before and output transfer immediately after
+the OB. Each binding must have a unique matching path, address and partition.
+Require exclusive ownership, no additional OB1 caller and no unknown or
+competing effects. A missing field stays unknown. A malformed document,
+unknown version or unknown field is an invalid request.
+
+`schedule.status` is `incompatible` for a known mismatch, `incomplete`
+for missing evidence or a proposal, and `consistent` only when the supplied
+schedule facts agree. The outer report remains incomplete even then.
+An observation is supplied by the file author. No command here verifies its
+provenance, analyzes block bodies, proves timing or admits a plan for export.
+Record first activation separately. Compare the trace, I/O and restart in
+the isolated lab before claiming any Siemens behavior.

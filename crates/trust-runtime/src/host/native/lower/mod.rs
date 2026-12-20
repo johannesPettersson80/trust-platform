@@ -40,6 +40,7 @@ mod text_bytes;
 mod text_selection;
 
 pub(super) use call::{ident as ident_of, parameter, qualified};
+pub(super) use effects::operator;
 pub(super) use prelude::{PRELUDE_IMPORTS, PRELUDE_ITEMS};
 pub(super) use text::{byte_string, unit_string};
 

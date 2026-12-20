@@ -16,6 +16,16 @@ use crate::error::RuntimeError;
 use crate::value::Value;
 
 impl CompiledRuntime {
+    /// Read the clients and message blocks directly, including when a program declares no
+    /// `Comm.Link`. A status read never starts an exchange (specification 11 §6.8.1a).
+    pub(crate) fn industrial_links(&self) -> Vec<(Option<String>, crate::runtime::LinkReading)> {
+        self.s7
+            .fleet_links()
+            .chain(self.enip.fleet_links())
+            .chain(self.enip_messages.fleet_links())
+            .collect()
+    }
+
     /// The global `name` names, as a protocol client binds a point to it; none for a name that
     /// names no global.
     #[must_use]

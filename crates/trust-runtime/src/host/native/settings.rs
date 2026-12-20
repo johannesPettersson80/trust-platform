@@ -2,16 +2,18 @@
 //! debug`, which chooses the image it compiles into (specification 44 §13.2), `[build]
 //! embed_source`, whether the image holds the sources' text (§5.3), `[signing] key`, the
 //! key a deployed image is signed with (§5.11), and `[project] vendor_profile`, which chooses the
-//! conversion rules the program is compiled with (specification 07 §2.10).
+//! language rules the program is compiled under and so its conversion rules (specification 07
+//! §2.10).
 
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::Deserialize;
+use trust_hir::{Dialect, VENDOR_PROFILES};
 
 use super::NativeError;
 use crate::bundle_builder::PROJECT_SETTINGS_FILES;
-use crate::stdlib::conversions::{ConversionProfile, VENDOR_PROFILES};
+use crate::stdlib::conversions::ConversionProfile;
 
 /// The part of the settings file this reads; every other section and key is the language server's.
 /// Each setting's description is the hover of the key in the file, after the language server's
@@ -100,25 +102,28 @@ pub fn debug_hooks(root: &Path) -> Result<bool, NativeError> {
     Ok(settings_file(root)?.build.debug.unwrap_or(true))
 }
 
-/// The conversion rules the project in folder `root` is compiled with (specification 07 §2.10): the
-/// CODESYS rules for its `[project] vendor_profile` `codesys`, `beckhoff` or `twincat`, the IEC rules
-/// for `iec`, `siemens`, `mitsubishi` or `gxworks3`, and without a settings file, a
-/// `vendor_profile` or with an empty one. Names compare without regard to case or the white space
-/// around them.
+/// The language rules the project in folder `root` is analyzed and compiled under (specification
+/// 14 §7.6, specification 07 §2.10): the CODESYS rules for its `[project] vendor_profile`
+/// `codesys`, `beckhoff` or `twincat`, the IEC rules for `iec`, `siemens`, `mitsubishi` or
+/// `gxworks3`, and without a settings file, a `vendor_profile` or with an empty one. Names compare
+/// without regard to case or the white space around them.
 ///
 /// # Errors
 ///
 /// [`NativeError::Settings`] when the settings file cannot be read or is not TOML, and for a
 /// `vendor_profile` that is no vendor profile, with the file and the names it may take, so that a
-/// misspelled profile never builds the program with other conversion rules.
-pub fn conversion_profile(root: &Path) -> Result<ConversionProfile, NativeError> {
-    let Some(name) = settings_file(root)?.project.vendor_profile else {
-        return Ok(ConversionProfile::Iec);
-    };
-    if name.trim().is_empty() {
-        return Ok(ConversionProfile::Iec);
-    }
-    ConversionProfile::from_vendor_profile(&name).ok_or_else(|| {
+/// misspelled profile never builds the program under other rules.
+pub fn language_profile(root: &Path) -> Result<Dialect, NativeError> {
+    project_profile(root).map(|(_, language)| language)
+}
+
+// Keep the selected preset: reporting a TwinCAT selection as CODESYS loses its identity.
+pub(super) fn project_profile(root: &Path) -> Result<(String, Dialect), NativeError> {
+    let name = settings_file(root)?
+        .project
+        .vendor_profile
+        .unwrap_or_default();
+    let rules = Dialect::from_vendor_profile(&name).ok_or_else(|| {
         let path = settings_path(root).unwrap_or_else(|| root.join(PROJECT_SETTINGS_FILES[0]));
         NativeError::Settings(format!(
             "{}: unknown vendor_profile '{}' (supported: {})",
@@ -126,7 +131,26 @@ pub fn conversion_profile(root: &Path) -> Result<ConversionProfile, NativeError>
             name.trim(),
             VENDOR_PROFILES.join(", ")
         ))
-    })
+    })?;
+    let name = name.trim();
+    Ok((
+        if name.is_empty() {
+            rules.name().into()
+        } else {
+            name.to_ascii_lowercase()
+        },
+        rules,
+    ))
+}
+
+/// The conversion rules the project in folder `root` is compiled with: those of its language
+/// rules, [`language_profile`].
+///
+/// # Errors
+///
+/// Those of [`language_profile`].
+pub fn conversion_profile(root: &Path) -> Result<ConversionProfile, NativeError> {
+    language_profile(root).map(ConversionProfile::from)
 }
 
 /// Whether the image of the project in folder `root` holds its sources' text: its `[build]
@@ -325,17 +349,62 @@ mod tests {
     }
 
     #[test]
-    fn each_vendor_profile_selects_matching_conversion_and_language_rules() {
-        // Specification 14 and specification 07 §2.10: one `vendor_profile` selects both rule
-        // sets, and the build derives the language rules from the conversion rules it reads.
-        // Catches a profile name that converts as CODESYS and checks as IEC, or the reverse.
-        for name in crate::stdlib::conversions::VENDOR_PROFILES {
-            let conversions = ConversionProfile::from_vendor_profile(name).expect(name);
+    fn vendor_profile_names_resolve_once() {
+        // Specification 07 §2.10 and 14 §7.6: one `vendor_profile` selects the language rules
+        // and the conversion rules follow from them. By the table of §2.10, `codesys`, `beckhoff`
+        // and `twincat` select the CODESYS rules and `iec`, `siemens`, `mitsubishi` and
+        // `gxworks3` the IEC rules, in any case and with white space around them. The project
+        // setting, a `trust-harness` `load` name and the conversion lookup answer alike; only an
+        // empty name differs: an empty setting is IEC, an empty `load` name selects nothing.
+        // Catches a second table that disagrees with the first (a project analyzed under the
+        // CODESYS rules and converted under the IEC ones), an alias lost from one reader, a name
+        // listed without an answer here, and an empty `load` name taken as IEC.
+        let cases = [
+            ("codesys", Dialect::Codesys, ConversionProfile::Codesys),
+            (" Beckhoff ", Dialect::Codesys, ConversionProfile::Codesys),
+            ("TWINCAT", Dialect::Codesys, ConversionProfile::Codesys),
+            ("iec", Dialect::Iec, ConversionProfile::Iec),
+            ("Siemens", Dialect::Iec, ConversionProfile::Iec),
+            ("mitsubishi", Dialect::Iec, ConversionProfile::Iec),
+            ("GXWorks3 ", Dialect::Iec, ConversionProfile::Iec),
+        ];
+        for (name, language, conversions) in cases {
+            let settings = format!("[project]\nvendor_profile = \"{name}\"\n");
+            let root = project(&format!("resolve-{}", name.trim()), Some(&settings));
+            assert_eq!(language_profile(&root).expect(name), language, "{name}");
             assert_eq!(
-                Some(crate::harness::dialect_of(conversions)),
-                trust_hir::Dialect::from_vendor_profile(name),
+                conversion_profile(&root).expect(name),
+                conversions,
                 "{name}"
             );
+            assert_eq!(Dialect::from_profile_name(name), Some(language), "{name}");
+            assert_eq!(
+                ConversionProfile::from_vendor_profile(name),
+                Some(conversions),
+                "{name}"
+            );
+            assert_eq!(ConversionProfile::from(language), conversions, "{name}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+        for listed in VENDOR_PROFILES {
+            assert!(
+                cases
+                    .iter()
+                    .any(|(name, ..)| name.trim().eq_ignore_ascii_case(listed)),
+                "{listed}"
+            );
+        }
+        for empty in ["", "  "] {
+            assert_eq!(Dialect::from_vendor_profile(empty), Some(Dialect::Iec));
+            assert_eq!(Dialect::from_profile_name(empty), None);
+            assert_eq!(ConversionProfile::from_vendor_profile(empty), None);
+        }
+        assert_eq!(Dialect::from_vendor_profile("codesis"), None);
+        assert_eq!(ConversionProfile::from_vendor_profile("codesis"), None);
+        for language in [Dialect::Iec, Dialect::Codesys] {
+            let saved = ConversionProfile::from(language).name();
+            assert_eq!(saved, language.name());
+            assert_eq!(Dialect::from_profile_name(saved), Some(language));
         }
     }
 

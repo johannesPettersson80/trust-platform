@@ -316,6 +316,10 @@ This file tracks implementation decisions made where PLCopen profiles or source 
 - Decision:
   - The public profile identity is `trust-st-complete-v1`, limited to the
     documented ST, data-type, project-model, and CODESYS metadata subset.
+  - Within each configuration or resource, emit tasks in declaration order
+    and program instances in declaration order. The importer keeps their XML
+    order (specification 22). Sorting either list by name could change the
+    first scan after a round trip (specification 18 §3).
   - Imported project sources are written under `src/`; a data-type-only import
     writes `src/plcopen_data_types.st`.
   - FBD, LD, SFC, and unknown executable bodies fail closed with the documented

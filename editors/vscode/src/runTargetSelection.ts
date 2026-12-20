@@ -1,14 +1,16 @@
 import * as vscode from "vscode";
 
+import { controllerModel } from "./controllerBar";
 import { projectRequest } from "./projectRequest";
 import { runtimeLifecycleService } from "./runtimeLifecycle";
-import { setSelectedRuntimeId } from "./selectedRuntime";
+import { getSelectedRuntimeId, setSelectedRuntimeId } from "./selectedRuntime";
 import { toModelSnapshot } from "./trustHomeModel";
 
 /** What selecting a target does, as the language server answers it (`trust-lsp.runTargets`, action `select`). */
 interface Selecting {
   /** It is another target than the one the runtime settings are on. */
   readonly changesTarget: boolean;
+  readonly endSessionId?: string | null;
   /** `online` at `endpoint` (empty for the project's own runtime), `simulate`, or `keep`. */
   readonly settings: "online" | "simulate" | "keep";
   readonly endpoint: string;
@@ -25,9 +27,16 @@ interface Selecting {
  * session that does not end keeps the previous target selected.
  */
 export async function selectRunTarget(id: string, endpoint?: string): Promise<boolean> {
+  const storedId = getSelectedRuntimeId();
+  const current = controllerModel.current();
+  const view = current?.selectionId === storedId ? current : undefined;
+  const snapshot = await runtimeLifecycleService.snapshot();
   const answer = await projectRequest<Selecting>("trust-lsp.runTargets", {
     action: "select",
-    snapshot: toModelSnapshot(await runtimeLifecycleService.snapshot()),
+    previousId: view?.targets.selected.id ?? storedId,
+    previousEndpoint: view?.target.endpoint,
+    sessionId: snapshot.sessionId,
+    snapshot: toModelSnapshot(snapshot),
     id,
     endpoint,
   });
@@ -35,9 +44,11 @@ export async function selectRunTarget(id: string, endpoint?: string): Promise<bo
     void vscode.window.showWarningMessage(`The target stays as it was: ${answer.error}`);
     return false;
   }
+  if (storedId !== getSelectedRuntimeId()) return false;
   if (answer.changesTarget) {
-    if (runtimeLifecycleService.getStructuredTextSession()) {
-      const ended = await runtimeLifecycleService.stopRuntime();
+    if (answer.endSessionId) {
+      const ended = await runtimeLifecycleService.stopSessionById(answer.endSessionId);
+      if (storedId !== getSelectedRuntimeId()) return false;
       if (!ended.ok) {
         void vscode.window.showWarningMessage(`The target stays as it was: ${ended.failure.message}`);
         return false;

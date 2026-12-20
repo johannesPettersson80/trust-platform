@@ -5,12 +5,14 @@ export function RemoveBrickActions({
   description,
   onRemove,
   children,
+  canRemove = true,
   busy = false,
 }: {
   identity: string;
   description: string;
   onRemove: () => void;
   children: React.ReactNode;
+  canRemove?: boolean;
   busy?: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -23,6 +25,7 @@ export function RemoveBrickActions({
     requestAnimationFrame(() => removeButton.current?.focus());
   };
 
+  if (!canRemove) return <>{children}</>;
   if (confirming) {
     return (
       <>

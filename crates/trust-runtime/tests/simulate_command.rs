@@ -6,6 +6,9 @@
 
 mod simulator_support;
 
+#[path = "simulate_command/io_publication.rs"]
+mod io_publication;
+
 use std::path::PathBuf;
 
 use serde_json::json;

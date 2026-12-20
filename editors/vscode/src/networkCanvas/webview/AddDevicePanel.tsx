@@ -12,6 +12,7 @@ interface Props {
   schema?: CommSchemaResponse;
   applyResult?: CommApplyResponse;
   reachable: boolean;
+  canSave?: boolean;
   setupMessage?: string;
   target?: { id: string; name: string };
   preselectProtocol?: string;
@@ -67,7 +68,7 @@ function valuesWithPrefill(
   return values;
 }
 
-export function AddDevicePanel({ schema, applyResult, reachable, setupMessage, target, preselectProtocol, preselectParams, post, onValidationStale, onClose, onSaved, busy = false }: Props) {
+export function AddDevicePanel({ schema, applyResult, reachable, canSave = true, setupMessage, target, preselectProtocol, preselectParams, post, onValidationStale, onClose, onSaved, busy = false }: Props) {
   const protocols = useMemo(() => schema?.protocols ?? [], [schema]);
   const [protocolId, setProtocolId] = useState<string>(preselectProtocol ?? "");
   const [values, setValues] = useState<Record<string, string>>({});
@@ -77,7 +78,8 @@ export function AddDevicePanel({ schema, applyResult, reachable, setupMessage, t
   );
   const lastInitializedKey = useRef<string>("");
 
-  const protocol = protocols.find((p) => p.id === protocolId);
+  const [withdrawn, setWithdrawn] = useState(false);
+  const protocol = withdrawn ? undefined : protocols.find((p) => p.id === protocolId);
   const applyResultSignature = useMemo(
     () =>
       applyResult
@@ -95,18 +97,13 @@ export function AddDevicePanel({ schema, applyResult, reachable, setupMessage, t
     () => new Set()
   );
 
-  // Pick the dropped protocol (or the first available) when a schema arrives.
-  useEffect(() => {
-    if (protocols.length > 0 && !protocols.some((p) => p.id === protocolId)) {
-      const wanted = protocols.find((p) => p.id === preselectProtocol);
-      setProtocolId((wanted ?? protocols[0]).id);
-    }
-  }, [protocols, protocolId, preselectProtocol]);
-
   // Reset field values only when the selected protocol or prefill changes. The schema/meta stream can
   // refresh while the drawer is open; that must not wipe fields the user is actively editing.
   useEffect(() => {
     if (!protocol) {
+      // Once a loaded form loses its protocol, reopen it explicitly. A
+      // subsequent refresh must not rebind the user's entries.
+      if (lastInitializedKey.current) setWithdrawn(true);
       return;
     }
     const initKey = `${protocol.id}\n${preselectParamsKey}`;
@@ -189,20 +186,20 @@ export function AddDevicePanel({ schema, applyResult, reachable, setupMessage, t
       : undefined;
 
   return (
-    <aside className="trust-inspector" style={PANEL_STYLE} aria-label="Add device">
+    <aside className="trust-inspector" style={PANEL_STYLE} aria-label="Add device" data-form-runtime-id={target?.id}>
       <header className="trust-inspector__header">
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="trust-inspector__eyebrow">Devices & Connections / Add device or connection</div>
           <div className="trust-inspector__title">{protocol ? `Add ${protocol.title}` : "Add device"}</div>
-          {target?.name && <div className="trust-inspector__eyebrow" style={{ marginTop: 2 }}>on {target.name}</div>}
+          {target?.name && <div className="trust-inspector__eyebrow" style={{ marginTop: 2, overflowWrap: "anywhere" }}>on {target.name}</div>}
         </div>
         <button onClick={onClose} aria-label="Close" style={iconBtn}>✕</button>
       </header>
 
       <div className="trust-section trust-section--grow" style={{ paddingBottom: 18 }}>
-        {protocols.length === 0 ? (
-          <p className="trust-empty">
-            {setupMessage ?? "Device catalog unavailable (needs a newer trust-runtime)."}
+        {(protocolId && !protocol) || protocols.length === 0 ? (
+          <p className="trust-empty" role="status">
+            {setupMessage ?? "This connection is no longer available on this runtime."} Close the form and reopen the connection on the intended runtime.
           </p>
         ) : (
           <>
@@ -213,6 +210,7 @@ export function AddDevicePanel({ schema, applyResult, reachable, setupMessage, t
                 value={protocolId}
                 onChange={(e) => setProtocolId(e.target.value)}
               >
+                {!protocol && <option value={protocolId}>Choose a supported protocol</option>}
                 {protocols.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.title}
@@ -251,9 +249,9 @@ export function AddDevicePanel({ schema, applyResult, reachable, setupMessage, t
         </div>
       )}
 
-      {protocols.length > 0 && (
+      {protocol && (
         <footer className="trust-section" style={{ display: "flex", flexWrap: "wrap", gap: 8, borderBottom: "none", borderTop: `1px solid ${t.border}`, background: t.surface }}>
-          <button disabled={busy} onClick={() => submit("commSave")} className="trust-button trust-button--primary" style={{ flex: 1 }}>Save</button>
+          {canSave && <button disabled={busy} onClick={() => submit("commSave")} className="trust-button trust-button--primary" style={{ flex: 1 }}>Save</button>}
           <button onClick={onClose} className="trust-button">Cancel</button>
           {protocol?.supports_test && reachable && (
             <button disabled={busy} onClick={() => submit("commTest")} className="trust-button">Test</button>

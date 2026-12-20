@@ -485,7 +485,7 @@ impl Lowerer<'_, '_> {
         if self.address_width_of(value) == Some(class) || class.holds_every(source) {
             return converted;
         }
-        let cut = self.model.conversions == ConversionProfile::Codesys || source.is_bits();
+        let cut = self.model.conversions() == ConversionProfile::Codesys || source.is_bits();
         match class {
             AddressWidth::Int if cut => format!("lib::address_int_cut(({converted}) as u64)"),
             AddressWidth::UInt if cut => format!("lib::address_bits({converted})"),

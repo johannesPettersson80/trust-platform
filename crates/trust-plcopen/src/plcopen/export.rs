@@ -186,33 +186,13 @@ pub fn export_project_to_xml_with_target(
     }
 
     for config in &mut configurations {
-        config.tasks.sort_by(|left, right| {
-            left.name
-                .to_ascii_lowercase()
-                .cmp(&right.name.to_ascii_lowercase())
-        });
-        config.programs.sort_by(|left, right| {
-            left.instance_name
-                .to_ascii_lowercase()
-                .cmp(&right.instance_name.to_ascii_lowercase())
-        });
+        // Task order breaks scheduling ties. Program order determines the calls within a task.
+        // Keep both lists as declared in each scope (specification 18 §3).
         config.resources.sort_by(|left, right| {
             left.name
                 .to_ascii_lowercase()
                 .cmp(&right.name.to_ascii_lowercase())
         });
-        for resource in &mut config.resources {
-            resource.tasks.sort_by(|left, right| {
-                left.name
-                    .to_ascii_lowercase()
-                    .cmp(&right.name.to_ascii_lowercase())
-            });
-            resource.programs.sort_by(|left, right| {
-                left.instance_name
-                    .to_ascii_lowercase()
-                    .cmp(&right.instance_name.to_ascii_lowercase())
-            });
-        }
     }
     configurations.sort_by(|left, right| {
         left.name

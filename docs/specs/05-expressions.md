@@ -323,6 +323,11 @@ IEC 61131-3 Ed.3 §6.3.3 and Tables 5–9 define literal forms but do not mandat
 
 `#identifier` is accepted as a `NameRef` in expression and statement contexts
 as a documented Siemens SCL compatibility extension.
+In the existing IEC and CODESYS language rules, including the `siemens`
+preset, the prefix leaves name resolution unchanged (IEC §6.5.2.2 and
+[09 §§1.2–1.3](09-semantic-rules.md)). A local declaration wins over
+a same-named global. Without a local, an accessible global can resolve the
+reference. Without either, the reference is undefined (E101).
 
 ### 5.3 Postfix Expressions
 

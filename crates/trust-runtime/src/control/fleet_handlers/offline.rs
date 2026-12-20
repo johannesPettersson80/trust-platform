@@ -50,6 +50,7 @@ pub(super) fn build_project_fleet_topology(project_root: &Path) -> Result<FleetT
         ads_client_config.as_ref(),
         opcua_client_config.as_ref(),
     ));
+    add_industrial_endpoints(project_root, &runtime, &mut endpoints)?;
 
     let mut host = local_host(host_name().as_str(), &settings);
     host.source = Some("config".to_string());
@@ -103,6 +104,48 @@ pub(super) fn build_project_fleet_topology(project_root: &Path) -> Result<FleetT
         ),
         discovered: Vec::new(),
     })
+}
+
+/// Read only enabled, project-local sidecars. Do not copy point tables or quote parser
+/// diagnostics containing the original TOML into a topology answer.
+fn add_industrial_endpoints(
+    project: &Path,
+    runtime: &RuntimeConfig,
+    endpoints: &mut Vec<FleetEndpoint>,
+) -> Result<(), String> {
+    let read = |path: &Path, label: &str| {
+        let path = project_sidecar_path(project, path, label)?;
+        fs::read_to_string(path)
+            .map_err(|error| format!("cannot read {label} configuration: {error}"))
+    };
+    if runtime.s7.enabled {
+        let text = read(&runtime.s7.config_path, "S7")?;
+        let config = crate::s7::parse_s7_toml(&text).map_err(|_| "invalid S7 configuration")?;
+        for connection in config.connections {
+            endpoints.push(super::industrial::configured(
+                &runtime.resource_name,
+                "s7",
+                &connection.name,
+                &connection.host,
+                connection.port,
+            )?);
+        }
+    }
+    if runtime.enip.enabled {
+        let text = read(&runtime.enip.config_path, "EtherNet/IP")?;
+        let config =
+            crate::enip::parse_enip_toml(&text).map_err(|_| "invalid EtherNet/IP configuration")?;
+        for connection in config.connections {
+            endpoints.push(super::industrial::configured(
+                &runtime.resource_name,
+                "enip",
+                &connection.name,
+                &connection.host,
+                connection.port,
+            )?);
+        }
+    }
+    Ok(())
 }
 
 fn load_project_io_drivers(project_root: &Path) -> Result<Vec<IoDriverConfig>, String> {
@@ -521,28 +564,9 @@ fn offline_topology_links(
                 Some("runtime.cloud link preference".to_string()),
             )
         });
-    let shared_links = io_drivers.iter().enumerate().filter_map(|(index, driver)| {
-        let protocol = super::protocol_from_driver_name(driver.name.as_str());
-        if protocol != "mqtt" {
-            return None;
-        }
-        let broker = super::driver_endpoint_address(&driver.params)?;
-        Some(fleet_link(
-            super::endpoint_instance_id(runtime_id, protocol.as_str(), index),
-            super::shared_mqtt_id(broker.as_str()),
-            protocol,
-            "publish_subscribe",
-            "publish_subscribe",
-            false,
-            "configured_policy".to_string(),
-            super::bool_param(&driver.params, "tls"),
-            Some("MQTT broker referenced by io.toml".to_string()),
-        ))
-    });
-
     mesh_links
         .chain(cloud_links)
-        .chain(shared_links)
+        .chain(super::mqtt_links(runtime_id, io_drivers, &[]))
         .chain(super::driver_target_links(runtime_id, io_drivers, &[]))
         .chain(ads_client_links(runtime_id, ads_client_config, None))
         .chain(opcua_client_links(runtime_id, opcua_client_config, None))

@@ -1,6 +1,5 @@
 use crate::harness::build::lower_application_with;
 use crate::harness::{lower_application, CompileSession, SourceFile};
-use crate::stdlib::conversions::ConversionProfile;
 use crate::RuntimeBuilder;
 use trust_hir::{Type, TypeId};
 
@@ -16,7 +15,7 @@ fn codesys_runtime(files: &[(&str, &str)]) -> RuntimeBuilder {
     lower_application_with(
         &source_files(files),
         files.len() > 1,
-        ConversionProfile::Codesys,
+        trust_hir::Dialect::Codesys,
     )
     .and_then(|lowered| lowered.construct(&[]))
     .map(|(builder, _)| builder)

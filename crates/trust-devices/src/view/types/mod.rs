@@ -204,7 +204,7 @@ pub enum Op {
         ui: UiOp,
     },
     /// An op whose success is followed by another op: the webview performs `first`, and runs `then`
-    /// only when the final reply to `first` is `ok` (specification 25 §2, `Add to canvas`). The view chooses
+    /// only when the final reply to `first` is `ok`. The view chooses
     /// the follow-up; a failed `first` runs nothing.
     Followed {
         /// The op that is performed first.

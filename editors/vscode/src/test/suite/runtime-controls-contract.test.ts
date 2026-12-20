@@ -1,7 +1,10 @@
 import * as assert from "assert";
 import * as fs from "fs";
 import * as path from "path";
+import * as vscode from "vscode";
 
+import { harness as lifecycleHarness } from "./runtime-lifecycle-observation.test";
+import { projectRequest } from "../../projectRequest";
 import type { SelectedRuntime } from "../../trustHomeModel";
 import {
   runtimeNodeControlLayout,
@@ -22,6 +25,7 @@ import type { ControllerBar, ControllerControl } from "../../controllerBar";
 type MenuItem = { command?: string; when?: string; group?: string };
 type Pkg = {
   contributes?: {
+    breakpoints?: Array<{ language: string }>;
     commands?: Array<{ command?: string }>;
     menus?: { "editor/title"?: MenuItem[] };
     viewsContainers?: { activitybar?: Array<{ id?: string }> };
@@ -43,11 +47,41 @@ function loadSource(file: string): string {
   return fs.readFileSync(path.join(extensionRoot(), "src", file), "utf8");
 }
 
+/** The simulator tests exercise the real language server. Only editor notifications and
+ * the DAP transport are local to the harness. Never change the user's configured target. */
+async function simulatorHarness() {
+  const extension = vscode.extensions.getExtension("trust-platform.trust-lsp");
+  assert.ok(extension);
+  await extension.activate();
+  // Wait for command registration before sending a DAP notification. The lifecycle transport
+  // deliberately does not wait for server startup in a production window.
+  const ready = await projectRequest("trust-lsp.runTargets", {
+    action: "simulatorLifecycle",
+    state: {},
+    event: { kind: "clearFailure" },
+  });
+  assert.ok(ready.ok, "the running language server must answer simulatorLifecycle");
+  const h = lifecycleHarness();
+  h.service.setRuntimeMode = async () => {};
+  return h;
+}
+
 // The targets, the selected target with its one action, the managed runtimes with their states, the outcome of a managed
 // Start or Stop and the managed logs are the language server's answers (`trust-lsp.runTargets`), proven by the Rust tests in
 // crates/trust-lsp/src/handlers/commands/run_targets/ (selection_tests.rs, managed_tests.rs, connect_tests.rs). These tests
 // prove what the extension does with the answers.
 suite("truST sidebar — selected target", () => {
+  test("the editor accepts Structured Text breakpoints after attach with default settings (§6.1)", () => {
+    // Declaring the debugger alone leaves the gutter and F9 inactive before DAP sees a request.
+    const extension = vscode.extensions.getExtension("trust-platform.trust-lsp");
+    assert.ok(extension, "VS Code loaded the truST extension manifest");
+    const manifest = extension.packageJSON as Pkg;
+    assert.ok(
+      manifest.contributes?.breakpoints?.some((entry) => entry.language === "structured-text"),
+      "VS Code must allow ST breakpoints without debug.allowBreakpointsEverywhere"
+    );
+  });
+
   // Catches an attach session opened before the runtime and its token were checked.
   test("remote Connect is checked by the language server before an attach session opens", () => {
     const source = loadSource("runtimeLifecycle.ts");
@@ -203,22 +237,31 @@ suite("truST sidebar — control surface contract", () => {
     );
   });
 
-  test("stopping a runtime emits a fresh lifecycle refresh after the session is gone", () => {
-    const source = loadSource("runtimeLifecycle.ts");
-    const stopBody = source.slice(
-      source.indexOf("async stopRuntime("),
-      source.indexOf("private async startOnlineRuntime(")
-    );
-    assert.ok(
-      stopBody.includes("catch (err)") &&
-        stopBody.includes("await this.waitForSessionGone(SESSION_WAIT_TIMEOUT_MS)") &&
-        stopBody.includes('return this.markStopped("Runtime stopped.");'),
-      "Stop must wait for the session to disappear even if the debug stop command throws Canceled"
-    );
-    assert.ok(
-      /private markStopped\(message: string\): RuntimeLifecycleResult \{\s*if \(!this\.getStructuredTextSession\(\)\) this\.ioStates\.clear\(\);\s*this\.starting = false;\s*this\.failure = undefined;\s*this\.emitChanged\(\);\s*return \{ ok: true, message \};\s*\}/.test(source),
-      "successful Stop must emit after the debug session is gone so the passive status bar cannot stay stuck on Running"
-    );
+  test("stopping a runtime emits a fresh lifecycle refresh after the session is gone", async function () {
+    this.timeout(30000);
+    const h = await simulatorHarness();
+    try {
+      const session = h.start("owned");
+      await h.idle();
+      assert.strictEqual(h.service.getSimulatorSession(), session);
+      const refreshed: Array<string | undefined> = [];
+      const subscription = h.service.onDidChange(() => refreshed.push(h.service.getSimulatorSession()?.id));
+      const stopped: unknown[] = [];
+      h.debug.stopDebugging = async (target: typeof session) => {
+        stopped.push(target);
+        h.end(target);
+        throw new vscode.CancellationError();
+      };
+      const answer = await h.service.stopSimulatorSession(session.id);
+      await h.idle();
+      subscription.dispose();
+      assert.deepStrictEqual(stopped, [session], "the captured launch reached VS Code exactly once");
+      assert.ok(answer.ok, "the termination event wins over the command cancellation");
+      assert.ok(refreshed.length > 0, "the passive status bar received a lifecycle update");
+      assert.strictEqual(refreshed[refreshed.length - 1], undefined, "the last update no longer reports a running session");
+    } finally {
+      h.dispose();
+    }
   });
 
   test("the status bar does not pretend a simulator target exists before a project exists", () => {
@@ -385,7 +428,7 @@ suite("truST sidebar — control surface contract", () => {
   test("Start compiles first and does not launch after a failed Compile", () => {
     const source = loadSource("trustHomeView.ts");
     const start = source.slice(
-      source.indexOf("private async startSimulator()"),
+      source.indexOf("private async startSimulator("),
       source.indexOf("private async applyChanges(")
     );
     const compileIndex = start.indexOf("CHECK_PROGRAM_COMMAND");
@@ -423,89 +466,111 @@ suite("truST sidebar — control surface contract", () => {
     );
   });
 
-  test("simulator Start treats a failed I/O probe as a failed launch", () => {
-    const source = loadSource("runtimeLifecycle.ts");
-    const startLocal = source.slice(
-      source.indexOf("async startLocalSimulator()"),
-      source.indexOf("async stopRuntime()")
-    );
-    const requestIndex = startLocal.indexOf(
-      "const ioStateResult = await this.requestIoState({ persistFailure: true })"
-    );
-    const failedProbeIndex = startLocal.indexOf("if (!ioStateResult.ok)");
-    const clearFailureIndex = startLocal.indexOf(
-      "this.failure = undefined",
-      failedProbeIndex
-    );
-    assert.ok(requestIndex >= 0, "Start must probe I/O state before claiming the simulator is running");
-    assert.ok(
-      failedProbeIndex > requestIndex,
-      "Start must inspect a failed I/O probe instead of ignoring it"
-    );
-    assert.ok(
-      startLocal.includes("this.failure = ioStateResult.failure") &&
-        startLocal.includes("return ioStateResult"),
-      "a failed I/O probe must remain a visible Start failure"
-    );
-    assert.ok(
-      failedProbeIndex < clearFailureIndex,
-      "Start must not clear failure before handling a failed I/O probe"
-    );
-    assert.ok(
-      startLocal.includes("waitForSessionStillPresent") &&
-        startLocal.includes("await classifyStartSessionEnded()"),
-      "a debug session that immediately terminates must not be reported as a successful Start"
-    );
-    assert.ok(
-      !source.includes("Simulator stopped during startup"),
-      "the language server names the failure of a session that ends during Start (specification 25 §5.10)"
-    );
-    assert.ok(
-      startLocal.includes("waitForStructuredTextSessionOrCommand(") &&
-        source.includes("SIMULATOR_LAUNCH_TIMEOUT_MS = 15_000") &&
-        !source.includes("DEBUG_START_COMMAND_TIMEOUT_MS"),
-      "Start must use one Windows-safe deadline that observes both the command and the real debug session"
-    );
-    const launchObserver = source.slice(
-      source.indexOf("private async waitForStructuredTextSessionOrCommand("),
-      source.indexOf("private async waitForSessionGone(")
-    );
-    assert.ok(
-      launchObserver.includes("this.getStructuredTextSession()") &&
-        launchObserver.includes("commandOutcome.current") &&
-        launchObserver.indexOf("this.getStructuredTextSession()") <
-          launchObserver.indexOf("const outcome = commandOutcome.current"),
-      "an observed simulator session must win even while VS Code's command promise is still settling"
-    );
-    assert.ok(
-      source.includes("IO_STATE_REQUEST_TIMEOUT_MS = 5_000") &&
-        source.includes("I/O state request timed out") &&
-        requestIndex >= 0,
-      "the startup I/O acceptance probe must have its own bounded timeout"
-    );
+  test("simulator Start probes only its launch and preserves the failed I/O probe", async function () {
+    this.timeout(30000);
+    const h = await simulatorHarness();
+    try {
+      const probes: string[] = [];
+      h.commands.set("trust-lsp.debug.start", (_program, marker) => {
+        assert.ok(marker, "Start supplied its correlation id");
+        h.start("unrelated", "launch", "different-marker");
+        const launch = h.start("owned", "launch", marker);
+        h.start("focused", "attach");
+        // The three event-driven background requests have already been sent. Only the acceptance
+        // probe must see this failure, even though another session now has focus.
+        launch.customRequest = async () => {
+          probes.push(launch.id);
+          throw new Error("permission denied");
+        };
+        // VS Code already announced the launch. Waiting for the command promise would hang.
+        return new Promise<boolean>(() => {});
+      });
+      const result = await h.service.startLocalSimulator();
+      await h.idle();
+      assert.deepStrictEqual(probes, ["owned"], "the acceptance probe used the launch despite the focused attachment");
+      assert.strictEqual(result.ok, false, "Start cannot succeed with a refused probe");
+      assert.strictEqual(result.failure.kind, "request_failed");
+      assert.strictEqual(result.failure.message, "I/O state request failed: permission denied");
+      assert.strictEqual(h.service.lifecycleFailure()?.message, result.failure.message, "the bar keeps the failure");
+    } finally {
+      h.dispose();
+    }
   });
 
-  test("background I/O refresh failures do not persist as sidebar start failures", () => {
+  test("a launch that ends during the settling window is a failed Start", async function () {
+    this.timeout(30000);
+    const h = await simulatorHarness();
+    try {
+      let answered = false;
+      h.commands.set("trust-lsp.debug.start", async (_program, marker) => {
+        const session = h.start("short-lived", "launch", marker);
+        session.customRequest = async () => {
+          answered = true;
+          // Terminate after the probe succeeds, well inside the 2.5 s settling period (§5.10).
+          setTimeout(() => h.end(session), 100);
+          return {};
+        };
+        return true;
+      });
+      const result = await h.service.startLocalSimulator();
+      await h.idle();
+      assert.ok(answered, "the launch first answered its I/O probe");
+      assert.strictEqual(result.ok, false);
+      assert.strictEqual(result.failure.kind, "failed_spawn");
+      assert.strictEqual(result.failure.message, "Simulator stopped during startup. Check the runtime port or target settings.");
+      assert.strictEqual(h.service.lifecycleFailure()?.message, result.failure.message);
+      assert.strictEqual(h.service.getSimulatorSession(), undefined);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  test("background I/O refresh failures do not persist as sidebar Start failures", async function () {
+    this.timeout(30000);
+    const h = await simulatorHarness();
+    try {
+      const session = h.start("background");
+      session.customRequest = async () => { throw new Error("socket hang up"); };
+      await h.idle();
+      const answer = await h.service.requestIoState();
+      assert.strictEqual(answer.ok, false);
+      assert.strictEqual(answer.failure.kind, "connection_lost");
+      assert.strictEqual(h.service.lifecycleFailure(), undefined, "a background read must not impersonate a Start");
+    } finally {
+      h.dispose();
+    }
+  });
+
+  test("the Windows launch, settling and I/O deadlines stay independent", () => {
     const source = loadSource("runtimeLifecycle.ts");
-    const requestBody = source.slice(
-      source.indexOf("async requestIoState("),
-      source.indexOf("async startLocalSimulator()")
-    );
-    assert.ok(
-      requestBody.includes(
-        "options: { readonly persistFailure?: boolean; readonly afterScan?: number } = {}"
-      ),
-      "I/O refresh must distinguish background polling from the Start acceptance probe"
-    );
-    assert.ok(
-      requestBody.includes("if (options.persistFailure)") &&
-        requestBody.includes("this.failure = ioFailure"),
-      "only the Start acceptance probe may persist an I/O failure into the sidebar lifecycle state"
-    );
-    assert.ok(
-      source.includes("this.requestIoState({ persistFailure: true })"),
-      "Start must still persist a failed I/O probe so startup cannot fake a running state"
-    );
+    assert.ok(source.includes("SIMULATOR_LAUNCH_TIMEOUT_MS = 15_000"));
+    assert.match(source, /timedOut: Date\.now\(\) - startedAt >= SIMULATOR_LAUNCH_TIMEOUT_MS/);
+    assert.ok(source.includes("installing: !!install"), "Rust must know when the install owns the clock");
+    assert.ok(!source.includes("DEBUG_START_COMMAND_TIMEOUT_MS"), "no shorter timeout for the Start command");
+    assert.ok(source.includes("SESSION_START_STABILITY_MS = 2500"));
+    assert.ok(source.includes("await delay(SESSION_START_STABILITY_MS)"));
+    assert.ok(source.includes("IO_STATE_REQUEST_TIMEOUT_MS = 5_000"));
+    assert.ok(!source.includes("Simulator stopped during startup"), "Rust owns the startup failure wording");
+  });
+
+  test("a silent I/O acceptance probe ends Start with the bounded timeout failure", async function () {
+    this.timeout(30000);
+    const h = await simulatorHarness();
+    try {
+      h.commands.set("trust-lsp.debug.start", async (_program, marker) => {
+        const session = h.start("silent", "launch", marker);
+        session.customRequest = () => new Promise<never>(() => {});
+        return true;
+      });
+      const result = await h.service.startLocalSimulator();
+      await h.idle();
+      assert.strictEqual(result.ok, false);
+      assert.strictEqual(result.failure.kind, "connection_lost");
+      assert.match(result.failure.detail, /I\/O state request timed out/);
+      assert.strictEqual(h.service.lifecycleFailure()?.kind, "connection_lost");
+    } finally {
+      h.dispose();
+    }
   });
 
   test("a failed Start reaches the bar's rules, which show it while the Simulator stays stopped", () => {
@@ -523,7 +588,7 @@ suite("truST sidebar — control surface contract", () => {
         bar.includes('.next-line[data-tone="faulted"] { color: var(--trust-danger); }'),
       "the reason of a red state is drawn in red"
     );
-    const start = view.slice(view.indexOf("private async startSimulator()"), view.indexOf("private async applyChanges("));
+    const start = view.slice(view.indexOf("private async startSimulator("), view.indexOf("private async applyChanges("));
     assert.ok(
       start.includes("await runtimeLifecycleService.startLocalSimulator();") &&
         !view.includes("withSidebarActionTimeout") &&
@@ -532,7 +597,7 @@ suite("truST sidebar — control surface contract", () => {
       "sidebar Start must await the authoritative runtime lifecycle, with no shorter timeout of its own"
     );
     assert.ok(
-      /this\.controlMessage = undefined;\s*await this\.render\(\);\s*this\.show\(await performControl\(/.test(view),
+      /this\.controlMessage = undefined;\s*void this\.render\(\);\s*this\.show\(await performControl\(/.test(view),
       "a control clears the last control's message before it runs, so a stale failure cannot stay"
     );
   });
@@ -653,28 +718,27 @@ suite("truST sidebar — control surface contract", () => {
     );
   });
 
-  test("stopRuntime is idempotent (a disappeared session after Stop is success, not a warning)", () => {
-    const source = loadSource("runtimeLifecycle.ts");
-    assert.ok(
-      source.includes("waitForSessionGone"),
-      "stop must verify success by the session actually going away"
-    );
-    // Without a session the language server answers what Stop does; stopping an already-stopped runtime is a success
-    // that changes nothing (selection_tests.rs, stop_without_a_session).
-    assert.ok(
-      source.includes('action: "stop"') && source.includes("return this.markStopped(answer.message);"),
-      "stopping an already-stopped runtime must be a no-op success, as the language server answers it"
-    );
-    // The old bug: returning the 'No active Structured Text debug session.' failure from a Stop.
-    const stopBody = source.slice(
-      source.indexOf("async stopRuntime("),
-      source.indexOf("private async startOnlineRuntime(")
-    );
-    assert.ok(
-      stopBody.length > 0 &&
-        !stopBody.includes("No active Structured Text debug session."),
-      "stopRuntime must not treat a gone session as the 'No active … session' failure"
-    );
+  test("stopRuntime is idempotent after the session and its I/O have gone", async function () {
+    this.timeout(30000);
+    const h = await simulatorHarness();
+    try {
+      const session = h.start("stopping");
+      await h.idle();
+      h.send(session, 5);
+      assert.strictEqual(h.service.lastIoState.scan, 5);
+      h.debug.stopDebugging = async (target: typeof session) => h.end(target);
+      assert.ok((await h.service.stopRuntime()).ok);
+      await h.idle();
+      assert.strictEqual(h.service.lastIoState.scan, undefined);
+      h.service.snapshot = async () => ({ status: { runtimeMode: "simulate", runtimeState: "stopped" } });
+      const again = await h.service.stopRuntime();
+      await h.idle();
+      assert.strictEqual(again.ok, true, "a missing session is already stopped");
+      assert.strictEqual(again.message, "Runtime already stopped.");
+      assert.strictEqual(h.service.lifecycleFailure(), undefined);
+    } finally {
+      h.dispose();
+    }
   });
 
   test("managed Stop disconnects Live Values even when fleet stop omits the endpoint", () => {

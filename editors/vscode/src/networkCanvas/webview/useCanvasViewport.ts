@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef } from "react";
-import type { Edge, Node } from "@xyflow/react";
+import type { Edge, FitViewOptions, Node } from "@xyflow/react";
+import { wireBounds } from "./layout";
 
 interface CanvasStateStore {
   getState(): unknown;
@@ -12,10 +13,10 @@ interface CanvasViewportOptions {
   nextEdges: Edge[];
   setNodes: React.Dispatch<React.SetStateAction<Node[]>>;
   setEdges: React.Dispatch<React.SetStateAction<Edge[]>>;
-  fitView(options: { padding: number; duration: number; maxZoom?: number }): Promise<boolean>;
+  fitView(options: FitViewOptions): Promise<boolean>;
+  hasBanner: boolean;
   focusTargetId: string | undefined;
   clearFocusTarget(): void;
-  editSlotsVisible: boolean;
   editMode: boolean;
   activeDrawerWidth: number;
   discoveryOpen: boolean;
@@ -30,6 +31,15 @@ interface CanvasViewportOptions {
   stateStore: CanvasStateStore;
 }
 
+// Leave space for the banner and bottom controls without shrinking a busy
+// fleet by a fixed fraction of the available editor width.
+export function canvasFitOptions(nodeCount: number, hasBanner: boolean): FitViewOptions {
+  return {
+    includeHiddenNodes: true,
+    padding: nodeCount <= 8 ? 0.2 : { x: "22px", top: hasBanner ? "74px" : "22px", bottom: "48px" },
+  };
+}
+
 /** Owns viewport fitting and persisted manual positions; graph-domain state stays in the canvas app. */
 export function useCanvasViewport(options: CanvasViewportOptions) {
   const {
@@ -38,10 +48,10 @@ export function useCanvasViewport(options: CanvasViewportOptions) {
     nextEdges,
     setNodes,
     setEdges,
-    fitView,
+    fitView: fit,
+    hasBanner,
     focusTargetId,
     clearFocusTarget,
-    editSlotsVisible,
     editMode,
     activeDrawerWidth,
     discoveryOpen,
@@ -55,6 +65,8 @@ export function useCanvasViewport(options: CanvasViewportOptions) {
     builtNodeCount,
     stateStore,
   } = options;
+  const fitView = useCallback((options: FitViewOptions) =>
+    fit({ ...options, ...canvasFitOptions(builtNodeCount, hasBanner) }), [builtNodeCount, fit, hasBanner]);
   const fitSignature = useRef("");
   const flowWrapRef = useRef<HTMLDivElement>(null);
   const nodeCount = useRef(0);
@@ -62,57 +74,57 @@ export function useCanvasViewport(options: CanvasViewportOptions) {
     ((stateStore.getState() as { positions?: Record<string, { x: number; y: number }> } | undefined)
       ?.positions) ?? {}
   );
-  const layoutMode = useRef(editSlotsVisible);
-
-  // Live refreshes must retain manual top-level positions. Edit mode deliberately reflows all other
-  // nodes because the temporary add slots change the host geometry.
+  // Keep only manual moves across refreshes. An added runtime can widen a host, so
+  // untouched neighbours and the wire channel must follow the new layout.
   useEffect(() => {
-    const modeChanged = layoutMode.current !== editSlotsVisible;
-    layoutMode.current = editSlotsVisible;
     setNodes((previous) => {
-      const previousPositions = new Map(previous.map((node) => [node.id, node.position]));
+      const dragging = new Map(previous.filter((node) => node.dragging).map((node) => [node.id, node.position]));
       return nextNodes.map((node) => {
         if (node.parentId) {
           return node;
         }
-        const position = modeChanged
-          ? positions.current[node.id] ?? node.position
-          : previousPositions.get(node.id) ?? positions.current[node.id] ?? node.position;
-        return { ...node, position };
+        const position = dragging.get(node.id) ?? positions.current[node.id];
+        return position ? { ...node, position } : node;
       });
     });
     setEdges(nextEdges);
-  }, [editSlotsVisible, nextEdges, nextNodes, setEdges, setNodes]);
+  }, [nextEdges, nextNodes, setEdges, setNodes]);
 
+  // Include the owning runtime when focusing a device. Zooming the entire
+  // fleet here made the selected device smaller as the inspector opened.
+  const selected = nodes.find((node) => node.id === focusTargetId);
+  const focusId = selected?.type === "endpoint" ? selected.parentId ?? selected.id : selected?.id;
   useEffect(() => {
-    if (!focusTargetId || !nodes.some((node) => node.id === focusTargetId)) {
+    if (!focusId) {
       return;
     }
     const timers = [0, 120, 360].map((delay) =>
-      setTimeout(() => void fitView({ duration: 220, padding: 0.2, maxZoom: 1.2 }), delay)
+      setTimeout(() => void fitView({ nodes: [{ id: focusId }], duration: 220, maxZoom: 1.2 }), delay)
     );
     const clearTimer = setTimeout(clearFocusTarget, 420);
     return () => {
       timers.forEach(clearTimeout);
       clearTimeout(clearTimer);
     };
-  }, [clearFocusTarget, fitView, focusTargetId, nodes]);
+  }, [clearFocusTarget, fitView, focusTargetId, focusId]);
 
-  // Node identity, rather than live values, controls structural refits so polling cannot yank the view.
+  // Node identity, card size and wire extent control refits. Value updates must neither
+  // restart the fit nor cancel it while React Flow measures the new frames.
+  const signature = JSON.stringify([
+    nodes.map((node) => node.id),
+    nextNodes.map((node) => [node.position.x, node.position.y, node.style?.width, node.style?.height]),
+    wireBounds(nextNodes, nextEdges)?.position.y,
+  ]);
   useEffect(() => {
     nodeCount.current = nodes.length;
-    const signature = nodes.map((node) => node.id).sort().join("|");
-    if (signature && signature !== fitSignature.current) {
-      fitSignature.current = signature;
-      if (focusTargetId) {
-        return;
-      }
-      const timers = [0, 140, 420].map((delay) =>
-        setTimeout(() => void fitView({ padding: 0.2, duration: 220 }), delay)
-      );
-      return () => timers.forEach(clearTimeout);
-    }
-  }, [fitView, focusTargetId, nodes]);
+    if (signature === fitSignature.current) return;
+    fitSignature.current = signature;
+    if (focusTargetId || nodeCount.current === 0) return;
+    const timers = [0, 140, 420].map((delay) =>
+      setTimeout(() => void fitView({ duration: 220 }), delay)
+    );
+    return () => timers.forEach(clearTimeout);
+  }, [fitView, focusTargetId, signature, nodes.length]);
 
   useEffect(() => {
     const element = flowWrapRef.current;
@@ -123,7 +135,7 @@ export function useCanvasViewport(options: CanvasViewportOptions) {
     const observer = new ResizeObserver(() => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
-        if (nodeCount.current > 0) void fitView({ padding: 0.2, duration: 200 });
+        if (nodeCount.current > 0) void fitView({ duration: 200 });
       }, 140);
     });
     observer.observe(element);
@@ -138,7 +150,7 @@ export function useCanvasViewport(options: CanvasViewportOptions) {
     const refit = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
-        if (nodeCount.current > 0) void fitView({ padding: 0.2, duration: 220 });
+        if (nodeCount.current > 0) void fitView({ duration: 220 });
       }, 120);
     };
     const onVisibility = () => {
@@ -170,7 +182,7 @@ export function useCanvasViewport(options: CanvasViewportOptions) {
     };
     const id = window.setInterval(() => {
       if (nodeCount.current > 0 && !nodesAreVisible()) {
-        void fitView({ padding: 0.2, duration: 220 });
+        void fitView({ duration: 220 });
       }
     }, 900);
     return () => window.clearInterval(id);
@@ -180,7 +192,7 @@ export function useCanvasViewport(options: CanvasViewportOptions) {
   useEffect(() => {
     if (previousEditMode.current === editMode) return;
     previousEditMode.current = editMode;
-    const timer = setTimeout(() => void fitView({ padding: 0.2, duration: 300 }), 70);
+    const timer = setTimeout(() => void fitView({ duration: 300 }), 70);
     return () => clearTimeout(timer);
   }, [editMode, fitView]);
 
@@ -188,20 +200,20 @@ export function useCanvasViewport(options: CanvasViewportOptions) {
   useEffect(() => {
     if (previousDrawerWidth.current === activeDrawerWidth) return;
     previousDrawerWidth.current = activeDrawerWidth;
-    const timer = setTimeout(() => void fitView({ padding: 0.2, duration: 320 }), 80);
+    const timer = setTimeout(() => void fitView({ duration: 320 }), 80);
     return () => clearTimeout(timer);
   }, [activeDrawerWidth, fitView]);
 
   useEffect(() => {
     if (!discoveryOpen || nodeCount.current === 0) return;
-    const timer = setTimeout(() => void fitView({ padding: 0.2, duration: 220 }), 120);
+    const timer = setTimeout(() => void fitView({ duration: 220 }), 120);
     return () => clearTimeout(timer);
   }, [discoveryOpen, discoveryProgressCount, discoveryResultCount, discoveryScanning, fitView]);
 
   useEffect(() => {
     if (nodeCount.current === 0) return;
     const timers = [140, 460].map((delay) =>
-      setTimeout(() => void fitView({ padding: 0.2, duration: 240 }), delay)
+      setTimeout(() => void fitView({ duration: 240 }), delay)
     );
     return () => timers.forEach(clearTimeout);
   }, [applyResultSignature, browseLoading, browseOpen, browseTreeSize, builtNodeCount, fitView]);

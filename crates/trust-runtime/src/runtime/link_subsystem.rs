@@ -148,17 +148,21 @@ fn socket_reading(link: SocketLink) -> LinkReading {
     }
 }
 
-/// An S7 connection's link (specification 51 §9): its state, its latest error and its `Detail`.
-fn s7_reading(link: &S7LinkStatus) -> LinkReading {
-    let state = match link.state {
+/// The same S7 state for a program's link and for a fleet report (specification 51 §9).
+pub(super) fn s7_state(state: S7LinkKind) -> LinkState {
+    match state {
         S7LinkKind::Connecting => LinkState::Connecting,
         S7LinkKind::Connected => LinkState::Connected,
         S7LinkKind::Degraded => LinkState::Degraded,
         S7LinkKind::Failed => LinkState::Failed,
-    };
+    }
+}
+
+/// An S7 connection's link (specification 51 §9): its state, its latest error and its `Detail`.
+fn s7_reading(link: &S7LinkStatus) -> LinkReading {
     LinkReading {
         name: link.link.clone(),
-        state,
+        state: s7_state(link.state),
         error: link.last_error.clone(),
         response_ms: 0,
         detail: Some(link.detail.clone()).filter(|detail| !detail.is_empty()),

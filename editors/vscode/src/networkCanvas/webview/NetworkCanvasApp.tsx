@@ -18,10 +18,10 @@ import { useSocketDrawerRoutes, useSocketDrawers } from "./useSocketDrawers";
 import { useCanvasHostState } from "./useCanvasHostState";
 import { useDiscoverActions, useDiscoverPaneLifecycle } from "./useDiscoverPane";
 import type { DeviceDraft } from "./discoverPaneModel";
-import type { AddSlotRequest } from "./editMode";
 import { applyFilter, filterReport, protocolsInGraph } from "./filter";
 import type { CommApplyResponse } from "../../communication/schemaForm";
-import { LOCAL_RUNTIME_NODE_ID } from "./types";
+import type { AddSlotRequest } from "./types";
+import { DevicePreview, useDeviceSearch } from "./DevicePreview";
 import { CanvasToolbar } from "./CanvasToolbar";
 import { CanvasGraphShell } from "./CanvasGraphShell";
 import { useFormRequests } from "./formRequests";
@@ -64,12 +64,12 @@ const vscode: VsCodeApi =
 function Canvas() {
   const post = useCallback((message: unknown) => vscode.postMessage(message), []);
   const formRequests = useFormRequests(post);
+  const search = useDeviceSearch(post);
   const equipment = useEquipmentConnections(post);
   const {
     open: discoverOpen,
     show: openDiscoverPane,
     close: closeDiscoverPane,
-    toggle: toggleDiscoverPane,
     scanning: discoverScanning,
     progress: discoverProgress,
     results: discoverResults,
@@ -83,8 +83,11 @@ function Canvas() {
   const [editMode, setEditMode] = useState(false);
   const [addSlot, setAddSlot] = useState<
     | {
-        kind: "device" | "setup" | "runtime-scaffold" | "host";
+        kind: "device" | "setup" | "runtime" | "host";
         targetId?: string;
+        computerId?: string;
+        computerAddress?: string;
+        discovery?: { endpoint: string; name: string };
       }
     | undefined
   >(undefined);
@@ -224,7 +227,7 @@ function Canvas() {
     (message: unknown) => handlePlantMessage(message) || handleSocketMessage(message),
     [handlePlantMessage, handleSocketMessage],
   );
-  const { graph, schema, reachable, setupMessage, discoveredAds, addGroups } = useCanvasHostState({
+  const { graph, discoveredAds } = useCanvasHostState({
     handleDiscoveryMessage,
     handleBrowseMessage,
     handleMessage: handleFeatureMessage,
@@ -233,12 +236,20 @@ function Canvas() {
     onApplyResult: setApplyResult,
   });
 
+  // Bind both the banner and inspector clicks to the graph React actually drew.
+  const postFromGraph = useCallback((message: unknown) => {
+    const type = (message as { type?: string } | null)?.type;
+    formRequests.post(type === "action" || type === "runtimeDisconnect"
+      ? { ...(message as object), controlRevision: graph.controlRevision }
+      : message);
+  }, [formRequests.post, graph.controlRevision]);
+
   const focusNode = useCallback(
     (nodeId: string) => {
       post({ type: "focus", nodeId });
-      void fitView({ duration: 500, padding: 0.2, maxZoom: 1.2 });
+      setFocusTargetId(nodeId);
     },
-    [fitView, post]
+    [post]
   );
 
   // §6.1: drop a palette item onto a runtime → that runtime owns the new endpoint.
@@ -312,37 +323,27 @@ function Canvas() {
         return;
       }
       const runtime = runtimeAt(e.clientX, e.clientY);
-      if (!runtime) {
+      const owner = runtime && graph.addOptions?.[runtime.id];
+      if (!runtime || !owner?.menu) {
         return; // only runtimes own endpoints (§6.1 drop target decides ownership)
       }
       clearApplyResult();
       setSelectedId(undefined); // add-flow and read-only inspector are mutually exclusive
       setDraft({
         runtimeId: runtime.id,
-        runtimeName: String((runtime.data as { label?: string }).label ?? "runtime"),
+        runtimeName: owner.destination,
         protocol,
       });
     },
-    [runtimeAt, clearApplyResult]
+    [runtimeAt, clearApplyResult, graph.addOptions]
   );
 
-  // §4.2E: right-click a runtime → Add endpoint (opens the inspector setup form).
-  const onNodeContextMenu = useCallback(
-    (e: React.MouseEvent, node: Node) => {
-      if (node.type !== "runtime") {
-        return;
-      }
-      e.preventDefault();
-      clearApplyResult();
-      setSelectedId(undefined); // add-flow and read-only inspector are mutually exclusive
-      setDraft({
-        runtimeId: node.id,
-        runtimeName: String((node.data as { label?: string }).label ?? "runtime"),
-        protocol: schema?.protocols[0]?.id ?? "",
-      });
-    },
-    [schema, clearApplyResult]
-  );
+  // Context menus and Edit use the very same destination, with no default protocol.
+  const onNodeContextMenu = (event: React.MouseEvent, node: Node) => {
+    if (node.type !== "runtime" || !graph.addOptions?.[node.id]?.menu) return;
+    event.preventDefault();
+    editModeValue.onPickSlot({ add: "device", targetId: node.id });
+  };
 
   useEffect(() => {
     setApplyResultLocallyStale(false);
@@ -420,7 +421,7 @@ function Canvas() {
       const node = Array.from(
         document.querySelectorAll<HTMLElement>(".react-flow__node")
       ).find((candidate) => candidate.getAttribute("data-id") === keyboardFocusTargetId);
-      const target = node ?? document.querySelector<HTMLElement>("[data-canvas-add]");
+      const target = node ?? document.querySelector<HTMLElement>("[data-search-devices]");
       if (target) {
         target.focus();
         setKeyboardFocusTargetId(undefined);
@@ -442,47 +443,26 @@ function Canvas() {
       return undefined;
     }
     const n = built.nodes.find((node) => node.id === selectedId);
-    return n ? { id: n.id, type: n.type, data: n.data as Record<string, unknown> } : undefined;
+    if (!n) return undefined;
+    const parents: string[] = [];
+    let cursor = n;
+    while (cursor.parentId) {
+      const current = built.nodes.find((node) => node.id === cursor.parentId);
+      if (!current) break;
+      parents.unshift(String(current.data.label ?? current.id));
+      cursor = current;
+    }
+    return { id: n.id, type: n.type, data: n.data, owner: parents.join(" › ") };
   }, [selectedId, built.nodes]);
   const socketDrawerRoutes = useSocketDrawerRoutes(socketDrawers, selectedNode?.id);
-  const toolbarAddTarget = useMemo(() => {
-    const selectedRuntime = selectedId
-      ? built.nodes.find((node) => node.id === selectedId && node.type === "runtime")
-      : undefined;
-    return (
-      selectedRuntime ??
-      built.nodes.find((node) => node.id === LOCAL_RUNTIME_NODE_ID && node.type === "runtime") ??
-      built.nodes.find((node) => node.type === "runtime")
-    );
-  }, [built.nodes, selectedId]);
-  const selectedOwningRuntime = useMemo(() => {
-    const selected = selectedId ? built.nodes.find((node) => node.id === selectedId) : undefined;
-    if (!selected) {
-      return toolbarAddTarget;
-    }
-    if (selected.type === "runtime") {
-      return selected;
-    }
-    return (
-      (selected.parentId
-        ? built.nodes.find((node) => node.id === selected.parentId && node.type === "runtime")
-        : undefined) ?? toolbarAddTarget
-    );
-  }, [built.nodes, selectedId, toolbarAddTarget]);
-  const openAddPicker = useCallback(() => {
-    if (!toolbarAddTarget) {
-      return;
-    }
-    setFilterOpen(false);
-    closeDiscoverPane();
-    plantDraftOriginRef.current = { selectedId };
+  const showToolbarTask = () => {
+    closeBrowse();
+    equipment.setVisible(false);
+    setAddSlot(undefined);
     setSelectedId(undefined);
     setDraft(undefined);
-    setEditMode(false);
     clearApplyResult();
-    setAddSlot({ kind: "device", targetId: toolbarAddTarget.id });
-  }, [toolbarAddTarget, clearApplyResult, selectedId, closeDiscoverPane]);
-
+  };
   const toggleHidden = useCallback((protocol: string) => {
     setHidden((prev) => {
       const next = new Set(prev);
@@ -514,15 +494,14 @@ function Canvas() {
 
   const {
     origins: discoverOrigins,
-    protocols: discoverProtocols,
     add: onDiscoverAdd,
+    open: openDiscoveredDevice,
     isOnCanvas: isDiscoveredDeviceOnCanvas,
     disabledReason: discoveredDisabledReason,
     adopt: onDiscoverAdopt,
   } = useDiscoverActions({
     nodes: built.nodes,
     discoveredAds,
-    schema,
     post,
     openBrowse,
     clearApplyResult,
@@ -531,21 +510,28 @@ function Canvas() {
     setDraft,
     setEditMode,
   });
+  const sourceId = browseTags?.source?.connection;
+  const browseRuntimeId = sourceId
+    ? built.nodes.find((node) => node.id === sourceId)?.parentId
+    : browseTags?.source?.runtimeId;
+  const browseOwner = browseRuntimeId ? graph.addOptions?.[browseRuntimeId] : undefined;
+  useEffect(() => {
+    if (sourceId && !browseOwner?.connections[sourceId]) closeBrowse();
+  }, [sourceId, browseOwner, closeBrowse]);
   const onEditBrowseCredentials = useCallback(() => {
-    if (!browseTags) {
+    if (!browseTags || !browseRuntimeId || !browseOwner) {
       return;
     }
     clearApplyResult();
     closeBrowse();
     setSelectedId(undefined);
-    const runtime = selectedOwningRuntime;
     setDraft({
-      runtimeId: runtime?.id ?? "",
-      runtimeName: String((runtime?.data as { label?: string } | undefined)?.label ?? "runtime"),
+      runtimeId: browseRuntimeId,
+      runtimeName: browseOwner.destination,
       protocol: browseTags.protocol,
       prefillParams: browseTags.target,
     });
-  }, [browseTags, clearApplyResult, closeBrowse, selectedOwningRuntime]);
+  }, [browseTags, clearApplyResult, closeBrowse, browseRuntimeId, browseOwner]);
 
   const visibleFaults = visibleFaultsForValidationState(
     graph.faults,
@@ -558,6 +544,8 @@ function Canvas() {
       onPickSlot: (slot: AddSlotRequest) => {
         setFilterOpen(false);
         closeDiscoverPane();
+        equipment.setVisible(false);
+        closeBrowse();
         if (slot.add === "device") {
           plantDraftOriginRef.current = { selectedId };
         }
@@ -567,14 +555,16 @@ function Canvas() {
         if (slot.add === "device") {
           setAddSlot({ kind: "device", targetId: slot.targetId });
         } else if (slot.add === "runtime") {
-          // The host runtime slot opens the gated "Set up runtime…" chooser (§0.6.0), not a raw add.
-          setAddSlot({ kind: "setup", targetId: slot.targetId });
-        } else {
-          setAddSlot({ kind: "host" });
+          setAddSlot({ kind: "runtime", targetId: slot.targetId, computerId: slot.computerId });
+        } else if (slot.add === "setup") {
+          setAddSlot({ kind: "setup" });
+        } else if (slot.add === "browse") {
+          const endpoint = built.nodes.find((node) => node.id === slot.targetId);
+          if (endpoint) onBrowse(endpoint);
         }
       },
     }),
-    [editMode, clearApplyResult, selectedId, closeDiscoverPane]
+    [editMode, clearApplyResult, selectedId, closeDiscoverPane, closeBrowse, equipment.setVisible, built.nodes, onBrowse]
   );
 
   const drawerRoutes: CanvasDrawerRoutes = { ...socketDrawerRoutes };
@@ -586,25 +576,20 @@ function Canvas() {
       onBrowse: () => equipment.setVisible(false),
     };
   }
-  if (addSlot?.kind === "device") {
+  const options = addSlot?.targetId ? graph.addOptions?.[addSlot.targetId] : undefined;
+  // Match the exact frame that exposed this slot across topology refreshes.
+  const slotHost = addSlot?.kind === "runtime"
+    ? graph.hosts.find(host => host.id === addSlot.targetId && host.computerId === addSlot.computerId)
+    : undefined;
+  useEffect(() => {
+    if (addSlot?.kind === "device" && !options?.menu) setAddSlot(undefined);
+    if (addSlot?.kind === "runtime" && !slotHost) setAddSlot(undefined);
+  }, [addSlot, options, slotHost]);
+  if (addSlot?.kind === "device" && addSlot.targetId && options?.menu) {
     drawerRoutes.addConnection = {
-      groups: addGroups,
-      target: {
-        id: addSlot.targetId ?? "",
-        name: String((built.nodes.find((node) => node.id === addSlot.targetId)?.data as { label?: string } | undefined)?.label ?? "runtime"),
-      },
-      plantOption: {
-        eligible:
-          (built.nodes.find((node) => node.id === addSlot.targetId)?.data as
-            | { plantSimulationSupported?: boolean }
-            | undefined)?.plantSimulationSupported === true,
-        disabledReason:
-          (built.nodes.find((node) => node.id === addSlot.targetId)?.data as
-            | { plantSimulationSupported?: boolean }
-            | undefined)?.plantSimulationSupported === true
-            ? undefined
-            : "This runtime does not advertise simulated-plant support.",
-      },
+      groups: options.groups,
+      target: { id: addSlot.targetId, name: options.destination },
+      plantOption: { eligible: options.plant },
       onBeginPlantDrag: () => {
         const id = `plant-drag-${++plantDragSequence.current}`;
         activePlantDragIdRef.current = id;
@@ -619,10 +604,9 @@ function Canvas() {
         setPlantDropTargetId(undefined);
       },
       onChoosePlant: () => {
-        const runtime = built.nodes.find((node) => node.id === addSlot.targetId);
         const next = createPlantDraft({
           id: addSlot.targetId ?? "",
-          name: String((runtime?.data as { label?: string } | undefined)?.label ?? "runtime"),
+          name: options.destination,
         });
         clearApplyResult();
         setDraft(undefined);
@@ -632,20 +616,14 @@ function Canvas() {
         setAddSlot(undefined);
       },
       onChoose: (protocol) => {
-        const runtime = built.nodes.find((node) => node.id === addSlot.targetId);
         clearApplyResult();
         setSelectedId(undefined);
         setDraft({
           runtimeId: addSlot.targetId ?? "",
-          runtimeName: String((runtime?.data as { label?: string } | undefined)?.label ?? "runtime"),
+          runtimeName: options.destination,
           protocol,
         });
         setAddSlot(undefined);
-      },
-      onDiscover: () => {
-        clearApplyResult();
-        setAddSlot(undefined);
-        openDiscoverPane();
       },
       onClose: () => {
         clearApplyResult();
@@ -656,16 +634,31 @@ function Canvas() {
   if (addSlot?.kind === "setup") {
     drawerRoutes.setupRuntime = {
       onConnect: () => setAddSlot({ kind: "host" }),
-      onRunLocal: () => setAddSlot({ kind: "runtime-scaffold", targetId: addSlot.targetId }),
-      // The install over SSH asks in VS Code's own dialogs, so the wizard closes (specification 25 §5.2).
       onInstall: () => {
-        post({ type: "installOverSsh" });
         setAddSlot(undefined);
+        post({ type: "addComputer" });
+      },
+      onChip: () => {
+        setAddSlot(undefined);
+        post({ type: "installChip" });
       },
       onClose: () => setAddSlot(undefined),
     };
   }
-  if (addSlot?.kind === "runtime-scaffold") {
+  if (slotHost?.computerId) {
+    const { computerId, computerAddress, hostname } = slotHost;
+    drawerRoutes.setupRuntime = {
+      host: hostname,
+      onConnect: () => setAddSlot({ kind: "host", computerId, computerAddress }),
+      onInstall: () => {
+        setAddSlot(undefined);
+        setEditMode(false);
+        post({ type: "installHostRuntime", computerId });
+      },
+      onClose: () => setAddSlot(undefined),
+    };
+  }
+  if (slotHost?.localSetup) {
     drawerRoutes.addRuntime = {
       post,
       onClose: () => {
@@ -677,6 +670,9 @@ function Canvas() {
   if (addSlot?.kind === "host") {
     drawerRoutes.addHost = {
       post,
+      computerId: addSlot.computerId,
+      computerAddress: addSlot.computerAddress,
+      discovery: addSlot.discovery,
       onSaved: () => setEditMode(false),
       onClose: () => {
         clearApplyResult();
@@ -690,7 +686,7 @@ function Canvas() {
   if (discoverOpen) {
     drawerRoutes.discover = {
       origins: discoverOrigins,
-      discoverProtocols,
+      protocolsByOrigin: graph.discoveryProtocols ?? {},
       scanning: discoverScanning,
       progress: discoverProgress,
       results: discoverResults,
@@ -705,11 +701,15 @@ function Canvas() {
     };
   }
   if (draft) {
+    const choices = graph.addOptions?.[draft.runtimeId];
+    const visible = choices?.groups.flatMap((group) => group.entries.map((entry) => entry.protocol));
+    const catalog = choices?.menu ? choices.schema : undefined;
     drawerRoutes.addDevice = {
-      schema,
+      schema: catalog && { ...catalog, protocols: catalog.protocols.filter(p => visible?.includes(p.id)) },
       applyResult,
-      reachable,
-      setupMessage,
+      reachable: choices?.reachable === true,
+      canSave: choices?.can_save === true,
+      setupMessage: graph.editUnavailable?.[draft.runtimeId],
       target: { id: draft.runtimeId, name: draft.runtimeName },
       preselectProtocol: draft.protocol,
       preselectParams: draft.prefillParams,
@@ -797,31 +797,36 @@ function Canvas() {
       },
     };
   }
-  if (selectedNode && !draft && !plantDraft) {
+  if (selectedNode && !draft && !plantDraft && !addSlot && !discoverOpen && !filterOpen && !browseTags) {
     const selectedGraphNode = built.nodes.find((node) => node.id === selectedNode.id);
     const runtime = built.nodes.find((node) => node.id === selectedGraphNode?.parentId);
+    const owner = runtime ? graph.addOptions?.[runtime.id] : undefined;
     const plantEditDraft = selectedGraphNode
       ? plantEditDraftForNode(selectedGraphNode, String(runtime?.data.label ?? "runtime"))
       : undefined;
     drawerRoutes.inspectNode = {
       node: selectedNode,
-      schema,
+      inspectOwner: runtime && !owner?.schema
+        ? () => { setSelectedId(runtime.id); setFocusTargetId(runtime.id); }
+        : undefined,
+      schema: selectedNode.data.project === true ? owner?.schema : undefined,
       params: selectedNode.data.params as Record<string, unknown> | undefined,
-      reachable,
+      reachable: owner?.reachable === true,
+      canSave: owner?.can_save === true,
       applyResult,
-      post: formRequests.post,
+      post: postFromGraph,
       busy: formRequests.busy,
       onFocus: focusNode,
-      onBrowse,
+      onBrowse: owner?.connections[selectedNode.id] ? onBrowse : undefined,
       onTraffic: socketDrawers.onTraffic,
       onDiagnose: socketDrawers.onDiagnose,
-      onConfigurePlant: plantEditDraft
+      onConfigurePlant: plantEditDraft && owner?.plant
         ? () => {
             plantDraftOriginRef.current = { selectedId: selectedNode.id };
             setPlantDraft(plantEditDraft);
           }
         : undefined,
-      onOpenControlStudio: plantEditDraft
+      onOpenControlStudio: plantEditDraft && owner?.plant
         ? withHandoff(controlStudioHandoff(plantEditDraft), post)
         : undefined,
       onClose: () => {
@@ -830,10 +835,11 @@ function Canvas() {
       },
     };
   }
+  const browseLabel = [browseOwner?.destination, browseTags?.label].filter(Boolean).join(" › ");
   if (browseTags?.protocol === "ads") {
     // An ADS PLC's tags are picked per AMS port (main 3abbbb6c3).
     drawerRoutes.adsBrowse = {
-      targetLabel: browseTags.label,
+      targetLabel: browseLabel,
       target: browseTags.target,
       tree: browseTree,
       routeMissing: browseRouteMissing,
@@ -854,7 +860,7 @@ function Canvas() {
     drawerRoutes.browseTags = {
       title: browseTags.title,
       actionLabel: browseTags.actionLabel,
-      targetLabel: browseTags.label,
+      targetLabel: browseLabel,
       protocol: browseTags.protocol,
       target: browseTags.target,
       tree: browseTree,
@@ -884,9 +890,9 @@ function Canvas() {
     setNodes,
     setEdges,
     fitView,
+    hasBanner: Boolean(graph.banner),
     focusTargetId,
     clearFocusTarget,
-    editSlotsVisible,
     editMode,
     activeDrawerWidth: activeDrawerW,
     discoveryOpen: discoverOpen,
@@ -932,40 +938,53 @@ function Canvas() {
         onFocusFault={focusNode}
         filterOpen={filterOpen}
         onToggleFilter={() => {
+          showToolbarTask();
           setFilterOpen((value) => !value);
-          setAddSlot(undefined);
           closeDiscoverPane();
-          clearApplyResult();
         }}
-        addTargetLabel={
-          toolbarAddTarget
-            ? String((toolbarAddTarget.data as { label?: string } | undefined)?.label ?? "runtime")
-            : undefined
-        }
-        addOpen={addSlot?.kind === "device"}
-        onAdd={() => {
-          equipment.setVisible(false);
-          openAddPicker();
-        }}
-        discoverOpen={discoverOpen}
-        onToggleDiscover={() => {
-          toggleDiscoverPane();
+        searching={search.preview?.running === true}
+        onSearchDevices={() => {
+          showToolbarTask();
+          closeDiscoverPane();
+          setEditMode(false);
           setFilterOpen(false);
-          setAddSlot(undefined);
-          clearApplyResult();
+          search.start();
         }}
         editMode={editMode}
         onToggleEdit={() => {
-          setEditMode((value) => {
-            if (value) {
-              setAddSlot(undefined);
-            }
-            return !value;
-          });
+          search.dismiss();
+          showToolbarTask();
+          closeDiscoverPane();
+          setEditMode((value) => !value);
           setFilterOpen(false);
-          clearApplyResult();
         }}
       />
+
+      {search.preview && <DevicePreview
+        preview={search.preview}
+        onDismiss={search.dismiss}
+        onAdvanced={() => {
+          showToolbarTask();
+          search.dismiss();
+          setFilterOpen(false);
+          openDiscoverPane();
+        }}
+        onChoose={(choice, name) => {
+          showToolbarTask();
+          setFilterOpen(false);
+          if (choice.kind === "computer") {
+            post({ type: "addComputer", name, ssh: choice.ssh });
+          } else if (choice.kind === "connect") {
+            setAddSlot({ kind: "host", discovery: { endpoint: choice.endpoint, name } });
+          } else {
+            const owner = graph.addOptions?.[choice.runtimeId];
+            if (owner) openDiscoveredDevice({
+              runtimeId: choice.runtimeId, runtimeName: owner.destination,
+              protocol: choice.candidate.protocol, prefillParams: choice.candidate.params,
+            }, choice.candidate.label);
+          }
+        }}
+      />}
 
       <div style={{ position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "row" }}>
         <CanvasGraphShell
@@ -981,8 +1000,12 @@ function Canvas() {
           onNodeContextMenu={onNodeContextMenu}
           editMode={editModeValue}
           graph={graph}
-          post={post}
+          post={postFromGraph}
           onSelectNode={(node) => {
+            closeBrowse();
+            closeDiscoverPane();
+            setFilterOpen(false);
+            setAddSlot(undefined);
             equipment.setVisible(false);
             clearApplyResult();
             setDraft(undefined); // selection and the add-flow share the right drawer

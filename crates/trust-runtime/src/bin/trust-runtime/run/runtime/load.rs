@@ -17,7 +17,7 @@ fn load_runtime(
                 .unwrap_or_else(|| PathBuf::from("."))
         });
         let sources = load_sources(&runtime_root)?;
-        let profile = trust_runtime::native::conversion_profile(&runtime_root)?;
+        let profile = trust_runtime::native::language_profile(&runtime_root)?;
         let runtime = build_sources(&sources, profile, Some(&runtime_root))?;
         return Ok(LoadedRuntime {
             bundle: None,
@@ -37,7 +37,7 @@ fn load_runtime(
         text: "PROGRAM Main\nEND_PROGRAM\n".to_string(),
     };
     let sources = SourceRegistry::new(vec![bootstrap_source]);
-    let runtime = build_sources(&sources, ConversionProfile::Iec, None)?;
+    let runtime = build_sources(&sources, trust_hir::Dialect::Iec, None)?;
 
     Ok(LoadedRuntime {
         bundle: None,
@@ -102,7 +102,7 @@ fn load_project_program(bundle: RuntimeBundle) -> anyhow::Result<LoadedRuntime> 
     // The project runs with the conversion rules of its `vendor_profile`, which its image was
     // built with and records (docs/specs/07-standard-functions.md 2.10; specification 44
     // §5.2); an unknown profile refuses it.
-    trust_runtime::native::conversion_profile(bundle.root.as_path())?;
+    trust_runtime::native::language_profile(bundle.root.as_path())?;
     // A project runs the program image it was built into for this computer (specification 44
     // §8.8, NX-15).
     let runtime = trust_runtime::CompiledRuntime::load_deployed(
@@ -142,7 +142,7 @@ fn refuse_program_use_of_identify_output(
 /// Rust crate (specification 48 §9).
 fn build_sources(
     sources: &SourceRegistry,
-    profile: ConversionProfile,
+    profile: trust_hir::Dialect,
     project: Option<&Path>,
 ) -> anyhow::Result<trust_runtime::CompiledRuntime> {
     let toolchain = crate::toolchain::build_toolchain()?;
@@ -164,10 +164,10 @@ fn build_sources(
         hooks: true,
     };
     let built = match project {
-        Some(project) => trust_runtime::native::build_project(
+        Some(project) => trust_runtime::native::build_project_with_language(
             project, &files, &[], &options, profile, &toolchain, &work,
         ),
-        None => trust_runtime::native::build_with_conversions(
+        None => trust_runtime::native::build_with_language(
             &files, &[], &options, profile, &toolchain, &work,
         ),
     };

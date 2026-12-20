@@ -2,12 +2,10 @@ import React, { memo, useState } from "react";
 import { Handle, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
 import type { CanvasSummaryRow } from "../fleetModel";
 import { BusNode } from "./BusNode";
-import { useEditMode, type AddSlotRequest } from "./editMode";
-import { protocolBadgeLabel, protocolColor } from "./protocolMeta";
+import { useEditMode } from "./editMode";
+import { protocolColor } from "./protocolMeta";
 import { t, tint } from "./theme";
 import {
-  LOCAL_RUNTIME_NODE_ID,
-  runtimeEmptyMessage,
   type ContainerNodeData,
   type EndpointNodeData,
   type ExternalNodeData,
@@ -33,7 +31,19 @@ const ICONS = {
       <circle cx="6.6" cy="16.5" r="1" fill="currentColor" stroke="none" />
     </svg>
   ),
-  runtime: (
+  simulator: (
+    <svg width="16" height="16" viewBox="0 0 24 24" {...svgProps}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M10 8l6 4-6 4z" />
+    </svg>
+  ),
+  computer: (
+    <svg width="16" height="16" viewBox="0 0 24 24" {...svgProps}>
+      <rect x="3" y="4" width="18" height="13" rx="2" />
+      <path d="M12 17v3M8 20h8" />
+    </svg>
+  ),
+  chip: (
     <svg width="15" height="15" viewBox="0 0 24 24" {...svgProps}>
       <rect x="6.5" y="6.5" width="11" height="11" rx="1.5" />
       <path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3" />
@@ -72,7 +82,7 @@ export function healthColor(health: string): string {
 }
 
 // Ports are invisible plumbing: wires still anchor to their position, but the nub never shows — so a
-// runtime's (rarely used) left/right link ports don't read as dots that connect to nothing. Devices
+// runtime's link ports don't read as dots that connect to nothing. Devices
 // are added via the Edit-mode "+" slots, not by dragging from a handle, so nothing needs a visible port.
 const PORT_STYLE: React.CSSProperties = {
   background: "transparent",
@@ -204,14 +214,12 @@ function HoverCard({ title, rows }: { title: string; rows: Array<[string, string
 
 export const HostNode = memo(({ data }: NodeProps) => {
   const d = data as HostNodeData;
+  const { computerAddress } = d;
   const [hover, setHover] = useState(false);
   return (
     <div
-      aria-label={
-        d.kind === "plant"
-          ? `${d.name}, simulated plant, ${String(d.state ?? d.health)}`
-          : undefined
-      }
+      role="group"
+      aria-label={d.label}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={cardStyle(d.look !== undefined ? d.look === "pending" : isPending(d.health), {
@@ -223,15 +231,35 @@ export const HostNode = memo(({ data }: NodeProps) => {
       <NodeToolbar isVisible={hover} position={Position.Top}>
         <HoverCard title={d.label} rows={serverRows(d.hover)} />
       </NodeToolbar>
-      {/* Title over status: hostname always shows in full; reachability sits on its own row. */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "9px 12px" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 5, padding: "8px 12px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span style={{ flex: "none", display: "flex", color: t.textMuted }}>{ICONS.host}</span>
-          <strong title={d.label} style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 600, color: t.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {d.label}
-          </strong>
+          {/* Keep the name first at its natural width. The platform is on
+              the same line only if it fits, and is always in the tooltip. */}
+          <div
+            title={d.platform ? `${d.label} · ${d.platform}` : d.label}
+            style={{
+              display: "flex", flex: 1, minWidth: 0, flexWrap: "wrap", alignContent: "flex-start",
+              columnGap: 10, height: 18, lineHeight: "18px", whiteSpace: "nowrap", overflow: "hidden",
+            }}
+          >
+            <strong style={{ flex: "1 1 auto", minWidth: 0, fontSize: 13.5, fontWeight: 600, color: t.text, overflow: "hidden", textOverflow: "ellipsis" }}>
+              {d.label}
+            </strong>
+            {computerAddress && d.platform && d.platform !== d.label && (
+              <span style={{ flex: "none", color: t.textMuted, fontSize: 11 }}>{d.platform}</span>
+            )}
+          </div>
         </div>
-        <div style={{ display: "flex" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {(computerAddress || d.platform) && (
+            <span
+              title={computerAddress ?? d.platform}
+              style={{ color: t.textMuted, fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+            >
+              {computerAddress ?? d.platform}
+            </span>
+          )}
           {/* The word and its tone are the server's: an unreachable machine is a warning (amber). */}
           <StatusPill
             health={d.health}
@@ -268,20 +296,13 @@ export const ContainerNode = memo(({ data }: NodeProps) => {
 });
 ContainerNode.displayName = "ContainerNode";
 
-export const RuntimeNode = memo(({ id, data }: NodeProps) => {
+export const RuntimeNode = memo(({ data }: NodeProps) => {
   const d = data as RuntimeNodeData;
   const [hover, setHover] = useState(false);
   const { editMode } = useEditMode();
-  // First-run orientation: a runtime with no devices is otherwise a blank box. The primary path is the
-  // toolbar + Add button; Edit-mode slots remain a topology-placement affordance.
-  // Honesty gate: only assert "no devices" for the local simulator (an unambiguous fresh start) or a
-  // runtime we're actually connected to. A merely-stopped managed/remote runtime may have devices we
-  // just can't see yet (they surface on connect), so we must NOT claim it's empty.
-  const showEmpty =
-    !editMode &&
-    d.endpointCount === 0 &&
-    d.plantCount === 0 &&
-    (id === LOCAL_RUNTIME_NODE_ID || d.health === "connected");
+  // Only the server can say that the runtime is empty. A local draft or
+  // project plant may already occupy its tile area.
+  const showEmpty = d.emptyHint && !editMode && d.endpointCount === 0 && d.plantCount === 0;
   const dropTone =
     d.plantDropState === "current"
       ? t.accent
@@ -312,12 +333,14 @@ export const RuntimeNode = memo(({ id, data }: NodeProps) => {
       <NodeToolbar isVisible={hover} position={Position.Top}>
         <HoverCard title={d.label} rows={serverRows(d.hover)} />
       </NodeToolbar>
-      <Handle type="target" position={Position.Left} style={PORT_STYLE} />
-      <Handle type="source" position={Position.Right} style={PORT_STYLE} />
+      <Handle type="target" position={Position.Bottom} style={{ ...PORT_STYLE, left: "auto", right: d.portX }} />
+      <Handle type="source" position={Position.Bottom} style={{ ...PORT_STYLE, left: d.portX }} />
       {/* Title over status: the name gets the full width (no truncation), status sits on its own row. */}
       <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "9px 12px" }}>
         <div style={{ display: "flex", alignItems: "flex-start", gap: 9 }}>
-          <span style={{ flex: "none", display: "flex", color: t.textMuted, marginTop: 1 }}>{ICONS.runtime}</span>
+          <span title={d.icon} style={{ flex: "none", display: "flex", color: t.textMuted, marginTop: 1 }}>
+            {ICONS[d.icon ?? "computer"]}
+          </span>
           <strong
             title={d.label}
             style={{
@@ -342,6 +365,16 @@ export const RuntimeNode = memo(({ id, data }: NodeProps) => {
             </span>
           )}
         </div>
+        {(d.controlAddress || d.cycle) && (
+          <div style={{ display: "flex", gap: 8, color: t.textMuted, fontSize: 12, lineHeight: "15px", whiteSpace: "nowrap" }}>
+            {d.controlAddress && (
+              <span title={d.controlAddress} style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                {d.controlAddress}
+              </span>
+            )}
+            {d.cycle && <span title="Cycle time">{d.cycle}</span>}
+          </div>
+        )}
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           {/* The state's word, tone and pulse are the server's: only a running runtime is green. */}
           <StatusPill
@@ -395,11 +428,23 @@ export const RuntimeNode = memo(({ id, data }: NodeProps) => {
           )}
         </div>
       </div>
+      {d.editUnavailable && (
+        <div
+          data-edit-unavailable
+          style={{
+            margin: "4px 12px", padding: "6px 9px", color: t.text,
+            background: t.surface, borderRadius: t.radius, fontSize: 11.5,
+            lineHeight: "15px", overflowWrap: "anywhere", whiteSpace: "normal",
+          }}
+        >
+          {d.editUnavailable}
+        </div>
+      )}
       {showEmpty && (
         <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 5, padding: "4px 16px 14px", textAlign: "center" }}>
-          <div style={{ fontSize: 11.5, fontWeight: 600, color: t.textMuted }}>{runtimeEmptyMessage()}</div>
+          <div style={{ fontSize: 11.5, fontWeight: 600, color: t.textMuted }}>{d.emptyHint}</div>
           <div style={{ fontSize: 10.5, color: t.textSubtle, lineHeight: 1.5 }}>
-            Use <span style={{ color: t.textMuted, fontWeight: 600 }}>+ Add</span> to add one, or <span style={{ color: t.textMuted, fontWeight: 600 }}>Discover</span> to scan the network.
+            Use <span style={{ color: t.textMuted, fontWeight: 600 }}>Search for devices</span> to find equipment.
           </div>
         </div>
       )}
@@ -409,15 +454,13 @@ export const RuntimeNode = memo(({ id, data }: NodeProps) => {
 RuntimeNode.displayName = "RuntimeNode";
 
 // Layout (app-icon style): protocol name on top, role in a coloured band below.
-export const EndpointNode = memo(({ data }: NodeProps) => {
+export const EndpointNode = memo(({ id, data }: NodeProps) => {
   const d = data as EndpointNodeData;
   // Whether it is a draft is the server's (specification 25 §5.3); drawing it muted and dashed is presentation.
   const draftLike = d.draft === true;
   const pc = draftLike ? t.protocolMuted : protocolColor(d.protocol);
   const statusTone = draftLike ? t.protocolMuted : healthColor(d.health);
   const [hover, setHover] = useState(false);
-  // §0.2: everything networked gets a wire/port; only local I/O does not.
-  const isComm = d.kind !== "plant" && !["gpio", "simulated", "loopback"].includes(d.protocol);
   // §10.2: EtherCAT segment slaves render as compact child rows inside the node (containment, no wires).
   const slaves = d.protocol === "ethercat" ? d.children ?? [] : [];
   const hasSlaves = slaves.length > 0;
@@ -457,8 +500,9 @@ export const EndpointNode = memo(({ data }: NodeProps) => {
           ]}
         />
       </NodeToolbar>
-      {isComm && <Handle type="source" position={Position.Bottom} style={PORT_STYLE} />}
-      <div style={{ position: "relative", flex: hasSlaves ? "0 0 30px" : 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4, padding: "3px 7px" }}>
+      <Handle type="source" position={Position.Bottom} style={PORT_STYLE} />
+      <Handle type="target" position={Position.Bottom} style={PORT_STYLE} />
+      <div style={{ position: "relative", flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3, padding: "3px 7px" }}>
         {/* Up to two lines, so a name such as "Simulated I/O" is not cut to "Simulated …"; the hover text keeps a longer one. */}
         <strong
           title={d.kind === "plant" ? d.name : d.protocolName}
@@ -471,16 +515,37 @@ export const EndpointNode = memo(({ data }: NodeProps) => {
             minWidth: 0,
             padding: "0 8px",
             textAlign: "center",
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: 700,
             lineHeight: 1.2,
             color: t.text,
             overflow: "hidden",
+            overflowWrap: "anywhere",
           }}
         >
           {d.kind === "plant" ? d.name : d.protocolName}
         </strong>
-        {(d.health === "disabled" || draftLike) && (
+        {d.kind !== "plant" && d.name && d.name !== d.protocolName && (
+          <span
+            data-connection-name
+            title={d.name}
+            style={{
+              maxWidth: "100%",
+              color: t.textMuted,
+              fontSize: 11,
+              lineHeight: 1.25,
+              textAlign: "center",
+              display: "-webkit-box",
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: "vertical",
+              overflowWrap: "anywhere",
+              overflow: "hidden",
+            }}
+          >
+            {d.name}
+          </span>
+        )}
+        {(d.health === "disabled" || draftLike) && d.stateWord !== d.roleWord && (
           <StatusPill health={d.health} label={d.stateWord ?? ""} tone={draftLike ? t.protocolMuted : undefined} />
         )}
         <span
@@ -502,7 +567,7 @@ export const EndpointNode = memo(({ data }: NodeProps) => {
         style={{
           background: tint(pc, 0.16),
           color: t.text,
-          fontSize: 8.5,
+          fontSize: 9.5,
           fontWeight: 600,
           letterSpacing: 0.4,
           textAlign: "center",
@@ -517,20 +582,29 @@ export const EndpointNode = memo(({ data }: NodeProps) => {
         {d.roleWord ?? ""}
       </div>
       {hasSlaves && (
-        <div style={{ flex: 1, overflow: "hidden", background: t.canvas }}>
+        <div style={{ flex: "none", overflow: "hidden", background: t.canvas }}>
           {slaves.map((s) => (
             <div
               key={s.id}
               title={`${s.name}${s.channels ? ` · ${s.channels} ch` : ""}${s.detail ? ` · ${s.detail}` : ""}`}
-              style={{ display: "flex", alignItems: "center", gap: 3, height: 13, padding: "0 5px", borderTop: `1px solid ${t.borderSubtle}` }}
+              style={{ display: "flex", alignItems: "center", gap: 4, height: 17, padding: "0 5px", borderTop: `1px solid ${t.borderSubtle}` }}
             >
               <span style={{ flex: "none", width: 5, height: 5, borderRadius: "50%", background: healthColor(s.health ?? "") }} />
-              <span style={{ flex: 1, minWidth: 0, fontSize: 8, color: t.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <span style={{ flex: 1, minWidth: 0, fontSize: 10, color: t.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {s.model ?? s.name}
               </span>
-              <span style={{ flex: "none", fontSize: 7.5, color: t.textSubtle }}>·{s.slot}</span>
+              <span style={{ flex: "none", fontSize: 10, color: t.textMuted }}>·{s.slot}</span>
             </div>
           ))}
+        </div>
+      )}
+      {d.addLabel && (
+        <div style={{ flex: "none", height: 40, boxSizing: "border-box", padding: 4 }}>
+          <AddCell
+            label={d.addLabel}
+            destination={d.name || d.protocolName || d.protocol}
+            slot={{ add: "browse", targetId: id }}
+          />
         </div>
       )}
     </div>
@@ -563,7 +637,7 @@ export const ExternalNode = memo(({ data }: NodeProps) => {
         <HoverCard title={d.label} rows={serverRows(d.hover)} />
       </NodeToolbar>
       <Handle type="target" position={Position.Top} style={PORT_STYLE} />
-      <Handle type="source" position={Position.Bottom} style={PORT_STYLE} />
+      <Handle type="source" position={Position.Top} style={PORT_STYLE} />
       <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
         <span style={{ flex: "none", display: "flex", color: t.textMuted }}>{ICONS.external}</span>
         <strong
@@ -585,59 +659,60 @@ export const ExternalNode = memo(({ data }: NodeProps) => {
           {d.label}
         </strong>
       </div>
-      {d.sub && <div style={{ color: t.textMuted, fontSize: 10, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{d.sub}</div>}
+      {(d.sub || d.statePill) && (
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
+          {d.sub && <span title={d.sub} style={{ color: t.textMuted, fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{d.sub}</span>}
+          {d.statePill && <StatusPill health={d.statePill.word} label={d.statePill.word} tone={toneColor(d.statePill.tone)} live={d.statePill.live} />}
+        </div>
+      )}
     </div>
   );
 });
 ExternalNode.displayName = "ExternalNode";
 
-// §0.4 empty slot: a dashed ghost cell the user clicks in Edit mode to add into that exact spot.
-export const SlotNode = memo(({ data }: NodeProps) => {
-  const d = data as SlotNodeData;
+// §5.14 The cell itself is the action. Its name is available to a screen
+// reader and on hover, leaving the body of the empty cell clear.
+function AddCell({ label, destination, slot }: SlotNodeData) {
   const { onPickSlot } = useEditMode();
-  const actionLabel = d.slot?.add === "runtime" ? "Set up" : "Add";
-  const objectLabel =
-    d.slot?.add === "device"
-      ? "connection"
-      : d.slot?.add === "host"
-        ? "host"
-        : "runtime";
+  const [pressed, setPressed] = useState(false);
+  const title = `${label} · ${destination}`;
   return (
     <button
-      onClick={(e) => {
-        e.stopPropagation();
-        onPickSlot(d.slot as AddSlotRequest);
+      type="button"
+      className="trust-button nodrag nopan"
+      data-runtime-slot={slot.add === "runtime" ? slot.targetId : undefined}
+      data-canvas-add={slot.add === "device" ? slot.targetId : undefined}
+      data-connection-add={slot.add === "browse" ? slot.targetId : undefined}
+      data-workspace-add={slot.add === "setup" ? "" : undefined}
+      title={title}
+      aria-label={title}
+      onPointerDown={() => setPressed(true)}
+      onPointerUp={() => setPressed(false)}
+      onPointerCancel={() => setPressed(false)}
+      onPointerLeave={() => setPressed(false)}
+      onKeyDown={(event) => {
+        if (event.key === " " || event.key === "Enter") setPressed(true);
       }}
-      title={d.label}
-      style={slotStyle}
+      onKeyUp={() => setPressed(false)}
+      onBlur={() => setPressed(false)}
+      onClick={(event) => {
+        event.stopPropagation();
+        onPickSlot(slot);
+      }}
+      style={{
+        width: "100%", height: "100%", padding: 0, display: "flex",
+        alignItems: "center", justifyContent: "center", boxSizing: "border-box",
+        borderStyle: "dashed", borderWidth: 1.5, borderColor: t.textMuted,
+        outlineOffset: -3, background: pressed ? t.selectedStrongBg : undefined,
+      }}
     >
-      <span style={{ fontSize: 17, lineHeight: 1, color: t.accent }}>+</span>
-      <span style={{ fontSize: 10.5, color: t.text, fontWeight: 650, textAlign: "center", lineHeight: 1.12 }}>
-        {actionLabel}
-      </span>
-      <span style={{ fontSize: 9, color: t.textMuted, textAlign: "center", lineHeight: 1.12 }}>
-        {objectLabel}
-      </span>
+      <span aria-hidden="true" style={{ fontSize: slot.add === "browse" ? 22 : 34, fontWeight: 400, lineHeight: 1 }}>+</span>
     </button>
   );
-});
-SlotNode.displayName = "SlotNode";
+}
 
-const slotStyle: React.CSSProperties = {
-  width: "100%",
-  height: "100%",
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 3,
-  border: `1px dashed ${tint(t.accent, 0.5)}`,
-  borderRadius: t.radius,
-  background: tint(t.accent, 0.06),
-  cursor: "pointer",
-  padding: 4,
-  transition: `background ${t.ease}, border-color ${t.ease}`,
-};
+export const SlotNode = memo(({ data }: NodeProps) => <AddCell {...(data as SlotNodeData)} />);
+SlotNode.displayName = "SlotNode";
 
 export const nodeTypes = {
   host: HostNode,

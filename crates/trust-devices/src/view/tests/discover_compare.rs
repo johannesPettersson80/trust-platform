@@ -283,9 +283,9 @@ fn compare_marks_on_discover_cards() {
             ("dev:usb:066DFF", None, vec![]),
         ]
     );
-    // The TwinCAT card that the canvas holds offers `Manage tags`, and the other one `Add to canvas`.
+    // The TwinCAT card that the canvas holds offers `Manage tags`, and the other one `Choose tags`.
     assert_eq!(view.cards[0].actions[0].label, "Manage tags");
-    assert_eq!(view.cards[1].actions[0].label, "Add to canvas");
+    assert_eq!(view.cards[1].actions[0].label, "Choose tags");
 
     // While the panel shows no runtime there is no project, and no card is marked.
     let unmarked = view_with(&answer, &Context::default());

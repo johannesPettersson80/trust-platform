@@ -10,8 +10,7 @@ import {
   type ExampleEntry,
 } from "../../examples/model";
 import {
-  setUpRuntimeOptions,
-  V1_SETUP_CAPS,
+  WORKSPACE_OPTIONS,
 } from "../../networkCanvas/webview/setUpRuntime";
 import { pickAuthToken } from "../../runtimeAuthModel";
 import { CHECK_PROGRAM_COMMAND } from "../../checkProgram";
@@ -38,7 +37,7 @@ type MenuItem = { command?: string; when?: string; group?: string };
 type Pkg = {
   activationEvents?: string[];
   contributes?: {
-    commands?: Array<{ command?: string; title?: string; category?: string }>;
+    commands?: Array<{ command?: string; title?: string; category?: string; enablement?: string }>;
     configuration?: unknown;
     languageModelTools?: Array<{ name?: string; displayName?: string }>;
     menus?: {
@@ -1720,7 +1719,8 @@ suite("Phase 4 — Live Values (v5 shell)", () => {
     );
     assert.ok(
       stopBody.includes("const terminated = waitForStructuredTextSessionTerminated(session)") &&
-        stopBody.includes("await vscode.debug.stopDebugging(session)") &&
+        stopBody.includes("structuredTextSessions.get(sessionId)") &&
+        stopBody.includes("vscode.debug.stopDebugging(session)") &&
         stopBody.includes("const stopped = await terminated") &&
         stopBody.includes("await sleep(DEBUG_STOP_UI_SETTLE_MS)"),
       "Stop command must not resolve before the structured-text session termination event and UI settle"
@@ -1983,71 +1983,31 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
     );
   });
 
-  test("'Set up runtime…' wizard is capability-gated (Install available, Docker gated)", () => {
-    const options = setUpRuntimeOptions(V1_SETUP_CAPS);
-    const byId = (id: string) => options.find((option) => option.id === id);
-    assert.ok(byId("connect")?.available, "Connect existing is available in v1");
-    assert.ok(byId("local")?.available, "Run a runtime on this computer is available in v1");
-    assert.ok(
-      byId("install")?.available === true && byId("install")?.reason === undefined,
-      "Install truST runtime is available without a reason: it runs the install over SSH (specification 25 §5.2)"
-    );
-    assert.ok(
-      !byId("docker")?.available && !!byId("docker")?.reason,
-      "Run in Docker is gated with a reason (phase 12)"
-    );
-    assert.ok(
-      byId("connect")?.detail.includes("another computer or controller"),
-      "Connect existing copy must explain the user goal without naming only Pi/IPC hardware"
-    );
-    assert.ok(
-      byId("local")?.detail.includes("select it as the Target and click Start") &&
-        !byId("local")?.detail.includes("Run target"),
-      "managed local runtime copy must use the current sidebar Target + Start wording"
-    );
-    assert.ok(
-      byId("install")?.detail.includes("another computer over SSH"),
-      "Install copy must stay generic to computers/controllers instead of implying Raspberry Pi / IPC only"
-    );
-    assert.ok(
-      !options.map((option) => `${option.label} ${option.detail}`).join("\n").includes("IPC"),
-      "setup wizard copy must not use narrow IPC jargon in the first-user flow"
-    );
+  test("workspace additions never offer actions belonging to a specific host", () => {
+    assert.deepStrictEqual(WORKSPACE_OPTIONS.map(item => item.label), [
+      "Add computer by address", "Connect existing runtime", "Install truST on a chip"
+    ]);
+    assert.ok(WORKSPACE_OPTIONS[0].detail.includes("hostname or IP address"));
+    assert.ok(WORKSPACE_OPTIONS[1].detail.includes("USB serial port"));
+    assert.ok(!WORKSPACE_OPTIONS.some(item => /Docker|IPC|select a runtime/.test(item.detail)));
   });
 
-  test("host runtime setup slot uses the self-explanatory setup wording", () => {
+  test("each Edit slot identifies what can be added and where", () => {
     const layout = readSrc("networkCanvas/webview/layout.ts");
-    assert.ok(
-      layout.includes('data: { label: "Set up runtime", slot: { add: "runtime"'),
-      "the host runtime slot must say Set up runtime, not a raw +Runtime label"
-    );
-    assert.ok(
-      layout.includes('data: { label: "Add connection", slot: { add: "device"'),
-      "the runtime-local add slot must say Add connection, not just Add"
-    );
-    assert.ok(
-      layout.includes('data: { label: "Add host", slot: { add: "host"'),
-      "the host slot must say Add host, not just Host"
-    );
-    assert.ok(
-      !layout.includes('data: { label: "Runtime", slot: { add: "runtime"'),
-      "the old raw Runtime slot label must not return"
-    );
-    assert.ok(
-      !layout.includes('data: { label: "Add", slot: { add: "device"'),
-      "the old vague Add slot label must not return"
-    );
-    assert.ok(
-      !layout.includes('data: { label: "Host", slot: { add: "host"'),
-      "the old vague Host slot label must not return"
-    );
-    assert.ok(
-      layout.includes("position: { x: hostX, y: HOST_HEADER }"),
-      "the Add host slot must sit in the host body row, not overlap the host header or setup slot"
-    );
+    assert.ok(layout.includes('label: "Add connection", slot: { add: "device", targetId: rt.id }'));
+    assert.ok(layout.includes('label: "Add device", slot: { add: "setup" }'));
+    assert.ok(layout.includes("position: { x: hostX, y: HOST_HEADER }"));
+    assert.ok(layout.includes("graph.addOptions"));
+    const nodes = readSrc("networkCanvas/webview/nodes.tsx");
+    assert.ok(layout.includes('add: "runtime"') && nodes.includes("data-runtime-slot"));
+    const header = nodes.slice(nodes.indexOf("export const HostNode"), nodes.indexOf("HostNode.displayName"));
+    assert.doesNotMatch(header, /<button|onInstallRuntime|Connect existing runtime|Add runtime/);
+    const menu = readSrc("networkCanvas/webview/SetUpRuntimePanel.tsx");
+    assert.match(menu, /HOST_OPTIONS : WORKSPACE_OPTIONS/);
+    assert.ok(menu.includes("data-host-action") && menu.includes("data-workspace-action"));
   });
 
-  test("'Set up runtime…' wizard uses the shared product inspector chrome", () => {
+  test("Workspace setup uses the shared product inspector chrome", () => {
     const src = readSrc("networkCanvas/webview/SetUpRuntimePanel.tsx");
     for (const required of [
       "trust-inspector",
@@ -2058,7 +2018,7 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
       "trust-button",
       "trust-button-grid",
       "trust-help",
-      "Devices &amp; Connections / Runtime setup",
+      "Workspace",
     ]) {
       assert.ok(src.includes(required), `SetUpRuntimePanel must render ${required}`);
     }
@@ -2090,8 +2050,8 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
 	      'placeholder="Optional"',
 	      "Paste the token configured for that runtime",
 	      "Leave this empty when the runtime does not require one",
-	      "If you do not know the address, use Discover instead.",
-	      "Add runtime",
+	      "Use Search for devices to find a runtime on USB or the network.",
+	      "Connect runtime",
 	      "authToken",
     ]) {
       assert.ok(form.includes(required), `AddHostPanel must render ${required}`);
@@ -2146,14 +2106,14 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
 
   test("runtime setup task panes keep the Devices & Connections breadcrumb", () => {
     const panes = [
-      ["SetUpRuntimePanel", readSrc("networkCanvas/webview/SetUpRuntimePanel.tsx"), "Set up runtime"],
+      ["SetUpRuntimePanel", readSrc("networkCanvas/webview/SetUpRuntimePanel.tsx"), "Add device"],
       ["AddHostPanel", readSrc("networkCanvas/webview/AddHostPanel.tsx"), "Connect existing runtime"],
     ] as const;
 
     for (const [name, src, title] of panes) {
       assert.ok(
         src.includes("trust-inspector__eyebrow") &&
-          src.includes("Devices &amp; Connections / Runtime setup"),
+          src.includes(name === "SetUpRuntimePanel" ? "Workspace" : "Devices &amp; Connections / Runtime setup"),
         `${name} must render the shared Devices & Connections runtime setup breadcrumb`
       );
       assert.ok(src.includes(title), `${name} must keep its task-specific title`);
@@ -2674,6 +2634,32 @@ suite("Phase 8 — Compile (authoritative project validation)", () => {
       !String(newDiagram?.group || "").startsWith("navigation"),
       "New diagram must stay in the view-title overflow, not as an unexplained second icon"
     );
+  });
+
+  test("Warm Restart and Cold Restart stay in the truST view title's overflow, enabled only while Restart is", () => {
+    // Specification 25, sections 1.2 and 6.1: the approved toolbar keeps its places, and the bar's Restart menu is in
+    // the side panel's title menu, as CODESYS has its resets in its Online menu. Catches a restart drawn as a second
+    // view-title icon, one missing from the menu, one that stays enabled on a target that cannot be restarted, and a
+    // lifecycle action offered by the Command Palette, which is not its route.
+    const pkg = loadPackageJson();
+    const viewTitle = pkg.contributes?.menus?.["view/title"] ?? [];
+    for (const [command, title] of [
+      ["trust-lsp.controller.warmRestart", "Warm Restart"],
+      ["trust-lsp.controller.coldRestart", "Cold Restart"],
+    ]) {
+      const contribution = pkg.contributes?.commands?.find((entry) => entry.command === command);
+      assert.strictEqual(contribution?.title, title, `${command} is named ${title}`);
+      assert.strictEqual(contribution?.category, "truST", `${command} has the truST category`);
+      assert.ok(paletteHidden(pkg, command), `${command} is hidden from the Command Palette: its route is the side panel`);
+      assert.strictEqual(
+        contribution?.enablement,
+        "trust-lsp.controller.restartAvailable",
+        `${command} is enabled only while the language server's Restart is`,
+      );
+      const item = viewTitle.find((entry) => entry.command === command);
+      assert.strictEqual(item?.when, "view == trust.home", `${command} is in the truST view title`);
+      assert.ok(item && !String(item.group || "").startsWith("navigation"), `${command} stays in the overflow`);
+    }
   });
 
   test("native Settings contribution uses product-language setting keys and titles", () => {
@@ -3237,8 +3223,10 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
     );
     assert.ok(
       src.includes('post({ type: "focus", nodeId })') &&
-        src.includes("void fitView({ duration: 500, padding: 0.2, maxZoom: 1.2 })"),
-      "the inspector Focus action must preserve graph context instead of panning to an empty-looking canvas"
+        src.includes("setFocusTargetId(nodeId)") &&
+        src.includes('selected?.type === "endpoint" ? selected.parentId ?? selected.id') &&
+        src.includes("fitView({ nodes: [{ id: focusId }], duration: 220, maxZoom: 1.2 })"),
+      "Focus must fit the selected node or its owning runtime inside the narrowed canvas"
     );
     assert.ok(
       src.includes('window.addEventListener("resize", refit)') &&
@@ -3260,13 +3248,10 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
       "edit-mode add/setup/host slots must hide while a right drawer is open so background affordances cannot overlap the active workflow"
     );
     assert.ok(
-      src.includes("const toolbarAddTarget = useMemo") &&
-        src.includes("LOCAL_RUNTIME_NODE_ID") &&
-        src.includes("const openAddPicker = useCallback") &&
-        src.includes('setAddSlot({ kind: "device", targetId: toolbarAddTarget.id })') &&
-        /onAdd=\{\(\)\s*=>\s*\{\s*equipment\.setVisible\(false\);\s*openAddPicker\(\);\s*\}\}/.test(src) &&
-        /<button[\s\S]*onClick=\{onAdd\}[\s\S]*\+ Add[\s\S]*<\/button>/.test(src),
-      "Devices & Connections must expose a first-class + Add toolbar action that opens the picker for the selected/default runtime"
+      src.includes("data-search-devices") && src.includes("Search for devices") &&
+        src.includes("search.start()") && src.includes('setAddSlot({ kind: "device", targetId: slot.targetId })') &&
+        !/toolbarAddTarget|openAddPicker|onSearchHosts|onToggleDiscover|onClick=\{onAdd\}/.test(src),
+      "one search in the toolbar and no implicit target for Add"
     );
     assert.ok(
       !/\bMiniMap\b|<MiniMap\b/.test(src),
@@ -3308,13 +3293,9 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
     );
   });
 
-  test("empty runtime guidance points to + Add, not hidden Edit mode", () => {
+  test("empty runtime points to the visible device search", () => {
     const nodes = readSrc("networkCanvas/webview/nodes.tsx");
-    assert.ok(
-      nodes.includes(">+ Add</span> to add one") &&
-        !nodes.includes(">Edit</span> to add one"),
-      "a first-time user must see + Add as the primary path from an empty runtime"
-    );
+    assert.ok(nodes.includes("Search for devices") && !nodes.includes(">+ Add</span>"));
   });
 
   test("endpoint edit drafts are not reset by identical topology refreshes", () => {
@@ -3370,20 +3351,22 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
     // The word `Disabled` is the server's: the Rust test
     // `an_endpoint_and_a_link_carry_the_panels_words` (crates/trust-devices/src/canvas/node_rows_tests.rs).
 
-    const panel = readSrcSet(
-      "networkCanvas/networkCanvasPanel.ts",
-      "networkCanvas/configurationActions.ts"
-    );
+    const panel = readSrc("networkCanvas/networkCanvasPanel.ts");
     assert.ok(
-      panel.includes('case "commDisable"') &&
-        panel.includes('configurationActions.save(message, "disable")') &&
-        panel.includes('requestCanvasAct("comm_save", form, { project })'),
-      "Disable must write the project config through the same offline comm apply path as Save/Remove"
+      panel.includes('case "commSave":') &&
+        panel.includes("await configurationActions.save(message);") &&
+        panel.includes('case "commRemove":') &&
+        panel.includes('await configurationActions.save(message, "remove");') &&
+        panel.includes('case "commDisable":') &&
+        panel.includes('await configurationActions.save(message, "disable");'),
+      "Save, Remove and Disable must route through the same offline comm save path"
     );
     const actions = readSrc("networkCanvas/configurationActions.ts");
     assert.ok(
-      actions.includes('action?: "remove" | "disable"'),
-      "the offline save must allow the disable action"
+      actions.includes('action?: "remove" | "disable"') &&
+        actions.includes("const { form, project } = this.request(message);") &&
+        actions.includes('return requestCanvasAct("comm_save", action ? { ...form, action } : form, { project });'),
+      "Disable and Remove must add their action to the form and pass the owner project through comm_save"
     );
   });
 
@@ -3724,7 +3707,8 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
       'className="trust-inspector__header"',
       'className="trust-inspector__title"',
       'className="trust-section"',
-      'className="trust-button trust-button--primary"',
+      'className="trust-button"',
+      'data-target-runtime-id={target.id}',
     ]) {
       assert.ok(
         src.includes(required),
@@ -3752,26 +3736,18 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
     const groupingSrc = readSrc("networkCanvas/webview/grouping.ts");
 
     for (const required of [
-      "Add device, connection, or simulated plant",
-      "Discover devices and runtimes",
+      "Add connection", "target.name", "trust-section__title",
     ]) {
-      assert.ok(
-        `${paneSrc}\n${groupingSrc}`.includes(required),
-        `Add picker must include S-09 label: ${required}`
-      );
+      assert.ok(paneSrc.includes(required), `Missing picker destination or label: ${required}`);
     }
-
-    // The server's groups reach the pane: the host posts the answer's add_groups in its meta
-    // message, the host state keeps them, and the app hands them to the pane.
     const host = readSrc("networkCanvas/networkCanvasPanel.ts");
-    const hostState = readSrc("networkCanvas/webview/useCanvasHostState.ts");
     const app = readSrc("networkCanvas/webview/NetworkCanvasApp.tsx");
     assert.ok(
-      host.includes("addGroups: answer.add_groups") &&
-        hostState.includes("message.addGroups") &&
-        app.includes("groups: addGroups"),
-      "the add picker's groups must travel from the server's answer to the pane"
+      host.includes("graph.addOptions") && host.includes("answer.add_options") &&
+        app.includes("graph.addOptions?.[addSlot.targetId]") && app.includes("groups: options.groups"),
+      "the protocol menu must belong to this particular runtime"
     );
+    assert.ok(!paneSrc.includes("onDiscover") && !paneSrc.includes("advancedOpen"));
 
     // The catalog's groups and each entry's words come from the server (specification 25 §5.9);
     // plant-picker.test.ts draws them, and crates/trust-devices/src/canvas/add_tests.rs proves them.

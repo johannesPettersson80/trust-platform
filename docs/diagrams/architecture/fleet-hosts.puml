@@ -1,0 +1,101 @@
+@startuml fleet-hosts
+!theme plain
+title Devices & Connections — hosts and runtimes (specification 25 §5.2)
+actor Engineer
+participant "Devices & Connections" as Canvas
+participant "VS Code extension" as Extension
+participant "trust-devices\nvia trust-lsp" as Rust
+participant "trust-runtime" as CLI
+participant "Selected computer" as Host
+participant "Resource scheduler" as Scheduler
+loop While the canvas is visible
+    Extension -> CLI : browse truST runtime announcements
+    Extension -> CLI : topology of each managed project, including stopped programs
+    Extension -> Host : each controller's own communication schema
+    Extension -> Rust : devicesTopology with projects, schemas and runtime reports
+    Rust --> Canvas : existing runtimes under their hosts
+end
+alt Discover
+    Engineer -> Canvas : Search for devices
+    Canvas -> Extension : searchDevices
+    Extension -> CLI : discover --json
+    loop Discovery events
+        CLI --> Extension : sources, devices and merges
+        Extension -> Rust : device_search with workspace facts
+        Rust --> Canvas : temporary USB and network cards
+    end
+    Engineer -> Canvas : Add host on a discovery
+else Manual
+    Engineer -> Canvas : Edit, empty workspace slot
+    Engineer -> Extension : Add computer by address
+end
+Extension -> Rust : add_computer
+Rust --> Extension : validated workspace computers
+Extension -> Rust : devicesTopology with saved computers
+Rust --> Canvas : separate frames, including empty hosts
+alt This computer
+Engineer -> Canvas : Edit, empty runtime slot in this computer
+Canvas -> Extension : name and starting project
+Extension -> Rust : local_creation
+Extension -> CLI : fleet runtime add
+Engineer -> Canvas : Start
+Extension -> CLI : prepare toolchain and start managed program
+else Existing runtime
+Engineer -> Canvas : Connect on a preview or via the computer’s Edit slot
+Extension -> CLI : list serial ports locally
+Extension -> Rust : serial_choices
+Rust --> Canvas : available USB ports
+Engineer -> Canvas : confirm port or network address
+Extension -> Rust : add_host and bind explicit owner
+else Saved computer
+Engineer -> Canvas : Edit, empty slot on this host, Install a runtime
+Canvas -> Extension : installHostRuntime(computerId)
+Extension -> Rust : install_target
+Rust --> Extension : saved SSH destination
+Extension -> CLI : computer install after confirmation
+CLI -> Host : install the runtime over SSH
+Host --> CLI : runtime ready
+CLI --> Extension : TLS endpoint and connection details
+Extension -> Rust : bind_computer and join fleet
+end
+opt Extend a runtime
+    Engineer -> Canvas : Edit, + on the runtime or connection
+    Rust --> Canvas : add_options for each eligible destination
+    Engineer -> Canvas : choose a protocol or browse
+    Canvas -> Extension : exact runtime or connection identity
+    Extension -> Rust : recheck project, target and protocol on write
+end
+opt Project configuration
+    Extension -> CLI : comm topology
+    CLI --> Extension : configured links, including S7 and EtherNet/IP
+end
+loop Each reachable runtime
+    Extension -> Host : status, fleet.topology, connectors.status
+    opt Live topology supported
+        Host -> Scheduler : FleetClientStatus
+        Scheduler --> Host : ADS, OPC UA, S7 and EtherNet/IP readings
+    end
+    Host --> Extension : reported facts or individual errors
+end
+Extension -> Rust : devicesTopology with reports
+note over Rust
+Keep status-only runtimes and their I/O drivers.
+Reconcile direct and discovered instances by stable ID.
+Resolve control routes separately from mesh and program links.
+end note
+Rust --> Canvas : same host with the new runtime and its links
+Rust --> Extension : project and endpoint for each editable runtime and connection
+Rust --> Canvas : each runtime's slots and supported protocols
+Engineer -> Canvas : choose a slot without changing the run target
+Engineer -> Canvas : Test, Apply, Save or add tags and channels
+Extension -> Rust : form, current selection, owner and destination
+alt Owner and destination agree
+alt Live request
+Rust -> Host : Test or Apply on the verified control endpoint
+else Save
+Rust -> Rust : write the verified project
+end
+else Owner, selection or capability changed
+Rust --> Canvas : explain why the action was refused
+end
+@enduml

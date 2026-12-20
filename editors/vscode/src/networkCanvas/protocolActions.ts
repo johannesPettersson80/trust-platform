@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
 
 import { resourceProjectDir } from "../runtimeConnection";
+import type { RouteFor } from "./formRoutes";
+import { getSelectedRuntimeId } from "../selectedRuntime";
 import type { RuntimeTarget } from "../runtimeTarget";
 import {
   presentCanvasReply,
@@ -11,6 +13,7 @@ import {
 import { offlineBrowseSymbols, type BrowseSymbolsCommand } from "./offlineComm";
 
 export interface ProtocolActionDependencies {
+  readonly route?: RouteFor;
   readonly panel: () => vscode.WebviewPanel | undefined;
   readonly extensionContext: () => vscode.ExtensionContext | undefined;
   readonly runtimeTarget: () => RuntimeTarget | undefined;
@@ -29,13 +32,6 @@ const START_RUNTIME = "start_runtime";
  */
 export class NetworkCanvasProtocolActions {
   constructor(private readonly dependencies: ProtocolActionDependencies) {}
-
-  async addAdsDevice(message: Record<string, unknown>): Promise<void> {
-    await this.perform("ads_add_device", {
-      target: record(message.target),
-      label: typeof message.label === "string" ? message.label : "",
-    });
-  }
 
   async browseSymbols(message: Record<string, unknown>): Promise<void> {
     const panel = this.dependencies.panel();
@@ -60,9 +56,11 @@ export class NetworkCanvasProtocolActions {
     // The runtime project of the active file's workspace folder, as the language server finds it,
     // in its `bundle` folder too: its files name the bus, and its certificate store is the one that
     // the runtime trusts (specification 11). A folder without one stays the canvas's project.
-    const projectDir =
-      (await resourceProjectDir(vscode.window.activeTextEditor?.document.uri)) ??
-      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const origin = source(record(message.source));
+    const projectDir = (origin.connection !== undefined || origin.runtime_id !== undefined) && this.dependencies.route
+      ? this.dependencies.route(origin).project
+      : (await resourceProjectDir(vscode.window.activeTextEditor?.document.uri)) ??
+        vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     // The browse that the pane runs is the server's (specification 25 §5.8 and §5.15): its
     // protocol, kind, target, connection name and EtherCAT bus, or why the pane lists nothing.
     const decided = await requestCanvasAct(
@@ -71,7 +69,7 @@ export class NetworkCanvasProtocolActions {
         protocol: message.protocol,
         kind: message.kind,
         target: record(message.target),
-        ...source(record(message.source)),
+        ...origin,
       },
       { project: projectDir }
     );
@@ -114,6 +112,7 @@ export class NetworkCanvasProtocolActions {
     await this.perform("opcua_add", {
       target: record(message.target),
       label: typeof message.label === "string" ? message.label : "",
+      ...source(message),
       nodes: Array.isArray(message.nodes) ? message.nodes : [],
       writable: Boolean(message.writable),
     });
@@ -131,6 +130,7 @@ export class NetworkCanvasProtocolActions {
     await this.perform(
       "ads_tags_import",
       {
+        ...source(message),
         protocol: typeof message.protocol === "string" ? message.protocol : "",
         target: record(message.target),
         paths: Array.isArray(message.paths) ? message.paths : [],
@@ -142,6 +142,7 @@ export class NetworkCanvasProtocolActions {
 
   async addAdsTagsBatch(message: Record<string, unknown>): Promise<void> {
     await this.tagsBatch(message, "ads_tags_add", {
+      ...source(message),
       target: record(message.target),
       selections: Array.isArray(message.selections) ? message.selections : [],
       writable: Boolean(message.writable),
@@ -151,6 +152,7 @@ export class NetworkCanvasProtocolActions {
 
   async removeAdsTag(message: Record<string, unknown>): Promise<void> {
     await this.tagsBatch(message, "ads_tag_remove", {
+      ...source(message),
       target: record(message.target),
       selection: record(message.selection),
     });
@@ -198,8 +200,9 @@ export class NetworkCanvasProtocolActions {
     if (!panel || !browseSessionId || adsImportRequestId === undefined) {
       return;
     }
-    const reply = await requestCanvasAct(op, args, this.context());
-    await presentCanvasReply(reply);
+    const reply = await this.request(op, args, true);
+    // The browser needs its batch result even while a warning is still visible.
+    void presentCanvasReply(reply);
     if (reply.refresh) {
       await this.dependencies.refresh();
     }
@@ -219,7 +222,7 @@ export class NetworkCanvasProtocolActions {
     args: Record<string, unknown>,
     live = false
   ): Promise<CanvasReply> {
-    const reply = await requestCanvasAct(op, args, this.context(live));
+    const reply = await this.request(op, args, live);
     const chosen = await presentCanvasReply(reply);
     if (reply.refresh) {
       await this.dependencies.refresh();
@@ -228,6 +231,20 @@ export class NetworkCanvasProtocolActions {
       await this.dependencies.startRuntime();
     }
     return reply;
+  }
+
+  private request(op: string, args: Record<string, unknown>, live: boolean) {
+    // A discovery names its runtime before a connection exists. Keep an empty
+    // route when that owner has disappeared, so the server refuses the write.
+    const route = this.dependencies.route?.(args);
+    const context = route
+      ? { project: route.project, runtime: live ? route.runtime : undefined }
+      : this.context(live);
+    return requestCanvasAct(op, {
+      ...args,
+      form_scope: route?.scope ?? null,
+      run_target: getSelectedRuntimeId(),
+    }, context);
   }
 
   /** The open project, and the runtime that serves the live data while it answers. */
@@ -251,6 +268,7 @@ export class NetworkCanvasProtocolActions {
  */
 function source(message: Record<string, unknown>): Record<string, unknown> {
   return {
+    runtime_id: typeof message.runtimeId === "string" ? message.runtimeId : undefined,
     connection: typeof message.connection === "string" ? message.connection : undefined,
     project: message.project === true,
     expected_params: isRecord(message.expectedParams) ? message.expectedParams : undefined,

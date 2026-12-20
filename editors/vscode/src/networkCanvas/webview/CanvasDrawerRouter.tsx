@@ -51,7 +51,7 @@ export function activeDrawerWidth(routes: CanvasDrawerRoutes): number {
   if (routes.setupRuntime) return 252;
   if (routes.addHost) return 300;
   if (routes.addConnection) return 360;
-  if (routes.addRuntime) return 232;
+  if (routes.addRuntime) return 300;
   if (routes.filter) return 184;
   return 0;
 }
@@ -63,10 +63,10 @@ export function CanvasDrawerRouter({ routes }: { routes: CanvasDrawerRoutes }) {
       {routes.addConnection && <AddPane {...routes.addConnection} />}
       {routes.setupRuntime && <SetUpRuntimePanel {...routes.setupRuntime} />}
       {routes.addRuntime && <AddRuntimePanel {...routes.addRuntime} />}
-      {routes.addHost && <AddHostPanel {...routes.addHost} />}
+      {routes.addHost && <AddHostPanel key={routes.addHost.discovery?.endpoint ?? routes.addHost.computerId} {...routes.addHost} />}
       {routes.filter && <FilterPanel {...routes.filter} />}
       {routes.discover && <DiscoverPane {...routes.discover} />}
-      {routes.addDevice && <AddDevicePanel {...routes.addDevice} />}
+      {routes.addDevice && <AddDevicePanel key={JSON.stringify([routes.addDevice.target?.id, routes.addDevice.preselectProtocol, routes.addDevice.preselectParams])} {...routes.addDevice} />}
       {routes.plantDraft && <PlantDraftPanel {...routes.plantDraft} />}
       {routes.inspectNode && <NodeInspector {...routes.inspectNode} />}
       {routes.traffic && <TrafficPanel {...routes.traffic} />}

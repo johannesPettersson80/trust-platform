@@ -302,6 +302,9 @@ pub struct BrowseSource {
     /// The connection's own name.
     #[serde(default)]
     pub connection_name: Option<String>,
+    /// The program that owns a device discovered by this scan (specification 25 §2).
+    #[serde(default)]
+    pub runtime: Option<String>,
     /// The found device's card ID.
     #[serde(default)]
     pub found: Option<String>,

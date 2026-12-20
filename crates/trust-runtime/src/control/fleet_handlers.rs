@@ -27,8 +27,7 @@ use super::{ControlResponse, ControlState};
 mod offline;
 
 const DISCOVERY_STALE_AFTER_MS: u64 = 120_000;
-const ADS_STATUS_TIMEOUT: Duration = Duration::from_millis(250);
-const OPCUA_CLIENT_STATUS_TIMEOUT: Duration = Duration::from_millis(250);
+const CLIENT_STATUS_TIMEOUT: Duration = Duration::from_millis(250);
 const CONFIGURED_IO_NO_LIVE_HEALTH_DETAIL: &str =
     "Configured in io.toml; no live driver health has been reported yet.";
 const CONFIGURED_ETHERCAT_NO_LIVE_DISCOVERY_DETAIL: &str =
@@ -82,6 +81,7 @@ mod endpoints;
 use endpoints::*;
 pub(crate) mod host;
 use host::*;
+mod industrial;
 mod io;
 pub(in crate::control) use io::redacted_toml_params;
 use io::*;
@@ -139,8 +139,7 @@ fn build_fleet_topology(state: &ControlState) -> Result<FleetTopology, String> {
         .lock()
         .ok()
         .and_then(|guard| guard.clone());
-    let ads_status = ads_status_report(state);
-    let opcua_client_status = opcua_client_status_report(state);
+    let clients = fleet_client_status(state);
 
     let runtime_id = state.resource_name.to_string();
     let hostname = host_name();
@@ -156,9 +155,12 @@ fn build_fleet_topology(state: &ControlState) -> Result<FleetTopology, String> {
         mesh_evidence: mesh_evidence.as_ref(),
         discovery_entries: &discovery_entries,
         ads_client_config: ads_client_config.as_ref(),
-        ads_status: ads_status.as_ref(),
+        ads_status: clients.as_ref().map(|clients| &clients.ads),
         opcua_client_config: opcua_client_config.as_ref(),
-        opcua_client_status: opcua_client_status.as_ref(),
+        opcua_client_status: clients.as_ref().map(|clients| &clients.opcua),
+        industrial: clients
+            .as_ref()
+            .map_or(&[], |clients| clients.industrial.as_slice()),
     };
     let runtime = runtime_node(&runtime_id, &runtime_inputs);
     let mut local_host = local_host(&hostname, &settings);

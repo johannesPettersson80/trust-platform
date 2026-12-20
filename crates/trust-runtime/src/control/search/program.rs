@@ -13,11 +13,11 @@ use super::worker::BuildSetting;
 
 use crate::harness::SourceFile;
 use crate::io::IoAddress;
-use crate::native::{build_project, build_with_conversions, Options, Target, Toolchain};
+use crate::native::{build_project_with_language, build_with_language, Options, Target, Toolchain};
 use crate::runtime::program_access::{Located, ProgramRead};
-use crate::stdlib::conversions::ConversionProfile;
 use crate::value::{Duration, Value};
 use crate::{CompiledRuntime, RestartMode};
+use trust_hir::Dialect;
 
 /// The resource name of a program built without a `CONFIGURATION` (specification 10 §11.1.3).
 const RESOURCE_NAME: &str = "RESOURCE";
@@ -48,7 +48,7 @@ impl IsolatedProgram {
     pub(super) fn compile(
         sources: &[SourceFile],
         snapshot: &Snapshot,
-        profile: ConversionProfile,
+        profile: Dialect,
         build: &BuildSetting,
     ) -> Result<Self, String> {
         let toolchain = match &build.toolchain {
@@ -68,11 +68,11 @@ impl IsolatedProgram {
             hooks: true,
         };
         let built = if snapshot.crate_files.is_empty() {
-            build_with_conversions(sources, &[], &options, profile, &toolchain, &work)
+            build_with_language(sources, &[], &options, profile, &toolchain, &work)
         } else {
             let project = work.join("project");
             write_project(&project, snapshot)?;
-            build_project(
+            build_project_with_language(
                 &project,
                 sources,
                 &[],

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use smol_str::SmolStr;
 use trust_hir::db::{FileAnalysis, FileId, SemanticDatabase};
+use trust_hir::Dialect;
 use trust_hir::SymbolId;
 use trust_hir::TypeId;
 use trust_runtime_core::sockets::SocketAllowList;
@@ -18,14 +19,13 @@ use crate::harness::{
 };
 use crate::io::IoAddress;
 use crate::socket_literals::{self, SocketFile};
-use crate::stdlib::conversions::ConversionProfile;
 
 /// One source file.
 pub(super) struct Source {
     /// The file's label: its path, or `file_<n>` without one.
     pub(super) label: String,
     /// The file's id in the analysis, by which a symbol names the file that declares it.
-    file_id: FileId,
+    pub(super) file_id: FileId,
     /// The syntax tree.
     pub(super) root: SyntaxNode,
     /// What type checking learned of the file's expressions.
@@ -147,7 +147,7 @@ pub(super) struct Front {
 }
 
 impl Front {
-    /// Checks and lowers `sources`.
+    /// Checks and lowers `sources` under the language rules `language`.
     ///
     /// # Errors
     ///
@@ -156,9 +156,9 @@ impl Front {
     pub(super) fn analyze(
         sources: &[SourceFile],
         tests: &[SmolStr],
-        conversions: ConversionProfile,
+        language: Dialect,
     ) -> Result<Self, NativeError> {
-        Self::analyze_with_rust(sources, tests, conversions, HashMap::new())
+        Self::analyze_with_rust(sources, tests, language, HashMap::new())
     }
 
     /// Checks and lowers `sources` as [`Front::analyze`] does, with the Rust POUs of the project's
@@ -171,11 +171,11 @@ impl Front {
     pub(super) fn analyze_with_rust(
         sources: &[SourceFile],
         tests: &[SmolStr],
-        conversions: ConversionProfile,
+        language: Dialect,
         rust: HashMap<String, super::rust_pous::RustLink>,
     ) -> Result<Self, NativeError> {
         // The declarations only: the statements are generated from the syntax tree (§3).
-        let (lowered, frontend) = lower_application_and_frontend(sources, true, false, conversions)
+        let (lowered, frontend) = lower_application_and_frontend(sources, true, false, language)
             .map_err(NativeError::Sources)?;
         // The configuration as the runtime prepares it for its own build: a project without a
         // CONFIGURATION runs each PROGRAM as one instance of its name, without a task, and the

@@ -48,6 +48,11 @@ export async function loadPlantTopology(service: PlantTopologyService): Promise<
 export class ConfirmedPlants {
   private readonly saved = new Map<string, NCPlant[]>();
 
+  /** Rust's last saved projection without any runtime samples (§20.6). */
+  savedFor(projectDir: string): NCPlant[] | undefined {
+    return this.saved.get(projectDir);
+  }
+
   /** The plants for the canvas: this load's, or after a failure the project's last confirmed ones
    * (undefined when it has none). */
   async load(

@@ -2,6 +2,14 @@
 // (spec 34 ARCH-11; specification 11 section 6.8.1).
 pub use trust_runtime_services::resource::commands::SchedulerPolicies;
 
+/// One fleet read between scans, covering every protocol client in the running program.
+#[derive(Debug)]
+pub struct FleetClientStatus {
+    pub(crate) ads: crate::ads::diagnostics::AdsStatusReport,
+    pub(crate) opcua: crate::opcua::OpcUaClientStatusReport,
+    pub(crate) industrial: Vec<(Option<String>, crate::runtime::LinkReading)>,
+}
+
 /// Commands applied to a running resource.
 #[derive(Debug, Clone)]
 pub enum ResourceCommand {
@@ -68,6 +76,9 @@ pub enum ResourceCommand {
     },
     OpcUaClientStatus {
         respond_to: std::sync::mpsc::Sender<crate::opcua::OpcUaClientStatusReport>,
+    },
+    FleetClientStatus {
+        respond_to: std::sync::mpsc::Sender<FleetClientStatus>,
     },
     ActiveAdsDevice {
         target: crate::ads::diagnostics::TargetIdentity,
@@ -151,6 +162,7 @@ fn command_class(command: &ResourceCommand) -> CommandClass {
         | ResourceCommand::ReadVariables { .. }
         | ResourceCommand::AdsStatus { .. }
         | ResourceCommand::OpcUaClientStatus { .. }
+        | ResourceCommand::FleetClientStatus { .. }
         | ResourceCommand::ActiveAdsDevice { .. }
         | ResourceCommand::ProgramInstalled
         | ResourceCommand::StepCycle { .. }

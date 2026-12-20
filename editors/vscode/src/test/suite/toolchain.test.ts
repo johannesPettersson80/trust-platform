@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
+import { startManagedRuntime } from "../../localRuntime";
 
 import {
   ensureToolchain,
@@ -94,6 +95,19 @@ suite("Toolchain install (VS Code)", function () {
     await useRuntime(standIn(folder, true, []));
     assert.strictEqual(await ensureToolchain(context), true);
     assert.deepStrictEqual(calls(folder), ["toolchain status --json"]);
+  });
+
+  // §5.2. A new profile can first start a managed PLC from its own card.
+  // This fixture has no fleet. The toolchain must be prepared before the
+  // fleet command, which needs it to build the program.
+  test("managed Start prepares a missing toolchain before the fleet command", async () => {
+    await useRuntime(standIn(folder, false, [
+      '{"event": "installed", "folder": "/toolchains/0.24.75"}',
+    ]));
+    await startManagedRuntime(context, "Feed");
+    assert.deepStrictEqual(calls(folder).slice(0, 2), [
+      "toolchain status --json", "toolchain install --json",
+    ]);
   });
 
   // Catches a first launch that never installs the toolchain, and an install whose JSON progress

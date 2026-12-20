@@ -62,6 +62,9 @@ pub(super) struct Snapshot {
     pub(super) endpoint_reachable: bool,
     #[serde(default)]
     pub(super) starting: bool,
+    /// The launch owned by the Simulator. An empty id means there is no such launch.
+    #[serde(default)]
+    pub(super) simulator_session_id: Option<String>,
     /// The workspace project's own control endpoint, as `trust-runtime ctl --project <dir>
     /// endpoint --json` reports it (specification 11 §6.8.0a); empty when it reports none.
     #[serde(default)]
@@ -128,6 +131,10 @@ struct Args {
 struct SelectArgs {
     #[serde(default)]
     snapshot: Snapshot,
+    /// The selection and active debug session captured before the request.
+    previous_id: Option<String>,
+    previous_endpoint: Option<String>,
+    session_id: Option<String>,
     #[serde(default)]
     id: String,
     #[serde(default)]
@@ -210,13 +217,27 @@ pub(super) fn with_saved_names(
     names
 }
 
+// A managed project also registers its control address in the workspace
+// fleet. The address and the project have one lifecycle and one Target.
+fn managed_at<'a>(managed: &'a [Managed], endpoint: &str) -> Option<&'a Managed> {
+    let endpoint = endpoint.trim();
+    if endpoint.is_empty() {
+        return None;
+    }
+    managed
+        .iter()
+        .find(|local| local.control_endpoint.trim() == endpoint)
+}
+
 /// `{ ok: true, options, remotes, selected, selectionValid }` for `argument`, a runtime named as
 /// Devices & Connections names it in `names` and two of one name told apart (§5.1).
 pub(super) fn answer(argument: Value, names: &[(String, String)]) -> Result<Value, String> {
     let args: Args = decode(argument)?;
     let names = with_saved_names(&args.endpoint_labels, names);
-    let remotes = remotes(&args.fleet_endpoints);
-    let requested = args.selected_id.as_deref().unwrap_or_default();
+    let mut remotes = remotes(&args.fleet_endpoints);
+    remotes.retain(|(id, _)| managed_at(&args.managed, id).is_none());
+    let saved = args.selected_id.as_deref().unwrap_or_default();
+    let requested = managed_at(&args.managed, saved).map_or(saved, |local| local.name.as_str());
     let mut options = options(&remotes, &args.managed, &args.snapshot, requested, &names);
     let project_endpoint = args.snapshot.project_endpoint.as_str();
     let labels = names::placed(
@@ -289,6 +310,9 @@ fn controller(chosen: &Target, managed: &[Managed], snapshot: &Snapshot, status:
                 .and_then(|failure| non_blank(failure.message.as_deref()));
             let mut controller =
                 json!({ "owner": "simulator", "endpoint": null, "process": status });
+            if let Some(id) = non_blank(snapshot.simulator_session_id.as_deref()) {
+                controller["simulatorSessionId"] = json!(id);
+            }
             if let Some(failure) = failure {
                 controller["failure"] = json!(failure);
             }
@@ -339,8 +363,33 @@ pub(super) fn select(argument: Value) -> Result<Value, String> {
     } else {
         (id == SIMULATOR, "keep", "")
     };
+    // Keep the existing target-change rule. A different debug session can take focus
+    // while the editor asks, so bind the end request to the session of the old target.
+    let previous = args.previous_id.as_deref().unwrap_or_default();
+    let end_session = if same {
+        None
+    } else if previous == SIMULATOR {
+        non_blank(snapshot.simulator_session_id.as_deref())
+    } else {
+        let endpoint = args.previous_endpoint.as_deref().unwrap_or_else(|| {
+            if previous == PROJECT {
+                snapshot.project_endpoint.as_str()
+            } else {
+                previous
+            }
+        });
+        if snapshot.runtime_state == "connected"
+            && !endpoint.is_empty()
+            && snapshot.endpoint.trim() == endpoint
+        {
+            non_blank(args.session_id.as_deref())
+        } else {
+            None
+        }
+    };
     Ok(json!({
         "ok": true,
+        "endSessionId": end_session,
         "changesTarget": !same,
         "settings": settings,
         "endpoint": named,
@@ -528,7 +577,7 @@ fn options(
     };
     if !online.is_empty()
         && !options.iter().any(|option| option.id == online)
-        && !managed.iter().any(|local| local.control_endpoint == online)
+        && managed_at(managed, online).is_none()
         && !(project_listed && online == project_endpoint)
     {
         options.push(Target {
@@ -567,10 +616,17 @@ fn managed(option: &Target, managed: &[Managed]) -> Status {
 
 /// The Simulator, by the extension's session.
 fn simulator(snapshot: &Snapshot) -> Status {
+    if non_blank(snapshot.simulator_session_id.as_deref()).is_some() {
+        return ("running", "Running", None);
+    }
     if snapshot.starting {
         return ("starting", "Starting…", None);
     }
-    if snapshot.runtime_mode == "simulate" && snapshot.runtime_state == "running" {
+    // Older clients only report the active session. An explicit empty id supersedes it.
+    if snapshot.simulator_session_id.is_none()
+        && snapshot.runtime_mode == "simulate"
+        && snapshot.runtime_state == "running"
+    {
         return ("running", "Running", None);
     }
     ("stopped", "Stopped", None)

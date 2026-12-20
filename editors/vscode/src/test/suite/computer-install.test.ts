@@ -11,6 +11,9 @@ import * as vscode from "vscode";
 
 import { getTrustConfiguration } from "../../configuration";
 import { DEVICES_CANVAS_ACT_COMMAND } from "../../networkCanvas/canvasCommands";
+import { DeviceSearch } from "../../networkCanvas/deviceSearch";
+import { addComputer, installHostRuntime, workspaceComputers } from "../../networkCanvas/computers";
+import { requestCanvasTopology } from "../../networkCanvas/canvasCommands";
 import { decodeCanvasMessage } from "../../networkCanvas/canvasMessageRouter";
 import { getControlAuthToken, setControlAuthToken } from "../../runtimeAuth";
 
@@ -477,6 +480,81 @@ suite("Install over SSH", function () {
     }
   });
 
+  test("Search for devices previews without writing and Add runtime keeps its destination", async () => {
+    // The old flow went straight to sign-in. It could not draw an empty host, and
+    // opening installation from a node asked the user to select the computer again.
+    await languageServerReady();
+    const saved = new Map<string, unknown>();
+    const context = {
+      globalState: { get: () => undefined },
+      workspaceState: {
+        get: (key: string) => saved.get(key),
+        update: async (key: string, value: unknown) => { saved.set(key, value); },
+      },
+    } as unknown as vscode.ExtensionContext;
+    playScenario({
+      discover: { actions: [{ print: computerDevice("dev:ip:192.168.7.2",
+        { name: "BeagleBone", address: "192.168.7.2", via: "usb_network" }, COMPUTER) }] },
+    });
+    const picks = stubQuickPick();
+    try {
+      const search = new DeviceSearch();
+      type Update = {
+        running: boolean;
+        result?: { cards: Array<{ label: string; actions: Array<{label: string; ssh: string}> }> };
+      };
+      const updates: Update[] = [];
+      const start = () => search.start(context, () => ({
+        computers: workspaceComputers(context), endpoints: [], activeEndpoint: undefined,
+      }), message => updates.push(message as Update));
+      try {
+        start();
+        await waitUntil("the finished preview", () => updates.some(m => !m.running));
+        assert.deepStrictEqual(runsOf("discover"), [["discover", "--json"]], "one search, all sources");
+        const [card] = updates.at(-1)?.result?.cards ?? [];
+        assert.strictEqual(card?.label, "BeagleBone", "a stopped simulator must not invalidate discovery");
+        assert.strictEqual(card?.actions[0]?.label, "Add host");
+        search.dismiss();
+        assert.strictEqual(workspaceComputers(context).length, 0, "dismiss must not write");
+        updates.length = 0;
+        start();
+        await waitUntil("a fresh preview", () => updates.some(m => !m.running));
+        assert.strictEqual(workspaceComputers(context).length, 0);
+        await withDialogs({}, async dialogs => {
+          assert.ok(await addComputer(context, card.label, card.actions[0].ssh));
+          assert.strictEqual(dialogs.boxes.length, 0, "adding a host must not ask for credentials");
+          assert.strictEqual(workspaceComputers(context).length, 1);
+        });
+        search.refresh();
+        await waitUntil("a kept card without a second Add host", () =>
+          updates.at(-1)?.result?.cards[0]?.actions.length === 0);
+        assert.strictEqual(runsOf("discover").length, 2, "keeping a card never starts a search");
+      } finally {
+        search.dismiss();
+      }
+      assert.deepStrictEqual(runsOf("computer"), []);
+      const result = await requestCanvasTopology({
+        computers: workspaceComputers(context), peers: [], discovered: [], run_mode: "simulate", search_query: "",
+      });
+      const host = result.fleet?.hosts.find(h => h.computerAddress === "192.168.7.2");
+      assert.ok(host?.computerId);
+      assert.strictEqual(host.runtimeCount, 0);
+      assert.ok(result.fleet?.hosts.some(h => h.hostname === "This computer"));
+      const id = host.computerId;
+      await withDialogs({}, async dialogs => {
+        await installHostRuntime(context, id, {});
+        assert.deepStrictEqual(dialogs.boxes.map(b => b.prompt), ["The user who signs in on 192.168.7.2:22"]);
+        assert.strictEqual(picks.picks.length, 0);
+        assert.strictEqual(workspaceComputers(context).length, 1, "cancel keeps the host");
+        await installHostRuntime(context, "stale", {});
+        assert.strictEqual(dialogs.boxes.length, 1, "a stale selection never signs in");
+        assert.strictEqual(picks.picks.length, 0, "a missing host cannot fall back to another computer");
+      });
+    } finally {
+      picks.restore();
+    }
+  });
+
   test("the pick lists the computers that the search finds", async () => {
     // Catches a pick that lists devices that are no computers, lists an updated device twice, keeps a merged device,
     // names a computer by something other than its name or address, hands on the address instead of the find's
@@ -926,10 +1004,50 @@ suite("Install over SSH", function () {
     }
   });
 
-  test("the canvas message installOverSsh is accepted", () => {
-    // Catches a canvas message that the host's decoder drops, which would leave Install truST runtime in the setup
-    // wizard doing nothing.
-    const message = { type: "installOverSsh" } as const;
-    assert.strictEqual(decodeCanvasMessage(message), message);
+  test("the new search and contextual actions reach the host without old toolbar shortcuts", () => {
+    for (const type of ["searchDevices", "dismissSearch", "addComputer", "installHostRuntime", "installChip"]) {
+      const message = { type };
+      assert.strictEqual(decodeCanvasMessage(message), message);
+    }
+    for (const type of ["installOverSsh", "searchHosts"]) assert.strictEqual(decodeCanvasMessage({ type }), undefined);
+  });
+
+  test("automatic inventory listens for runtimes only and never adds targets or starts a full scan", async () => {
+    const context = { globalState: { get: () => undefined } } as unknown as vscode.ExtensionContext;
+    const search = new DeviceSearch();
+    const line = { event: "device", id: "runtime:Mixer", finds: [
+      { protocol: "trust_runtime", identity: { name: "Mixer", control: "tcp://192.0.2.12:9901" } },
+    ] };
+    playScenario({ discover: { actions: [{ print: line }] } });
+    let draws = 0;
+    try {
+      search.observe(context, () => { draws++; });
+      search.observe(context, () => { draws++; });
+      await waitUntil("the automatic inventory", () => draws === 1);
+      assert.deepStrictEqual(runsOf("discover"), [["discover", "--only", "trust_runtime", "--deadline-ms", "3000", "--json"]]);
+      assert.deepStrictEqual(search.inventory, [JSON.stringify(line)]);
+      assert.deepStrictEqual(runsOf("computer"), []);
+    } finally {
+      search.dispose();
+    }
+    assert.deepStrictEqual(search.inventory, []);
+  });
+
+  test("cancel stops an active device search and ignores late replies", async () => {
+    await languageServerReady();
+    playScenario({ discover: { actions: [{ print: { event: "source", id: "usb", state: "searching" } }, { wait: 15000 }] } });
+    const search = new DeviceSearch();
+    const updates: unknown[] = [];
+    const context = { globalState: { get: () => undefined } } as unknown as vscode.ExtensionContext;
+    try {
+      search.start(context, () => ({ computers: [], endpoints: [] }), data => updates.push(data));
+      await waitUntil("a live result before completion", () => updates.length > 0);
+      search.dismiss();
+      await waitUntil("the child to stop", () => logEntries().some(line => line.signal === "SIGTERM"));
+      assert.strictEqual(updates.length, 1, "the dismissed preview must stay closed");
+      assert.deepStrictEqual(runsOf("computer"), []);
+    } finally {
+      search.dismiss();
+    }
   });
 });

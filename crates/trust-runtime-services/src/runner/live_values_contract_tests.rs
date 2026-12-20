@@ -131,6 +131,45 @@ fn a_force_holds_across_scans_until_it_is_released() {
     assert_eq!(output_led(&list)["forced"], json!(false));
 }
 
+/// Specification 11 §6.9.2: "a forced variable that lies at an output address reaches the output,
+/// whatever the program wrote to it during the scan". `Plant.led`, at `%QX0.0`, takes `button`
+/// (`FALSE`) in every due scan. Worked by hand: forced `TRUE`, each scan writes `FALSE` to it and the
+/// force applied again before the outputs gives it `TRUE`, which `%QX0.0` holds when the outputs are
+/// written; released, the next scan leaves the program's `FALSE` there. Catches an output image
+/// published before the last force, so that the drivers get the program's value while the variable
+/// reads the forced one.
+#[test]
+fn a_forced_output_variable_reaches_its_output_whatever_the_program_wrote() {
+    let fixture = Fixture::board_probe();
+    let mut runner = fixture.runner();
+    // The first scan, due at power-on, runs before a request that arrives then (STATE-08).
+    fixture.pass_at(&mut runner, 0);
+    let force =
+        json!({"id": 1, "type": "var.force", "params": {"target": "global:led", "value": "TRUE"}});
+    let reply = fixture.call_at(&mut runner, 0, &force);
+    assert_eq!(reply["result"], json!({"status": "forced"}), "{reply}");
+
+    fixture.pass_at(&mut runner, 10);
+    fixture.pass_at(&mut runner, 20);
+    let list = fixture.call(&mut runner, &io_list(2));
+    assert_eq!(
+        output_led(&list)["value"],
+        json!("Bool(true)"),
+        "the forced variable reaches its output: {list}"
+    );
+
+    let release = json!({"id": 3, "type": "var.unforce", "params": {"target": "global:led"}});
+    let reply = fixture.call(&mut runner, &release);
+    assert_eq!(reply["result"], json!({"status": "released"}), "{reply}");
+    fixture.pass_at(&mut runner, 30);
+    let list = fixture.call(&mut runner, &io_list(4));
+    assert_eq!(
+        output_led(&list)["value"],
+        json!("Bool(false)"),
+        "the program's own value returns once the force is released: {list}"
+    );
+}
+
 /// Spec 11, "Live Values": a request a scan boundary refuses is reported as a `write_rejected`
 /// event and changes nothing.
 ///

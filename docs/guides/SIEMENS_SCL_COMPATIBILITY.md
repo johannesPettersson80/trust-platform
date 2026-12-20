@@ -10,6 +10,32 @@ This document defines the Siemens SCL v1 compatibility baseline for `trust-synta
   Siemens SCL authoring patterns
 - Example project: `examples/siemens_scl_v1/`
 
+## Inspect an application before migration
+
+Run `trust-runtime siemens plan --project examples/siemens_scl_v1 --json`
+from the repository root. The read-only preview reports the existing source
+profile, declared tasks, instance calls and resolved I/O. For this application
+`Cycle` calls `P1` at 50 ms intervals. Open `application.function_blocks`
+to see how `FB_EdgeCounter` reads `Enable` and `LastEnable`, increments
+`Count` conditionally and then remembers the input. The preview identifies
+an unsupported block by file and byte range without translating it.
+
+Look in `instance_layout.definitions` to see which roots own a counter.
+Two roots of `Main` have separate `P1.Counter` and `P2.Counter` state.
+Calling `P1.Counter` twice acts on the same state both times.
+Read `application.tasks` for the order the roots run in.
+
+Compare `application.bindings` with `bit_mappings` for flat input and output
+bits. For example, `P1.Pulse` has the IEC address `%IX0.0` and the proposed
+Siemens address `%I0.0`. Verify the module assignment and partition in TIA.
+
+`deployment` shows the configured scan and any task overrides separately.
+With no target file, expect `incomplete` with `missing_target` even when
+the source checks pass. Supply `--target FILE` to compare the schedule
+with an inventory. A successful preview provides no V18 compile result. See
+[specification 53](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/specs/53-siemens-scl-target.md)
+for the application format.
+
 ## Supported SCL Subset (v1)
 
 ### 1) `#`-prefixed local references

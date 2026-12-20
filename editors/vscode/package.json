@@ -3,7 +3,7 @@
   "displayName": "truST",
   "description": "truST \u2014 IEC 61131-3 Structured Text language support",
   "icon": "icon.png",
-  "version": "0.46.0",
+  "version": "0.46.1",
   "publisher": "trust-platform",
   "license": "MIT OR Apache-2.0",
   "engines": {
@@ -4905,6 +4905,18 @@
         "icon": "$(type-hierarchy)"
       },
       {
+        "command": "trust-lsp.controller.warmRestart",
+        "title": "Warm Restart",
+        "category": "truST",
+        "enablement": "trust-lsp.controller.restartAvailable"
+      },
+      {
+        "command": "trust-lsp.controller.coldRestart",
+        "title": "Cold Restart",
+        "category": "truST",
+        "enablement": "trust-lsp.controller.restartAvailable"
+      },
+      {
         "command": "trust-lsp.statechart.new",
         "title": "New UML Statechart",
         "category": "truST"
@@ -4995,6 +5007,14 @@
           "when": "false"
         },
         {
+          "command": "trust-lsp.controller.warmRestart",
+          "when": "false"
+        },
+        {
+          "command": "trust-lsp.controller.coldRestart",
+          "when": "false"
+        },
+        {
           "command": "trust-lsp.debug.start",
           "when": "false"
         },
@@ -5026,6 +5046,16 @@
           "group": "navigation@1"
         },
         {
+          "command": "trust-lsp.controller.warmRestart",
+          "when": "view == trust.home",
+          "group": "1_runtime@1"
+        },
+        {
+          "command": "trust-lsp.controller.coldRestart",
+          "when": "view == trust.home",
+          "group": "1_runtime@2"
+        },
+        {
           "command": "trust-lsp.visual.newDiagram",
           "when": "view == trust.home",
           "group": "2_modification@1"
@@ -5046,6 +5076,11 @@
         }
       ]
     },
+    "breakpoints": [
+      {
+        "language": "structured-text"
+      }
+    ],
     "debuggers": [
       {
         "type": "structured-text",
@@ -5238,6 +5273,7 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "json-schema-to-typescript": "15.0.4",
     "mocha": "12.0.3",
+    "playwright-core": "1.64.0",
     "prettier": "3.9.9",
     "typescript": "6.0.3"
   },

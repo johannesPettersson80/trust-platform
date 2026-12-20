@@ -17,7 +17,7 @@ pub fn build_program_image(
     for_this_computer: bool,
 ) -> anyhow::Result<BundleBuildReport> {
     use crate::native::{
-        build_project, conversion_profile, debug_hooks, project_key, sign, triple, Options,
+        build_project_with_language, language_profile, debug_hooks, project_key, sign, triple, Options,
     };
     // Held to the end of the build: another build of the project waits (specification 11 §6.8.1d).
     let _lock = crate::native::lock_project_build(bundle_root)
@@ -31,11 +31,11 @@ pub fn build_program_image(
         );
     }
     let debug = debug_hooks(bundle_root)?;
-    let conversions = conversion_profile(bundle_root)?;
+    let language = language_profile(bundle_root)?;
     let build_folder = bundle_root.join("build");
     let work = build_folder.join("native").join(triple(target));
     // With the project's Rust crate when it declares Rust POUs (specification 48 §9).
-    let mut built = build_project(
+    let mut built = build_project_with_language(
         bundle_root,
         &files,
         &[],
@@ -43,7 +43,7 @@ pub fn build_program_image(
             target,
             hooks: debug,
         },
-        conversions,
+        language,
         toolchain,
         &work,
     )?;
@@ -236,28 +236,28 @@ pub fn check_program(
         .ok_or_else(|| anyhow::anyhow!("this computer's CPU runs no program image"))?;
     // A misspelled `vendor_profile` fails the check, as it fails the build
     // (docs/specs/07-standard-functions.md 2.10).
-    let conversions = crate::native::conversion_profile(bundle_root)?;
+    let language = crate::native::language_profile(bundle_root)?;
     // The image the build would write, a debug image unless the project says otherwise, in the
     // build's own work folder (specification 44 §13.2).
     let work = bundle_root
         .join("build")
         .join("native")
         .join(crate::native::triple(target));
-    let crate_warnings = crate::native::check_project(
+    let crate_warnings = crate::native::check_project_with_language(
         bundle_root,
         &files,
         &crate::native::Options {
             target,
             hooks: crate::native::debug_hooks(bundle_root)?,
         },
-        conversions,
+        language,
         crate::native::Toolchain::find,
         &work,
     )?;
     // The `RESOURCE` the program's CONFIGURATION declares, as the build reads it from the lowered
     // configuration; none without a CONFIGURATION (specification 11 §6.8.1d).
     let (lowered, _) =
-        crate::harness::lower_application_and_frontend(&files, true, false, conversions)?;
+        crate::harness::lower_application_and_frontend(&files, true, false, language)?;
     let resources = lowered
         .configuration
         .and_then(|configuration| configuration.resource_name)
@@ -485,13 +485,7 @@ fn collect_source_paths(root: &Path, paths: &mut BTreeSet<PathBuf>) -> anyhow::R
         if !file_type.is_file() {
             continue;
         }
-        let supported = path
-            .extension()
-            .and_then(std::ffi::OsStr::to_str)
-            .is_some_and(|extension| {
-                extension.eq_ignore_ascii_case("st") || extension.eq_ignore_ascii_case("pou")
-            });
-        if supported {
+        if trust_syntax::source_kind::is_structured_text(&path) {
             paths.insert(
                 path.canonicalize()
                     .with_context(|| format!("resolve source file {}", path.display()))?,

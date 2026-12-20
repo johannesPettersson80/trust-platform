@@ -64,6 +64,11 @@ toolbar:
     program, as a Download's does. A chip keeps the change until the program stops, and Start then
     runs the installed program, so Download the project there to keep it. On the simulator it updates
     the running simulation.
+- **Warm Restart** and **Cold Restart** — in the side panel's **More Actions** menu (**…** in its
+  title). Both start the program again: a warm restart keeps the values of the RETAIN variables and
+  gives every other variable its initial value, as Stop and Start do; a cold restart gives every
+  variable its initial value, RETAIN included. Each names the target and asks first. They are greyed
+  out while the target cannot be restarted, for example before you connect.
 - **Simulation speed** — under the toolbar: the speed the simulation runs at, for example **1×** for
   real time or **5×**. Click the value to change it. On a runtime that VS Code does not start, the row
   says what to do first while the speed cannot change: **Connect first**, **Download first** or
@@ -72,18 +77,20 @@ toolbar:
   and is saved in the project's `simulation.toml`.
 
 A control that cannot act now is greyed out: hover it to see why, for example *"Connect to the target
-first."* On a runtime, Stop, Download and Online Change name the target and ask first. A line under
-the bar appears only when the target needs attention, for example when it cannot be reached or its
-program faulted. The status bar names the target and its state the same way, for example
+first."* On a runtime, Stop, the restarts, Download and Online Change name the target and ask first. A
+line under the bar appears only when the target needs attention, for example when it cannot be reached
+or its program faulted. The status bar names the target and its state the same way, for example
 `truST: Line 3 running`.
 
 ## Run on the simulator
 
-Click **Start**. truST runs the program on the simulator in a debug session:
+Click **Start**. truST runs the program on the simulator in a debug session.
 
-- the status bar says `truST: Simulator running`, beside the session's name;
-- VS Code's debug toolbar appears at the top, with pause, the step buttons, restart and stop;
-- the Run and Debug view lists the program's tasks as running;
+- The status bar says `truST: Simulator running` beside the session's name.
+- VS Code's debug toolbar appears at the top, with pause, the step buttons, restart and stop.
+- The Run and Debug view lists the program's tasks as running.
+- The active Structured Text editor shows running values beside variables. Pause to inspect the
+  stopped frame, then choose Continue to return to live values.
 - **Live Values** opens on the program's inputs, outputs and memory, updated every scan.
 
 ![The simulator running: the debug toolbar, the tasks Cycle and ScreenTask running, and Live Values with P1.Counter counting](../assets/images/vscode/vscode-run-simulator-running.png)
@@ -91,8 +98,8 @@ Click **Start**. truST runs the program on the simulator in a debug session:
 *Start on `examples/memory_marker_counter`: its tasks run, and Live Values shows `P1.Counter` and
 `P1.CounterLatched` counting with the scan.*
 
-- **Stop** — the bar's Stop, or the debug toolbar's stop button, ends the simulation.
-- **Online Change** — when you've saved a change while the simulator runs, loads it without a restart.
+**Stop** ends the simulator session you started, even if a status update is still pending.
+Other debug sessions stay open. To apply a saved edit while the simulator runs, use **Online Change**.
 
 If a start fails, the simulator stays stopped, its dot turns red, and the line under the controls says
 why until the next Start.

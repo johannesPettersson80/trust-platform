@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::view::discover::{project_in, RuntimeOrigin, Scan};
 use crate::view::discover_context::Context;
-use crate::view::types::{DiscoverView, HostEffect, Op, SourceRow, Tone};
+use crate::view::types::{DiscoverView, HostEffect, Op, Pane, SourceRow, Tone, UiOp};
 
 /// The time of the view, in milliseconds since the Unix epoch.
 const NOW_MS: u64 = 1_760_000_000_000;
@@ -230,9 +230,10 @@ fn one_card_per_device_with_every_protocol() {
 #[test]
 fn card_actions_fit_the_identity() {
     // Specification 25:737-743 (every runtime is handled the same way) and 89-90 (adopting a
-    // discovered runtime). A runtime card offers `Adopt` and no connection; a device card offers
-    // `+ Add` with the connection it would create on the runtime that owns the search. A wrong
-    // implementation offers a device's connection on a runtime card, or `Adopt` on a device.
+    // discovered runtime). A runtime card offers `Adopt` and no connection; a TwinCAT card opens
+    // its tag browser with `Choose tags` and writes no connection, and a device card offers `+ Add`
+    // with the connection it would create on the runtime that owns the search. A wrong implementation
+    // offers a device's connection on a runtime card, or `Adopt` on a device.
     let answer = status(
         "done",
         json!([found("trust_runtime", 1), found("ads", 1)]),
@@ -278,32 +279,40 @@ fn card_actions_fit_the_identity() {
     assert_eq!(
         device_card.actions.len(),
         2,
-        "a TwinCAT card offers its add and Ignore"
+        "a TwinCAT card offers Choose tags and Ignore"
     );
-    let add = &device_card.actions[0];
+    let choose = &device_card.actions[0];
     assert_eq!(
-        (add.id.as_str(), add.label.as_str()),
-        ("add_to_canvas", "Add to canvas")
+        (choose.id.as_str(), choose.label.as_str()),
+        ("choose_tags", "Choose tags")
     );
-    assert!(add.enabled, "the owning runtime takes the connection");
-    let Op::Followed { first, .. } = &add.op else {
-        panic!("the add is followed by the tag browser: {:?}", add.op);
-    };
+    assert!(
+        choose.enabled,
+        "the owning runtime lets the tags be imported"
+    );
     assert_eq!(
-        **first,
-        Op::Rust {
-            action: "connection.ads_add".to_owned(),
-            payload: json!({
-                "runtime": "runtime:cell",
-                "label": "PLC-7",
-                "target": {
-                    "ams_net_id": "192.168.1.20.1.1",
-                    "host": "192.168.1.20",
-                    "responding_ads_ports": [851]
-                }
-            }),
+        choose.op,
+        Op::Ui {
+            ui: UiOp::Open {
+                pane: Pane::Browse {
+                    request: json!({
+                        "source": {
+                            "runtime": "runtime:cell",
+                            "found": "dev:netid:192.168.1.20.1.1",
+                            "protocol": "ads",
+                            "target": {
+                                "ams_net_id": "192.168.1.20.1.1",
+                                "host": "192.168.1.20",
+                                "responding_ads_ports": [851]
+                            }
+                        },
+                        "kind": "symbols",
+                        "trust_server_certificate": false
+                    }),
+                },
+            },
         },
-        "one ADS connection per responding port is added to the owning runtime (specification 25 §2)"
+        "the TwinCAT card opens the found device's tag browser and writes no connection (specification 25 §2)"
     );
 }
 

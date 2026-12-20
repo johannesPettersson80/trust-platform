@@ -270,6 +270,40 @@ where
     Ok(())
 }
 
+/// The Live Values of a compiled program after the scan, before the outputs reach the drivers and
+/// the snapshot (specification 10 §4.7, step 6; specification 44 §13.3): every active variable
+/// force again ([`compiled_forces`]), with the outputs held, so that a forced variable bound to an
+/// output is written out to the output the scan published, whatever the program wrote to it during
+/// the scan (specification 11 §6.9.2); then the forces of the marker and output images, which hold
+/// over it ([`compiled_images`]).
+///
+/// # Errors
+///
+/// The deadline or resource error of a request that must fault the enclosing cycle.
+pub fn compiled_before_outputs<S>(
+    queues: &mut LiveValueQueues,
+    generation: Generation,
+    variables: &mut dyn CompiledVariables,
+    time: Duration,
+    sink: &mut S,
+) -> Result<(), RuntimeError>
+where
+    S: WriteSink,
+{
+    variables.hold_outputs(true);
+    let forced = compiled_forces(queues, generation, variables, time, sink);
+    variables.hold_outputs(false);
+    forced?;
+    compiled_images(
+        queues,
+        generation,
+        &[IoArea::Memory, IoArea::Output],
+        variables,
+        time,
+        sink,
+    )
+}
+
 /// The queued one-shot process-image writes and the active forces of the images `areas` of a
 /// compiled program (specification 44 §13.3): the writes, in arrival order, of an input or marker
 /// address after the drivers read the inputs and before the program samples them, then every

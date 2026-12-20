@@ -63,8 +63,8 @@ you review, version and test like any other code.
    [examples](examples/README.md).
 3. Press **Start** in the truST side panel. It compiles the program and runs it on the simulator;
    the first build installs the compiler toolchain that the extension carries.
-4. Open **Live Values** to watch and force the I/O, or press **Debug**, set a breakpoint and step
-   through the scan.
+4. Watch values update in the Structured Text editor or open **Live Values** for the I/O.
+   Set a breakpoint with **F9** and step through the scan. Use **Stop** to end the simulation.
 
 **From the command line**
 
@@ -81,10 +81,22 @@ install the compiler toolchain on the first build, also without a network connec
 
 **On a Linux computer**
 
-To run the program on a Raspberry Pi, a BeagleBone or another Linux computer, run **truST: Install
-truST on a Computer over SSH…** in VS Code, or `trust-runtime computer install --ssh <user>@<computer>`.
-truST finds the computer on your network, installs its runtime as a service and adds it to Devices &
-Connections; choose it as the target in the truST side panel and press **Download**. See
+Open **truST → Devices & Connections**. Existing runtimes appear automatically.
+Choose **Search for devices** for USB and network equipment and keep the devices
+you want. For a new computer, choose **Add host** on its preview.
+
+To add a runtime manually, choose **Edit** and click **+** in an empty slot
+inside the computer. Choose **This computer** for a local program. On another
+Linux computer, choose **Install a runtime**. Select the program under
+**Target**, then choose **Connect**, **Download** and **Start**.
+
+To add a connection, click **+** inside the program that will use it. The
+menu names the computer and program and lists the protocols they support.
+You can configure one program while another remains the run target.
+For a discovered ADS device, click **Choose tags**. The first tag you select
+on a port creates that connection. Reopen it with **Manage tags**.
+**Save** writes to the program’s project. **Test** and **Apply to running
+runtime** use the controller named in the form. See
 [Install On Target](https://johannespettersson80.github.io/trust-platform/operate/install-on-target/).
 
 ## Features
@@ -95,6 +107,8 @@ IEC 61131-3 Structured Text, with classes, interfaces, methods and namespaces. T
 checks the program as you type and knows every symbol of the project and its libraries.
 
 - Completion, hover, go to definition, find references, rename across files and formatting.
+- The project's configuration files, such as `runtime.toml` and `io.toml`, get hover, completion and
+  checks in VS Code, and a variable's name in them links to its declaration and follows a rename.
 - Write in VS Code, in the browser IDE that a runtime serves at `/ide`, or in Neovim, Zed and other
   editors through the language server.
 - Visual editors for Ladder, SFC, Blockly and statecharts keep a Structured Text companion in the
@@ -110,9 +124,17 @@ checks the program as you type and knows every symbol of the project and its lib
 
 ### Bring existing code
 
+- The language server and simulator recognize mixed-case Structured Text file extensions.
+  The web IDE analyzes `.pou` files alongside `.st` files.
 - Vendor profiles read the Structured Text of CODESYS and TwinCAT, Siemens SCL and Mitsubishi GX
   Works3: their syntax, naming and formatting, with each vendor's known limits written down.
 - PLCopen XML import and export, with a migration report of what was carried over and what was not.
+- Use `trust-runtime siemens plan --project DIR --json` to inspect declared tasks, call order,
+  instance ownership and I/O before migration. Trace counter calls, conditional writes and shared
+  DINT values to their source. The preview flags overlapping bit addresses. Supply an inventory
+  with `--target` to compare scheduling with the single-task 50 ms reference. The preview is read-only.
+- CODESYS socket code that calls `SysSockCreate`, `SysSockConnect`, `SysSockSend` and the other
+  `SysSocket` functions runs unchanged under the CODESYS profile.
 
 [Migrate](https://johannespettersson80.github.io/trust-platform/migrate/) ·
 [Vendor profiles](https://johannespettersson80.github.io/trust-platform/develop/vendor-profiles/)
@@ -127,18 +149,25 @@ x86-64, AArch64 and RISC-V. Programs are not interpreted.
 - IEC configurations, resources and tasks with their intervals and priorities; RETAIN values that
   survive a restart and a power loss; a watchdog and defined fault handling.
 - The simulator runs the program against simulated I/O, scripted scenarios and injected faults.
+  Reading I/O after advancing the command-line simulator returns the last completed scan.
 - The compiler toolchain ships inside the VS Code extension and is checked against its manifest;
   you never install Rust yourself.
+- The runtime also comes as a WebAssembly module that a host drives: a browser page, Node.js or a
+  co-simulation tool. Programs, Rust POUs included, build for it with `--target wasm32v1-none`.
 
 [Build, validate, test](https://johannespettersson80.github.io/trust-platform/operate/build-validate-test/) ·
 [Simulation](https://johannespettersson80.github.io/trust-platform/operate/simulation/) ·
-[ESP32-C6 getting started](https://johannespettersson80.github.io/trust-platform/hardware/esp32c6-getting-started/)
+[ESP32-C6 getting started](https://johannespettersson80.github.io/trust-platform/hardware/esp32c6-getting-started/) ·
+[WebAssembly host](https://johannespettersson80.github.io/trust-platform/hardware/webassembly-host/)
 
 ### Debug and watch
 
 The debugger works on the compiled program, on the simulator and on a runtime.
 
-- Breakpoints, stepping, the call stack and variables.
+- Set or clear a breakpoint with **F9** or a click in the editor gutter. The values in the source
+  follow the running program until it pauses, then show the selected frame.
+- The truST pane's **…** menu offers **Warm Restart** and **Cold Restart**. Both ask first.
+  Warm Restart keeps retained values. Cold Restart resets them.
 - Live Values reads, writes and forces inputs, outputs and memory while the program runs.
 
 <img src="docs/public/assets/images/readme/debugger.png" alt="The debugger stopped in the compiled tank program after a breakpoint, with its locals, call stack and breakpoints" width="100%">
@@ -151,7 +180,8 @@ The debugger works on the compiled program, on the simulator and on a runtime.
 The HMI Builder designs operator screens in VS Code, stored as TOML pages that diff and review like
 code. The runtime serves them at `/hmi`: process pictures, faceplates, trends, and an alarm library
 after ISA-18.2 and EEMUA 191. The Plant library's pumps, valves, instruments, loops and sequences
-come with their operator panels.
+come with their operator panels. The display fits a phone, upright or sideways, and a link or a QR
+code on the machine opens a page or a piece of equipment directly.
 
 <img src="docs/public/assets/images/readme/hmi-builder.png" alt="The HMI Builder in VS Code: components on the left, the tank's level picture with its setpoint and pump on the canvas, and the page's settings on the right, in Live mode on the simulator" width="100%">
 
@@ -166,6 +196,12 @@ LIC-101's setpoint, and the level follows.</em>
 ### Devices, data and fleets
 
 - Modbus TCP, MQTT with Sparkplug B, OPC UA, Beckhoff ADS, EtherCAT and GPIO.
+- Siemens S7-300, S7-400, S7-1200 and S7-1500 over S7 communication (PUT/GET), and Logix
+  controllers, ControlLogix and CompactLogix, over EtherNet/IP. Both drivers are tested against
+  simulated controllers so far, as the protocol matrix records.
+- The program opens TCP and UDP connections of its own with `Comm.TcpClient`, `Comm.TcpServer` and
+  `Comm.UdpSocket`, and Devices & Connections shows each TCP connection's state, traffic and latest
+  error with its cause.
 - Devices & Connections in VS Code finds, configures and wires the devices of a project.
 - OpenOT records values, alarms, messages and the audit trail in SQLite, PostgreSQL, TimescaleDB,
   MySQL, MariaDB, SQL Server or InfluxDB 3, over CA-verified TLS to a database server.
@@ -174,16 +210,23 @@ LIC-101's setpoint, and the level follows.</em>
 
 [Protocol matrix](https://johannespettersson80.github.io/trust-platform/connect/protocol-matrix/) ·
 [Add a device](https://johannespettersson80.github.io/trust-platform/connect/add-a-device/) ·
-[Databases](https://johannespettersson80.github.io/trust-platform/operate/openot-database-persistence/)
+[Databases](https://johannespettersson80.github.io/trust-platform/operate/openot-database-persistence/) ·
+[Siemens S7](https://johannespettersson80.github.io/trust-platform/connect/external-systems/s7/) ·
+[EtherNet/IP](https://johannespettersson80.github.io/trust-platform/connect/external-systems/ethernet-ip/) ·
+[Comm library](https://johannespettersson80.github.io/trust-platform/develop/libraries/comm/)
 
 ### Operate in production
 
+- Install, update or remove truST on a Linux computer over SSH from VS Code, from the computers that
+  **Search for devices** finds, and control its runtime from another computer over TLS (`tls://`), where every
+  tool checks the runtime's certificate against its recorded SHA-256.
 - Deploy to a runtime and roll back, and change a running program online.
 - Operators log in at `/hmi` with their roles, and an audit log, once switched on, records control
   actions, operator writes and deployments.
 - Roll a project out to a fleet of runtimes with per-site settings, back up and restore a runtime,
   and install without a network connection.
 
+[Install on a computer](https://johannespettersson80.github.io/trust-platform/operate/install-on-target/) ·
 [Deploy and roll back](https://johannespettersson80.github.io/trust-platform/operate/deploy-rollback/) ·
 [Audit log](https://johannespettersson80.github.io/trust-platform/operate/audit-log/) ·
 [Fleet rollout](https://johannespettersson80.github.io/trust-platform/operate/fleet-rollout-and-templating/)
@@ -241,6 +284,7 @@ A microcontroller does not run the development tools: you program it from one of
 | Linux x86-64, AArch64 and ARMv7 | yes | yes |
 | macOS, Intel and Apple silicon | yes | yes |
 | Windows x86-64 | yes | yes |
+| WebAssembly | built from a computer above | yes: the runtime as a WebAssembly module that a host drives, such as a browser page or Node.js |
 | ESP32-C6 | programmed from a computer above | yes: truST firmware, installed over USB, with Wi-Fi and firmware updates |
 | STM32U5A9 | programmed from a computer above | not yet: the firmware builds; it has not run on hardware |
 

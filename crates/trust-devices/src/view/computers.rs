@@ -256,9 +256,12 @@ fn platform(host: &Host, chip: Option<&str>) -> Option<String> {
 
 /// The operating system and architecture, such as `Linux aarch64`.
 fn system(host: &Host) -> String {
-    format!("{} {}", texts::operating_system(&host.os), host.arch.trim())
-        .trim()
-        .to_owned()
+    let os = texts::operating_system(&host.os);
+    [os.as_str(), host.arch.trim()]
+        .into_iter()
+        .filter(|part| !part.is_empty() && !part.eq_ignore_ascii_case("unknown"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The addresses a computer reports, else the address of one of its runtimes.

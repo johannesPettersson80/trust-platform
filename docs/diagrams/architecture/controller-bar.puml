@@ -9,11 +9,15 @@ title Controller bar: one set of rules for every target (specification 25 §6.1)
 
 package "VS Code extension (presentation and wiring)" as vscode #LightBlue {
     component "Controller bar\n(draws the bar Rust returns,\nasks the confirmation it names)" as bar
+    component "Simulator launch\n(VS Code debug session)" as launch
+    component "ST editor\n(running annotations or paused frame)" as editor
     component "Status bar\n(the target and the bar's state)" as statusbar
     component "Devices & Connections, Live Values\n(their Connect and Disconnect;\nthe panel's program Start, Resume, Stop)" as surfaces
 }
 
 package "trust-lsp crate" as lsp #LightGreen {
+    component "Simulator lifecycle\n(launch ownership and Stop)" as lifecycle <<handlers/commands/run_targets/simulator_lifecycle.rs>>
+    component "Running values\n(match source, controller and session)" as values <<handlers/commands/running_values.rs>>
     component "Run targets\nselection: each target's status and the\nbar's facts (owner, endpoint, process;\nnot answering, failed start)" as selection <<handlers/commands/run_targets/selection.rs>>
     component "Controller commands\ntrust-lsp.runTargets: controller,\ncontrollerConnect, controllerDisconnect,\ncontrollerAct" as commands <<handlers/commands/runtime_controller.rs>>
     component "Download and Online Change\ncontrollerDeploy: build for the target's\nplatform, read the target again, send once" as deploy <<handlers/commands/runtime_controller/deploy.rs>>
@@ -39,7 +43,14 @@ component "trust-runtime build\n(the extension's executable)" as builder
 
 node "truST runtime\ncontrol endpoint" as runtime
 
-bar --> selection : the stored target
+bar --> selection : selected target and launch identity
+bar --> lifecycle : Start or Stop with the displayed session
+launch --> lifecycle : session events and I/O results
+lifecycle --> launch : operate on the exact session
+launch --> editor : stopped frame / continued
+editor --> values : runningValues, visible source and target
+values --> session : match online connection
+values --> runtime : variables.read on the selected link
 bar --> commands : the selected target's facts;\nthe chosen control and its confirmation
 statusbar ..> bar : the same answer
 surfaces --> connect : connect (specification 25 §5.1)

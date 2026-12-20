@@ -373,6 +373,12 @@ not extensions.
 
 ### 2.10 CODESYS Conversion Profile
 
+Resolve the source language from the project's single `vendor_profile`
+selection before analyzing sources. Derive conversion behavior from that
+language (IEC §6.6.2.5.2, Tables 22–27). A conversion rule cannot identify the
+language or the original preset. Keep the preset's spelling normalized for
+reports even when several presets select the same language.
+
 A project selects the conversion rules with the `vendor_profile` of its manifest, the
 same setting the language server reads (`[project] vendor_profile` in `trust-lsp.toml`,
 see `docs/public/reference/config/vendor-profiles.md`):
@@ -389,10 +395,12 @@ test`, debug sessions (whose project folder holds the manifest, `io.toml` or
 `runtime.toml`), and `trust-harness` started with `--project DIR`. A `trust-harness`
 `load` request may name `"vendor_profile"` itself, which takes precedence over
 `--project`; without either it uses the IEC rules. In the Rust API the rules are
-`CompileSession::with_conversion_profile` and `TestHarness::from_session`. Editor
-diagnostics do not depend on the conversion rules: the type checker accepts the same
-conversions under both. A running runtime keeps the rules it started with; an online
-change does not switch them.
+`CompileSession::with_language_profile` and `TestHarness::from_session`.
+The existing `with_conversion_profile` API retains its IEC and CODESYS
+choices for callers supplying just those two conversion presets. Project
+loaders carry the language through analysis, declarations, expression
+checking, code generation and reload. A running runtime keeps the rules
+it started with. An online change does not switch them.
 
 Under the CODESYS rules the conversion functions follow the CODESYS Development System
 instead of the IEC rules and truST policies above:

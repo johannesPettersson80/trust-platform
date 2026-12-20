@@ -1,4 +1,4 @@
-use trust_runtime::stdlib::conversions::{ConversionProfile, VENDOR_PROFILES};
+use trust_hir::{Dialect, VENDOR_PROFILES};
 
 use super::{ConfigFile, IndexingConfig, StdlibSelection};
 
@@ -22,9 +22,10 @@ pub(crate) fn configuration_issues(contents: &str) -> Vec<ConfigurationIssue> {
 
     let mut issues = Vec::new();
     if let Some(profile) = parsed.project.vendor_profile.as_deref() {
-        // The runtime, the ST test runner and trust-harness select the conversion rules from
-        // it and refuse a name they do not know (docs/specs/07-standard-functions.md 2.10).
-        if !profile.trim().is_empty() && ConversionProfile::from_vendor_profile(profile).is_none() {
+        // The one resolver of the language rules, whose conversion rules the runtime, the ST
+        // test runner and trust-harness follow; they refuse a name it does not know, and an empty
+        // name is IEC (docs/specs/07-standard-functions.md 2.10, specification 14 §7.6).
+        if Dialect::from_vendor_profile(profile).is_none() {
             issues.push(issue(
                 "C006",
                 profile,

@@ -12,14 +12,51 @@ fn analyze_export_sources(sources: &[LoadedSource]) -> ExportSourceAnalysis {
         if upper.contains("SFB3") || upper.contains("SFB4") || upper.contains("SFB5") {
             analysis.has_siemens_aliases = true;
         }
-        if upper.contains("TONR") {
-            analysis.has_rockwell_aliases = true;
+        if !analysis.has_tonr_use && upper.contains("TONR") {
+            analysis.has_tonr_use = has_unqualified_tonr_use(&source.text);
         }
         if upper.contains("R_EDGE") || upper.contains("F_EDGE") {
             analysis.has_schneider_aliases = true;
         }
     }
     analysis
+}
+
+// Unlike an import, ST export has no vendor provenance for a bare timer name.
+fn has_unqualified_tonr_use(source: &str) -> bool {
+    let mut tokens = lex(source);
+    tokens.retain(|token| !token.kind.is_trivia());
+    let text = |token: &trust_syntax::lexer::Token| {
+        &source[usize::from(token.range.start())..usize::from(token.range.end())]
+    };
+    tokens.iter().enumerate().any(|(index, token)| {
+        if token.kind != TokenKind::Ident || !text(token).eq_ignore_ascii_case("TONR") {
+            return false;
+        }
+        let before = &tokens[..index];
+        let previous = before.last().map(|t| t.kind);
+        let next = tokens.get(index + 1).map(|t| t.kind);
+        if previous == Some(TokenKind::Hash) || next == Some(TokenKind::Dot) {
+            return false;
+        }
+        // TO alone can introduce a FOR bound. REFERENCE is a contextual keyword.
+        if let [.., constructor, to] = before
+            && to.kind == TokenKind::KwTo
+            && (constructor.kind == TokenKind::KwPointer || text(constructor).eq_ignore_ascii_case("REFERENCE"))
+        {
+            return true;
+        }
+        is_library_shim_position(previous, next)
+    })
+}
+
+fn tonr_review(code: &str) -> PlcopenExportAdapterDiagnostic {
+    export_adapter_diagnostic(
+        code,
+        "warning",
+        "Unqualified TONR use in ST sources.",
+        "Check the timer declaration and verify retention and reset behaviour before import.",
+    )
 }
 
 fn adapter_report_path_for_output(output_path: &Path) -> PathBuf {
@@ -267,13 +304,8 @@ fn build_export_adapter_contract(
                     "Reconcile address markers with TIA memory areas and hardware configuration manually.",
                 ));
             }
-            if context.analysis.has_rockwell_aliases {
-                diagnostics.push(export_adapter_diagnostic(
-                    "PLCO7SI3",
-                    "warning",
-                    "Detected Rockwell-specific library aliases in ST sources.",
-                    "Replace Rockwell aliases/functions with IEC or Siemens-native equivalents before import.",
-                ));
+            if context.analysis.has_tonr_use {
+                diagnostics.push(tonr_review("PLCO7SI3"));
             }
 
             (
@@ -318,13 +350,22 @@ fn build_export_adapter_contract(
                     "Rebind addressing to controller I/O map and validate with target hardware mapping rules.",
                 ));
             }
-            if context.analysis.has_siemens_aliases || context.analysis.has_rockwell_aliases {
+            if context.analysis.has_siemens_aliases && context.analysis.has_tonr_use {
+                diagnostics.push(export_adapter_diagnostic(
+                    "PLCO7SC3",
+                    "warning",
+                    "Detected Siemens aliases and an unqualified TONR use in ST sources.",
+                    "Review the aliases and verify the timer declaration, retention and reset behaviour before import.",
+                ));
+            } else if context.analysis.has_siemens_aliases {
                 diagnostics.push(export_adapter_diagnostic(
                     "PLCO7SC3",
                     "warning",
                     "Detected non-Schneider vendor aliases in ST sources.",
                     "Normalize aliases to IEC/Schneider-supported equivalents before import.",
                 ));
+            } else if context.analysis.has_tonr_use {
+                diagnostics.push(tonr_review("PLCO7SC3"));
             }
             if context.analysis.has_retain_keyword {
                 diagnostics.push(export_adapter_diagnostic(

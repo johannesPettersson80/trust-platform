@@ -8,9 +8,10 @@
 //!
 //! - `runtime_origins`: the runtimes the panel offers as origins of a search, and whether each is
 //!   ready: attached, or with `connected`, `running` or `online` health (specification 25 §2).
-//! - A runtime card (a device that a truST runtime answered for) gets `Adopt`; a `TwinCAT` card gets `Add to
-//!   canvas` or `Manage tags` (`discover_ads`); any other card gets `+ Add` with the connection it would
-//!   create on the owning runtime. Every card gets `Ignore`, or `Stop ignoring` while the project ignores it.
+//! - A runtime card (a device that a truST runtime answered for) gets `Adopt`; a `TwinCAT` card gets
+//!   `Choose tags` or `Manage tags` (`discover_ads`); any other card gets `+ Add` with the connection it
+//!   would create on the owning runtime. Every card gets `Ignore`, or `Stop ignoring` while the project
+//!   ignores it.
 //!   Every card also carries the project's view of its device, and the pane the lists of the comparison, when
 //!   asked for (`discover_compare`).
 //! - The scan choices, the origins and their reasons are `discover_choices`; the facts that the view reads
@@ -664,7 +665,6 @@ fn card(
         (None, Some(find)) => vec![discover_ads::primary_action(
             &device.id,
             &find.params,
-            &title,
             on_canvas,
             owner.map(|runtime| runtime.id.as_str()),
         )],
@@ -700,7 +700,12 @@ fn card(
         stale_reason: reason,
         responding_ports: ads.map(|_| texts::responding_ads_ports(ports.len())),
         ports: ads.map_or_else(Vec::new, |find| {
-            discover_ads::port_actions(&device.id, &find.params, &ports)
+            discover_ads::port_actions(
+                &device.id,
+                &find.params,
+                &ports,
+                owner.map(|runtime| runtime.id.as_str()),
+            )
         }),
     }
 }

@@ -59,7 +59,7 @@ fn control_lessons_exclude_test_sources_and_preserve_explicit_test_discovery() {
 }
 
 /// Specification 44 NX-16: the simulator builds each delivered lesson's sources for this computer,
-/// with the conversion rules of the lesson's `vendor_profile` (specification 07 §2.10). The lessons
+/// with the language rules of the lesson's `vendor_profile` (specification 07 §2.10). The lessons
 /// are built on several threads, each in a folder of its own, with the toolchain of §4.6 at
 /// `TRUST_TOOLCHAIN`.
 #[test]
@@ -89,7 +89,7 @@ fn control_lesson_simulator_sources_compile_as_delivered_programs() {
 }
 
 /// Builds the lesson at `project` as the simulator builds it: the sources its entry selects, with
-/// the conversion rules of its `vendor_profile`.
+/// the language rules of its `vendor_profile`.
 fn build_lesson(project: &std::path::Path) -> Result<(), String> {
     let entry = project.join("src/Main.st");
     let sources = collect_sources(
@@ -106,8 +106,8 @@ fn build_lesson(project: &std::path::Path) -> Result<(), String> {
         .map(|(name, text)| HarnessSourceFile::with_path(name, text))
         .collect::<Vec<_>>();
     let profile =
-        trust_runtime::native::conversion_profile(project).map_err(|error| error.to_string())?;
-    TestHarness::from_session(CompileSession::from_sources(files).with_conversion_profile(profile))
+        trust_runtime::native::language_profile(project).map_err(|error| error.to_string())?;
+    TestHarness::from_session(CompileSession::from_sources(files).with_language_profile(profile))
         .map(|_| ())
         .map_err(|error| error.to_string())
 }

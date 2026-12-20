@@ -266,15 +266,21 @@ pub(crate) fn resolve(
         let Some(protocol) = source.protocol() else {
             return Err(unresolved(fallback, texts::NO_SOURCE.to_owned()));
         };
-        let runtime = session.runtimes().iter().find(|runtime| runtime.project);
+        let runtime =
+            match &source.runtime {
+                Some(id) => Some(session.runtime(id).ok_or_else(|| {
+                    unresolved(fallback, crate::texts::forms::runtime_not_shown(id))
+                })?),
+                None => session.runtimes().iter().find(|runtime| runtime.project),
+            };
         // A found device is browsed at its own target, which the search reported (design §4.3 B8,
         // line 261), never at the project's runtime.
-        (
-            runtime,
-            protocol.to_owned(),
-            source.target().cloned().unwrap_or_default(),
-            None,
-        )
+        let target = source.target().cloned().unwrap_or_default();
+        let target = match (protocol, runtime) {
+            ("ads", Some(owner)) => crate::actions::ads_tags::found_target(owner, target),
+            _ => target,
+        };
+        (runtime, protocol.to_owned(), target, None)
     } else {
         return Err(unresolved(fallback, texts::NO_SOURCE.to_owned()));
     };
@@ -299,15 +305,19 @@ pub(crate) fn resolve(
         request.trust_server_certificate,
         port,
     );
-    let key = format!(
-        "{}|{}|{}",
-        source
-            .connection()
-            .or_else(|| source.found())
-            .unwrap_or_default(),
-        capability.wire_kind,
-        port,
-    );
+    let key = match (source.found(), runtime) {
+        (Some(found), Some(runtime)) if source.connection().is_none() => {
+            found_key(runtime, found, capability.wire_kind, port)
+        }
+        _ => format!(
+            "{}|{}|{port}",
+            source
+                .connection()
+                .or_else(|| source.found())
+                .unwrap_or_default(),
+            capability.wire_kind
+        ),
+    };
     let resolved = Resolved {
         runtime: runtime.map(|runtime| runtime.id.clone()),
         connection: source.connection().map(|id| ItemId(id.to_owned())),
@@ -326,6 +336,12 @@ pub(crate) fn resolve(
             token,
         },
     ))
+}
+
+/// A find with the same device ID can be browsed through different controllers.
+pub(super) fn found_key(runtime: &KnownRuntime, found: &str, kind: &str, port: u16) -> String {
+    let source = json!([runtime.id.0, runtime.control_endpoint, found]);
+    format!("{source}|{kind}|{port}")
 }
 
 /// Reads one browse at its origin (design §1.5).

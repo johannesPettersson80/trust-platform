@@ -150,6 +150,14 @@ pub(super) struct Binding {
     pub(super) float: u8,
 }
 
+/// The whole milliseconds, truncated toward zero, that an address bound in milliseconds holds for
+/// a `TIME` of `nanos` nanoseconds: `None` for a negative one or one past `u32::MAX` milliseconds.
+pub(super) fn whole_millis(nanos: i64) -> Option<u32> {
+    u64::try_from(nanos)
+        .ok()
+        .and_then(|nanos| u32::try_from(nanos / 1_000_000).ok())
+}
+
 /// The bytes of a binding's slot in the hierarchical image: a long word, the widest value of an
 /// address.
 pub(super) const HIERARCHICAL_SLOT: usize = 8;
@@ -288,6 +296,10 @@ pub struct NativeProgram<'i, C> {
     /// Whether a scan runs: its memory and context are in use, and a tool's call of a method
     /// waits for the scan's end (specification 44 §13.3).
     pub(super) scanning: bool,
+    /// Whether a write of a variable bound to an output also writes it out to that output: while
+    /// Live Values apply the variable forces after the scan
+    /// ([`ProgramMemory::hold_outputs`](super::memory::ProgramMemory::hold_outputs)).
+    pub(super) holds_outputs: bool,
     /// A debug image's record of each of its Rust POUs' calls, in the order of its Rust POU table,
     /// which the module keeps through [`Cx::rust_times`] for the program's life (specification 44
     /// §5.13, §8.2; specification 48 RU-49); empty for an image without the table.
@@ -666,6 +678,17 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         Ok(())
     }
 
+    /// Copies the bytes of the flat output `binding` from the output area into the output image,
+    /// where the drivers take them: the byte of a bit, else the binding's bytes. Bytes past the
+    /// program's outputs are left as they are.
+    pub(super) fn output_binding_to_image(&mut self, binding: &Binding) {
+        let start = binding.byte as usize;
+        let end = start + (binding.width as usize).max(1);
+        if end <= self.outputs.len().min(self.areas[1].len) {
+            self.areas[1].read(start, &mut self.outputs[start..end]);
+        }
+    }
+
     /// Reads `out.len()` bytes of the image of `binding` from its byte: its process image, or its
     /// slot of the hierarchical image.
     fn image_read(&self, binding: &Binding, out: &mut [u8]) {
@@ -746,11 +769,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             // Nanoseconds in the variable, whole milliseconds out, truncated toward zero.
             let mut nanos = [0u8; 8];
             self.areas[area].read(binding.offset as usize, &mut nanos);
-            let nanos = i64::from_le_bytes(nanos);
-            let millis = u64::try_from(nanos)
-                .ok()
-                .and_then(|nanos| u32::try_from(nanos / 1_000_000).ok())
-                .ok_or(RuntimeError::Overflow)?;
+            let millis = whole_millis(i64::from_le_bytes(nanos)).ok_or(RuntimeError::Overflow)?;
             self.sampled_write(&binding, &millis.to_le_bytes());
         } else {
             let mut bytes = [0u8; 8];
@@ -759,6 +778,23 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             self.sampled_write(&binding, &bytes[..width]);
         }
         Ok(())
+    }
+
+    /// Copies bit `bit` of the first byte of the bound leaf of `binding` out to its image, as
+    /// [`Self::publish_binding`] copies the whole leaf, and leaves the other bits of that byte of
+    /// the image as they are: the bit that a `BOOL` member of a `STRUCT OVERLAP` takes (specification
+    /// 44 §5.8), when a write or a force of it is held there ([`Self::hold_bound`]).
+    pub(super) fn publish_bit(&mut self, binding: Binding, bit: u8) {
+        let Some(area) = slot(binding.area) else {
+            return;
+        };
+        let mut value = [0u8];
+        self.areas[area].read(binding.offset as usize, &mut value);
+        let mut byte = [0u8];
+        self.sampled_read(&binding, &mut byte);
+        let mask = 1u8 << bit;
+        byte[0] = (byte[0] & !mask) | (value[0] & mask);
+        self.sampled_write(&binding, &byte);
     }
 
     /// The slot in the hierarchical image of the hierarchical address `address`, which a variable

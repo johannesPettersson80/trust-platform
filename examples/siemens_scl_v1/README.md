@@ -36,6 +36,27 @@ what the `siemens` vendor profile changes, and what the Siemens export writes an
     `src/Main.st` holds the program, `src/Configuration.st` its task and its I/O, and
     `trust-lsp.toml` the profile, `vendor_profile = "siemens"`.
 
+    To check the declarations before exporting, run this from the example folder.
+
+    ```bash
+    trust-runtime siemens plan --project . --json
+    ```
+
+    Look for `P1` of `Main` on `Cycle` every 50,000,000 ns (50 ms) at priority 1.
+    `P1.Pulse` reads `%IX0.0` and `P1.CountNonZero` writes `%QX0.0`.
+    Look for `%I0.0` and `%Q0.0` in `bit_mappings`. They refer to distinct
+    input and output areas even though both use bit zero of byte zero.
+    In `application.function_blocks` find `FB_EdgeCounter`. Its input is
+    `Enable`, its output is `Count` and its instance state is `LastEnable`.
+    The conditional write to `Count` precedes the write to `LastEnable`.
+    Reversing those writes would hide every rising edge.
+    In `application.programs` check that `Main` calls the instance `Counter`
+    before it copies `Counter.Count` to `Total` and updates `CountNonZero`.
+    In `instance_layout.definitions`, find `P1.Counter` under `FB_EdgeCounter`
+    and `P1` under `Main`. A second call would use the same counter.
+    The preview writes no files. The expected `incomplete` status and `missing_target`
+    issue mean that the command has checked the source without assessing a TIA project.
+
 2. Read `src/Main.st`. The function block `FB_EdgeCounter` counts the rising edges of its input
     `Enable`, and names its own variables as SCL does, with `#`:
 

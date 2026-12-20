@@ -1,8 +1,12 @@
 // Data contract sent from the extension panel to the React Flow webview.
 import type { RuntimeNodeControl } from "./runtimeNodeControls";
+import type { CanvasAddGroup } from "../canvasCommands";
+import type { CommSchemaResponse } from "../../communication/schemaForm";
 import type {
   CanvasAdsClientSummary,
+  CanvasControlRoute,
   CanvasLook,
+  CanvasMeshBus,
   CanvasPill,
   CanvasSummaryRow,
   CanvasTone,
@@ -137,6 +141,9 @@ export interface NCEndpoint {
 export interface NCRuntime {
   id: string;
   name: string;
+  emptyHint?: string;
+  icon?: "simulator" | "computer" | "chip";
+  cycle?: string;
   mode: string;
   health: string;
   // Authoritative managed lifecycle state, kept separate from semantic health/tone.
@@ -144,6 +151,7 @@ export interface NCRuntime {
   detail: string;
   // Per-runtime control endpoint (remote runtimes only; the local simulator has none).
   controlEndpoint?: string;
+  controlAddress?: string;
   // Honest "does the extension hold a live connection to THIS runtime?" — distinct from `health`,
   // which is the runtime's OWN reported health. Drives Connect vs Disconnect / Start vs Stop.
   attached?: boolean;
@@ -248,6 +256,11 @@ export interface NCContainer {
 
 export interface NCHost {
   id: string;
+  computerId?: string;
+  computerAddress?: string;
+  localSetup?: boolean;
+  controlRoute?: CanvasControlRoute;
+  platform?: string;
   hostname: string;
   label: string;
   health: string;
@@ -268,6 +281,10 @@ export interface NCLink {
   from: string;
   to: string;
   protocol: string;
+  protocolName?: string;
+  proven?: boolean;
+  tone?: CanvasTone;
+  statePill?: CanvasPill;
   role: string;
   status: string;
   detail?: string;
@@ -296,6 +313,7 @@ export interface NCExternal {
   id: string;
   name: string;
   kind: string;
+  statePill?: CanvasPill;
   // Its label, what it presents and its inspector rows as the server words them (specification 25 §5.15).
   label?: string;
   presents?: string;
@@ -319,7 +337,26 @@ export interface NCEmptyAction {
   action: string;
 }
 
+// The options for one destination, supplied by the server (§5.14).
+export interface NCAddOptions {
+  readonly menu: boolean;
+  readonly destination: string;
+  readonly schema?: CommSchemaResponse;
+  readonly reachable?: boolean;
+  readonly can_save?: boolean;
+  readonly groups: readonly CanvasAddGroup[];
+  readonly plant: boolean;
+  readonly connections: Readonly<Record<string, string>>;
+}
+
 export interface NCGraph {
+  addOptions?: Readonly<Record<string, NCAddOptions>>;
+  editUnavailable?: Readonly<Record<string, string>>;
+  discoveryProtocols?: Readonly<Record<string, readonly string[]>>;
+  defaultRuntimeId?: string;
+  plantRuntimeId?: string;
+  /** The host's opaque revision of the sessions shown by this graph. */
+  controlRevision?: number;
   kind: "graph";
   title: string;
   summary: string;
@@ -327,6 +364,7 @@ export interface NCGraph {
   banner?: { text: string; actions: NCEmptyAction[]; kind?: "error" | "info" };
   hosts: NCHost[];
   links: NCLink[];
+  meshBus?: CanvasMeshBus | null;
   external: NCExternal[];
   faults: NCFault[];
   searchQuery?: string;
@@ -355,6 +393,10 @@ export function canvasGraphSummary(graph: NCGraph): string {
 // Custom-node payloads --------------------------------------------------------
 export interface HostNodeData extends Record<string, unknown> {
   label: string;
+  computerId?: string;
+  computerAddress?: string;
+  localSetup?: boolean;
+  platform?: string;
   sub: string;
   health: string;
   runtimeCount: number;
@@ -376,6 +418,11 @@ export interface ContainerNodeData extends Record<string, unknown> {
 }
 export interface RuntimeNodeData extends Record<string, unknown> {
   label: string;
+  editUnavailable?: string;
+  emptyHint?: string;
+  portX?: number;
+  icon?: "simulator" | "computer" | "chip";
+  cycle?: string;
   mode: string;
   health: string;
   detail: string;
@@ -384,6 +431,7 @@ export interface RuntimeNodeData extends Record<string, unknown> {
   container?: string;
   // Per-runtime control inputs for the inspector (see NCRuntime).
   controlEndpoint?: string;
+  controlAddress?: string;
   attached?: boolean;
   managed?: boolean;
   managedName?: string;
@@ -401,6 +449,7 @@ export interface RuntimeNodeData extends Record<string, unknown> {
 }
 export interface EndpointNodeData extends Record<string, unknown> {
   name: string;
+  addLabel?: string;
   protocol: string;
   // The protocol's product name, which the tile's title shows (server's word, specification 25 §5.15).
   protocolName?: string;
@@ -441,11 +490,19 @@ export interface ExternalNodeData extends Record<string, unknown> {
   label: string;
   sub: string;
   dimmed: boolean;
+  statePill?: CanvasPill;
   summary?: readonly CanvasSummaryRow[];
   hover?: readonly CanvasSummaryRow[];
 }
+/** Destination of an Edit slot. A remote connection always identifies its chosen computer. */
+export type AddSlotRequest =
+  | { add: "setup" }
+  | { add: "runtime"; targetId: string; computerId?: string; computerAddress?: string }
+  | { add: "device" | "browse"; targetId: string };
+
 // v4 (§0.4): an empty-slot placeholder rendered in Edit mode (dashed ghost cell).
 export interface SlotNodeData extends Record<string, unknown> {
   label: string;
-  slot: { add: "device" | "runtime" | "host"; category?: string; targetId?: string };
+  destination: string;
+  slot: AddSlotRequest;
 }

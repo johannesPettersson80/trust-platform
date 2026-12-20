@@ -529,12 +529,15 @@ pub(crate) fn adopt(request: &ActRequest) -> ActReply {
 
 /// Normalises a typed runtime address (design §3.3 I75, J21; specification 25 §5.2): a bare
 /// `host:port` becomes `tcp://host:port`, a `tcp://`, `tls://` or `unix://` endpoint is kept as
-/// typed, and anything else is `None`.
+/// typed. A serial port uses the same parser as the runtime client.
 #[must_use]
 pub fn normalize_endpoint(typed: &str) -> Option<String> {
     let trimmed = typed.trim();
     if trimmed.is_empty() {
         return None;
+    }
+    if trimmed.starts_with("serial://") {
+        return trust_runtime_client::ControlEndpoint::parse(trimmed).map(|port| port.to_string());
     }
     if trimmed.starts_with("unix://")
         || ["tcp://", "tls://"]

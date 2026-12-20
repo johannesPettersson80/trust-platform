@@ -4,7 +4,7 @@ import type {
   CommApplyResponse,
   CommSchemaResponse,
 } from "../../communication/schemaForm";
-import type { CanvasAddGroup, DiscoveredAdsFacts } from "../canvasCommands";
+import type { DiscoveredAdsFacts } from "../canvasCommands";
 import type { NCGraph } from "./types";
 
 const EMPTY_GRAPH: NCGraph = {
@@ -43,7 +43,6 @@ export function useCanvasHostState({
   const [reachable, setReachable] = useState(false);
   const [setupMessage, setSetupMessage] = useState<string | undefined>();
   const [discoveredAds, setDiscoveredAds] = useState<readonly DiscoveredAdsFacts[]>([]);
-  const [addGroups, setAddGroups] = useState<readonly CanvasAddGroup[] | undefined>();
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -71,11 +70,6 @@ export function useCanvasHostState({
           Array.isArray(message.discoveredAds)
             ? (message.discoveredAds as DiscoveredAdsFacts[])
             : []
-        );
-        setAddGroups(
-          Array.isArray(message.addGroups)
-            ? (message.addGroups as CanvasAddGroup[])
-            : undefined
         );
       }
       // A form's answer brings the request's result, which the form shows from then on, before its
@@ -109,6 +103,5 @@ export function useCanvasHostState({
     reachable,
     setupMessage,
     discoveredAds,
-    addGroups,
   };
 }

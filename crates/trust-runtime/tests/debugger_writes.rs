@@ -23,7 +23,7 @@ use trust_runtime::debug::{DebugControl, RuntimeEvent};
 use trust_runtime::error::RuntimeError;
 use trust_runtime::harness::SourceFile;
 use trust_runtime::native::{build, Options, Target, Toolchain};
-use trust_runtime::value::Value;
+use trust_runtime::value::{Duration, Value};
 use trust_runtime::{CompiledDebugger, CompiledRuntime, RestartMode};
 use trust_runtime_services::live_values::io_requests::IoSnapshotRead;
 use trust_runtime_services::protocol::ControlRequest;
@@ -61,37 +61,61 @@ Third := Scaled(First);
 END_PROGRAM
 "#;
 
+/// `Delay` is bound to the input double word `%ID8` in whole milliseconds; the input image holds
+/// 0, so each scan samples 0 ms into it, and `Waited` takes what `Delay` holds.
+const TIME_SOURCE: &str = r#"
+PROGRAM Main
+VAR
+    Delay AT %ID8 : TIME;
+    Waited : TIME;
+END_VAR
+Waited := Delay;
+END_PROGRAM
+"#;
+
 /// The path the program's source has, which the breakpoint requests name.
 const PATH: &str = "src/main.st";
 
 /// The image of [`SOURCE`] at [`PATH`], built once for this computer with debug hooks.
 fn image() -> Vec<u8> {
     static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
-    IMAGE
-        .get_or_init(|| {
-            let toolchain = Toolchain::find()
-                .expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
-            let work = trust_test_support::unique_temp_path("trust-debugger-writes");
-            let built = build(
-                &[SourceFile::with_path(PATH, SOURCE)],
-                &Options {
-                    target: Target::this_cpu().expect("a computer target"),
-                    hooks: true,
-                },
-                &toolchain,
-                &work,
-            )
-            .expect("the program compiles");
-            let _ = std::fs::remove_dir_all(&work);
-            built.image
-        })
-        .clone()
+    IMAGE.get_or_init(|| built(SOURCE)).clone()
+}
+
+/// The image of [`TIME_SOURCE`] at [`PATH`], built once for this computer with debug hooks.
+fn time_image() -> Vec<u8> {
+    static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
+    IMAGE.get_or_init(|| built(TIME_SOURCE)).clone()
+}
+
+/// `source` at [`PATH`], built for this computer with debug hooks.
+fn built(source: &str) -> Vec<u8> {
+    let toolchain =
+        Toolchain::find().expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
+    let work = trust_test_support::unique_temp_path("trust-debugger-writes");
+    let built = build(
+        &[SourceFile::with_path(PATH, source)],
+        &Options {
+            target: Target::this_cpu().expect("a computer target"),
+            hooks: true,
+        },
+        &toolchain,
+        &work,
+    )
+    .expect("the program compiles");
+    let _ = std::fs::remove_dir_all(&work);
+    built.image
 }
 
 /// The program loaded with a debug control, started cold as trust-runtime starts a program it
 /// loads, and the debugger of its compiled program.
 fn start() -> (CompiledRuntime, DebugControl, CompiledDebugger) {
-    let mut runtime = CompiledRuntime::load(image(), "RESOURCE").expect("the image loads");
+    start_image(image())
+}
+
+/// The program of `image` loaded and started as [`start`] starts [`SOURCE`]'s.
+fn start_image(image: Vec<u8>) -> (CompiledRuntime, DebugControl, CompiledDebugger) {
+    let mut runtime = CompiledRuntime::load(image, "RESOURCE").expect("the image loads");
     let debug = DebugControl::new();
     runtime.set_debug_control(debug.clone());
     runtime.restart(RestartMode::Cold).expect("the cold start");
@@ -361,5 +385,65 @@ fn a_force_of_an_element_at_a_hold_is_written_at_once_and_holds_until_it_is_rele
             dint(101, 101),
             dint(102, 102)
         ]
+    );
+}
+
+#[test]
+fn a_force_set_at_a_hold_that_its_input_cannot_hold_is_refused_before_the_outputs() {
+    // Specification 44 §13.2 and §13.3, worked by hand: the scan holds at `Waited := Delay;`,
+    // having sampled 0 ms into `Delay`, and the client forces `Delay` to 50 days, 4,320,000,000
+    // ms, more than whole unsigned 32-bit milliseconds hold (4,294,967,295). The hold's end writes
+    // the force into the held scan, whose inputs are sampled, so the held statement gives `Waited`
+    // 50 days. After the scan the force applies again and its input cannot hold it: it is refused
+    // (one write_rejected) and withdrawn, and `Delay` takes back its input's 0. The next scan
+    // samples 0 into `Delay`, `Waited` takes it, and nothing is refused. Catches the refusal
+    // skipped after the scan, which leaves `Delay` at 50 days and the force in place until the
+    // next scan's inputs refuse it.
+    let (runtime, debug, debugger) = start_image(time_image());
+    let line = TIME_SOURCE
+        .lines()
+        .position(|line| line.contains("Waited := Delay;"))
+        .expect("the source has the held statement");
+    let set = ask(
+        &debugger,
+        "breakpoints.set",
+        Some(json!({ "source": PATH, "lines": [line] })),
+    );
+    let scan = scan_on_thread(runtime);
+    let stop = next_stop(&debugger);
+    let fifty_days = Value::Time(Duration::from_millis(50 * 86_400_000));
+    debug
+        .try_force_global("Main.Delay", fifty_days.clone())
+        .expect("a new target is inside the bound");
+    let cleared = ask(&debugger, "breakpoints.clear_all", None);
+    debugger.resume();
+    let (mut runtime, result) = scan.join().expect("the scan thread ends");
+    let values =
+        |runtime: &CompiledRuntime| (read(runtime, "Main.Delay"), read(runtime, "Main.Waited"));
+    let rejected = |debug: &DebugControl| {
+        debug
+            .drain_runtime_events()
+            .iter()
+            .filter(|event| matches!(event, RuntimeEvent::WriteRejected { .. }))
+            .count()
+    };
+    let held = (values(&runtime), rejected(&debug));
+    runtime.execute_cycle().expect("the next scan");
+    let next = (values(&runtime), rejected(&debug));
+
+    assert_eq!(set["ok"], json!(true), "{set}");
+    assert_eq!(stop.as_deref(), Some("breakpoint"), "the scan holds");
+    assert_eq!(cleared["ok"], json!(true), "{cleared}");
+    assert_eq!(result, Ok(()), "the released scan ends");
+    let zero = Value::Time(Duration::from_millis(0));
+    assert_eq!(
+        held,
+        ((zero.clone(), fifty_days), 1),
+        "the held statement saw the force, which was refused before the outputs"
+    );
+    assert_eq!(
+        next,
+        ((zero.clone(), zero), 0),
+        "the refused force was withdrawn"
     );
 }

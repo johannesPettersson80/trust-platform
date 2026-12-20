@@ -34,6 +34,7 @@ them before `new` was added; the table below lists `new`.
 | [`comm`](#communication) | offline communication schema, configuration, discovery, topology, and symbol browsing |
 | [`plant`](#plant) | the plant configuration of a stopped project, for trusted local tools |
 | [`plcopen`](#plcopen) | PLCopen import/export/profile |
+| [`siemens`](#siemens) | Preview declared tasks, calls and I/O before migration |
 | [`registry`](#registry) | package registry workflows |
 | [`fleet`](#fleet) | offline fleet manifests and sibling runtimes |
 | [`setup`](#setup) | initialize system I/O config |
@@ -861,6 +862,47 @@ Current subcommands:
 - `export`
 - `import`
 
+### Siemens
+
+```bash
+trust-runtime siemens plan --project examples/siemens_scl_v1 --json
+```
+
+`plan` reads a Structured Text project and lists the source profile,
+declared task intervals and priorities, call order and resolved I/O paths.
+Omit `--json` for text output. The example runs `P1` every 50 ms and
+binds `%IX0.0` and `%QX0.0`. Expect `incomplete` with `missing_target`
+when no target is assessed. The preview writes no files and contacts no device.
+
+Inspect `application.function_blocks` for the counter's fields and operations.
+The JSON shows which inputs the condition reads and which state each assignment
+writes. An unsupported block reports a source byte range and a reason.
+`application.programs` shows the calls and assignments inside each program
+type. The example calls `Counter` with `Enable` bound to `Pulse`, reads
+`Counter.Count` into `Total` and then tests whether `Total` is positive.
+For a shared DINT, follow `write_global` and `read_global` to the declaration
+in `application.shared_dints`. A local with the same spelling stays separate.
+In `instance_layout.definitions`, each program or FB type lists its instances.
+For example, `P1.Counter` belongs to `P1` even if `P2` uses the same code.
+If the layout is unsupported, check its `field` and `reason`. The source
+and schedule are still available.
+Compare `bit_mappings` with the original `application.bindings`. The inventory
+can identify a flat bit as `%I0.0` or `%IX0.0` for the same input. A second
+path at that input raises `overlapping_bit`. Wider and hierarchical addresses
+still need separate verification.
+The preview describes the original ST. Export to TIA remains pending.
+
+Add `--target FILE` to compare the declared and configured schedule with a
+separate JSON inventory. To try the incomplete reference from a checkout, run
+
+```bash
+trust-runtime siemens plan --project examples/siemens_scl_v1 --target crates/trust-tia/tests/fixtures/pending.json --json
+```
+
+The sample leaves the interrupt number, priority, phase and partition unknown.
+Inspect `deployment.task_overrides` and `schedule.findings` for configuration
+differences and missing evidence. A consistent schedule alone cannot authorize export.
+
 ### Control
 
 ```text
@@ -1139,7 +1181,9 @@ Open Folder flow remains available.
 
 The standalone control state loads the primary project's sources with the same
 recursive, case-insensitive `.st`/`.pou` discovery and deterministic ordering
-used by project builds, including configured local package dependencies. It
+used by project builds, including configured local package dependencies.
+Opening a `.pou` file in the web editor enables the same Structured Text
+highlighting, formatting and navigation as opening a `.st` file. It
 serves the IDE in `standalone-ide` mode with local authentication and does not
 start a PLC scan cycle, discovery advertisement, or mesh transport. Runtime
 operations that require an executing resource remain unsupported.

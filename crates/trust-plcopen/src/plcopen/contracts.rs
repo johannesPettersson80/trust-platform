@@ -238,7 +238,7 @@ struct ExportSourceAnalysis {
     has_retain_keyword: bool,
     has_direct_address_markers: bool,
     has_siemens_aliases: bool,
-    has_rockwell_aliases: bool,
+    has_tonr_use: bool,
     has_schneider_aliases: bool,
 }
 

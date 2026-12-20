@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    ads, ads_tags, browse, comm, diagnose, hosts, identify, plans, views, CANVAS_SCHEMA_VERSION,
+    ads, ads_tags, browse, comm, computer_choices, computers, device_search, diagnose, hosts,
+    identify, plans, views, CANVAS_SCHEMA_VERSION,
 };
 use crate::engine::ReplyError;
 
@@ -21,7 +22,8 @@ pub struct CanvasActRequest {
     /// The action: `comm_apply`, `comm_test`, `comm_save`, `ads_add_device`, `ads_finds`,
     /// `ads_port`, `ads_tags_add`, `ads_tags_import`, `ads_tag_remove`, `expose`,
     /// `ethercat_channels`, `opcua_add`, `add_host`, `identify`, `diagnose`, `browse_request`,
-    /// `browse_error`, `discover_label` or `discover_failure`.
+    /// `browse_error`, `discover_label`, `discover_failure`, `computer_choices`, `add_computer`,
+    /// `install_target`, `bind_computer`, `serial_choices`, `device_search`, `firmware_choices` or `local_creation`.
     pub op: String,
     /// The open project's folder, into whose files an offline action writes.
     #[serde(default)]
@@ -117,7 +119,8 @@ pub fn act(request: &CanvasActRequest) -> Result<CanvasReply, ReplyError> {
         "comm_apply" => comm::apply(request, &args(request)?),
         "comm_test" => comm::test(request, &args(request)?),
         "comm_save" => comm::save(request, &args(request)?),
-        "ads_add_device" => ads::add_device(request, &args(request)?),
+        // An older extension may still submit the device before any tags are chosen.
+        "ads_add_device" => CanvasReply::warning("Choose tags to create the ADS connection."),
         "ads_finds" => ads::finds(&args(request)?),
         "ads_port" => ads::port(&args(request)?),
         "ads_tags_add" => ads_tags::add_batch(request, &args(request)?),
@@ -127,6 +130,14 @@ pub fn act(request: &CanvasActRequest) -> Result<CanvasReply, ReplyError> {
         "ethercat_channels" => plans::ethercat_channels(request, &args(request)?),
         "opcua_add" => plans::opcua_add(request, &args(request)?),
         "add_host" => hosts::add_host(&args(request)?),
+        "computer_choices" => answered(computer_choices::choices(&args(request)?)),
+        "device_search" => answered(device_search::preview(&args(request)?)),
+        "serial_choices" => answered(computer_choices::serial_choices(&args(request)?)),
+        "firmware_choices" => answered(computer_choices::firmware_choices(&args(request)?)),
+        "local_creation" => local_creation(&args(request)?),
+        "add_computer" => computers::add(&args(request)?),
+        "install_target" => computers::install_target(&args(request)?),
+        "bind_computer" => computers::bind(args(request)?),
         "identify" => identify::identify(request, &args(request)?),
         "diagnose" => answered(diagnose::diagnose(request, &args(request)?)),
         "browse_request" => answered(browse::browse_request(request, &args(request)?)),
@@ -140,6 +151,25 @@ pub fn act(request: &CanvasActRequest) -> Result<CanvasReply, ReplyError> {
             ))
         }
     })
+}
+
+/// The local setup form leaves validation of the fleet's names to the CLI.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct LocalCreation {
+    name: String,
+    template: String,
+}
+
+fn local_creation(input: &LocalCreation) -> CanvasReply {
+    let name = input.name.trim();
+    if name.is_empty() {
+        return CanvasReply::warning("Enter a name for the runtime.");
+    }
+    if !matches!(input.template.as_str(), "empty" | "simulate") {
+        return CanvasReply::warning("Choose a runtime template.");
+    }
+    answered(serde_json::json!({ "name": name, "template": input.template }))
 }
 
 /// The arguments of `browse_error`: the browse's protocol and its protocol error.

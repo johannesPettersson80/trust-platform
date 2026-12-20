@@ -11,6 +11,7 @@ import {
   requestCanvasAct,
   requestCanvasTopology,
 } from "../../networkCanvas/canvasCommands";
+import { formRoutes } from "../../networkCanvas/formRoutes";
 import { NetworkCanvasConfigurationActions } from "../../networkCanvas/configurationActions";
 import { NetworkCanvasProtocolActions } from "../../networkCanvas/protocolActions";
 import type { CommApplyResponse } from "../../communication/schemaForm";
@@ -183,7 +184,6 @@ suite("Network Canvas — language server commands", function () {
     const committed: Array<{ protocol: string; result: CommApplyResponse }> = [];
     let refreshed = 0;
     const actions = new NetworkCanvasConfigurationActions({
-      schema: () => undefined,
       commit: (protocol, result) => committed.push({ protocol, result }),
       refresh: async () => {
         refreshed += 1;
@@ -214,7 +214,8 @@ suite("Network Canvas — language server commands", function () {
     // `a_saved_connection_is_selected_on_the_node_the_canvas_draws`.
     const commands = vscode.commands as unknown as Record<string, unknown>;
     const original = commands.executeCommand as (...args: unknown[]) => Thenable<unknown>;
-    let sent: { op?: string; args?: { runtime_id?: string; action?: string } } | undefined;
+    const scope = { runtime_id: "trust-fleet-v1:runtime", connections: {} };
+    let sent: { op?: string; args?: { form_scope?: unknown; target?: string; run_target?: string; runtime_id?: string; action?: string } } | undefined;
     commands.executeCommand = async (command: unknown, ...rest: unknown[]) => {
       if (command === DEVICES_CANVAS_ACT_COMMAND) {
         sent = rest[0] as typeof sent;
@@ -239,7 +240,7 @@ suite("Network Canvas — language server commands", function () {
     try {
       const committed: CommApplyResponse[] = [];
       const actions = new NetworkCanvasConfigurationActions({
-        schema: () => undefined,
+        route: () => ({ scope }),
         commit: (_protocol, result) => committed.push(result),
         refresh: async () => undefined,
         answered: () => undefined,
@@ -249,11 +250,19 @@ suite("Network Canvas — language server commands", function () {
         protocol: "gpio",
         values: {},
         runtimeId: "trust-fleet-v1:runtime",
+        form_scope: { runtime_id: "untrusted" },
       });
       assert.strictEqual(sent?.op, "comm_save");
+      assert.deepStrictEqual(sent?.args?.form_scope, scope, "only Rust's last drawing can authorize the form");
+      assert.ok(sent?.args?.run_target, "the current Target must be supplied at submission");
       assert.strictEqual(sent?.args?.runtime_id, "trust-fleet-v1:runtime");
       assert.strictEqual(sent?.args?.action, "", "the add form names no action: the server chooses it");
       assert.strictEqual(committed[0]?.node_id, "trust-fleet-v1:saved");
+      const late = actions.test({ type: "commTest", protocol: "gpio", target: "line-b-pins" });
+      actions.dismissResult();
+      await late;
+      assert.strictEqual(sent?.args?.target, "line-b-pins", "summary Test preserves the selected endpoint ID");
+      assert.strictEqual(committed.length, 1, "an old response cannot appear on another GPIO card");
     } finally {
       commands.executeCommand = original;
     }
@@ -262,6 +271,58 @@ suite("Network Canvas — language server commands", function () {
       "utf8"
     );
     assert.ok(panel.includes("onSaved(applyResult.node_id)"), "the add form selects the server's node");
+  });
+
+  test("independent_runtime_slots route Save, Apply, Test and tag actions by their own displayed node", async () => {
+    // Specification 25 §§5.8, 5.9. A first-folder fallback here would edit the simulator
+    // when the user clicked Feed. A global control target would test the wrong controller.
+    const commands = vscode.commands as unknown as Record<string, unknown>;
+    const original = commands.executeCommand;
+    const calls: Array<{ op: string; project?: string; runtime?: { endpoint: string };
+      args: { action?: string; form_scope?: { runtime_id: string } } }> = [];
+    commands.executeCommand = async (command: string, arg: typeof calls[number]) => {
+      assert.strictEqual(command, DEVICES_CANVAS_ACT_COMMAND);
+      calls.push(arg);
+      return { applied: false, refresh: false };
+    };
+    try {
+      const feed = { runtime_id: "feed", project_dir: "/projects/feed", connections: { pins: "gpio", tags: "ads_server" } };
+      const peer = { runtime_id: "packing", endpoint: "tcp://127.0.0.1:30102", connections: { meter: "modbus_tcp" } };
+      const route = formRoutes({ discovered: [], form_scopes: { feed, packing: peer } }, [
+        { endpoint: "tcp://127.0.0.1:30101" }, { endpoint: peer.endpoint },
+      ]);
+      const refresh = async () => undefined;
+      const config = new NetworkCanvasConfigurationActions({ route, refresh, commit() {}, answered() {} });
+      const browser = new NetworkCanvasProtocolActions({ route, refresh, panel: () => undefined,
+        extensionContext: () => undefined, runtimeTarget: () => undefined, startRuntime: refresh });
+      await config.save({ runtimeId: "feed", protocol: "gpio", project_dir: "/wrong" });
+      await config.save({ connection: "pins", protocol: "gpio", action: "upsert", project_dir: "/wrong" }, "disable");
+      assert.strictEqual(calls[1].args.action, "disable", "Disable must override a previous Save on the same form");
+      await config.apply({ runtimeId: "packing", protocol: "mqtt", endpoint: "wrong" });
+      await config.test({ target: "meter", protocol: "modbus_tcp" });
+      await browser.addExpose({ connection: "tags", protocol: "ads_server", paths: ["global.Speed"] });
+      await browser.addTags({ runtimeId: "feed", protocol: "ads", paths: ["Main.Speed"] });
+      await browser.addTags({ runtimeId: "packing", protocol: "ads", paths: ["Main.Start"] });
+      await browser.addOpcuaConnection({ runtimeId: "feed", nodes: [] });
+      await browser.addEthercatChannels({ runtimeId: "feed", paths: [] });
+      await browser.addTags({ runtimeId: "withdrawn", protocol: "ads", paths: ["Main.Speed"] });
+      await config.save({ runtimeId: "withdrawn", protocol: "gpio", form_scope: feed });
+      assert.deepStrictEqual(calls.map(c => [c.op, c.project, c.runtime?.endpoint, c.args.form_scope?.runtime_id]), [
+        ["comm_save", "/projects/feed", undefined, "feed"],
+        ["comm_save", "/projects/feed", undefined, "feed"],
+        ["comm_apply", undefined, peer.endpoint, "packing"],
+        ["comm_test", undefined, peer.endpoint, "packing"],
+        ["expose", "/projects/feed", undefined, "feed"],
+        ["ads_tags_import", "/projects/feed", undefined, "feed"],
+        ["ads_tags_import", undefined, peer.endpoint, "packing"],
+        ["opcua_add", "/projects/feed", undefined, "feed"],
+        ["ethercat_channels", "/projects/feed", undefined, "feed"],
+        ["ads_tags_import", undefined, undefined, undefined],
+        ["comm_save", undefined, undefined, undefined],
+      ]);
+    } finally {
+      commands.executeCommand = original;
+    }
   });
 
   test("the inspector's form names its connection to the server, and the add form names none", async () => {
@@ -286,7 +347,6 @@ suite("Network Canvas — language server commands", function () {
     };
     try {
       const actions = new NetworkCanvasConfigurationActions({
-        schema: () => undefined,
         commit: () => undefined,
         refresh: async () => undefined,
         answered: () => undefined,
@@ -453,7 +513,6 @@ suite("Network Canvas — language server commands", function () {
     };
     const events: string[] = [];
     const actions = new NetworkCanvasConfigurationActions({
-      schema: () => undefined,
       commit: () => events.push("result"),
       refresh: async () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
@@ -494,7 +553,6 @@ suite("Network Canvas — language server commands", function () {
       events.length = 0;
       serverStopped = false;
       const unreadable = new NetworkCanvasConfigurationActions({
-        schema: () => undefined,
         commit: () => events.push("result"),
         refresh: async () => {
           throw new Error("the canvas could not be read");

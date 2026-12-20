@@ -20,8 +20,8 @@ use trust_runtime::harness::SourceFile;
 use trust_runtime::native::rust_pous::bench::{self, Bench};
 use trust_runtime::native::rust_pous::{measured, read};
 use trust_runtime::native::{
-    build_project, conversion_profile, load, target_named, this_computer, triple, Build, Device,
-    HostCode, NativeProgram, Options, Target, Toolchain,
+    build_project_with_language, language_profile, load, target_named, this_computer, triple,
+    Build, Device, HostCode, NativeProgram, Options, Target, Toolchain,
 };
 use trust_runtime::value::Duration;
 
@@ -112,7 +112,7 @@ fn build_bench(
     target: Target,
     toolchain: &Toolchain,
 ) -> anyhow::Result<Build> {
-    let conversions = conversion_profile(project)?;
+    let language = language_profile(project)?;
     let mut sources = collect_project_sources_labelled(project, &[])?;
     sources.push(SourceFile::with_path("trust-bench.st", plan.source.clone()));
     let programs: Vec<SmolStr> = plan
@@ -121,7 +121,7 @@ fn build_bench(
         .map(|program| program.program.clone())
         .collect();
     let work = std::env::temp_dir().join(format!("trust-dev-bench-{}", std::process::id()));
-    let built = build_project(
+    let built = build_project_with_language(
         project,
         &sources,
         &programs,
@@ -129,7 +129,7 @@ fn build_bench(
             target,
             hooks: true,
         },
-        conversions,
+        language,
         toolchain,
         &work,
     );

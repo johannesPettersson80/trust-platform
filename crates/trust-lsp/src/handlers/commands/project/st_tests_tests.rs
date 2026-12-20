@@ -145,12 +145,14 @@ fn a_file_changed_on_disk_counts_unless_its_editor_holds_unsaved_changes() {
 
 #[test]
 fn without_named_files_every_source_below_the_folders_counts_except_skipped_folders() {
-    // `*.st` and `*.POU` count; `*.St` and the files below node_modules, target and .git do not.
+    // Both extensions count in every case. The three skipped folders stay excluded.
     // Catches: a walk that discovers vendored or built copies of the tests.
     let project = Scratch::new();
     project.write("src/a.st", "TEST_PROGRAM A\nEND_TEST_PROGRAM\n");
     project.write("src/c.POU", "TEST_PROGRAM C\nEND_TEST_PROGRAM\n");
     project.write("src/b.St", "TEST_PROGRAM B\nEND_TEST_PROGRAM\n");
+    project.write("src/d.PoU", "TEST_PROGRAM D\nEND_TEST_PROGRAM\n");
+    project.write("src/e.scl", "TEST_PROGRAM E\nEND_TEST_PROGRAM\n");
     project.write("node_modules/x/x.st", "TEST_PROGRAM X\nEND_TEST_PROGRAM\n");
     project.write("target/y.st", "TEST_PROGRAM Y\nEND_TEST_PROGRAM\n");
     project.write(".git/z.st", "TEST_PROGRAM Z\nEND_TEST_PROGRAM\n");
@@ -164,7 +166,7 @@ fn without_named_files_every_source_below_the_folders_counts_except_skipped_fold
         .iter()
         .map(|test| test["name"].as_str().expect("name").to_owned())
         .collect();
-    assert_eq!(names, ["A", "C"]);
+    assert_eq!(names, ["A", "B", "C", "D"]);
 }
 
 #[test]

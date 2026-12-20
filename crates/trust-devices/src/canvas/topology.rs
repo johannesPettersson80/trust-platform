@@ -5,15 +5,19 @@
 //! its catalog. Nothing here reads a file, a socket or a clock.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use trust_runtime_client::{ControlError, TargetProbe};
 
 use super::add::{self, CanvasAddGroup};
+use super::add_eligibility::{self, AddOptions};
 use super::ads_tags::{self, PortSelection};
 use super::catalog;
+use super::computer_hosts;
 use super::fleet::{self, CanvasFleet};
+use super::form_scope::FormScope;
 use super::local::{
     self, CanvasFailure, CanvasManaged, CanvasSession, CanvasSetup, CanvasSimulator,
 };
@@ -28,10 +32,22 @@ use crate::topology::{
 };
 use crate::view::status::RuntimeStatus;
 
+mod inventory;
+mod managed;
+mod siblings;
+mod status_only;
+
 /// What the canvas gathered this round.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct CanvasTopologyRequest {
+    /// The folder whose files the extension gathered, for the form's Save (§5.9).
+    pub project_dir: Option<PathBuf>,
+    /// The open project's simulation service returned a plant topology this round.
+    pub plant_available: bool,
+    /// The control endpoint whose cached plant status the presentation holds, or `None` for a
+    /// stopped project (specification 25 §5.9 and specification 47 §20.6).
+    pub plant_status_endpoint: Option<String>,
     /// The open project's configured topology (`trust-runtime comm topology`), when it read one.
     pub project: Option<Value>,
     /// The runtime that serves the canvas's live data: the runtime target, or the extension's own
@@ -40,6 +56,10 @@ pub struct CanvasTopologyRequest {
     pub primary: Option<CanvasRuntime>,
     /// Every other configured runtime (`trust.runtime.fleetEndpoints`), in its configured order.
     pub peers: Vec<CanvasRuntime>,
+    /// Independently saved computers. Rust validates their SSH destinations even on workspace reload.
+    pub computers: Vec<Value>,
+    /// Current discovery JSON lines. Announcements are observations, never control targets.
+    pub runtime_inventory: Vec<String>,
     /// The control endpoint of the extension's own simulator while it serves the live data. Its
     /// report is the simulator's own, whose node names no control endpoint (specification 25 §5.1).
     pub simulator_endpoint: Option<String>,
@@ -59,6 +79,8 @@ pub struct CanvasTopologyRequest {
     /// The `comm.schema` answer of the runtime that serves the live data: the connections the
     /// drawn simulator holds, and the protocols that offer discovery.
     pub schema: Option<Value>,
+    /// The tool's offline schema for local projects which have no running controller.
+    pub offline_schema: Option<Value>,
     /// The `comm.capabilities` answer of that runtime: the health of each protocol.
     pub capabilities: Option<Value>,
     /// The runtimes this computer manages, with their state.
@@ -77,6 +99,9 @@ pub struct CanvasTopologyRequest {
 pub struct CanvasRuntime {
     /// The control endpoint the target is reached through.
     pub endpoint: String,
+    /// This controller's own communication schema, when it answered.
+    #[serde(default)]
+    pub schema: Option<Value>,
     /// The target's label; empty when it has none.
     #[serde(default)]
     pub label: String,
@@ -113,6 +138,16 @@ pub enum Answer {
 pub struct CanvasTopology {
     /// [`CANVAS_SCHEMA_VERSION`].
     pub schema_version: u32,
+    /// The one unambiguous project runtime the toolbar may offer (§5.9).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_runtime_id: Option<String>,
+    /// Kept by the extension host, not sent to the webview. No credentials.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form_scope: Option<FormScope>,
+    /// One destination per editable runtime. Kept only in the extension host.
+    pub form_scopes: BTreeMap<String, FormScope>,
+    /// Explanations for runtime cards without an Edit menu.
+    pub edit_unavailable: BTreeMap<String, String>,
     /// The project's own runtime merged with its configuration, in the `fleet.topology` shape with
     /// owner-scoped identities; `None` when neither gives a host.
     pub local: Option<Value>,
@@ -125,9 +160,19 @@ pub struct CanvasTopology {
     /// Each ADS device of `discovered`: whether a configured connection already serves it, and
     /// the tags already imported from it per ADS port.
     pub discovered: Vec<DiscoveredAds>,
+    /// Scan choices per origin. The selected Run target never supplies another runtime's rows.
+    pub discovery_protocols: BTreeMap<String, Vec<String>>,
     /// The add picker's groups for the request's catalog (specification 25 §5.9); `None` while the
     /// canvas holds no catalog.
     pub add_groups: Option<Vec<CanvasAddGroup>>,
+    /// Additions by eligible runtime ID. A runtime without options has no entry (§5.14).
+    pub add_options: BTreeMap<String, AddOptions>,
+    /// Workspace owner for saved plants and their live status (§5.9), independent of Run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plant_runtime_id: Option<String>,
+    /// Whether the presentation's cached plant status is the workspace owner's current runtime at
+    /// its exact endpoint, or from the stopped project when the owner is stopped (§5.9).
+    pub plant_status_current: bool,
 }
 
 /// What the merged topology says about one result of the last search.
@@ -145,7 +190,7 @@ pub struct DiscoveredAds {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled_reason: Option<&'static str>,
     /// The runtime a device found by the search is added to: the runtime that found it while it is
-    /// drawn, else the first runtime drawn; none when the runtime that found it is gone.
+    /// drawn, else the toolbar's destination. No destination when the origin is gone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draft_runtime_id: Option<String>,
     /// A runtime the search found, as the host the canvas adds for it (specification 25 §5.2).
@@ -163,9 +208,18 @@ pub struct FoundHost {
     pub label: String,
 }
 
-/// Merges one round of the canvas's answers (specification 25 §5.6) and projects the fleet view.
-#[must_use]
-pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
+// A managed target is its own project, including when a stopped process
+// cannot answer. An answering target may also run a different resource.
+fn separate_project(request: &CanvasTopologyRequest, merged: &Topology) -> bool {
+    request.primary.as_ref().is_some_and(|target| {
+        merged.runtimes().any(|runtime| {
+            (runtime.origin == RuntimeOrigin::Answered || runtime.managed.is_some())
+                && runtime.control_endpoint.as_ref() == Some(&target.endpoint)
+        })
+    })
+}
+
+fn gather(request: &CanvasTopologyRequest) -> TopologyInputs {
     let simulator = local::simulator(
         &request.simulator,
         request.failure.as_ref(),
@@ -179,7 +233,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
             .map(str::to_owned),
         request.run_mode,
     );
-    let inputs = TopologyInputs {
+    let mut inputs = TopologyInputs {
         project: request.project.clone(),
         primary: request.primary.as_ref().map(report),
         peers: request.peers.iter().map(report).collect(),
@@ -188,12 +242,34 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         session: request.session.session(),
         ..TopologyInputs::default()
     };
+    keep_failed_target(&mut inputs, request.run_mode);
+    // A managed controller can run a resource with the same name as the open project.
+    // Keep the latter a separate configuration instead of joining by resource name.
+    if managed::different_project(request)
+        && let Some(primary) = inputs.primary.take()
+        && !inputs
+            .peers
+            .iter()
+            .any(|peer| peer.endpoint == primary.endpoint)
+    {
+        inputs.peers.insert(0, primary);
+    }
+    inputs
+}
+
+/// Merges one round of the canvas's answers (specification 25 §5.6) and projects the fleet view.
+#[must_use]
+pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
+    let request = &*managed::owned_reports(request);
+    let inputs = gather(request);
     let MergedReports {
         mut local,
         topology: mut merged,
         nothing_local,
     } = topology::merge_reports(&inputs);
+    siblings::reconcile(&mut merged, &mut local, request);
     topology::complete(&mut merged, nothing_local, &inputs);
+    let managed_projects = managed::overlay(&mut merged, request);
     hide_simulator_endpoint(&mut local);
     hide_simulator_endpoint(&mut merged);
     local::show_connect_failure(&mut merged, request.failure.as_ref());
@@ -206,7 +282,6 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         );
     }
     let topology_error = banner(&merged.issues);
-    let configured = configured_connections(&merged);
     let catalog = catalog::of(request.schema.as_ref());
     // The facts the panel words a runtime's card by (specification 25 §5.15): the run mode, the
     // simulator's lifecycle and failed start as the panel reads them, its speed words, the project's
@@ -218,49 +293,99 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         simulator_failed: inputs.simulator.failure.is_some(),
         simulator_failure: inputs.simulator.failure.clone(),
         simulator_speed_text: request.simulator.speed_text.trim().to_owned(),
+        separate_project: request.run_mode == RunMode::Online && separate_project(request, &merged),
         project_target: project_target(request),
         statuses: statuses(request),
         simulator_endpoint: inputs.simulator.endpoint.clone(),
         tool_version: TOOL_VERSION,
     };
+    let computers = computer_hosts::place(&mut merged, &request.computers, &facts);
+    let advertised = inventory::include(&mut merged, request, &computers);
+    let mut editors = add_eligibility::Editors::of(&merged, &facts, request, &managed_projects);
     let mut fleet = fleet::project(
         &merged,
         &facts,
         request.now_ms,
         &request.search_query,
         request.failure.as_ref(),
-        catalog.as_ref(),
+        &editors.catalogs,
     );
+    computer_hosts::describe(&mut fleet.hosts, &merged, &computers);
+    inventory::describe(&mut fleet.hosts, &advertised);
     let mut faults = local::faults(&merged, request.failure.as_ref(), &request.setup);
     faults.append(&mut fleet.faults);
     fleet.faults = faults;
     fleet.banner = local::banner(nothing_local, &inputs.simulator, topology_error.as_deref());
     fleet.summary = local::summary(&fleet, nothing_local, &inputs.simulator);
-    let runtime_ids: Vec<&str> = fleet
-        .hosts
-        .iter()
-        .flat_map(|host| {
-            host.runtimes.iter().chain(
-                host.containers
-                    .iter()
-                    .flat_map(|container| &container.runtimes),
-            )
-        })
+    let runtime_ids: Vec<&str> = merged
+        .runtimes()
         .map(|runtime| runtime.id.as_str())
         .collect();
-    let discovering = discovering_protocols(request.schema.as_ref());
+    let add_groups = add::groups(catalog.as_ref());
+    let add_options = editors.options(&fleet, request.plant_available);
+    let plant_status_current = editors.plant_status_current(request);
+    let plant_runtime_id = editors.workspace;
+    let default_runtime_id = editors.primary;
+    let form_scope = default_runtime_id
+        .as_ref()
+        .and_then(|id| editors.scopes.get(id))
+        .cloned();
+    let discovery_protocols = protocols_by_origin(&editors.schemas, request);
     let discovered = request
         .discovered
         .iter()
-        .filter_map(|candidate| discovered(candidate, &configured, &runtime_ids, &discovering))
+        .filter_map(|candidate| {
+            discovered(
+                candidate,
+                &merged,
+                &runtime_ids,
+                &discovery_protocols,
+                &add_options,
+                default_runtime_id.as_deref(),
+            )
+        })
         .collect();
     CanvasTopology {
         schema_version: CANVAS_SCHEMA_VERSION,
+        default_runtime_id,
+        form_scope,
+        form_scopes: editors.scopes,
+        edit_unavailable: editors.unavailable,
         local: (!local.hosts.is_empty()).then(|| wire::topology_json(&local)),
         fleet: (!fleet.hosts.is_empty()).then_some(fleet),
         topology_error,
         discovered,
-        add_groups: add::groups(catalog.as_ref()),
+        discovery_protocols,
+        add_groups,
+        add_options,
+        plant_runtime_id,
+        plant_status_current,
+    }
+}
+
+fn keep_failed_target(inputs: &mut TopologyInputs, mode: RunMode) {
+    // Without a configured project, the selected unreachable controller has no node of
+    // its own. Use the same fallback and label as any other explicitly probed target.
+    if let Some(target) = &inputs.primary
+        && mode == RunMode::Online
+        && inputs.project.is_none()
+        && matches!(
+            target.probe,
+            TargetProbe::Unreachable | TargetProbe::AuthFailed(_)
+        )
+        && !target.endpoint.is_empty()
+        && !target.endpoint.starts_with("unix://")
+        && inputs.simulator.endpoint.as_ref() != Some(&target.endpoint)
+        && !inputs
+            .managed
+            .iter()
+            .any(|local| local.control_endpoint.as_ref() == Some(&target.endpoint))
+        && !inputs
+            .peers
+            .iter()
+            .any(|peer| peer.endpoint == target.endpoint)
+    {
+        inputs.peers.push(target.clone());
     }
 }
 
@@ -301,6 +426,22 @@ fn statuses(request: &CanvasTopologyRequest) -> BTreeMap<String, RuntimeStatus> 
         .collect()
 }
 
+/// Scan from B uses B's catalog even while Run targets A (specification 25 §2).
+fn protocols_by_origin(
+    schemas: &BTreeMap<String, &Value>,
+    request: &CanvasTopologyRequest,
+) -> BTreeMap<String, Vec<String>> {
+    let mut discovery_protocols: BTreeMap<_, _> = schemas
+        .iter()
+        .map(|(id, schema)| (id.clone(), discovering_protocols(Some(schema))))
+        .collect();
+    discovery_protocols.insert(
+        "this_host".to_owned(),
+        discovering_protocols(request.offline_schema.as_ref().or(request.schema.as_ref())),
+    );
+    discovery_protocols
+}
+
 /// The protocols that the catalog says offer discovery (`actions` holds `discover`).
 fn discovering_protocols(schema: Option<&Value>) -> Vec<String> {
     schema
@@ -323,12 +464,12 @@ fn discovering_protocols(schema: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-/// Every configured client connection of the topology: the `connections` of every endpoint's
-/// parameters, in the topology's order.
-fn configured_connections(topology: &Topology) -> Value {
+/// Only the scan owner's connections supply selected tags. A peer can use the same PLC.
+fn configured_connections(topology: &Topology, owner: Option<&str>) -> Value {
     Value::Array(
         topology
             .runtimes()
+            .filter(|runtime| owner.is_none_or(|id| runtime.id == id))
             .flat_map(|runtime| &runtime.endpoints)
             .filter_map(|endpoint| endpoint.params.as_ref())
             .filter_map(|params| params.get("connections").and_then(Value::as_array))
@@ -344,32 +485,36 @@ fn configured_connections(topology: &Topology) -> Value {
 /// protocol is not among `discovering`. `None` for a result without an ID.
 fn discovered(
     candidate: &Value,
-    configured: &Value,
+    topology: &Topology,
     runtimes: &[&str],
-    discovering: &[String],
+    discovering: &BTreeMap<String, Vec<String>>,
+    options: &BTreeMap<String, AddOptions>,
+    default_runtime_id: Option<&str>,
 ) -> Option<DiscoveredAds> {
     let id = candidate.get("id").and_then(Value::as_str)?.to_owned();
     let protocol = candidate
         .get("protocol")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let origin_drawn = candidate
+    let origin = candidate
         .get("originRuntimeId")
         .and_then(Value::as_str)
-        .filter(|origin| !origin.is_empty())
-        .is_none_or(|origin| runtimes.contains(&origin));
-    let disabled_reason = views::disabled_reason(
-        origin_drawn,
-        discovering.iter().any(|known| known == protocol),
-    );
-    let draft_runtime_id = match candidate
-        .get("originRuntimeId")
-        .and_then(Value::as_str)
-        .filter(|origin| !origin.is_empty())
-    {
-        Some(origin) => origin_drawn.then(|| origin.to_owned()),
-        None => runtimes.first().map(|&runtime| runtime.to_owned()),
+        .filter(|origin| !origin.is_empty());
+    let origin_drawn = origin.is_none_or(|id| runtimes.contains(&id));
+    let supported = discovering
+        .get(origin.unwrap_or("this_host"))
+        .is_some_and(|protocols| protocols.iter().any(|known| known == protocol));
+    let draft_runtime_id = match origin {
+        Some(id) => origin_drawn.then(|| id.to_owned()),
+        None => default_runtime_id.map(str::to_owned),
     };
+    let disabled_reason = views::disabled_reason(origin_drawn, supported).or_else(|| {
+        let can_save = draft_runtime_id
+            .as_ref()
+            .and_then(|id| options.get(id))
+            .is_some_and(|owner| owner.access.can_save);
+        add_eligibility::missing_import_project(protocol, can_save)
+    });
     let host = found_host(candidate);
     if protocol != "ads" {
         return Some(DiscoveredAds {
@@ -381,6 +526,7 @@ fn discovered(
             host,
         });
     }
+    let configured = configured_connections(topology, origin.or(default_runtime_id));
     let device = candidate
         .get("params")
         .and_then(Value::as_object)
@@ -388,8 +534,8 @@ fn discovered(
         .unwrap_or_default();
     Some(DiscoveredAds {
         id,
-        on_canvas: !ads_tags::device_connections(configured, &device).is_empty(),
-        imported_ads_symbols: ads_tags::imported_selections(configured, &device),
+        on_canvas: !ads_tags::device_connections(&configured, &device).is_empty(),
+        imported_ads_symbols: ads_tags::imported_selections(&configured, &device),
         disabled_reason,
         draft_runtime_id,
         host,
@@ -415,7 +561,7 @@ fn found_host(candidate: &Value) -> Option<FoundHost> {
 
 /// The merge's report of one target. A failed request reads as the reason it gave.
 fn report(runtime: &CanvasRuntime) -> RuntimeReport {
-    RuntimeReport {
+    let mut report = RuntimeReport {
         endpoint: runtime.endpoint.trim().to_owned(),
         label: runtime.label.trim().to_owned(),
         probe: TargetProbe::from_run_target(
@@ -425,7 +571,9 @@ fn report(runtime: &CanvasRuntime) -> RuntimeReport {
         topology: runtime.topology.as_ref().map(answer),
         connectors: runtime.connectors.as_ref().map(answer),
         stable_id: None,
-    }
+    };
+    status_only::include(runtime, &mut report);
+    report
 }
 
 fn answer(answer: &Answer) -> Result<Value, ControlError> {

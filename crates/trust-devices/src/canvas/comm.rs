@@ -22,6 +22,9 @@ use crate::texts::forms as texts;
 use crate::topology::{self, SIMULATOR_FALLBACK_ID};
 use crate::view::types::FieldError;
 
+#[cfg(test)]
+mod form_scope_tests;
+
 /// The wait for the runtime's answer to `comm.apply` and `comm.test`.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
 
@@ -38,7 +41,7 @@ pub(super) struct FormArgs {
     /// The canvas node of the connection that the inspector's form edits; none for the add form.
     #[serde(default)]
     connection: Option<String>,
-    /// Whether that connection is one of the open project's own runtime, as the canvas's view says
+    /// Whether this runtime can edit the connection, as the canvas's view says
     /// (`FleetEndpointView::project`, specification 25 §5.9).
     #[serde(default)]
     project: bool,
@@ -269,7 +272,7 @@ impl Target {
 /// - The add form names no connection, and a connection that the drawn simulator shows before it
 ///   is saved is added as the add form adds it: a new connection, which cannot be removed or
 ///   disabled.
-/// - A connection of another runtime than the open project's own is refused.
+/// - A connection of another runtime than the form's owner is refused.
 /// - An `io.toml` connection is the instance that its node names: the connection key of its
 ///   identity under a runtime or, on the drawn simulator, the instance ID that is its node. Any
 ///   other node is refused.
@@ -400,6 +403,16 @@ fn name_node(result: &mut Value, target: &Target, runtime: Option<&str>) {
 pub(super) fn saved_node(runtime: &str, instance: &str) -> Option<String> {
     if runtime == SIMULATOR_FALLBACK_ID {
         return Some(instance.to_owned());
+    }
+    if runtime.starts_with("managed:") {
+        // A stopped managed runtime has a registry identity, not a reported owner tuple.
+        let owner = topology::encode(&[
+            Some("runtime"),
+            Some("host:managed-local"),
+            None,
+            Some(runtime),
+        ]);
+        return topology::connection_id(&owner, instance);
     }
     topology::connection_id(runtime, instance)
 }
@@ -541,7 +554,7 @@ fn agrees(saved: &Map<String, Value>, submitted: &Map<String, Value>) -> bool {
 }
 
 /// The protocol ID a form names: trimmed, `-` as `_`, in lower case; `None` when blank.
-fn protocol_id(protocol: &str) -> Option<String> {
+pub(super) fn protocol_id(protocol: &str) -> Option<String> {
     let id = protocol.trim().replace('-', "_").to_lowercase();
     (!id.is_empty()).then_some(id)
 }
@@ -597,6 +610,14 @@ fn save_action(action: &str) -> &'static str {
         "disable" => "disable",
         _ => "upsert",
     }
+}
+
+/// Report an ownership mismatch through the same form result as a refused submission.
+pub(super) fn wrong_owner(protocol: &str) -> CanvasReply {
+    answered(blocked(
+        protocol,
+        "This form no longer matches the runtime or its available actions. Refresh and reopen the connection.",
+    ))
 }
 
 /// A form result that applied nothing, with `message`.

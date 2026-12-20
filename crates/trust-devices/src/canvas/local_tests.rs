@@ -86,6 +86,25 @@ fn the_drawn_simulator_shows_its_lifecycle_in_its_node_banner_and_summary() {
 }
 
 #[test]
+fn a_focused_attach_cannot_stand_in_for_the_simulator_launch() {
+    // Specification 25 §6.1: only an owned launch offers Stop. Older clients supplied
+    // session state alone, and must still see their old answer.
+    for (id, action) in [
+        (Some(""), "startLocalSimulator"),
+        (Some("launch-a"), "stopLocalSimulator"),
+        (None, "stopLocalSimulator"),
+    ] {
+        let mut facts = json!({"running": true, "runtime_state": "connected"});
+        if let Some(id) = id {
+            facts["simulator_session_id"] = json!(id);
+        }
+        let graph = fleet_of(local(facts, json!({})));
+        let banner = graph.banner.as_ref().expect("the simulator banner");
+        assert_eq!(banner.actions[0].action, action);
+    }
+}
+
+#[test]
 fn a_start_failure_blocks_the_simulator_once_but_a_stopped_local_socket_does_not() {
     // Specification 25 §5.6: a start failure is the simulator's error with its message, one fault
     // `runtime:<kind>` on the simulator's node, and the banner offers `Retry` and `Open logs`. A
