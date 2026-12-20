@@ -6,6 +6,54 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-19
+
+### Added
+
+- The Siemens migration preview shows which program instances own each function block, including separate counters for roots that share the same code.
+- The preview lists Siemens bit addresses alongside the source bindings and flags multiple paths that claim the same input or output bit.
+- The Siemens preview identifies shared DINT reads and writes across program
+  types, including the initial value and source location of the declaration.
+- The Siemens preview reports the order of program statements, the inputs
+  passed to a counter instance and the outputs read after each call.
+- The Siemens application preview shows the edge counter's typed fields,
+  conditional writes and source locations. Unsupported block logic is
+  identified without generating target files.
+- `trust-runtime siemens plan` reports configured task overrides and checks a supplied `--target` inventory against the one-task 50 ms reference. Missing observations and conflicting settings are listed separately.
+- `trust-runtime siemens plan --project DIR --json` shows the declared task order, program instances and I/O bindings for a Structured Text project without generating files. Target compatibility remains unassessed.
+
+### Changed
+
+- **Scan from** keeps connections and tag imports on the runtime you chose.
+  On a new ADS device, **Choose tags** lets you browse without changing the
+  project. Selecting the first tag saves the connection for that port.
+- In VS Code, **Search for devices** previews USB and network equipment together on
+  the **Devices & Connections** canvas. Choose what to keep. Add an empty computer
+  before installing a runtime, or connect a controller that already runs truST.
+- Existing runtimes appear automatically. **Edit** reveals empty slots with a plus
+  for equipment, runtimes, connections and signals.
+  Open a connection menu on each program without switching the run target.
+  It shows the protocols that program supports and names the destination.
+  A stopped managed runtime keeps its own project and saved connections.
+- Connection cards show their names and protocols. The canvas distinguishes simulators,
+  chip runtimes, I/O drivers, shared brokers, truST Mesh and truST Cloud connections.
+- Connect an existing runtime by USB serial port. A controller that can only report
+  status still shows its program and available I/O drivers.
+- Siemens S7 and EtherNet/IP connections appear on the canvas from project configuration
+  and live client reports, including EtherNet/IP message blocks.
+
+### Fixed
+
+- MQTT broker links follow the reporting driver. Stopped, degraded and unconfirmed links
+  retain their own state, including when several programs share a broker.
+- Local runtimes keep their names and appear once when they discover each other.
+  Start prepares the toolchain on a new computer. The canvas labels the control
+  path to each host separately from its program connections.
+- Connection forms check the destination before saving, testing or applying.
+  Selecting a different runtime cannot redirect a pending change to it.
+- Reading I/O immediately after advancing the command-line simulator now returns the last completed scan, even when the next request arrives without a pause.
+- The simulator and language server recognize mixed-case Structured Text file extensions. The web IDE now includes `.pou` sources alongside `.st` files in project analysis.
+
 ## [0.46.1] - 2026-12-18
 
 ### Added
