@@ -122,6 +122,14 @@ export function NodeInspector({ node, inspectOwner, schema, params, reachable, c
       ? ((node.data.controls as RuntimeNodeControl[] | undefined) ?? [])
       : undefined;
   const onControl = (control: RuntimeNodeControl) => {
+    if (control.kind === "controller") {
+      post({
+        type: "runtimeController",
+        control: control.action,
+        endpoint: str(node.data.controlEndpoint),
+      });
+      return;
+    }
     switch (control.action) {
       case "runtimeConnect":
         post({
@@ -406,6 +414,28 @@ function SummaryView({
               >
                 {runtimeControlLayout.primary.label}
               </button>
+            )}
+            {runtimeControlLayout.controller.length > 0 && (
+              <div
+                role="group"
+                aria-label="Controller"
+                style={{ display: "flex", flexWrap: "wrap", gap: 6, flexBasis: "100%", minWidth: 0 }}
+              >
+                {runtimeControlLayout.controller.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={item.onClick}
+                    disabled={!item.enabled}
+                    title={!item.enabled && item.reason ? `${item.label} — ${item.reason}` : item.label}
+                    aria-description={!item.enabled && item.reason ? item.reason : undefined}
+                    className="trust-button"
+                    style={{ flex: "1 1 auto", minHeight: 26, padding: "3px 8px", fontSize: 11, minWidth: 0 }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
             )}
             {runtimeControlLayout.visibleSecondary.map((item) => (
               <button

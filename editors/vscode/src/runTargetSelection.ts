@@ -11,6 +11,8 @@ interface Selecting {
   /** It is another target than the one the runtime settings are on. */
   readonly changesTarget: boolean;
   readonly endSessionId?: string | null;
+  /** The previous runtime's control endpoint to disconnect when selecting another target. */
+  readonly disconnectEndpoint?: string | null;
   /** `online` at `endpoint` (empty for the project's own runtime), `simulate`, or `keep`. */
   readonly settings: "online" | "simulate" | "keep";
   readonly endpoint: string;
@@ -51,6 +53,17 @@ export async function selectRunTarget(id: string, endpoint?: string): Promise<bo
       if (storedId !== getSelectedRuntimeId()) return false;
       if (!ended.ok) {
         void vscode.window.showWarningMessage(`The target stays as it was: ${ended.failure.message}`);
+        return false;
+      }
+    }
+    if (answer.disconnectEndpoint) {
+      const disconnected = await projectRequest<object>("trust-lsp.runTargets", {
+        action: "controllerDisconnect",
+        endpoint: answer.disconnectEndpoint,
+      });
+      if (storedId !== getSelectedRuntimeId()) return false;
+      if (!disconnected.ok) {
+        void vscode.window.showWarningMessage(`The target stays as it was: ${disconnected.error}`);
         return false;
       }
     }

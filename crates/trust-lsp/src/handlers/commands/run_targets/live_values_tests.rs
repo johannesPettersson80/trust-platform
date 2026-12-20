@@ -5,7 +5,10 @@ use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
+use super::super::fake_runtime::FakeRuntime;
 use super::{answer, live_values, rows, speed, target_facts, LiveArgs, Runtimes, SpeedArgs};
+use crate::state::controller::Connection;
+use crate::state::ServerState;
 
 /// A runtime that answers as it is told, recording who was asked.
 #[derive(Default)]
@@ -579,4 +582,92 @@ fn the_window_connection_is_read_as_the_target() {
         told.asked.borrow().as_slice(),
         ["status tcp://10.0.0.5:4840 debug-token"]
     );
+}
+
+/// The window's connection to the selected online controller wins over a focused debug session
+/// that is not an attach for that exact endpoint (specification 25 §4.4): a stale launch or an
+/// unrelated attach must not redirect Live Values or receive its requests, while a matching
+/// attach keeps the session path. Catches a focused session taking precedence over the connected
+/// controller and requests sent to another debugger's endpoint.
+#[test]
+fn unrelated_debugger_cannot_redirect_the_selected_controllers_values() {
+    let selected = FakeRuntime::answering(json!({
+        "state": "running",
+        "access": { "role": "engineer", "io": { "write": true, "force": true, "release": true } },
+    }));
+    let other = FakeRuntime::answering(json!({ "state": "running" }));
+    let state = ServerState::new();
+    *state.controller.connection.write() = Some(Connection {
+        id: 1,
+        endpoint: selected.endpoint.clone(),
+        runtime_id: "runtime-1".to_owned(),
+        auth_token: Some("connect-token".to_owned()),
+        debug_disabled: false,
+        pending: None,
+    });
+    let endpoint = selected.endpoint.clone();
+    let arguments = |session: Value| {
+        json!({
+            "runtimeMode": "online",
+            "endpoint": endpoint.clone(),
+            "session": session,
+        })
+    };
+
+    // A stale launch session must not redirect the selected controller's values.
+    let launch = answer(
+        &state,
+        "liveValues",
+        arguments(json!({
+            "request": "launch",
+            "controlEndpoint": other.endpoint,
+            "controlAuthToken": "launch-token",
+            "targetLabel": "Old debug",
+        })),
+    )
+    .expect("an answer");
+    assert_eq!(launch["status"]["windowConnection"], true);
+    assert_eq!(launch["status"]["endpoint"], selected.endpoint.as_str());
+    assert_eq!(launch["status"]["runtimeState"], "stopped");
+    assert_eq!(launch["status"]["running"], false);
+    assert_eq!(launch["status"]["access"]["allowWrite"], true);
+    assert_eq!(other.requests().len(), 0);
+    assert_eq!(other.connections(), 0);
+
+    // An unrelated attach must not redirect either.
+    let attach = answer(
+        &state,
+        "liveValues",
+        arguments(json!({
+            "request": "attach",
+            "endpoint": other.endpoint,
+            "authToken": "attach-token",
+            "targetLabel": "Other PLC",
+        })),
+    )
+    .expect("an answer");
+    assert_eq!(attach["status"]["windowConnection"], true);
+    assert_eq!(attach["status"]["endpoint"], selected.endpoint.as_str());
+    assert_eq!(attach["status"]["runtimeState"], "stopped");
+    assert_eq!(other.requests().len(), 0);
+    assert_eq!(other.connections(), 0);
+
+    // A matching attach keeps the session path.
+    let matching = answer(
+        &state,
+        "liveValues",
+        arguments(json!({
+            "request": "attach",
+            "endpoint": selected.endpoint,
+            "authToken": "debug-token",
+            "targetLabel": "Selected",
+        })),
+    )
+    .expect("an answer");
+    assert_eq!(matching["status"]["windowConnection"], false);
+    assert_eq!(matching["status"]["endpoint"], selected.endpoint.as_str());
+    assert_eq!(matching["status"]["runtimeState"], "connected");
+    assert_eq!(matching["status"]["running"], true);
+    assert_eq!(other.requests().len(), 0);
+    assert_eq!(other.connections(), 0);
 }

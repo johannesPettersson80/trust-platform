@@ -117,6 +117,7 @@ fn connected_to(endpoint: &str) -> (ServerState, Url) {
         endpoint: endpoint.to_owned(),
         runtime_id: "line-3".to_owned(),
         auth_token: Some(TOKEN.to_owned()),
+        pending: None,
         debug_disabled: true,
     });
     let uri = Url::parse("file:///plant/src/line.st").expect("a file URI");

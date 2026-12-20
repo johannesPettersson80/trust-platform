@@ -1,6 +1,8 @@
 //! The controller bar against the table of specification 25 §6.1. Every expected word comes from
 //! that section, written out by hand.
 
+mod identity;
+
 use serde_json::{json, Value};
 
 use super::{
@@ -12,6 +14,10 @@ const NAME: &str = "Line 3";
 const PROJECT: &str = "Bottling";
 /// The endpoint of the connected runtime, on another computer.
 const ENDPOINT: &str = "tcp://10.0.0.7:9000";
+/// A complete SHA-256, 64 ASCII hexadecimal digits.
+const SHA256: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+/// The reason a failed `program.active` lookup gives to Start, Download and Online Change.
+const UNVERIFIED: &str = "Cannot verify the installed program. Check the connection and try again.";
 
 /// A `status` answer of a truST runtime that keeps control after Stop.
 fn status(state: &str, role: &str) -> Value {
@@ -50,7 +56,7 @@ fn session(status: &Value, installed: Installed) -> Facts<'_> {
 fn installed() -> Installed {
     Installed::Program {
         sequence: 3,
-        sha256: "0123456789abcdef0123".to_owned(),
+        sha256: SHA256.to_owned(),
     }
 }
 
@@ -485,25 +491,6 @@ fn a_physical_plc_shows_that_it_runs_in_real_time_only() {
     assert_eq!(
         (speed.text.as_deref(), speed.reason.as_deref()),
         (Some("1×"), Some("Real time only"))
-    );
-}
-
-#[test]
-fn program_active_names_an_empty_store_apart_from_an_unknown_one() {
-    // Catches a runtime without a program store read as an empty one, which would send the user
-    // to Download for a program that is there.
-    assert_eq!(Installed::read(Some(&Value::Null)), Installed::Empty);
-    assert_eq!(Installed::read(None), Installed::Unknown);
-    assert_eq!(
-        Installed::read(Some(&json!({ "sequence": "3" }))),
-        Installed::Unknown
-    );
-    assert_eq!(
-        Installed::read(Some(&json!({ "sequence": 3, "program_sha256": "ab" }))),
-        Installed::Program {
-            sequence: 3,
-            sha256: "ab".to_owned()
-        }
     );
 }
 

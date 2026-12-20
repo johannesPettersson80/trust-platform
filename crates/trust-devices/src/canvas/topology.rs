@@ -32,6 +32,7 @@ use crate::topology::{
 };
 use crate::view::status::RuntimeStatus;
 
+pub(super) mod controller;
 mod inventory;
 mod managed;
 mod siblings;
@@ -89,6 +90,9 @@ pub struct CanvasTopologyRequest {
     pub session: CanvasSession,
     /// The canvas's add flow.
     pub setup: CanvasSetup,
+    /// The sidebar controller's current Rust-generated bar and expected identity, when the host has
+    /// one (specification 25 §5.1, §5.12 and §6.1). It contains no credential.
+    pub controller: Option<controller::CanvasController>,
     /// The extension's clock when it sent the round, in milliseconds since the Unix epoch: when a
     /// system's far end was last seen is worded against it (specification 25 §5.13).
     pub now_ms: u64,
@@ -219,7 +223,10 @@ fn separate_project(request: &CanvasTopologyRequest, merged: &Topology) -> bool 
     })
 }
 
-fn gather(request: &CanvasTopologyRequest) -> TopologyInputs {
+fn gather(
+    request: &CanvasTopologyRequest,
+    controller: Option<&controller::CanvasController>,
+) -> TopologyInputs {
     let simulator = local::simulator(
         &request.simulator,
         request.failure.as_ref(),
@@ -233,13 +240,17 @@ fn gather(request: &CanvasTopologyRequest) -> TopologyInputs {
             .map(str::to_owned),
         request.run_mode,
     );
+    let mut session = request.session.session();
+    if let Some(controller) = controller.filter(|controller| controller.expected.connected) {
+        session.attached_endpoint = Some(controller.endpoint.trim().to_owned());
+    }
     let mut inputs = TopologyInputs {
         project: request.project.clone(),
         primary: request.primary.as_ref().map(report),
         peers: request.peers.iter().map(report).collect(),
         simulator,
         managed: request.managed.iter().map(CanvasManaged::runtime).collect(),
-        session: request.session.session(),
+        session,
         ..TopologyInputs::default()
     };
     keep_failed_target(&mut inputs, request.run_mode);
@@ -260,8 +271,10 @@ fn gather(request: &CanvasTopologyRequest) -> TopologyInputs {
 /// Merges one round of the canvas's answers (specification 25 §5.6) and projects the fleet view.
 #[must_use]
 pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
-    let request = &*managed::owned_reports(request);
-    let inputs = gather(request);
+    let owned = managed::owned_reports(request);
+    let request = &*owned;
+    let controller = controller::resolve(request);
+    let inputs = gather(request, controller);
     let MergedReports {
         mut local,
         topology: mut merged,
@@ -309,6 +322,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         &request.search_query,
         request.failure.as_ref(),
         &editors.catalogs,
+        controller,
     );
     computer_hosts::describe(&mut fleet.hosts, &merged, &computers);
     inventory::describe(&mut fleet.hosts, &advertised);

@@ -45,11 +45,6 @@ export interface ControlHooks {
   updateSimulator(): Promise<ControlOutcome | undefined>;
 }
 
-/** A failed Connect's answer (`trust-lsp.runTargets`, `controllerConnect`). */
-type ConnectAnswer =
-  | { readonly outcome: "connected" }
-  | { readonly outcome: "failed"; readonly failure: { readonly message: string; readonly remedy?: string } };
-
 /** Every control of `bar`, the items of the Restart menu included. */
 function controls(bar: ControllerBar): ControllerControl[] {
   const shown = [bar.session, bar.start, bar.stop, bar.restart, bar.download, bar.onlineChange, bar.debug];
@@ -102,7 +97,10 @@ export async function performControl(
     return undefined;
   }
   if (selection !== getSelectedRuntimeId()) return undefined;
-  const outcome = await perform(context, view, control, control.confirm !== undefined, hooks);
+  // Refresh availability without replacing the identity the user clicked. Rust rechecks
+  // that identity again before a program request and after a build.
+  const clicked = shown ? { ...view, expected: shown.expected } : view;
+  const outcome = await perform(context, clicked, control, control.confirm !== undefined, hooks);
   await controllerModel.refresh();
   return outcome;
 }
@@ -132,15 +130,60 @@ function perform(
   }
 }
 
+/** The active inspector uses the bar's action and confirmation, with the view that drew its buttons.
+ * Rust checks the originating node and selection against the selected controller and reads the
+ * controller again before preparing, then rechecks the selection and connection after confirmation. */
+export async function performInspectorControl(
+  view: ControllerView,
+  nodeEndpoint: unknown,
+  id: unknown
+): Promise<ControlOutcome | undefined> {
+  const selection = () => ({
+    ...view.target,
+    nodeEndpoint,
+    control: id,
+    expected: view.expected,
+    selectionId: view.selectionId,
+    currentSelectionId: getSelectedRuntimeId(),
+  });
+  const prepared = await projectRequest<{ control: ControllerControl }>(CONTROLLER, {
+    action: "controllerInspector",
+    ...selection(),
+  });
+  if (!prepared.ok) return { message: prepared.error, failed: true };
+  const { control } = prepared;
+  if (control.confirm && await vscode.window.showWarningMessage(
+    control.confirm, { modal: true }, control.label
+  ) !== control.label) return undefined;
+  const accepted = await projectRequest<object>(CONTROLLER, {
+    action: "controllerInspectorAccept",
+    ...selection(),
+  });
+  if (!accepted.ok) return { message: accepted.error, failed: true };
+  switch (control.id) {
+    case "liveValues":
+      await vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+      return undefined;
+    case "debug":
+      return debug(view);
+    case "endDebug":
+      return endDebug(view);
+    default:
+      return act(view, control, control.confirm !== undefined);
+  }
+}
+
 /** A control whose request the language server sends after it reads the target again. */
-async function act(view: ControllerView, control: ControllerControl, confirmed: boolean): Promise<ControlOutcome> {
-  const answer = await projectRequest<{ message: string }>(CONTROLLER, {
+async function act(view: ControllerView, control: ControllerControl, confirmed: boolean): Promise<ControlOutcome | undefined> {
+  const answer = await projectRequest<{ message: string; pending?: boolean }>(CONTROLLER, {
     action: "controllerAct",
     ...view.target,
     control: control.id,
     expected: view.expected,
     confirmed,
   });
+  // The status line carries transient progress. A sticky message would outlive the transition.
+  if (answer.ok && answer.pending) return undefined;
   return answer.ok ? { message: answer.message, failed: false } : { message: answer.error, failed: true };
 }
 
@@ -185,18 +228,13 @@ async function deploy(
   return answer.ok ? { message: answer.message, failed: false } : { message: answer.error, failed: true };
 }
 
-/** Whether the selected target is the workspace project's own runtime, whose endpoint and token trust-runtime reports
- * at each Connect (§5.1). */
-function isProjectRuntime(view: ControllerView): boolean {
-  return view.targets.options.some((option) => option.id === view.targets.selected.id && option.project === true);
-}
-
 async function connect(view: ControllerView, hooks: ControlHooks): Promise<ControlOutcome | undefined> {
   const { target } = view;
   let endpoint = target.endpoint;
   let authToken: string | undefined;
   let problem: string | undefined;
-  if (isProjectRuntime(view)) {
+  const project = target.projectRuntime;
+  if (project) {
     const folder = target.folder ? vscode.Uri.file(target.folder) : undefined;
     const connection = await resolveProjectConnection(folder);
     endpoint = connection.endpoint ?? endpoint;
@@ -205,19 +243,20 @@ async function connect(view: ControllerView, hooks: ControlHooks): Promise<Contr
   } else if (endpoint) {
     authToken = await getControlAuthToken(endpoint);
   }
-  const answer = await projectRequest<ConnectAnswer>(CONTROLLER, {
-    action: "controllerConnect",
-    endpoint: endpoint ?? null,
-    authToken: authToken ?? null,
-    problem: problem ?? null,
+  const answer = await runtimeLifecycleService.connectController({
+    origin: "sidebar",
+    selectionId: view.selectionId ?? getSelectedRuntimeId(),
+    projectEndpoint: project ? endpoint : undefined,
+    projectAuthToken: project ? authToken : undefined,
+    endpoint,
+    authToken: project ? undefined : authToken,
+    problem,
     targetLabel: target.name,
   });
   if (!answer.ok) {
     return { message: answer.error, failed: true };
   }
-  if (answer.outcome === "connected") {
-    return undefined;
-  }
+  if (answer.outcome === "connected") return undefined;
   const { message, remedy } = answer.failure;
   // The language server names the remedy (§5.1); the notice offers its action.
   const actions = remedy === "setAuthToken" ? [SET_AUTH_TOKEN] : remedy === "openDevices" ? [OPEN_DEVICES] : [];
@@ -237,7 +276,7 @@ async function disconnect(view: ControllerView): Promise<ControlOutcome | undefi
   if (session) {
     await vscode.debug.stopDebugging(session);
   }
-  const answer = await projectRequest<object>(CONTROLLER, { action: "controllerDisconnect" });
+  const answer = await projectRequest<object>(CONTROLLER, { action: "controllerDisconnect", endpoint: view.target.endpoint, expected: view.expected });
   return answer.ok ? undefined : { message: answer.error, failed: true };
 }
 
@@ -248,12 +287,13 @@ async function debug(view: ControllerView): Promise<ControlOutcome | undefined> 
     await vscode.commands.executeCommand("trust-lsp.debug.start");
     return undefined;
   }
-  const result: RuntimeLifecycleResult = isProjectRuntime(view)
-    ? await runtimeLifecycleService.connectProjectRuntime(target.name)
-    : await runtimeLifecycleService.connectRemote(
+  const result: RuntimeLifecycleResult = target.projectRuntime
+    ? await runtimeLifecycleService.attachProjectRuntime(target.name, view.expected)
+    : await runtimeLifecycleService.attachRemote(
         target.endpoint ?? "",
         target.name,
-        target.folder ? vscode.Uri.file(target.folder) : undefined
+        target.folder ? vscode.Uri.file(target.folder) : undefined,
+        view.expected
       );
   if (!result.ok) {
     return { message: result.failure.message, failed: true };

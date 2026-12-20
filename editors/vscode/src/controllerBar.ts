@@ -5,7 +5,7 @@ import { listManagedRuntimes, onDidChangeManagedRuntimes } from "./localRuntime"
 import { LatestRefreshCoordinator } from "./networkCanvas/refreshCoordinator";
 import { projectRequest } from "./projectRequest";
 import { getControlAuthToken } from "./runtimeAuth";
-import { runtimeLifecycleService, runtimeSessionControlAuthToken } from "./runtimeLifecycle";
+import { runtimeLifecycleService, runtimeSessionControlAuthToken, type RuntimeStartFailure } from "./runtimeLifecycle";
 import { onDidChangeRuntimeLabels } from "./runtimeLabels";
 import { getSelectedRuntimeId, onDidChangeSelectedRuntime } from "./selectedRuntime";
 import { resolveRunTargets, toModelSnapshot, type RunTargets, type SelectedController } from "./trustHomeModel";
@@ -93,6 +93,8 @@ export interface ControllerView {
   readonly bar?: ControllerBar;
   /** What the bar was drawn from: a control acts only on the target it was drawn for. */
   readonly expected?: unknown;
+  /** A capability notice belongs to the current connection and ends with it. */
+  readonly notice?: RuntimeStartFailure;
   readonly error?: string;
 }
 
@@ -231,12 +233,12 @@ class ControllerModel {
   }
 
   private async read(targets: RunTargets, target: ControllerTarget, selectionId?: string): Promise<ControllerView> {
-    const answer = await projectRequest<{ bar: ControllerBar; expected: unknown }>(
+    const answer = await projectRequest<{ bar: ControllerBar; expected: unknown; notice?: RuntimeStartFailure }>(
       CONTROLLER,
       { action: "controller", ...target },
       { wait: false }
     );
-    if (answer.ok) return { targets, target, selectionId, bar: answer.bar, expected: answer.expected };
+    if (answer.ok) return { targets, target, selectionId, bar: answer.bar, expected: answer.expected, notice: answer.notice };
     return this.failed({ targets, target, selectionId }, targets.selected.controller?.simulatorSessionId, answer.error);
   }
 

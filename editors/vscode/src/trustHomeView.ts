@@ -107,6 +107,7 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
       old?.target.owner !== view?.target.owner ||
       old?.target.endpoint !== view?.target.endpoint ||
       old?.target.folder !== view?.target.folder ||
+      JSON.stringify(old?.expected) !== JSON.stringify(view?.expected) ||
       old?.targets.selected.controller?.simulatorSessionId !== view?.targets.selected.controller?.simulatorSessionId
     ) {
       this.controlRevision++;

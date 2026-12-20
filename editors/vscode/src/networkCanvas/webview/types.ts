@@ -436,6 +436,8 @@ export interface RuntimeNodeData extends Record<string, unknown> {
   managed?: boolean;
   managedName?: string;
   runTarget?: boolean;
+  // The controls the language server gives the node (specification 25 §5.5 and §6.1).
+  controls?: RuntimeNodeControl[];
   // Its state, the state's tone and pulse, and its inspector and hover rows as the server words them
   // (see NCRuntime).
   stateWord?: string;

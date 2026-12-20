@@ -243,7 +243,10 @@ function answers(port: number): Promise<boolean> {
  * endpoint and, when it serves `web` pages, its web server answers. */
 async function startRuntime(bin: string, project: string, log: string, env: NodeJS.ProcessEnv, web: boolean): Promise<child.ChildProcess> {
   const runtime = path.join(bin, process.platform === "win32" ? "trust-runtime.exe" : "trust-runtime");
-  const build = child.spawnSync(runtime, ["build", "--project", "."], { cwd: project, encoding: "utf8", env });
+  // Run F23 on its own in a clean profile too. Use only a toolchain shipped inside this VSIX.
+  const args = ["build", "--project", "."];
+  if (fs.readdirSync(bin).some((file) => /^trust-toolchain-.+\.tar\.gz$/.test(file))) args.push("--install-toolchain");
+  const build = child.spawnSync(runtime, args, { cwd: project, encoding: "utf8", env });
   fs.writeFileSync(`${log}.build`, `${build.stdout ?? ""}${build.stderr ?? ""}`);
   if (build.status !== 0) throw new Error(`trust-runtime build failed (${build.status}); see ${log}.build`);
   const output = fs.openSync(log, "w");

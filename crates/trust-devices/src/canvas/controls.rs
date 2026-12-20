@@ -3,20 +3,24 @@
 
 use serde::Serialize;
 
-/// One control a runtime node offers (specification 25 §5.5): the message the canvas sends, its
-/// label, whether it is the node's primary control, and whether it can run now.
+/// One control a runtime node offers (specification 25 §5.5 and §5.12): the message the canvas
+/// sends, its Rust-supplied label, its kind, whether it can run now and, when disabled, why not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RuntimeNodeControl {
     /// `startLocalSimulator`, `stopLocalSimulator`, `managedStart`, `managedStop`,
     /// `runtimeConnect`, `runtimeDisconnect`, `setAuthToken`, `setAsRunTarget`, `openRuntimeLogs`,
-    /// `openRuntimeSettings`, or `none` for a control that shows progress only.
+    /// `openRuntimeSettings`, `none` for a control that shows progress only, or for the controller
+    /// projection `start`, `resume`, `stop`, `debug`, `endDebug` and `liveValues`.
     pub action: &'static str,
-    /// The button's text.
-    pub label: &'static str,
-    /// `primary` or `secondary`.
+    /// The button's text, as the Rust decision supplies it.
+    pub label: String,
+    /// `primary`, `secondary` or `controller`.
     pub kind: &'static str,
     /// Whether it can run now.
     pub enabled: bool,
+    /// Why it is disabled, when it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Whose process a runtime node stands for.
@@ -46,15 +50,19 @@ pub(super) struct NodeFacts<'a> {
 
 /// The controls of a runtime node (specification 25 §5.5), the primary one first. A runtime whose
 /// process the extension owns, its simulator or a managed runtime, is started and stopped; any
-/// other runtime is never stopped, only connected and disconnected. A Connect that needs a token
-/// makes Set auth token the primary control, with Connect kept as the retry. Every node can be set
-/// as the run target and opens its settings; logs exist for the simulator and managed runtimes.
+/// other runtime keeps its Connect/Disconnect session control here, never a remote process stop.
+/// Its `keeps_control` program controls, Debug and Live Values come from the controller bar
+/// projection (`canvas::topology::controller`) as `controller` controls. A Connect that needs a
+/// token makes Set auth token the primary control, with Connect kept as the retry. Every node can
+/// be set as the run target and opens its settings; logs exist for the simulator and managed
+/// runtimes.
 pub(super) fn runtime_controls(node: &NodeFacts<'_>) -> Vec<RuntimeNodeControl> {
-    let control = |action, label, kind, enabled| RuntimeNodeControl {
+    let control = |action, label: &str, kind, enabled| RuntimeNodeControl {
         action,
-        label,
+        label: label.to_owned(),
         kind,
         enabled,
+        reason: None,
     };
     let primary = if node.owner == NodeOwner::Managed {
         match node.health {

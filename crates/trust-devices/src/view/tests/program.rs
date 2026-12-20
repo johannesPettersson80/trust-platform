@@ -3,11 +3,15 @@
 //! bar's two program controls, decided by the bar's rules, so that the panel and the bar never
 //! disagree. Every expected value is written out from the table and the words of §6.1.
 
+use std::time::Duration;
+
 use serde_json::{json, Value};
 use trust_runtime_client::TargetProbe;
 
 use super::fixtures::{action, host, keeps_control, probed, runtime_named, status};
 use super::runtimes::{ids, lifecycle, remote, view, CELL};
+use crate::fake_runtime::{FakeRuntime, Reply, Script};
+use crate::gather::{gather, Budget, Cache};
 use crate::request::RunMode;
 use crate::targets::TargetOrigin;
 use crate::view::types::{Action, Confirm, Emphasis, Op};
@@ -100,6 +104,127 @@ fn the_panel_offers_the_bars_start_and_stop_in_every_state() {
                 assert_eq!(shown.emphasis, Emphasis::Quiet, "{state}: {id}");
             }
         }
+    }
+}
+
+#[test]
+fn the_panel_disables_start_only_for_an_explicitly_empty_store() {
+    // Spec 25 §§5.1 and 6.1: a stopped runtime with no program must not offer Start, and a ready
+    // Start carries the installed program's sequence and full digest so the action can recheck
+    // it. A runtime without a store refuses the query, which is not an empty store (34 §11.2).
+    let full_digest = concat!(
+        "0123456789abcdef",
+        "0123456789abcdef",
+        "0123456789abcdef",
+        "0123456789abcdef",
+    );
+    let identity = json!({ "sequence": 0, "program_sha256": full_digest });
+    let installed = json!({
+        "active": { "sequence": 0, "program_sha256": full_digest }
+    });
+    for (reply, reason, installed_identity) in [
+        (
+            Reply::Result(json!({ "active": null })),
+            Some("No program is installed. Download one first."),
+            None,
+        ),
+        (Reply::Result(installed), None, Some(identity)),
+        (Reply::Refuse("unsupported request"), None, None),
+    ] {
+        let cell = super::fixtures::runtime("cell", "cell", "connected", Vec::new());
+        let topology = super::fixtures::report("host:cell", "cell", &["127.0.0.1"], vec![cell]);
+        let runtime = FakeRuntime::start(
+            Script::running()
+                .answer(
+                    "status",
+                    Reply::Result(keeps_control(status("stopped", "admin"))),
+                )
+                .answer("fleet.topology", Reply::Result(topology))
+                .answer("program.active", reply),
+        );
+        let request = super::fixtures::request(host(RunMode::Online, &runtime.endpoint));
+        let gathered = gather(&request, None, &mut Cache::default(), &Budget::default());
+        let shown = crate::view::project(&gathered, &request, None, super::fixtures::NOW_MS);
+        let cell = runtime_named(&shown, "cell");
+        let start = action(&cell.inspector.primary, "program_start");
+        let stop = action(&cell.inspector.primary, "program_stop");
+        assert_eq!(runtime.count("program.active"), 1);
+        assert_eq!(start.enabled, reason.is_none());
+        assert_eq!(start.reason.as_deref(), reason);
+        assert!(
+            !stop.enabled,
+            "Stop is disabled while the program is stopped"
+        );
+        assert_eq!(stop.reason.as_deref(), Some("The program is stopped."));
+        if let Some(identity) = installed_identity {
+            assert_eq!(
+                start.op,
+                Op::Rust {
+                    action: "runtime.program_start".to_owned(),
+                    payload: json!({
+                        "runtime": cell.id.as_str(),
+                        "endpoint": runtime.endpoint,
+                        "expected": {
+                            "state": "stopped",
+                            "held": false,
+                            "installed": identity,
+                        },
+                    }),
+                },
+                "the ready Start carries the installed program's full identity"
+            );
+        }
+    }
+}
+
+#[test]
+fn program_read_failure_on_panel_disables_start() {
+    // Specification 25 §6.1 and §5.1: a timeout, malformed answer or refusal other than an
+    // explicit unsupported lookup disables Start until the installed program can be read again,
+    // with the cannot-verify reason; it is not an empty store and leaves Stop as it was. Wrong
+    // behaviour: treating an unreadable store as unknown and offering Start, as empty and
+    // saying no program is installed, or disabling Stop with the read failure.
+    let budget = Budget {
+        request: Duration::from_millis(100),
+        ..Budget::default()
+    };
+    for reply in [
+        Reply::Refuse("permission_denied"),
+        Reply::Raw("not a control response"),
+        Reply::Result(json!({ "active": { "sequence": 0 } })),
+        Reply::Silent,
+    ] {
+        let cell = super::fixtures::runtime("cell", "cell", "connected", Vec::new());
+        let topology = super::fixtures::report("host:cell", "cell", &["127.0.0.1"], vec![cell]);
+        let runtime = FakeRuntime::start(
+            Script::running()
+                .answer(
+                    "status",
+                    Reply::Result(keeps_control(status("stopped", "admin"))),
+                )
+                .answer("fleet.topology", Reply::Result(topology))
+                .answer("program.active", reply),
+        );
+        let request = super::fixtures::request(host(RunMode::Online, &runtime.endpoint));
+        let gathered = gather(&request, None, &mut Cache::default(), &budget);
+        let shown = crate::view::project(&gathered, &request, None, super::fixtures::NOW_MS);
+        let cell = runtime_named(&shown, "cell");
+        let start = action(&cell.inspector.primary, "program_start");
+        let stop = action(&cell.inspector.primary, "program_stop");
+        assert_eq!(runtime.count("program.active"), 1);
+        assert!(
+            !start.enabled,
+            "Start is disabled when the program is unreadable"
+        );
+        assert_eq!(
+            start.reason.as_deref(),
+            Some("Cannot verify the installed program. Check the connection and try again.")
+        );
+        assert!(
+            !stop.enabled,
+            "Stop is disabled while the program is stopped"
+        );
+        assert_eq!(stop.reason.as_deref(), Some("The program is stopped."));
     }
 }
 

@@ -60,7 +60,11 @@ fn simulation(role: &'static str) -> FakeRuntime {
                 "simulation_speed_text": "",
             }),
             "program.active" => json!({
-                "active": { "sequence": 3, "program_sha256": "0123456789abcdef0123" }
+                "active": {
+                    "sequence": 3,
+                    "program_sha256":
+                        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                }
             }),
             _ => json!({}),
         };

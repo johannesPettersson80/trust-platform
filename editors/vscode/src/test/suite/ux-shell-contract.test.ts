@@ -1771,20 +1771,21 @@ suite("Phase 4 — Live Values (v5 shell)", () => {
       lifecycle.includes("targetLabel?: string") &&
         lifecycle.includes("targetLabel,") &&
         lifecycle.includes("async connectRemote(") &&
+        lifecycle.includes("async attachRemote(") &&
         lifecycle.includes("endpoint: string"),
-      "the shared lifecycle attach path must accept and pass a friendly target label"
+      "the shared lifecycle Connect and attach paths must accept and pass a friendly target label"
     );
     assert.ok(
       managedAttach.includes("result.label ?? name") &&
-        managedAttach.includes("runtimeLifecycleService.connectRemote("),
+        managedAttach.includes("runtimeLifecycleService.attachRemote("),
       "managed Start must label Live Values with the same name shown in the sidebar Target"
     );
     // A remote is reached at its endpoint and the project's own runtime through trust-runtime (F27); the bar's Debug
     // passes the target's name to both.
     const actions = readSrc("controllerActions.ts");
     assert.ok(
-      actions.includes("runtimeLifecycleService.connectProjectRuntime(target.name)") &&
-        /runtimeLifecycleService\.connectRemote\(\s*target\.endpoint \?\? "",\s*target\.name,/.test(actions),
+      actions.includes("runtimeLifecycleService.attachProjectRuntime(target.name, view.expected)") &&
+        /runtimeLifecycleService\.attachRemote\(\s*target\.endpoint \?\? "",\s*target\.name,/.test(actions),
       "the bar's Debug must pass its selected target label into Live Values"
     );
     assert.ok(home.includes("performControl("), "the sidebar's controls are performed by the controller actions");
@@ -1792,8 +1793,8 @@ suite("Phase 4 — Live Values (v5 shell)", () => {
       inspector.includes('type: "runtimeConnect"') &&
         inspector.includes("label: str(node.data.label)") &&
         canvas.includes("typeof message.label === \"string\"") &&
-        /runtimeLifecycleService\.connectRemote\(\s*endpoint,\s*label\b/.test(canvas),
-      "canvas Connect must pass the selected node label into Live Values"
+        /runtimeLifecycleService\.connectRemote\(\s*endpoint,\s*label,\s*workspaceConfigResource\(\),\s*drawnController\?\.target\s*\)/.test(canvas),
+      "canvas Connect must pass the selected node label and workspace scope into Live Values"
     );
   });
 
@@ -1959,16 +1960,13 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
     );
   });
 
-  test("Connect on a runtime node ALSO sets the active Target", () => {
+  test("Connect on a runtime node forwards the selection effect returned by Rust", () => {
     const src = panel();
-    // In the runtimeConnect handler, after a successful connect, the target is set.
-    const connectIdx = src.indexOf('case "runtimeConnect"');
-    const disconnectIdx = src.indexOf('case "runtimeDisconnect"');
-    const handler = src.slice(connectIdx, disconnectIdx);
-    assert.ok(
-      handler.includes("setSelectedRuntimeId"),
-      "connecting must set the run target"
-    );
+    const handler = src.slice(src.indexOf('case "runtimeConnect"'), src.indexOf('case "runtimeDisconnect"'));
+    const lifecycle = readSrc("runtimeLifecycle.ts");
+    assert.ok(handler.includes("runtimeLifecycleService.connectRemote("));
+    assert.ok(lifecycle.includes("setSelectedRuntimeId(accepted.selectEndpoint)"));
+    assert.ok(!handler.includes("setSelectedRuntimeId(endpoint)"), "the clicked address cannot override Rust's answer");
   });
 
   test("Set as run target selects WITHOUT connecting", () => {
@@ -2412,7 +2410,7 @@ suite("Phases 8–10 — honest backend gating (no fakes, no dead buttons)", () 
     const src = readSrc("trustHomeView.ts");
     const helper = readSrc("managedRuntimeSession.ts");
     assert.ok(
-      helper.includes("runtimeLifecycleService.connectRemote(") &&
+      helper.includes("runtimeLifecycleService.attachRemote(") &&
         helper.includes("result.controlEndpoint") &&
         helper.includes("result.label ?? name") &&
         helper.includes("setSelectedRuntimeId(name)"),

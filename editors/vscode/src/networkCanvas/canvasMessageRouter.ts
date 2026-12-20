@@ -7,7 +7,7 @@ const CANVAS_MESSAGE_TYPES = [
   "removeAdsTag", "checkAdsPort", "openAdsDiscoverySettings", "addEthercatChannels", "addExpose",
   "addOpcuaConnection", "copyText", "setSearch", "setPinnedNode", "focusFault",
   "openQuickAdd", "setStage", "openRuntimePane", "openRuntimeSettings", "openRuntimeLogs",
-  "runtimeConnect", "runtimeDisconnect", "setRuntimeAuthToken", "setAsRunTarget", "identifyRuntime",
+  "runtimeConnect", "runtimeDisconnect", "runtimeController", "setRuntimeAuthToken", "setAsRunTarget", "identifyRuntime",
   "trafficRead", "trafficSave", "diagnoseSocket",
   "runtimeManagedStart", "runtimeManagedStop", "runtimeManagedLogs",
   "plantEdit", "plantSave", "plantRemove", "openControlStudio", "searchDevices", "dismissSearch", "addComputer", "installChip", "installHostRuntime",

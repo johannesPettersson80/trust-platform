@@ -7,6 +7,8 @@
 use serde_json::Value;
 use trust_runtime::security::AccessRole;
 
+use crate::controller::Installed;
+
 /// The state of a runtime's program, as `status` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProgramState {
@@ -66,8 +68,12 @@ pub(crate) enum ProgramControl {
 /// The facts of one `status` answer.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct RuntimeStatus {
+    /// The runtime's identity (`runtime_id`), when it reports one.
+    pub(crate) runtime_id: Option<String>,
     /// The program's state.
     pub(crate) state: Option<ProgramState>,
+    /// What a stopped runtime reported in `program.active`, when asked.
+    pub(crate) installed: Installed,
     /// The time since the program started, in milliseconds.
     pub(crate) uptime_ms: Option<u64>,
     /// The last cycle time, in milliseconds.
@@ -109,6 +115,12 @@ pub(crate) struct RuntimeStatus {
 }
 
 impl RuntimeStatus {
+    /// Only Start of a stopped program depends on the program store (specification 25 §5.1).
+    pub(crate) fn needs_program(&self) -> bool {
+        self.state == Some(ProgramState::Stopped)
+            && self.program_control == ProgramControl::KeepsControl
+    }
+
     /// Reads a `status` result.
     pub(crate) fn read(value: &Value) -> Self {
         let text = |key: &str| {
@@ -136,10 +148,12 @@ impl RuntimeStatus {
                 .unwrap_or(false)
         };
         Self {
+            runtime_id: text("runtime_id"),
             state: value
                 .get("state")
                 .and_then(Value::as_str)
                 .and_then(ProgramState::read),
+            installed: Installed::Unknown,
             uptime_ms: value.get("uptime_ms").and_then(Value::as_u64),
             cycle_last_ms: milliseconds("last"),
             cycle_max_ms: milliseconds("max"),

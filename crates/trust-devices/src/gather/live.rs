@@ -12,6 +12,7 @@ use trust_runtime_client::{
 use super::{Budget, LiveData, ManagedState, ManagedStatus, Reach, Reply};
 use crate::request::Token;
 use crate::targets::{ManagedTarget, Target, TargetOrigin};
+use crate::view::status::RuntimeStatus;
 
 /// Asks `target` for its status and, when its runtime answers, for its topology, its
 /// connectors and its capabilities. The runtime of the project's endpoint and the simulator are
@@ -22,8 +23,10 @@ pub(super) fn ask_target(target: &Target, budget: &Budget) -> (Reach, LiveData) 
     }
     let token = target.token.as_ref().map(Token::secret);
     let found = probe(&target.endpoint, target.enabled, token, budget.probe);
-    let live = if matches!(found, TargetProbe::Reachable(_)) {
-        read_live(target, token, budget)
+    let live = if let TargetProbe::Reachable(status) = &found {
+        let program =
+            target.origin != TargetOrigin::Simulator && RuntimeStatus::read(status).needs_program();
+        read_live(target, token, budget, program)
     } else {
         LiveData::default()
     };
@@ -50,7 +53,7 @@ fn ask_managed(target: &Target, managed: &ManagedTarget, budget: &Budget) -> (Re
         let project = runtime_project_path(&managed.fleet_root, &managed.runtime.path);
         read_control_auth_token(&project).map_or_else(
             |_| LiveData::default(),
-            |token| read_live(target, token.as_deref(), budget),
+            |token| read_live(target, token.as_deref(), budget, false),
         )
     } else {
         LiveData::default()
@@ -58,7 +61,7 @@ fn ask_managed(target: &Target, managed: &ManagedTarget, budget: &Budget) -> (Re
     (Reach::Managed(Box::new(status)), live)
 }
 
-fn read_live(target: &Target, token: Option<&str>, budget: &Budget) -> LiveData {
+fn read_live(target: &Target, token: Option<&str>, budget: &Budget, program: bool) -> LiveData {
     let primary = matches!(
         target.origin,
         TargetOrigin::Project | TargetOrigin::Simulator
@@ -69,12 +72,14 @@ fn read_live(target: &Target, token: Option<&str>, budget: &Budget) -> LiveData 
         budget,
         client: None,
     };
+    let program = program.then(|| connection.request("program.active"));
     let topology = connection.request("fleet.topology");
     let connectors = connection.request("connectors.status");
     let capabilities = connection.request("comm.capabilities");
     let schema = primary.then(|| connection.request("comm.schema"));
     let events = target.events.then(|| connection.request("events.tail"));
     LiveData {
+        program,
         topology: Some(topology),
         connectors: Some(connectors),
         capabilities: Some(capabilities),

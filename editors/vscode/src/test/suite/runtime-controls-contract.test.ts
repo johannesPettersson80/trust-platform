@@ -16,11 +16,8 @@ import {
 import { barStatusText, statusRefresher, type StatusBarView } from "../../runtimeControls";
 import type { ControllerBar, ControllerControl } from "../../controllerBar";
 
-// Regression guard for the v3 UX RESET (vscode-ux-overhaul-plan.md §0/§6/§8/§9): ONE run surface — a
-// truST sidebar WebviewView with a target selector and a SINGLE state-specific action. Literal verbs
-// (Start/Stop/Connect/Disconnect). No duplicate Start buttons (no status-bar Start/Stop, no ST
-// editor-title Run/Stop). NEVER a fake remote "Stop". Comms route is "Connect runtime or device",
-// not the words "Network Canvas".
+// Specification 25 §§5.1 and 6.1. The controller bar and Devices & Connections share
+// one controller session. Connect, program control and debug attachment have distinct actions.
 
 type MenuItem = { command?: string; when?: string; group?: string };
 type Pkg = {
@@ -82,16 +79,37 @@ suite("truST sidebar — selected target", () => {
     );
   });
 
-  // Catches an attach session opened before the runtime and its token were checked.
-  test("remote Connect is checked by the language server before an attach session opens", () => {
+  // Catches an attach session opened before the runtime and its token were checked, and a Connect that opens a
+  // debugger instead of the shared engineering connection.
+  test("Connect uses controllerConnect without a debugger, and debug attach checks connect before starting a session", () => {
     const source = loadSource("runtimeLifecycle.ts");
-    const check = source.indexOf('action: "connect"');
-    const attach = source.indexOf("vscode.debug.startDebugging(folder, debugConfig)");
-    assert.ok(check >= 0, "remote Connect must ask the language server to check the runtime with the selected token");
-    assert.ok(attach >= 0, "remote Connect still attaches after the check succeeds");
-    assert.ok(check < attach, "remote Connect must not create an attach session before the check");
+    const connectMethod = source.indexOf("private async connectOnlineRuntime(");
+    const attachMethod = source.indexOf("private async attachOnlineRuntime(");
+    assert.ok(connectMethod >= 0, "the shared Connect method exists");
+    assert.ok(attachMethod >= 0, "the explicit attach method exists");
+    assert.ok(connectMethod < attachMethod, "Connect and debug attach are separate methods");
+    const connectBody = source.slice(connectMethod, attachMethod);
+    const attachBody = source.slice(attachMethod);
     assert.ok(
-      source.includes('if (answer.outcome === "failed")') && source.includes("name: answer.sessionName"),
+      connectBody.includes('action: "controllerConnect"') &&
+        connectBody.includes('action: "controllerAccept"') &&
+        !connectBody.includes('action: "controllerDisconnect"') &&
+        !connectBody.includes("!== getSelectedRuntimeId()") &&
+        connectBody.includes("answer.canvasFailure ?? answer.failure") &&
+        connectBody.includes("answer.notice"),
+      "Connect authenticates through controllerConnect and keeps the canvas failure and debug-disabled notice"
+    );
+    assert.ok(
+      !connectBody.includes("startDebugging") && !connectBody.includes('request: "attach"'),
+      "Connect never opens a debug session"
+    );
+    const check = attachBody.indexOf('action: "connect"');
+    const attach = attachBody.indexOf("vscode.debug.startDebugging(folder, debugConfig)");
+    assert.ok(check >= 0, "debug attach must ask the language server to check the runtime with the selected token");
+    assert.ok(attach >= 0, "debug attach still attaches after the check succeeds");
+    assert.ok(check < attach, "debug attach must not create an attach session before the check");
+    assert.ok(
+      attachBody.includes('if (answer.outcome === "failed")') && attachBody.includes("name: answer.sessionName"),
       "a failed check returns its failure; the session takes the remote name the language server gives it"
     );
   });
@@ -309,7 +327,9 @@ suite("truST sidebar — control surface contract", () => {
 
     const ioPanelSource = loadSource("ioPanel.ts");
     assert.ok(
-      ioPanelSource.includes("normalizeIoState(body)") &&
+      loadSource("runtimeLifecycle.ts").includes("normalizeIoState(event.body)") &&
+        ioPanelSource.includes("runtimeLifecycleService.onDidIoStateChange(") &&
+        !ioPanelSource.includes("onDidReceiveDebugSessionCustomEvent") &&
         !ioPanelSource.includes("payload: body ??"),
       "Live Values must not forward raw stIoState values directly to the webview"
     );
@@ -392,14 +412,18 @@ suite("truST sidebar — control surface contract", () => {
 
   // Whether the runtime keeps debugging disabled, and the text that says so, are the language server's (connect_tests.rs,
   // debugging_disabled_and_attach).
-  test("remote attach refuses debug-disabled runtimes before reporting connected", () => {
+  test("debug attach refuses debug-disabled runtimes before launching the debug adapter", () => {
     const lifecycleSource = loadSource("runtimeLifecycle.ts");
     const disabled = lifecycleSource.indexOf('if (answer.outcome === "debugDisabled")');
-    assert.ok(disabled >= 0, "remote Connect must handle a runtime that keeps debugging disabled");
+    assert.ok(disabled >= 0, "debug attach must handle a runtime that keeps debugging disabled");
     assert.ok(
       disabled < lifecycleSource.indexOf("vscode.debug.startDebugging(folder, debugConfig)"),
       "debug-disabled status must be checked before launching the debug adapter"
     );
+    // The Connect journey verifies the notice and values on an authenticated runtime
+    // with debugging disabled. This case checks the separate, explicit attach route.
+    const refusal = lifecycleSource.slice(disabled, lifecycleSource.indexOf("vscode.debug.startDebugging(folder, debugConfig)"));
+    assert.ok(refusal.includes("failure: answer.failure") && refusal.includes("message: answer.failure.message"));
   });
 
   test("Connect failures show state-specific next actions, not auth for every failure", () => {

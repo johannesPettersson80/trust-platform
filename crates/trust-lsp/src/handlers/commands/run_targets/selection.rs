@@ -17,11 +17,13 @@
 //! `selectedId` names the project's entry.
 //!
 //! `select` `{ snapshot, id, endpoint? }` answers what selecting target `id`, whose control
-//! endpoint is `endpoint`, does (§5.1): `{ ok: true, changesTarget, settings, endpoint }`.
-//! `changesTarget` says that it is another target than the one the runtime settings are on, so a
-//! session ends first and a failure reported for the previous target is forgotten. `settings` is
-//! `online` at `endpoint` (empty for the project's own runtime, so that each connection asks for
-//! its endpoint again), `simulate`, or `keep`.
+//! endpoint is `endpoint`, does (§5.1): `{ ok: true, changesTarget, settings, endpoint,
+//! disconnectEndpoint }`. `changesTarget` says that it is another target than the one the runtime
+//! settings are on, so a session ends first and a failure reported for the previous target is
+//! forgotten. `disconnectEndpoint` is the previous runtime's control endpoint when the target
+//! changes, so that its window connection ends too, and `null` when it stays or has none.
+//! `settings` is `online` at `endpoint` (empty for the project's own runtime, so that each
+//! connection asks for its endpoint again), `simulate`, or `keep`.
 //!
 //! `stop` `{ snapshot }` answers what Stop or Disconnect does while the extension holds no session
 //! (§5.1): `{ ok: true, settings, message }`. A runtime the extension is connected to without a
@@ -387,9 +389,24 @@ pub(super) fn select(argument: Value) -> Result<Value, String> {
             None
         }
     };
+    let disconnect_endpoint = if same || previous == SIMULATOR {
+        None
+    } else {
+        non_blank(args.previous_endpoint.as_deref()).or_else(|| {
+            let project = (previous == PROJECT || names_project(snapshot, previous))
+                .then(|| non_blank(Some(snapshot.project_endpoint.as_str())))
+                .flatten();
+            project.or_else(|| {
+                online
+                    .filter(|endpoint| !endpoint.is_empty() && *endpoint == previous)
+                    .map(str::to_owned)
+            })
+        })
+    };
     Ok(json!({
         "ok": true,
         "endSessionId": end_session,
+        "disconnectEndpoint": disconnect_endpoint,
         "changesTarget": !same,
         "settings": settings,
         "endpoint": named,
@@ -454,7 +471,10 @@ fn project_label(snapshot: &Snapshot, shown: &[(String, String)]) -> String {
 
 /// Whether the runtime at `endpoint` is the workspace project's own, whose control endpoint is
 /// `project_endpoint`: it has that runtime's name on every surface (§6.9).
-pub(super) fn is_project_runtime(endpoint: &str, project_endpoint: &str) -> bool {
+pub(in crate::handlers::commands) fn is_project_runtime(
+    endpoint: &str,
+    project_endpoint: &str,
+) -> bool {
     let endpoint = endpoint.trim();
     !endpoint.is_empty() && endpoint == project_endpoint.trim()
 }

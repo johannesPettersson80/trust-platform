@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
+use trust_devices::texts::controller as texts;
 
 use super::super::run_targets::fake_runtime::FakeRuntime;
 use super::{act, answer, connect, disconnect};
@@ -34,7 +35,11 @@ fn runtime(
                 "simulation_enabled": false,
             }),
             "program.active" => json!({
-                "active": { "sequence": 3, "program_sha256": "0123456789abcdef0123" }
+                "active": {
+                    "sequence": 3,
+                    "program_sha256":
+                        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                }
             }),
             _ => json!({}),
         };
@@ -77,14 +82,26 @@ fn connect_reads_status_and_changes_nothing() {
         "a connected runtime's dot is green"
     );
     assert_eq!(bar["bar"]["next"], Value::Null);
+    let connection_id = state
+        .controller
+        .connection
+        .read()
+        .as_ref()
+        .expect("the connection")
+        .id;
     assert_eq!(
         bar["expected"],
         json!({
             "connected": true,
+            "connectionId": connection_id,
             "runtimeId": "runtime-1",
             "state": "stopped",
             "held": false,
-            "installed": 3,
+            "installed": {
+                "sequence": 3,
+                "program_sha256":
+                    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            },
         })
     );
     // Devices & Connections' Disconnect of another runtime leaves this connection as it was.
@@ -267,8 +284,8 @@ fn start_is_sent_once_as_a_warm_restart_after_the_target_is_read_again() {
     let mut request = target(&runtime.endpoint);
     request["control"] = json!("start");
     request["expected"] = shown["expected"].clone();
-    let reply = act(&state, request).expect("started");
-    assert_eq!(reply["message"], "The program started.");
+    let reply = act(&state, request).expect("start accepted");
+    assert_eq!(reply["message"], "Starting…");
     let restarts: Vec<_> = runtime
         .requests()
         .into_iter()
@@ -443,6 +460,54 @@ fn a_request_to_a_runtime_that_devices_and_connections_sends_to_is_refused() {
 }
 
 #[test]
+fn an_explicitly_empty_stopped_session_has_no_program_and_refuses_a_restart() {
+    // Catches a Session runtime whose `program.active` reports an empty store shown as stopped
+    // with Start enabled, and a toolbar action that sends a restart without an installed program.
+    let state = ServerState::new();
+    let runtime = FakeRuntime::start(|request| {
+        let result = match request["type"].as_str().unwrap_or_default() {
+            "status" => json!({
+                "state": "stopped",
+                "runtime_id": "runtime-1",
+                "access": { "role": "admin" },
+                "program_control": "keeps_control",
+                "debug_enabled": true,
+                "debug_hold": null,
+                "fault": null,
+                "simulation_enabled": false,
+            }),
+            "program.active" => json!({ "active": null }),
+            _ => json!({}),
+        };
+        Some(json!({ "id": request["id"], "ok": true, "result": result }).to_string())
+    });
+    connected(&state, &runtime);
+    let shown = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    assert_eq!(shown["bar"]["state"], "No program", "{shown}");
+    assert_eq!(shown["bar"]["line"], "Connected · Empty", "{shown}");
+    assert_eq!(shown["bar"]["start"]["enabled"], false, "{shown}");
+    assert_eq!(
+        shown["bar"]["start"]["reason"],
+        "No program is installed. Download one first."
+    );
+    assert_eq!(shown["bar"]["restart"]["enabled"], false, "{shown}");
+    assert_eq!(
+        shown["bar"]["restart"]["reason"],
+        "No program is installed. Download one first."
+    );
+    let mut request = target(&runtime.endpoint);
+    request["control"] = json!("start");
+    request["expected"] = shown["expected"].clone();
+    let refused = act(&state, request).expect_err("no program to start");
+    assert_eq!(refused, "No program is installed. Download one first.");
+    assert!(
+        !kinds(&runtime).contains(&"restart".to_owned()),
+        "{:?}",
+        kinds(&runtime)
+    );
+}
+
+#[test]
 fn a_second_request_is_refused_while_one_runs() {
     // Catches two control requests sent at once from one window.
     let state = ServerState::new();
@@ -457,4 +522,113 @@ fn a_second_request_is_refused_while_one_runs() {
     assert_eq!(refused, "Another controller request is still running.");
     drop(running);
     assert!(!kinds(&runtime).contains(&"restart".to_owned()));
+}
+
+#[test]
+fn reconnecting_to_the_same_runtime_invalidates_confirmations() {
+    // Specification 25 §§5.1 and 6.1: Disconnect and Connect to the same runtime id make a new
+    // connection. A confirmed Stop and Live Values prepared from the old connection are refused
+    // after the reconnect, while the new connection still acts.
+    let state = ServerState::new();
+    let runtime = runtime("running", Arc::default(), &[]);
+    connected(&state, &runtime);
+    let shown = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    assert_eq!(shown["bar"]["state"], "Running", "{shown}");
+    let stale = shown["expected"].clone();
+    disconnect(&state, &json!({}));
+    connected(&state, &runtime);
+    let fresh = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    assert_eq!(fresh["bar"]["state"], "Running", "{fresh}");
+    assert_ne!(
+        stale["connectionId"], fresh["expected"]["connectionId"],
+        "a new connection has a new opaque identity: {stale} / {fresh}"
+    );
+    let mut request = target(&runtime.endpoint);
+    request["control"] = json!("stop");
+    request["expected"] = stale.clone();
+    request["confirmed"] = json!(true);
+    let refused = act(&state, request).expect_err("the old confirmation is stale");
+    assert_eq!(refused, texts::CHANGED);
+    assert!(!kinds(&runtime).contains(&"shutdown".to_owned()));
+    let mut live = target(&runtime.endpoint);
+    live["control"] = json!("liveValues");
+    live["expected"] = stale;
+    live["nodeEndpoint"] = json!(runtime.endpoint);
+    live["selectionId"] = json!("controller-a");
+    live["currentSelectionId"] = json!("controller-a");
+    assert_eq!(
+        super::inspector::prepare(&state, live).unwrap_err(),
+        texts::CHANGED
+    );
+    assert!(!kinds(&runtime).contains(&"shutdown".to_owned()));
+    let mut live = target(&runtime.endpoint);
+    live["control"] = json!("liveValues");
+    live["expected"] = fresh["expected"].clone();
+    live["nodeEndpoint"] = json!(runtime.endpoint);
+    live["selectionId"] = json!("controller-a");
+    live["currentSelectionId"] = json!("controller-a");
+    assert_eq!(
+        super::inspector::prepare(&state, live).expect("fresh Live Values"),
+        json!({ "ok": true, "control": { "id": "liveValues" } })
+    );
+    let mut request = target(&runtime.endpoint);
+    request["control"] = json!("stop");
+    request["expected"] = fresh["expected"].clone();
+    request["confirmed"] = json!(true);
+    act(&state, request).expect("the new connection's Stop");
+    assert_eq!(
+        kinds(&runtime)
+            .iter()
+            .filter(|kind| *kind == "shutdown")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn stale_disconnect_preserves_reconnection() {
+    // Catches Disconnect from a stale view or a blank/stale endpoint ending a newer connection.
+    let state = ServerState::new();
+    let runtime = runtime("running", Arc::default(), &[]);
+    connected(&state, &runtime);
+    let old = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    let old_id = old["expected"]["connectionId"].clone();
+    disconnect(&state, &json!({}));
+    connected(&state, &runtime);
+    let fresh = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    let fresh_id = fresh["expected"]["connectionId"].clone();
+    assert_ne!(old_id, fresh_id);
+    disconnect(
+        &state,
+        &json!({ "endpoint": runtime.endpoint, "expected": { "connectionId": old_id } }),
+    );
+    disconnect(
+        &state,
+        &json!({ "endpoint": " ", "expected": { "connectionId": fresh_id.clone() } }),
+    );
+    disconnect(
+        &state,
+        &json!({ "endpoint": "tcp://10.0.0.9:9000", "expected": { "connectionId": fresh_id.clone() } }),
+    );
+    disconnect(
+        &state,
+        &json!({ "expected": { "connectionId": fresh_id.clone() } }),
+    );
+    let preserved = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    assert_eq!(preserved["bar"]["state"], "Running", "{preserved}");
+    assert_eq!(
+        preserved["expected"]["connectionId"], fresh_id,
+        "{preserved}"
+    );
+    disconnect(
+        &state,
+        &json!({ "endpoint": runtime.endpoint, "expected": { "connectionId": fresh_id.clone() } }),
+    );
+    let gone = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    assert_eq!(gone["bar"]["state"], "Not connected", "{gone}");
+    // The older internal explicit reset still ends the connection.
+    connected(&state, &runtime);
+    disconnect(&state, &json!({}));
+    let reset = answer(&state, target(&runtime.endpoint)).expect("the bar");
+    assert_eq!(reset["bar"]["state"], "Not connected", "{reset}");
 }

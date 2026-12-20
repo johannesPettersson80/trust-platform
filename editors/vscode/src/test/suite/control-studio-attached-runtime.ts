@@ -78,7 +78,7 @@ export function prepareAttachedProject(projectRoot: string, options: { webPort?:
 
 /**
  * Builds the project, starts `trust-runtime run --simulation` on it, waits until it answers status, and attaches to it
- * the way the Devices & Connections canvas does: connectRemote, then the selected runtime is this endpoint.
+ * with an explicit debugger attach (attachRemote), then the selected runtime is this endpoint.
  */
 export async function startAttachedRuntime(projectRoot: string, options: { timeScale: number; label: string }): Promise<AttachedRuntime> {
   const binary = runtimeBinary();
@@ -90,7 +90,7 @@ export async function startAttachedRuntime(projectRoot: string, options: { timeS
   const launch: { error?: Error } = {};
   child.once("error", (error) => { launch.error = error; });
   await waitForStatus(endpoint, child, launch, path.join(projectRoot, "runtime.log"));
-  const attached = await runtimeLifecycleService.connectRemote(endpoint, options.label);
+  const attached = await runtimeLifecycleService.attachRemote(endpoint, options.label);
   if (!attached.ok) {
     await terminate(child);
     throw new Error(`Control Studio could not attach to ${endpoint}: ${attached.failure.message}`);

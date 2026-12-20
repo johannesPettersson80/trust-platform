@@ -16,6 +16,7 @@ import * as vscode from "vscode";
 
 import { getTrustConfiguration } from "../../configuration";
 import { controllerModel } from "../../controllerBar";
+import { harness as lifecycleHarness } from "./runtime-lifecycle-observation.test";
 import { projectRequest } from "../../projectRequest";
 import { resolveHmiRunTarget } from "../../hmiBuilder/editor/runTarget";
 import { buildGraph } from "../../networkCanvas/webview/layout";
@@ -631,16 +632,20 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
   });
 
   test("failed connect leaves the target, settings and status bar unchanged", async () => {
+    // This endpoint has no credential. The workspace's own controller has one.
+    const remote = await startFakeRuntime();
+    cleanups.push(() => remote.close());
+    cleanups.push(() => setControlAuthToken(remote.endpoint, ""));
     // Catches a Connect that writes the endpoint and online mode before the runtime answers, so that after a refusal
     // the status bar says "<endpoint> connected" (acceptance finding F20).
     // The runtime needs a token and none is stored for its endpoint, so it refuses Connect.
     const before = await targetState(folder);
     assert.ok(
-      !before.statusBar.includes(fake.hostPort) && !before.statusBar.includes(PROJECT_LABEL),
+      !before.statusBar.includes(remote.hostPort) && !before.statusBar.includes(PROJECT_LABEL),
       `the status bar starts on another target: ${before.statusBar}`,
     );
 
-    const result = await runtimeLifecycleService.connectRemote(fake.endpoint, "Cpu");
+    const result = await runtimeLifecycleService.connectRemote(remote.endpoint, "Cpu");
     if (result.ok) {
       assert.fail("a runtime that refuses the missing token must fail Connect");
     }
@@ -653,16 +658,28 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
   });
 
   test("connect without a token keeps the node and offers the token action", async () => {
+    // A project with an explicit TCP endpoint must configure a token. Select a second
+    // online controller without a stored credential and retry using SecretStorage.
+    const remote = await startFakeRuntime();
+    cleanups.push(() => remote.close());
+    cleanups.push(() => setControlAuthToken(remote.endpoint, ""));
+    const config = getTrustConfiguration(folder.uri);
+    const previous = config.inspect<string[]>("runtime.fleetEndpoints")?.workspaceValue;
+    cleanups.push(() => config.update("runtime.fleetEndpoints", previous, vscode.ConfigurationTarget.Workspace));
+    await config.update("runtime.fleetEndpoints", [remote.endpoint], vscode.ConfigurationTarget.Workspace);
     // Catches a failed Connect that leaves the runtime's node unchanged ("Stopped") with its issue aimed at a node that
     // is not in the graph, so no token action appears and only the plaintext fallback setting helps (F14, F19).
     const capture = captureWebviewPanels();
     cleanups.push(() => capture.restore());
-    const canvas = await openCanvas(capture, fake.endpoint);
+    const canvas = await openCanvas(capture, remote.endpoint);
 
-    canvas.receive({ type: "runtimeConnect", endpoint: fake.endpoint, label: "Cpu" });
+    const shown = postedGraphs(canvas).slice(-1)[0];
+    const label = runtimeAt(shown, remote.endpoint)?.name;
+    assert.ok(label, "the additional controller has a name before Connect");
+    canvas.receive({ type: "runtimeConnect", controlRevision: shown.controlRevision, endpoint: remote.endpoint, label });
     const failed = await waitFor("the failed Connect in Devices & Connections", () =>
       postedGraphs(canvas).find((graph) => graph.faults.some((fault) => fault.label === MISSING_TOKEN)));
-    const runtime = runtimeAt(failed, fake.endpoint);
+    const runtime = runtimeAt(failed, remote.endpoint);
     assert.ok(runtime, "the runtime's node stays in the graph after the failed Connect");
     assert.strictEqual(runtime.health, "error", "the node shows the failure");
     assert.strictEqual(runtime.detail, MISSING_TOKEN);
@@ -680,7 +697,7 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     assert.strictEqual(inspector.primary(), "Set auth token");
     await inspector.click("Set auth token");
     const setToken = inspector.posted[inspector.posted.length - 1];
-    assert.deepStrictEqual(setToken, { type: "setRuntimeAuthToken", endpoint: fake.endpoint });
+    assert.deepStrictEqual(setToken, { type: "setRuntimeAuthToken", endpoint: remote.endpoint });
 
     // Storing a token through that action lets Connect be pressed again, and the runtime then answers.
     const showInputBox = vscode.window.showInputBox;
@@ -689,27 +706,127 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
       (vscode.window as any).showInputBox = showInputBox;
     });
     canvas.receive(setToken);
-    await waitFor("the token stored for the endpoint", async () => (await getControlAuthToken(fake.endpoint)) === TOKEN);
+    await waitFor("the token stored for the endpoint", async () => (await getControlAuthToken(remote.endpoint)) === TOKEN);
     await inspector.click("Connect");
     const connect = inspector.posted[inspector.posted.length - 1];
-    assert.deepStrictEqual(connect, { type: "runtimeConnect", endpoint: fake.endpoint, label: "Cpu" });
-    canvas.receive(connect);
-    await waitFor("the runtime selected by the second Connect", () => getSelectedRuntimeId() === fake.endpoint);
+    assert.deepStrictEqual(connect, { type: "runtimeConnect", endpoint: remote.endpoint, label });
+    canvas.receive({ ...connect as object, controlRevision: postedGraphs(canvas).slice(-1)[0].controlRevision });
+    await waitFor("the runtime selected by the second Connect", () => getSelectedRuntimeId() === remote.endpoint);
+    assert.strictEqual(
+      runtimeLifecycleService.getStructuredTextSession(),
+      undefined,
+      "Connect from the inspector never attaches a debug session",
+    );
+  });
+
+  test("inspector Connect ends the selected attachment or launch before selecting the new controller", async () => {
+    // Specification 25 §§4.4 and 5.1. A focused third session must survive. No program
+    // request goes to the new controller while the previous target is still attached.
+    for (const owner of ["session", "simulator"]) {
+      const h = lifecycleHarness();
+      try {
+        const endpoint = "tcp://127.0.0.1:9";
+        const selected = owner === "session" ? endpoint : SIMULATOR_RUNTIME_ID;
+        await setSelectedRuntimeId(selected);
+        const previous = owner === "session" ? h.attach("original", endpoint) : h.start("launch");
+        const unrelated = h.attach("other", "tcp://127.0.0.1:10");
+        await h.idle();
+        const calls: string[] = [];
+        h.debug.stopDebugging = async (session: typeof previous) => {
+          assert.strictEqual(session, previous);
+          assert.strictEqual(getSelectedRuntimeId(), selected);
+          calls.push("ended");
+          h.end(session);
+        };
+        h.service.useOnlineEndpoint = async (address: string) => {
+          assert.strictEqual(address, fake.endpoint);
+          calls.push("settings");
+        };
+        const before = fake.requests.length;
+        const result = await h.service.connectController({
+          origin: "inspector", selectionId: selected, endpoint: fake.endpoint,
+          previousTarget: {owner, endpoint}, authToken: TOKEN, targetLabel: "Cpu",
+        });
+        assert.ok(result.ok, JSON.stringify(result));
+        assert.deepStrictEqual(calls, ["ended", "settings"]);
+        assert.strictEqual(getSelectedRuntimeId(), fake.endpoint);
+        assert.strictEqual(h.service.getStructuredTextSession(), unrelated);
+        assert.ok(!fake.requests.slice(before).some((kind) => kind === "shutdown" || kind === "restart"));
+        await projectRequest("trust-lsp.runTargets", { action: "controllerDisconnect", endpoint: fake.endpoint });
+      } finally { h.dispose(); }
+    }
+  });
+
+  test("inspector Connect with a rejected session end leaves the old target selected", async () => {
+    const h = lifecycleHarness();
+    try {
+      const endpoint = "tcp://127.0.0.1:9";
+      await setSelectedRuntimeId(endpoint);
+      const old = h.attach("attached", endpoint);
+      await h.idle();
+      let settings = false;
+      h.service.useOnlineEndpoint = async () => { settings = true; };
+      h.service.stopSessionById = async (id: string) => {
+        assert.strictEqual(id, old.id);
+        return {ok:false, failure:{kind:"stale_runtime",message:"still attached"}};
+      };
+      const reply = await h.service.connectController({
+        origin: "inspector", selectionId: endpoint, endpoint: fake.endpoint,
+        previousTarget: {owner:"session", endpoint}, authToken: TOKEN, targetLabel: "Cpu",
+      });
+      assert.strictEqual(reply.ok, false);
+      assert.strictEqual(settings, false);
+      assert.strictEqual(getSelectedRuntimeId(), endpoint);
+      assert.strictEqual(h.service.getStructuredTextSession(), old);
+    } finally { h.dispose(); }
+  });
+
+  test("a delayed inspector Connect cannot reclaim the selection after the user switches targets", async () => {
+    // Specification 25 §§5.1 and 6.1. Change selection while a successful reply is in flight.
+    // The old reply cannot write settings, attach a debugger or keep a hidden connection.
+    const before = (await targetState(folder)).settings;
+    const execute = vscode.commands.executeCommand;
+    let switched = false;
+    (vscode.commands as any).executeCommand = async (command: string, ...args: unknown[]) => {
+      const result = await execute(command, ...args);
+      if (command === "trust-lsp.runTargets" && (args[0] as { action?: string })?.action === "controllerConnect") {
+        assert.strictEqual((result as { outcome: string }).outcome, "authenticated");
+        const staged = await execute("trust-lsp.runTargets", {
+          action: "controller", owner: "session", endpoint: fake.endpoint, name: "Cpu",
+        }) as { bar: { state: string } };
+        assert.strictEqual(staged.bar.state, "Not connected", "an unaccepted reply cannot control a program");
+        await setSelectedRuntimeId("tcp://127.0.0.1:9");
+        switched = true;
+      }
+      return result;
+    };
+    cleanups.push(() => { (vscode.commands as any).executeCommand = execute; });
+    const result = await runtimeLifecycleService.connectRemote(fake.endpoint, "Cpu", folder.uri);
+    assert.ok(switched, "the selection changed during a real authenticated Connect");
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(getSelectedRuntimeId(), "tcp://127.0.0.1:9");
+    assert.deepStrictEqual((await targetState(folder)).settings, before);
+    assert.strictEqual(runtimeLifecycleService.getStructuredTextSession(), undefined);
+    const read = await projectRequest<{ bar: { state: string } }>("trust-lsp.runTargets", {
+      action: "controller", owner: "session", endpoint: fake.endpoint, name: "Cpu",
+    });
+    assert.ok(read.ok);
+    assert.strictEqual(read.bar.state, "Not connected", "the stale connection was released");
   });
 
   test("successful connect selects the runtime in the side panel and the status bar", async () => {
     // Catches a Connect after which the side panel's Target still says Simulator and its picker lists only the
     // Simulator, while the status bar names the runtime (F20). The runtime is the project's own, so every surface names
     // it as that runtime, in one entry (F23).
-    // As in the acceptance run: a token is stored for the runtime, which keeps debugging disabled.
-    await setControlAuthToken(fake.endpoint, TOKEN);
+    // Only the project supplies the credential, as in the packaged F23 TCP journey.
+    assert.ok(!(await getControlAuthToken(fake.endpoint)), "no separately stored token");
     const sidebar = openSidebar();
     cleanups.push(() => sidebar.dispose());
     const capture = captureWebviewPanels();
     cleanups.push(() => capture.restore());
     const canvas = await openCanvas(capture, fake.endpoint);
 
-    canvas.receive({ type: "runtimeConnect", endpoint: fake.endpoint, label: "Cpu" });
+    canvas.receive({ type: "runtimeConnect", controlRevision: postedGraphs(canvas).slice(-1)[0].controlRevision, endpoint: fake.endpoint, label: "Cpu" });
     await waitFor("the runtime selected by Connect", () => getSelectedRuntimeId() === fake.endpoint);
 
     const state = await waitFor("the side panel's Target on the runtime", () =>
@@ -730,6 +847,25 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     );
     const statusBar = await statusBarText();
     assert.ok(statusBar.includes(PROJECT_LABEL), `the status bar names the same runtime: ${statusBar}`);
+    assert.strictEqual(runtimeLifecycleService.getStructuredTextSession(), undefined, "Connect never attaches a debug session");
+    assert.ok(fake.requests.includes("status"), "Connect authenticates against the runtime");
+  });
+
+  test("canvas Connect to a runtime with debugging enabled connects without starting a debug session", async () => {
+    // Specification 25 §§5.1, 6.1: Connect is the engineering connection and never attaches a debugger, also when
+    // the runtime allows debugging. Catches a canvas Connect that opens an attach session when debug_enabled is true.
+    const debugging = await startFakeRuntime({ debugEnabled: true });
+    cleanups.push(() => debugging.close());
+    await setControlAuthToken(debugging.endpoint, TOKEN);
+    cleanups.push(() => setControlAuthToken(debugging.endpoint, ""));
+    const capture = captureWebviewPanels();
+    cleanups.push(() => capture.restore());
+    const canvas = await openCanvas(capture, fake.endpoint);
+
+    canvas.receive({ type: "runtimeConnect", controlRevision: postedGraphs(canvas).slice(-1)[0].controlRevision, endpoint: debugging.endpoint, label: "Cpu" });
+    await waitFor("the runtime selected by Connect", () => getSelectedRuntimeId() === debugging.endpoint);
+    assert.strictEqual(runtimeLifecycleService.getStructuredTextSession(), undefined, "Connect never starts a debug session");
+    assert.ok(debugging.requests.includes("status"), "Connect authenticates with the runtime's control endpoint");
   });
 
   test("the project's own runtime is offered while it answers, and selecting it follows the project", async () => {
@@ -847,11 +983,8 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     assert.ok(/stop state/.test(asked[0]), `the question says what the outputs do: ${asked[0]}`);
     assert.ok(!fake.requests.includes("shutdown"), "a cancelled Stop sends nothing");
 
-    answer = "Stop";
-    await sidebar.control("stop");
-    assert.strictEqual(fake.requests.filter((kind) => kind === "shutdown").length, 1, "a confirmed Stop is sent once");
-
     // A selection made while the question is open must invalidate that pending Stop.
+    const confirm = vscode.window.showWarningMessage;
     let changed = false;
     (vscode.window as any).showWarningMessage = async () => {
       await setSelectedRuntimeId(SIMULATOR_RUNTIME_ID);
@@ -860,7 +993,23 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     };
     await sidebar.control("stop");
     assert.ok(changed, "the selection changed during confirmation");
-    assert.strictEqual(fake.requests.filter((kind) => kind === "shutdown").length, 1, "no stale Stop was sent");
+    assert.ok(!fake.requests.includes("shutdown"), "no stale Stop was sent");
+
+    // Restore the selection and confirm. This fake acknowledges the command but keeps
+    // reporting running, so a second click must not send another Stop.
+    await setSelectedRuntimeId(PROJECT_ID);
+    await controllerModel.refresh();
+    await sidebar.redraw();
+    (vscode.window as any).showWarningMessage = confirm;
+    answer = "Stop";
+    await sidebar.control("stop");
+    assert.strictEqual(fake.requests.filter((kind) => kind === "shutdown").length, 1, "a confirmed Stop is sent once");
+    const pending = await waitFor("the pending Stop", () =>
+      sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.state === "Stopping…"));
+    assert.strictEqual(pending.bar?.stop.enabled, false);
+    await sidebar.control("stop");
+    assert.strictEqual(asked.length, 2, "a pending Stop cannot open another confirmation");
+    assert.strictEqual(fake.requests.filter((kind) => kind === "shutdown").length, 1, "a queued Stop is never resent");
   });
 
   test("a delayed Stop from a previous launch cannot stop its replacement on the same target", async () => {
@@ -1269,6 +1418,16 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
       "HMI Live has no runtime to operate until the Simulator starts",
     );
     assert.strictEqual(snapshot.failure, undefined, "the runtime's disabled debugging is no reason of the Simulator's");
+
+    // A window connection survives End Debug, but changing targets must release it even
+    // without an attached debugger. Selecting the old target again cannot reconnect it.
+    await sidebar.select(PROJECT_ID);
+    await controllerModel.refresh();
+    await sidebar.redraw();
+    const returned = sidebar.states().pop();
+    assert.strictEqual(returned?.selectedId, PROJECT_ID);
+    assert.strictEqual(returned?.bar?.session?.id, "connect");
+    assert.strictEqual(returned?.bar?.state, "Not connected");
   });
 
   test("live values asks to connect to a selected runtime without a session", async () => {
@@ -1303,7 +1462,7 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     const capture = captureWebviewPanels();
     cleanups.push(() => capture.restore());
     const canvas = await openCanvas(capture, fake.endpoint);
-    canvas.receive({ type: "runtimeConnect", endpoint: fake.endpoint, label: "Cpu" });
+    canvas.receive({ type: "runtimeConnect", controlRevision: postedGraphs(canvas).slice(-1)[0].controlRevision, endpoint: fake.endpoint, label: "Cpu" });
     await waitFor("the runtime selected by Connect", () => getSelectedRuntimeId() === fake.endpoint);
 
     // Live Values shows the runtime's own scan, which it reads with io.read over the window's connection.
@@ -1355,6 +1514,10 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     await waitFor("the bar connected to the project's runtime", () =>
       sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.session?.id === "disconnect"));
 
+    const canvas = await openCanvas(capture, fake.endpoint);
+    const notice = () => postedGraphs(canvas).slice(-1)[0]?.faults.some((fault) => /debugging is disabled/i.test(fault.label));
+    await waitFor("the same capability notice after sidebar Connect", () => notice());
+
     await vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
     const live = await waitFor("Live Values", () => capture.panels.find((panel) => panel.viewType === "trust-io-panel"));
     const shown = () => lastRows(live).map((row) => [row.address, row.value]);
@@ -1365,6 +1528,7 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     await sidebar.control("disconnect");
     await waitFor("the bar not connected again", () =>
       sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.session?.id === "connect"));
+    await waitFor("the previous controller notice to clear", () => notice() === false);
     live.setVisible(true);
     const connect = "Connect to the selected runtime to see live values.";
     await waitFor("the guidance in Live Values", () => (lastStatus(live) === connect ? connect : undefined));
@@ -1376,10 +1540,10 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     assert.notStrictEqual(rendered.state, "Connected", "the window is no longer connected");
   });
 
-  test("connect starts its session in the folder whose settings named the runtime", async () => {
-    // Specification 25, section 5.1, and G347: Connect resolves the runtime for runtimeConfigTarget(), here the active
-    // editor's folder, the second of a multi-root workspace; its attach session starts in that folder, with it as the
-    // working folder and the runtime root. Catches a session started in the workspace's first folder, whose runtime
+  test("debug attach starts its session in the folder whose settings named the runtime", async () => {
+    // Specification 25, section 5.1, and G347: Debug attach resolves the runtime for runtimeConfigTarget(), here the
+    // active editor's folder, the second of a multi-root workspace; its attach session starts in that folder, with it as
+    // the working folder and the runtime root. Catches a session started in the workspace's first folder, whose runtime
     // root and attach record then name another project than the runtime's, so inline values fail closed.
     const debugging = await startFakeRuntime({ debugEnabled: true });
     cleanups.push(() => debugging.close());
@@ -1405,9 +1569,9 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(source));
     assert.strictEqual(runtimeLifecycleService.runtimeConfigTarget()?.fsPath, second.fsPath, "the editor's folder is the target");
 
-    // Records the session Connect starts, after the extension's own provider, and cancels it: the fake answers no debug
-    // requests. VS Code gave the providers no folder for a folder added during the run (it gives the first), so the
-    // test reads what the extension sets: the session's working folder and runtime root.
+    // Records the session Debug attach starts, after the extension's own provider, and cancels it: the fake answers no
+    // debug requests. VS Code gave the providers no folder for a folder added during the run (it gives the first), so
+    // the test reads what the extension sets: the session's working folder and runtime root.
     const started: Array<{ cwd?: unknown; runtimeRoot?: unknown }> = [];
     const recorder = vscode.debug.registerDebugConfigurationProvider("structured-text", {
       resolveDebugConfiguration(_folder, configuration) {
@@ -1420,7 +1584,7 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     });
     cleanups.push(() => recorder.dispose());
 
-    const result = await runtimeLifecycleService.connectRemote(debugging.endpoint, "Cpu");
+    const result = await runtimeLifecycleService.attachRemote(debugging.endpoint, "Cpu");
     assert.strictEqual(result.ok, false, "the cancelled session does not attach");
     assert.deepStrictEqual(
       started,
@@ -1429,11 +1593,11 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     );
 
     // Specification 25 §6.8: a caller that knows the runtime's project names its folder, as a managed runtime's Start
-    // and the canvas do, and it wins over the active editor's folder. Catches a Connect that took runtimeConfigTarget()
-    // whatever the caller knew, so a managed runtime of the first folder started its session in the second.
+    // does, and it wins over the active editor's folder. Catches a Debug attach that took runtimeConfigTarget() whatever
+    // the caller knew, so a managed runtime of the first folder started its session in the second.
     const first = vscode.workspace.workspaceFolders?.[0]?.uri;
     assert.ok(first && first.fsPath !== second.fsPath, "the first folder is another one");
-    const named = await runtimeLifecycleService.connectRemote(debugging.endpoint, "Cpu", first);
+    const named = await runtimeLifecycleService.attachRemote(debugging.endpoint, "Cpu", first);
     assert.strictEqual(named.ok, false, "the cancelled session does not attach");
     assert.deepStrictEqual(
       started[1],

@@ -3,10 +3,12 @@
 use std::cell::Cell;
 
 use serde_json::{json, Value};
+use trust_devices::texts::controller as texts;
 use trust_runtime_client::AuthFailure;
 
 use super::super::request::Outcome;
 use super::{answer, connect, ConnectArgs, Contact, DEBUG_DISABLED};
+use crate::state::controller::Pending;
 use crate::state::ServerState;
 
 /// A runtime that answers a Connect as it is told.
@@ -41,7 +43,7 @@ fn connect_to(arguments: Value, runtime: &Told) -> Value {
 
 fn connect_in(state: &ServerState, arguments: Value, runtime: &Told) -> Value {
     let args: ConnectArgs = serde_json::from_value(arguments).expect("the arguments");
-    connect(state, &args, runtime)
+    connect(state, &args, runtime).expect("an answer")
 }
 
 /// The endpoint, `runtime_id` and token of the window's connection.
@@ -476,4 +478,160 @@ fn a_simulator_start_whose_session_ended() {
             "A session that ended is a start's failure, not one of the request ioState.".to_owned()
         )
     );
+}
+
+#[test]
+fn attach_requires_current_controller() {
+    // Catches an explicit debug attach from a stale bar attaching to a replaced or changed
+    // controller, or replacing the engineering connection and its pending state.
+    let state = ServerState::new();
+    let endpoint = "tcp://10.0.0.2:9901";
+    let status = json!({
+        "runtime_id": "runtime-2",
+        "state": "running",
+        "debug_enabled": true,
+        "debug_hold": null,
+    });
+    let runtime = told(true, Outcome::Result(status.clone()));
+    let first = connect_in(
+        &state,
+        json!({ "endpoint": endpoint, "authToken": "line-token" }),
+        &runtime,
+    );
+    assert_eq!(first["outcome"], "attach");
+    let kept = state
+        .controller
+        .connection
+        .read()
+        .clone()
+        .expect("the connection");
+    let pending_id = state
+        .controller
+        .transition(kept.id, Some(Pending::Starting))
+        .expect("the same connection");
+    let pending = state
+        .controller
+        .connection
+        .read()
+        .clone()
+        .expect("the connection");
+    assert_eq!(pending.id, pending_id);
+    let expected = json!({
+        "connected": true,
+        "connectionId": pending.id,
+        "runtimeId": "runtime-2",
+        "state": "running",
+        "held": false,
+        "installed": null,
+    });
+    let attached = connect_in(
+        &state,
+        json!({ "endpoint": endpoint, "authToken": "line-token", "expected": expected.clone() }),
+        &runtime,
+    );
+    assert_eq!(attached["outcome"], "attach");
+    assert_eq!(
+        state.controller.connection.read().clone(),
+        Some(pending.clone())
+    );
+    let rejected = |arguments: Value, runtime: &Told| {
+        let args: ConnectArgs = serde_json::from_value(arguments).expect("the arguments");
+        connect(&state, &args, runtime)
+    };
+    let mut different_endpoint = expected.clone();
+    different_endpoint["connectionId"] = json!(pending.id);
+    assert_eq!(
+        rejected(
+            json!({
+                "endpoint": "tcp://10.0.0.4:9901",
+                "expected": different_endpoint,
+            }),
+            &runtime,
+        )
+        .unwrap_err(),
+        texts::CHANGED
+    );
+    let mut wrong_id = expected.clone();
+    wrong_id["connectionId"] = json!(pending.id + 1);
+    assert_eq!(
+        rejected(
+            json!({ "endpoint": endpoint, "expected": wrong_id }),
+            &runtime
+        )
+        .unwrap_err(),
+        texts::CHANGED
+    );
+    let mut wrong_runtime = expected.clone();
+    wrong_runtime["runtimeId"] = json!("runtime-9");
+    assert_eq!(
+        rejected(
+            json!({ "endpoint": endpoint, "expected": wrong_runtime }),
+            &runtime,
+        )
+        .unwrap_err(),
+        texts::CHANGED
+    );
+    let mut wrong_hold = expected.clone();
+    wrong_hold["held"] = json!(true);
+    assert_eq!(
+        rejected(
+            json!({ "endpoint": endpoint, "expected": wrong_hold }),
+            &runtime
+        )
+        .unwrap_err(),
+        texts::CHANGED
+    );
+    let mut wrong_state = expected.clone();
+    wrong_state["state"] = json!("stopped");
+    assert_eq!(
+        rejected(
+            json!({ "endpoint": endpoint, "expected": wrong_state }),
+            &runtime
+        )
+        .unwrap_err(),
+        texts::CHANGED
+    );
+    let mut changed_status = status.clone();
+    changed_status["runtime_id"] = json!("runtime-9");
+    assert_eq!(
+        rejected(
+            json!({ "endpoint": endpoint, "expected": expected.clone() }),
+            &told(true, Outcome::Result(changed_status)),
+        )
+        .unwrap_err(),
+        texts::CHANGED
+    );
+    let mut changed_status = status.clone();
+    changed_status["debug_hold"] = json!({ "reason": "breakpoint" });
+    assert_eq!(
+        rejected(
+            json!({ "endpoint": endpoint, "expected": expected.clone() }),
+            &told(true, Outcome::Result(changed_status)),
+        )
+        .unwrap_err(),
+        texts::CHANGED
+    );
+    let mut changed_status = status;
+    changed_status["state"] = json!("stopped");
+    assert_eq!(
+        rejected(
+            json!({ "endpoint": endpoint, "expected": expected.clone() }),
+            &told(true, Outcome::Result(changed_status)),
+        )
+        .unwrap_err(),
+        texts::CHANGED
+    );
+    assert_eq!(
+        state.controller.connection.read().clone(),
+        Some(pending.clone())
+    );
+    let empty = ServerState::new();
+    let args: ConnectArgs =
+        serde_json::from_value(json!({ "endpoint": endpoint, "expected": expected }))
+            .expect("the arguments");
+    assert_eq!(
+        connect(&empty, &args, &runtime).unwrap_err(),
+        texts::CHANGED
+    );
+    assert!(empty.controller.connection.read().is_none());
 }

@@ -15,6 +15,8 @@ import { assertNoFailedStep, describe as describeScreen, expect, open, openScree
 const PROJECT = "Cpu";
 
 type Panel = { panel: string; buttons: string[]; status: string[] };
+type InspectorButton = { label: string; disabled: boolean; title: string };
+type Inspector = { present: boolean; debugNotice: boolean; title: string; body: string; buttons: InspectorButton[] };
 
 /** Reads `read` until `holds` or `ms` pass, and gives the last value. */
 async function until<T>(read: () => Promise<T>, holds: (value: T) => boolean, ms: number): Promise<T> {
@@ -38,7 +40,16 @@ async function openPicker(s: Session): Promise<{ opened: string; question: cdp.Q
 }
 
 async function panel(s: Session): Promise<Panel> {
-  const shown = await describeScreen(s, s.home ?? "");
+  let shown: { body: string; [part: string]: unknown };
+  try {
+    shown = await describeScreen(s, s.home ?? "");
+  } catch (error) {
+    // The side panel may have been reloaded while the canvas was in front of it.
+    s.home = await cdp.attachWebview(s.wb, "truST side panel",
+      "d.body && /TARGET/.test(d.body.innerText) && [...d.querySelectorAll('button')].some(function (b) { return /Compile/.test(b.getAttribute('aria-label') || b.innerText); })",
+      30_000);
+    shown = await describeScreen(s, s.home);
+  }
   return {
     panel: shown.body.slice(0, 400),
     buttons: Array.isArray(shown.buttons) ? shown.buttons.map(String) : [],
@@ -46,12 +57,121 @@ async function panel(s: Session): Promise<Panel> {
   };
 }
 
+const CANVAS_READY = "d.querySelector('.react-flow') && d.body && /Devices & Connections/.test(d.body.innerText)";
+
+/** Reads the open runtime inspector of Devices & Connections: its title and visible buttons. */
+const INSPECTOR = String.raw`var text=function(e){return (e.innerText||e.textContent||'').replace(/\s+/g,' ').trim();};var aside=[...d.querySelectorAll('aside.trust-inspector')].find(function(a){return a.offsetParent!==null;});if(!aside)return JSON.stringify({present:false,title:'',body:'',buttons:[]});var titleEl=aside.querySelector('.trust-inspector__title')||aside.querySelector('header strong')||aside.querySelector('strong');return JSON.stringify({present:true,debugNotice:/Remote debugging is disabled/i.test(d.body.innerText),title:titleEl?text(titleEl):'',body:text(aside),buttons:[...aside.querySelectorAll('button')].filter(function(b){return b.offsetParent!==null;}).map(function(b){return {label:text(b)||b.getAttribute('aria-label')||b.title||'',disabled:Boolean(b.disabled||b.getAttribute('aria-disabled')==='true'),title:b.getAttribute('title')||''};})});`;
+
+async function inspector(s: Session, canvas: string): Promise<Inspector> {
+  return JSON.parse(await cdp.evalWebview(s.wb, canvas, INSPECTOR)) as Inspector;
+}
+
+/** Selects the runtime's own card on the Devices & Connections canvas as a pointer click does. */
+function selectRuntimeCard(s: Session, canvas: string): Promise<string> {
+  return cdp.evalWebview(s.wb, canvas, [
+    "var w=d.defaultView||window;",
+    `var wanted=${JSON.stringify(PROJECT)};`,
+    "var node=[...d.querySelectorAll('.react-flow__node-runtime')].find(function(n){return (n.textContent||'').includes(wanted);});",
+    "if(!node)return 'NO_NODE';",
+    "node.scrollIntoView({block:'center'});",
+    "var r=node.getBoundingClientRect();",
+    "var cx=r.left+r.width/2,cy=r.top+Math.min(18,r.height/2);",
+    "['pointerdown','pointerup'].forEach(function(t){try{node.dispatchEvent(new w.PointerEvent(t,{bubbles:true,cancelable:true,clientX:cx,clientY:cy,pointerId:1,button:0,isPrimary:true}));}catch(e){}});",
+    "try{node.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true,clientX:cx,clientY:cy,button:0}));}catch(e){}",
+    "return 'CLICKED:'+(node.getAttribute('data-id')||'');",
+  ].join("\n"));
+}
+
+/** Clicks the visible button `label` of the open runtime inspector. */
+function clickInspector(s: Session, canvas: string, label: string): Promise<string> {
+  return cdp.evalWebview(s.wb, canvas, [
+    `var wanted=${JSON.stringify(label)};`,
+    "var text=function(e){return (e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();};",
+    "var aside=[...d.querySelectorAll('aside.trust-inspector')].find(function(a){return a.offsetParent!==null;});",
+    "if(!aside)return 'NO_INSPECTOR';",
+    "var b=[...aside.querySelectorAll('button')].find(function(x){return x.offsetParent!==null&&((text(x)||x.getAttribute('aria-label')||x.title||'')==wanted);});",
+    "if(!b)return 'NO_BUTTON';",
+    "if(b.disabled||b.getAttribute('aria-disabled')==='true')return 'DISABLED';",
+    "b.click();",
+    "return 'CLICKED';",
+  ].join("\n"));
+}
+
+type LiveValues = {
+  state: string;
+  target: string;
+  scan: number | null;
+  rows: { name: string; address: string; value: string }[];
+};
+
+/** Read the open pane in place. Refocusing it would refresh the header and mask a stale status (§4.4). */
+async function readLive(s: Session, live: string): Promise<LiveValues> {
+  const raw = await cdp.evalWebview(s.wb, live, `
+    const text = (selector, root = d) => root.querySelector(selector)?.innerText.trim() || "";
+    const scan = text("#scanLabel").match(/^scan #([0-9]+)$/);
+    return JSON.stringify({
+      state: text("#runtimeStatusText"),
+      target: text("#targetLabel"),
+      scan: scan ? Number(scan[1]) : null,
+      rows: [...d.querySelectorAll("#sections .row")].map(row => ({
+        name: text(".name div", row), address: text(".name .address", row), value: text(".value", row)
+      }))
+    });`);
+  return JSON.parse(raw) as LiveValues;
+}
+
+function connectedLiveValues(view: LiveValues): boolean {
+  return view.state === "Connected" && view.target === PROJECT && view.scan !== null &&
+    ["%IL0", "%QL0"].every((address) =>
+      view.rows.some((row) => row.address === address && row.name && row.value));
+}
+
+async function advancingLiveValues(s: Session, live: string, stableMs = 0): Promise<LiveValues> {
+  const first = await cdp.pollValue("the project's connected Live Values and tank rows",
+    () => readLive(s, live), connectedLiveValues, 30_000);
+  const started = Date.now();
+  // After reconnect, check every sample beyond both delayed disconnect notices (100 and 500 ms).
+  // Fail immediately on a regression, even if a later refresh would recover.
+  let shown = first;
+  do {
+    await cdp.sleep(100);
+    shown = await readLive(s, live);
+    expect(connectedLiveValues(shown), `Live Values lost its connected header, scan or rows: ${JSON.stringify(shown)}`);
+    if (Date.now() - started >= stableMs && (shown.scan ?? -1) > (first.scan ?? -1)) return shown;
+  } while (Date.now() - started < 15_000);
+  throw new Error(`The live scan did not advance from ${first.scan}: ${JSON.stringify(shown)}`);
+}
+
+/** Finds the open Devices & Connections webview again, keeping `current` when it is still alive. */
+async function canvasWebview(s: Session, current: string): Promise<string> {
+  try {
+    return await cdp.attachWebview(s.wb, "Devices & Connections", CANVAS_READY, 15_000);
+  } catch (error) {
+    if (current) {
+      const alive = await cdp.evalWebview(s.wb, current, "return String(Boolean(d.querySelector('.react-flow')));")
+        .catch(() => "false");
+      if (alive === "true") return current;
+    }
+    throw error;
+  }
+}
+
 const offers = (question: cdp.QuickInput | null, label: string) => (question?.items ?? []).some((item) => item.includes(label));
 const names = (status: string[], label: string) => (status || []).some((item) => item.includes(label));
 
 suite("F23: the project's own runtime in the Target picker", () => {
   let s: Session;
-  suiteSetup(async () => { s = await open(process.env.E2E_SESSION || "f23-project-runtime"); });
+  let live = "";
+  let canvas = "";
+  const debugStarts: string[] = [];
+  let debugListener: vscode.Disposable | undefined;
+  suiteSetup(async () => {
+    debugListener = vscode.debug.onDidStartDebugSession((session) => {
+      debugStarts.push(`${session.type}:${session.name}`);
+    });
+    s = await open(process.env.E2E_SESSION || "f23-project-runtime");
+  });
+  suiteTeardown(() => { debugListener?.dispose(); });
 
   test("offers, selects and connects to the runtime started outside VS Code", async () => {
     await step(s, "offered", async () => {
@@ -83,16 +203,110 @@ suite("F23: the project's own runtime in the Target picker", () => {
     await step(s, "live-values", async () => {
       // Connect may have opened Live Values to say why there is no session; a closed one opens anew.
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
-      const live = await openScreen(s, "Live Values", () => pressHome(s, "Live Values"));
-      await cdp.sleep(5_000);
+      live = await openScreen(s, "Live Values", () => pressHome(s, "Live Values"));
+      const shown = await advancingLiveValues(s, live);
       const text = (await describeScreen(s, live)).body.slice(0, 900);
       expect(!/Target\s+Simulator/.test(text), `Live Values is on the project's runtime, not the Simulator: ${text}`);
-      return { text };
+      return { text, live: shown };
     });
     await step(s, "canvas", async () => {
-      const canvas = await openScreen(s, "Devices & Connections", () => pressHome(s, "Devices & Connections"));
-      await cdp.sleep(3_000);
-      return { outcome: "info", text: (await describeScreen(s, canvas)).body.slice(0, 900) };
+      // The external keeps_control runtime that the sidebar connected owns only its session and its program's
+      // Start/Stop, decided by the bar's rules (specification 25 sections 5.1, 5.12 and 6.1). Selecting its card opens
+      // the real runtime inspector, whose actions are blocking checks and never change the running program.
+      canvas = await openScreen(s, "Devices & Connections", () => pressHome(s, "Devices & Connections"));
+      await cdp.pollValue("the Devices & Connections canvas", () =>
+        cdp.evalWebview(s.wb, canvas, "return String(Boolean(d.querySelector('.react-flow')));"),
+        (value) => value === "true", 30_000);
+      const selected = await cdp.pollValue(`the ${PROJECT} runtime card`, () => selectRuntimeCard(s, canvas),
+        (value) => value.startsWith("CLICKED:"), 30_000);
+      expect(selected.startsWith("CLICKED:"), `the canvas draws the ${PROJECT} runtime card: ${selected}`);
+      const shown = await cdp.pollValue("the runtime inspector", () => inspector(s, canvas),
+        (value) => value.present && value.title.includes(PROJECT) && value.buttons.length > 0 && value.debugNotice, 30_000);
+      expect(shown.present && shown.title.includes(PROJECT),
+        `selecting the ${PROJECT} card opens its runtime inspector: ${JSON.stringify(shown)}`);
+      expect(shown.debugNotice, "the inspector reports disabled debugging after sidebar Connect");
+      const disconnect = shown.buttons.find((button) => button.label === "Disconnect");
+      expect(disconnect && !disconnect.disabled,
+        `the inspector offers an enabled Disconnect while connected: ${JSON.stringify(shown.buttons)}`);
+      const stop = shown.buttons.find((button) => button.label === "Stop");
+      expect(stop && !stop.disabled,
+        `the inspector shows a visible enabled Stop for the running program: ${JSON.stringify(shown.buttons)}`);
+      const start = shown.buttons.find((button) => button.label === "Start");
+      expect(start && start.disabled,
+        `the inspector shows a visible disabled Start while the program runs: ${JSON.stringify(shown.buttons)}`);
+      expect(!shown.buttons.some((button) => button.label === "Connect"),
+        `the inspector offers no Connect while connected: ${JSON.stringify(shown.buttons)}`);
+      expect(!vscode.debug.activeDebugSession,
+        `selecting the runtime attaches no debugger: ${vscode.debug.activeDebugSession?.name}`);
+      expect(debugStarts.length === 0, `no debug session attached to the runtime: ${JSON.stringify(debugStarts)}`);
+      return { selected, inspector: shown };
+    });
+    await step(s, "inspector-disconnect-reconnect", async () => {
+      // One controller session is shared by the side panel and the active inspector (specification 25 sections 5.1,
+      // 5.12 and 6.1). Disconnect ends only the connection; the inspector's Connect reconnects without starting the
+      // program or attaching a debugger, and the program stays running throughout. Live Values stays where it was
+      // opened: opening or refocusing it would take a fresh snapshot and hide a delayed status from the old view.
+      canvas = await canvasWebview(s, canvas);
+      const connectedLive = await advancingLiveValues(s, live);
+      const clickedDisconnect = await clickInspector(s, canvas, "Disconnect");
+      expect(clickedDisconnect === "CLICKED", `the inspector's Disconnect: ${clickedDisconnect}`);
+      const disconnected = await cdp.pollValue("both controls offer Connect and Live Values clears the old scan", async () => ({
+        live: await readLive(s, live),
+        side: await panel(s),
+        inspector: await inspector(s, canvas),
+      }), (value) =>
+        value.live.state === "Not connected" && value.live.target === PROJECT &&
+        value.live.rows.length === 0 && value.live.scan === null &&
+        value.side.buttons.some((button) => /^Connect$/.test(button)) &&
+        value.inspector.buttons.some((button) => button.label === "Connect" && !button.disabled) &&
+        !value.inspector.debugNotice && !value.inspector.buttons.some((button) => button.label === "Disconnect"), 30_000);
+      expect(!disconnected.inspector.debugNotice, "Disconnect clears the previous controller's capability notice");
+      expect(disconnected.side.buttons.some((button) => /^Connect$/.test(button)),
+        `the sidebar offers Connect after Disconnect: ${JSON.stringify(disconnected.side)}`);
+      expect(disconnected.inspector.buttons.some((button) => button.label === "Connect" && !button.disabled),
+        `the inspector offers enabled Connect after Disconnect: ${JSON.stringify(disconnected.inspector)}`);
+      const clickedConnect = await clickInspector(s, canvas, "Connect");
+      expect(clickedConnect === "CLICKED", `the inspector's Connect: ${clickedConnect}`);
+      const reconnectedLive = await advancingLiveValues(s, live, 1_500);
+      const reconnected = await cdp.pollValue("the sidebar and inspector show Disconnect with the running target", async () => ({
+        side: await panel(s),
+        inspector: await inspector(s, canvas),
+      }), (value) =>
+        value.side.buttons.some((button) => /^Disconnect$/.test(button)) &&
+        value.inspector.buttons.some((button) => button.label === "Disconnect" && !button.disabled) &&
+        names(value.side.status, `${PROJECT} running`) &&
+        /Running/.test(value.side.panel) && /Running/.test(value.inspector.body) &&
+        value.inspector.buttons.some((button) => button.label === "Stop" && !button.disabled) &&
+        value.inspector.buttons.some((button) => button.label === "Start" && button.disabled) &&
+        value.inspector.debugNotice && !value.inspector.buttons.some((button) => button.label === "Connect"), 30_000);
+      const notes = await cdp.notifications(s.wb).catch(() => [] as string[]);
+      expect(!notes.some((note) => /Could not (connect|disconnect)/i.test(note)),
+        `the inspector's Connect reached the runtime: ${JSON.stringify(notes)}`);
+      expect(reconnected.inspector.debugNotice, "inspector Connect shows the same capability notice");
+      expect(reconnected.side.buttons.some((button) => /^Disconnect$/.test(button)),
+        `the sidebar shows Disconnect after the inspector reconnected: ${JSON.stringify(reconnected.side)}`);
+      expect(reconnected.inspector.buttons.some((button) => button.label === "Disconnect" && !button.disabled),
+        `the inspector shows Disconnect after reconnecting: ${JSON.stringify(reconnected.inspector)}`);
+      expect(names(reconnected.side.status, `${PROJECT} running`),
+        `the status bar shows ${PROJECT} running after reconnecting: ${JSON.stringify(reconnected.side.status)}`);
+      expect(/Running/.test(reconnected.side.panel) && /Running/.test(reconnected.inspector.body),
+        `the sidebar and inspector show the running program: ${reconnected.side.panel} ${reconnected.inspector.body.slice(0, 400)}`);
+      expect(!vscode.debug.activeDebugSession,
+        `reconnecting through the inspector attaches no debugger: ${vscode.debug.activeDebugSession?.name}`);
+      expect(debugStarts.length === 0,
+        `no debug session started during the inspector disconnect and reconnect: ${JSON.stringify(debugStarts)}`);
+      return {
+        clickedDisconnect,
+        disconnected: disconnected.inspector,
+        clickedConnect,
+        reconnected: reconnected.inspector,
+        sidebar: reconnected.side.buttons,
+        live: {
+          connected: connectedLive,
+          disconnected: disconnected.live,
+          reconnected: reconnectedLive,
+        },
+      };
     });
     await step(s, "runtime-stopped", async () => {
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");

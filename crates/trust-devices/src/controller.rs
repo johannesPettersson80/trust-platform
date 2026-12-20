@@ -8,7 +8,7 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use trust_runtime::security::required_role_for_control_request;
-use trust_runtime_client::ControlEndpoint;
+use trust_runtime_client::{ControlEndpoint, ControlError};
 
 use crate::texts::{controller as texts, graph};
 use crate::view::status::{ProgramControl, ProgramState, RuntimeStatus};
@@ -56,10 +56,13 @@ pub enum Process {
 }
 
 /// What `program.active` answered about the installed program.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Installed {
-    /// No answer: the runtime does not report its program store, or the read failed.
+    /// No answer: not queried, or the runtime reports the lookup unsupported.
+    #[default]
     Unknown,
+    /// The lookup failed: timeout, malformed answer or refusal.
+    Unavailable,
     /// The store holds no program.
     Empty,
     /// The installed program, by its install sequence and the SHA-256 of its image.
@@ -72,22 +75,69 @@ pub enum Installed {
 }
 
 impl Installed {
+    /// Identity checked again before acting (specification 25 §6.1). A plain project folder
+    /// reports sequence zero even when another client replaces its program (34 §11.2).
+    #[must_use]
+    pub fn identity(&self) -> Value {
+        match self {
+            Self::Program { sequence, sha256 } => {
+                json!({ "sequence": sequence, "program_sha256": sha256 })
+            }
+            Self::Empty => json!("empty"),
+            Self::Unavailable => json!("unavailable"),
+            Self::Unknown => Value::Null,
+        }
+    }
+
+    /// Both the panel and its last check before Start use the same lookup result.
+    pub(crate) fn from_lookup(reply: &Result<Value, ControlError>) -> Self {
+        match reply {
+            Ok(reply) => Self::from_result(reply),
+            Err(ControlError::Refused { error, code }) => Self::refused(error, code.as_deref()),
+            Err(ControlError::Transport { .. } | ControlError::Malformed(_)) => Self::Unavailable,
+        }
+    }
+
+    /// Reads a `program.active` result; a missing `active` member is unavailable.
+    #[must_use]
+    pub fn from_result(reply: &Value) -> Self {
+        match reply.get("active") {
+            Some(active) => Self::read(Some(active)),
+            None => Self::Unavailable,
+        }
+    }
+
+    /// Classifies a refused `program.active`: only an explicit unsupported request is `Unknown`.
+    #[must_use]
+    pub fn refused(error: &str, code: Option<&str>) -> Self {
+        if error.trim() == "unsupported request" || code == Some("unsupported_request") {
+            Self::Unknown
+        } else {
+            Self::Unavailable
+        }
+    }
+
     /// Reads the `active` member of a `program.active` result: `null` is an empty store.
     #[must_use]
     pub fn read(active: Option<&Value>) -> Self {
         match active {
+            None => Self::Unknown,
             Some(Value::Null) => Self::Empty,
             Some(active) => match (
                 active["sequence"].as_u64(),
                 active["program_sha256"].as_str(),
             ) {
-                (Some(sequence), Some(sha256)) => Self::Program {
-                    sequence,
-                    sha256: sha256.to_owned(),
-                },
-                _ => Self::Unknown,
+                (Some(sequence), Some(sha256))
+                    if sha256.len() == 64
+                        && sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+                {
+                    Self::Program {
+                        sequence,
+                        sha256: sha256.to_owned(),
+                    }
+                }
+                _ => Self::Unavailable,
             },
-            None => Self::Unknown,
         }
     }
 }
@@ -270,10 +320,21 @@ impl Control {
     }
 }
 
+/// A program command awaiting confirmation from an external controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Transition {
+    Starting,
+    Stopping,
+}
+
 /// The bar of one target.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bar {
+    /// Shared with the runtime card so it never needs to interpret the translated status line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) transition: Option<Transition>,
     /// Where the target runs, in words, under its name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<String>,
@@ -384,6 +445,8 @@ impl Phase {
         };
         match facts.owner {
             Owner::Session if !facts.connected => Self::NotConnected,
+            Owner::Session if facts.process == Process::Starting => Self::Starting,
+            Owner::Session if facts.process == Process::Stopping => Self::Stopping,
             Owner::Session => from_status(status),
             Owner::Simulator | Owner::Managed => match facts.process {
                 Process::Stopped => Self::Stopped,
@@ -530,6 +593,11 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
         Owner::Simulator | Owner::Managed => tone,
     };
     let mut bar = Bar {
+        transition: match (facts.owner, facts.process, phase) {
+            (Owner::Session, Process::Starting, Phase::Starting) => Some(Transition::Starting),
+            (Owner::Session, Process::Stopping, Phase::Stopping) => Some(Transition::Stopping),
+            _ => None,
+        },
         location: location(facts),
         state,
         tone,
@@ -572,9 +640,8 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
 /// The program's `Start` (or `Resume`) and `Stop` of a runtime that the extension does not launch
 /// and that answered `status` with its endpoint's credential, as Devices & Connections offers them
 /// (specification 25 §5.1): the bar's own two controls, decided from that answer as the bar decides
-/// them for a connected runtime, so that the panel and the bar follow one rule set. The installed
-/// program is not read: a stopped runtime offers `Start`, and a runtime without a program refuses it
-/// with its own reason.
+/// them for a connected runtime. A stopped runtime's `program.active` distinguishes a program
+/// that can start from an empty store.
 #[must_use]
 pub(crate) fn program_controls(name: &str, status: &RuntimeStatus) -> [Control; 2] {
     let facts = Facts {
@@ -584,7 +651,7 @@ pub(crate) fn program_controls(name: &str, status: &RuntimeStatus) -> [Control; 
         process: Process::Unavailable,
         connected: true,
         status: None,
-        installed: Installed::Unknown,
+        installed: status.installed.clone(),
         debugging: false,
         saved_change: false,
         project: "",
@@ -601,14 +668,21 @@ pub(crate) fn program_controls(name: &str, status: &RuntimeStatus) -> [Control; 
     ]
 }
 
-/// What the program controls of [`program_controls`] were decided from: the program's state and
-/// whether a debugger holds it. A control acts only while the runtime still answers the same.
+/// A control acts only while the runtime reports the same controller, state, hold and installed
+/// program.
 #[must_use]
 pub(crate) fn program_expected(status: &RuntimeStatus) -> Value {
-    json!({
+    let mut expected = json!({
         "state": status.state.map(ProgramState::word),
         "held": status.hold.is_some(),
-    })
+    });
+    if let Some(runtime_id) = &status.runtime_id {
+        expected["runtimeId"] = json!(runtime_id);
+    }
+    if status.installed != Installed::Unknown {
+        expected["installed"] = status.installed.identity();
+    }
+    expected
 }
 
 /// `control`, disabled with the compile gate's `reason` when it would run.
@@ -715,6 +789,9 @@ fn start(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> Con
         }
         Phase::Held => Control::disabled("resume", texts::RESUME, texts::HELD_CONTINUE),
         Phase::NoProgram => start.off(texts::NO_PROGRAM_INSTALLED),
+        Phase::Stopped if facts.installed == Installed::Unavailable => {
+            start.off(texts::INSTALLED_UNVERIFIED)
+        }
         // The Start of Devices & Connections, a warm restart (specification 25 §5.1).
         Phase::Stopped => start
             .sends("restart", Some(json!({ "mode": START_MODE })))
@@ -814,6 +891,9 @@ fn download(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> 
         return download.off(texts::WAIT_FOR_STATE);
     };
     match phase {
+        Phase::NoProgram | Phase::Stopped if facts.installed == Installed::Unavailable => {
+            download.off(texts::INSTALLED_UNVERIFIED)
+        }
         Phase::NoProgram | Phase::Stopped => download
             .sends("program.install", None)
             .asks(texts::confirm_download(
@@ -842,6 +922,11 @@ fn online_change(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>
     }
     match phase {
         Phase::Held => change.off(texts::HELD_ONLINE_CHANGE),
+        Phase::Running | Phase::Paused | Phase::Faulted
+            if facts.installed == Installed::Unavailable =>
+        {
+            change.off(texts::INSTALLED_UNVERIFIED)
+        }
         Phase::Running | Phase::Paused | Phase::Faulted => match status {
             Some(status) => change
                 .sends("bytecode.reload", None)

@@ -4,6 +4,10 @@ import * as path from "path";
 import * as React from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import {
+  runtimeNodeControlLayout,
+  type RuntimeNodeControl,
+} from "../../networkCanvas/webview/runtimeNodeControls";
 
 const { JSDOM } = require("jsdom") as {
   JSDOM: new (html: string, options: { url: string }) => any;
@@ -271,6 +275,162 @@ async function formPosts(node: string, project: boolean): Promise<Array<Record<s
     .filter((message) => String(message.type).startsWith("comm"))
     .map(({ type, action, connection, project: own }) => ({ type, action, connection, project: own }));
 }
+
+suite("Network canvas — the runtime inspector's shared controller controls", () => {
+  const ENDPOINT = "tcp://10.0.0.9:5510";
+  const CONTROLLER_REASONS = {
+    start: "Connect first.",
+    resume: "The program is not paused.",
+    stop: "Not connected.",
+    debug: "Debugging is disabled on this runtime.",
+    endDebug: "No debug session is attached.",
+    liveValues: "Connect first.",
+  } as const;
+  const CONTROLLER_LABELS = {
+    start: "Start",
+    resume: "Resume",
+    stop: "Stop",
+    debug: "Debug",
+    endDebug: "End Debug",
+    liveValues: "Live Values",
+  } as const;
+  const CONTROLLER_ACTIONS = Object.keys(CONTROLLER_LABELS) as Array<keyof typeof CONTROLLER_LABELS>;
+
+  function runtimeNode(controls: RuntimeNodeControl[]): Record<string, unknown> {
+    return {
+      id: "runtime:remote",
+      type: "runtime",
+      data: {
+        label: "Line runtime",
+        health: "stopped",
+        controlEndpoint: ENDPOINT,
+        controls,
+      },
+    };
+  }
+
+  const disabledControllerControls: RuntimeNodeControl[] = [
+    { action: "runtimeConnect", label: "Connect", kind: "primary", enabled: true },
+    ...CONTROLLER_ACTIONS.map((action) => ({
+      action,
+      label: CONTROLLER_LABELS[action],
+      kind: "controller" as const,
+      enabled: false,
+      reason: CONTROLLER_REASONS[action],
+    })),
+    { action: "setAsRunTarget", label: "Set as run target", kind: "secondary", enabled: true },
+    { action: "openRuntimeLogs", label: "Logs", kind: "secondary", enabled: true },
+    { action: "openRuntimeSettings", label: "Settings", kind: "secondary", enabled: true },
+  ];
+
+  // Specification 25 §6.1. Would catch a layout that drops a shared controller action, hides one
+  // behind More actions, or loses the reason a disabled control cannot run.
+  test("every shared controller action and its disabled reason stays visible with More actions collapsed", async () => {
+    const layout = runtimeNodeControlLayout(
+      disabledControllerControls,
+      () => undefined,
+      [{ key: "focus", label: "Focus", enabled: true, onClick: () => undefined }],
+      false,
+    );
+    assert.strictEqual(layout.primary?.action, "runtimeConnect");
+    assert.strictEqual(layout.hasOverflow, true, "the secondary actions overflow behind More actions");
+    assert.strictEqual(layout.visibleSecondary.length, 2, "More actions starts collapsed");
+    assert.deepStrictEqual(
+      layout.controller.map((item) => [item.action, item.label, item.enabled, item.reason]),
+      CONTROLLER_ACTIONS.map((action) => [
+        action,
+        CONTROLLER_LABELS[action],
+        false,
+        CONTROLLER_REASONS[action],
+      ]),
+    );
+    const expanded = runtimeNodeControlLayout(disabledControllerControls, () => undefined, [], true);
+    assert.deepStrictEqual(
+      expanded.controller.map((item) => item.key),
+      layout.controller.map((item) => item.key),
+      "expanding More actions leaves the shared controller controls unchanged",
+    );
+
+    await withInspector({ node: runtimeNode(disabledControllerControls) }, async (container) => {
+      const footer = container.querySelector("footer");
+      const group = footer.querySelector('[role="group"][aria-label="Controller"]');
+      assert.ok(group, "the active runtime inspector has a controller control group below its primary action");
+      const buttons = Array.from(group.querySelectorAll("button")) as any[];
+      assert.deepStrictEqual(
+        buttons.map((candidate) => candidate.textContent),
+        CONTROLLER_ACTIONS.map((action) => CONTROLLER_LABELS[action]),
+      );
+      for (const [index, action] of CONTROLLER_ACTIONS.entries()) {
+        const button = buttons[index];
+        assert.strictEqual(button.tagName, "BUTTON", `${action} is a real button`);
+        assert.ok(button.classList.contains("trust-button"), `${action} uses the shared theme button`);
+        assert.strictEqual(button.disabled, true, `${action} keeps its disabled state`);
+        assert.strictEqual(
+          button.title,
+          `${CONTROLLER_LABELS[action]} — ${CONTROLLER_REASONS[action]}`,
+          `${action} shows a readable disabled title with its reason`,
+        );
+        assert.strictEqual(
+          button.getAttribute("aria-description"),
+          CONTROLLER_REASONS[action],
+          `${action} exposes its disabled reason as aria-description`,
+        );
+      }
+      const footerButtons = Array.from(footer.querySelectorAll("button")) as any[];
+      const primaryIndex = footerButtons.findIndex((candidate) => candidate.textContent === "Connect");
+      const controllerIndex = footerButtons.indexOf(buttons[0]);
+      const secondaryIndex = footerButtons.findIndex((candidate) => candidate.textContent === "Set as run target");
+      assert.ok(primaryIndex >= 0 && primaryIndex < controllerIndex, "controller controls sit below the primary action");
+      assert.ok(controllerIndex < secondaryIndex, "controller controls sit above the existing secondary actions");
+      const more = footerButtons.find((candidate) => candidate.getAttribute("aria-label") === "More actions");
+      assert.ok(more, "More actions starts collapsed");
+      await click(more);
+      const afterExpanding = Array.from(footer.querySelectorAll('[role="group"][aria-label="Controller"] button')) as any[];
+      assert.deepStrictEqual(
+        afterExpanding.map((candidate) => candidate.textContent),
+        CONTROLLER_ACTIONS.map((action) => CONTROLLER_LABELS[action]),
+        "every shared controller action stays visible after expanding More actions",
+      );
+      const expandedFooterButtons = Array.from(footer.querySelectorAll("button")) as any[];
+      assert.ok(
+        expandedFooterButtons.indexOf(afterExpanding[0]) <
+          expandedFooterButtons.findIndex((candidate) => candidate.textContent === "Set as run target"),
+        "controller controls stay above the secondary actions after expanding More actions",
+      );
+    });
+  });
+
+  // Specification 25 §5.1 and §6.1. Would catch a controller control posting the local canvas
+  // action, dropping the endpoint, or sending the wrong control id.
+  test("clicking each shared controller control posts runtimeController with its action and endpoint", async () => {
+    const controls: RuntimeNodeControl[] = [
+      { action: "runtimeConnect", label: "Connect", kind: "primary", enabled: true },
+      ...CONTROLLER_ACTIONS.map((action) => ({
+        action,
+        label: CONTROLLER_LABELS[action],
+        kind: "controller" as const,
+        enabled: true,
+      })),
+    ];
+    const posted: Array<Record<string, unknown>> = [];
+    await withInspector(
+      { node: runtimeNode(controls), post: (message: Record<string, unknown>) => posted.push(message) },
+      async (container) => {
+        for (const action of CONTROLLER_ACTIONS) {
+          await click(button(container, CONTROLLER_LABELS[action]));
+        }
+      },
+    );
+    assert.deepStrictEqual(
+      posted,
+      CONTROLLER_ACTIONS.map((action) => ({
+        type: "runtimeController",
+        control: action,
+        endpoint: ENDPOINT,
+      })),
+    );
+  });
+});
 
 suite("Network canvas — the inspector's form names its connection", () => {
   // Specification 25 §5.9. Would catch the form posting no connection, which made the server write

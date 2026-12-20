@@ -5,6 +5,7 @@ import { affectsTrustConfiguration, getTrustConfiguration } from "./configuratio
 import { debugChannel, DEBUG_TYPE } from "./debug/configuration";
 import { runtimeSourceOptionsForTarget } from "./runtimeSourceOptions";
 import { getControlAuthToken } from "./runtimeAuth";
+import { getSelectedRuntimeId, setSelectedRuntimeId } from "./selectedRuntime";
 import { resolveProjectConnection, resolveRuntimeConnection } from "./runtimeConnection";
 import {
   classifyIoStateFailure,
@@ -51,11 +52,36 @@ type OnlineConnection = {
   readonly target: vscode.Uri | undefined;
 };
 
-// The language server's answer to a Connect (`trust-lsp.runTargets`, action `connect`).
-type ConnectAnswer =
+// The language server's answer to a debug attach (`trust-lsp.runTargets`, action `connect`).
+type AttachAnswer =
   | { readonly outcome: "attach"; readonly sessionName: string }
   | { readonly outcome: "debugDisabled"; readonly failure: RuntimeStartFailure }
   | { readonly outcome: "failed"; readonly failure: RuntimeStartFailure };
+
+// A credential never comes back from the language server. Only a matching controllerAccept
+// returns settings for the host to apply (specification 25 §5.1).
+interface ConnectInput {
+  readonly origin: "sidebar" | "inspector" | "online";
+  readonly previousTarget?: { readonly owner: string; readonly endpoint?: string };
+  readonly selectionId: string;
+  readonly endpoint?: string;
+  readonly projectEndpoint?: string;
+  readonly authToken?: string;
+  readonly projectAuthToken?: string;
+  readonly problem?: string;
+  readonly targetLabel?: string;
+}
+
+type Authentication =
+  | { readonly outcome: "authenticated"; readonly attemptId: number }
+  | { readonly outcome: "failed"; readonly failure: RuntimeStartFailure; readonly canvasFailure?: RuntimeStartFailure };
+
+interface AcceptedConnection {
+  readonly outcome: "connected";
+  readonly settingsEndpoint?: string;
+  readonly selectEndpoint?: string;
+  readonly notice?: RuntimeStartFailure;
+}
 
 export type RuntimeLifecycleSnapshot = {
   readonly sessionId?: string;
@@ -379,6 +405,7 @@ class RuntimeLifecycleService {
   }
 
   async startRuntime(targetLabel?: string): Promise<RuntimeLifecycleResult> {
+    const selectionId = getSelectedRuntimeId();
     const status = await this.snapshot();
     if (status.status.runtimeMode === "online") {
       // Spec 11 §6.8.0a — the endpoint and token are resolved again for this connection attempt, so a
@@ -387,7 +414,7 @@ class RuntimeLifecycleService {
       const target = this.runtimeConfigTarget();
       const named = getTrustConfiguration(target).get<string>("runtime.controlEndpoint", "").trim();
       const connection = await resolveRuntimeConnection(target);
-      return this.startOnlineRuntime(
+      return this.connectOnlineRuntime(
         {
           endpoint:
             connection.endpoint ?? (status.status.endpointConfigured ? status.status.endpoint : ""),
@@ -396,24 +423,27 @@ class RuntimeLifecycleService {
           followsProject: !named,
           target,
         },
-        targetLabel
+        targetLabel, "online", selectionId
       );
     }
     return this.startLocalSimulator();
   }
 
-  // Connect (attach) to a runtime by its control endpoint. Honest: this is a "Connect", never a remote
-  // "Start" — we attach to a runtime we don't own. The runtime is asked first; the runtime settings point
-  // at it only after a successful Connect (see startOnlineRuntime).
+  // Connect to a runtime by its control endpoint through the same engineering connection the sidebar uses. It never
+  // attaches a debugger: the language server checks the runtime and its token, and a runtime that keeps debugging
+  // disabled still becomes the connection with its Live Values notice. The runtime settings point at it only after a
+  // successful Connect.
   async connectRemote(
     endpoint: string,
     targetLabel?: string,
-    project?: vscode.Uri
+    project?: vscode.Uri,
+    previousTarget?: ConnectInput["previousTarget"]
   ): Promise<RuntimeLifecycleResult> {
+    const selectionId = getSelectedRuntimeId();
     const trimmed = endpoint.trim();
     // §0.6.8 — the token stored for that endpoint (legacy setting fallback), never plaintext-only. A blank endpoint
     // is the language server's to refuse.
-    return this.startOnlineRuntime(
+    return this.connectOnlineRuntime(
       {
         endpoint: trimmed,
         authToken: await getControlAuthToken(trimmed),
@@ -422,17 +452,38 @@ class RuntimeLifecycleService {
         // whose settings Connect reads.
         target: project ?? this.runtimeConfigTarget(),
       },
-      targetLabel
+      targetLabel, "inspector", selectionId, previousTarget
     );
   }
 
-  // Connect to the workspace project's own runtime (specification 25, section 5.1): its endpoint and token are what
-  // trust-runtime reports for the project at this attempt, as Start in online mode asks them, so a runtime that
-  // restarted on another port is found, and a successful Connect leaves `runtime.controlEndpoint` empty.
-  async connectProjectRuntime(targetLabel?: string): Promise<RuntimeLifecycleResult> {
+  // Explicit Debug, managed Start and Control Studio attach a debug session by the runtime's control endpoint. Connect
+  // never attaches.
+  async attachRemote(
+    endpoint: string,
+    targetLabel?: string,
+    project?: vscode.Uri,
+    expected?: unknown
+  ): Promise<RuntimeLifecycleResult> {
+    const trimmed = endpoint.trim();
+    return this.attachOnlineRuntime(
+      {
+        endpoint: trimmed,
+        authToken: await getControlAuthToken(trimmed),
+        followsProject: false,
+        target: project ?? this.runtimeConfigTarget(),
+      },
+      targetLabel,
+      expected
+    );
+  }
+
+  // Debug attach to the workspace project's own runtime (specification 25, section 5.1): its endpoint and token are
+  // what trust-runtime reports for the project at this attempt, as Start in online mode asks them, so a runtime that
+  // restarted on another port is found, and a successful connection leaves `runtime.controlEndpoint` empty.
+  async attachProjectRuntime(targetLabel?: string, expected?: unknown): Promise<RuntimeLifecycleResult> {
     const target = this.runtimeConfigTarget();
     const connection = await resolveProjectConnection(target);
-    return this.startOnlineRuntime(
+    return this.attachOnlineRuntime(
       {
         endpoint: connection.endpoint ?? "",
         authToken: connection.authToken,
@@ -440,7 +491,8 @@ class RuntimeLifecycleService {
         followsProject: true,
         target,
       },
-      targetLabel
+      targetLabel,
+      expected
     );
   }
 
@@ -538,19 +590,81 @@ class RuntimeLifecycleService {
     }
   }
 
-  // Connect changes nothing until it succeeds (specification 25, section 5.1): the runtime must be
-  // reachable and answer `status` with the endpoint's stored token, and then either open an attach
-  // session or report debugging disabled (it is then the target without Live Values). Only a successful
-  // Connect points the runtime settings at it; a failed one leaves the previous target, settings and
+  // Connect changes nothing until it succeeds (specification 25, section 5.1): the language server authenticates the
+  // runtime with the endpoint's credential and keeps the window's controller connection, without a debug session. Only
+  // a successful Connect points the runtime settings at it; a failed one leaves the previous target, settings and
   // status bar as they were, and its failure names the endpoint so the runtime's node can show it.
-  private async startOnlineRuntime(
+  private async connectOnlineRuntime(
     connection: OnlineConnection,
-    targetLabel?: string
+    targetLabel: string | undefined,
+    origin: "inspector" | "online",
+    selectionId: string,
+    previousTarget?: ConnectInput["previousTarget"]
+  ): Promise<RuntimeLifecycleResult> {
+    const project = await resolveProjectConnection(connection.target);
+    const answer = await this.connectController({
+      origin, selectionId,
+      previousTarget: previousTarget && { owner: previousTarget.owner, endpoint: previousTarget.endpoint },
+      projectEndpoint: project.endpoint,
+      projectAuthToken: project.authToken,
+      endpoint: connection.endpoint,
+      authToken: connection.authToken,
+      problem: connection.problem,
+      targetLabel,
+    });
+    if (!answer.ok) {
+      return { ok: false, failure: { kind: "stale_runtime", message: answer.error } };
+    }
+    if (answer.outcome === "failed") {
+      return { ok: false, failure: answer.canvasFailure ?? answer.failure };
+    }
+    return { ok: true, message: answer.notice?.message ?? "Connected to runtime." };
+  }
+
+  /** Both Connect buttons forward the selection before and after authentication. The server
+   * decides whether to accept the attempt and which VS Code settings to write. */
+  async connectController(input: ConnectInput) {
+    await this.lifecycle.idle();
+    const checked = await projectRequest<Authentication>("trust-lsp.runTargets", {
+      action: "controllerConnect", ...input, sessions: this.lifecycle.current(),
+    });
+    if (!checked.ok || checked.outcome === "failed") return checked;
+    const accept = (ended?: boolean) => ({
+      action: "controllerAccept", attemptId: checked.attemptId, selectionId: getSelectedRuntimeId(),
+      sessions: this.lifecycle.current(), ended,
+    });
+    const first = await projectRequest<AcceptedConnection | { outcome: "endSession"; sessionId: string }>(
+      "trust-lsp.runTargets", accept()
+    );
+    if (!first.ok) return first;
+    let accepted;
+    if (first.outcome === "endSession") {
+      const ended = await this.stopSessionById(first.sessionId);
+      await this.lifecycle.idle();
+      accepted = await projectRequest<AcceptedConnection>("trust-lsp.runTargets", accept(ended.ok));
+      if (!accepted.ok) return accepted;
+    } else {
+      accepted = first;
+    }
+    this.clearFailure();
+    if (accepted.settingsEndpoint !== undefined) await this.useOnlineEndpoint(accepted.settingsEndpoint);
+    if (accepted.selectEndpoint !== undefined) await setSelectedRuntimeId(accepted.selectEndpoint);
+    return accepted;
+  }
+
+  // Explicit Debug, managed Start and Control Studio attach a debug session through the language server's `connect`
+  // check. The session takes the name it answers and starts in the folder that names the runtime's project. Connect
+  // never calls this.
+  private async attachOnlineRuntime(
+    connection: OnlineConnection,
+    targetLabel?: string,
+    expected?: unknown
   ): Promise<RuntimeLifecycleResult> {
     // The probe, the `status` request with the endpoint's token and the reading of its answer are the language
     // server's (`trust-lsp.runTargets`, action `connect`, specification 25 §5.1 and §6.4).
-    const answer = await projectRequest<ConnectAnswer>("trust-lsp.runTargets", {
+    const answer = await projectRequest<AttachAnswer>("trust-lsp.runTargets", {
       action: "connect",
+      expected,
       endpoint: connection.endpoint,
       authToken: connection.authToken,
       problem: connection.problem,
@@ -608,20 +722,7 @@ class RuntimeLifecycleService {
   // successful Connect to it leaves `runtime.controlEndpoint` empty and the next attempt follows a restart on
   // another port. Any other runtime is named there (specification 25, section 5.1).
   private async useConnectedRuntime(endpoint: string, followsProject: boolean): Promise<void> {
-    if (!followsProject) {
-      await this.useOnlineEndpoint(endpoint);
-      return;
-    }
-    const target = this.runtimeConfigTarget();
-    const config = getTrustConfiguration(target);
-    const scope = this.runtimeConfigScope(target);
-    if (!config.get<boolean>("runtime.controlEndpointEnabled", true)) {
-      await config.update("runtime.controlEndpointEnabled", true, scope);
-    }
-    if (config.get<string>("runtime.mode", "simulate") !== "online") {
-      await config.update("runtime.mode", "online", scope);
-    }
-    this.emitChanged();
+    await this.useOnlineEndpoint(followsProject ? "" : endpoint);
   }
 
   // A successful Connect, or selecting a runtime as the run target, points the runtime settings at it: its

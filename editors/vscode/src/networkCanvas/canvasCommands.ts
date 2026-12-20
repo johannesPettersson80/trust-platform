@@ -80,6 +80,8 @@ export interface CanvasTopologyRequest extends CanvasGatheredReports {
     readonly project?: FleetTopologyResponse;
     readonly state: string;
   }>;
+  /** Only the Rust controller projection, never the target's credentials. */
+  readonly controller?: { readonly endpoint: string; readonly expected: unknown; readonly bar: unknown };
   readonly session?: { readonly attached_endpoint?: string; readonly run_target?: string };
   readonly setup?: {
     readonly stage: string;

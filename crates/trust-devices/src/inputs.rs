@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 use trust_runtime_client::TargetProbe;
 
+use crate::controller::Installed;
 use crate::gather::{Gathered, LiveData, Reach, TargetReport};
 use crate::request::{DebugFailure, DebugSessionKind, HostFacts, RunMode};
 use crate::targets::TargetOrigin;
@@ -336,10 +337,11 @@ fn statuses(gathered: &Gathered) -> BTreeMap<String, RuntimeStatus> {
                     .and_then(|report| report.control_status.as_ref()),
                 Reach::Probe(_) | Reach::Unanswered => None,
             }?;
-            Some((
-                report.target.endpoint.trim().to_owned(),
-                RuntimeStatus::read(status),
-            ))
+            let mut status = RuntimeStatus::read(status);
+            if let Some(program) = &report.live.program {
+                status.installed = Installed::from_lookup(program);
+            }
+            Some((report.target.endpoint.trim().to_owned(), status))
         })
         .collect()
 }
