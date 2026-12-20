@@ -1338,7 +1338,7 @@ export function canvasTopologyRequest(
 ): CanvasTopologyRequest {
   const status = snapshot.status;
   const io = snapshot.ioState;
-  const failure = lastFailure ?? snapshot.failure;
+  const failure = lastFailure ?? snapshot.failure ?? controller?.notice;
   return {
     ...lastGathered,
     computers: workspaceComputers(extensionContext),

@@ -605,11 +605,11 @@ class RuntimeLifecycleService {
       });
       return { ok: false, failure: { kind: "stale_runtime", message: "The selected target changed." } };
     }
-    const notice = answer.notice;
-    if (notice) this.lifecycle.notify({ kind: "setFailure", failure: notice });
-    else this.clearFailure();
+    // The Rust controller view carries its current capability notice. Saving a successful
+    // connection as a failure here would keep that notice alive after Disconnect.
+    this.clearFailure();
     await this.useConnectedRuntime(connection.endpoint.trim(), answer.projectRuntime ?? connection.followsProject);
-    return { ok: true, message: notice?.message ?? "Connected to runtime." };
+    return { ok: true, message: answer.notice?.message ?? "Connected to runtime." };
   }
 
   // Explicit Debug, managed Start and Control Studio attach a debug session through the language server's `connect`

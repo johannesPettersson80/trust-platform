@@ -43,7 +43,55 @@ pub(in crate::handlers::commands) fn prepare(
 mod tests {
     use super::*;
     use crate::handlers::commands::run_targets::fake_runtime::FakeRuntime;
-    use crate::handlers::commands::runtime_controller::{answer, connect};
+    use crate::handlers::commands::runtime_controller::{answer, connect, disconnect};
+
+    #[test]
+    fn debug_notice_follows_the_current_connection() {
+        // Specification 25 §5.1. Both entry points show the capability notice while connected;
+        // Disconnect clears it, and a runtime with debugging enabled has no notice.
+        let state = ServerState::new();
+        let runtime = FakeRuntime::start(|request| {
+            let result = if request["type"] == "status" {
+                json!({
+                    "runtime_id": "line-1",
+                    "state": "running",
+                    "program_control": "keeps_control",
+                    "access": {"role": "admin"},
+                    "debug_enabled": false
+                })
+            } else {
+                json!({"active": {"sequence": 0, "program_sha256": "a".repeat(64)}})
+            };
+            Some(json!({"id": request["id"], "ok": true, "result": result}).to_string())
+        });
+        let arg = json!({"endpoint": runtime.endpoint, "owner": "session", "name": "Line"});
+        connect(&state, arg.clone()).expect("Connect");
+        let shown = answer(&state, arg.clone()).expect("bar");
+        assert_eq!(shown["notice"]["kind"], "debug_disabled");
+        assert_eq!(shown["notice"]["endpoint"], runtime.endpoint.as_str());
+        disconnect(&state, &json!({"endpoint": runtime.endpoint}));
+        let disconnected = answer(&state, arg).expect("bar after Disconnect");
+        assert!(disconnected.get("notice").is_none());
+
+        let enabled = FakeRuntime::start(|request| {
+            let result = if request["type"] == "status" {
+                json!({
+                    "runtime_id": "line-2",
+                    "state": "running",
+                    "program_control": "keeps_control",
+                    "access": {"role": "admin"},
+                    "debug_enabled": true
+                })
+            } else {
+                json!({"active": {"sequence": 0, "program_sha256": "a".repeat(64)}})
+            };
+            Some(json!({"id": request["id"], "ok": true, "result": result}).to_string())
+        });
+        let enabled_arg = json!({"endpoint": enabled.endpoint, "owner": "session", "name": "Line"});
+        connect(&state, enabled_arg.clone()).expect("Connect");
+        let shown = answer(&state, enabled_arg).expect("bar");
+        assert!(shown.get("notice").is_none());
+    }
 
     #[test]
     fn only_a_matching_project_can_supply_the_controller_credential() {

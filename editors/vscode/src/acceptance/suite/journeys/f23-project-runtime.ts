@@ -16,7 +16,7 @@ const PROJECT = "Cpu";
 
 type Panel = { panel: string; buttons: string[]; status: string[] };
 type InspectorButton = { label: string; disabled: boolean; title: string };
-type Inspector = { present: boolean; title: string; body: string; buttons: InspectorButton[] };
+type Inspector = { present: boolean; debugNotice: boolean; title: string; body: string; buttons: InspectorButton[] };
 
 /** Reads `read` until `holds` or `ms` pass, and gives the last value. */
 async function until<T>(read: () => Promise<T>, holds: (value: T) => boolean, ms: number): Promise<T> {
@@ -60,7 +60,7 @@ async function panel(s: Session): Promise<Panel> {
 const CANVAS_READY = "d.querySelector('.react-flow') && d.body && /Devices & Connections/.test(d.body.innerText)";
 
 /** Reads the open runtime inspector of Devices & Connections: its title and visible buttons. */
-const INSPECTOR = String.raw`var text=function(e){return (e.innerText||e.textContent||'').replace(/\s+/g,' ').trim();};var aside=[...d.querySelectorAll('aside.trust-inspector')].find(function(a){return a.offsetParent!==null;});if(!aside)return JSON.stringify({present:false,title:'',body:'',buttons:[]});var titleEl=aside.querySelector('.trust-inspector__title')||aside.querySelector('header strong')||aside.querySelector('strong');return JSON.stringify({present:true,title:titleEl?text(titleEl):'',body:text(aside),buttons:[...aside.querySelectorAll('button')].filter(function(b){return b.offsetParent!==null;}).map(function(b){return {label:text(b)||b.getAttribute('aria-label')||b.title||'',disabled:Boolean(b.disabled||b.getAttribute('aria-disabled')==='true'),title:b.getAttribute('title')||''};})});`;
+const INSPECTOR = String.raw`var text=function(e){return (e.innerText||e.textContent||'').replace(/\s+/g,' ').trim();};var aside=[...d.querySelectorAll('aside.trust-inspector')].find(function(a){return a.offsetParent!==null;});if(!aside)return JSON.stringify({present:false,title:'',body:'',buttons:[]});var titleEl=aside.querySelector('.trust-inspector__title')||aside.querySelector('header strong')||aside.querySelector('strong');return JSON.stringify({present:true,debugNotice:/Remote debugging is disabled/i.test(d.body.innerText),title:titleEl?text(titleEl):'',body:text(aside),buttons:[...aside.querySelectorAll('button')].filter(function(b){return b.offsetParent!==null;}).map(function(b){return {label:text(b)||b.getAttribute('aria-label')||b.title||'',disabled:Boolean(b.disabled||b.getAttribute('aria-disabled')==='true'),title:b.getAttribute('title')||''};})});`;
 
 async function inspector(s: Session, canvas: string): Promise<Inspector> {
   return JSON.parse(await cdp.evalWebview(s.wb, canvas, INSPECTOR)) as Inspector;
@@ -175,9 +175,10 @@ suite("F23: the project's own runtime in the Target picker", () => {
         (value) => value.startsWith("CLICKED:"), 30_000);
       expect(selected.startsWith("CLICKED:"), `the canvas draws the ${PROJECT} runtime card: ${selected}`);
       const shown = await cdp.pollValue("the runtime inspector", () => inspector(s, canvas),
-        (value) => value.present && value.title.includes(PROJECT) && value.buttons.length > 0, 30_000);
+        (value) => value.present && value.title.includes(PROJECT) && value.buttons.length > 0 && value.debugNotice, 30_000);
       expect(shown.present && shown.title.includes(PROJECT),
         `selecting the ${PROJECT} card opens its runtime inspector: ${JSON.stringify(shown)}`);
+      expect(shown.debugNotice, "the inspector reports disabled debugging after sidebar Connect");
       const disconnect = shown.buttons.find((button) => button.label === "Disconnect");
       expect(disconnect && !disconnect.disabled,
         `the inspector offers an enabled Disconnect while connected: ${JSON.stringify(shown.buttons)}`);
@@ -207,7 +208,8 @@ suite("F23: the project's own runtime in the Target picker", () => {
       }), (value) =>
         value.side.buttons.some((button) => /^Connect$/.test(button)) &&
         value.inspector.buttons.some((button) => button.label === "Connect" && !button.disabled) &&
-        !value.inspector.buttons.some((button) => button.label === "Disconnect"), 30_000);
+        !value.inspector.debugNotice && !value.inspector.buttons.some((button) => button.label === "Disconnect"), 30_000);
+      expect(!disconnected.inspector.debugNotice, "Disconnect clears the previous controller's capability notice");
       expect(disconnected.side.buttons.some((button) => /^Connect$/.test(button)),
         `the sidebar offers Connect after Disconnect: ${JSON.stringify(disconnected.side)}`);
       expect(disconnected.inspector.buttons.some((button) => button.label === "Connect" && !button.disabled),
@@ -224,10 +226,11 @@ suite("F23: the project's own runtime in the Target picker", () => {
         /Running/.test(value.side.panel) && /Running/.test(value.inspector.body) &&
         value.inspector.buttons.some((button) => button.label === "Stop" && !button.disabled) &&
         value.inspector.buttons.some((button) => button.label === "Start" && button.disabled) &&
-        !value.inspector.buttons.some((button) => button.label === "Connect"), 30_000);
+        value.inspector.debugNotice && !value.inspector.buttons.some((button) => button.label === "Connect"), 30_000);
       const notes = await cdp.notifications(s.wb).catch(() => [] as string[]);
       expect(!notes.some((note) => /Could not (connect|disconnect)/i.test(note)),
         `the inspector's Connect reached the runtime: ${JSON.stringify(notes)}`);
+      expect(reconnected.inspector.debugNotice, "inspector Connect shows the same capability notice");
       expect(reconnected.side.buttons.some((button) => /^Disconnect$/.test(button)),
         `the sidebar shows Disconnect after the inspector reconnected: ${JSON.stringify(reconnected.side)}`);
       expect(reconnected.inspector.buttons.some((button) => button.label === "Disconnect" && !button.disabled),

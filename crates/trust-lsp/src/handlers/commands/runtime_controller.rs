@@ -327,7 +327,14 @@ pub(super) fn answer(state: &ServerState, argument: Value) -> Result<Value, Stri
     {
         bar.next = Some(texts::STATUS_UNAVAILABLE.to_owned());
     }
-    Ok(json!({ "ok": true, "bar": bar, "expected": observed.expected() }))
+    let mut reply = json!({ "ok": true, "bar": bar, "expected": observed.expected() });
+    if observed.connected
+        && observed.status.as_ref().is_some_and(debug_disabled)
+        && let Some(endpoint) = non_blank(target.endpoint.as_deref())
+    {
+        reply["notice"] = debug_notice(&endpoint, Some(target.name.as_str()));
+    }
+    Ok(reply)
 }
 
 /// The speed row of a target whose runtime gives no speed shows the speed that the project in the

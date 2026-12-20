@@ -1101,6 +1101,9 @@ README that passes fails the check until it is taken off the list.
   state `Connected` (§4.1). The graph's issue says that debugging is disabled
   on that runtime and names `debug_enabled` under `[runtime.control]` in its
   `runtime.toml`, and it does not direct the user to Devices & Connections.
+  Both entry points show the same capability notice while connected.
+  Disconnect or loss of the controller clears it. Live Values then offers
+  Connect (§4.4).
 - Selecting a run target, in the sidebar Target or with `Set as run target`,
   makes it the target that Start, the status bar, Live Values and HMI Live act
   on. A session with another target ends first. For an external controller

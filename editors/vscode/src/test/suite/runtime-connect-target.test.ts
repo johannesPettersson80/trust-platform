@@ -1447,6 +1447,10 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     await waitFor("the bar connected to the project's runtime", () =>
       sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.session?.id === "disconnect"));
 
+    const canvas = await openCanvas(capture, fake.endpoint);
+    const notice = () => postedGraphs(canvas).slice(-1)[0]?.faults.some((fault) => /debugging is disabled/i.test(fault.label));
+    await waitFor("the same capability notice after sidebar Connect", () => notice());
+
     await vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
     const live = await waitFor("Live Values", () => capture.panels.find((panel) => panel.viewType === "trust-io-panel"));
     const shown = () => lastRows(live).map((row) => [row.address, row.value]);
@@ -1457,6 +1461,7 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     await sidebar.control("disconnect");
     await waitFor("the bar not connected again", () =>
       sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.session?.id === "connect"));
+    await waitFor("the previous controller notice to clear", () => notice() === false);
     live.setVisible(true);
     const connect = "Connect to the selected runtime to see live values.";
     await waitFor("the guidance in Live Values", () => (lastStatus(live) === connect ? connect : undefined));

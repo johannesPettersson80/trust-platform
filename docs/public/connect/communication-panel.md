@@ -110,7 +110,9 @@ configured stop state. While the command is pending, the card shows
 
 **Debug** attaches the debugger. **End Debug** leaves the connection open.
 **Disconnect** leaves the PLC program in its current state. You can use
-**Live Values** even when the controller has debugging disabled.
+**Live Values** even when the controller has debugging disabled. In that case
+the notice in Devices & Connections explains why **Debug** is unavailable.
+It clears when you disconnect.
 
 See [the controller bar](../operate/debugging-and-runtime-panel.md) for
 program transfers, status messages and the local Simulator.
