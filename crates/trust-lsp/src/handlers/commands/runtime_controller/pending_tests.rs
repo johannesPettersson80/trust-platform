@@ -231,6 +231,113 @@ fn queued_start_and_stop_wait_for_status() {
 }
 
 #[test]
+fn lost_start_and_stop_replies_keep_the_controls_pending() {
+    // Specification 25 §6.1 "Command acknowledgement": a lost or malformed reply to Start or
+    // Stop keeps the transition pending; the last state does not re-enable the action, no
+    // request is sent again, and a changed status confirms it. Catches a failed send that
+    // clears the pending state or a stale status that releases the controls early.
+    for (command, message, initial, eventual, bar_state, enabled) in [
+        (
+            "start",
+            "Starting…",
+            "stopped",
+            "running",
+            "Running",
+            "stop",
+        ),
+        (
+            "stop",
+            "Stopping…",
+            "running",
+            "stopped",
+            "Stopped",
+            "start",
+        ),
+    ] {
+        let kind = if command == "start" {
+            "restart"
+        } else {
+            "shutdown"
+        };
+        for malformed in [false, true] {
+            let state = ServerState::new();
+            let program = Arc::new(Mutex::new(Program {
+                state: initial,
+                fault: None,
+                refuse: false,
+            }));
+            let shared = Arc::clone(&program);
+            let runtime = FakeRuntime::start(move |request| {
+                let request_kind = request["type"].as_str().unwrap_or_default();
+                if request_kind == kind {
+                    return if malformed {
+                        Some("not a reply".to_owned())
+                    } else {
+                        None
+                    };
+                }
+                let current = *shared.lock().expect("runtime state");
+                let result = match request_kind {
+                    "status" => status_json(current),
+                    "program.active" => json!({
+                        "active": { "sequence": 3, "program_sha256": FULL_SHA256 }
+                    }),
+                    _ => json!({}),
+                };
+                Some(json!({ "id": request["id"], "ok": true, "result": result }).to_string())
+            });
+            connected(&state, &runtime);
+            let shown = answer(&state, target(&runtime.endpoint)).expect("the bar");
+            let failed = act(
+                &state,
+                action(target(&runtime.endpoint), command, &shown["expected"]),
+            )
+            .expect_err("no answer");
+            assert_eq!(
+                failed,
+                "The runtime did not answer. Its state is read again; the request is not sent twice.",
+                "{command}, malformed={malformed}"
+            );
+
+            // The old status must not release the controls or authorize another send.
+            let pending = answer(&state, target(&runtime.endpoint)).expect("the bar");
+            assert_eq!(
+                pending["bar"]["state"], message,
+                "{command}, malformed={malformed}: {pending}"
+            );
+            for control in ["start", "stop"] {
+                assert_eq!(
+                    pending["bar"][control]["enabled"], false,
+                    "{command}, malformed={malformed}: {pending}"
+                );
+            }
+            assert_eq!(
+                count(&runtime, kind),
+                1,
+                "{command}, malformed={malformed}: no resend"
+            );
+
+            // Only a status from that controller showing the changed state clears it.
+            program.lock().expect("runtime state").state = eventual;
+            let changed = answer(&state, target(&runtime.endpoint)).expect("the bar");
+            assert_eq!(
+                changed["bar"]["state"], bar_state,
+                "{command}, malformed={malformed}: {changed}"
+            );
+            assert_eq!(
+                changed["bar"][enabled]["enabled"], true,
+                "{command}, malformed={malformed}: {changed}"
+            );
+            assert_eq!(
+                count(&runtime, kind),
+                1,
+                "{command}, malformed={malformed}: no resend after status"
+            );
+        }
+    }
+}
+
+#[test]
 fn refused_transition_leaves_program_controls_available() {
     let state = ServerState::new();
     let (runtime, program) = test_controller();

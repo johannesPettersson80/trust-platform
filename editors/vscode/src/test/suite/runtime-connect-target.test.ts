@@ -727,7 +727,11 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     (vscode.commands as any).executeCommand = async (command: string, ...args: unknown[]) => {
       const result = await execute(command, ...args);
       if (command === "trust-lsp.runTargets" && (args[0] as { action?: string })?.action === "controllerConnect") {
-        assert.strictEqual((result as { outcome: string }).outcome, "connected");
+        assert.strictEqual((result as { outcome: string }).outcome, "authenticated");
+        const staged = await execute("trust-lsp.runTargets", {
+          action: "controller", owner: "session", endpoint: fake.endpoint, name: "Cpu",
+        }) as { bar: { state: string } };
+        assert.strictEqual(staged.bar.state, "Not connected", "an unaccepted reply cannot control a program");
         await setSelectedRuntimeId("tcp://127.0.0.1:9");
         switched = true;
       }

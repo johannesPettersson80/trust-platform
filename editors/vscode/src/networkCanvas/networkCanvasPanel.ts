@@ -28,7 +28,7 @@ import {
   type RuntimeStartFailure,
 } from "../runtimeLifecycle";
 import type { IoState } from "../io-panel/types";
-import { getSelectedRuntimeId, setSelectedRuntimeId } from "../selectedRuntime";
+import { getSelectedRuntimeId } from "../selectedRuntime";
 import { latestSimulatorSpeedRead } from "../simulationSpeed";
 import { selectRunTarget } from "../runTargetSelection";
 import { SIMULATOR_RUNTIME_ID } from "../trustHomeModel";
@@ -970,19 +970,13 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
           typeof message.endpoint === "string" ? message.endpoint : "";
         const label =
           typeof message.label === "string" ? message.label : undefined;
-        const selection = getSelectedRuntimeId();
         // Resolve credentials in the scope of the workspace that drew the inspector.
         const result = await runtimeLifecycleService.connectRemote(
           endpoint,
           label,
           workspaceConfigResource()
         );
-        if (selection !== getSelectedRuntimeId()) break;
         lastFailure = result.ok ? undefined : result.failure;
-        // Connecting also makes this runtime the active Run target (§0.5.11) — one source of truth.
-        if (result.ok && endpoint) {
-          await setSelectedRuntimeId(endpoint);
-        }
       }
       await controllerModel.refresh();
       await refreshNetworkCanvasPanel();

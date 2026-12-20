@@ -3,11 +3,14 @@
 //! target's facts from its control endpoint, and sends the control request the user chose after
 //! reading the target again.
 //!
-//! - `controllerConnect` `{ endpoint, authToken?, problem?, targetLabel? }`: the checks of a
-//!   Connect (§5.1); a runtime that passes them becomes the window's connection, which nothing
-//!   else changes on it. The answer is `{ ok: true, outcome: "connected" }` or a failed Connect's,
-//!   whose message names the target (`targetLabel`) and, for a runtime that does not answer, the
-//!   next step.
+//! - `controllerConnect` `{ endpoint, selectionId, origin, authToken?, problem?, targetLabel? }`:
+//!   the checks of a Connect (§5.1), staged as one authenticated candidate without changing the
+//!   window's connection: `{ ok: true, outcome: "authenticated", attemptId }` or a failed
+//!   Connect's, whose message names the target (`targetLabel`) and, for a runtime that does not
+//!   answer, the next step.
+//! - `controllerAccept` `{ attemptId, selectionId }`: accepts the staged candidate once when
+//!   the selection and connection generation are unchanged, promoting it to the window's
+//!   connection and returning the success shape plus the originating surface's effects.
 //! - `controllerDisconnect` `{ endpoint? }`: ends the connection, or, given an `endpoint`, only
 //!   the connection to it; nothing changes on the runtime.
 //! - `controller` `{ owner, name, endpoint?, authToken?, process?, debugging?, savedChange?,
@@ -44,14 +47,13 @@ use trust_devices::texts::controller as texts;
 use trust_runtime::scheduler::validate_time_scale;
 
 use super::project::{save_time_scale, saved_time_scale};
-use super::run_targets::connect::{
-    authenticate, debug_disabled, debug_notice, ConnectArgs, Network, OPEN_DEVICES,
-};
+use super::run_targets::connect::{debug_disabled, debug_notice, OPEN_DEVICES};
 use super::run_targets::request::{send, Outcome};
 use super::run_targets::{decode, non_blank};
 use crate::state::controller::{Connection, Pending};
 use crate::state::ServerState;
 
+mod connection;
 mod deploy;
 pub(super) mod inspector;
 #[cfg(test)]
@@ -63,6 +65,7 @@ mod speed_tests;
 #[cfg(test)]
 mod tests;
 
+pub(super) use connection::{accept, stage};
 pub(super) use deploy::deploy;
 
 /// The controls whose control request `controllerAct` sends as the bar gives it. Download and
@@ -203,39 +206,30 @@ fn process(word: Option<&str>) -> Process {
     }
 }
 
-/// `controllerConnect`: the checks of a Connect, then the window's connection.
+/// Existing tests call Connect directly: stage and accept with a default selection and the
+/// sidebar origin, through the same production paths.
+#[cfg(test)]
 pub(super) fn connect(state: &ServerState, argument: Value) -> Result<Value, String> {
-    let mut args: ConnectArgs = decode(argument)?;
-    // The inspector resolves the workspace runtime afresh. Its credential is valid only for
-    // that exact endpoint, even if several computers give their programs the same name.
-    let project = super::run_targets::is_project_runtime(
-        args.endpoint.as_deref().unwrap_or_default(),
-        args.project_endpoint.as_deref().unwrap_or_default(),
-    );
-    if project {
-        args.auth_token = args.project_auth_token.take().or(args.auth_token);
+    let mut argument = argument;
+    let selection_id = argument
+        .get("selectionId")
+        .and_then(Value::as_str)
+        .unwrap_or("test-selection")
+        .to_owned();
+    if let Some(object) = argument.as_object_mut() {
+        object
+            .entry("selectionId")
+            .or_insert_with(|| json!(selection_id));
+        object.entry("origin").or_insert_with(|| json!("sidebar"));
     }
-    let _one = state.controller.command.try_lock().ok_or(texts::BUSY)?;
-    let (endpoint, status) = match authenticate(&args, &Network) {
-        Ok(answered) => answered,
-        Err(failed) => {
-            let raw = failed["failure"].clone();
-            let mut answer = in_the_bar(failed, args.target_label.as_deref());
-            answer["canvasFailure"] = raw;
-            return Ok(answer);
-        }
-    };
-    let connection = keep(state, &endpoint, &status, args.auth_token.as_deref());
-    let mut reply = json!({
-        "ok": true, "outcome": "connected", "expected": {"connectionId": connection.id}
-    });
-    if project {
-        reply["projectRuntime"] = json!(true);
+    let staged = stage(state, argument)?;
+    if staged["outcome"] != "authenticated" {
+        return Ok(staged);
     }
-    if debug_disabled(&status) {
-        reply["notice"] = debug_notice(&endpoint, args.target_label.as_deref());
-    }
-    Ok(reply)
+    accept(
+        state,
+        json!({ "attemptId": staged["attemptId"], "selectionId": selection_id }),
+    )
 }
 
 /// A failed Connect as the bar's message line shows it: the target and the reason, and the step
@@ -434,7 +428,7 @@ pub(super) fn act(state: &ServerState, argument: Value) -> Result<Value, String>
                 .ok_or(texts::CHANGED)
         })
         .transpose()?;
-    let result = match send(
+    match send(
         &endpoint,
         token.as_deref(),
         request.kind,
@@ -444,15 +438,14 @@ pub(super) fn act(state: &ServerState, argument: Value) -> Result<Value, String>
         Outcome::Result(_) => Ok(json!({
             "ok": true, "message": texts::done(control.id), "pending": pending_id.is_some()
         })),
-        Outcome::Refused { error, .. } => Err(texts::refused(&error)),
+        Outcome::Refused { error, .. } => {
+            if let Some(id) = pending_id {
+                state.controller.transition(id, None);
+            }
+            Err(texts::refused(&error))
+        }
         Outcome::Transport(_) | Outcome::Malformed(_) => Err(texts::NO_ANSWER.to_owned()),
-    };
-    if result.is_err()
-        && let Some(id) = pending_id
-    {
-        state.controller.transition(id, None);
     }
-    result
 }
 
 /// The control `id` of the bar drawn from `observed`, when the target is still the one that the

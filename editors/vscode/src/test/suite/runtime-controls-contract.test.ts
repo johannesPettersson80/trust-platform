@@ -92,6 +92,9 @@ suite("truST sidebar — selected target", () => {
     const attachBody = source.slice(attachMethod);
     assert.ok(
       connectBody.includes('action: "controllerConnect"') &&
+        connectBody.includes('action: "controllerAccept"') &&
+        !connectBody.includes('action: "controllerDisconnect"') &&
+        !connectBody.includes("!== getSelectedRuntimeId()") &&
         connectBody.includes("answer.canvasFailure ?? answer.failure") &&
         connectBody.includes("answer.notice"),
       "Connect authenticates through controllerConnect and keeps the canvas failure and debug-disabled notice"

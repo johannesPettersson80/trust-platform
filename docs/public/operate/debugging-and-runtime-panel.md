@@ -82,7 +82,9 @@ leaves the program alone. For the Simulator and managed local runtimes, VS Code
 starts and stops the process itself.
 
 **Starting…** and **Stopping…** mean the controller has yet to confirm the new
-state. Wait for **Running** or **Stopped**. If truST cannot verify the installed
+state. Wait for **Running** or **Stopped**. If the reply is lost, truST reads
+the controller status and keeps waiting for confirmation without repeating the
+command. If truST cannot verify the installed
 program, check the connection. Start, Download and Online Change wait for a
 successful read. You can still stop the running program with the required
 permission and confirmation.

@@ -45,11 +45,6 @@ export interface ControlHooks {
   updateSimulator(): Promise<ControlOutcome | undefined>;
 }
 
-/** A failed Connect's answer (`trust-lsp.runTargets`, `controllerConnect`). */
-type ConnectAnswer =
-  | { readonly outcome: "connected"; readonly expected: unknown }
-  | { readonly outcome: "failed"; readonly failure: { readonly message: string; readonly remedy?: string } };
-
 /** Every control of `bar`, the items of the Restart menu included. */
 function controls(bar: ControllerBar): ControllerControl[] {
   const shown = [bar.session, bar.start, bar.stop, bar.restart, bar.download, bar.onlineChange, bar.debug];
@@ -223,18 +218,12 @@ async function deploy(
   return answer.ok ? { message: answer.message, failed: false } : { message: answer.error, failed: true };
 }
 
-/** Whether the selected target is the workspace project's own runtime, whose endpoint and token trust-runtime reports
- * at each Connect (§5.1). */
-function isProjectRuntime(view: ControllerView): boolean {
-  return view.targets.options.some((option) => option.id === view.targets.selected.id && option.project === true);
-}
-
 async function connect(view: ControllerView, hooks: ControlHooks): Promise<ControlOutcome | undefined> {
   const { target } = view;
   let endpoint = target.endpoint;
   let authToken: string | undefined;
   let problem: string | undefined;
-  const project = isProjectRuntime(view);
+  const project = target.projectRuntime;
   if (project) {
     const folder = target.folder ? vscode.Uri.file(target.folder) : undefined;
     const connection = await resolveProjectConnection(folder);
@@ -244,24 +233,20 @@ async function connect(view: ControllerView, hooks: ControlHooks): Promise<Contr
   } else if (endpoint) {
     authToken = await getControlAuthToken(endpoint);
   }
-  const answer = await projectRequest<ConnectAnswer>(CONTROLLER, {
-    action: "controllerConnect",
+  const answer = await runtimeLifecycleService.connectController({
+    origin: "sidebar",
+    selectionId: view.selectionId ?? getSelectedRuntimeId(),
     projectEndpoint: project ? endpoint : undefined,
     projectAuthToken: project ? authToken : undefined,
-    endpoint: endpoint ?? null,
+    endpoint,
     authToken: project ? undefined : authToken,
-    problem: problem ?? null,
+    problem,
     targetLabel: target.name,
   });
   if (!answer.ok) {
     return { message: answer.error, failed: true };
   }
-  if (answer.outcome === "connected") {
-    if (view.selectionId !== getSelectedRuntimeId()) {
-      await projectRequest(CONTROLLER, { action: "controllerDisconnect", endpoint, expected: answer.expected });
-    }
-    return undefined;
-  }
+  if (answer.outcome === "connected") return undefined;
   const { message, remedy } = answer.failure;
   // The language server names the remedy (§5.1); the notice offers its action.
   const actions = remedy === "setAuthToken" ? [SET_AUTH_TOKEN] : remedy === "openDevices" ? [OPEN_DEVICES] : [];
@@ -292,7 +277,7 @@ async function debug(view: ControllerView): Promise<ControlOutcome | undefined> 
     await vscode.commands.executeCommand("trust-lsp.debug.start");
     return undefined;
   }
-  const result: RuntimeLifecycleResult = isProjectRuntime(view)
+  const result: RuntimeLifecycleResult = target.projectRuntime
     ? await runtimeLifecycleService.attachProjectRuntime(target.name, view.expected)
     : await runtimeLifecycleService.attachRemote(
         target.endpoint ?? "",

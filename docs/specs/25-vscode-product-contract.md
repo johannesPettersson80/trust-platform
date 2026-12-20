@@ -1045,7 +1045,11 @@ README that passes fails the check until it is taken off the list.
   endpoint and requests `status` with the token stored for that endpoint; it
   succeeds when the controller authenticates and answers. The sidebar and
   the active Devices & Connections inspector use the same Rust controller
-  session (§6.1). Connect never attaches a debugger. The runtime can report
+  session (§6.1). Rust checks that the selection at the start of authentication
+  still matches the window before accepting the connection. A stale reply
+  leaves the current connection and settings alone. The extension forwards
+  the two selections and applies only the effects Rust returns.
+  Connect never attaches a debugger. The runtime can report
   debugging disabled and still provide program control and Live Values.
   Only a successful Connect points the runtime
   settings at the runtime and selects it. A failed Connect (runtime not
@@ -2692,7 +2696,10 @@ until status from that controller confirms the transition. On a fault or
 loss of connection show the observed fault or connection loss. A stale
 refresh cannot clear the pending state or apply it to a different target.
 Never report the program started or stopped from acknowledgement alone.
-A lost reply is reconciled by reading status, without resending the command.
+After a lost or malformed reply, keep the transition pending and read
+status without resending the command. The last state before the command
+cannot authorize a second send. An explicit refusal ends the pending
+transition immediately.
 
 **Checking the installed program.** The controller bar and Devices &
 Connections use the same rule for `program.active` (specification 34 §11.2).
@@ -3141,7 +3148,7 @@ the runtime lifecycle show of a runtime; the extension shows its answers.
   the managed runtimes with their states, the outcome of a managed Start or Stop
   and the managed logs (`managed`, `managedOutcome`, `managedLogs`); and the
   controller bar of the selected target (`controller`), the window's connection
-  (`controllerConnect`, `controllerDisconnect`) and the bar's control requests,
+  (`controllerConnect`, `controllerAccept`, `controllerDisconnect`) and the bar's control requests,
   each sent once after the target is read again (`controllerAct`), and its
   Download and Online Change (`controllerDeploy`, §6.1).
 - The status bar shows the selected target as the sidebar names it, then the

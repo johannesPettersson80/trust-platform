@@ -1960,16 +1960,13 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
     );
   });
 
-  test("Connect on a runtime node ALSO sets the active Target", () => {
+  test("Connect on a runtime node forwards the selection effect returned by Rust", () => {
     const src = panel();
-    // In the runtimeConnect handler, after a successful connect, the target is set.
-    const connectIdx = src.indexOf('case "runtimeConnect"');
-    const disconnectIdx = src.indexOf('case "runtimeDisconnect"');
-    const handler = src.slice(connectIdx, disconnectIdx);
-    assert.ok(
-      handler.includes("setSelectedRuntimeId"),
-      "connecting must set the run target"
-    );
+    const handler = src.slice(src.indexOf('case "runtimeConnect"'), src.indexOf('case "runtimeDisconnect"'));
+    const lifecycle = readSrc("runtimeLifecycle.ts");
+    assert.ok(handler.includes("runtimeLifecycleService.connectRemote("));
+    assert.ok(lifecycle.includes("setSelectedRuntimeId(accepted.selectEndpoint)"));
+    assert.ok(!handler.includes("setSelectedRuntimeId(endpoint)"), "the clicked address cannot override Rust's answer");
   });
 
   test("Set as run target selects WITHOUT connecting", () => {

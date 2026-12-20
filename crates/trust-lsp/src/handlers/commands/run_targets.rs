@@ -15,10 +15,11 @@
 //!   the kind of a lifecycle failure (§5.10), what Live Values says when it has no session to read
 //!   (§4.4) and the run target that the HMI Builder's Live mode and Deploy talk to (specification
 //!   39 §11 item 6).
-//! - `trust-lsp.runTargets` `{ action: "controller" | "controllerConnect" | "controllerDisconnect" |
-//!   "controllerAct" | "controllerDeploy" | "controllerSpeed", … }`: the controller bar of the
-//!   selected target, the window's connection, the bar's checked control requests, Download and
-//!   Online Change, and the speed of a runtime that the window connects to (§6.1).
+//! - `trust-lsp.runTargets` `{ action: "controller" | "controllerConnect" | "controllerAccept" |
+//!   "controllerDisconnect" | "controllerAct" | "controllerDeploy" | "controllerSpeed", … }`: the
+//!   controller bar of the selected target, the window's staged and accepted connection, the
+//!   bar's checked control requests, Download and Online Change, and the speed of a runtime
+//!   that the window connects to (§6.1).
 //! - `trust-lsp.runTargets` `{ action: "liveIo" | "liveIoAct" | "runningValues", … }`: Live Values
 //!   read, written, forced and released, and a source's running values (specification 14 §7.1.3),
 //!   over the window's connection, without a debug session (§4.1).
@@ -98,7 +99,8 @@ fn run_targets(state: &ServerState, argument: Value) -> Result<Value, String> {
         "runningValues" => running_values::read(state, argument),
         "connect" | "failure" => connect::answer(state, &action, argument),
         "controller" => runtime_controller::answer(state, argument),
-        "controllerConnect" => runtime_controller::connect(state, argument),
+        "controllerConnect" => runtime_controller::stage(state, argument),
+        "controllerAccept" => runtime_controller::accept(state, argument),
         "controllerDisconnect" => Ok(runtime_controller::disconnect(state, &argument)),
         "controllerInspector" => runtime_controller::inspector::prepare(state, argument),
         "controllerAct" => runtime_controller::act(state, argument),

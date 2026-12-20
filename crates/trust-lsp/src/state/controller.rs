@@ -5,6 +5,33 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::{Mutex, RwLock};
+use serde::Deserialize;
+
+/// The surface that started a Connect attempt, which decides the effects returned when it is
+/// accepted (specification 25 §5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Origin {
+    Sidebar,
+    Inspector,
+    Online,
+}
+
+/// One authenticated Connect candidate, staged without changing the active connection.
+#[derive(Debug, Clone)]
+pub(crate) struct Attempt {
+    /// The window selection when authentication started.
+    pub(crate) selection_id: String,
+    /// The surface that started the Connect.
+    pub(crate) origin: Origin,
+    /// Whether the candidate authenticated to the project's own runtime at its exact endpoint.
+    pub(crate) project: bool,
+    /// The active connection's generation when authentication started.
+    pub(crate) previous_id: Option<u64>,
+    /// The authenticated controller. It is not visible to any operator action until accepted.
+    pub(crate) connection: Connection,
+    pub(crate) label: Option<String>,
+}
 
 /// The connection to one runtime that the extension does not launch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +91,9 @@ impl Pending {
 #[derive(Debug, Default)]
 pub(crate) struct Controller {
     pub(crate) connection: RwLock<Option<Connection>>,
+    /// Latest attempt number and its authenticated candidate. Reserve the number before
+    /// starting network I/O so that a late response cannot displace a newer attempt.
+    pub(crate) candidate: Mutex<(u64, Option<Attempt>)>,
     pub(crate) command: Mutex<()>,
     sequence: AtomicU64,
 }
