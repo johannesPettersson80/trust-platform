@@ -60,7 +60,8 @@ commands --> sending : takes the runtime's right\nbefore it reads the target aga
 deploy --> sending
 commands --> connect : controllerConnect
 connect --> runtime : status only
-commands --> session : stage the authenticated controller,\nthen accept only for the same selection
+commands --> session : stage authentication, recheck selection\nand accept after the old session ends
+commands --> bar : end only the previous target's session by ID\nbefore applying new settings
 commands --> session : adopt a debugger connection\nor close the matching connection
 commands --> rules : facts → bar
 rules --> status

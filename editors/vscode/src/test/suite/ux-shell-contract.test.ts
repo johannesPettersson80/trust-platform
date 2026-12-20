@@ -1793,7 +1793,7 @@ suite("Phase 4 — Live Values (v5 shell)", () => {
       inspector.includes('type: "runtimeConnect"') &&
         inspector.includes("label: str(node.data.label)") &&
         canvas.includes("typeof message.label === \"string\"") &&
-        /runtimeLifecycleService\.connectRemote\(\s*endpoint,\s*label,\s*workspaceConfigResource\(\)\s*\)/.test(canvas),
+        /runtimeLifecycleService\.connectRemote\(\s*endpoint,\s*label,\s*workspaceConfigResource\(\),\s*drawnController\?\.target\s*\)/.test(canvas),
       "canvas Connect must pass the selected node label and workspace scope into Live Values"
     );
   });

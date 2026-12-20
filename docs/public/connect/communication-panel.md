@@ -101,6 +101,11 @@ still be disconnected from this window. Selecting another target closes the
 connection to the previous external PLC. Its program keeps its state. To
 return, select it and press **Connect** again.
 
+Connecting to another PLC first checks that PLC, then closes the previous
+target's debugger or stops its local Simulator. If the previous session
+cannot end, truST keeps the previous target selected. Check the target
+shown above Live Values before editing I/O.
+
 For a controller that stays online when its program stops, use **Start**
 or **Resume** and **Stop** in the inspector or the sidebar. If the controller
 is empty, use **Download** in the sidebar first. A stopped PLC stays connected.

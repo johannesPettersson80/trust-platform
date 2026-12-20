@@ -62,6 +62,7 @@ type AttachAnswer =
 // returns settings for the host to apply (specification 25 §5.1).
 interface ConnectInput {
   readonly origin: "sidebar" | "inspector" | "online";
+  readonly previousTarget?: { readonly owner: string; readonly endpoint?: string };
   readonly selectionId: string;
   readonly endpoint?: string;
   readonly projectEndpoint?: string;
@@ -435,7 +436,8 @@ class RuntimeLifecycleService {
   async connectRemote(
     endpoint: string,
     targetLabel?: string,
-    project?: vscode.Uri
+    project?: vscode.Uri,
+    previousTarget?: ConnectInput["previousTarget"]
   ): Promise<RuntimeLifecycleResult> {
     const selectionId = getSelectedRuntimeId();
     const trimmed = endpoint.trim();
@@ -450,7 +452,7 @@ class RuntimeLifecycleService {
         // whose settings Connect reads.
         target: project ?? this.runtimeConfigTarget(),
       },
-      targetLabel, "inspector", selectionId
+      targetLabel, "inspector", selectionId, previousTarget
     );
   }
 
@@ -596,11 +598,13 @@ class RuntimeLifecycleService {
     connection: OnlineConnection,
     targetLabel: string | undefined,
     origin: "inspector" | "online",
-    selectionId: string
+    selectionId: string,
+    previousTarget?: ConnectInput["previousTarget"]
   ): Promise<RuntimeLifecycleResult> {
     const project = await resolveProjectConnection(connection.target);
     const answer = await this.connectController({
       origin, selectionId,
+      previousTarget: previousTarget && { owner: previousTarget.owner, endpoint: previousTarget.endpoint },
       projectEndpoint: project.endpoint,
       projectAuthToken: project.authToken,
       endpoint: connection.endpoint,
@@ -620,14 +624,28 @@ class RuntimeLifecycleService {
   /** Both Connect buttons forward the selection before and after authentication. The server
    * decides whether to accept the attempt and which VS Code settings to write. */
   async connectController(input: ConnectInput) {
+    await this.lifecycle.idle();
     const checked = await projectRequest<Authentication>("trust-lsp.runTargets", {
-      action: "controllerConnect", ...input,
+      action: "controllerConnect", ...input, sessions: this.lifecycle.current(),
     });
     if (!checked.ok || checked.outcome === "failed") return checked;
-    const accepted = await projectRequest<AcceptedConnection>("trust-lsp.runTargets", {
+    const accept = (ended?: boolean) => ({
       action: "controllerAccept", attemptId: checked.attemptId, selectionId: getSelectedRuntimeId(),
+      sessions: this.lifecycle.current(), ended,
     });
-    if (!accepted.ok) return accepted;
+    const first = await projectRequest<AcceptedConnection | { outcome: "endSession"; sessionId: string }>(
+      "trust-lsp.runTargets", accept()
+    );
+    if (!first.ok) return first;
+    let accepted;
+    if (first.outcome === "endSession") {
+      const ended = await this.stopSessionById(first.sessionId);
+      await this.lifecycle.idle();
+      accepted = await projectRequest<AcceptedConnection>("trust-lsp.runTargets", accept(ended.ok));
+      if (!accepted.ok) return accepted;
+    } else {
+      accepted = first;
+    }
     this.clearFailure();
     if (accepted.settingsEndpoint !== undefined) await this.useOnlineEndpoint(accepted.settingsEndpoint);
     if (accepted.selectEndpoint !== undefined) await setSelectedRuntimeId(accepted.selectEndpoint);

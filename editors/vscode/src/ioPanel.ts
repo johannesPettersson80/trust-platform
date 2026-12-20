@@ -133,22 +133,11 @@ export function registerIoPanel(context: vscode.ExtensionContext): void {
   }
 
   context.subscriptions.push(
-    vscode.debug.onDidReceiveDebugSessionCustomEvent((event) => {
-      if (event.event !== "stIoState") {
-        return;
-      }
-      if (event.session.type !== DEBUG_TYPE) {
-        return;
-      }
-      if (!panel) {
-        return;
-      }
-      if (event.event === "stIoState") {
-        const body = event.body as IoState | undefined;
-        panel.webview.postMessage({
-          type: "ioState",
-          payload: normalizeIoState(body),
-        });
+    // The lifecycle only emits values from a tracked session. While Rust routes this
+    // view over the window connection, a debugger event cannot replace that scan.
+    runtimeLifecycleService.onDidIoStateChange((state) => {
+      if (panel && !windowConnection) {
+        panel.webview.postMessage({ type: "ioState", payload: state });
       }
     })
   );
@@ -170,6 +159,7 @@ export function registerIoPanel(context: vscode.ExtensionContext): void {
         return;
       }
       untrackStructuredTextSession(session);
+      if (windowConnection) return;
       postUnavailableLiveValues(terminatedSessionStatus(session));
     })
   );

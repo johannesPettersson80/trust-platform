@@ -15,7 +15,7 @@ use super::super::run_targets::connect::{
     authenticate, debug_disabled, debug_notice, ConnectArgs, Network,
 };
 use super::super::run_targets::{decode, is_project_runtime, non_blank};
-use crate::state::controller::{Attempt, Connection, Origin};
+use crate::state::controller::{Attempt, Connection, Origin, PreviousSession};
 use crate::state::ServerState;
 
 #[derive(Deserialize)]
@@ -25,6 +25,33 @@ struct ConnectRequest {
     args: ConnectArgs,
     selection_id: String,
     origin: Origin,
+    #[serde(default)]
+    previous_target: Option<PreviousTarget>,
+    #[serde(default)]
+    sessions: Sessions,
+}
+
+#[derive(Deserialize)]
+struct PreviousTarget {
+    owner: String,
+    endpoint: Option<String>,
+}
+
+/// The controller lifecycle's handles, independent of which editor or debugger has focus.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Sessions {
+    simulator_session_id: Option<String>,
+    attachments: std::collections::BTreeMap<String, String>,
+}
+
+impl Sessions {
+    fn at(&self, endpoint: Option<&str>) -> Option<String> {
+        match endpoint {
+            Some(endpoint) => non_blank(self.attachments.get(endpoint).map(String::as_str)),
+            None => non_blank(self.simulator_session_id.as_deref()),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -32,6 +59,9 @@ struct ConnectRequest {
 struct AcceptArgs {
     attempt_id: u64,
     selection_id: String,
+    #[serde(default)]
+    sessions: Sessions,
+    ended: Option<bool>,
 }
 
 /// `controllerConnect`: authenticate and stage one candidate without changing the active
@@ -44,6 +74,8 @@ pub(in crate::handlers::commands) fn stage(
         mut args,
         selection_id,
         origin,
+        previous_target,
+        sessions,
     } = decode(argument)?;
     // The project's credential is valid only for its exact endpoint, even if several computers
     // give their programs the same name.
@@ -54,12 +86,35 @@ pub(in crate::handlers::commands) fn stage(
     if project {
         args.auth_token = args.project_auth_token.take().or(args.auth_token);
     }
-    let (attempt_id, previous_id) = {
+    let (attempt_id, previous_id, previous_session) = {
         let _one = state.controller.command.try_lock().ok_or(texts::BUSY)?;
         let previous = state.controller.connection.read();
         let id = state.controller.next_id();
         *state.controller.candidate.lock() = (id, None);
-        (id, previous.as_ref().map(|c| c.id))
+        let previous_session = if origin == Origin::Inspector {
+            let simulator = previous_target
+                .as_ref()
+                .map_or(selection_id == "simulator", |t| t.owner == "simulator");
+            let from = if simulator {
+                None
+            } else {
+                previous_target
+                    .as_ref()
+                    .and_then(|t| non_blank(t.endpoint.as_deref()))
+                    .or_else(|| previous.as_ref().map(|c| c.endpoint.clone()))
+                    .or_else(|| non_blank(Some(&selection_id)))
+            };
+            (simulator || (from.is_some() && from != non_blank(args.endpoint.as_deref()))).then(
+                || PreviousSession {
+                    id: sessions.at(from.as_deref()),
+                    endpoint: from,
+                    ending: false,
+                },
+            )
+        } else {
+            None
+        };
+        (id, previous.as_ref().map(|c| c.id), previous_session)
     };
     let (endpoint, status) = match authenticate(&args, &Network) {
         Ok(answered) => answered,
@@ -79,6 +134,7 @@ pub(in crate::handlers::commands) fn stage(
         origin,
         project,
         previous_id,
+        previous_session,
         label: args.target_label,
         connection: Connection {
             id: attempt_id,
@@ -105,11 +161,26 @@ pub(in crate::handlers::commands) fn accept(
     if slot.0 != args.attempt_id {
         return Err(texts::CHANGED.to_owned());
     }
-    let candidate = slot.1.take().ok_or(texts::CHANGED)?;
+    let mut candidate = slot.1.take().ok_or(texts::CHANGED)?;
     if candidate.selection_id != args.selection_id
         || active.as_ref().map(|c| c.id) != candidate.previous_id
     {
         return Err(texts::CHANGED.to_owned());
+    }
+    if let Some(previous) = &mut candidate.previous_session {
+        let current = args.sessions.at(previous.endpoint.as_deref());
+        if previous.ending {
+            if args.ended != Some(true) || current.is_some() {
+                return Err(texts::CHANGED.to_owned());
+            }
+        } else if let Some(session_id) = current {
+            if previous.id.as_ref() != Some(&session_id) || args.ended.is_some() {
+                return Err(texts::CHANGED.to_owned());
+            }
+            previous.ending = true;
+            slot.1 = Some(candidate);
+            return Ok(json!({"ok":true, "outcome":"endSession", "sessionId":session_id}));
+        }
     }
     let endpoint = candidate.connection.endpoint.as_str();
     let mut reply = json!({
@@ -188,6 +259,108 @@ mod tests {
         assert!(reply.get("authToken").is_none(), "{reply}");
         assert!(reply.get("projectRuntime").is_none(), "{reply}");
         reply["attemptId"].as_u64().expect("a numeric attempt id")
+    }
+
+    #[test]
+    fn switching_ends_only_the_previous_targets_exact_session_before_acceptance() {
+        // Specification 25 §§4.4 and 5.1. Authentication alone cannot publish the new target.
+        // Another focused attachment and the new controller's own session must survive.
+        for (owner, previous, session, sessions) in [
+            (
+                "simulator",
+                "",
+                "launch",
+                json!({"simulatorSessionId":"launch","attachments":{"other":"focused"}}),
+            ),
+            (
+                "session",
+                "old",
+                "attached",
+                json!({"attachments":{"old":"attached","other":"focused"}}),
+            ),
+        ] {
+            let state = ServerState::new();
+            let line = runtime(true);
+            let mut input = connect_args(&line.endpoint, "old", "inspector", false);
+            input["previousTarget"] = json!({"owner":owner,"endpoint":previous});
+            input["sessions"] = sessions.clone();
+            let attempt = stage_attempt(&state, input.clone());
+            let mut reply = json!({"attemptId":attempt,"selectionId":"old","sessions":sessions});
+            let effect = accept(&state, reply.clone()).expect("end previous session");
+            assert_eq!(
+                effect,
+                json!({"ok":true,"outcome":"endSession","sessionId":session})
+            );
+            assert!(state.controller.connection.read().is_none());
+            reply["ended"] = json!(true);
+            reply["sessions"] = json!({"attachments":{"other":"focused"}});
+            let accepted = accept(&state, reply).expect("now connect");
+            assert_eq!(accepted["selectEndpoint"], line.endpoint);
+            assert_eq!(
+                state
+                    .controller
+                    .connection
+                    .read()
+                    .as_ref()
+                    .unwrap()
+                    .endpoint,
+                line.endpoint
+            );
+
+            // Connecting to this same controller keeps its attachment.
+            input["previousTarget"] = json!({"owner":"session","endpoint":line.endpoint});
+            input["sessions"] = json!({"attachments":{line.endpoint.clone():"same"}});
+            let again = stage_attempt(&state, input.clone());
+            let accepted = accept(
+                &state,
+                json!({"attemptId":again,"selectionId":"old","sessions":input["sessions"]}),
+            )
+            .unwrap();
+            assert_eq!(accepted["outcome"], "connected");
+        }
+    }
+
+    #[test]
+    fn failed_or_replaced_session_cannot_publish_the_next_controller() {
+        // A termination refusal, an unchanged live session, a replacement, and a switch
+        // while Stop is in flight must all leave the previous engineering connection intact.
+        for (ended, current, selection) in [
+            (false, "attached", "old"),
+            (true, "attached", "old"),
+            (true, "replacement", "old"),
+            (true, "", "changed"),
+        ] {
+            let state = ServerState::new();
+            let active = runtime(true);
+            let next = runtime(true);
+            super::super::connect(&state, json!({"endpoint":active.endpoint})).unwrap();
+            let mut input = connect_args(&next.endpoint, "old", "inspector", false);
+            input["previousTarget"] = json!({"owner":"session","endpoint":active.endpoint});
+            input["sessions"] = json!({"attachments":{active.endpoint.clone():"attached"}});
+            let attempt = stage_attempt(&state, input.clone());
+            let first = accept(
+                &state,
+                json!({"attemptId":attempt,"selectionId":"old","sessions":input["sessions"]}),
+            )
+            .unwrap();
+            assert_eq!(first["sessionId"], "attached");
+            let second = accept(
+                &state,
+                json!({"attemptId":attempt,"selectionId":selection,"ended":ended,
+                "sessions":{"attachments":{active.endpoint.clone():current}}}),
+            );
+            assert!(second.is_err());
+            assert_eq!(
+                state
+                    .controller
+                    .connection
+                    .read()
+                    .as_ref()
+                    .unwrap()
+                    .endpoint,
+                active.endpoint
+            );
+        }
     }
 
     #[test]

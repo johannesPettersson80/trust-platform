@@ -17,6 +17,14 @@ pub(crate) enum Origin {
     Online,
 }
 
+/// The previous target's attachment, or its Simulator launch when endpoint is absent.
+#[derive(Debug, Clone)]
+pub(crate) struct PreviousSession {
+    pub(crate) endpoint: Option<String>,
+    pub(crate) id: Option<String>,
+    pub(crate) ending: bool,
+}
+
 /// One authenticated Connect candidate, staged without changing the active connection.
 #[derive(Debug, Clone)]
 pub(crate) struct Attempt {
@@ -28,6 +36,7 @@ pub(crate) struct Attempt {
     pub(crate) project: bool,
     /// The active connection's generation when authentication started.
     pub(crate) previous_id: Option<u64>,
+    pub(crate) previous_session: Option<PreviousSession>,
     /// The authenticated controller. It is not visible to any operator action until accepted.
     pub(crate) connection: Connection,
     pub(crate) label: Option<String>,

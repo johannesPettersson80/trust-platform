@@ -327,7 +327,9 @@ suite("truST sidebar — control surface contract", () => {
 
     const ioPanelSource = loadSource("ioPanel.ts");
     assert.ok(
-      ioPanelSource.includes("normalizeIoState(body)") &&
+      loadSource("runtimeLifecycle.ts").includes("normalizeIoState(event.body)") &&
+        ioPanelSource.includes("runtimeLifecycleService.onDidIoStateChange(") &&
+        !ioPanelSource.includes("onDidReceiveDebugSessionCustomEvent") &&
         !ioPanelSource.includes("payload: body ??"),
       "Live Values must not forward raw stIoState values directly to the webview"
     );

@@ -16,6 +16,7 @@ import * as vscode from "vscode";
 
 import { getTrustConfiguration } from "../../configuration";
 import { controllerModel } from "../../controllerBar";
+import { harness as lifecycleHarness } from "./runtime-lifecycle-observation.test";
 import { projectRequest } from "../../projectRequest";
 import { resolveHmiRunTarget } from "../../hmiBuilder/editor/runTarget";
 import { buildGraph } from "../../networkCanvas/webview/layout";
@@ -716,6 +717,68 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
       undefined,
       "Connect from the inspector never attaches a debug session",
     );
+  });
+
+  test("inspector Connect ends the selected attachment or launch before selecting the new controller", async () => {
+    // Specification 25 §§4.4 and 5.1. A focused third session must survive. No program
+    // request goes to the new controller while the previous target is still attached.
+    for (const owner of ["session", "simulator"]) {
+      const h = lifecycleHarness();
+      try {
+        const endpoint = "tcp://127.0.0.1:9";
+        const selected = owner === "session" ? endpoint : SIMULATOR_RUNTIME_ID;
+        await setSelectedRuntimeId(selected);
+        const previous = owner === "session" ? h.attach("original", endpoint) : h.start("launch");
+        const unrelated = h.attach("other", "tcp://127.0.0.1:10");
+        await h.idle();
+        const calls: string[] = [];
+        h.debug.stopDebugging = async (session: typeof previous) => {
+          assert.strictEqual(session, previous);
+          assert.strictEqual(getSelectedRuntimeId(), selected);
+          calls.push("ended");
+          h.end(session);
+        };
+        h.service.useOnlineEndpoint = async (address: string) => {
+          assert.strictEqual(address, fake.endpoint);
+          calls.push("settings");
+        };
+        const before = fake.requests.length;
+        const result = await h.service.connectController({
+          origin: "inspector", selectionId: selected, endpoint: fake.endpoint,
+          previousTarget: {owner, endpoint}, authToken: TOKEN, targetLabel: "Cpu",
+        });
+        assert.ok(result.ok, JSON.stringify(result));
+        assert.deepStrictEqual(calls, ["ended", "settings"]);
+        assert.strictEqual(getSelectedRuntimeId(), fake.endpoint);
+        assert.strictEqual(h.service.getStructuredTextSession(), unrelated);
+        assert.ok(!fake.requests.slice(before).some((kind) => kind === "shutdown" || kind === "restart"));
+        await projectRequest("trust-lsp.runTargets", { action: "controllerDisconnect", endpoint: fake.endpoint });
+      } finally { h.dispose(); }
+    }
+  });
+
+  test("inspector Connect with a rejected session end leaves the old target selected", async () => {
+    const h = lifecycleHarness();
+    try {
+      const endpoint = "tcp://127.0.0.1:9";
+      await setSelectedRuntimeId(endpoint);
+      const old = h.attach("attached", endpoint);
+      await h.idle();
+      let settings = false;
+      h.service.useOnlineEndpoint = async () => { settings = true; };
+      h.service.stopSessionById = async (id: string) => {
+        assert.strictEqual(id, old.id);
+        return {ok:false, failure:{kind:"stale_runtime",message:"still attached"}};
+      };
+      const reply = await h.service.connectController({
+        origin: "inspector", selectionId: endpoint, endpoint: fake.endpoint,
+        previousTarget: {owner:"session", endpoint}, authToken: TOKEN, targetLabel: "Cpu",
+      });
+      assert.strictEqual(reply.ok, false);
+      assert.strictEqual(settings, false);
+      assert.strictEqual(getSelectedRuntimeId(), endpoint);
+      assert.strictEqual(h.service.getStructuredTextSession(), old);
+    } finally { h.dispose(); }
   });
 
   test("a delayed inspector Connect cannot reclaim the selection after the user switches targets", async () => {

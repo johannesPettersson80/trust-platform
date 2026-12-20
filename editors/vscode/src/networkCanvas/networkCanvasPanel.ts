@@ -974,7 +974,8 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
         const result = await runtimeLifecycleService.connectRemote(
           endpoint,
           label,
-          workspaceConfigResource()
+          workspaceConfigResource(),
+          drawnController?.target
         );
         lastFailure = result.ok ? undefined : result.failure;
       }

@@ -909,7 +909,10 @@ README that passes fails the check until it is taken off the list.
   other protocol commentary.
 - Ending Debug drops the debugger's values and reads the selected controller
   through its window connection. Changing editor focus does not change the
-  target. Losing the connection clears stale values, capabilities, operation
+  target. A debug session for another PLC cannot supply the connected
+  controller's values or receive its writes, forces or releases. Ignore
+  delayed I/O events from the previous session.
+  Losing the connection clears stale values, capabilities, operation
   banners and Connected state. A status message
   changes the runtime header only when the host says the session was lost
   without a runtime status to send, as when the active debug session becomes
@@ -1049,6 +1052,13 @@ README that passes fails the check until it is taken off the list.
   still matches the window before accepting the connection. A stale reply
   leaves the current connection and settings alone. The extension forwards
   the two selections and applies only the effects Rust returns.
+  When Connect changes targets, authenticate first and then end the
+  previous target's Simulator launch or attached debugger by its exact
+  session ID, as for a change in the Target picker. The previous external
+  PLC program keeps its state. Publish the new connection and settings only
+  after the session ends and Rust rechecks the selection. If termination
+  fails or a replacement session appears, leave the new target disconnected.
+  An unrelated session never substitutes for the previous one.
   Connect never attaches a debugger. The runtime can report
   debugging disabled and still provide program control and Live Values.
   Only a successful Connect points the runtime

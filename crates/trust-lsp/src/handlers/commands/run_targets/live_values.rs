@@ -130,18 +130,24 @@ pub(super) fn answer(state: &ServerState, action: &str, argument: Value) -> Resu
         return Ok(speed(&args, &Network));
     }
     let mut args: LiveArgs = decode(argument)?;
-    // Without a session, the window's connection to the target is read with its own token, the
-    // one whose role Live Values' writes have (§4.1).
-    if args.session.is_none()
-        && let Some((endpoint, token)) = window_connection(
-            state,
-            args.runtime_mode.as_deref(),
-            args.endpoint.as_deref(),
-            args.project_endpoint.as_deref(),
-        )
-    {
-        args.window = Some(endpoint);
-        args.auth_token = token;
+    // The window's connection to the selected online target wins over a focused session that is
+    // not an attach for that exact endpoint: Live Values reads and writes over the connection
+    // with its own token, the one whose role its writes have (§4.1, §4.4).
+    if let Some((endpoint, token)) = window_connection(
+        state,
+        args.runtime_mode.as_deref(),
+        args.endpoint.as_deref(),
+        args.project_endpoint.as_deref(),
+    ) {
+        let matching_attach = args.session.as_ref().is_some_and(|session| {
+            session.request.as_deref() == Some("attach")
+                && session.endpoint.as_deref().map(str::trim) == Some(endpoint.as_str())
+        });
+        if !matching_attach {
+            args.session = None;
+            args.window = Some(endpoint);
+            args.auth_token = token;
+        }
     }
     args.names = with_saved_names(&args.endpoint_labels, &state.devices.runtime_names());
     args.project_label = project_name(
