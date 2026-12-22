@@ -186,3 +186,79 @@ END_PROGRAM
         ],
     );
 }
+
+/// `code` is 4, which `Codes.Errors.BLOCKED` is and `Others.BLOCKED`, 5, is not, so the third label
+/// is chosen; a `BOOL` constant is a label of a `BOOL` too, alone and with its namespace, and a
+/// constant without an initial value is 0; in parentheses each is the same, and -4 is the negated 4.
+/// Catches a constant with its namespaces in front, in parentheses or negated that is refused as a
+/// label (specification 06 §6 rule 2), and one read as another namespace's constant of the name.
+#[test]
+fn a_constant_with_its_namespaces_in_front_is_a_case_label() {
+    let source = "
+VAR_GLOBAL CONSTANT
+    IS_OPEN : BOOL := FALSE;
+END_VAR
+
+NAMESPACE Codes
+NAMESPACE Errors
+VAR_GLOBAL CONSTANT
+    OK : DINT := 0;
+    BLOCKED : DINT := 4;
+    READY : BOOL := TRUE;
+    NOTHING : DINT;
+END_VAR
+END_NAMESPACE
+END_NAMESPACE
+
+NAMESPACE Others
+VAR_GLOBAL CONSTANT
+    BLOCKED : DINT := 5;
+END_VAR
+END_NAMESPACE
+
+PROGRAM Main
+VAR
+    code : DINT := 4;
+    ready : BOOL := TRUE;
+    rest : DINT;
+    found : DINT;
+    flag : DINT;
+    nothing : DINT;
+    bracketed : DINT;
+    negated : DINT;
+END_VAR
+CASE code OF
+    Codes.Errors.OK: found := 1;
+    Others.BLOCKED: found := 2;
+    Codes.Errors.BLOCKED: found := 3;
+END_CASE;
+CASE ready OF
+    IS_OPEN: flag := 1;
+    Codes.Errors.READY: flag := 2;
+END_CASE;
+CASE rest OF
+    Codes.Errors.BLOCKED: nothing := 1;
+    Codes.Errors.NOTHING: nothing := 2;
+END_CASE;
+CASE ready OF
+    (IS_OPEN): bracketed := 1;
+    (Codes.Errors.READY): bracketed := 2;
+END_CASE;
+CASE -code OF
+    (Codes.Errors.NOTHING): negated := 1;
+    -Codes.Errors.BLOCKED: negated := 2;
+END_CASE;
+END_PROGRAM
+";
+    assert_after_one_scan(
+        source,
+        "case_labels",
+        &[
+            ("FOUND", 3),
+            ("FLAG", 2),
+            ("NOTHING", 2),
+            ("BRACKETED", 2),
+            ("NEGATED", 2),
+        ],
+    );
+}

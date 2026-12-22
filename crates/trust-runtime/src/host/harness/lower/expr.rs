@@ -67,6 +67,7 @@ pub(crate) mod literal_text {
 }
 
 include!("expr/lowering.rs");
+include!("expr/bit_operands.rs");
 include!("expr/literals.rs");
 include!("expr/integer_literals.rs");
 include!("expr/aggregate_initializers.rs");

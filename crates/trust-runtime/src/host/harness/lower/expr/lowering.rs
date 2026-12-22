@@ -94,9 +94,14 @@ pub(in crate::harness) fn lower_expr_with_context(
             {
                 return Ok(literal);
             }
+            let operand_type = if matches!(op, UnaryOp::Not) {
+                bit_operand_context(node, expected_type, ctx)?
+            } else {
+                expected_type
+            };
             Ok(Expr::Unary {
                 op,
-                expr: Box::new(lower_expr_with_context(&expr, ctx, expected_type)?),
+                expr: Box::new(lower_expr_with_context(&expr, ctx, operand_type)?),
             })
         }
         SyntaxKind::BinaryExpr => {
@@ -221,12 +226,15 @@ fn binary_operand_context(
         | BinaryOp::Mul
         | BinaryOp::Div
         | BinaryOp::Mod
-        | BinaryOp::Pow
-        | BinaryOp::And
+        | BinaryOp::Pow => Ok(expected_type.or(lower_expression_type(node, ctx)?)),
+        BinaryOp::And
         | BinaryOp::Or
         | BinaryOp::AndThen
         | BinaryOp::OrElse
-        | BinaryOp::Xor => Ok(expected_type.or(lower_expression_type(node, ctx)?)),
+        | BinaryOp::Xor => match bit_operand_context(node, expected_type, ctx)? {
+            Some(context) => Ok(Some(context)),
+            None => lower_expression_type(node, ctx),
+        },
         BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
             let operands = direct_expr_children(node);
             if operands.len() != 2 {

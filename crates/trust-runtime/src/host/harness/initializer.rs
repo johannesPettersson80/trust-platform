@@ -4,7 +4,7 @@ use trust_hir::{Type, TypeId};
 use crate::error::RuntimeError;
 use crate::memory::{InstanceId, VariableStorage};
 use crate::program_model::{Expr, InitializerCatalog};
-use crate::stdlib::StandardLibrary;
+use crate::stdlib::{conversions::ConversionProfile, integer_bits, StandardLibrary};
 use crate::value::{ArrayValue, DateTimeProfile, StructValue, Value};
 
 mod defaults;
@@ -121,6 +121,21 @@ pub(crate) fn default_value_for_type_id(
     materialize_default_value(&ctx, type_id, 0)
 }
 
+/// The scalar `value` as a program of the CODESYS profile stores it in a variable of the type
+/// `type_id`, where a bit string goes into an integer and an integer into a bit string by its bits
+/// (`integer_bits::stored_as`); any other value as it is.
+pub(crate) fn stored_by_bits(
+    value: Value,
+    type_id: TypeId,
+    registry: &TypeRegistry,
+    profile: &DateTimeProfile,
+) -> Value {
+    crate::value::default_value_for_type_id(type_id, registry, profile)
+        .ok()
+        .and_then(|target| integer_bits::stored_as(&value, &target))
+        .unwrap_or(value)
+}
+
 pub(crate) fn coerce_evaluated_initializer_value(
     value: Value,
     type_id: TypeId,
@@ -156,13 +171,20 @@ pub(super) fn coerce_initializer_value(
         Type::Union { variants, .. } => {
             coerce_union_initializer(ctx, value, type_id, variants, depth + 1)
         }
-        _ => crate::harness::coerce_initializer_value_to_type(
-            value,
-            type_id,
-            ctx.registry,
-            ctx.profile,
-        )
-        .map_err(|_| RuntimeError::TypeMismatch),
+        _ => {
+            let value = if ctx.stdlib.conversion_profile() == ConversionProfile::Codesys {
+                stored_by_bits(value, type_id, ctx.registry, ctx.profile)
+            } else {
+                value
+            };
+            crate::harness::coerce_initializer_value_to_type(
+                value,
+                type_id,
+                ctx.registry,
+                ctx.profile,
+            )
+            .map_err(|_| RuntimeError::TypeMismatch)
+        }
     }
 }
 

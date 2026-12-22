@@ -894,9 +894,18 @@ fn types(source: &mut String, model: &Model<'_>) {
                 structure(source, &info.rust, &fields, info.size, assign);
             }
             // A `STRUCT OVERLAP` is its byte backing, which the views of its members read and write
-            // (specification 44 §6.2).
+            // (specification 44 §6.2), after an array of no elements that gives it its alignment.
             Kind::Overlap { .. } => {
-                let fields = [("B".to_string(), format!("[Cell<u8>; {}]", info.size), 0)];
+                let aligned = match info.align {
+                    1 => "u8",
+                    2 => "u16",
+                    4 => "u32",
+                    _ => "u64",
+                };
+                let fields = [
+                    ("ALIGNED".to_string(), format!("[Cell<{aligned}>; 0]"), 0),
+                    ("B".to_string(), format!("[Cell<u8>; {}]", info.size), 0),
+                ];
                 structure(source, &info.rust, &fields, info.size, true);
             }
             Kind::StdFb(_) => {

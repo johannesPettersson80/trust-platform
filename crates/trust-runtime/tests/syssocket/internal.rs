@@ -12,6 +12,36 @@ use super::{calls, entry, err, free_port, Call, Plc, FIONREAD, LOOPBACK};
 /// The program of these tests: it calls one function of the layer on slot 1 of a kind the test names.
 const INTERNAL: &str = include_str!("internal.st");
 
+/// A program that gives the layer two writes of slot 1's block, the first with a send that failed
+/// on a connection that is still open, and then sends 4 bytes twice.
+const FAILED_SEND: &str = r#"
+USING Comm;
+
+PROGRAM Main
+VAR
+    ran : BOOL;
+    h : RTS_IEC_HANDLE;
+    res : RTS_IEC_RESULT;
+    text : ARRAY[0..3] OF BYTE;
+    i : INT;
+    gots : ARRAY[0..1] OF DINT;
+    codes : ARRAY[0..1] OF UDINT;
+END_VAR
+    IF NOT ran THEN
+        ran := TRUE;
+        h := SysSockCreate(SOCKET_AF_INET, SOCKET_STREAM, 0, ADR(res));
+        SysSocket.TakeStream(n := 1, connected := TRUE, received := 0, busy := FALSE,
+            state := LinkState#Connected, result := Errors.ERR_SOCK_TIMEDOUT);
+        SysSocket.TakeStream(n := 1, connected := TRUE, received := 0, busy := FALSE,
+            state := LinkState#Connected, result := Errors.ERR_OK);
+        FOR i := 0 TO 1 DO
+            gots[i] := __XINT_TO_DINT(SysSockSend(h, ADR(text), 4, SOCKET_MSG_DONTWAIT, ADR(res)));
+            codes[i] := res;
+        END_FOR;
+    END_IF;
+END_PROGRAM
+"#;
+
 /// The functions of the layer that do something by the kind of the slot, by the number the test gives
 /// `cmd` and by the name they give in their words.
 #[derive(Clone, Copy, PartialEq)]
@@ -233,4 +263,22 @@ fn a_listener_on_a_slot_whose_block_was_written_before_is_no_internal_error() {
     );
     assert_eq!(plc.text("SysSocket.Info[1].LastError"), "");
     assert_eq!(plc.udint("SysSocket.Info[1].Refusals"), 0);
+}
+
+/// Catches a failed send that no call answers, so that a program goes on as if its bytes had gone
+/// (§14 items 2 and 11, D6): a block shows for one write that a send failed while its connection is
+/// still open, as it does when the scan falls between the send's failure and the connection's end.
+/// The next `SysSockSend` answers 0 with that failure, `ERR_SOCK_TIMEDOUT` (16#20A), and the one
+/// after it is taken.
+#[test]
+fn a_send_that_failed_on_an_open_connection_is_answered_once() {
+    let mut plc = Plc::with_program(FAILED_SEND, &[], &[]);
+    plc.scan();
+    let answers: [(u32, i32); 2] = std::array::from_fn(|index| {
+        (
+            plc.udint(&format!("Main.codes[{index}]")),
+            plc.dint(&format!("Main.gots[{index}]")),
+        )
+    });
+    assert_eq!(answers, [(err::TIMEDOUT, 0), (err::OK, 4)]);
 }

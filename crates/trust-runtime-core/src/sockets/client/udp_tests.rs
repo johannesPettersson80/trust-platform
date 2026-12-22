@@ -102,6 +102,35 @@ fn a_failed_opening_and_an_error_of_the_socket_show_failed() {
     );
 }
 
+/// §4 item 2, which §6 item 2 follows: a socket that ended by an error of the operating system opened
+/// again before the next write. The write shows the end, and the datagram that the program asked for
+/// meanwhile ends with its cause; the write after it shows the socket open. Catches a socket whose
+/// error the program never sees, and a datagram that is lost without one.
+#[test]
+fn an_error_of_the_socket_shows_before_the_socket_that_opened_again() {
+    let mut socket = open();
+    assert!(socket.write(&inputs(1, true, "", 5005, 0, 0), 0).connected);
+    let reason = Failure::other("receive on every interface, port 5005", "Out of memory");
+    socket.note(Event::Ended(reason, Carried::default()));
+    socket.note(Event::Opened(LOCAL));
+    let asked = inputs(2, true, "", 5005, 1, 10);
+    assert_eq!(
+        socket.take_request(&asked, || Ok(10)),
+        Some(Request::Settled)
+    );
+    let shown = socket.write(&asked, 0);
+    assert_eq!(
+        (shown.connected, shown.error_id, shown.state),
+        (false, Cause::Other, LinkState::Failed)
+    );
+    assert_eq!((shown.busy, shown.done), (false, false));
+    let shown = socket.write(&inputs(3, true, "", 5005, 1, 10), 0);
+    assert_eq!(
+        (shown.connected, shown.error_id, shown.state),
+        (true, Cause::None, LinkState::Connected)
+    );
+}
+
 /// Catches a socket that checks a send's size before the checks of §4 item 4, that lets a
 /// datagram larger than 65,507 bytes through, or refuses one of exactly 65,507 (§6 item 3, §7).
 #[test]

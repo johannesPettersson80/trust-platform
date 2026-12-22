@@ -381,6 +381,43 @@ mod tests {
         );
     }
 
+    /// Two bit strings of different widths join in the wider type (specification 05 §4.3):
+    /// 16#F00F AND 16#FF is 16#000F, 16#F000 OR 16#FFFF_0000 is 16#FFFF_F000. Catches the pair
+    /// refused, a result cut to the narrower width, and an integer taken as a bit string, which only
+    /// the CODESYS profile does, by a rule of its own.
+    #[test]
+    fn bit_operators_join_bit_strings_of_two_widths_in_the_wider() {
+        let profile = DateTimeProfile::default();
+        for (op, left, right, expected) in [
+            (
+                BinaryOp::And,
+                Value::Word(0xF00F),
+                Value::Byte(0xFF),
+                Ok(Value::Word(0x000F)),
+            ),
+            (
+                BinaryOp::Or,
+                Value::Word(0xF000),
+                Value::DWord(0xFFFF_0000),
+                Ok(Value::DWord(0xFFFF_F000)),
+            ),
+            (
+                BinaryOp::Xor,
+                Value::Byte(1),
+                Value::LWord(0x8000_0000_0000_0001),
+                Ok(Value::LWord(0x8000_0000_0000_0000)),
+            ),
+            (
+                BinaryOp::Or,
+                Value::Word(1),
+                Value::UDInt(2),
+                Err(RuntimeError::TypeMismatch),
+            ),
+        ] {
+            assert_eq!(apply_binary(op, left, right, &profile), expected, "{op:?}");
+        }
+    }
+
     #[test]
     fn non_numeric_comparisons_preserve_runtime_contract() {
         let profile = DateTimeProfile::default();

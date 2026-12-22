@@ -168,6 +168,14 @@ impl<'a> TypeChecker<'a> {
                 result
             }
             SyntaxKind::FieldExpr => {
+                // A constant with its namespaces in front.
+                if let Some(value) = self
+                    .resolve_ref()
+                    .resolve_namespace_qualified_symbol(node)
+                    .and_then(|constant| self.symbols.const_symbol_value(constant))
+                {
+                    return Ok(value);
+                }
                 // CODESYS qualified enum member access (`EnumType.Member`,
                 // optionally namespace-qualified): evaluates to the member's
                 // integer value.
@@ -219,6 +227,11 @@ impl<'a> TypeChecker<'a> {
                 let lhs = self.try_eval_const_int_expr_inner(&children[0], guard)?;
                 let rhs =
                     self.try_eval_const_int_expr_inner(&children[children.len() - 1], guard)?;
+                if self.symbols.dialect().is_codesys()
+                    && let Some(value) = super::constant_bits(node, lhs, rhs)
+                {
+                    return Ok(value);
+                }
                 match int_binary_op_from_node(node).ok_or(ConstEvalError::NotConstant)? {
                     IntBinaryOp::Add => lhs.checked_add(rhs).ok_or(ConstEvalError::IntegerOverflow),
                     IntBinaryOp::Sub => lhs.checked_sub(rhs).ok_or(ConstEvalError::IntegerOverflow),

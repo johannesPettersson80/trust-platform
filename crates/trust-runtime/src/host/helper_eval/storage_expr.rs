@@ -9,9 +9,7 @@ use indexmap::IndexMap;
 
 use crate::error::RuntimeError;
 use crate::memory::{InstanceId, VariableStorage};
-use crate::program_model::{
-    apply_binary, apply_unary, ArgValue, BinaryOp, CallArg, Expr, SizeOfTarget,
-};
+use crate::program_model::{apply_unary, ArgValue, BinaryOp, CallArg, Expr, SizeOfTarget, UnaryOp};
 use crate::stdlib::conversions::ConversionProfile;
 use crate::stdlib::{conversions, StandardLibrary, StdParams};
 use crate::value::{
@@ -20,6 +18,7 @@ use crate::value::{
     DateTimeProfile, PartialAccessError, RefSegment, SizeOfError, StructValue, Value, ValueRef,
 };
 
+use super::integer_operands::{apply_operator, integer_bits_of};
 use super::storage_lvalue::read_storage_lvalue_with_types;
 
 pub(super) fn eval_storage_expr_with_types(
@@ -83,6 +82,12 @@ pub(super) fn eval_storage_expr_with_types(
                 stdlib,
                 expr,
             )?;
+            if *op == UnaryOp::Not
+                && let Some(complement) =
+                    integer_bits_of(registry, "NOT", std::slice::from_ref(&value))
+            {
+                return complement;
+            }
             apply_unary(*op, value)
         }
         Expr::Binary { op, left, right } => {
@@ -106,7 +111,7 @@ pub(super) fn eval_storage_expr_with_types(
                     stdlib,
                     right,
                 )?;
-                return apply_binary(*op, left_value, right_value, profile);
+                return apply_operator(registry, *op, left_value, right_value, profile);
             }
             if matches!(op, BinaryOp::Or | BinaryOp::OrElse) {
                 let left_value = eval_storage_expr_with_types(
@@ -128,7 +133,7 @@ pub(super) fn eval_storage_expr_with_types(
                     stdlib,
                     right,
                 )?;
-                return apply_binary(*op, left_value, right_value, profile);
+                return apply_operator(registry, *op, left_value, right_value, profile);
             }
             let left_value = eval_storage_expr_with_types(
                 storage,
@@ -146,7 +151,7 @@ pub(super) fn eval_storage_expr_with_types(
                 stdlib,
                 right,
             )?;
-            apply_binary(*op, left_value, right_value, profile)
+            apply_operator(registry, *op, left_value, right_value, profile)
         }
         Expr::Index { target, indices } => {
             let target_value = eval_storage_expr_with_types(
@@ -504,6 +509,9 @@ fn eval_call(
         } else {
             eval_positional_args(storage, registry, profile, current_instance, stdlib, args)?
         };
+        if let Some(result) = integer_bits_of(registry, key.as_str(), &values) {
+            return result;
+        }
         return (entry.func)(&values);
     }
 

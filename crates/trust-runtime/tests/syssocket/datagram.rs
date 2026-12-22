@@ -96,6 +96,45 @@ fn a_datagram_socket_binds_takes_one_datagram_a_call_with_its_sender_and_sends_o
     });
 }
 
+/// Catches a second datagram of a scan that takes the place of the first, which then never leaves,
+/// or that says it was sent (§14 item 7: a scan sends one datagram): two calls of `SysSockSendTo`
+/// of `abc` in one scan answer `ERR_OK` with 3 and `ERR_SOCK_WOULDBLOCK` with 0; the test's socket
+/// gets one datagram. A call of a later scan is taken again, and the socket gets a second one.
+#[test]
+fn a_scan_sends_one_datagram_and_refuses_the_second() {
+    let (socket, port) = peer();
+    let mut plc = Plc::new(&[entry(port)], &[]);
+    assert_eq!(plc.create(0, 2), (err::OK, 0));
+    plc.non_blocking(0);
+    plc.load("abc");
+    plc.address(LOOPBACK, port);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let mut answers = plc.twice(Call::SendToTwice);
+    while answers[0].0 == err::WOULDBLOCK {
+        assert!(
+            std::time::Instant::now() < until,
+            "the socket opens within 10 s"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        answers = plc.twice(Call::SendToTwice);
+    }
+    assert_eq!(answers, [(err::OK, 3), (err::WOULDBLOCK, 0)]);
+    let mut buffer = [0u8; 64];
+    plc.idle(2);
+    let (count, _) = socket.recv_from(&mut buffer).expect("the first datagram");
+    assert_eq!(&buffer[..count], b"abc");
+    socket
+        .set_nonblocking(true)
+        .expect("a look without waiting");
+    assert!(socket.recv_from(&mut buffer).is_err(), "and no second one");
+
+    assert_eq!(plc.call_until_ready(Call::SendTo), (err::OK, 3), "again");
+    plc.idle(2);
+    socket.set_nonblocking(false).expect("a read that waits");
+    let (count, _) = socket.recv_from(&mut buffer).expect("another datagram");
+    assert_eq!(&buffer[..count], b"abc");
+}
+
 /// What a socket made a send of: whether the runtime refused it, and its cause and text, as the
 /// block that sent it shows them once the send is over.
 #[derive(Debug, PartialEq, Eq)]
@@ -137,9 +176,10 @@ fn send_by_block(plc: &mut Plc, host: &str, port: u16) -> Outcome {
     outcome(plc, "u")
 }
 
-/// A send through `SysSockSendTo` of 3 bytes to `ip` and `port`, which runs `SysSockRecvFrom` once a
-/// scan until the send is over. Gives the code that call answered, which is the one that reports a
-/// refusal, and what the socket's block shows.
+/// A send through `SysSockSendTo` of 3 bytes to `ip` and `port`, with `SysSockRecvFrom` called once
+/// a scan after it until a write shows the send over, done or refused (item 2). Gives the code that
+/// the last of these calls answered, `ERR_SOCK_WOULDBLOCK` unless it reported a refusal, and what the
+/// socket's block showed of the send.
 fn send_by_sendto(plc: &mut Plc, ip: u32, port: u16) -> (u32, Outcome) {
     plc.address(ip, port);
     plc.set("slot", Value::Int(0));
@@ -149,21 +189,20 @@ fn send_by_sendto(plc: &mut Plc, ip: u32, port: u16) -> (u32, Outcome) {
         (err::OK, 3),
         "the send is taken"
     );
-    let until = std::time::Instant::now() + Duration::from_secs(10);
-    let mut reported = err::WOULDBLOCK;
     plc.set("size", Value::DInt(16));
-    while plc.bool("SysSocket.Info[1].SendPending") {
-        let (code, _) = plc.call(Call::RecvFrom);
-        if code != err::WOULDBLOCK {
-            reported = code;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let reported = plc.call(Call::RecvFrom).0;
+        let shown = outcome(plc, "SysSocket.Udp[1]");
+        if shown.error || plc.bool("SysSocket.Udp[1].Done") {
+            return (reported, shown);
         }
         assert!(
             std::time::Instant::now() < until,
-            "the send is over within 10 s"
+            "the call's send is over within 10 s"
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    (reported, outcome(plc, "SysSocket.Udp[1]"))
 }
 
 /// Catches an address rule of its own in `SysSockSendTo` that decides a destination otherwise than a

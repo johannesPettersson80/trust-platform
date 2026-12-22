@@ -139,16 +139,18 @@ END_VAR
             IF Info[n].Server THEN
                 Srv[n](Enable := Info[n].Enabled, LocalHost := Info[n].BindHost, Port := Info[n].BindPort,
                        KeepAlive := Info[n].KeepAlive, TxLength := length, Send := send,
-                       RxBuffer := Rx[n], TxBuffer := Tx[n]);
+                       SockHold := Info[n].Held, RxBuffer := Rx[n], TxBuffer := Tx[n]);
             ELSE
                 Tcp[n](Enable := Info[n].Enabled, Host := Info[n].PeerHost, Port := Info[n].PeerPort,
-                       Timeout := T#30s, RetryTime := T#24h, KeepAlive := Info[n].KeepAlive,
-                       TxLength := length, Send := send, RxBuffer := Rx[n], TxBuffer := Tx[n]);
+                       Timeout := T#30s, RetryTime := T#36500d, KeepAlive := Info[n].KeepAlive,
+                       TxLength := length, Send := send, SockHold := Info[n].Held,
+                       RxBuffer := Rx[n], TxBuffer := Tx[n]);
             END_IF;
         SlotKind#Datagram:
             Udp[n](Enable := Info[n].Enabled, LocalHost := Info[n].BindHost, LocalPort := Info[n].BindPort,
-                   RetryTime := T#24h, RemoteHost := Info[n].PeerHost, RemotePort := Info[n].PeerPort,
-                   TxLength := length, Send := send, RxBuffer := Rx[n], TxBuffer := Tx[n]);
+                   RetryTime := T#36500d, RemoteHost := Info[n].PeerHost, RemotePort := Info[n].PeerPort,
+                   TxLength := length, Send := send, SockHold := Info[n].Held,
+                   RxBuffer := Rx[n], TxBuffer := Tx[n]);
         SlotKind#Listener:
             (* A listener has no block of its own: the slots that wait for its clients have theirs. *)
             Invoke := TRUE;
@@ -159,12 +161,10 @@ END_VAR
 END_FUNCTION
 
 (* Calls the slot's block, so that the runtime writes it before the next scan. A block that was never
-   switched on is left alone, and so is a switched-on socket whose hold has no room for what the
-   next write would bring: the runtime then keeps what comes (§4 item 2, §6 item 2), and the layer
-   loses none of it. A send must call the block, and so must a datagram socket's send in
-   progress, which only the next write shows to be over; a datagram that write brings to a full
-   queue is dropped (Enqueue). A send is called after a call without Send, so that the block sees
-   the rising edge. *)
+   switched on is left alone. While the socket's hold has no room for what a write would bring,
+   SockHold keeps that in the runtime, and the layer loses none of it (§14 item 2). A send, of the
+   first length bytes of Tx, is called after a call without Send, so that the block sees the rising
+   edge; the runtime takes what a scan's sends asked for as one, the last. *)
 FUNCTION Drive : BOOL
 VAR_INPUT
     n : INT;
@@ -175,17 +175,38 @@ END_VAR
     IF NOT Info[n].Enabled AND NOT Info[n].Used THEN
         RETURN;
     END_IF;
-    IF Info[n].Enabled AND NOT send AND NOT Room(n) THEN
-        IF Info[n].Kind <> SlotKind#Datagram OR NOT Info[n].SendPending THEN
-            RETURN;
-        END_IF;
-    END_IF;
     Info[n].Used := TRUE;
+    Info[n].Held := Info[n].Enabled AND NOT Room(n);
     Drive := TRUE;
     IF send THEN
         Invoke(n, FALSE, 0);
     END_IF;
     Invoke(n, send, length);
+END_FUNCTION
+
+(* Whether a send finds room (§14 item 7): in Tx behind the bytes of this scan's sends, or, for a
+   datagram, when the scan has sent none, and while the network takes what the block sends. *)
+FUNCTION SendRoom : BOOL
+VAR_INPUT
+    n : INT;
+END_VAR
+    SendRoom := Info[n].Connected AND NOT Info[n].Busy AND Info[n].Placed < BatchSize;
+    IF Info[n].Kind = SlotKind#Datagram AND Info[n].Placed > 0 THEN
+        SendRoom := FALSE;
+    END_IF;
+END_FUNCTION
+
+(* Notes a send that failed while its socket stays open, which the block shows at one write: the next
+   call that sends or receives answers it (§14 item 11, D6). *)
+FUNCTION NoteSendFailure : BOOL
+VAR_INPUT
+    n : INT;
+    code : UDINT;
+END_VAR
+    NoteSendFailure := TRUE;
+    Info[n].SendFailed := TRUE;
+    Info[n].SendFailCode := code;
+    Info[n].PendingError := code;
 END_FUNCTION
 
 (* Moves the batch the block wrote into Rx to the end of the slot's hold. *)
@@ -218,8 +239,8 @@ END_VAR
     Info[n].HoldLen := Info[n].HoldLen + count;
 END_FUNCTION
 
-(* Takes what a stream's block showed at a write: its bytes, whether its send is over, how it
-   failed or ended. *)
+(* Takes what a stream's block showed at a write: its bytes, whether a send failed, how it failed or
+   ended. *)
 FUNCTION TakeStream : BOOL
 VAR_INPUT
     n : INT;
@@ -237,33 +258,28 @@ END_VAR
     Info[n].Busy := busy;
     Info[n].Failing := state = LinkState#Failed;
     Info[n].Result := result;
-    IF connected THEN
+    (* A connection that opened and ended between two writes was never shown connected: its number
+       tells that it was there. *)
+    IF connected OR Info[n].Connection <> 0 THEN
         Info[n].WasConnected := TRUE;
     END_IF;
-    (* A server's client that came and left between two writes was never shown connected: the block
-       shows it listening again, with the error that ended the connection (§5 item 2). *)
-    IF Info[n].Server AND NOT connected AND state = LinkState#Connecting AND result <> Errors.ERR_SOCK_WOULDBLOCK THEN
-        Info[n].WasConnected := TRUE;
+    IF connected AND result <> 0 THEN
+        NoteSendFailure(n, result);
     END_IF;
-    (* A send is over once the block is not busy: it failed when the connection stands and the
-       block shows an error. *)
-    IF Info[n].SendPending AND NOT busy THEN
-        Info[n].SendPending := FALSE;
-        IF connected AND result <> 0 THEN
-            Info[n].SendFailed := TRUE;
-            Info[n].SendFailCode := result;
-            Info[n].PendingError := result;
+    IF Info[n].WasConnected AND NOT connected THEN
+        IF NOT Info[n].Gone THEN
+            Info[n].Gone := TRUE;
+            IF result = 0 OR result = Errors.ERR_SOCK_WOULDBLOCK OR result = Errors.ERR_SOCK_NOTCONNECTED THEN
+                Info[n].EndCode := Errors.ERR_SOCK_CLOSED;
+            ELSE
+                Info[n].EndCode := result;
+            END_IF;
         END_IF;
-    END_IF;
-    (* The connection ended, and no byte of it is left to write. *)
-    IF Info[n].WasConnected AND NOT connected AND received = 0 AND NOT Info[n].Ended THEN
-        Info[n].Ended := TRUE;
-        IF result = 0 OR result = Errors.ERR_SOCK_WOULDBLOCK OR result = Errors.ERR_SOCK_NOTCONNECTED THEN
-            Info[n].EndCode := Errors.ERR_SOCK_CLOSED;
-        ELSE
-            Info[n].EndCode := result;
+        (* A write that could have brought bytes brought none: none is left. *)
+        IF received = 0 AND NOT Info[n].Held THEN
+            Info[n].Ended := TRUE;
+            Info[n].Enabled := FALSE;
         END_IF;
-        Info[n].Enabled := FALSE;
     END_IF;
     (* The attempt to connect failed. *)
     IF NOT Info[n].WasConnected AND Info[n].Connecting AND Info[n].Failing AND NOT Info[n].Failed THEN
@@ -271,13 +287,16 @@ END_VAR
         Info[n].FailCode := result;
         Info[n].PendingError := result;
         Info[n].Enabled := FALSE;
+        IF result = Errors.ERR_SOCK_HOSTNOTFOUND THEN
+            NoteUnknown(Info[n].PeerHost);
+        END_IF;
     END_IF;
 END_FUNCTION
 
 (* Puts the datagram that the block wrote last, whose bytes are in Rx, at the end of the slot's
-   queue: its bytes at the end of the hold, its record in the next place of the ring. A datagram that
-   the queue has no place for is dropped, as an operating system drops one when a socket's receive
-   buffer is full; the datagrams it holds stay as they are. *)
+   queue: its bytes at the end of the hold, its record in the next place of the ring. SockHold keeps a
+   datagram that the queue has no place for in the runtime (Drive), so none comes here; one that did
+   would be dropped, and the datagrams in the queue stay as they are. *)
 FUNCTION Enqueue : BOOL
 VAR_INPUT
     n : INT;
@@ -321,8 +340,8 @@ END_VAR
     Dequeue := TRUE;
 END_FUNCTION
 
-(* Takes what a datagram socket's block showed at a write: the datagram, whether its send is
-   over, and whether it could be opened. *)
+(* Takes what a datagram socket's block showed at a write: the datagram, whether a send failed, and
+   whether the socket could be opened. *)
 FUNCTION TakeDatagram : BOOL
 VAR_INPUT
     n : INT;
@@ -335,13 +354,8 @@ END_VAR
     Info[n].Busy := Udp[n].Busy;
     Info[n].Failing := Udp[n].State = LinkState#Failed;
     Info[n].Result := Udp[n].SockResult;
-    IF Info[n].SendPending AND NOT Udp[n].Busy THEN
-        Info[n].SendPending := FALSE;
-        IF Udp[n].Ready AND Udp[n].SockResult <> 0 THEN
-            Info[n].SendFailed := TRUE;
-            Info[n].SendFailCode := Udp[n].SockResult;
-            Info[n].PendingError := Udp[n].SockResult;
-        END_IF;
+    IF Udp[n].Ready AND Udp[n].SockResult <> 0 THEN
+        NoteSendFailure(n, Udp[n].SockResult);
     END_IF;
     IF Info[n].Failing AND NOT Udp[n].Ready AND NOT Info[n].Failed THEN
         Info[n].Failed := TRUE;
@@ -365,17 +379,25 @@ END_VAR
         RETURN;
     END_IF;
     Info[n].Seen := wrote;
+    Info[n].Placed := 0;
     Intake := TRUE;
     CASE Info[n].Kind OF
         SlotKind#Stream, SlotKind#Waiting:
             IF Info[n].Server THEN
-                (* The block shows no client once its client has left, so the address is kept. *)
+                (* The block shows no address once its client has left, and no number once it is
+                   switched off, so the slot keeps them. *)
                 IF Srv[n].ClientPort <> 0 THEN
                     Info[n].ClientHost := Srv[n].ClientHost;
                     Info[n].ClientPort := Srv[n].ClientPort;
                 END_IF;
+                IF Srv[n].SockConnection <> 0 THEN
+                    Info[n].Connection := Srv[n].SockConnection;
+                END_IF;
                 TakeStream(n, Srv[n].Connected, Srv[n].Received, Srv[n].Busy, Srv[n].State, Srv[n].SockResult);
             ELSE
+                IF Tcp[n].SockConnection <> 0 THEN
+                    Info[n].Connection := Tcp[n].SockConnection;
+                END_IF;
                 TakeStream(n, Tcp[n].Connected, Tcp[n].Received, Tcp[n].Busy, Tcp[n].State, Tcp[n].SockResult);
             END_IF;
         SlotKind#Datagram:
@@ -418,15 +440,45 @@ END_VAR
     Info[n].Refusals := refusals;
 END_FUNCTION
 
-(* A slot for a new socket: one that is free, or one closed whose block has been written since. *)
+(* Whether a closed slot's block shows it switched off: the runtime has closed its connection or its
+   socket. *)
+FUNCTION SwitchedOff : BOOL
+VAR_INPUT
+    n : INT;
+END_VAR
+    SwitchedOff := FALSE;
+    CASE Info[n].Kind OF
+        SlotKind#Stream, SlotKind#Waiting:
+            IF Info[n].Server THEN
+                SwitchedOff := Srv[n].State = LinkState#Disabled;
+            ELSE
+                SwitchedOff := Tcp[n].State = LinkState#Disabled;
+            END_IF;
+        SlotKind#Datagram:
+            SwitchedOff := Udp[n].State = LinkState#Disabled;
+        SlotKind#Listener:
+            (* A listener has no block of its own. *)
+            SwitchedOff := TRUE;
+    ELSE
+        Impossible(n, 'SwitchedOff');
+    END_CASE;
+END_FUNCTION
+
+(* A slot for a new socket: one that is free, or a closed one whose block shows it switched off. A
+   closed slot whose block does not yet, as its last bytes are on their way (§14 item 2), is called
+   again, so that the runtime writes it. *)
 FUNCTION FindFree : INT
 VAR
     i : INT;
 END_VAR
     FindFree := 0;
     FOR i := 1 TO SlotCount DO
-        IF Info[i].Closing AND Writes(i) <> Info[i].Seen THEN
-            FreeSlot(i);
+        IF Info[i].Closing THEN
+            IF SwitchedOff(i) THEN
+                FreeSlot(i);
+            ELSE
+                Drive(i, FALSE, 0);
+            END_IF;
         END_IF;
         IF Info[i].Kind = SlotKind#Free THEN
             FindFree := i;
@@ -435,7 +487,7 @@ END_VAR
     END_FOR;
 END_FUNCTION
 
-(* Switches the slot's block off, and frees the slot at once, or when the block has been written
+(* Switches the slot's block off, and frees the slot at once, or when the block shows it switched off
    (§14 item 4, SysSockClose). *)
 FUNCTION Release : BOOL
 VAR_INPUT

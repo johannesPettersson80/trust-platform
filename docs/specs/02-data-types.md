@@ -62,6 +62,13 @@ the implementer-specific choice permitted by IEC 61131-3 Ed.3 §6.4.2, Table 10,
 footnote b. `SIZEOF`, array strides and relative field extents agree on every
 platform; explicit external I/O codecs retain their separately checked encoding.
 
+**`TIME` under a CODESYS `vendor_profile`:** CODESYS's `TIME` counts whole
+milliseconds, so the `TIME`s that such a program measures do too: `TIME()`
+(specification 07 §9) and the timers but the `*_LTIME` forms (specification 08
+§5) read the task time cut to whole milliseconds. Their sums and differences
+with each other and with literals in `ms` stay whole. A product, a quotient and
+the conversion of an `LTIME` keep the part below a millisecond.
+
 ### Strings
 
 | No. | Keyword | Description | Default Value | Bits/Char | Notes |
@@ -639,9 +646,30 @@ END_TYPE
   backing bits. A write through one field is observed through every overlapping
   field according to its declared type and target byte order.
 - An `OVERLAP` structure is aligned to 1: it is held as the bytes of its
-  backing, so it lies at the next byte wherever it is held, as a member of
-  another structure too, and its `SIZEOF` is the end of its last field
-  (specification 29 §1).
+  backing, so `SIZEOF` counts it from the next byte wherever it is held, as a
+  member of another structure too, and its own `SIZEOF` is the end of its last
+  field (specification 29 §1).
+- A field of an `OVERLAP` structure has an address as any variable has: `ADR`,
+  `REF` and `REF=` take it, and a `VAR_IN_OUT` takes the field, so that
+  `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))` works as in CODESYS. A write
+  through it is a write of the field, read through every field that shares its
+  bits. This holds for a field, and for an element of an array in one, that
+  - is a value of an elementary type, an enumeration, a subrange or an `OVERLAP`
+    structure, or an array of such values; and
+  - lies at a multiple of its alignment wherever the structure is held. A
+    running program holds an `OVERLAP` structure at a multiple of the largest
+    power of two, 8 at most, that divides its `SIZEOF` (specification 34
+    MEM-12), and that is the alignment of a field of such a type too; the
+    alignment of any other field is that of specification 29 §1.
+
+  An IPv4 address laid out as a `UDINT`, two `UINT`s and four `BYTE`s over 4
+  bytes meets this for each of its fields. A `UDINT` at `%B2` does not, nor does
+  a `UDINT` at `%B0` of a structure of 5 bytes.
+- The build refuses the address of any other field and says why: a `BOOL` field
+  is one bit of a byte whose other bits are not its own, not every processor
+  reads a value that lies at another address, and a structure without `OVERLAP`
+  lies in the backing in the layout of its `SIZEOF`, which a variable of its
+  type need not have.
 - A field of an `OVERLAP` structure may be a structure, another `OVERLAP`
   structure or an array (IEC 61131-3 Ed.3 §6.4.4.7.1, whose example `Com_data`
   overlaps two structures). It lies in the backing as the bytes of its own
@@ -852,7 +880,8 @@ END_IF;
 - Pointer arithmetic (`p + 1`) is not supported: `p[i]` reaches the elements before and after `p`.
 - These rules hold under every profile: `POINTER TO` is no IEC type, and IEC 61131-3 Ed.3
   §6.4.4.10.3, NOTE 2, leaves reference arithmetic outside the standard, so no valid IEC program
-  changes. Under a CODESYS profile `ADR` of an array also binds a `POINTER TO BYTE` (section 4.4).
+  changes. Under a CODESYS profile a pointer also binds some pointers to another type, such as a
+  `POINTER TO BYTE` the address of an array or a structure (section 4.4).
 - Because `POINTER TO` accepts any supported type reference, the parser accepts
   compositions such as `POINTER TO ARRAY[*] OF BYTE`. This is a syntax
   composition rule for the truST pointer extension; the semantic legality of
@@ -920,37 +949,67 @@ extension boundary. They are product behavior, not IEC reference requirements:
 - Dereference reads and writes follow the declared target type recursively.
   A `NULL` dereference fails before any read or write; a failed indirect write
   leaves all storage unchanged.
-- Under a CODESYS `vendor_profile`, `ADR(a)` of an array also binds a `POINTER TO BYTE`, in an
-  assignment and as a call's argument, as CODESYS code passes a buffer: the pointer points at the
-  array's first byte and reaches its bytes, `SIZEOF(a)` of them, so `p[i]` is the array's byte `i`
-  (`docs/IEC_DEVIATIONS.md` DEV-039). As DEV-039's other bindings, the binding is silent from an
-  `ADR` and a warning from another pointer to the array. The array's elements are of a type that
-  holds no reference, pointer, interface or function block or class instance at any depth, whose
-  bytes a program may write; any other array stays a type error, as does the binding under the other
-  profiles.
+- Under a CODESYS `vendor_profile` a pointer also binds a pointer to another type, in an assignment
+  and as a call's argument, in the forms below, in which CODESYS code passes a buffer or an address
+  (`docs/IEC_DEVIATIONS.md` DEV-039, which has the forms for texts and characters too). A binding is
+  silent from an `ADR` and a warning from another pointer. Under the other profiles, and in every
+  other form, a pointer to another type stays a type error.
+  - **The bytes of a value.** A `POINTER TO BYTE` binds the address of a value that a running program
+    holds in the bytes that `SIZEOF` counts (specification 34 MEM-12): `ADR(telegram)` of a structure
+    and `ADR(a)` of an array. The pointer points at the value's first byte and reaches its bytes,
+    `SIZEOF` of them, so `p[i]` is the value's byte `i`; from an element of an array, a row of an
+    array of arrays too, it reaches the whole array, as every pointer does (section 4.2). Such a value
+    is one of an elementary type but a text, of an enumeration, a subrange or an `OVERLAP` structure,
+    or an array or a structure of such values that lie in it where `SIZEOF` counts them. Any other
+    stays a type error: a value that holds a reference, a pointer, an interface or an instance, which
+    no program may forge; a text in an array or a structure, whose length lies beside its characters;
+    a union, in an `OVERLAP` structure too, of which every variant is held; an element of a
+    `WSTRING`, `ADR(ws[i])`, which names a character of the text and no bytes (a pointer variable
+    that holds such an address, taken as a `POINTER TO BYTE`, ends the scan with `TypeMismatch` at its
+    first use); and a structure whose fields the program holds elsewhere than its pack mode or their
+    relative addresses put them. The bytes of a packed or relatively addressed structure are those of
+    an array of `BYTE` over it in an `OVERLAP` structure (section 3.6), whose address binds a
+    `POINTER TO BYTE`.
+  - **A whole number as another.** A pointer to an integer or a bit string binds a pointer to another
+    integer or bit string of the same size, as `POINTER TO DWORD := ADR(udint_var)`: the bits of the
+    one are read and written as the other. Of a text's element, `POINTER TO USINT := ADR(s[0])`, a
+    write gives the text its length as one through the element's own type does.
+  - **The pointer behind a pointer.** Where a `POINTER TO T` is wanted, a `POINTER TO POINTER TO T`
+    gives the pointer it points at, as `pp^` does, and `NULL` when it is `NULL`; so does one whose
+    inner pointer binds a `POINTER TO T` by the two forms above. It is always a warning, which names
+    the missing `^`, and `ADR` of a pointer stays a type error. CODESYS builds such code, for example
+    `pAddr := host.pAddrList` with a `POINTER TO UDINT` where `host.pAddrList[0]` was meant, and then
+    reads the bytes of the inner pointer as the `T`, which is never what the program's types say.
 
 ## 5. Type Conversion Rules (Figures 11-12, Section 6.4.2)
 
 ### Implicit Conversions
 
 IEC 61131-3 Ed.3 section 6.6.1.6 requires implicit conversion to preserve both
-value and accuracy. truST therefore permits only this closed widening matrix:
+value and accuracy. truST therefore permits only this closed widening matrix,
+the numeric and bit-string part of Figures 11 and 12:
 
 ```
 SINT → INT → DINT → LINT
 USINT → UINT → UDINT → ULINT
+USINT → INT, DINT, LINT
+UINT → DINT, LINT
+UDINT → LINT
 BYTE → WORD → DWORD → LWORD
-SINT, INT → REAL
-SINT, INT, DINT → LREAL
+SINT, INT, USINT, UINT → REAL
+SINT, INT, DINT, USINT, UINT, UDINT → LREAL
 REAL → LREAL
 ```
 
 Typed `DINT -> REAL` and `LINT -> LREAL` are not implicit conversions because
 not every source value is exactly representable by the floating target. They
-require an explicit conversion function, as do signed/unsigned cross-family,
-numeric/`BOOL`, and `STRING`/`WSTRING` cross-family conversions. Contextual
+require an explicit conversion function, as do the conversions of a signed
+integer to an unsigned one, of an unsigned integer to a signed one that is no
+wider, numeric/`BOOL`, and `STRING`/`WSTRING` cross-family conversions. Contextual
 untyped numeric literals remain assignable when the literal is representable by
-the target. No implicit conversion is applied to `VAR_IN_OUT`.
+the target. No implicit conversion is applied to `VAR_IN_OUT`, to an array's
+elements (`ARRAY[0..1] OF DINT := ARRAY[0..1] OF INT`) or to what a pointer points
+at (`POINTER TO DINT := ADR(int_var)`): both are compile-time errors.
 
 The implicit-conversion warning names only these elementary conversions. An
 instance assigned or passed to an interface it implements (section 6.6.6), or a

@@ -382,3 +382,37 @@ END_FUNCTION
 "#,
     );
 }
+
+/// A label may be any constant (specification 06 §6 rule 2), a `BOOL` one and one without an initial
+/// value too, whose numbers the check does not hold, and each in parentheses or negated. Catches a
+/// label refused for that, though it is a constant.
+#[test]
+fn control_flow_accepts_every_constant_as_a_case_label() {
+    check_no_errors(
+        r#"
+NAMESPACE Codes
+VAR_GLOBAL CONSTANT READY : BOOL := TRUE; NOTHING : INT; END_VAR
+END_NAMESPACE
+VAR_GLOBAL CONSTANT CLOSED : BOOL := FALSE; END_VAR
+PROGRAM Main
+VAR open : BOOL; count : INT; result : INT; END_VAR
+CASE open OF
+    CLOSED: result := 1;
+    Codes.READY: result := 2;
+END_CASE;
+CASE count OF
+    Codes.NOTHING: result := 3;
+    1..4: result := 4;
+END_CASE;
+CASE open OF
+    (CLOSED): result := 5;
+    (Codes.READY): result := 6;
+END_CASE;
+CASE count OF
+    (Codes.NOTHING): result := 7;
+    -Codes.NOTHING: result := 8;
+END_CASE;
+END_PROGRAM
+"#,
+    );
+}

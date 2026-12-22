@@ -82,6 +82,31 @@ END_PROGRAM
     );
 }
 
+/// The sign of a typed literal belongs to its value (IEC 61131-3 Ed.3 §6.3.2): -5 and 5 are two
+/// numbers, and -2 lies below 1. Catches a constant's evaluation that reads `INT#-5` as 5, which
+/// refused all three declarations.
+#[test]
+fn user_type_contract_accepts_typed_negative_literals_in_constants() {
+    check_no_errors(
+        r#"
+VAR_GLOBAL CONSTANT below : INT := INT#-5; above : INT := INT#5; END_VAR
+TYPE Limited : INT (INT#-5..INT#5); END_TYPE
+PROGRAM Main
+VAR
+    value : Limited := INT#-3;
+    values : ARRAY[INT#-2..1] OF INT;
+    found : INT;
+END_VAR
+found := values[-2];
+CASE found OF
+    below: found := 1;
+    above: found := 2;
+END_CASE;
+END_PROGRAM
+"#,
+    );
+}
+
 #[test]
 fn user_type_contract_accepts_multidimensional_constant_array_bounds() {
     check_no_errors(

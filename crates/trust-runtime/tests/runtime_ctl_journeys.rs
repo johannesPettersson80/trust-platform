@@ -8,11 +8,15 @@ mod runtime_process;
 
 use std::time::Duration;
 
-use runtime_process::{hold_for, stderr_text, ExampleRuntime, Runtime, CLIMB, WAIT};
+use runtime_process::{describe, hold_for, stderr_text, ExampleRuntime, Runtime, CLIMB, WAIT};
 
 /// examples/web_ui_complete_project, the motor station, as its README walks it.
 #[path = "runtime_ctl_journeys/web_ui_complete_project.rs"]
 mod web_ui_complete_project;
+
+/// The event store and the log tell what a program's start recorded.
+#[path = "runtime_ctl_journeys/start_events.rs"]
+mod start_events;
 
 /// The journeys' `ctl` asks a read again when its reply ran out, and nothing else.
 #[path = "runtime_ctl_journeys/ctl_retry.rs"]
@@ -670,9 +674,17 @@ fn ctl_holds_at_a_conditional_breakpoint_and_evaluates_a_debug_expression() {
 }
 
 /// `retain_counter`'s two counters as `ctl read` gives them: `TotalParts`, declared `RETAIN`, and
-/// `ShiftParts`, declared in a plain `VAR` section.
+/// `ShiftParts`, declared in a plain `VAR` section. The read answers `no completed scan` from a start
+/// or a restart until the next scan is done, and is then asked again.
 fn parts(runtime: &Runtime) -> (u64, u64) {
-    let text = runtime.ctl_ok(&["read", "Main.TotalParts", "Main.ShiftParts"]);
+    let mut text = String::new();
+    runtime.wait_until(WAIT, "a completed scan", || {
+        let output = runtime.ctl(&["read", "Main.TotalParts", "Main.ShiftParts"]);
+        text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let waits = stderr_text(&output).contains("no completed scan");
+        assert!(waits || output.status.success(), "{}", describe(&output));
+        !waits
+    });
     let value = |name: &str| -> u64 {
         text.lines()
             .find_map(|line| line.strip_prefix(&format!("{name} : UDINT = ")))

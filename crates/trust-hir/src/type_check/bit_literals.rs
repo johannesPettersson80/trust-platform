@@ -43,7 +43,7 @@ pub(super) fn smallest_bit_string_type(value: u64) -> TypeId {
     }
 }
 
-fn without_parentheses(node: &SyntaxNode) -> SyntaxNode {
+pub(super) fn without_parentheses(node: &SyntaxNode) -> SyntaxNode {
     let mut node = node.clone();
     while node.kind() == SyntaxKind::ParenExpr {
         let Some(inner) = node.children().next() else {
@@ -69,6 +69,28 @@ impl TypeChecker<'_> {
         self.open_bit_calls
             .get(&key(&without_parentheses(input)))
             .map(|call| call.least)
+    }
+
+    /// Records `call` as open when each of `inputs` is, and gives the smallest bit string type that
+    /// holds them all; `None` when one of them has a type of its own.
+    pub(super) fn open_bit_call_of(
+        &mut self,
+        call: &SyntaxNode,
+        inputs: Vec<SyntaxNode>,
+    ) -> Option<TypeId> {
+        let least = inputs
+            .iter()
+            .map(|input| self.open_bit_input_type(input))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .max_by_key(|ty| self.resolved_type(*ty).and_then(Type::bit_size))?;
+        self.record_open_bit_call(call, inputs, least);
+        Some(least)
+    }
+
+    /// Ends the open call `call`: a typed input joined those that left it open.
+    pub(super) fn close_bit_call(&mut self, call: &SyntaxNode) {
+        self.open_bit_calls.remove(&key(call));
     }
 
     /// Records `call` as open with the open `inputs`, all of the type `least`, the call's own type

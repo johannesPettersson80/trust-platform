@@ -2,11 +2,11 @@
    connect, listen, accept, send and receive. Each call takes what the runtime wrote into the socket's
    block, answers at once, and calls the block, so that the runtime writes it again before the next
    scan. *)
+NAMESPACE SysSocket
 
 (* A new socket: a stream of TCP or a datagram socket of UDP, blocking until SysSockIoctl says
    otherwise. *)
 FUNCTION SysSockCreate : RTS_IEC_HANDLE
-USING SysSocket;
 VAR_INPUT
     iAddressFamily : INT;
     diType : DINT;
@@ -46,7 +46,6 @@ END_FUNCTION
    free again once the block has been written. A listener closes the slots that wait for clients,
    too. *)
 FUNCTION SysSockClose : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
 END_VAR
@@ -74,7 +73,6 @@ END_FUNCTION
    SysSockListen. A socket that has its address already, from a bind, a connect or an accept,
    answers ERR_PARAMETER, as an operating system's bind() refuses it, and stays as it was. *)
 FUNCTION SysSockBind : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     pSockAddr : POINTER TO SOCKADDRESS;
@@ -114,9 +112,8 @@ END_FUNCTION
 (* Connects a stream socket to an address, one call after the other until it answers: the first call
    starts the connection and answers ERR_SOCK_WOULDBLOCK, and each later one answers by what the
    runtime has done, ERR_SOCK_WOULDBLOCK while it connects, ERR_OK once it is connected, or why it
-   failed. *)
+   failed. An address that SysSockGetHostByName gave for a name connects to the name. *)
 FUNCTION SysSockConnect : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     pSockAddr : POINTER TO SOCKADDRESS;
@@ -153,10 +150,14 @@ END_VAR
         SysSockConnect := Errors.ERR_NOT_SUPPORTED;
         RETURN;
     END_IF;
-    host := AddrText(pSockAddr^.sin_addr);
     port := HostPort(pSockAddr^.sin_port);
     IF NOT Info[n].Connecting THEN
+        IF NOT HostText(pSockAddr^.sin_addr, host) THEN
+            SysSockConnect := Errors.ERR_SOCK_HOSTNOTFOUND;
+            RETURN;
+        END_IF;
         Info[n].PeerHost := host;
+        Info[n].PeerAddr := pSockAddr^.sin_addr;
         Info[n].PeerPort := port;
         Info[n].Connecting := TRUE;
         Info[n].Enabled := TRUE;
@@ -164,7 +165,7 @@ END_VAR
         SysSockConnect := Errors.ERR_SOCK_WOULDBLOCK;
         RETURN;
     END_IF;
-    IF host <> Info[n].PeerHost OR port <> Info[n].PeerPort THEN
+    IF pSockAddr^.sin_addr.ulAddr <> Info[n].PeerAddr.ulAddr OR port <> Info[n].PeerPort THEN
         SysSockConnect := Errors.ERR_SOCK_ISCONNECTED;
         RETURN;
     END_IF;
@@ -172,9 +173,10 @@ END_VAR
     IF Info[n].Failed THEN
         Info[n].PendingError := 0;
         SysSockConnect := Info[n].FailCode;
-    ELSIF Info[n].Ended THEN
+    ELSIF Info[n].Ended AND Info[n].HoldLen = Info[n].HoldPos THEN
         SysSockConnect := Info[n].EndCode;
-    ELSIF Info[n].Connected THEN
+    ELSIF Info[n].Connected OR Info[n].Gone THEN
+        (* A connection that has ended may still have bytes for the program. *)
         SysSockConnect := Errors.ERR_OK;
     ELSE
         SysSockConnect := Errors.ERR_SOCK_WOULDBLOCK;
@@ -187,7 +189,6 @@ END_FUNCTION
    cannot listen: it answers ERR_SOCK_ISCONNECTED, as an operating system's listen() does, and stays
    as it is (§14 item 4). *)
 FUNCTION SysSockListen : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     diMaxConnections : DINT;
@@ -224,10 +225,9 @@ END_VAR
     SysSockListen := Errors.ERR_OK;
 END_FUNCTION
 
-(* Takes a client of a listener: the handle of the slot whose server a client has connected to, or
-   RTS_INVALID_HANDLE with ERR_SOCK_WOULDBLOCK while none has. *)
+(* Takes a listener's next client, the clients in the order in which they connected: the handle of its
+   slot, or RTS_INVALID_HANDLE with ERR_SOCK_WOULDBLOCK while there is none. *)
 FUNCTION SysSockAccept : RTS_IEC_HANDLE
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     pSockAddr : POINTER TO SOCKADDRESS;
@@ -254,29 +254,24 @@ END_VAR
         Answer(pResult, Errors.ERR_NOT_SUPPORTED);
         RETURN;
     END_IF;
+    PollWaiting(n);
+    w := NextClient(n);
+    IF w <> 0 THEN
+        (* The client is there, or came and left before it was taken: its bytes are held, and a read
+           answers the end after them (§14 item 8). *)
+        Info[w].Kind := SlotKind#Stream;
+        Info[w].Owner := 0;
+        Info[w].NonBlocking := Info[n].NonBlocking;
+        FillAddress(Info[w].ClientHost, Info[w].ClientPort, pSockAddr, pdiSockAddrSize);
+        Arm(n);
+        Answer(pResult, Errors.ERR_OK);
+        SysSockAccept := HandleOf(w);
+        RETURN;
+    END_IF;
     code := Errors.ERR_SOCK_WOULDBLOCK;
     FOR w := 1 TO SlotCount DO
-        IF Info[w].Kind = SlotKind#Waiting AND Info[w].Owner = n AND NOT Info[w].Closing THEN
-            Intake(w);
-            IF Info[w].Connected OR Info[w].WasConnected THEN
-                (* The client is there, or came and left before it was taken: its bytes are held,
-                   and a read answers the end after them (§14 item 8). *)
-                Info[w].Kind := SlotKind#Stream;
-                Info[w].Owner := 0;
-                Info[w].NonBlocking := Info[n].NonBlocking;
-                Info[w].WasConnected := TRUE;
-                FillAddress(Info[w].ClientHost, Info[w].ClientPort, pSockAddr, pdiSockAddrSize);
-                Drive(w, FALSE, 0);
-                Arm(n);
-                Answer(pResult, Errors.ERR_OK);
-                SysSockAccept := HandleOf(w);
-                RETURN;
-            ELSE
-                IF Info[w].Failing THEN
-                    code := Info[w].Result;
-                END_IF;
-                Drive(w, FALSE, 0);
-            END_IF;
+        IF Info[w].Kind = SlotKind#Waiting AND Info[w].Owner = n AND Info[w].Failing AND NOT Info[w].Closing THEN
+            code := Info[w].Result;
         END_IF;
     END_FOR;
     IF Arm(n) = 0 THEN
@@ -285,10 +280,10 @@ END_VAR
     Answer(pResult, code);
 END_FUNCTION
 
-(* Sends bytes of a connected stream socket: up to BatchSize of them, which the call answers. One
-   send is in progress at a time. *)
+(* Sends bytes of a connected stream socket: as many as Tx has room for behind those of this scan's
+   earlier sends, which the call answers. The runtime sends what a scan gathered as one, behind what
+   the scans before sent. *)
 FUNCTION SysSockSend : __XINT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     pbyBuffer : POINTER TO BYTE;
@@ -313,13 +308,13 @@ END_VAR
         code := Info[n].SendFailCode;
         Info[n].SendFailed := FALSE;
         Info[n].PendingError := 0;
-    ELSIF Info[n].Ended THEN
+    ELSIF Info[n].Gone THEN
         code := Info[n].EndCode;
     ELSIF Info[n].Failed THEN
         code := Info[n].FailCode;
     ELSIF NOT Info[n].Connected THEN
         code := Errors.ERR_SOCK_NOTCONNECTED;
-    ELSIF Info[n].SendPending OR NOT Room(n) THEN
+    ELSIF NOT SendRoom(n) THEN
         code := Errors.ERR_SOCK_WOULDBLOCK;
     ELSE
         code := Errors.ERR_OK;
@@ -329,16 +324,15 @@ END_VAR
         Answer(pResult, code);
         RETURN;
     END_IF;
-    IF diBufferSize > DINT_TO___XINT(BatchSize) THEN
-        size := BatchSize;
-    ELSE
+    size := BatchSize - Info[n].Placed;
+    IF diBufferSize < DINT_TO___XINT(size) THEN
         size := __XINT_TO_DINT(diBufferSize);
     END_IF;
     FOR i := 0 TO size - 1 DO
-        Tx[n][i] := pbyBuffer[i];
+        Tx[n][Info[n].Placed + i] := pbyBuffer[i];
     END_FOR;
-    Info[n].SendPending := TRUE;
-    Drive(n, TRUE, DINT_TO_UDINT(size));
+    Info[n].Placed := Info[n].Placed + size;
+    Drive(n, TRUE, DINT_TO_UDINT(Info[n].Placed));
     Answer(pResult, Errors.ERR_OK);
     SysSockSend := DINT_TO___XINT(size);
 END_FUNCTION
@@ -346,7 +340,6 @@ END_FUNCTION
 (* Takes bytes of a stream socket, in the order they arrived: up to what the buffer holds of those the
    runtime has written, which the call answers. At the end of the connection it answers 0 and why. *)
 FUNCTION SysSockRecv : __XINT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     pbyBuffer : POINTER TO BYTE;
@@ -399,7 +392,8 @@ END_VAR
         code := Info[n].EndCode;
     ELSIF Info[n].Failed THEN
         code := Info[n].FailCode;
-    ELSIF Info[n].Connected THEN
+    ELSIF Info[n].Connected OR Info[n].Gone THEN
+        (* After the end, bytes that arrived before it may still come. *)
         code := Errors.ERR_SOCK_WOULDBLOCK;
     ELSE
         code := Errors.ERR_SOCK_NOTCONNECTED;
@@ -407,3 +401,5 @@ END_VAR
     Drive(n, FALSE, 0);
     Answer(pResult, code);
 END_FUNCTION
+
+END_NAMESPACE

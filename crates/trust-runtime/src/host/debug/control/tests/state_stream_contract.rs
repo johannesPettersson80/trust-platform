@@ -65,6 +65,51 @@ fn live_runtime_sender_receives_without_duplicate_buffering() {
     assert!(control.drain_runtime_events().is_empty());
 }
 
+/// Specification 11, the event store: a new sender receives first, in their order, the events that
+/// the control buffered while it had none, and then each one as it comes. Catches events of a
+/// program's start that stay in the buffer, where the launcher's event store never sees them, ones
+/// that come after a later event, and ones that a drain then gives a second time.
+#[test]
+fn a_new_runtime_sender_first_receives_what_was_buffered_before_it() {
+    let control = DebugControl::new();
+    control.push_runtime_event(fault_event("start", 1));
+    control.push_runtime_event(fault_event("start", 2));
+
+    let (tx, rx) = channel();
+    control.set_runtime_sender(tx);
+    control.push_runtime_event(fault_event("live", 3));
+
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        [
+            fault_event("start", 1),
+            fault_event("start", 2),
+            fault_event("live", 3)
+        ]
+    );
+    assert!(control.drain_runtime_events().is_empty());
+}
+
+/// Specification 11, the event store: a sender whose receiver has gone takes nothing, so the events
+/// stay buffered in their order. Catches buffered events that are lost with such a sender, and ones
+/// that go back in another order.
+#[test]
+fn a_new_runtime_sender_without_a_receiver_leaves_the_buffered_events() {
+    let control = DebugControl::new();
+    control.push_runtime_event(fault_event("start", 1));
+    control.push_runtime_event(fault_event("start", 2));
+
+    let (tx, rx) = channel();
+    drop(rx);
+    control.set_runtime_sender(tx);
+
+    assert_eq!(
+        control.drain_runtime_events(),
+        [fault_event("start", 1), fault_event("start", 2)]
+    );
+    assert_eq!(control.runtime_events_dropped(), 0);
+}
+
 #[test]
 fn replacing_runtime_sender_routes_only_to_the_new_receiver() {
     let control = DebugControl::new();

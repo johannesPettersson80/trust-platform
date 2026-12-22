@@ -80,26 +80,28 @@ impl Types<'_> {
                 // As a backing holds it: each member at its relative address, or at its offset,
                 // to the end of the last (specification 02 §3.6).
                 (None, Some(relative)) => {
-                    let end = members
-                        .iter()
-                        .enumerate()
-                        .map(|(index, member)| {
-                            let at = relative
-                                .get(index)
-                                .copied()
-                                .flatten()
-                                .map_or(u64::from(member.offset), |bit| bit / 8);
-                            at.saturating_add(self.backing(member.ty).0)
-                        })
-                        .max()
-                        .unwrap_or(0);
-                    (end, u64::from(info.align))
+                    let mut end = 0;
+                    let mut align = 1;
+                    for (index, member) in members.iter().enumerate() {
+                        let at = relative
+                            .get(index)
+                            .copied()
+                            .flatten()
+                            .map_or(u64::from(member.offset), |bit| bit / 8);
+                        let (member_size, member_align) = self.backing(member.ty);
+                        end = end.max(at.saturating_add(member_size));
+                        align = align.max(member_align);
+                    }
+                    (end, align)
                 }
                 // As `SIZEOF` lays it out, its padding included (specification 29 §1).
                 (None, None) => self
                     .natural_layout(members)
                     .map_or((u64::MAX, 1), |layout| (layout.size, layout.align)),
             },
+            // An overlap is its bytes, from the next byte on (specification 29 §1), whatever its
+            // alignment in the storage.
+            Kind::Overlap { .. } => (u64::from(info.size), 1),
             _ => (u64::from(info.size), u64::from(info.align)),
         }
     }

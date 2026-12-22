@@ -60,7 +60,9 @@ to install.
 - **Libraries and existing code.** OSCAT, PLCopen Motion and truST's control, plant, alarm, HMI and
   communication libraries from **truST: Open Libraries**, and vendor profiles that read the
   Structured Text of CODESYS and TwinCAT, Siemens SCL and Mitsubishi GX Works3. CODESYS socket code
-  (`SysSocket`) runs unchanged. The language server and simulator recognize mixed-case
+  (`SysSocket`) with non-blocking sockets builds and runs unchanged, within the
+  [limits of the library](https://johannespettersson80.github.io/trust-platform/develop/libraries/comm/#syssocket-codesys).
+  The language server and simulator recognize mixed-case
   Structured Text file extensions.
 - **Siemens migration preview.** Run `trust-runtime siemens plan --project DIR --json`
   in a terminal to inspect task order, program instances, counter calls, shared values

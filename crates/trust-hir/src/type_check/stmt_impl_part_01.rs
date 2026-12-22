@@ -124,7 +124,9 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
             .take_zero_as_null(target_type, value)
             .unwrap_or(value_type);
         if through_input
-            && !self.checker.writes_through_reference(target_type, value_type)
+            && !self
+                .checker
+                .writes_through_reference(target_type, value_type)
             && !self
                 .checker
                 .check_assignable_target_symbol(target, resolved_target.as_ref())
@@ -223,7 +225,7 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
             );
         } else if self
             .checker
-            .is_pointer_target_lenient_binding(target_type, value_type)
+            .is_pointer_target_lenient_binding(target_type, value_type, value)
         {
             // CODESYS binds vendor-idiom pointer targets (CHAR↔BYTE,
             // STRING vs byte buffers): silently from an explicit
@@ -236,6 +238,15 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
                     message,
                 );
             }
+        } else if self
+            .checker
+            .gives_the_pointer_behind(target_type, value_type, value)
+        {
+            self.checker.diagnostics.warning(
+                DiagnosticCode::IncompatibleAssignment,
+                node.text_range(),
+                self.checker.pointer_behind_message(target_type, value),
+            );
         } else {
             self.checker.diagnostics.error(
                 DiagnosticCode::IncompatibleAssignment,

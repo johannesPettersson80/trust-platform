@@ -28,7 +28,7 @@ pub enum BinaryOp {
 
 impl BinaryOp {
     /// Determines the binary operator from syntax tokens in a node.
-    pub(super) fn from_node(node: &SyntaxNode) -> Self {
+    pub(crate) fn from_node(node: &SyntaxNode) -> Self {
         for element in node.children_with_tokens() {
             let token = match element.into_token() {
                 Some(token) => token,
@@ -66,7 +66,7 @@ impl BinaryOp {
     }
 
     /// Returns true if this is a logical operator.
-    pub(super) fn is_logical(self) -> bool {
+    pub(crate) fn is_logical(self) -> bool {
         matches!(self, Self::And | Self::Or | Self::Xor)
     }
 
@@ -90,7 +90,7 @@ pub enum UnaryOp {
 
 impl UnaryOp {
     /// Determines the unary operator from syntax tokens in a node.
-    pub(super) fn from_node(node: &SyntaxNode) -> Self {
+    pub(crate) fn from_node(node: &SyntaxNode) -> Self {
         for element in node.children_with_tokens() {
             let token = match element.into_token() {
                 Some(token) => token,

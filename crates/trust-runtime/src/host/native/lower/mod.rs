@@ -82,10 +82,15 @@ pub(super) struct Place {
 }
 
 impl Place {
-    /// Whether the place is a member of a `STRUCT OVERLAP`, a view of the structure's bytes that
-    /// no Rust reference names (the prelude's `ov`).
+    /// Whether the place is a member of a `STRUCT OVERLAP`, a view of the structure's bytes (the
+    /// prelude's `ov`), which `Lowerer::member_variable` makes the variable that lies there.
     pub(super) fn is_overlap_member(&self) -> bool {
         self.expr.starts_with("ov::")
+    }
+
+    /// Whether the place is a `BOOL` member of a `STRUCT OVERLAP`, an `ov::Bit` of a byte.
+    pub(super) fn is_overlap_bit(&self) -> bool {
+        self.expr.starts_with("ov::Bit")
     }
 
     /// Whether the place is a structure or an array that lies in a `STRUCT OVERLAP`'s backing, an

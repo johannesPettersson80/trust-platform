@@ -45,7 +45,7 @@ pub use arith::{
 };
 pub use assertions::{assert_near, assertion_failed, text_assertion_failed, Assertion, Operand};
 pub use bistables::{rs, sr, Rs, Sr};
-pub use bits::{rol, ror, shift_bool, shift_count, shl, shr, Bits};
+pub use bits::{rol, ror, shift_bool, shift_count, shl, shr, shr_signed, Bits, SignedShift};
 pub use convert::{
     bits_to_real32, bits_to_real64, code_to_char, code_to_wchar, duration_count, dword_to_time,
     dword_to_tod, from_bcd, ltod_to_dword, real32_to_real, real64_to_real32, real_ms_to_time,
@@ -81,7 +81,7 @@ pub use text_functions::{
     char_at, delete, find, insert, left, len_int, mid, replace, right, set_char, text_to_char,
     write_char, write_wchar,
 };
-pub use timers::{service_fresh, tof, ton, tp, ServiceFresh, Tof, Ton, Tp};
+pub use timers::{service_fresh, tof, ton, tp, whole_milliseconds, ServiceFresh, Tof, Ton, Tp};
 pub use wide::{
     assign_units, assign_wchar, assign_wide, char_at_wide, compare_wide, concat_wide, delete_wide,
     find_wide, insert_wide, left_wide, len_wide, len_wide_int, mid_wide, replace_wide, right_wide,

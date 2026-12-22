@@ -8,8 +8,9 @@ calls make.
 ## What you learn
 
 - The `SysSocket` library gives the calls of CODESYS's library of that name, with CODESYS's types,
-  constants and result codes. A project with `vendor_profile = "codesys"` that adds the library
-  builds the socket code of a CODESYS project as it is.
+  constants and result codes, each with its namespace or without it. A project with
+  `vendor_profile = "codesys"` that adds the library builds the socket code of a CODESYS project as
+  it is, with non-blocking sockets.
 - Each socket that the calls make is one of truST's socket blocks. `[runtime.sockets]` in
   `runtime.toml` names what the sockets may reach, and a call that tries anything else answers
   `ERR_SECURITY_CHECKS_FAILED`.
@@ -39,20 +40,20 @@ calls make.
     ```
 
     It writes the program's image, here on an x86-64 Linux computer, and then names the image's
-    memory figure, the key that signed it and its fourteen sources:
+    memory figure, the key that signed it and its seventeen sources:
 
     ```text
     Wrote ./program.tpi
     Wrote ./build/install.x86_64-unknown-linux-gnu.bin for trust-runtime ctl install
-    Debug image 537012 bytes: code 98963, read-only data 303, starting memory 293232
+    Debug image 620332 bytes: code 111533, read-only data 330, starting memory 306504
     ```
 
     The sources are the four files of `src` and the three libraries that `trust-lsp.toml` names:
     `SysSocket`, which gives the calls, `Comm`, whose blocks the calls' sockets are made of, and
     `Alarm`, which `Comm` uses. All three are copied unchanged into `libraries/`, so that the
     example stands on its own. The starting memory is large for a program of this size, since the
-    library keeps the buffers of its 16 sockets; `SlotCount`, `BatchSize` and `HoldSize` at the top
-    of `libraries/syssocket/src/slots.st` set them.
+    library keeps the buffers of its 16 sockets; `SlotCount`, `BatchSize`, `HoldSize`, `QueueDepth`
+    and `NameCount` at the top of `libraries/syssocket/src/slots.st` set them.
 
 2. Open `src/main.st`. The program `WeighingStation`, which `src/config.st` runs as `Station`,
     works in steps, and `Step` says which. Step 0 makes the socket, non-blocking, and the scale's

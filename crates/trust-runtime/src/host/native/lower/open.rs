@@ -19,13 +19,17 @@ impl Lowerer<'_, '_> {
         self.view_of(node, &place, open)
     }
 
-    /// The view of the array at `place` as the open array type `open`.
+    /// The view of the array at `place`, which `node` names, as the open array type `open`.
     fn view_of(
         &mut self,
         node: &SyntaxNode,
         place: &Place,
         open: Ty,
     ) -> Result<String, NativeError> {
+        if place.is_overlap_region() {
+            let variable = self.member_variable(node, place)?;
+            return self.view_of(node, &variable, open);
+        }
         let Kind::Open { rank, .. } = self.info(open).kind else {
             return Err(self.unsupported(node, "a view of a value that is no open array"));
         };

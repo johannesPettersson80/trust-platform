@@ -1,4 +1,4 @@
-use super::super::literals::exact_int_literal_value;
+use super::super::integer_bits::is_negative_literal;
 use super::super::*;
 use super::helpers::{builtin_in_params, builtin_param};
 
@@ -32,8 +32,14 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
         // An untyped literal is a bit string literal here (IEC 61131-3 Ed.3 §6.3.2): the call is
         // open, and takes the type where it goes (`bit_literals`).
         let open = self.checker.open_bit_input_type(&arg_in.expr);
-        let ty_in = match open {
-            Some(least) => least,
+        // Under the CODESYS profile a reference is the value it names, and an integer its bits.
+        let ty_in = self.checker.deref_reference_type(ty_in);
+        let integer = self
+            .checker
+            .integer_of_bits(ty_in)
+            .filter(|_| !is_negative_literal(&arg_in.expr));
+        let ty_in = match open.or(integer) {
+            Some(ty) => ty,
             None if self.is_bit_string_type(ty_in) => ty_in,
             None => {
                 return self.checker.legacy_diagnostic_type(
@@ -76,23 +82,12 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
         let inputs = call.args_from(0);
         // Inputs that are all untyped literals (or open calls) leave the call open; it takes the bit
         // string type where it goes (`bit_literals`). A typed input gives the literals its type.
-        let open: Option<Vec<TypeId>> = inputs
-            .iter()
-            .map(|(arg, _)| self.checker.open_bit_input_type(&arg.expr))
-            .collect();
-        if let Some(open) = open {
-            let least = open
-                .into_iter()
-                .max_by_key(|ty| {
-                    self.checker
-                        .resolved_type(*ty)
-                        .and_then(Type::bit_size)
-                        .unwrap_or(0)
-                })
-                .unwrap_or(TypeId::BYTE);
-            let exprs = inputs.iter().map(|(arg, _)| arg.expr.clone()).collect();
-            self.checker.record_open_bit_call(node, exprs, least);
+        let exprs = inputs.iter().map(|(arg, _)| arg.expr.clone()).collect();
+        if let Some(least) = self.checker.open_bit_call_of(node, exprs) {
             return least;
+        }
+        if self.checker.symbols.dialect().is_codesys() && inputs.len() > 1 {
+            return self.checker.expr().bit_function_type(node, &inputs);
         }
         self.common_bit_type_for_args(&inputs).unwrap_or_else(|| {
             self.checker
@@ -119,11 +114,14 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
                 .checker
                 .legacy_suppressed_type(DiagnosticCode::CannotResolve, arg.range);
         }
-        if !self.is_bit_string_type(ty) {
+        let ty = self.checker.deref_reference_type(ty);
+        if !self.is_bit_string_type(ty)
+            && (self.checker.integer_of_bits(ty).is_none() || is_negative_literal(&arg.expr))
+        {
             return self.checker.legacy_diagnostic_type(
                 DiagnosticCode::InvalidArgumentType,
                 arg.range,
-                "expected bit string input",
+                bit_string_input_refusal(&arg.expr),
             );
         }
         self.base_type_id(ty)
@@ -133,7 +131,7 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
 /// The refusal of `input` where a bit string goes: a negative literal is named, as IEC 61131-3 Ed.3
 /// §6.3.2 makes only a based number or a positive one a bit string literal.
 fn bit_string_input_refusal(input: &SyntaxNode) -> &'static str {
-    if exact_int_literal_value(input).is_some_and(|value| value < 0) {
+    if is_negative_literal(input) {
         "expected bit string input: a negative literal is no bit string literal"
     } else {
         "expected bit string input"

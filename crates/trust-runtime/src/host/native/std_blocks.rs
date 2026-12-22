@@ -9,9 +9,9 @@ use super::types::Elem;
 /// A standard function block of the program library (IEC §6.6.3.5; specification 44 §6.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum StdFb {
-    Ton,
-    Tof,
-    Tp,
+    Ton(Span),
+    Tof(Span),
+    Tp(Span),
     RTrig,
     FTrig,
     Sr,
@@ -21,6 +21,13 @@ pub(super) enum StdFb {
     ServiceFresh,
     /// `CTU`, `CTD` or `CTUD` counting in a type (IEC §6.6.3.5.4, Table 45).
     Counter(Counting, Count),
+}
+
+/// The type a timer counts in: `TON` and `TON_TIME` count in `TIME`, `TON_LTIME` in `LTIME`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Span {
+    Time,
+    Ltime,
 }
 
 /// The direction of a counter.
@@ -139,9 +146,12 @@ impl StdFb {
     pub(super) fn named(name: &str) -> Option<Self> {
         let counter = |counting, count| Some(Self::Counter(counting, count));
         match name.to_ascii_uppercase().as_str() {
-            "TON" | "TON_TIME" | "TON_LTIME" => Some(Self::Ton),
-            "TOF" | "TOF_TIME" | "TOF_LTIME" => Some(Self::Tof),
-            "TP" | "TP_TIME" | "TP_LTIME" => Some(Self::Tp),
+            "TON" | "TON_TIME" => Some(Self::Ton(Span::Time)),
+            "TON_LTIME" => Some(Self::Ton(Span::Ltime)),
+            "TOF" | "TOF_TIME" => Some(Self::Tof(Span::Time)),
+            "TOF_LTIME" => Some(Self::Tof(Span::Ltime)),
+            "TP" | "TP_TIME" => Some(Self::Tp(Span::Time)),
+            "TP_LTIME" => Some(Self::Tp(Span::Ltime)),
             "R_TRIG" | "DIFU" => Some(Self::RTrig),
             "F_TRIG" | "DIFD" => Some(Self::FTrig),
             "SR" => Some(Self::Sr),
@@ -169,9 +179,12 @@ impl StdFb {
     /// The IEC name.
     pub(super) fn name(self) -> String {
         match self {
-            Self::Ton => "TON".into(),
-            Self::Tof => "TOF".into(),
-            Self::Tp => "TP".into(),
+            Self::Ton(Span::Time) => "TON".into(),
+            Self::Ton(Span::Ltime) => "TON_LTIME".into(),
+            Self::Tof(Span::Time) => "TOF".into(),
+            Self::Tof(Span::Ltime) => "TOF_LTIME".into(),
+            Self::Tp(Span::Time) => "TP".into(),
+            Self::Tp(Span::Ltime) => "TP_LTIME".into(),
             Self::RTrig => "R_TRIG".into(),
             Self::FTrig => "F_TRIG".into(),
             Self::Sr => "SR".into(),
@@ -194,9 +207,9 @@ impl StdFb {
     /// The library's type.
     pub(super) fn rust(self) -> String {
         match self {
-            Self::Ton => "lib::Ton".into(),
-            Self::Tof => "lib::Tof".into(),
-            Self::Tp => "lib::Tp".into(),
+            Self::Ton(_) => "lib::Ton".into(),
+            Self::Tof(_) => "lib::Tof".into(),
+            Self::Tp(_) => "lib::Tp".into(),
             Self::RTrig => "lib::RTrig".into(),
             Self::FTrig => "lib::FTrig".into(),
             Self::Sr => "lib::Sr".into(),
@@ -213,17 +226,18 @@ impl StdFb {
         }
     }
 
-    /// The library's body, and whether it takes the task time.
-    pub(super) fn body(self) -> (String, bool) {
+    /// The library's body, and the type in which it counts the task time that it takes; `None` for a
+    /// block that takes none.
+    pub(super) fn body(self) -> (String, Option<Span>) {
         match self {
-            Self::Ton => ("lib::ton".into(), true),
-            Self::Tof => ("lib::tof".into(), true),
-            Self::Tp => ("lib::tp".into(), true),
-            Self::RTrig => ("lib::r_trig".into(), false),
-            Self::FTrig => ("lib::f_trig".into(), false),
-            Self::Sr => ("lib::sr".into(), false),
-            Self::Rs => ("lib::rs".into(), false),
-            Self::ServiceFresh => ("lib::service_fresh".into(), true),
+            Self::Ton(span) => ("lib::ton".into(), Some(span)),
+            Self::Tof(span) => ("lib::tof".into(), Some(span)),
+            Self::Tp(span) => ("lib::tp".into(), Some(span)),
+            Self::RTrig => ("lib::r_trig".into(), None),
+            Self::FTrig => ("lib::f_trig".into(), None),
+            Self::Sr => ("lib::sr".into(), None),
+            Self::Rs => ("lib::rs".into(), None),
+            Self::ServiceFresh => ("lib::service_fresh".into(), Some(Span::Time)),
             Self::Counter(counting, count) => {
                 let block = match counting {
                     Counting::Up => "ctu",
@@ -232,7 +246,7 @@ impl StdFb {
                 };
                 (
                     format!("lib::{block}_{}", count.suffix().to_ascii_lowercase()),
-                    false,
+                    None,
                 )
             }
         }
@@ -251,7 +265,7 @@ impl StdFb {
         let input = SYMBOL_INPUT;
         let output = SYMBOL_OUTPUT;
         match self {
-            Self::Ton => vec![
+            Self::Ton(_) => vec![
                 ("IN", Elem::Bool, offset_of!(Ton, IN), input),
                 ("PT", Elem::Time, offset_of!(Ton, PT), input),
                 ("Q", Elem::Bool, offset_of!(Ton, Q), output),
@@ -260,7 +274,7 @@ impl StdFb {
                 ("__CALLED", Elem::Bool, offset_of!(Ton, CALLED), 0),
                 ("__PREV_IN", Elem::Bool, offset_of!(Ton, PREV_IN), 0),
             ],
-            Self::Tof => vec![
+            Self::Tof(_) => vec![
                 ("IN", Elem::Bool, offset_of!(Tof, IN), input),
                 ("PT", Elem::Time, offset_of!(Tof, PT), input),
                 ("Q", Elem::Bool, offset_of!(Tof, Q), output),
@@ -270,7 +284,7 @@ impl StdFb {
                 ("__PREV_IN", Elem::Bool, offset_of!(Tof, PREV_IN), 0),
                 ("__TIMING", Elem::Bool, offset_of!(Tof, TIMING), 0),
             ],
-            Self::Tp => vec![
+            Self::Tp(_) => vec![
                 ("IN", Elem::Bool, offset_of!(Tp, IN), input),
                 ("PT", Elem::Time, offset_of!(Tp, PT), input),
                 ("Q", Elem::Bool, offset_of!(Tp, Q), output),
@@ -349,9 +363,9 @@ impl StdFb {
             ServiceFresh, Sr, Tof, Ton, Tp,
         };
         match self {
-            Self::Ton => (size_of::<Ton>(), align_of::<Ton>()),
-            Self::Tof => (size_of::<Tof>(), align_of::<Tof>()),
-            Self::Tp => (size_of::<Tp>(), align_of::<Tp>()),
+            Self::Ton(_) => (size_of::<Ton>(), align_of::<Ton>()),
+            Self::Tof(_) => (size_of::<Tof>(), align_of::<Tof>()),
+            Self::Tp(_) => (size_of::<Tp>(), align_of::<Tp>()),
             Self::RTrig => (size_of::<RTrig>(), align_of::<RTrig>()),
             Self::FTrig => (size_of::<FTrig>(), align_of::<FTrig>()),
             Self::Sr => (size_of::<Sr>(), align_of::<Sr>()),

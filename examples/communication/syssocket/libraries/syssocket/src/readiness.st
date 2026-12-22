@@ -18,15 +18,32 @@ END_VAR
     END_FOR;
 END_FUNCTION
 
-(* A read would not answer ERR_SOCK_WOULDBLOCK: bytes are held, a datagram came, a client is
-   connected or has connected and left before the program accepted it (SysSockAccept takes such a
-   client, with its bytes), or the connection ended or failed. *)
-FUNCTION ReadReady : BOOL
+(* The slot whose client SysSockAccept takes next: of a listener's clients that the program has not
+   accepted, one that has left again included, the first that connected (§14 item 8); 0 without one. *)
+FUNCTION NextClient : INT
 VAR_INPUT
-    n : INT;
+    l : INT;
 END_VAR
 VAR
     w : INT;
+    first : ULINT;
+END_VAR
+    NextClient := 0;
+    FOR w := 1 TO SlotCount DO
+        IF Info[w].Kind = SlotKind#Waiting AND Info[w].Owner = l AND NOT Info[w].Closing THEN
+            IF Info[w].WasConnected AND (NextClient = 0 OR Info[w].Connection < first) THEN
+                first := Info[w].Connection;
+                NextClient := w;
+            END_IF;
+        END_IF;
+    END_FOR;
+END_FUNCTION
+
+(* A read would not answer ERR_SOCK_WOULDBLOCK: bytes are held, a datagram came, SysSockAccept has a
+   client to take, or the connection ended or failed. *)
+FUNCTION ReadReady : BOOL
+VAR_INPUT
+    n : INT;
 END_VAR
     ReadReady := FALSE;
     CASE Info[n].Kind OF
@@ -35,20 +52,14 @@ END_VAR
         SlotKind#Datagram:
             ReadReady := Info[n].DgCount > 0 OR Info[n].Failed;
         SlotKind#Listener:
-            FOR w := 1 TO SlotCount DO
-                IF Info[w].Kind = SlotKind#Waiting AND Info[w].Owner = n
-                    AND (Info[w].Connected OR Info[w].WasConnected) AND NOT Info[w].Closing THEN
-                    ReadReady := TRUE;
-                END_IF;
-            END_FOR;
+            ReadReady := NextClient(n) <> 0;
     ELSE
         (* Lookup gives a socket of one of these kinds, never a free slot or one that waits. *)
         Impossible(n, 'ReadReady');
     END_CASE;
 END_FUNCTION
 
-(* A send would be accepted: the connection stands, or a connect has ended whether it connected or
-   not. *)
+(* A send finds room, or a connect has ended whether it connected or not. *)
 FUNCTION WriteReady : BOOL
 VAR_INPUT
     n : INT;
@@ -56,9 +67,9 @@ END_VAR
     WriteReady := FALSE;
     CASE Info[n].Kind OF
         SlotKind#Stream:
-            WriteReady := (Info[n].Connected AND NOT Info[n].SendPending) OR Info[n].Failed OR Info[n].Ended;
+            WriteReady := SendRoom(n) OR Info[n].Failed OR Info[n].Gone;
         SlotKind#Datagram:
-            WriteReady := Info[n].Connected AND NOT Info[n].SendPending;
+            WriteReady := SendRoom(n);
         SlotKind#Listener:
             (* A listener takes no send: it is never ready for one. *)
             WriteReady := FALSE;

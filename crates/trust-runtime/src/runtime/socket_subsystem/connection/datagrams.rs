@@ -104,7 +104,7 @@ impl Connection {
         allow: &Arc<AllowList>,
     ) -> Self {
         let mut connection = Self {
-            shared: Arc::new(Shared::new(timing, Arc::clone(&network.cycle))),
+            shared: Arc::new(Shared::new(timing, Arc::clone(&network.counts))),
             waiting: Some(Waiting {
                 host: local_host.to_string(),
                 port,
@@ -117,9 +117,10 @@ impl Connection {
         connection
     }
 
-    /// Hands `bytes` to the open socket as send `id`, to `host` and `port`. A socket that closed
-    /// before the send reached it takes nothing: its block notes the end, which ends the send with
-    /// its cause (§4 item 4).
+    /// Hands `bytes` to the socket that the scan has seen open as send `id`, to `host` and `port`,
+    /// behind the sends it has. A socket that closed before the send reached it takes nothing, and
+    /// neither does one that opened since: its block notes the end, which ends the send with its
+    /// cause (§4 item 4).
     pub(in crate::runtime::socket_subsystem) fn send_to(
         &self,
         id: u32,
@@ -128,8 +129,8 @@ impl Connection {
         port: u16,
     ) {
         let mut state = self.shared.lock();
-        if state.open {
-            state.outgoing_datagram = Some(Outgoing {
+        if state.open && state.number == state.seen {
+            state.outgoing_datagrams.push_back(Outgoing {
                 id,
                 bytes,
                 host,
@@ -150,12 +151,16 @@ impl Connection {
     }
 
     /// Offers the oldest datagram that arrived to `deliver`, and drops it when that gives true;
-    /// whether it did (§6 item 2).
+    /// whether it did (§6 item 2). The datagrams of a socket that the scan has not seen open wait
+    /// ([`Self::take_happened`]).
     pub(in crate::runtime::socket_subsystem) fn receive_datagram(
         &self,
         deliver: impl FnOnce(&Datagram) -> bool,
     ) -> bool {
         let mut state = self.shared.lock();
+        if state.number != state.seen {
+            return false;
+        }
         let Some(datagram) = state.datagrams.front() else {
             return false;
         };
@@ -239,7 +244,7 @@ async fn exchange(
         state.datagrams.clear();
         state.datagram_bytes = 0;
         state.carried = Carried::default();
-        state.event(Event::Opened(local));
+        shared.opened(&mut state, Event::Opened(local));
     }
     let mut changes = allow.changes();
     let mut buffer = vec![0u8; usize::from(u16::MAX) + 1];
@@ -252,7 +257,7 @@ async fn exchange(
                 None
             } else {
                 if sending.is_none()
-                    && let Some(outgoing) = state.outgoing_datagram.take()
+                    && let Some(outgoing) = state.outgoing_datagrams.pop_front()
                 {
                     let answers =
                         state
@@ -319,7 +324,7 @@ async fn exchange(
     };
     let mut state = shared.lock();
     state.open = false;
-    state.outgoing_datagram = None;
+    state.outgoing_datagrams.clear();
     // A closed socket answers no one, and its next opening only the senders that it takes (§6
     // item 3). A socket that the scan closes goes with its connection.
     state.sources.clear();

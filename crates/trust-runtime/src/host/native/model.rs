@@ -8,7 +8,7 @@
 use smol_str::SmolStr;
 use trust_hir::TypeId;
 
-use super::types::{lay_out, mangle, Kind, Member, Ty, Types};
+use super::types::{lay_out, mangle, Kind, Member, Span, StdFb, Ty, Types};
 use super::NativeError;
 use crate::harness::{AccessPart, AccessPath, ConfigModel, ConnectionEnd, LoweredApplication};
 use crate::io::{IoAddress, IoSize};
@@ -323,6 +323,25 @@ impl<'a> Model<'a> {
     /// 07 §2.10); the image's header records them (specification 44 §5.2).
     pub(super) fn conversions(&self) -> crate::stdlib::conversions::ConversionProfile {
         self.language.into()
+    }
+
+    /// The task time that a timer counting in `span` takes, and with `Span::Time` that `TIME()`
+    /// gives: under a CODESYS profile a `TIME` counts whole milliseconds (specification 02 §1).
+    pub(super) fn task_time(&self, span: Span) -> &'static str {
+        if span == Span::Time && self.language.is_codesys() {
+            "lib::whole_milliseconds(cx.now_ns)"
+        } else {
+            "cx.now_ns"
+        }
+    }
+
+    /// The call of the body of the standard function block `fb` for the instance that `instance`
+    /// refers to.
+    pub(super) fn library_call(&self, fb: StdFb, instance: &str) -> String {
+        match fb.body() {
+            (function, Some(span)) => format!("{function}({instance}, {})", self.task_time(span)),
+            (function, None) => format!("{function}({instance})"),
+        }
     }
 
     /// The global named `name`, compared without case.

@@ -10,8 +10,9 @@ use crate::task::ProgramDef;
 use crate::value::{DateTimeProfile, Value};
 use trust_hir::db::{FileId, SemanticDatabase};
 use trust_hir::types::TypeRegistry;
-use trust_hir::{Type, TypeId};
+use trust_hir::{Dialect, Type, TypeId};
 
+use super::super::initializer::{coerce_evaluated_initializer_value, stored_by_bits};
 use super::super::types::CompileError;
 use super::super::util::collect_using_directives;
 use super::name_scopes::NameScopes;
@@ -412,9 +413,18 @@ impl LoweringContext<'_> {
             expr,
             &self.profile,
             self.registry,
+            self.dialect(),
             &|name| self.lookup_compile_time_value(name),
         )
         .map_err(|err| CompileError::new(err.to_string()))
+    }
+
+    /// The language that the check of the file uses; the IEC one for a text of no file, as a watch
+    /// expression is.
+    pub(in crate::harness) fn dialect(&self) -> Dialect {
+        self.semantic_db
+            .zip(self.semantic_file_id)
+            .map_or(Dialect::Iec, |(db, file)| db.file_symbols(file).dialect())
     }
 
     /// The value at compile time of a named constant of the type `type_id` whose initial value is
@@ -431,14 +441,11 @@ impl LoweringContext<'_> {
         if holds_members(self.registry, type_id) {
             return Ok(None);
         }
-        let value = self.eval_compile_time_const_expr(expr)?;
-        crate::harness::initializer::coerce_evaluated_initializer_value(
-            value,
-            type_id,
-            self.registry,
-            &self.profile,
-        )
-        .map(Some)
+        let mut value = self.eval_compile_time_const_expr(expr)?;
+        if self.dialect().is_codesys() && !matches!(value, Value::Array(_)) {
+            value = stored_by_bits(value, type_id, self.registry, &self.profile);
+        }
+        coerce_evaluated_initializer_value(value, type_id, self.registry, &self.profile).map(Some)
     }
 }
 

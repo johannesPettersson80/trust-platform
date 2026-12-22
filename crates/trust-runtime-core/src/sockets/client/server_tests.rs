@@ -163,6 +163,147 @@ fn a_request_made_while_the_client_showed_ends_with_how_the_client_left() {
     );
 }
 
+/// The client that comes after the first: at 10.0.0.7, port 51,001.
+const NEXT: Ends = Ends {
+    local: ENDS.local,
+    peer: SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 7), 51_001),
+};
+
+/// The client of [`serving`] closes its connection.
+fn first_client_closes(server: &mut Client) {
+    server.note(Event::Ended(
+        Failure::closed_by_peer("10.0.0.9", 51_000),
+        Carried::default(),
+    ));
+}
+
+/// Whether the write shows the end of the first client and nothing else: no client, no send, and
+/// `ClosedByPeer` with the first client's address.
+fn assert_first_clients_end(outputs: &Outputs) {
+    assert_eq!((outputs.connected, outputs.client), (false, None));
+    assert_eq!((outputs.busy, outputs.done), (false, false));
+    assert_eq!(
+        (outputs.error, outputs.error_id),
+        (true, Cause::ClosedByPeer)
+    );
+    assert_eq!(outputs.last_error, "closed by 10.0.0.9:51000");
+    assert_eq!(outputs.state, LinkState::Connecting);
+}
+
+/// §4 item 2, §5 item 2: the client left and the next one came between two writes. The first write
+/// shows the end of the first client, the second write the next client, without an error, and the
+/// write after that a client that came when two others had come and gone unseen, each after the
+/// end of the one that was shown. Catches a block that goes from one client to the next without a
+/// falling edge of `Connected`, so that the program's protocol goes on with the wrong one, and the
+/// end of a client that no write showed in place of the end of the one it showed.
+#[test]
+fn the_end_of_a_client_shows_before_the_next_client() {
+    let mut server = serving();
+    assert_eq!(server.write(&on(2), 0).client, Some(CLIENT));
+    first_client_closes(&mut server);
+    server.note(Event::Connected(NEXT));
+    assert!(server.holds_bytes());
+    assert_first_clients_end(&server.write(&on(3), 0));
+    assert!(!server.holds_bytes());
+    let shown = server.write(&on(4), 5);
+    assert_eq!((shown.connected, shown.client), (true, Some(NEXT.peer)));
+    assert_eq!((shown.received, shown.error), (5, false));
+    assert_eq!(shown.last_error, "closed by 10.0.0.9:51000", "it is kept");
+
+    let mut server = serving();
+    server.write(&on(2), 0);
+    first_client_closes(&mut server);
+    server.note(Event::Connected(NEXT));
+    server.note(Event::Ended(
+        Failure::connection_lost("10.0.0.7", 51_001, "Connection reset by peer"),
+        Carried::default(),
+    ));
+    server.note(Event::Connected(ENDS));
+    assert_first_clients_end(&server.write(&on(3), 0));
+    assert_eq!(server.write(&on(4), 0).client, Some(CLIENT));
+}
+
+/// §4 items 2 and 4: a send was in progress when the client left, and the next client came before
+/// the next write. The write shows that the send ended, with `Error` and the end's cause. Catches a
+/// send that ends without `Done` and without `Error`, for which the program waits for ever.
+#[test]
+fn a_send_that_a_clients_end_interrupts_shows_its_error_before_the_next_client() {
+    let mut server = serving();
+    server.write(&on(2), 0);
+    let asked = inputs(3, true, "", 2000, 1, 4);
+    let request = server.take_request(&asked, || Ok(10));
+    assert_eq!(request, Some(Request::Send { id: 0, len: 4 }));
+    assert!(server.write(&asked, 0).busy);
+    first_client_closes(&mut server);
+    server.note(Event::Connected(NEXT));
+    let again = inputs(4, true, "", 2000, 1, 4);
+    assert_eq!(server.take_request(&again, || Ok(10)), None);
+    assert_first_clients_end(&server.write(&again, 0));
+}
+
+/// §4 item 2: a send was in progress when the client left. Before the next write another client
+/// came, sent 2 bytes and left too, and the port could not listen for a while. The write still shows
+/// the end of the client that the program saw, which is why its send failed, and brings none of the
+/// other's bytes; the write after it brings them. Catches an end that something after it hides, so
+/// that the send ends without `Done` and without `Error`, and bytes that the program takes for the
+/// last ones of the client it saw.
+#[test]
+fn the_end_of_a_client_shows_whatever_came_after_it() {
+    let mut server = serving();
+    server.write(&on(2), 0);
+    let asked = inputs(3, true, "", 2000, 1, 4);
+    server.take_request(&asked, || Ok(10));
+    assert!(server.write(&asked, 0).busy);
+    first_client_closes(&mut server);
+    server.note(Event::Connected(NEXT));
+    server.note(Event::Ended(
+        Failure::closed_by_peer("10.0.0.7", 51_001),
+        Carried::default(),
+    ));
+    server.note(Event::Failed(Failure::port_in_use(2000)));
+    server.note(Event::Listening);
+    assert!(server.holds_bytes());
+    assert_first_clients_end(&server.write(&on(4), 0));
+    assert!(!server.holds_bytes());
+    let later = server.write(&on(5), 2);
+    assert_eq!(
+        (later.connected, later.received, later.error, later.state),
+        (false, 2, false, LinkState::Connecting)
+    );
+}
+
+/// §4 item 4: the program asked for two sends in a scan that showed it the first client, which had
+/// left by the next one. Whether the next client is there already or comes a scan later, it gets
+/// neither: both end with the first client's end. What the program asks once it has been shown the
+/// next client goes to that one, as send 0. Catches an answer that reaches the wrong client.
+#[test]
+fn what_a_program_asks_of_a_client_that_left_never_reaches_the_next_one() {
+    for next_is_there in [true, false] {
+        let mut server = serving();
+        server.write(&on(2), 0);
+        first_client_closes(&mut server);
+        if next_is_there {
+            server.note(Event::Connected(NEXT));
+        }
+        let asked = inputs(3, true, "", 2000, 2, 4);
+        let request = server.take_request(&asked, || Ok(10));
+        assert_eq!(request, Some(Request::Settled), "{next_is_there}");
+        assert_first_clients_end(&server.write(&asked, 0));
+        if !next_is_there {
+            server.note(Event::Connected(NEXT));
+        }
+        let seen = inputs(4, true, "", 2000, 2, 4);
+        assert_eq!(
+            server.take_request(&seen, || Ok(10)),
+            None,
+            "{next_is_there}"
+        );
+        assert_eq!(server.write(&seen, 0).client, Some(NEXT.peer));
+        let request = server.take_request(&inputs(5, true, "", 2000, 3, 4), || Ok(10));
+        assert_eq!(request, Some(Request::Send { id: 0, len: 4 }));
+    }
+}
+
 /// Catches a server that does not show a failure to listen, that stays `Failed` once it listens
 /// again, or whose error outlasts the failure (§5 item 1).
 #[test]

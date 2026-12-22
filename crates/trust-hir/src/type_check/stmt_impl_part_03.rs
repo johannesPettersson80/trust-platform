@@ -68,56 +68,23 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
             return;
         }
 
-        let mut bounds = Vec::new();
-        let mut has_label = false;
-        for child in expr_children {
-            has_label = true;
-            if !self.is_case_label_expr(&child) {
-                let message = self.not_a_case_label(&child);
-                self.checker.diagnostics.error(
-                    DiagnosticCode::InvalidOperation,
-                    child.text_range(),
-                    message,
-                );
-                continue;
+        let bounds: Vec<Option<i64>> = expr_children
+            .iter()
+            .map(|child| self.check_case_label_value(child, selector_type))
+            .collect();
+        match bounds.as_slice() {
+            [Some(value)] => self.record_case_label_value(tracker, *value, node.text_range()),
+            [Some(lower), Some(upper)] => {
+                self.record_case_label_range(tracker, *lower, *upper, node.text_range());
             }
-            let label_type = self.check_expression(&child);
-            if !self.checker.is_assignable(selector_type, label_type)
-                && !self
-                    .checker
-                    .is_contextual_case_int_literal(selector_type, &child)
-                && !self
-                    .checker
-                    .is_contextual_real_literal(selector_type, &child)
-            {
+            [] if node.kind() == SyntaxKind::Subrange => {
                 self.checker.diagnostics.error(
                     DiagnosticCode::TypeMismatch,
-                    child.text_range(),
+                    node.text_range(),
                     "case label type must match selector type",
                 );
             }
-            if self.case_label_tracks_integer_value(selector_type)
-                && let Some(value) = self.checker.require_const_int_expr(
-                    &child,
-                    "case label must be a literal, enum value, or constant",
-                )
-            {
-                bounds.push(value);
-            }
-        }
-
-        match bounds.len() {
-            1 => self.record_case_label_value(tracker, bounds[0], node.text_range()),
-            2 => self.record_case_label_range(tracker, bounds[0], bounds[1], node.text_range()),
             _ => {}
-        }
-
-        if !has_label && node.kind() == SyntaxKind::Subrange {
-            self.checker.diagnostics.error(
-                DiagnosticCode::TypeMismatch,
-                node.text_range(),
-                "case label type must match selector type",
-            );
         }
     }
 
@@ -127,14 +94,23 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
         selector_type: TypeId,
         tracker: &mut CaseLabelTracker,
     ) {
+        if let Some(value) = self.check_case_label_value(expr, selector_type) {
+            self.record_case_label_value(tracker, value, expr.text_range());
+        }
+    }
+
+    /// Checks the label, or the label range's end, `expr` against a selector of type
+    /// `selector_type` and gives its number, by which a second label of it is found. A constant that
+    /// the table of constants holds no number for, such as a `BOOL`, is a label without one: the
+    /// build compares its value.
+    fn check_case_label_value(&mut self, expr: &SyntaxNode, selector_type: TypeId) -> Option<i64> {
         if !self.is_case_label_expr(expr) {
             let message = self.not_a_case_label(expr);
             self.checker
                 .diagnostics
                 .error(DiagnosticCode::InvalidOperation, expr.text_range(), message);
-            return;
+            return None;
         }
-
         let label_type = self.check_expression(expr);
         if !self.checker.is_assignable(selector_type, label_type)
             && !self
@@ -148,15 +124,16 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
                 "case label type must match selector type",
             );
         }
-
-        if self.case_label_tracks_integer_value(selector_type)
-            && let Some(value) = self.checker.require_const_int_expr(
-                expr,
-                "case label must be a literal, enum value, or constant",
-            )
-        {
-            self.record_case_label_value(tracker, value, expr.text_range());
+        if !self.case_label_tracks_integer_value(selector_type) {
+            return None;
         }
+        if expr.descendants().any(|node| self.names_a_constant(&node)) {
+            return self.checker.try_eval_const_int_expr(expr).ok();
+        }
+        self.checker.require_const_int_expr(
+            expr,
+            "case label must be a literal, enum value, or constant",
+        )
     }
 
     /// Why `label`, which is no literal, enumeration value or constant, is no `CASE` label: a part
@@ -188,34 +165,55 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
                     .is_some_and(|child| self.is_case_label_expr(&child))
             }
             SyntaxKind::NameRef => {
-                let Some(name) = self.checker.resolve_ref().get_name_from_ref(expr) else {
-                    return false;
-                };
-                let Some(symbol_id) = self
-                    .checker
-                    .symbols
-                    .resolve(&name, self.checker.current_scope)
-                else {
-                    return false;
-                };
-                let Some(symbol) = self.checker.symbols.get(symbol_id) else {
-                    return false;
-                };
-                matches!(
-                    symbol.kind,
-                    SymbolKind::Constant | SymbolKind::EnumValue { .. }
-                )
+                self.names_a_constant(expr)
+                    || self
+                        .checker
+                        .resolve_ref()
+                        .get_name_from_ref(expr)
+                        .and_then(|name| {
+                            self.checker
+                                .symbols
+                                .resolve(&name, self.checker.current_scope)
+                        })
+                        .and_then(|id| self.checker.symbols.get(id))
+                        .is_some_and(|symbol| matches!(symbol.kind, SymbolKind::EnumValue { .. }))
             }
+            // CODESYS qualified enum member access (`EnumType.Member`, optionally
+            // namespace-qualified), or a constant with its namespaces in front.
             SyntaxKind::FieldExpr => {
-                // CODESYS qualified enum member access (`EnumType.Member`,
-                // optionally namespace-qualified): a legal constant label.
-                self.checker
-                    .resolve_ref()
-                    .resolve_qualified_enum_member(expr)
-                    .is_some()
+                self.names_a_constant(expr)
+                    || self
+                        .checker
+                        .resolve_ref()
+                        .resolve_qualified_enum_member(expr)
+                        .is_some()
             }
             _ => false,
         }
+    }
+
+    /// Whether `expr` is a constant's name, alone or with its namespaces in front
+    /// (`Errors.ERR_OK`).
+    fn names_a_constant(&mut self, expr: &SyntaxNode) -> bool {
+        let symbol = match expr.kind() {
+            SyntaxKind::NameRef => self
+                .checker
+                .resolve_ref()
+                .get_name_from_ref(expr)
+                .and_then(|name| {
+                    self.checker
+                        .symbols
+                        .resolve(&name, self.checker.current_scope)
+                }),
+            SyntaxKind::FieldExpr => self
+                .checker
+                .resolve_ref()
+                .resolve_namespace_qualified_symbol(expr),
+            _ => None,
+        };
+        symbol
+            .and_then(|id| self.checker.symbols.get(id))
+            .is_some_and(|symbol| matches!(symbol.kind, SymbolKind::Constant))
     }
 
     fn is_case_selector_type(&self, type_id: TypeId) -> bool {

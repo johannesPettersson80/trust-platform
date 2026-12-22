@@ -7,10 +7,10 @@
 
 use trust_syntax::syntax::SyntaxNode;
 
-use super::address_width::{complement, shift_function};
+use super::address_width::{complement, shifted};
 use super::call::{Arg, Called, Want};
 use super::{is_scalar, Lowerer, Need};
-use crate::native::types::{Elem, Kind, Ty};
+use crate::native::types::{Elem, Kind, Span, Ty};
 use crate::native::NativeError;
 
 /// The formal parameters of a standard function of fixed inputs, in their order
@@ -124,7 +124,7 @@ impl Lowerer<'_, '_> {
             return Ok(Called::Text(parts));
         }
         if name == "TIME" && values.is_empty() {
-            return Ok(Called::Scalar("cx.now_ns".into()));
+            return Ok(Called::Scalar(self.model.task_time(Span::Time).into()));
         }
         // `LOWER_BOUND` and `UPPER_BOUND` of a fixed array are constants, of an open array its
         // view's (specification 07, "Array bound").
@@ -407,8 +407,8 @@ impl Lowerer<'_, '_> {
         self.result(node, &format!("lib::{library}({y}, {x})"), ty, want)
     }
 
-    /// `SHL`, `SHR`, `ROL` and `ROR` of a bit string by a count (specification 07 §4); a count that
-    /// a formal call omits is 0.
+    /// `SHL`, `SHR`, `ROL` and `ROR` of a bit string, or under the CODESYS profile of an integer, by
+    /// a count (specification 07 §4); a count that a formal call omits is 0.
     fn shift(
         &mut self,
         node: &SyntaxNode,
@@ -422,14 +422,16 @@ impl Lowerer<'_, '_> {
         let Some(value) = value else {
             return Err(self.unsupported(node, format!("{name} without its IN")));
         };
-        let ty = self.type_of(value)?;
+        let ty = self.value_type(value)?;
         let elem = self.elem_of(node, ty, name)?;
-        if !(elem.is_bits() || elem == Elem::Bool) {
+        if !(elem.is_bits() || elem.is_integer() || elem == Elem::Bool) {
             return Err(self.unsupported(node, format!("{name} of a {}", elem.name())));
         }
-        // A `__XWORD` shifts and rotates in the address width.
-        let class = self.address_width_of(value).filter(|_| elem == Elem::LWord);
-        let value = self.scalar(value)?;
+        // An address-width value shifts and rotates in the address width.
+        let class = self
+            .address_width_of(value)
+            .filter(|class| class.elem() == elem);
+        let value = self.scalar_to(value, ty)?;
         let value = self.bind(&value);
         let count = match count {
             Some(count) => {
@@ -451,7 +453,7 @@ impl Lowerer<'_, '_> {
         let shifted = match (elem, name) {
             (Elem::Bool, "SHL" | "SHR") => format!("lib::shift_bool({value}, {count})"),
             (Elem::Bool, _) => value,
-            _ => format!("lib::{}({value}, {count})", shift_function(name, class)),
+            _ => shifted(name, elem, class, &value, &count),
         };
         self.result(node, &shifted, ty, want)
     }
@@ -610,8 +612,9 @@ impl Lowerer<'_, '_> {
         self.result(node, &acc, ty, want)
     }
 
-    /// `AND`, `OR` and `XOR` of their inputs, `NOT` of one, on bit strings and `BOOL`
-    /// (specification 07 §4).
+    /// `AND`, `OR` and `XOR` of their inputs, `NOT` of one, on bit strings and `BOOL`, and under
+    /// the CODESYS profile on integers (specification 07 §5), in the type that trust-hir gave the
+    /// call.
     fn bitwise_function(
         &mut self,
         node: &SyntaxNode,
@@ -619,31 +622,76 @@ impl Lowerer<'_, '_> {
         values: &[SyntaxNode],
         want: &Want,
     ) -> Result<Called, NativeError> {
-        let ty = self.common_of(node, values)?;
+        let ty = self.type_of(node)?;
         let elem = self.elem_of(node, ty, name)?;
-        if !(elem.is_bits() || elem == Elem::Bool) {
+        if !(elem.is_bits() || elem.is_integer() || elem == Elem::Bool) {
             return Err(self.unsupported(node, format!("{name} of {}", elem.name())));
         }
-        let scalars = self.scalars_of(values, ty)?;
-        let class = values
-            .first()
-            .and_then(|first| self.address_width_of(first))
-            .filter(|_| elem == Elem::LWord);
-        let value = match (name, scalars.as_slice()) {
-            ("NOT", [value]) => complement(class, value),
+        let value = match (name, values) {
+            ("NOT", [value]) => {
+                let class = self
+                    .address_width_of(value)
+                    .filter(|class| class.elem() == elem);
+                let value = self.scalar_to(value, ty)?;
+                complement(class, &value)
+            }
             ("AND" | "OR" | "XOR", [_, _, ..]) => {
                 let sign = match name {
-                    "AND" => " & ",
-                    "OR" => " | ",
-                    _ => " ^ ",
+                    "AND" => "&",
+                    "OR" => "|",
+                    _ => "^",
                 };
-                format!("({})", scalars.join(sign))
+                self.bits_from_left(node, sign, values, ty)?
             }
             _ => {
-                return Err(self.unsupported(node, format!("{name} with {} inputs", scalars.len())));
+                return Err(self.unsupported(node, format!("{name} with {} inputs", values.len())));
             }
         };
         self.result(node, &value, ty, want)
+    }
+
+    /// `values` joined by the Rust operator `sign` as a value of the type `ty`: from left to right,
+    /// each step in the common type of its two operands, as `a AND b AND c` is (specification 07
+    /// §5). A signed integer is so extended by its sign to the width of its own step and no further.
+    fn bits_from_left(
+        &mut self,
+        node: &SyntaxNode,
+        sign: &str,
+        values: &[SyntaxNode],
+        ty: Ty,
+    ) -> Result<String, NativeError> {
+        let mut inputs = Vec::with_capacity(values.len());
+        for value in values {
+            let own = self.value_type(value)?;
+            let scalar = self.scalar_to(value, own)?;
+            inputs.push((self.bind(&scalar), own));
+        }
+        let mut inputs = inputs.into_iter();
+        let Some((mut joined, mut joined_type)) = inputs.next() else {
+            return Err(self.unsupported(node, "a bit function without an input"));
+        };
+        for (value, own) in inputs {
+            let common = self.common_bits(node, joined_type, own)?;
+            let left = self.convert(node, &joined, joined_type, common)?;
+            let right = self.convert(node, &value, own, common)?;
+            joined = format!("({left} {sign} {right})");
+            joined_type = common;
+        }
+        self.convert(node, &joined, joined_type, ty)
+    }
+
+    /// The type in which a bit operator takes operands of the types `a` and `b`: the common type of
+    /// two integers, else the wider type, and of one width the bit string's (specification 05 §4.3).
+    fn common_bits(&mut self, node: &SyntaxNode, a: Ty, b: Ty) -> Result<Ty, NativeError> {
+        let left = self.elem_of(node, a, "a bit function")?;
+        let right = self.elem_of(node, b, "a bit function")?;
+        let (left_type, right_type) = (self.model.types.elem(left), self.model.types.elem(right));
+        if left.is_integer() && right.is_integer() {
+            return self.common(node, left_type, right_type);
+        }
+        let right_decides =
+            right.size() > left.size() || (right.size() == left.size() && right.is_bits());
+        Ok(if right_decides { right_type } else { left_type })
     }
 
     /// `MOVE(IN)`: the input's value.

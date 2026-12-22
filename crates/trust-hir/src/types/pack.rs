@@ -30,6 +30,15 @@ pub fn pack_alignment(mode: u8) -> u64 {
     u64::from(mode.max(1))
 }
 
+/// The alignment at which a running program holds a `STRUCT OVERLAP` whose backing takes `size`
+/// bytes: the largest power of two, 8 at most, that divides `size`, so that its fields have
+/// addresses and it takes no byte more (specification 02 §3.6; specification 34 MEM-12). `SIZEOF`
+/// counts the structure at the next byte (specification 29 §1).
+#[must_use]
+pub fn overlap_alignment(size: u64) -> u64 {
+    1 << size.trailing_zeros().min(3)
+}
+
 /// A structure's layout by its pack mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackedLayout {

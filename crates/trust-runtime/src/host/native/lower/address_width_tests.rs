@@ -308,6 +308,35 @@ fn the_bit_functions_of_an_xword_work_in_the_address_width() {
     );
 }
 
+/// Under the CODESYS rules the bit operators and functions take the integers too (specification 05
+/// §4.3; specification 07 §4 and §5). The bits of an `__XINT` and of a `__UXINT` move within the
+/// address width: on a 32-bit target `SHL(16#8000_0001, 1)` of a `__UXINT` is 2, and the shifted
+/// bits of an `__XINT` are read as a number of 32 bits (`address_int_cut`). `SHR` of an `__XINT`,
+/// which fills with the sign, and its `NOT`, `-1 - value`, stay in its range. An `__XINT` beside a
+/// `__XWORD` is extended to 64 bits, so that the store cuts the result.
+#[test]
+fn the_bit_functions_of_an_address_width_integer_work_in_the_address_width() {
+    assert_checks(
+        Dialect::Codesys,
+        &[
+            ("u := NOT v;", &["address_not"]),
+            ("u := SHL(v, 3);", &["address_shl"]),
+            ("u := SHR(v, 3);", &["address_shr"]),
+            ("u := ROL(v, 1);", &["address_rol"]),
+            ("u := ROR(v, 1);", &["address_ror"]),
+            ("a := SHL(b, 3);", &["address_int_cut", "address_shl"]),
+            ("a := ROL(b, 1);", &["address_int_cut", "address_rol"]),
+            ("a := ROR(b, 1);", &["address_int_cut", "address_ror"]),
+            ("a := SHR(b, 3);", &[]),
+            ("a := NOT b;", &[]),
+            ("a := b AND c;", &[]),
+            ("x := y OR b;", &["address_bits"]),
+            ("big := SHL(big, 1);", &[]),
+            ("ubig := NOT ubig;", &[]),
+        ],
+    );
+}
+
 /// The standard functions that compute a number check their result as the operators do: `ADD`,
 /// `SUB`, `MUL`, `DIV`, `MOD` and `ABS` of the type, where `ABS` of the least `__XINT` is one past
 /// the greatest. A function that gives one of its inputs, `MAX`, has no check.

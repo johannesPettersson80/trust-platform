@@ -250,6 +250,48 @@ fn a_block_new_to_a_port_shows_its_listening_or_its_failure_at_once() {
     });
 }
 
+/// Specification 49 §5 item 1 and §14 item 2: a block that serves one client only has had its
+/// client when its port stops listening, which it does not follow then. An online change makes it a
+/// block of the Comm library, which follows its port: it shows why the port cannot listen. Catches a
+/// block that goes on showing how its last client left, as if the port still listened for the next.
+#[test]
+fn a_block_that_follows_its_port_again_shows_why_the_port_cannot_listen() {
+    on_free_ports(|| {
+        let port = free_port();
+        let allow = shared(allowing(&[port]));
+        let mut network = Network::default();
+        let mut listeners = Listeners::default();
+        let block = Connection::serving(&network, timing());
+        let other = Connection::serving(&network, timing());
+        listeners.set([
+            ("127.0.0.1", port, &block, NO_RETRY, true),
+            ("127.0.0.1", port, &other, NO_RETRY, false),
+        ]);
+        listeners.start(&mut network, &allow);
+        listening(&block, port)?;
+        drop(Client::connect(("127.0.0.1", port)).expect("the client connects"));
+        events_until(&block, |event| matches!(event, Event::Ended(..)));
+        allow.set(SocketAllowList::default());
+        events_until(&other, failed_with(Cause::NotAllowed));
+        assert!(
+            block.take_events().is_empty(),
+            "it does not follow the port"
+        );
+
+        listeners.set([
+            ("127.0.0.1", port, &block, NO_RETRY, false),
+            ("127.0.0.1", port, &other, NO_RETRY, false),
+        ]);
+        let shown = block.take_events();
+        assert!(
+            matches!(&shown[..], [Event::Failed(failure)] if failure.cause() == Cause::NotAllowed),
+            "the port's failure, once: {shown:?}"
+        );
+        assert!(other.take_events().is_empty(), "the other block knew");
+        Ok(())
+    });
+}
+
 /// Specification 49 §3 item 5: a changed list applies at once, and an open connection stays open.
 /// Catches a port that goes on listening after the list no longer allows it, and one that closes
 /// its clients' connections with it.
@@ -339,6 +381,116 @@ fn a_block_whose_client_leaves_while_its_port_cannot_listen_shows_why() {
             "the client's end, then the port's failure: {events:?}"
         );
         assert!(first.next_attempt().is_some());
+        Ok(())
+    });
+}
+
+/// Specification 49 §14 item 2: from its client on, a block that serves one client only is that
+/// client's socket, so that a port that can no longer listen does not hide how the client's
+/// connection ended. The list stops allowing the port, once after the first block's client has left
+/// and once before; the second block, which waits for a client, shows `NotAllowed`, and the first
+/// shows the end, `ClosedByPeer`, and nothing else. Catches a failure told to such a block as the
+/// port fails, or as its client leaves: the program would read it as the connection's end.
+#[test]
+fn a_block_that_has_had_its_one_client_shows_its_end_and_not_its_ports_failure() {
+    for leaves_first in [true, false] {
+        on_free_ports(|| {
+            let port = free_port();
+            let allow = shared(allowing(&[port]));
+            let mut network = Network::default();
+            let mut listeners = Listeners::default();
+            let first = Connection::serving(&network, timing());
+            let second = Connection::serving(&network, timing());
+            listeners.set([
+                ("127.0.0.1", port, &first, NO_RETRY, true),
+                ("127.0.0.1", port, &second, NO_RETRY, true),
+            ]);
+            listeners.start(&mut network, &allow);
+            listening(&first, port)?;
+            let client = Client::connect(("127.0.0.1", port)).expect("the client connects");
+            events_until(&first, |event| matches!(event, Event::Connected(_)));
+            let refuse = || {
+                allow.set(SocketAllowList::default());
+                events_until(&second, failed_with(Cause::NotAllowed));
+            };
+            if !leaves_first {
+                refuse();
+            }
+            drop(client);
+            let mut shown = events_until(&first, |event| matches!(event, Event::Ended(..)));
+            // The port's task frees a block as it ends its client's connection, moments after the
+            // end that the block noted.
+            thread::sleep(RETRY);
+            if leaves_first {
+                refuse();
+            }
+            shown.extend(first.take_events());
+            assert!(
+                matches!(&shown[..], [Event::Ended(ended, _)] if ended.cause() == Cause::ClosedByPeer),
+                "the client leaves first: {leaves_first}: {shown:?}"
+            );
+            Ok(())
+        });
+    }
+}
+
+/// Specification 49 §4 item 3, §5 item 1 and §14 item 2: each connection takes the next number as it
+/// opens, and a scan whose writes began when one had opened shows the first client and nothing of
+/// the second, neither its connection nor its bytes; the next scan shows both. Worked by hand for two
+/// clients, of which the second sends the 3 bytes `two`: they have the numbers 1 and 2. Catches a
+/// scan that shows the second client without the first when it reads the first's block before
+/// they connect, bytes that come before their connection, and a number that two clients share.
+#[test]
+fn a_scan_shows_nothing_of_a_client_that_came_after_its_writes_began() {
+    on_free_ports(|| {
+        let port = free_port();
+        let allow = shared(allowing(&[port]));
+        let mut network = Network::default();
+        let mut listeners = Listeners::default();
+        let first = Connection::serving(&network, timing());
+        let second = Connection::serving(&network, timing());
+        listeners.set([
+            ("127.0.0.1", port, &first, RETRY, false),
+            ("127.0.0.1", port, &second, RETRY, false),
+        ]);
+        listeners.start(&mut network, &allow);
+        listening(&first, port)?;
+        listening(&second, port)?;
+        assert_eq!(network.opened(), 0);
+        let _one = Client::connect(("127.0.0.1", port)).expect("the first client connects");
+        let mut two = Client::connect(("127.0.0.1", port)).expect("the second client connects");
+        two.write_all(b"two").expect("its bytes");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while second.waiting() < 2 {
+            assert!(Instant::now() < deadline, "the second client and its bytes");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(network.opened(), 2);
+
+        let mut received = Vec::new();
+        let mut receive = |block: &Connection| {
+            block.receive(16, |bytes| {
+                received.extend_from_slice(bytes);
+                true
+            })
+        };
+        assert!(
+            second.take_happened(1).is_empty(),
+            "it came after the first"
+        );
+        assert_eq!((second.seen(), receive(&second)), (0, 0));
+        assert!(matches!(
+            first.take_happened(1)[..],
+            [Happened::Event(Event::Connected(_), _)]
+        ));
+        assert_eq!(first.seen(), 1);
+
+        assert!(matches!(
+            second.take_happened(2)[..],
+            [Happened::Event(Event::Connected(_), _), Happened::Bytes(..)]
+        ));
+        assert_eq!((second.seen(), receive(&second)), (2, 3));
+        assert_eq!(received, b"two");
         Ok(())
     });
 }
@@ -513,7 +665,7 @@ fn a_client_turned_away_sits_in_its_place_among_the_bytes_of_the_served_client()
         waiting(&first, 4);
 
         let local = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
-        let happened = first.take_happened();
+        let happened = first.take_happened(u64::MAX);
         let [Happened::Event(Event::Connected(connected), opened), Happened::Bytes(one, one_at), Happened::TurnedAway(away, refused), Happened::Bytes(two, two_at)] =
             &happened[..]
         else {
@@ -589,7 +741,7 @@ fn a_port_whose_block_holds_what_its_traffic_keeps_takes_no_client_until_the_sca
         );
         assert_eq!(first.waiting(), KEEPS, "nothing more waits");
 
-        let taken = first.take_happened();
+        let taken = first.take_happened(u64::MAX);
         assert_eq!(taken.len(), KEEPS);
         assert!(
             taken
@@ -653,11 +805,11 @@ fn a_port_that_waits_for_a_block_goes_on_once_the_scan_closes_it() {
     });
 }
 
-/// Specification 49 §5 item 1 and §14 item 8: a port's clients go to its blocks in the order they
-/// came, the first client to the first block, and each block shows its client as the port hands it
-/// over. Catches a block that shows its client only once the client's connection task first runs:
-/// two clients that come together then show in either order, and `SysSockAccept`, which takes the
-/// first pending slot that shows a client, takes the second client first.
+/// Specification 49 §5 item 1: a port's clients go to its blocks in the order they came, the first
+/// client to the first block, and each block has its client as the port hands it over, before the
+/// next one takes its number. Catches a block that has its client only once the client's
+/// connection task first runs: a scan then shows the second of two clients that come together
+/// without the first.
 #[test]
 fn each_block_shows_its_client_as_the_port_hands_it_over_in_the_order_the_clients_came() {
     // One thread, so that no connection task runs before the test looks.

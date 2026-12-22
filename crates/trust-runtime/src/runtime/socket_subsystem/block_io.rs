@@ -12,6 +12,7 @@ use trust_runtime_core::sockets::codesys;
 use trust_runtime_core::sockets::udp::Delivery;
 
 use super::super::program_access::{ProgramRead, ProgramWrite};
+use super::connection::Connection;
 use super::members::{buffer_at, count, enumerated, port_at, read, state_of, text_at, write};
 use super::{written, Block, Times, Written, DEFAULT_KEEP_ALIVE_MILLIS, DEFAULT_MILLIS};
 use crate::value::{Duration as PlcTime, Value};
@@ -100,13 +101,17 @@ impl Block {
     /// how many (§4 item 3); a UDP socket writes the oldest datagram, cut to the buffer, and says
     /// where it came from (§6 item 2). A buffer out of reach receives nothing, and its bytes
     /// wait (§4 item 5). `written`, when given, takes the bytes, by the variable the buffer names
-    /// (§11).
+    /// (§11). A write that shows the end of a connection brings none of another's bytes (§4 item 2),
+    /// and one of a block of the SysSocket layer whose `SockHold` is TRUE brings none at all (§14
+    /// item 2).
     pub(super) fn receive(
         &mut self,
         program: &mut dyn ProgramWrite,
         written: Option<&mut Vec<Written>>,
     ) -> (u32, Delivery) {
-        let Some(connection) = &self.connection else {
+        let held = self.client.holds_bytes()
+            || read(&*program, self.members.sock_hold) == Some(Value::Bool(true));
+        let Some(connection) = self.connection.as_ref().filter(|_| !held) else {
             return (0, Delivery::default());
         };
         let buffer = match buffer_at(&*program, self.members.rx_buffer) {
@@ -207,14 +212,16 @@ impl Block {
             let (name, value) = state_of(outputs.state);
             write(program, members.state, enumerated(type_name, name, value));
         }
-        // A block of the SysSocket layer says what its write means as a CODESYS result, and which
-        // write it was (§14 item 2); the Comm library's own blocks have neither output.
+        // A block of the SysSocket layer says what its write means as a CODESYS result, which write
+        // it was and the number of its connection (§14 item 2); no other block has these outputs.
         write(
             program,
             members.sock_result,
             Value::UDInt(codesys::result(outputs)),
         );
         write(program, members.sock_writes, Value::UDInt(self.writes));
+        let number = self.connection.as_ref().map_or(0, Connection::seen);
+        write(program, members.sock_connection, Value::ULInt(number));
     }
 
     /// The variable `buffer` names, by its path and its type's name, found again only when the

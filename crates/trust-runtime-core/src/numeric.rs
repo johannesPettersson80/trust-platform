@@ -176,11 +176,17 @@ mod tests {
         ];
         let accepted_widenings = [
             (NumericKind::Int, NumericKind::SInt),
+            (NumericKind::Int, NumericKind::USInt),
             (NumericKind::DInt, NumericKind::SInt),
             (NumericKind::DInt, NumericKind::Int),
+            (NumericKind::DInt, NumericKind::USInt),
+            (NumericKind::DInt, NumericKind::UInt),
             (NumericKind::LInt, NumericKind::SInt),
             (NumericKind::LInt, NumericKind::Int),
             (NumericKind::LInt, NumericKind::DInt),
+            (NumericKind::LInt, NumericKind::USInt),
+            (NumericKind::LInt, NumericKind::UInt),
+            (NumericKind::LInt, NumericKind::UDInt),
             (NumericKind::UInt, NumericKind::USInt),
             (NumericKind::UDInt, NumericKind::USInt),
             (NumericKind::UDInt, NumericKind::UInt),
@@ -189,9 +195,14 @@ mod tests {
             (NumericKind::ULInt, NumericKind::UDInt),
             (NumericKind::Real, NumericKind::SInt),
             (NumericKind::Real, NumericKind::Int),
+            (NumericKind::Real, NumericKind::USInt),
+            (NumericKind::Real, NumericKind::UInt),
             (NumericKind::LReal, NumericKind::SInt),
             (NumericKind::LReal, NumericKind::Int),
             (NumericKind::LReal, NumericKind::DInt),
+            (NumericKind::LReal, NumericKind::USInt),
+            (NumericKind::LReal, NumericKind::UInt),
+            (NumericKind::LReal, NumericKind::UDInt),
             (NumericKind::LReal, NumericKind::Real),
         ];
 

@@ -443,11 +443,19 @@ fn comparison_literal_above_i32_takes_the_lint_operand_type() {
     assert_eq!(output_after_cycle(source, "r"), Value::Int(1));
 }
 
+/// A literal that the other operand's type does not hold has the smallest type that holds it
+/// (specification 05 §5.2.1), and the two compare in the type that both widen to (IEC 61131-3 Ed.3
+/// Figure 11): the largest `UDINT`, 4294967295, is less than the `LINT` 5000000000. A `LINT` and a
+/// `ULINT`, the type of 9223372036854775808, widen to none. Catches the literal cut to 32 bits,
+/// 705032704, which that `UDINT` is greater than.
 #[test]
-fn comparison_literal_outside_the_other_operand_type_is_rejected() {
+fn comparison_literal_outside_the_other_operand_type_compares_in_a_wider_type_or_is_rejected() {
+    let source = "PROGRAM Main\nVAR d : UDINT := 4294967295; r : INT := 0; END_VAR\n\
+                  IF d < 5000000000 THEN\nr := 1;\nEND_IF;\nEND_PROGRAM";
+    assert_eq!(output_after_cycle(source, "r"), Value::Int(1));
     assert_compile_error(
-        "PROGRAM Main\nVAR d : UDINT; r : INT := 0; END_VAR\n\
-         IF d > 5000000000 THEN\nr := 1;\nEND_IF;\nEND_PROGRAM",
+        "PROGRAM Main\nVAR l : LINT; r : INT := 0; END_VAR\n\
+         IF l < 9223372036854775808 THEN\nr := 1;\nEND_IF;\nEND_PROGRAM",
     );
 }
 
