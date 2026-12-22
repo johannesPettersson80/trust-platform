@@ -70,6 +70,11 @@ pub const LARGEST_RECORD: u32 = 0x0FFF_FFFF;
 pub const FAMILY_RECORD_BYTES: u32 = 64;
 
 impl FamilyRecord {
+    /// The number in this family of its instance `index` in `INSTANCES`.
+    pub(crate) const fn number_of(&self, index: u32) -> u32 {
+        index.wrapping_sub(self.first_instance)
+    }
+
     /// The parts of this family when the family before it ends at `end`; `None` when they pass
     /// `0xFFFF_FFFF` bytes. In the state block, the shared record and the record of each instance are
     /// each rounded up to the family's alignment.

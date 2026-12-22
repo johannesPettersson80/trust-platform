@@ -721,7 +721,7 @@ fn path_name(path: &[Segment<'_>], last: Option<Segment<'_>>) -> SmolStr {
 
 /// Makes room for `more` items in `list`: the bookkeeping of a change grows with the program, and a
 /// device's heap may not hold it, which fails the change with `RuntimeError::Overflow`.
-fn reserve<T>(list: &mut Vec<T>, more: usize) -> Result<(), RuntimeError> {
+pub(super) fn reserve<T>(list: &mut Vec<T>, more: usize) -> Result<(), RuntimeError> {
     list.try_reserve(more).map_err(|_| RuntimeError::Overflow)
 }
 

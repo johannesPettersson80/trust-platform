@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use trust_runtime_core::deployment::Configuration;
 use trust_runtime_core::error::RuntimeError;
+use trust_runtime_core::native::library_code::Unwatched;
 use trust_runtime_core::native::live::io_bindings;
 use trust_runtime_core::native::program::{AdmittedImage, Device, NativeProgram};
 use trust_runtime_core::ports::{CheckpointStore, HardwareWatchdog};
@@ -244,7 +245,7 @@ impl ProgramLoader<Platform, Cycle> for Loader {
             .reserve_retain(payload)
             .map_err(|error| error.to_string())?;
         let report = cycle
-            .take_values(running)
+            .take_values(running, &Unwatched)
             .map_err(|error| format!("the change cannot start: {error}"))?;
         platform.feed();
         // A client that names an instance by its identity after the change names the generation

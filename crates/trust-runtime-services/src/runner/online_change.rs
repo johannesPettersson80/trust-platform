@@ -36,6 +36,7 @@ use trust_runtime_core::ports::{
     ControlLink, MonotonicClock, MonotonicInstant, RunnerWait, TimeSpan,
 };
 use trust_runtime_core::trace::TraceEnd;
+use trust_runtime_core::watchdog::FaultDecision;
 
 pub use rules::{unwired_binding, ChangeMemory};
 
@@ -240,6 +241,12 @@ where
         // A recording ends when the program changes (specification 48 RU-59).
         self.end_trace(TraceEnd::ProgramChanged);
         self.shell.feed();
+        if self.cycle.faulted() {
+            // A fault that an operation of a faulted program ended with is an event, and does not refuse
+            // the change that recovers the resource (specification 44 NX-32).
+            let _ =
+                self.settle_library(FaultDecision::from_fault_policy(self.cycle.fault_policy()));
+        }
         let candidate = self.prepare_change(program);
         self.shell.feed();
         match candidate.and_then(|candidate| self.commit_change(candidate)) {
@@ -279,6 +286,9 @@ where
             _ => None,
         };
         if handed.is_none() {
+            if let Some(operations) = self.cycle.operations_mut() {
+                operations.refuse_change();
+            }
             return Err(String::from("the loop's platform is in use"));
         }
         let Candidate {

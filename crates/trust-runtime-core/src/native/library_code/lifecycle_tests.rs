@@ -145,6 +145,26 @@ fn a_program_that_never_exchanged_has_no_run_to_end() {
     assert_eq!(stops(), []);
 }
 
+/// NX-29: a restart begins with zeroed state also when the program has no run to end, such as one that an
+/// online change put in the place of a stopped one, whose renumbering may have written into its state.
+/// Worked by hand: 7 in every byte of both families' state. Catches a family that starts on what was
+/// written before its start.
+#[test]
+fn a_program_without_a_run_starts_again_with_zeroed_state() {
+    let (_memory, mut library) = started();
+    for family in &mut library.families {
+        family.memory.as_mut().unwrap().family().state.fill(7);
+    }
+
+    assert_eq!(end(&mut library, &Unwatched), (Ok(()), Vec::new()));
+    library.start_again();
+
+    for family in &mut library.families {
+        let state = family.memory.as_mut().unwrap().family().state;
+        assert!(state.iter().all(|&byte| byte == 0));
+    }
+}
+
 /// NX-32: a Stop that ends with a fault does not keep the next family from its Stop, nor what was staged
 /// from the drain. The first fault is the one that counts, and the other waits for the events. Catches a
 /// connection that stays open because another family's Stop failed, and a second fault that nobody hears

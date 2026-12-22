@@ -887,6 +887,8 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
 mod change;
 mod debug;
 #[cfg(test)]
+mod library_change_tests;
+#[cfg(test)]
 mod library_tests;
 #[cfg(test)]
 mod lifecycle_tests;

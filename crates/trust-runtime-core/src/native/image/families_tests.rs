@@ -44,6 +44,8 @@ pub(in crate::native) struct Library {
     pub task_program: u32,
     /// The bytes of the global area.
     pub globals: u64,
+    /// The image's strings, for a name that a test adds.
+    pub strings: StringPool,
 }
 
 impl Library {
@@ -63,7 +65,9 @@ impl Library {
         ];
         let names = names.map(|name| strings.add(name));
         let mut library = Self::sample(names, block);
+        library.strings = core::mem::take(strings);
         change(&mut library);
+        *strings = core::mem::take(&mut library.strings);
         library
     }
 
@@ -201,6 +205,7 @@ impl Library {
             tables: true,
             task_program: 0,
             globals: 32,
+            strings: StringPool::new(),
         }
     }
 }

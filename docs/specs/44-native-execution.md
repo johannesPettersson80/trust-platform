@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.97 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.98 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -2509,7 +2509,9 @@ connections stay open (specification 49 §4 item 7).
 prepared, and only to prepare it; the swap runs none. So a fault of library code refuses the change,
 and none can fail the swap.
 - **Which instance continues which:** an instance of the new program continues the running program's
-  instance of the same library, family, kind (NX-24) and path. The others start from zero. The
+  instance of the same library, family, kind (NX-24) and path. Where several instances of a program
+  have one path (NX-24), the first of the new program's continues the first of the running one's, in
+  the order of `INSTANCES`, and so on. The others start from zero. The
   endpoint then decides at the exchange, as specification 49 §4 item 6 says and today's engine does:
   the first exchange after the change acts on the inputs that the change carried into a continued
   block, its `Enable` and its endpoint (a client's `Host` and `Port`, a server's `LocalHost` and
@@ -2538,11 +2540,14 @@ and none can fail the swap.
      (NX-26); a handle that the running family does not own as its own is misuse, which refuses the change
      (NX-30);
   3. it calls the running program's Retire for each instance that nothing continues: first those
-     whose path the new program holds with another kind, in the order of the new program's
-     instances, then those whose path it does not hold, in the order of their paths compared byte by
-     byte, as today's runtime ends them;
+     whose path the new program holds, such as one with another kind, in the order of the new
+     program's instances, then those whose path it does not hold, in the order of their paths
+     compared byte by byte, as today's runtime ends them;
   4. it calls the running program's Stop for each family that the new program does not have, in the
      order of `FAMILIES`.
+
+  A program without a run to end, one that no exchange point has reached since it started or one that
+  has stopped, such as a resource whose stop failed (item 1 above), gets neither Retire nor Stop.
 
   These calls change nothing outside the new program's area and the running program's queues:
   Retire and Stop read `state` only, and none of them receives a system family. A refusal here, for
@@ -2552,7 +2557,9 @@ and none can fail the swap.
   calls staged, without changing the running program or its connections. A held operation fault
   belongs to the running program apart from the refusal: it takes effect before the program runs
   again, with the fault policy and the clearing rules of specification 11, and only the operations
-  that NX-32 still allows run again. A refusal without such a fault or a declared hang leaves the
+  that NX-32 still allows run again. In a program that has faulted already, such a fault is an event
+  (NX-32) and refuses nothing, since the change is what recovers the resource (specification 11
+  §6.6). A refusal without a held fault or a declared hang leaves the
   running program's fault and status as they were.
 - **At the swap** (§12.3 step 5), the kernel, without calling library code:
   1. publishes what the running program's queues hold, Retire's and Stop's records included, with
@@ -2565,7 +2572,9 @@ and none can fail the swap.
   4. retires the running program's code and library area with it (§12.3 step 5).
 
   The new program's operations then run at once, with reason bit 3, also while the debugger holds
-  the program. The new program's first exchange runs with `call` bit 1, and the running program's
+  the program; when the running program had no run to end, they wait for the first exchange, as at a
+  start. The new program's first exchange runs with `call` bit 1, and with bit 0 too when the running
+  program had no run to end. The running program's
   operations never run again. So an instance that a change removes ends at the change, a further
   change starts from the new program's numbering, and a refusal leaves the running installation and
   its connections as they were, but for the fault and hang rules above.
@@ -2648,8 +2657,9 @@ lifecycle call outside an online change is the program's fault (specification 11
   after that declaration keeps the supervisor's fault, and the configured watchdog action applies
   (specification 11); a Stop that had begun is completed, without rollback: at a restart the action
   applies to the program that has started again, and the action `restart` is that restart. An online
-  change that was being prepared is refused. A late call while an online change is prepared
-  refuses it (NX-29).
+  change that was being prepared is refused; when the resource had faulted before it, nothing else
+  follows, since its outputs are as that fault's action left them. A late call while an online change
+  is prepared refuses it (NX-29).
 - **The communication worker:** it publishes a deadline for each call it makes, the call's start plus
   the watchdog's timeout; a debugger's hold does not suspend it, since the operations run through the
   hold. A call that runs when the watchdog is enabled has the timeout from then on, and one that runs
@@ -3569,6 +3579,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.95 | 23 December 2026 | §8.5: a call through a function pointer counts in the call graph as a call of each function that it can reach by its types, read from the module's LLVM code (§4.5), so that the stack bound and the refusal of recursions cover it. Before, neither did: a Rust POU's recursion through a pointer was built and ended the runtime's process. |
 | 0.96 | 22 December 2026 | §8.11 NX-33: the hang of an operation. A call that runs when the watchdog is enabled has its timeout from then on, and one that runs when it is disabled has no deadline any more; the supervisor checks the operations also while the resource waits faulted, so that a stop and a restart never wait for ever; the scan that runs when a hang is declared gives its values neither to a link nor to a driver; and the scan thread applies the output policy of a hang without waiting for its next cycle. |
 | 0.97 | 22 December 2026 | §8.11 NX-26: a stepped scan (`cycle.step`) has no exchange point, so no library code runs in it. NX-29: at a stop the outputs take their safe state before the kernel waits for an operation, where the text quiesced first, so that a slow call cannot delay the safe outputs; at a restart the kernel decides the faults that it holds before the restart changes anything; a run ends once, so a program that never exchanged and one that has stopped get no Stop, and the library area is zeroed at its end, also at a stop; a removal, which always follows a stop, needs none of its own. NX-32: a held fault at a restart is applied by the fault policy and the restart is its recovery; a Stop's fault at a restart is an event. NX-33: what the watchdog's action does when a Stop of a restart returns after the supervisor declared it hung, and when a restart is abandoned beside a hung operation. |
+| 0.98 | 22 December 2026 | §8.11 NX-29, as online changes carry library code now: of several instances with one path the first continues the first; Retire comes first for every instance whose path the new program holds and that nothing continues, not only for one of another kind; a program that no exchange point has reached, and one that has stopped, has no run to end, so an online change calls neither Retire nor Stop for it, and the new program's operations wait for the first exchange; and an operation's fault in a program that has faulted already is an event and does not refuse the change that recovers the resource. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

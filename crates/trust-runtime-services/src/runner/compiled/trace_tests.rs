@@ -66,7 +66,7 @@ pub(super) fn exchange<K: ModuleCode>(
         wait.at(ms(at), move || link.send(&request));
     }
     let mut replies = Vec::new();
-    for _ in 0..12 {
+    for _ in 0..24 {
         runner.run_pass().expect("the test wait does not fail");
         replies.extend(link.take_replies());
         if replies

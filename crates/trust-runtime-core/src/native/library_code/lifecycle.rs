@@ -5,7 +5,7 @@
 use trust_plc_abi::library::exchange::FIRST_SINCE_START;
 use trust_plc_abi::library::{lifecycle, part};
 
-use super::{FamilyFault, Invocation, LibraryCode, LibraryFault, Publication};
+use super::{FamilyFault, Invocation, LibraryCode, LibraryFault, Publication, Returned};
 use crate::fault::LibraryPart;
 use crate::value::Duration;
 
@@ -28,6 +28,22 @@ impl CallWatch for Unwatched {
     fn call_returned(&self) -> bool {
         false
     }
+}
+
+/// Makes `call` under `watch`. One that returned after its deadline ends with the watchdog's fault, or
+/// with its own, which came first (NX-33).
+pub(super) fn watched(
+    watch: &dyn CallWatch,
+    call: impl FnOnce() -> Result<Returned, LibraryFault>,
+) -> Result<(), LibraryFault> {
+    watch.call_starts();
+    let returned = call();
+    let in_time = if watch.call_returned() {
+        Err(LibraryFault::overdue())
+    } else {
+        Ok(())
+    };
+    returned.and(in_time)
 }
 
 impl LibraryCode {
@@ -67,14 +83,8 @@ impl LibraryCode {
                 now_ns,
                 logical_ns: 0,
             };
-            watch.call_starts();
-            let stopped = memory.family().call(family.lifecycle, invocation, None);
-            let stopped = if watch.call_returned() {
-                stopped.and(Err(LibraryFault::overdue()))
-            } else {
-                stopped
-            };
-            if let Err(fault) = stopped {
+            let stop = || memory.family().call(family.lifecycle, invocation, None);
+            if let Err(fault) = watched(watch, stop) {
                 let fault = FamilyFault {
                     family: index,
                     part: LibraryPart::Lifecycle,

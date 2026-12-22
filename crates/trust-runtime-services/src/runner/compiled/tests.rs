@@ -348,6 +348,7 @@ pub(super) struct Driven {
 }
 
 /// Drivers with no input, which record what they drive.
+#[derive(Default)]
 pub(super) struct Drivers(Rc<RefCell<Driven>>);
 
 impl ProcessIo for Drivers {

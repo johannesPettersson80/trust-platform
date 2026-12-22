@@ -149,8 +149,8 @@ fn run_resource_loop_core<C, F>(
         }
 
         if let Some(fault) = drain_commands(&mut runner, &shared, &mut paused) {
-            // A method call that faulted faults the resource as a faulted scan does
-            // (specification 44 §13.3): the fault policy acts.
+            // A method call that faulted and an online change that hung fault the resource as a
+            // scan does (specification 44 §13.3 and NX-33): the fault policy or the watchdog acts.
             let watchdog = runner.runtime.watchdog_policy();
             if handle_cycle_error(&mut runner, &shared, &mut restarts, watchdog, fault) == Next::Exit
             {
@@ -402,9 +402,9 @@ fn handle_watchdog_overrun<C: Clock + Clone>(
 /// the others act on the runtime (the shared running-command rules). A command queued while they
 /// are served waits for the next boundary, so that clients that ask again as soon as they are
 /// answered cannot hold the next cycle back (specification 11 section 6.9). Returns the fault of a
-/// method call that faulted, which the loop handles as a faulted scan's (specification 44 §13.3);
-/// the commands after it are served as queued, and a later call is refused while the fault is
-/// latched.
+/// method call that faulted (specification 44 §13.3), or of an online change that hung (NX-33), which
+/// the loop handles as a faulted scan's; the commands after it are served as queued, and a later call is
+/// refused while the fault is latched.
 fn drain_commands<C: Clock + Clone>(
     runner: &mut ResourceRunner<C>,
     shared: &LoopShared<'_>,
@@ -450,6 +450,20 @@ fn drain_commands<C: Clock + Clone>(
                     let (answer, faulted) = call_method(&mut runner.runtime, &call);
                     let _ = respond_to.send(answer);
                     fault = fault.or(faulted);
+                }
+                // A withdrawn reload is skipped: its caller has stopped waiting for it. A recording
+                // ends when the program changes (specification 48 RU-59).
+                ResourceCommand::ReloadBytecode {
+                    bytes,
+                    claim,
+                    respond_to,
+                } => {
+                    if claim.take() {
+                        runner.runtime.end_trace(TraceEnd::ProgramChanged);
+                        let (result, hung) = runner.change_program(&bytes);
+                        let _ = respond_to.send(result);
+                        fault = fault.or(hung);
+                    }
                 }
                 // A simulator replays a trace between scans, before its first (specification 48
                 // RU-60); a build that faults leaves its fault latched for the loop's next scan.
@@ -1158,19 +1172,8 @@ fn apply_resource_command(runtime: &mut CompiledRuntime, command: ResourceComman
             }
             runtime.set_socket_allow_list(allow);
         }
-        ResourceCommand::ReloadBytecode {
-            bytes,
-            claim,
-            respond_to,
-        } => {
-            // A withdrawn reload is skipped: its caller has stopped waiting for it. A recording
-            // ends when the program changes (specification 48 RU-59).
-            if claim.take() {
-                runtime.end_trace(TraceEnd::ProgramChanged);
-                let result = runtime.apply_online_change_bytes(&bytes);
-                let _ = respond_to.send(result);
-            }
-        }
+        // The scan loop and the faulted wait change the program themselves.
+        ResourceCommand::ReloadBytecode { .. } => {}
         ResourceCommand::MeshSnapshot { names, respond_to } => {
             // A published name may be a nested program or equipment path (`Main.P101.Running`,
             // `Main.Levels[2]`), kept as it was written (specification 39 §7 item 9).

@@ -1,17 +1,19 @@
 //! A compiled program's cycle in an online change (specification 44 §12.3; specification 34
 //! §11.3): the candidate is the new program over a process I/O that claims no line, with the
 //! running cycle's settings, since a change brings no record. Once its module is where the CPU runs
-//! it, it takes the running program's values and task schedule, and at the commit the running
-//! cycle's lines and checkpoint store.
+//! it, it takes the state of the running program's library code, its values and its task schedule, and
+//! at the commit the running cycle's lines and checkpoint store.
 
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_image::write_flat_image;
 use trust_runtime_core::native::change::ChangeReport;
+use trust_runtime_core::native::library_code::CallWatch;
 use trust_runtime_core::native::program::{ModuleCode, NativeProgram};
 use trust_runtime_core::ports::MonotonicClock;
 
 use super::CompiledCycle;
 use crate::runner::hold::CompiledHold;
+use crate::runner::operations::nanos;
 use crate::runner::retain::CycleRetain;
 use crate::runner::ProcessIo;
 
@@ -36,8 +38,10 @@ where
         cycle
     }
 
-    /// The candidate takes the values of `running` (specification 44 §12.2, §12.3): the running
-    /// program's change-exit entries run under the CODESYS profiles, the candidate starts, the
+    /// The candidate takes the values of `running` (specification 44 §12.2, §12.3). First the library
+    /// code of both prepares the change while `running`'s operations rest (NX-29); `watch` times its
+    /// calls. Then the running program's change-exit entries run under the CODESYS profiles, the
+    /// candidate starts, the
     /// running program's values are carried into its areas, its tasks continue the running
     /// program's schedule from the logical time of the last scan, and it installs the next
     /// generation (specification 34 UPDATE-04). Returns the events of the variables that did not go
@@ -46,16 +50,29 @@ where
     ///
     /// # Errors
     ///
-    /// [`RuntimeError::Overflow`] when the generations are used up, the fault of the cold-init
-    /// entry, or the error of a table that does not read.
+    /// [`RuntimeError::Overflow`] when the generations are used up, the refusal of the library code, the
+    /// fault of the cold-init entry, or the error of a table that does not read. `running` is then as it
+    /// was, and its operations run on.
     pub fn take_values<D: ModuleCode>(
         &mut self,
         running: &mut CompiledCycle<'_, C, I, D, H, R>,
+        watch: &dyn CallWatch,
     ) -> Result<ChangeReport, RuntimeError> {
         let generation = running.generation.next().ok_or(RuntimeError::Overflow)?;
-        let report = self
-            .program
-            .change_from(&mut running.program, running.now)?;
+        let now = nanos(self.clock.now());
+        let prepared = self.library.quiesced().prepare_change(
+            &self.program.image(),
+            running.library.quiesced(),
+            &running.program.image(),
+            now,
+            watch,
+        );
+        let taken =
+            prepared.and_then(|()| self.program.change_from(&mut running.program, running.now));
+        if taken.is_err() {
+            running.library.refuse_change();
+        }
+        let report = taken?;
         self.program.copy_images(&mut self.images);
         // The drivers hold what the running program committed last, which a fault before the
         // candidate's first commit goes back to (specification 11 §6.6).
@@ -95,9 +112,11 @@ where
 
     /// The commit of an online change (specification 34 §11.3): the running cycle's process I/O,
     /// which holds the claimed lines with the levels their outputs hold, and its checkpoint store
-    /// change places with the candidate's. No line is released or claimed and nothing is written.
+    /// change places with the candidate's, whose library code takes over. No line is released or claimed
+    /// and nothing is written.
     pub fn hand_over_to(&mut self, candidate: &mut Self) {
         core::mem::swap(&mut self.io, &mut candidate.io);
         core::mem::swap(&mut self.retain, &mut candidate.retain);
+        candidate.library.take_over(&mut self.library, self.now);
     }
 }

@@ -34,6 +34,7 @@ use alloc::vec::Vec;
 use trust_runtime_core::deployment::Configuration;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::native::image::Image;
+use trust_runtime_core::native::library_code::Unwatched;
 use trust_runtime_core::native::live::io_bindings;
 use trust_runtime_core::native::program::{self as native, ModuleCode, NativeProgram};
 // The kernel's functions with the C6's wall clock (specification 44 §8.2); a host build of this
@@ -454,7 +455,7 @@ where
         .reserve_retain(payload)
         .map_err(|_| budget.needs_more())?;
     let report = cycle
-        .take_values(running)
+        .take_values(running, &Unwatched)
         .map_err(|error| format!("the change cannot start: {error}"))?;
     Ok((cycle, report))
 }

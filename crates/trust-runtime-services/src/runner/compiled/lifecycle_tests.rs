@@ -31,21 +31,23 @@ use crate::tests::runner_ports::{ms, TestLink, TestWait};
 
 /// What the Stop found at each of its calls: the milliseconds on the monotonic clock, and the safe
 /// output images that the drivers had got.
-type Stops = Rc<RefCell<Vec<(i64, Vec<Vec<u8>>)>>>;
+pub(super) type Stops = Rc<RefCell<Vec<(i64, Vec<Vec<u8>>)>>>;
 
 /// A device whose program switches the lamp `%QX0.1` on in its first scan, at 0 ms, off in the one at
 /// 10 ms, and so on. Its safe state switches the lamp off.
-struct Device<'i> {
-    runner: Loop<'i>,
+pub(super) struct Device<'i> {
+    pub(super) runner: Loop<'i>,
     link: TestLink,
-    wait: TestWait,
+    pub(super) wait: TestWait,
     driven: Rc<RefCell<Driven>>,
-    stops: Stops,
+    pub(super) stops: Stops,
+    /// The replies to the requests of [`Self::after`], whose ids are 3, 4 and so on.
+    pub(super) replies: Vec<Json>,
 }
 
 impl<'i> Device<'i> {
     /// The device before its first pass. Its Stop ends with the fault `code`, or with none for 0.
-    fn new(bytes: &'i [u8], code: u32) -> Self {
+    pub(super) fn new(bytes: &'i [u8], code: u32) -> Self {
         Self::with(bytes, code, |_| ())
     }
 
@@ -69,11 +71,12 @@ impl<'i> Device<'i> {
             wait,
             driven,
             stops,
+            replies: Vec::new(),
         }
     }
 
     /// Sends each of `requests` at its time in milliseconds and asks at `end` how the resource is.
-    fn after(&mut self, requests: &[(u64, Json)], end: u64) -> Status {
+    pub(super) fn after(&mut self, requests: &[(u64, Json)], end: u64) -> Status {
         let mut requests: Vec<_> = (3..)
             .zip(requests)
             .map(|(id, (at, request))| {
@@ -94,11 +97,13 @@ impl<'i> Device<'i> {
             .map(|fault| text(&fault["part"]).unwrap_or_default())
             .collect();
         parts.sort();
-        Status {
+        let status = Status {
             state: text(&status["state"]).expect("a state"),
             fault: text(&status["fault"]),
             parts,
-        }
+        };
+        self.replies = replies;
+        status
     }
 }
 
@@ -106,13 +111,13 @@ impl<'i> Device<'i> {
 /// entry of its fault list names, in the order of their names. An entry names it as long as the program
 /// that faulted runs (specification 34 MEM-05), so that one of before a restart names none.
 #[derive(Debug, PartialEq)]
-struct Status {
+pub(super) struct Status {
     state: String,
     fault: Option<String>,
     parts: Vec<String>,
 }
 
-fn status(state: &str, fault: Option<&str>, parts: &[&str]) -> Status {
+pub(super) fn status(state: &str, fault: Option<&str>, parts: &[&str]) -> Status {
     Status {
         state: state.to_owned(),
         fault: fault.map(ToOwned::to_owned),
@@ -120,7 +125,7 @@ fn status(state: &str, fault: Option<&str>, parts: &[&str]) -> Status {
     }
 }
 
-const DIVIDED: Option<&str> = Some("division by zero");
+pub(super) const DIVIDED: Option<&str> = Some("division by zero");
 
 fn shutdown() -> Json {
     json!({"type": "shutdown"})
@@ -131,7 +136,7 @@ fn restart() -> Json {
 }
 
 /// The write that makes each exchange from the next scan on end with a division by zero.
-fn exchange_faults() -> Json {
+pub(super) fn exchange_faults() -> Json {
     let limit = json!({"target": "global:Main.Client.Limit", "value": "150"});
     json!({"type": "set", "params": limit})
 }

@@ -9,7 +9,9 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::time::Duration;
 
-use trust_runtime_core::native::library_code::{CallWatch, FamilyFault, LibraryCode, Publication};
+use trust_runtime_core::native::library_code::{
+    CallWatch, FamilyFault, LibraryCode, Nowhere, Publication,
+};
 use trust_runtime_core::ports::{MonotonicClock, MonotonicInstant};
 use trust_runtime_core::value;
 
@@ -87,6 +89,22 @@ impl Operations {
             *library = worker.quiesce();
         }
         library
+    }
+
+    /// Drops what this library code, the running program's, staged for an online change that is refused,
+    /// and lets its operations run on (NX-29).
+    pub fn refuse_change(&mut self) {
+        self.quiesced().change_refused();
+        self.go_on();
+    }
+
+    /// The swap of an online change (NX-29): this library code takes the place of `running`, whose last
+    /// records are published at `time`, the logical time of the program's last scan, and its operations
+    /// run at once.
+    pub(super) fn take_over(&mut self, running: &mut Self, time: value::Duration) {
+        let library = running.quiesced();
+        self.quiesced().take_over(library, time, &mut Nowhere);
+        self.go_on();
     }
 
     /// Lets the operations run on after a quiescing.

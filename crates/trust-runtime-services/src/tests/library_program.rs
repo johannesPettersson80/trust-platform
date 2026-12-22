@@ -24,7 +24,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
 use trust_plc_abi::kernel::{Entry, LibEntry, StandIn, LIBRARY_API};
-use trust_plc_abi::library::{form, lifecycle, Buffer, LibCx};
+use trust_plc_abi::library::{exchange, form, lifecycle, Buffer, LibCx};
 use trust_plc_abi::module::{fault, run, stmt, GENERATION};
 use trust_plc_abi::{Cx, FaultCode, KernelApi, RefValue, AREA_INSTANCES};
 use trust_runtime_core::native::image::{
@@ -88,11 +88,14 @@ impl ModuleCode for Module {
 
 /// The exchange: it counts up `Received`, writes the count into the second byte of the variable that
 /// `RxBuffer` names and stages it as its link's state. Once `Limit` is above 100, it then ends with
-/// a division by zero of its block.
+/// a division by zero of its block. An online change has nothing to renumber.
 struct Counts;
 
 impl StandIn for Counts {
     fn call(cx: &mut LibCx) -> u32 {
+        if cx.call == exchange::RENUMBER {
+            return 0;
+        }
         let [mut count, mut limit] = [[0], [0]];
         let mut buffer = Buffer::default();
         let answers = [
@@ -158,11 +161,18 @@ impl StandIn for Operates {
     }
 }
 
-/// The lifecycle: its Stop does what the test sets with [`AT_STOP`].
+/// The lifecycle: its Stop does what the test sets with [`AT_STOP`], and the end of the block stages the
+/// removal of its link, which takes 16 of the queue's 24 bytes.
 struct Stops;
 
 impl StandIn for Stops {
     fn call(cx: &mut LibCx) -> u32 {
+        if cx.call == lifecycle::RETIRE {
+            let staged =
+                (LIBRARY_API.stage)(cx, 0, form::LINK_REMOVAL, (&raw const cx.call).cast(), 4);
+            assert_eq!(staged, 0, "the record is staged");
+            return 0;
+        }
         assert_eq!(cx.call, lifecycle::STOP);
         AT_STOP.with_borrow_mut(|stop| stop.as_mut().map_or(0, |stop| stop(cx.now_ns)))
     }
@@ -187,6 +197,12 @@ pub fn program<'i>(bytes: &'i [u8], api: &'static KernelApi) -> NativeProgram<'i
 /// The image of the program above. The types: `USINT` 0, `BOOL` 1, `BYTE` 2, `ARRAY[*] OF BYTE` 3 and
 /// the reference to one 4, `TcpClient` 5, `ARRAY[0..7] OF BYTE` 6 and `Main` 7.
 pub fn image() -> Vec<u8> {
+    image_of("sockets", 1)
+}
+
+/// The image of the same program whose block the family `family` serves, with the version `version` of
+/// its state, which converts from no other one.
+pub fn image_of(family: &str, version: u32) -> Vec<u8> {
     let mut strings = StringPool::new();
     let mut writer = ImageWriter::new(
         Target::this_cpu().unwrap_or(Target::X86_64),
@@ -258,14 +274,14 @@ pub fn image() -> Vec<u8> {
         flags: 0,
     };
     writer.table(&[out], &[]);
-    write_names(&mut writer, &mut strings);
+    write_names(&mut writer, &mut strings, family, version);
     writer.section(SectionId::Strings, strings.into_bytes());
     writer.finish().expect("the image builds")
 }
 
 /// The symbols, after the one of the POU's sources, the types, the block family, the body's statement
 /// with its file, and the other tables that every image has.
-fn write_names(writer: &mut ImageWriter, strings: &mut StringPool) {
+fn write_names(writer: &mut ImageWriter, strings: &mut StringPool, family: &str, version: u32) {
     let mut symbol = |canonical, display, type_index, offset, size| SymbolRecord {
         canonical: strings.add(canonical),
         display: strings.add(display),
@@ -302,11 +318,11 @@ fn write_names(writer: &mut ImageWriter, strings: &mut StringPool) {
     ];
     writer.table(&symbols, &[]);
     write_types(writer, strings);
-    let [library, name, path] = ["Comm", "sockets", "Main.Client"].map(|text| strings.add(text));
+    let [library, name, path] = ["Comm", family, "Main.Client"].map(|text| strings.add(text));
     let sockets = FamilyRecord {
         library,
         name,
-        version: 1,
+        version,
         converts_from: u32::MAX,
         shared_bytes: 16,
         instance_bytes: 8,

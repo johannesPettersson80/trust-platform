@@ -1,6 +1,6 @@
-//! The watchdog of the calls of library code that the scan thread makes outside a cycle, at a stop and at
-//! a restart (specification 44 NX-33): each has a deadline of its own, which the hang supervisor checks
-//! as it checks a cycle's.
+//! The watchdog of the calls of library code that the scan thread makes outside a cycle, at a stop, at a
+//! restart and at an online change (specification 44 NX-33): each has a deadline of its own, which the
+//! hang supervisor checks as it checks a cycle's.
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -10,9 +10,10 @@ use trust_runtime_core::native::library_code::CallWatch;
 
 use super::supervisor::ScanSupervision;
 use super::{Clock, ResourceRunner};
+use crate::error::RuntimeError;
 use crate::value::Duration;
 
-/// The scan thread's calls of library code at one stop or restart.
+/// The scan thread's calls of library code at one stop, restart or online change.
 pub(super) struct LibraryCalls {
     /// None for a runner without a thread of its own, which nothing supervises.
     supervision: Option<Arc<ScanSupervision>>,
@@ -58,7 +59,7 @@ impl CallWatch for LibraryCalls {
 }
 
 impl<C: Clock + Clone> ResourceRunner<C> {
-    /// The watch of the calls of library code at a stop or a restart that begins now.
+    /// The watch of the calls of library code at a stop, a restart or an online change that begins now.
     pub(super) fn library_calls(&self) -> LibraryCalls {
         let watchdog = self.runtime.watchdog_policy();
         LibraryCalls {
@@ -68,5 +69,21 @@ impl<C: Clock + Clone> ResourceRunner<C> {
             started: Cell::new(None),
             declared_hung: Cell::new(false),
         }
+    }
+
+    /// Changes the running program online to that of the image `bytes`: the change's result, and the
+    /// watchdog's fault when a call of library code that prepared it returned only after the supervisor had
+    /// declared the thread hung. The change is refused then, and the watchdog's action applies to the
+    /// program that runs on.
+    pub(super) fn change_program(
+        &mut self,
+        bytes: &[u8],
+    ) -> (Result<(), RuntimeError>, Option<RuntimeError>) {
+        let calls = self.library_calls();
+        let changed = self.runtime.apply_online_change_watched(bytes, &calls);
+        let hung = calls
+            .declared_hung()
+            .then_some(RuntimeError::WatchdogTimeout);
+        (changed, hung)
     }
 }

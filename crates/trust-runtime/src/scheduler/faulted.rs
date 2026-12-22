@@ -256,7 +256,8 @@ fn apply_recovery_reload<C: Clock + Clone>(
     if !claim.take() {
         return false;
     }
-    let result = runner.runtime.apply_online_change_bytes(&bytes);
+    // A hang in the change leaves the resource faulted, as it is.
+    let (result, _) = runner.change_program(&bytes);
     let applied = result.is_ok();
     let _ = respond_to.send(result);
     applied

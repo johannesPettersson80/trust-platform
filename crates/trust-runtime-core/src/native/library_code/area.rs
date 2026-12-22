@@ -95,6 +95,23 @@ impl FamilyMemory {
         Self::zeroed(index, FamilyRecord::default(), &parts)
     }
 
+    /// Takes over the state of `running`, this family's memory in the running program, whose records
+    /// have the same layout: the shared record, and for each instance the record of the one that it
+    /// continues (NX-29).
+    pub(super) fn copy_state(&mut self, running: &mut Self) {
+        let [shared, each] = [self.record.shared_bytes, self.record.instance_bytes]
+            .map(|bytes| bytes.next_multiple_of(self.record.alignment) as usize);
+        let (new, old) = (self.family(), running.family());
+        new.state[..shared].copy_from_slice(&old.state[..shared]);
+        for (number, from) in new.continues.iter().enumerate() {
+            let from = u32::from_ne_bytes(*from);
+            if from != NO_INSTANCE {
+                let [to, from] = [number, from as usize].map(|number| shared + number * each);
+                new.state[to..to + each].copy_from_slice(&old.state[from..from + each]);
+            }
+        }
+    }
+
     /// The family's index in `FAMILIES`.
     pub(super) fn index(&self) -> u32 {
         self.index
@@ -106,6 +123,7 @@ impl FamilyMemory {
         let (queue, kernel) = rest.split_at_mut(self.kernel - self.queue);
         let kernel = kernel.as_chunks_mut().0;
         let (own, instances) = kernel.split_at_mut(FAMILY_RECORD_BYTES as usize / size_of::<u32>());
+        let (queued, mark) = own.split_at_mut(1);
         let count = self.record.instances as usize;
         let (kinds, continues) = instances.split_at_mut(count);
         Family {
@@ -114,8 +132,10 @@ impl FamilyMemory {
             state: &mut state[..self.state_bytes],
             queue: Queue {
                 bytes: &mut queue[..self.record.queue_bytes as usize],
-                queued: &mut own[0],
+                queued: &mut queued[0],
+                mark: &mut mark[0],
             },
+            previous: None,
             kinds,
             continues: &mut continues[..count],
         }
@@ -130,6 +150,9 @@ pub struct Family<'a> {
     /// Its state block.
     pub(super) state: &'a mut [u8],
     pub(super) queue: Queue<'a>,
+    /// While the family converts it, the running program's state block of the family, with its version
+    /// (NX-29).
+    pub(super) previous: Option<(&'a [u8], u32)>,
     /// Each instance's kind, a `u32` by its number.
     pub(super) kinds: &'a mut [[u8; 4]],
     /// For each instance the number of the running program's instance that it continues after an
@@ -143,6 +166,8 @@ pub(super) struct Queue<'a> {
     bytes: &'a mut [u8],
     /// How many of the bytes the records take, a `u32`.
     queued: &'a mut [u8; 4],
+    /// How many of them they took before the preparation of an online change (NX-29).
+    mark: &'a mut [u8; 4],
 }
 
 /// The bytes before each record.
@@ -152,6 +177,16 @@ const HEAD: usize = 8;
 const LENGTH_BITS: u32 = LARGEST_RECORD.count_ones();
 
 impl Queue<'_> {
+    /// Notes how far the queue is filled, for [`Self::back_to_mark`].
+    pub(super) fn mark(&mut self) {
+        *self.mark = *self.queued;
+    }
+
+    /// Drops what was staged since [`Self::mark`].
+    pub(super) fn back_to_mark(&mut self) {
+        *self.queued = *self.mark;
+    }
+
     /// Stages `record` of `instance`, or [`NO_INSTANCE`] for the family, in `form`; false, and
     /// nothing staged, when it does not fit.
     pub(super) fn stage(&mut self, instance: u32, form: u32, record: &[u8]) -> bool {
@@ -184,6 +219,15 @@ pub struct Staged<'a> {
     pub form: u32,
     /// Its bytes.
     pub record: &'a [u8],
+}
+
+impl<'a> Family<'a> {
+    /// The family for its lifecycle's Convert, which reads `previous`: the running program's state block
+    /// of the family, with its version.
+    pub(super) fn converting(mut self, previous: (&'a [u8], u32)) -> Self {
+        self.previous = Some(previous);
+        self
+    }
 }
 
 impl Family<'_> {

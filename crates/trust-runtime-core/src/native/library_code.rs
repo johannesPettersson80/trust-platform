@@ -1,14 +1,14 @@
 //! Library code in the kernel (specification 44 §8.11): the memory of a program's block families
 //! ([`FamilyMemory`], NX-23), a call of a part of a family ([`Family::call`], NX-25) with the
 //! kernel's functions that the part may call while it runs, and an installed program's families
-//! ([`LibraryCode`]): their exchange with the program (NX-26), their operations (NX-27) and the end of
-//! a run (NX-29).
+//! ([`LibraryCode`]): their exchange with the program (NX-26), their operations (NX-27), the end of a
+//! run and an online change (NX-29).
 
 use alloc::vec::Vec;
 
 use trust_plc_abi::kernel::LibEntry;
 use trust_plc_abi::library::exchange::FIRST_SINCE_START;
-use trust_plc_abi::library::{LibCx, NO_INSTANCE};
+use trust_plc_abi::library::{ConstArea, LibCx, NO_INSTANCE};
 use trust_plc_abi::Area;
 
 use super::image::{EntryKind, FamilyRecord, Image, ImageError, SectionId};
@@ -19,6 +19,7 @@ use crate::error::RuntimeError;
 
 mod area;
 mod calls;
+mod change;
 mod exchange;
 mod lifecycle;
 mod names;
@@ -209,6 +210,13 @@ impl Family<'_> {
             base: self.state.as_mut_ptr(),
             len: self.state.len() as u32,
         };
+        if let Some((state, version)) = self.previous {
+            cx.previous = ConstArea {
+                base: state.as_ptr(),
+                len: state.len() as u32,
+            };
+            cx.previous_version = version;
+        }
         cx
     }
 }

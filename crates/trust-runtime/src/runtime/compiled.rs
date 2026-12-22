@@ -694,6 +694,20 @@ impl CompiledRuntime {
     /// [`RuntimeError::InvalidBundle`] for an image the computer refuses, and the error of a change
     /// that cannot start.
     pub fn apply_online_change_bytes(&mut self, bytes: &[u8]) -> Result<(), RuntimeError> {
+        self.apply_online_change_watched(bytes, &Unwatched)
+    }
+
+    /// [`Self::apply_online_change_bytes`] whose calls of library code `watch` times (specification 44
+    /// NX-33).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::apply_online_change_bytes`].
+    pub(crate) fn apply_online_change_watched(
+        &mut self,
+        bytes: &[u8],
+        watch: &dyn CallWatch,
+    ) -> Result<(), RuntimeError> {
         self.refuse_beside_a_hung_operation()?;
         let device = computer(self.statement_budget, self.trusted_keys)?;
         let program = crate::native::load_kept(bytes.to_vec(), &device)
@@ -719,7 +733,12 @@ impl CompiledRuntime {
         operations::operate(&mut candidate, &self.worker, self.clock)?;
         let payload = candidate.program().retain_payload_bound()?;
         self.cycle.reserve_retain(payload)?;
-        let report = candidate.take_values(&mut self.cycle)?;
+        if self.faulted() {
+            // A fault that an operation of a faulted program ended with is an event, and does not refuse
+            // the change that recovers the resource (specification 44 NX-32).
+            let _ = self.settle_library(FaultDecision::from_fault_policy(self.fault_policy));
+        }
+        let report = candidate.take_values(&mut self.cycle, watch)?;
         self.cycle.hand_over_to(&mut candidate);
         self.cycle = candidate;
         self.image = image;
