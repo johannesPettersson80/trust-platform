@@ -168,6 +168,14 @@ impl<'a> TypeChecker<'a> {
                 result
             }
             SyntaxKind::FieldExpr => {
+                // A constant with its namespaces in front.
+                if let Some(value) = self
+                    .resolve_ref()
+                    .resolve_namespace_qualified_symbol(node)
+                    .and_then(|constant| self.symbols.const_symbol_value(constant))
+                {
+                    return Ok(value);
+                }
                 // CODESYS qualified enum member access (`EnumType.Member`,
                 // optionally namespace-qualified): evaluates to the member's
                 // integer value.
