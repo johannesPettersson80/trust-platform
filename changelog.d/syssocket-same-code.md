@@ -18,6 +18,11 @@
 
 ### Fixed
 
+- `SysSockAccept` gives a program a listener's clients in the order in which they connected. Two that
+  connected at nearly the same moment could come in the opposite order. A listener that the
+  `SysSocket` library made after a refused one could also answer a client that never was.
+- A TCP block's `Received` bytes never show before `Connected`. In rare scans they came one scan
+  early.
 - A program that sends in every scan and never reads its `SysSocket` socket goes on sending when its
   peer sends more than the library holds. Before, it stopped.
 - The README and the extension's page said that all CODESYS socket code runs unchanged. It does with

@@ -347,7 +347,7 @@ fn a_connection_whose_waiting_traffic_is_full_makes_no_attempt_until_the_scan_ta
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(peer.served(), 4, "no 5th connection while 64 KiB wait");
 
-    let happened = connection.take_happened();
+    let happened = connection.take_happened(u64::MAX);
     let mut shape = String::new();
     for item in &happened {
         let letter = match item {

@@ -246,7 +246,7 @@ impl Group {
         }
         let next = state.next_attempt();
         if next.is_some() {
-            for served in state.port.blocks() {
+            for served in state.port.followers() {
                 served.0.lock().next_attempt = next;
             }
         }
@@ -257,23 +257,23 @@ impl Group {
         next
     }
 
-    /// The port listens: each of its blocks shows it (§5 item 1, §8 item 2).
+    /// The port listens: each block that follows it shows it (§5 item 1, §8 item 2).
     fn listening(&self) {
         let mut state = self.lock();
         state.status = Status::Listening;
-        for served in state.port.blocks() {
+        for served in state.port.followers() {
             served.0.push(Event::Listening);
         }
     }
 
-    /// The port could not listen, for `failure`: each of its blocks shows it, unless it serves a
-    /// client, and the next attempt comes after the shortest `RetryTime` of its blocks (§5 item 1),
-    /// at the time this gives.
+    /// The port could not listen, for `failure`: each block that follows it shows it, unless it
+    /// serves a client, and the next attempt comes after the shortest `RetryTime` of its blocks (§5
+    /// item 1), at the time this gives.
     fn failed(&self, failure: Failure) -> std::time::Instant {
         let mut state = self.lock();
         let at = std::time::Instant::now();
         let next = state.retry_after(at);
-        for served in state.port.blocks() {
+        for served in state.port.followers() {
             let mut block = served.0.lock();
             block.event(Event::Failed(failure.clone()));
             block.next_attempt = Some(next);
@@ -309,10 +309,11 @@ impl Group {
     }
 
     /// Gives `stream`, the connection of a new client from `client`, to the first block on the port
-    /// that has none, which runs it as a client's connection (§5 item 1). The block shows the
-    /// client at once, before the connection's task runs, so that the port's blocks show their
-    /// clients in the order the clients came (§14 item 8). With no such block, the connection
-    /// closes at once, and the port's first block records the client as turned away.
+    /// that waits for one, which runs it as a client's connection (§5 item 1). The client takes its
+    /// number and its block shows it at once, before the connection's task runs and before the next
+    /// client comes, so that a scan that shows a client shows those before it (§5 item 1, §14 item
+    /// 2). With no such block, the connection closes at once, and the port's first block records the
+    /// client as turned away.
     fn hand_over(self: &Arc<Self>, stream: TcpStream, client: SocketAddrV4) {
         let mut state = self.lock();
         let served = loop {
@@ -459,10 +460,13 @@ fn start(
             let local = local_address(&stream);
             let ended = os_errors::other("set the connection's options", &error);
             let mut block = served.0.lock();
-            block.event(Event::Connected(Ends {
-                local,
-                peer: client,
-            }));
+            served.0.opened(
+                &mut block,
+                Ends {
+                    local,
+                    peer: client,
+                },
+            );
             block.event(Event::Ended(ended, Carried::default()));
             None
         }
@@ -470,7 +474,7 @@ fn start(
 }
 
 /// Runs the connection that [`start`] began for its block, `served`, until it ends, and frees the
-/// block for the next client (§5 item 2). A block left without a client while its port cannot
+/// block for the next client (§5 item 2). A block that follows the port again while it cannot
 /// listen then shows why, as the port's other blocks do (§5 item 1).
 async fn serve(
     group: Arc<Group>,
@@ -483,7 +487,9 @@ async fn serve(
         exchange(&served.0, begun, (&host, client.port()), silence).await;
     }
     let mut state = group.lock();
-    state.port.free(&served);
+    if !state.port.free(&served) {
+        return;
+    }
     let next = state.next_attempt();
     if let Status::Failed(failure, _) = &state.status {
         let mut block = served.0.lock();

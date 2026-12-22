@@ -240,12 +240,15 @@ impl SocketSubsystem {
             traffic,
             ..
         } = self;
+        // Read once, before the first write: a connection that opens while the blocks are written
+        // shows in the next scan (§5 item 1).
+        let opened = network.opened();
         for block in blocks.iter_mut() {
             *ports_changed |= block.run(
                 program,
                 allow,
                 network,
-                now,
+                (now, opened),
                 record.then_some(&mut *written),
             );
             // The records whose wait ended now, each at the time of the last event it counts (§8
@@ -554,17 +557,18 @@ impl Block {
         }
     }
 
-    /// One scan of the block at `now` (§4, §5): its connection after its inputs, what the
-    /// connection did, its send requests, and the write, when the program called it since the
-    /// last. Its link notes each of them (§8 item 2), and `written`, when given, what it wrote: the
-    /// bytes, then each output whose value changed (§11). Whether the blocks on the servers' ports
-    /// changed: a server was enabled, switched off or moved, or its times changed (§5 item 1).
+    /// One scan of the block at `now` (§4, §5), whose writes began when `opened` of the blocks'
+    /// connections had opened: its connection after its inputs, what the connection did, its send
+    /// requests, and the write, when the program called it since the last. Its link notes each of
+    /// them (§8 item 2), and `written`, when given, what it wrote: the bytes, then each output whose
+    /// value changed (§11). Whether the blocks on the servers' ports changed: a server was enabled,
+    /// switched off or moved, or its times changed (§5 item 1).
     fn run(
         &mut self,
         program: &mut dyn ProgramWrite,
         allow: &Arc<AllowList>,
         network: &mut Network,
-        now: u64,
+        (now, opened): (u64, u64),
         mut written: Option<&mut Vec<Written>>,
     ) -> bool {
         let inputs = self.inputs(&*program);
@@ -573,7 +577,7 @@ impl Block {
         }
         let times = self.times(&*program);
         self.remote = self.remote_of(&*program);
-        let order = self.order(&inputs, now);
+        let order = self.order(&inputs, now, opened);
         // The link notes what the connection did before the order, which may close or replace it,
         // so that it records each connection with its own end and bytes, and the clients a
         // server's port turned away with that port (§5 item 1, §8 item 2). A connection that the
@@ -583,7 +587,7 @@ impl Block {
         let last = match self.connection.take() {
             Some(connection) if kept => {
                 let last = Last {
-                    happened: connection.take_happened(),
+                    happened: connection.take_happened(opened),
                     carried: connection.carried(),
                 };
                 self.connection = Some(connection);
@@ -633,7 +637,7 @@ impl Block {
                 self.times = Some(times);
                 ports_changed |= self.kind == BlockKind::TcpServer;
             }
-            let happened = connection.take_happened();
+            let happened = connection.take_happened(opened);
             let later = self.note_happened(happened, now);
             let earlier = if kept { earlier } else { Vec::new() };
             for event in earlier.into_iter().chain(later) {
@@ -663,12 +667,12 @@ impl Block {
 
     /// What the connection is to do after the inputs (§4 item 1). A block of the SysSocket layer closes
     /// behind its sends (§14 item 2), so what became of them since the last scan comes first.
-    fn order(&mut self, inputs: &Inputs, now: u64) -> Order {
+    fn order(&mut self, inputs: &Inputs, now: u64, opened: u64) -> Order {
         if self.members.sys_socket()
             && !inputs.enable
             && let Some(connection) = &self.connection
         {
-            let happened = connection.take_happened();
+            let happened = connection.take_happened(opened);
             for event in self.note_happened(happened, now) {
                 self.client.note(event);
             }

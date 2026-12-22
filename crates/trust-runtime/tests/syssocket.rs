@@ -839,8 +839,9 @@ fn open_listener(plc: &mut Plc, port: u16, backlog: i32) -> Result<(), Taken> {
 /// `SysSockAccept` never takes the client or reads its bytes, though `SysSockAccept` takes such a
 /// client (§14 items 8 and 9): on a listener of backlog 1 a client sends `quick` (5 bytes) and
 /// closes while the program makes no call; `SysSockSelect` over the listener answers `ERR_OK` with 1
-/// ready handle, in the set for reading only (mask 1), as a listener is never ready for a send;
-/// `SysSockAccept` then answers a handle, and a read of it gives the 5 bytes `quick`.
+/// ready handle, in the set for reading only (mask 1), as a listener is never ready for a send, and
+/// answers the same in each of the next three calls, as the client still waits; `SysSockAccept` then
+/// answers a handle, and a read of it gives the 5 bytes `quick`.
 #[test]
 fn select_reports_listener_readable_for_departed_pending_client() {
     on_free_ports(|| {
@@ -854,19 +855,15 @@ fn select_reports_listener_readable_for_departed_pending_client() {
         // write.
         thread::sleep(Duration::from_millis(300));
 
-        let mut answer = calls::select(&mut plc, 0, 0);
-        for _ in 0..20 {
-            if answer.0 == err::OK {
-                break;
-            }
-            thread::sleep(Duration::from_millis(5));
-            answer = calls::select(&mut plc, 0, 0);
-        }
         assert_eq!(
-            answer,
+            calls::select_until_ready(&mut plc, 0),
             (err::OK, 1, 1),
             "the listener is readable for the client that has left"
         );
+        for _ in 0..3 {
+            let answer = calls::select(&mut plc, 0, 0);
+            assert_eq!(answer, (err::OK, 1, 1), "the client still waits");
+        }
 
         plc.set("slot", Value::Int(0));
         plc.set("target", Value::Int(1));

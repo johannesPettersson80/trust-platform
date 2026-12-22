@@ -258,12 +258,9 @@ END_VAR
     Info[n].Busy := busy;
     Info[n].Failing := state = LinkState#Failed;
     Info[n].Result := result;
-    IF connected THEN
-        Info[n].WasConnected := TRUE;
-    END_IF;
-    (* A server's client that came and left between two writes was never shown connected: the block
-       shows it listening again, with the error that ended the connection (§5 item 2). *)
-    IF Info[n].Server AND NOT connected AND state = LinkState#Connecting AND result <> Errors.ERR_SOCK_WOULDBLOCK THEN
+    (* A server's client that came and left between two writes was never shown connected: its number
+       tells that it was there. *)
+    IF connected OR Info[n].Client <> 0 THEN
         Info[n].WasConnected := TRUE;
     END_IF;
     IF connected AND result <> 0 THEN
@@ -387,10 +384,14 @@ END_VAR
     CASE Info[n].Kind OF
         SlotKind#Stream, SlotKind#Waiting:
             IF Info[n].Server THEN
-                (* The block shows no client once its client has left, so the address is kept. *)
+                (* The block shows no address once its client has left, and no number once it is
+                   switched off, so the slot keeps them. *)
                 IF Srv[n].ClientPort <> 0 THEN
                     Info[n].ClientHost := Srv[n].ClientHost;
                     Info[n].ClientPort := Srv[n].ClientPort;
+                END_IF;
+                IF Srv[n].SockClient <> 0 THEN
+                    Info[n].Client := Srv[n].SockClient;
                 END_IF;
                 TakeStream(n, Srv[n].Connected, Srv[n].Received, Srv[n].Busy, Srv[n].State, Srv[n].SockResult);
             ELSE

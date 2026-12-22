@@ -104,7 +104,7 @@ impl Connection {
         allow: &Arc<AllowList>,
     ) -> Self {
         let mut connection = Self {
-            shared: Arc::new(Shared::new(timing, Arc::clone(&network.cycle))),
+            shared: Arc::new(Shared::new(timing, Arc::clone(&network.counts))),
             waiting: Some(Waiting {
                 host: local_host.to_string(),
                 port,

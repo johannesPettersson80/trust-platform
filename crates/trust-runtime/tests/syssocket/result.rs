@@ -1,10 +1,10 @@
-//! The two outputs that the runtime writes into a block of the SysSocket layer (specification 49
-//! §14 items 2 and 6): `SockResult`, the code of the block's state and latest error, and
-//! `SockWrites`, how many times the runtime has written the block. A block that is not derived
-//! with them is written as before.
+//! The outputs that the runtime writes into a block of the SysSocket layer (specification 49 §14
+//! items 2 and 6): `SockResult`, the code of the block's state and latest error, `SockWrites`, how
+//! many times the runtime has written the block, and a server's `SockClient`, the number of its
+//! client. A block that is not derived with them is written as before.
 
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use trust_runtime::harness::TestHarness;
 use trust_runtime::value::Value;
 use trust_runtime_core::sockets::{ConnectEntry, ListenEntry, SocketAllowList};
 
-use super::{free_port, ALARM, COMM};
+use super::{err, free_port, on_free_ports, Taken, ALARM, COMM};
 
 /// A block derived as the layer derives its own, and a plain one, each called while `go` says so.
 /// Windows reports a refused connection only after it has tried it again, about 2 s, so an attempt
@@ -304,4 +304,92 @@ fn an_online_change_to_a_plain_block_ends_the_layers_rules() {
     until_bool(&mut harness, "refused");
     let mut bytes = [0u8; 4];
     peer.read_exact(&mut bytes).expect("the first send");
+}
+
+/// A server derived as the layer derives its own, called in every scan.
+const SERVER: &str = r#"
+FUNCTION_BLOCK ServerProbe EXTENDS Comm.TcpServer
+VAR_OUTPUT
+    SockResult : UDINT;
+    SockWrites : UDINT;
+    SockClient : ULINT;
+END_VAR
+    SUPER(RxBuffer := RxBuffer, TxBuffer := TxBuffer);
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    s : ServerProbe;
+    enable : BOOL;
+    port : UINT;
+    rx : ARRAY[0..15] OF BYTE;
+    tx : ARRAY[0..15] OF BYTE;
+END_VAR
+    s(Enable := enable, LocalHost := '127.0.0.1', Port := port, RxBuffer := rx, TxBuffer := tx);
+END_PROGRAM
+"#;
+
+/// Runs scans, 5 ms apart, until the server has a client that connects to `port`, which it then
+/// gives: `Taken` when another socket held the port.
+fn served(harness: &mut TestHarness, port: u16) -> Result<TcpStream, Taken> {
+    let until = Instant::now() + Duration::from_secs(10);
+    let mut client = None;
+    while harness.get_output("s.Connected") != Some(Value::Bool(true)) {
+        if udint(harness, "s.SockResult") == err::ADDRINUSE {
+            return Err(Taken(port));
+        }
+        assert!(Instant::now() < until, "a client within 10 s");
+        if client.is_none() {
+            client = TcpStream::connect(("127.0.0.1", port)).ok();
+        }
+        thread::sleep(Duration::from_millis(5));
+        scan(harness);
+    }
+    Ok(client.expect("the client that the server shows"))
+}
+
+/// Catches a client that the layer cannot tell (§14 item 2): a number that goes with the client, so
+/// that one that came and left between two writes was never there; one that stays when the block is
+/// switched off, so that the slot has a client before it waits for one; and one that two clients
+/// share. The program's only connections are the server's two clients: the first is number 1 while
+/// it is connected and after it has left, 0 follows once the block is switched off, and the second
+/// is number 2.
+#[test]
+fn sockclient_is_the_clients_number_until_the_block_is_switched_off() {
+    on_free_ports(|| {
+        let port = free_port();
+        let mut harness =
+            TestHarness::from_sources(&[ALARM, COMM, SERVER]).expect("the program builds");
+        let entry: ListenEntry = format!("127.0.0.1:{port}").parse().expect("a listen entry");
+        harness
+            .runtime_mut()
+            .set_socket_allow_list(SocketAllowList::new(Vec::new(), vec![entry]));
+        let number = |harness: &TestHarness| harness.get_output("s.SockClient");
+        harness.set_input("port", Value::UInt(port));
+        harness.set_input("enable", true);
+        scan(&mut harness);
+        scan(&mut harness);
+        assert_eq!(number(&harness), Some(Value::ULInt(0)), "no client yet");
+
+        let first = served(&mut harness, port)?;
+        assert_eq!(number(&harness), Some(Value::ULInt(1)));
+        drop(first);
+        let until = Instant::now() + Duration::from_secs(10);
+        while harness.get_output("s.Connected") == Some(Value::Bool(true)) {
+            assert!(Instant::now() < until, "the client's end within 10 s");
+            thread::sleep(Duration::from_millis(5));
+            scan(&mut harness);
+        }
+        assert_eq!(number(&harness), Some(Value::ULInt(1)), "it has left");
+
+        harness.set_input("enable", false);
+        for _ in 0..3 {
+            scan(&mut harness);
+        }
+        assert_eq!(number(&harness), Some(Value::ULInt(0)), "switched off");
+        harness.set_input("enable", true);
+        let _second = served(&mut harness, port)?;
+        assert_eq!(number(&harness), Some(Value::ULInt(2)));
+        Ok(())
+    });
 }

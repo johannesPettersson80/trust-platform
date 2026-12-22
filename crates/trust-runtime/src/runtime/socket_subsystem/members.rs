@@ -52,10 +52,11 @@ pub(super) struct Members {
     pub(super) error_id: Option<Located>,
     pub(super) last_error: Option<Located>,
     pub(super) state: Option<Located>,
-    /// The SysSocket layer's two outputs and its input, which only the layer's derived blocks have
-    /// (specification 49 §14 item 2).
+    /// The SysSocket layer's outputs and its input, which only the layer's derived blocks have,
+    /// `SockClient` the server's alone (specification 49 §14 item 2).
     pub(super) sock_result: Option<Located>,
     pub(super) sock_writes: Option<Located>,
+    pub(super) sock_client: Option<Located>,
     pub(super) sock_hold: Option<Located>,
     pub(super) calls: Option<Located>,
     pub(super) send_requests: Option<Located>,
@@ -95,6 +96,7 @@ impl Members {
             state: member("State"),
             sock_result: member("SockResult"),
             sock_writes: member("SockWrites"),
+            sock_client: member("SockClient"),
             sock_hold: member("SockHold"),
             calls: member("Calls"),
             send_requests: member("SendRequests"),
@@ -102,14 +104,15 @@ impl Members {
         }
     }
 
-    /// Whether the block is one of the SysSocket layer, which its outputs tell (§14 item 2).
+    /// Whether the block is one of the SysSocket layer, which its output `SockResult` tells (§14
+    /// item 2).
     pub(super) fn sys_socket(&self) -> bool {
         self.sock_result.is_some()
     }
 
     /// The outputs the runtime writes, each by its declared name (§4 item 2, §5, §6, §14 item 2):
     /// those that the block's type lacks are none, and a trace records no write of them (§11).
-    pub(super) fn outputs(&self) -> [(&'static str, Option<Located>); 16] {
+    pub(super) fn outputs(&self) -> [(&'static str, Option<Located>); 17] {
         [
             ("Connected", self.connected),
             ("Ready", self.ready),
@@ -127,6 +130,7 @@ impl Members {
             ("State", self.state),
             ("SockResult", self.sock_result),
             ("SockWrites", self.sock_writes),
+            ("SockClient", self.sock_client),
         ]
     }
 

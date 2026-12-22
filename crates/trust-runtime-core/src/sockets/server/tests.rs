@@ -180,3 +180,53 @@ fn a_block_that_serves_one_client_after_another_stays_free_next_to_one_that_serv
         "B keeps its client's place, so no block is free"
     );
 }
+
+/// Specification 49 §14 item 2: from its client on, a block that serves one client only is that
+/// client's socket and follows its port no further; a block of the program follows it always (§5
+/// item 1). A and B serve one client only and C is the program's. Catches a port whose failure goes
+/// to a block that has had its client and hides how its connection ended, one whose waiting blocks
+/// hear nothing, and one that forgets the client when its blocks are set again.
+#[test]
+fn a_block_that_has_had_its_one_client_follows_its_port_no_further() {
+    let all = [
+        ("A", FIVE_SECONDS, true),
+        ("B", FIVE_SECONDS, true),
+        ("C", FIVE_SECONDS, false),
+    ];
+    let followers = |port: &Port<&'static str>| port.followers().copied().collect::<Vec<_>>();
+    let mut port = Port::default();
+    port.set(all);
+    assert_eq!(followers(&port), ["A", "B", "C"], "each waits for a client");
+    assert_eq!(port.hand_over(), Some(&"A"));
+    assert_eq!(followers(&port), ["B", "C"], "A is its client's socket");
+    assert!(!port.free(&"A"), "A follows the port no further");
+    port.set(all);
+    assert_eq!(followers(&port), ["B", "C"], "A had its client before");
+    assert_eq!(port.hand_over(), Some(&"B"));
+    assert_eq!(port.hand_over(), Some(&"C"));
+    assert_eq!(followers(&port), ["C"]);
+    assert!(port.free(&"C"), "C is free for the next client");
+    assert_eq!(port.blocks().copied().collect::<Vec<_>>(), ["A", "B", "C"]);
+
+    port.set([("B", FIVE_SECONDS, true), ("C", FIVE_SECONDS, false)]);
+    assert!(!port.free(&"A"), "A is not on the port");
+    port.set(all);
+    assert_eq!(followers(&port), ["A", "C"], "A came back and waits again");
+}
+
+/// Specification 49 §5 item 2 and §14 item 8: an online change may make a block of the SysSocket
+/// layer one of the program's own, which serves one client after another. A's client left before the
+/// change and B's leaves after it. Catches a block that keeps the layer's rule and turns every later
+/// client away.
+#[test]
+fn a_block_that_becomes_the_programs_own_serves_the_next_client() {
+    let mut port = Port::default();
+    port.set([("A", FIVE_SECONDS, true), ("B", FIVE_SECONDS, true)]);
+    assert_eq!(port.hand_over(), Some(&"A"));
+    assert_eq!(port.hand_over(), Some(&"B"));
+    port.free(&"A");
+    port.set([("A", FIVE_SECONDS, false), ("B", FIVE_SECONDS, false)]);
+    assert_eq!(port.hand_over(), Some(&"A"));
+    assert!(port.free(&"B"));
+    assert_eq!(port.hand_over(), Some(&"B"));
+}

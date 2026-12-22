@@ -246,6 +246,8 @@ listen = [2000, "192.168.10.5:2222"]
    - The bytes of a connection that ended wait for the block until the next connection opens.
      Those it has not taken then are dropped, so that a write never gives the bytes of two
      connections.
+   - A connection that opens while the runtime writes the blocks shows at the next write, and its
+     bytes never come before it: a write gives them only with the outputs that show it, or later.
 4. **Sending:** a rising edge of `Send`, as the block sees it when called, asks for a send. The
    block notes `TxLength` and sets `Busy` in that call. Between the scans, the runtime takes the
    request and checks it, in this order:
@@ -318,6 +320,9 @@ listen = [2000, "192.168.10.5:2222"]
    - Several blocks may give the same address and port, as several passive connections of an
      S7-1500 may. The runtime listens once. It gives each new client to the first block, in the
      order of the walk, that is enabled on that address and port and has no client.
+   - The writes before one scan show the clients that had connected when the first of them began,
+     and none that came later. So no scan shows a client without those that came before it,
+     whichever blocks have them.
    - A client that finds no such block is closed at once and recorded as `turned_away` (§8
      item 2) by the link of the first block, in the order of the walk, that is enabled on that
      address and port. So one link records the clients a port turns away, and one throttle
@@ -1315,8 +1320,8 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
      code that the block's state and latest error give (item 6), and `SockWrites`, how many times
      the runtime has written the block, which lets a call tell a new write from the last one. The
      mapping is a function of the portable core (`trust-runtime-core`, `sockets::codesys`), the
-     same on every runtime (§10 item 3), and the core's tests prove it. A recording keeps the two
-     outputs as it keeps the others (§11).
+     same on every runtime (§10 item 3), and the core's tests prove it. A recording keeps the
+     layer's outputs as it keeps the others (§11).
    - **A block of the layer sends, receives and closes as a CODESYS program expects of a socket**,
      whose buffers are the operating system's there. The runtime knows such a block by its two
      outputs, and treats it in four ways that it does not treat the Comm library's own blocks:
@@ -1336,14 +1341,22 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
        `Disabled`.
    - **A server block of the layer serves one client only**, which the runtime knows from its two
      outputs: when its client's connection ends the port does not give it the next client, and
-     it is free for one only once it has been switched off and on again (§5 item 2, item 8). The
+     it is free for one only once it has been switched off and on again (§5 item 2, item 8). From
+     its client on the block is that client's socket and shows nothing further of its port, so
+     that a port that can no longer listen does not hide how the client's connection ended. The
      rule is the port's, in the portable core (`sockets::server`), so that a socket of the program
      never takes the connection of the one before it, whatever the layer has done since.
+   - **The runtime numbers the clients.** Every connection of the program's blocks takes the next
+     number, from 1, as it opens, and a server block of the layer shows its client's in a third
+     output, `SockClient`: 0 before it has one, and the same number after the client has left,
+     until the block is switched off. So the layer knows that a client was there, also one that
+     came and left between two writes, and which of two came first (item 8).
    - **Structured Text owns only what the call's own arguments decide, which no step between the
      scans can answer in time:** the checks of a call's address family, type, protocol, size,
      pointers and flags, the copying of bytes, the gathering of one scan's sends, the bookkeeping of
      which handle is in which state and which address stands for which name (item 4), and the
-     reading of the two outputs. It adds no cause, no text of a network failure and no address rule.
+     reading of the layer's outputs. It adds no cause, no text of a network failure and no address
+     rule.
 3. **Handles and the table.** `RTS_IEC_HANDLE` is `POINTER TO BYTE`, as CODESYS declares it. The
    library owns 16 slots, one socket each, in global lists that keep their values between the
    scans (§2 item 5), and a handle points at one byte of its slot, so that no handle of another
@@ -1351,7 +1364,7 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
    pointer: CODESYS gives it the value -1, which a pointer of truST's cannot hold, and a program
    compares the name. A call with any other handle answers `ERR_SOCK_NOTSOCKET`.
    - A slot holds a `Comm.TcpClient`, a `Comm.TcpServer` and a `Comm.UdpSocket`, derived each
-     with the two outputs of item 2, of which at most one is enabled, and a send buffer, a
+     with the outputs of item 2, of which at most one is enabled, and a send buffer, a
      receive buffer and a hold of what the program has not taken: a stream's received bytes, or a
      datagram socket's datagrams with their lengths and senders (item 7). Its blocks are
      `SysSocket.Tcp[n]`, `SysSocket.Srv[n]` and `SysSocket.Udp[n]`, so that
@@ -1618,15 +1631,16 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
    `[runtime.sockets]` must allow them, and one listener of the runtime serves them all, each new
    client going to the first pending slot, the others turned away, §5 item 1), and takes
    another when one is taken or none is free yet.
-   - `SysSockAccept` on a listener answers the handle of the first pending slot, in the order of
-     the slots, whose server is `Connected` or has had a client that has left: it fills
-     `pSockAddr` with the client (`ClientHost` and `ClientPort`) and `pdiSockAddrSize`, answers
-     `ERR_OK`, and makes the slot a socket of the program, which is as non-blocking as its
-     listener. It then takes a free slot to wait in its place. A client that connected, sent and
-     left between two writes of the block is accepted as one that is there: its bytes are held
-     (item 7), and a read answers `ERR_SOCK_CLOSED` after them. Its address is the last one that a
-     write of the block showed, and 0.0.0.0 with port 0 when none did, since a block shows no
-     client once it has left (§5 item 2).
+   - `SysSockAccept` on a listener answers the handle of the pending slot whose client has the
+     lowest number (`SockClient`, item 2), one that has left again included. So a program accepts
+     its clients in the order in which they connected, as an operating system's `accept()` gives
+     them, whichever slots they have. The call fills `pSockAddr` with the client (`ClientHost` and
+     `ClientPort`) and `pdiSockAddrSize`, answers `ERR_OK`, and makes the slot a socket of the
+     program, which is as non-blocking as its listener. It then takes a free slot to wait in its
+     place. A client that connected, sent and left between two writes of the block is accepted as
+     one that is there: its bytes are held (item 7), and a read answers `ERR_SOCK_CLOSED` after
+     them. Its address is the last one that a write of the block showed, and 0.0.0.0 with port 0
+     when none did, since a block shows no client once it has left (§5 item 2).
    - Without a client it answers `RTS_INVALID_HANDLE` with `ERR_SOCK_WOULDBLOCK`; when a pending
      server failed to listen it answers with the code of that failure (`NotAllowed`, `PortInUse`,
      `PortDenied`, item 6); when no slot is pending and none is free, `ERR_SOCK_NOBUFFER`.

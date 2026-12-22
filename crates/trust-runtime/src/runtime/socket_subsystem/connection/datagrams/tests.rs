@@ -23,7 +23,7 @@ fn held(connection: &Connection) -> (usize, usize) {
 fn opened_at(connection: &Connection) -> u16 {
     let until = Instant::now() + Duration::from_secs(10);
     loop {
-        for item in connection.take_happened() {
+        for item in connection.take_happened(u64::MAX) {
             if let Happened::Event(Event::Opened(local), _) = item {
                 return local.port();
             }
@@ -54,7 +54,7 @@ fn listening(port: u16) -> SocketAllowList {
 fn opening(connection: &Connection) -> Result<u16, Cause> {
     let until = Instant::now() + Duration::from_secs(10);
     loop {
-        for item in connection.take_happened() {
+        for item in connection.take_happened(u64::MAX) {
             match item {
                 Happened::Event(Event::Opened(local), _) => return Ok(local.port()),
                 Happened::Event(Event::Failed(failure), _) => return Err(failure.cause()),
@@ -73,7 +73,7 @@ fn opening(connection: &Connection) -> Result<u16, Cause> {
 fn ended(connection: &Connection) -> Cause {
     let until = Instant::now() + Duration::from_secs(10);
     loop {
-        for item in connection.take_happened() {
+        for item in connection.take_happened(u64::MAX) {
             if let Happened::Event(Event::Ended(failure, _), _) = item {
                 return failure.cause();
             }
@@ -88,7 +88,7 @@ fn took_one(connection: &Connection) {
     let until = Instant::now() + Duration::from_secs(10);
     while !connection.receive_datagram(|_| true) {
         assert!(Instant::now() < until, "a datagram within 10 s");
-        let _ = connection.take_happened();
+        let _ = connection.take_happened(u64::MAX);
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -156,11 +156,11 @@ fn a_socket_reads_no_more_once_64_kib_wait_for_its_block_and_reads_on_as_the_blo
             held(&connection)
         );
         // A scan takes what the socket did, so that only the datagrams wait for the block.
-        let _ = connection.take_happened();
+        let _ = connection.take_happened(u64::MAX);
         std::thread::sleep(Duration::from_millis(5));
     }
     for _ in 0..60 {
-        let _ = connection.take_happened();
+        let _ = connection.take_happened(u64::MAX);
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(
@@ -172,7 +172,7 @@ fn a_socket_reads_no_more_once_64_kib_wait_for_its_block_and_reads_on_as_the_blo
     let mut numbers = Vec::new();
     let mut quiet_since = Instant::now();
     while quiet_since.elapsed() < Duration::from_millis(500) {
-        let _ = connection.take_happened();
+        let _ = connection.take_happened(u64::MAX);
         let took = connection.receive_datagram(|datagram| {
             assert_eq!(datagram.data.len(), LENGTH, "a datagram arrives whole");
             assert_eq!(datagram.from.port(), peer_port, "from the test's socket");

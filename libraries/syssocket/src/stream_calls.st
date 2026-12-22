@@ -224,8 +224,8 @@ END_VAR
     SysSockListen := Errors.ERR_OK;
 END_FUNCTION
 
-(* Takes a client of a listener: the handle of the slot whose server a client has connected to, or
-   RTS_INVALID_HANDLE with ERR_SOCK_WOULDBLOCK while none has. *)
+(* Takes a listener's next client, the clients in the order in which they connected: the handle of its
+   slot, or RTS_INVALID_HANDLE with ERR_SOCK_WOULDBLOCK while there is none. *)
 FUNCTION SysSockAccept : RTS_IEC_HANDLE
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
@@ -253,29 +253,24 @@ END_VAR
         Answer(pResult, Errors.ERR_NOT_SUPPORTED);
         RETURN;
     END_IF;
+    PollWaiting(n);
+    w := NextClient(n);
+    IF w <> 0 THEN
+        (* The client is there, or came and left before it was taken: its bytes are held, and a read
+           answers the end after them (§14 item 8). *)
+        Info[w].Kind := SlotKind#Stream;
+        Info[w].Owner := 0;
+        Info[w].NonBlocking := Info[n].NonBlocking;
+        FillAddress(Info[w].ClientHost, Info[w].ClientPort, pSockAddr, pdiSockAddrSize);
+        Arm(n);
+        Answer(pResult, Errors.ERR_OK);
+        SysSockAccept := HandleOf(w);
+        RETURN;
+    END_IF;
     code := Errors.ERR_SOCK_WOULDBLOCK;
     FOR w := 1 TO SlotCount DO
-        IF Info[w].Kind = SlotKind#Waiting AND Info[w].Owner = n AND NOT Info[w].Closing THEN
-            Intake(w);
-            IF Info[w].Connected OR Info[w].WasConnected THEN
-                (* The client is there, or came and left before it was taken: its bytes are held,
-                   and a read answers the end after them (§14 item 8). *)
-                Info[w].Kind := SlotKind#Stream;
-                Info[w].Owner := 0;
-                Info[w].NonBlocking := Info[n].NonBlocking;
-                Info[w].WasConnected := TRUE;
-                FillAddress(Info[w].ClientHost, Info[w].ClientPort, pSockAddr, pdiSockAddrSize);
-                Drive(w, FALSE, 0);
-                Arm(n);
-                Answer(pResult, Errors.ERR_OK);
-                SysSockAccept := HandleOf(w);
-                RETURN;
-            ELSE
-                IF Info[w].Failing THEN
-                    code := Info[w].Result;
-                END_IF;
-                Drive(w, FALSE, 0);
-            END_IF;
+        IF Info[w].Kind = SlotKind#Waiting AND Info[w].Owner = n AND Info[w].Failing AND NOT Info[w].Closing THEN
+            code := Info[w].Result;
         END_IF;
     END_FOR;
     IF Arm(n) = 0 THEN
