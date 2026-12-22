@@ -440,7 +440,9 @@ pub(super) fn returned(
         outputs,
         ..
     } = params;
-    let call = format!("__generated::{callee}(cx, &w{receiver}{arguments})");
+    let call = params.lending(&format!(
+        "__generated::{callee}(cx, &w{receiver}{arguments})"
+    ));
     let by_value =
         format!("let result = {call};\n{in_outs}                let result = result?;\n{outputs}");
     let Some(ty) = super::return_type(model, ret)? else {
@@ -488,8 +490,11 @@ pub(super) fn returned(
             raw: rust,
             run: format!(
                 "let out = zeroed();\n                \
-                 let done = __generated::{callee}(cx, &w{receiver}, &out{arguments});\n\
-                 {in_outs}                done?;\n{outputs}"
+                 let done = {};\n\
+                 {in_outs}                done?;\n{outputs}",
+                params.lending(&format!(
+                    "__generated::{callee}(cx, &w{receiver}, &out{arguments})"
+                ))
             ),
             value: load(&model.types, ty, "out", Scope::Bindings),
             load: "result".to_string(),
@@ -517,6 +522,8 @@ pub(super) struct Parameters {
     pub(super) setup: String,
     /// What `call` passes the generated function after its context and its world.
     pub(super) arguments: String,
+    /// The cells of the in-outs, which the generated function may refer to.
+    lent: Vec<String>,
     /// The in-outs' values, which `call` writes back also when the function faults, as a write
     /// through Structured Text's in-out reaches the caller's variable at once (RU-29).
     pub(super) in_outs: String,
@@ -525,6 +532,15 @@ pub(super) struct Parameters {
 }
 
 impl Parameters {
+    /// `call`, a call of the generated function on the context `cx`, for the length of which a
+    /// reference may name the in-outs' cells, as it names a variable of a call that runs
+    /// (specification 44 §7.3).
+    fn lending(&self, call: &str) -> String {
+        self.lent.iter().rev().fold(call.to_string(), |call, cell| {
+            format!("trust_plc_abi::module::lend(cx, &{cell}, |cx| {call})")
+        })
+    }
+
     /// Adds the parameter `param` of type `ty`.
     ///
     /// # Errors
@@ -588,6 +604,7 @@ impl Parameters {
                     "                self.{index}.set({});",
                     load(types, ty, &cell, Scope::Bindings)
                 );
+                self.lent.push(cell);
             } else {
                 let _ = write!(self.signature, ", {name}: &'a mut {rust}");
                 self.fields.push(format!("&'a mut {rust}"));

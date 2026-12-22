@@ -175,6 +175,10 @@ impl<'a> Lowerer<'_, 'a> {
         match self.callee(&target)? {
             Callee::Function(def) => self.function_call(node, def, args, want),
             Callee::FunctionBlock(instance) => {
+                // A library block's body refers to nothing.
+                if matches!(self.info(instance.ty).kind, Kind::Fb { .. }) {
+                    self.note_referred(&target);
+                }
                 self.function_block_call(node, &instance, args, false)?;
                 Ok(Called::Nothing)
             }
@@ -388,6 +392,7 @@ impl<'a> Lowerer<'_, 'a> {
                         format!("the parameter {} without its variable", param.name),
                     ));
                 };
+                self.note_referred(&arg.value);
                 let place = self.place(&arg.value)?;
                 if place.is_overlap_member() {
                     return Err(self.unsupported(
@@ -415,6 +420,7 @@ impl<'a> Lowerer<'_, 'a> {
                         format!("the parameter {} without its variable", param.name),
                     ));
                 };
+                self.note_referred(&arg.value);
                 let place = self.place(&arg.value)?;
                 values[slot] = Some(self.as_type(&arg.value, &place, ty)?);
                 if self.bytes_reference(&place).is_some() {
@@ -798,6 +804,7 @@ impl<'a> Lowerer<'_, 'a> {
                     ));
                     continue;
                 }
+                self.note_referred(&arg.value);
                 let variable = self.place(&arg.value)?;
                 // A string in-out given on names the caller's string (specification 44 §7.3).
                 if variable.is_text_view() {
@@ -938,6 +945,7 @@ impl Lowerer<'_, '_> {
                     let Kind::Ref { target, .. } = self.info(member.ty).kind else {
                         return Err(self.unsupported(&arg.value, "a VAR_IN_OUT without its type"));
                     };
+                    self.note_referred(&arg.value);
                     let variable = self.place(&arg.value)?;
                     // A string in-out given on names the caller's string (§7.3).
                     if variable.is_text_view() {

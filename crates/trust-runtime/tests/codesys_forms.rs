@@ -418,6 +418,61 @@ fn a_pointer_to_a_structure_selects_members_and_adr_of_an_element_reaches_the_ar
     harness.assert_eq("past", 9i16);
 }
 
+/// `ADR` of an element of an array of variable length reaches the caller's whole array, as `ADR` of an
+/// element of any array does (specification 02 §4.2, specification 44 §7.3): from `values[4]` of an
+/// `ARRAY[3..6]`, `p[-1]` is 30 and `p[2]` is 60, a write to `p[1]` changes the caller's `values[5]`,
+/// and `p[3]` is outside, `IndexOutOfBounds` for the index 3 and the places -1 to 2. Parentheses around
+/// the element change nothing: `q[2]` of `ADR((values[3]))` is 50, before the write. Catches a pointer
+/// that reaches the one element it was taken of.
+#[test]
+fn adr_of_an_element_of_an_array_of_variable_length_reaches_the_callers_array() {
+    let source = r#"
+        FUNCTION PlaceOf : POINTER TO DINT
+        VAR_IN_OUT
+            given : ARRAY[*] OF DINT;
+        END_VAR
+        PlaceOf := ADR(given[4]);
+        END_FUNCTION
+
+        PROGRAM Main
+        VAR
+            values : ARRAY[3..6] OF DINT := [30, 40, 50, 60];
+            p : POINTER TO DINT;
+            q : POINTER TO DINT;
+            in_parentheses : DINT;
+            before : DINT;
+            last : DINT;
+            written : DINT;
+            past : DINT := 9;
+            i : INT := 3;
+        END_VAR
+        q := ADR((values[3]));
+        in_parentheses := q[2];
+        p := PlaceOf(given := values);
+        before := p[-1];
+        last := p[2];
+        p[1] := 55;
+        written := values[5];
+        past := p[i];
+        END_PROGRAM
+    "#;
+    let mut harness = TestHarness::from_source(source).expect("the pointer to the element builds");
+    let cycle = harness.cycle();
+    assert_eq!(
+        cycle.errors,
+        vec![RuntimeError::IndexOutOfBounds {
+            index: 3,
+            lower: -1,
+            upper: 2,
+        }]
+    );
+    harness.assert_eq("in_parentheses", 50i32);
+    harness.assert_eq("before", 30i32);
+    harness.assert_eq("last", 60i32);
+    harness.assert_eq("written", 55i32);
+    harness.assert_eq("past", 9i32);
+}
+
 /// `p[i][j]` of a `POINTER TO ARRAY` indexes the array first and then its element (specification 02
 /// §4.2). `rows` holds two rows of three `INT`; `pr := ADR(rows[0])` reaches both, so `pr[1][2]` is
 /// `rows[1][2]` = 42 and `pr[2]` is beside them: `IndexOutOfBounds` for the index 2 and the bounds 0

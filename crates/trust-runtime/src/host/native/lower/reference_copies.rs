@@ -11,7 +11,7 @@
 use trust_hir::{ReferenceSpelling, Type};
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
-use super::{Lowerer, Place};
+use super::{unparenthesized, Lowerer, Place};
 use crate::native::types::{Kind, Ty};
 use crate::native::NativeError;
 
@@ -75,13 +75,7 @@ impl Lowerer<'_, '_> {
         value: &SyntaxNode,
         referenced: Ty,
     ) -> Result<Option<Place>, NativeError> {
-        let mut value = value.clone();
-        while value.kind() == SyntaxKind::ParenExpr {
-            let Some(inner) = value.children().next() else {
-                break;
-            };
-            value = inner;
-        }
+        let value = unparenthesized(value);
         if self.info(referenced).kind.is_instance() {
             if let Some(place) = self.object_place(&value) {
                 return place.map(Some);

@@ -224,8 +224,9 @@ How the block works:
   `PeerSilent`, and the block connects again after `RetryTime`. `KeepAlive` counts in whole
   seconds, rounded up, and a changed `KeepAlive` applies from the next connection.
 - `RxBuffer` and `TxBuffer` are variables that keep their values between the scans: variables of
-  a program, of a function block instance or of a global list. A `VAR_TEMP` given as a buffer
-  faults the program at the call.
+  a program, of a function block instance or of a global list. A block given a `VAR_TEMP` or a
+  method's variable as a buffer reports `NoBuffer`, because the variable no longer exists when the
+  bytes arrive.
 
 `SocketError`, the causes in `ErrorID`:
 

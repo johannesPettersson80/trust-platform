@@ -6,7 +6,7 @@ use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 use super::address_width::complement;
 use super::literal::{signed_literal, Literal};
-use super::{is_scalar, Lowerer, Place};
+use super::{is_scalar, unparenthesized, Lowerer, Place};
 use crate::native::types::{Elem, Kind, Ty};
 use crate::native::NativeError;
 
@@ -323,11 +323,13 @@ impl Lowerer<'_, '_> {
         target: Option<Ty>,
         kind: &str,
     ) -> Result<String, NativeError> {
+        let variable = &unparenthesized(variable);
         if kind == "POINTER"
             && let Some(moved) = self.moved_element_pointer(variable, target)?
         {
             return Ok(moved);
         }
+        self.note_referred(variable);
         let (place, array) = match self.object_place(variable) {
             Some(place) => (place?, None),
             None if kind == "POINTER" && variable.kind() == SyntaxKind::IndexExpr => {

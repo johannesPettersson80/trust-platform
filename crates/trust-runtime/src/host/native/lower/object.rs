@@ -105,6 +105,7 @@ impl<'a> Lowerer<'_, 'a> {
                 interface,
             });
         }
+        self.note_referred(base);
         let place = self.place(base)?;
         if !matches!(self.info(place.ty).kind, Kind::Fb { .. }) {
             return Err(self.unsupported(base, "a method of a value that is no function block"));
@@ -284,6 +285,7 @@ impl<'a> Lowerer<'_, 'a> {
                 Ok(format!("{}.get()", place.expr))
             }
             _ => {
+                self.note_referred(node);
                 let place = match self.object_place(node) {
                     Some(place) => place?,
                     None => self.place(node)?,

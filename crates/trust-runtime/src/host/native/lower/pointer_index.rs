@@ -65,13 +65,21 @@ impl Lowerer<'_, '_> {
         self.moved_pointer(&base, &indices, pointed).map(Some)
     }
 
-    /// The pointer `reference`, which `ADR` took to an element of `array`, a plain array, as one
-    /// that reaches the whole array (§7.3).
+    /// The pointer `reference`, which `ADR` took to an element of `array`, a plain array or the view
+    /// of an array of variable length, as one that reaches the whole array (§7.3).
     pub(super) fn reaching_whole_array(&mut self, reference: &str, array: &Place) -> String {
-        let whole = self.bind(&format!(
-            "w.areas.refer(cx, {}, abi::RefValue::POINTER)?",
-            array.reference()
-        ));
+        let whole = if matches!(self.info(array.ty).kind, Kind::Open { .. }) {
+            format!(
+                "w.areas.refer_elements(cx, {}.elements(), abi::RefValue::POINTER)?",
+                array.expr
+            )
+        } else {
+            format!(
+                "w.areas.refer(cx, {}, abi::RefValue::POINTER)?",
+                array.reference()
+            )
+        };
+        let whole = self.bind(&whole);
         self.bind(&format!("lib::reach({reference}, {whole})"))
     }
 

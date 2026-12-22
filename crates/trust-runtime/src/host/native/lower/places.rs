@@ -7,7 +7,7 @@ use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 use super::super::types::{nearest_member, rust_field, Elem, Kind, Member, Ty};
 use super::super::NativeError;
-use super::{call, Frame, Lowerer, Place};
+use super::{call, unparenthesized, Frame, Lowerer, Place};
 
 impl Lowerer<'_, '_> {
     /// The place `node` names: a variable, a member, an element, `THIS`; a property's value read
@@ -57,20 +57,14 @@ impl Lowerer<'_, '_> {
         if let Some(place) = self.object_place(value) {
             return place.map(Some);
         }
-        let mut inner = value.clone();
-        while inner.kind() == SyntaxKind::ParenExpr {
-            let Some(next) = inner.children().next() else {
-                break;
-            };
-            inner = next;
-        }
-        if inner.kind() == SyntaxKind::CallExpr {
+        if unparenthesized(value).kind() == SyntaxKind::CallExpr {
             return Ok(None);
         }
         if self
             .type_of(value)
             .is_ok_and(|ty| self.info(ty).kind.is_instance())
         {
+            self.note_referred(value);
             return self.place(value).map(Some);
         }
         Ok(None)
@@ -582,8 +576,9 @@ impl Lowerer<'_, '_> {
         self.indexed_place(node).map(|(element, _)| element)
     }
 
-    /// The element `node` indexes and, when it lies in a plain array, that array: the end of which a
-    /// pointer to the element reaches (`ADR(a[k])`, specification 44 §7.3).
+    /// The element `node` indexes and, when it lies in a plain array or an array of variable length,
+    /// that array: the end of which a pointer to the element reaches (`ADR(a[k])`, specification 44
+    /// §7.3).
     pub(super) fn indexed_place(
         &mut self,
         node: &SyntaxNode,
@@ -613,7 +608,9 @@ impl Lowerer<'_, '_> {
                 .map(|e| (e, None));
         }
         if matches!(self.info(array.ty).kind, Kind::Open { .. }) {
-            return self.open_element(node, &array, &indices).map(|e| (e, None));
+            return self
+                .open_element(node, &array, &indices)
+                .map(|e| (e, Some(array)));
         }
         // Under the CODESYS profile `s[i]` of a `STRING` is its byte at offset i, and of a `WSTRING`
         // its code unit there (docs/IEC_DEVIATIONS.md DEV-046).

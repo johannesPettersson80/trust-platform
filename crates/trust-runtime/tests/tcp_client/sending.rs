@@ -6,11 +6,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use trust_runtime::error::RuntimeError;
-use trust_runtime::harness::TestHarness;
 use trust_runtime::value::Value;
 
-use super::{echo, entry, hold, Plc, Server, ALARM, COMM};
+use super::{echo, entry, hold, Plc, Server};
 
 /// Catches `Busy` that rises only at the next write or falls before the send is done, and `Done`
 /// that shows for more than one write or not at all (§4 item 4).
@@ -182,32 +180,44 @@ fn the_send_refusals_come_with_their_causes_and_texts() {
     assert_eq!(plc.word("c.ErrorID"), ("None".to_string(), 0));
 }
 
-/// Catches a `VAR_TEMP` buffer that the runtime would reach after the call, when the variable no
-/// longer holds the bytes (§4 item 5, specification 44 §7.3).
+/// A `VAR_TEMP` keeps no value between the scans, so a send that is given one is refused with
+/// `NoBuffer`, and the program runs on (§4 item 5, §7). Catches a scan that ends with
+/// `ReferenceLifetime` at the call, as it did to 0.47.1, and a runtime that sends the bytes of a
+/// variable whose call has ended (specification 44 §7.3).
 #[test]
-fn a_var_temp_given_as_a_buffer_faults_the_program_with_reference_lifetime() {
+fn a_var_temp_given_as_a_buffer_is_refused_and_the_program_runs_on() {
     const TEMP: &str = r#"
 PROGRAM Main
 VAR
     c : Comm.TcpClient;
+    rx : ARRAY[0..3] OF BYTE;
+    port : UINT;
+    enable : BOOL;
+    send : BOOL;
+    scans : UDINT;
 END_VAR
 VAR_TEMP
-    scratch_rx : ARRAY[0..3] OF BYTE;
-    scratch_tx : ARRAY[0..3] OF BYTE;
+    scratch : ARRAY[0..3] OF BYTE;
 END_VAR
-    c(Enable := FALSE, RxBuffer := scratch_rx, TxBuffer := scratch_tx);
+    c(Enable := enable, Host := '127.0.0.1', Port := port, Send := send, TxLength := 4,
+        RxBuffer := rx, TxBuffer := scratch);
+    scans := scans + 1;
 END_PROGRAM
 "#;
-    let mut harness = TestHarness::from_sources(&[ALARM, COMM, TEMP]).expect("the program builds");
-    let result = harness.cycle();
-    assert!(
-        result
-            .errors
-            .iter()
-            .any(|error| matches!(error, RuntimeError::ReferenceLifetime)),
-        "{:?}",
-        result.errors
+    let server = Server::start(echo);
+    let mut plc = Plc::with_program(TEMP, &[entry(server.port)]);
+    plc.connect(server.port);
+    plc.set("send", Value::Bool(true));
+    plc.scan_until("the refusal", |plc| plc.bool("c.Error"));
+    assert_eq!(plc.word("c.ErrorID"), ("NoBuffer".to_string(), 16));
+    assert_eq!(
+        plc.text("c.LastError"),
+        "no TxBuffer: its variable keeps no value between the scans"
     );
+    assert!(plc.bool("c.Connected"), "the connection stays");
+    let scans = plc.count("scans");
+    plc.scan();
+    assert_eq!(plc.count("scans"), scans + 1, "the program runs on");
 }
 
 /// Catches a send that a block switched off leaves busy, or ends without `Aborted` (§4 item 1).
