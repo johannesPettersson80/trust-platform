@@ -41,8 +41,9 @@ impl Lowerer<'_, '_> {
     }
 
     /// `ADR(p[i])`: the pointer `p` moved on by `i`, which reaches the same object as `p` does
-    /// (§7.3). `None` when `variable` indexes no pointer, and when the pointer is bound to a
-    /// type other than the one `p` points to, which takes the element as a place and its own bytes.
+    /// (§7.3). `None` when `variable` indexes no pointer, and when the pointer is bound to a type
+    /// that does not name the bytes of the one `p` points to, which takes the element as a place and
+    /// its own bytes.
     pub(super) fn moved_element_pointer(
         &mut self,
         variable: &SyntaxNode,
@@ -58,7 +59,9 @@ impl Lowerer<'_, '_> {
         let Some(pointed) = self.pointer_target(&base)? else {
             return Ok(None);
         };
-        if target.is_some_and(|target| target != pointed) {
+        if target
+            .is_some_and(|target| target != pointed && !self.names_the_bytes_of(target, pointed))
+        {
             return Ok(None);
         }
         let indices: Vec<SyntaxNode> = children.collect();

@@ -93,7 +93,12 @@ impl SymbolTable {
         let align = match self.type_by_id(ty)? {
             Type::Subrange { base, .. } | Type::Enum { base, .. } => self.counted_storage(*base)?.1,
             Type::Array { element, .. } => self.counted_storage(*element)?.1,
-            Type::Struct { .. } if self.is_overlapping_struct_type(ty) => overlap_alignment(size),
+            Type::Struct { .. } if self.is_overlapping_struct_type(ty) => {
+                if self.holds_union(ty) {
+                    return None;
+                }
+                overlap_alignment(size)
+            }
             Type::Struct { fields, .. } => {
                 let members = fields
                     .iter()
@@ -113,6 +118,18 @@ impl SymbolTable {
             _ => return None,
         };
         Some((size, align))
+    }
+
+    /// Whether a value of type `ty`, a type of a fixed size, holds a union, at any depth.
+    fn holds_union(&self, ty: TypeId) -> bool {
+        match self.type_by_id(self.resolve_alias_type(ty)) {
+            Some(Type::Union { .. }) => true,
+            Some(Type::Array { element, .. }) => self.holds_union(*element),
+            Some(Type::Struct { fields, .. }) => {
+                fields.iter().any(|field| self.holds_union(field.type_id))
+            }
+            _ => false,
+        }
     }
 
     /// The bytes of `type_id`, as `SIZEOF` gives them, or as a running program holds them where

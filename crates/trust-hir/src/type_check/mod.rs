@@ -194,6 +194,14 @@ impl<'a> TypeChecker<'a> {
         type_id
     }
 
+    /// The type that this check recorded for the expression `node`.
+    fn recorded_type(&self, node: &SyntaxNode) -> Option<TypeId> {
+        let range = node.text_range();
+        self.expression_types
+            .get(&(u32::from(range.start()), u32::from(range.end())))
+            .copied()
+    }
+
     fn legacy_type_from_outcome(&self, outcome: SemanticOutcome<TypeId>) -> TypeId {
         match outcome {
             SemanticOutcome::Resolved(type_id) => type_id,

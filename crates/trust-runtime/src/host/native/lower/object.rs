@@ -156,6 +156,18 @@ impl<'a> Lowerer<'_, 'a> {
         matches!(self.info(ty).scalar(), Some(Elem::Byte | Elem::Char))
     }
 
+    /// Whether a pointer to `target` names the bytes of a value of type `held` as they are, where
+    /// trust-hir binds the one to the address of the other (specification 02 §4.4;
+    /// docs/IEC_DEVIATIONS.md DEV-039): a pointer to a byte, and a pointer to an integer or a bit
+    /// string of another type. A subrange is neither: a write through a pointer to its base type
+    /// would leave its range. A text's bytes lie behind its length and are named apart
+    /// (`text_bytes`).
+    pub(super) fn names_the_bytes_of(&self, target: Ty, held: Ty) -> bool {
+        let whole = |ty: Ty| matches!(self.info(ty).kind, Kind::Elem(elem) if elem.is_integer() || elem.is_bits());
+        let text = matches!(self.info(held).kind, Kind::Str(_) | Kind::WStr(_));
+        target != held && !text && (self.is_byte(target) || whole(target) && whole(held))
+    }
+
     /// Whether `a` and `b` are strings of one family, `STRING` or `WSTRING`, whatever their
     /// capacities.
     pub(super) fn same_text_family(&self, a: Ty, b: Ty) -> bool {

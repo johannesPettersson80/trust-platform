@@ -873,7 +873,8 @@ END_IF;
 - Pointer arithmetic (`p + 1`) is not supported: `p[i]` reaches the elements before and after `p`.
 - These rules hold under every profile: `POINTER TO` is no IEC type, and IEC 61131-3 Ed.3
   §6.4.4.10.3, NOTE 2, leaves reference arithmetic outside the standard, so no valid IEC program
-  changes. Under a CODESYS profile `ADR` of an array also binds a `POINTER TO BYTE` (section 4.4).
+  changes. Under a CODESYS profile a pointer also binds some pointers to another type, such as a
+  `POINTER TO BYTE` the address of an array or a structure (section 4.4).
 - Because `POINTER TO` accepts any supported type reference, the parser accepts
   compositions such as `POINTER TO ARRAY[*] OF BYTE`. This is a syntax
   composition rule for the truST pointer extension; the semantic legality of
@@ -941,20 +942,37 @@ extension boundary. They are product behavior, not IEC reference requirements:
 - Dereference reads and writes follow the declared target type recursively.
   A `NULL` dereference fails before any read or write; a failed indirect write
   leaves all storage unchanged.
-- Under a CODESYS `vendor_profile`, `ADR(a)` of an array also binds a `POINTER TO BYTE`, in an
-  assignment and as a call's argument, as CODESYS code passes a buffer: the pointer points at the
-  array's first byte and reaches its bytes, `SIZEOF(a)` of them, so `p[i]` is the array's byte `i`
-  (`docs/IEC_DEVIATIONS.md` DEV-039). As DEV-039's other bindings, the binding is silent from an
-  `ADR` and a warning from another pointer to the array. The array's elements are of a type whose
-  bytes a program may write and which a running program holds in the bytes that `SIZEOF` counts
-  (specification 34 MEM-12): a value of an elementary type but a text, an enumeration, a subrange,
-  an `OVERLAP` structure, and an array or a structure of such values that lie in it where `SIZEOF`
-  counts them. Any other array stays a type error, as does the binding under the other profiles: one
-  of elements that hold a reference, a pointer, an interface or an instance, which no program may
-  forge; a text, whose length lies beside its characters; a union, of which every variant is held;
-  or a structure whose fields the program holds elsewhere than its pack mode or their relative
-  addresses put them. The bytes of a packed or relatively addressed structure are those of an array
-  of `BYTE` over it in an `OVERLAP` structure (§3.6), whose address binds a `POINTER TO BYTE`.
+- Under a CODESYS `vendor_profile` a pointer also binds a pointer to another type, in an assignment
+  and as a call's argument, in the forms below, in which CODESYS code passes a buffer or an address
+  (`docs/IEC_DEVIATIONS.md` DEV-039, which has the forms for texts and characters too). A binding is
+  silent from an `ADR` and a warning from another pointer. Under the other profiles, and in every
+  other form, a pointer to another type stays a type error.
+  - **The bytes of a value.** A `POINTER TO BYTE` binds the address of a value that a running program
+    holds in the bytes that `SIZEOF` counts (specification 34 MEM-12): `ADR(telegram)` of a structure
+    and `ADR(a)` of an array. The pointer points at the value's first byte and reaches its bytes,
+    `SIZEOF` of them, so `p[i]` is the value's byte `i`; from an element of an array, a row of an
+    array of arrays too, it reaches the whole array, as every pointer does (section 4.2). Such a value
+    is one of an elementary type but a text, of an enumeration, a subrange or an `OVERLAP` structure,
+    or an array or a structure of such values that lie in it where `SIZEOF` counts them. Any other
+    stays a type error: a value that holds a reference, a pointer, an interface or an instance, which
+    no program may forge; a text in an array or a structure, whose length lies beside its characters;
+    a union, in an `OVERLAP` structure too, of which every variant is held; an element of a
+    `WSTRING`, `ADR(ws[i])`, which names a character of the text and no bytes (a pointer variable
+    that holds such an address, taken as a `POINTER TO BYTE`, ends the scan with `TypeMismatch` at its
+    first use); and a structure whose fields the program holds elsewhere than its pack mode or their
+    relative addresses put them. The bytes of a packed or relatively addressed structure are those of
+    an array of `BYTE` over it in an `OVERLAP` structure (section 3.6), whose address binds a
+    `POINTER TO BYTE`.
+  - **A whole number as another.** A pointer to an integer or a bit string binds a pointer to another
+    integer or bit string of the same size, as `POINTER TO DWORD := ADR(udint_var)`: the bits of the
+    one are read and written as the other. Of a text's element, `POINTER TO USINT := ADR(s[0])`, a
+    write gives the text its length as one through the element's own type does.
+  - **The pointer behind a pointer.** Where a `POINTER TO T` is wanted, a `POINTER TO POINTER TO T`
+    gives the pointer it points at, as `pp^` does, and `NULL` when it is `NULL`; so does one whose
+    inner pointer binds a `POINTER TO T` by the two forms above. It is always a warning, which names
+    the missing `^`, and `ADR` of a pointer stays a type error. CODESYS builds such code, for example
+    `pAddr := host.pAddrList` with a `POINTER TO UDINT` where `host.pAddrList[0]` was meant, and then
+    reads the bytes of the inner pointer as the `T`, which is never what the program's types say.
 
 ## 5. Type Conversion Rules (Figures 11-12, Section 6.4.2)
 

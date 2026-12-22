@@ -974,6 +974,24 @@ re-check them against this rule when touched.
   went to a socket with its padding. Such an array keeps the error now, where
   CODESYS binds it. An array of `BYTE` over a packed structure in a
   `STRUCT OVERLAP` has the bytes CODESYS sends (specification 02 §3.6).
+- Round 5 (22 December 2026): three more forms in which CODESYS code passes an
+  address (specification 02 §4.4), so that the "every other pointee mismatch"
+  above no longer includes them. `ADR` of any value held in the bytes that
+  `SIZEOF` counts binds a `POINTER TO BYTE`, a structure as an array does, which
+  is how a program sends a telegram (`SysSockSend(h, ADR(stTelegram),
+  SIZEOF(stTelegram), ...)`). A pointer to an integer or a bit string binds one
+  of the same size (`POINTER TO DWORD` from `POINTER TO UDINT`). And a
+  `POINTER TO POINTER TO T` given to a `POINTER TO T` gives the pointer it points
+  at, always with a warning. The conflict is the one above: §6.6.1.6 admits no
+  implicit conversion between pointer targets. In the last form truST differs
+  from CODESYS too: CODESYS reads the inner pointer's own bytes as the `T`, a
+  number without a meaning, and only SA0019 reports it. A program that means those
+  bytes does not get them, which the warning tells its author. A `POINTER TO BYTE`
+  given a pointer variable to a `STRING` names the string's bytes, as one given
+  `ADR(s)` does: truST had given it the length that it keeps in front of them, so
+  `p[0]` of `'AB'` was 2. A pointer to a `USINT` or a `SINT` that names a
+  `STRING`'s byte, and one to a `UINT` or an `INT` that names a `WSTRING`'s word,
+  set the text's length at a write as those to a `BYTE` and a `WORD` do.
 
 - ID: DEV-040
 - Area: call-argument bindings between a concrete array and a
@@ -1230,6 +1248,8 @@ re-check them against this rule when touched.
   is of type WORD"). It is read and written as that byte or word, and
   `ADR(s[i])` is a `POINTER TO BYTE` or a `POINTER TO WORD` that names it
   (contributor issue #453, `MemCopySecure(pDest := ADR(sJson[1]), ...)`). A
+  `POINTER TO BYTE` does not bind the address of a `WSTRING`'s element, where
+  CODESYS gives the word's low byte (specification 02 §4.4). A
   read gives the element whatever the text's length, as CODESYS reads the
   string's memory. A write sets the length that the elements give the text,
   as a write through a pointer to them does (DEV-039; specification 44

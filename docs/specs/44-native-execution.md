@@ -1467,9 +1467,15 @@ the first index and the last index, before any read or write, and a `NULL` point
 `NullReference`. `p[i]` of a pointer to a string's bytes (kind 5 and 6, below) moves its character
 index by `i` elements, from the string's first element to its capacity. Under the CODESYS profile
 `ADR(a)` of an array bound to a `POINTER TO BYTE` is a pointer to the array's first byte with the
-array's bytes as its extent (docs/IEC_DEVIATIONS.md DEV-039), which `p[i]` reaches byte by byte.
+array's bytes as its extent, or those of the array that `a` is an element of (docs/IEC_DEVIATIONS.md
+DEV-039), which `p[i]` reaches byte by byte.
 The binding takes only an array that its storage holds in the bytes of its `SIZEOF` (specification
-02 §4.4), which trust-hir decides by the storage's layout (§7.2).
+02 §4.4), which trust-hir decides by the storage's layout (§7.2). Under the same profile `ADR` of any
+other value so held, bound to a `POINTER TO BYTE`, and of an integer or a bit string, bound to a
+pointer to another of its size, is the pointer to the value's own bytes: what a pointer holds does
+not depend on the type it points at, and a dereference reads the bytes as the type of the pointer that
+is dereferenced. A pointer to a pointer given where the inner pointer is wanted (specification 02
+§4.4) is dereferenced once, and gives `NULL` when it is `NULL`.
 
 Under the CODESYS profile `ADR` of a `STRING` where a pointer to a `BYTE` or a `CHAR`, or to a
 one-dimensional array of them, is wanted names the string's bytes (docs/IEC_DEVIATIONS.md DEV-039)
@@ -1480,16 +1486,20 @@ another type, or an array longer than the bytes left, is refused with `TypeMisma
 element past those bytes with `IndexOutOfBounds` (`lib::element_reference`), where CODESYS reads on
 into the memory after the string. An element of such a reference, and the reference that `REF`,
 `ADR` or an in-out of a function block or a program takes to a byte it names, name the same string
-from that byte. Under the CODESYS profile `s[i]` of a `STRING` is such a byte, at offset `i` from 0
+from that byte. A pointer to a `STRING` given where a pointer to a byte or an array of bytes is wanted
+is dereferenced and names the bytes of its string so; `NULL` stays `NULL`. Under the CODESYS profile
+`s[i]` of a `STRING` is such a byte, at offset `i` from 0
 (docs/IEC_DEVIATIONS.md DEV-046): a read gives the byte (`lib::text_byte`), an assignment writes it
 and sets the length (`lib::set_text_byte`), and a place of it, `ADR(s[i])`, an in-out or a bit of
 it, is the dereference of a reference of kind 5 from byte `i`. `s[i]` of a `WSTRING` is likewise
 the `WORD` at offset `i` of its code units (`lib::text_word`, `lib::set_text_word`), and a place of
 it is the dereference of a reference of kind 6 (`Areas::refer_text_units`): its extent is the
 string's length and code units, 2 + 2 × its capacity, its character index the index of the unit,
-from 0, and it is reached as a `WORD` only. A write through a pointer to bytes, or to a `WORD` that
-such a reference names, then sets the length that the bytes or code units give the
-text, as CODESYS reads a string to its first 0: an assignment, an output, and an in-out of a
+from 0, and it is reached as a `WORD`, or as a `UINT` or an `INT`, whose pointers bind one to a
+`WORD` as those of a `USINT` and a `SINT` bind one to a `BYTE` (DEV-039), and as no other type. A
+write through a pointer to bytes, or to a `WORD` or such an integer that a reference of the two kinds
+names, then sets the length that the bytes or code units give the text, as CODESYS reads a string to
+its first 0: an assignment, an output, and an in-out of a
 function or a function block written through it. A 0 written before the length ends the text
 there; a byte other than 0 written over the 0 after the text extends the text to the next 0,
 through what an earlier, longer text left, or to the capacity; a byte written after that 0 leaves
@@ -2862,8 +2872,9 @@ The rules are those of specification 11 §6.7.1, applied to the areas:
     whole of the new array, from its first element to its last, so that an array that grew or lost
     elements gives it more or fewer of them on either side of its target; one whose object is more
     than its target otherwise is `NULL`, among them a `POINTER TO BYTE` that holds the address of an
-    array of another element type (specification 02 §4.4), which names no element of the new
-    array.
+    array of another element type or of a structure (specification 02 §4.4), which names no element
+    or variable of the new program, as is a pointer to an integer or a bit string that holds the
+    address of a value of another type.
 - **Anything else** keeps the new program's starting value: a new variable, a value the new type
   does not hold.
 
@@ -3374,7 +3385,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.83 | 18 December 2026 | §8.11 (NX-22 to NX-34): library code, interface version 10 (specification 52 §10 step 2): the block families, kinds and instances in `FAMILIES`, `KINDS` and `INSTANCES` and the walk that finds them; the library area; `LibCx` and the kernel's functions; the exchange point, its recorded writes and buffer checks; the operation on the communication worker or the chip's loop; staging and publication; Stop; handles; faults and their report and trace; hangs, budgets and stacks; the checks. The next part of step 2 completes the online-change contract that interface version 10 needs (NX-29); step 3 specifies the kept diagnosis entry before its use (NX-31). §5.3, §5.4, §7.1, §8.2, §8.3, §10.2, §10.4 and §12.3 refer to it. |
 | 0.84 | 18 December 2026 | §8.11 NX-29: how an online change carries library code. Library code runs only while the change is prepared: the copy of the same version's state or Convert, the new exchange's renumbering call (bit 2), Retire of the instances that nothing continues and Stop of the families that the new program lacks, which change nothing outside the new program and the running program's queues, so that any fault refuses the change. The swap runs no library code: the kernel publishes what was staged with the traffic it covers, closes the handles of what nothing continues and the shared handles that renumbering staged, and passes the others to their new owners. NX-25, NX-26, NX-27, NX-28, NX-32 and NX-33 follow. With it, interface version 10 is complete. |
 | 0.85 | 22 December 2026 | §7.3: references to a call's own variables, which IEC 61131-3 §6.6.1.4.1 (a `VAR_IN_OUT` given a variable of `VAR` or `VAR_TEMP`) and `ADR`, `REF=` and a `REFERENCE TO` input take and which ended the scan with `ReferenceLifetime` before: they hold from the start of the call to its end, and a dereference after it is that fault. The reference's area is 8, its number is given once in 2^48, and the module finds the variable through the call records in `Cx::frame`, which a release image links for such a call too. `Cx::next_number` holds the next number, so the kernel interface is version 10, and that of library code, not built yet, becomes version 11. §6.4, §6.5, §7.1, §8.2, §8.11, §12.2, §12.3 and §13.2 follow. `p[i]` moves by the bytes that an element takes, as it always did; the text said `SIZEOF(T)`, which is less for a string (specification 29 §1). |
-| 0.86 | 22 December 2026 | §6.2, §7.3: a member of a `STRUCT OVERLAP`, or an element of an array in one, has an address (`ADR`, `REF`, `REF=`, a `VAR_IN_OUT`), which the build refused before, so that `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))` builds: the backing is aligned to the largest power of two, 8 at most, that divides its bytes, and the member is the variable at its bytes (specification 02 §3.6). `SIZEOF`, the members' offsets in the backing and the layout on a wire stay. An array of texts, of unions or of packed structures no longer binds a `POINTER TO BYTE`, which reached the bytes of its storage, the texts' lengths and the padding among them, instead of the bytes that `SIZEOF` counts (specification 02 §4.4). |
+| 0.86 | 22 December 2026 | §6.2, §7.3: a member of a `STRUCT OVERLAP`, or an element of an array in one, has an address (`ADR`, `REF`, `REF=`, a `VAR_IN_OUT`), which the build refused before, so that `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))` builds: the backing is aligned to the largest power of two, 8 at most, that divides its bytes, and the member is the variable at its bytes (specification 02 §3.6). `SIZEOF`, the members' offsets in the backing and the layout on a wire stay. An array of texts, of unions or of packed structures no longer binds a `POINTER TO BYTE`, which reached the bytes of its storage, the texts' lengths and the padding among them, instead of the bytes that `SIZEOF` counts; `ADR` of a structure binds one, a pointer to an integer or a bit string binds one of the same size, and a pointer to a pointer gives the pointer behind it where that is wanted (specification 02 §4.4). A pointer to a `STRING` given as one to bytes names the string's bytes and no longer its length, and a pointer to bytes taken from a row of an array of arrays reaches the whole array. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

@@ -281,15 +281,47 @@ impl Lowerer<'_, '_> {
     /// of `target`'s type names the instance's part of that type, which lies first in it and spans
     /// that type's bytes, as `REF` takes it (IEC §6.4.4.10.3, §6.6.8.4; specification 44 §7.3), so
     /// that a dereference of the type it is bound to finds the bytes it spans; `NULL` stays `NULL`.
-    fn taken_as(&self, value: String, held: Ty, target: Option<Ty>) -> String {
-        let Kind::Ref { target: named, .. } = self.info(held).kind else {
+    /// A pointer to a pointer gives a pointer to what that one points at the pointer behind it, and
+    /// `NULL` when it is `NULL`; and a pointer to a string gives a pointer to bytes the string's
+    /// (specification 02 §4.4; docs/IEC_DEVIATIONS.md DEV-039).
+    fn taken_as(&mut self, value: String, held: Ty, target: Option<Ty>) -> String {
+        let (Kind::Ref { target: named, .. }, Some(target)) = (&self.info(held).kind, target)
+        else {
             return value;
         };
-        match target {
-            Some(target) if target != named && self.model.types.upcast(named, target).is_some() => {
-                format!("as_base({value}, {})", self.info(target).size)
-            }
-            _ => value,
+        let named = *named;
+        if target == named {
+            return value;
+        }
+        if self.model.types.upcast(named, target).is_some() {
+            return format!("as_base({value}, {})", self.info(target).size);
+        }
+        if self.points_deeper(named, target) {
+            let outer = self.bind(&value);
+            let storage = self.info(named).rust.clone();
+            let behind = self.bind(&format!(
+                "if same_target({outer}, abi::RefValue::NULL_REF) {{ {outer} }} else {{ \
+                 w.areas.deref::<{storage}>(cx, &{outer})?.get() }}"
+            ));
+            return self.taken_as(behind, named, Some(target));
+        }
+        self.pointed_string_bytes(&value, named, target)
+            .unwrap_or(value)
+    }
+
+    /// Whether a value of type `a` is a pointer with more pointers behind it than one of type `b`.
+    fn points_deeper(&self, a: Ty, b: Ty) -> bool {
+        let pointer = |ty: Ty| match self.info(ty).kind {
+            Kind::Ref {
+                target,
+                pointer: true,
+            } => Some(target),
+            _ => None,
+        };
+        match (pointer(a), pointer(b)) {
+            (Some(a), Some(b)) => a != b && self.points_deeper(a, b),
+            (behind, None) => behind.is_some(),
+            (None, Some(_)) => false,
         }
     }
 
@@ -366,7 +398,11 @@ impl Lowerer<'_, '_> {
             && self.is_byte(target)
             && matches!(self.info(place.ty).kind, Kind::Array { .. })
         {
-            return Ok(self.pointer_to_array(&place));
+            let bytes = self.pointer_to_array(&place);
+            return Ok(match array {
+                Some(array) => self.reaching_whole_array(&bytes, &array),
+                None => bytes,
+            });
         }
         // A reference to a function block or class instance names the instance, so that its
         // class can be asked (§6.4).
@@ -375,6 +411,9 @@ impl Lowerer<'_, '_> {
         } else {
             kind
         };
+        // A pointer holds its value's bytes, whatever type it is read as.
+        let target = target
+            .filter(|target| kind != "POINTER" || !self.names_the_bytes_of(*target, place.ty));
         let named = self.as_type(variable, &place, target.unwrap_or(place.ty))?;
         let fresh = format!("w.areas.refer(cx, {named}, abi::RefValue::{kind})?");
         let reference = self.keep_text_bytes(&place, fresh);

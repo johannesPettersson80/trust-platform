@@ -43,7 +43,7 @@ pub(super) fn smallest_bit_string_type(value: u64) -> TypeId {
     }
 }
 
-fn without_parentheses(node: &SyntaxNode) -> SyntaxNode {
+pub(super) fn without_parentheses(node: &SyntaxNode) -> SyntaxNode {
     let mut node = node.clone();
     while node.kind() == SyntaxKind::ParenExpr {
         let Some(inner) = node.children().next() else {
