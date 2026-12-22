@@ -104,8 +104,8 @@ impl Lowerer<'_, '_> {
 
     /// Copies the variable `source` into `destination`, which trust-hir checked are of one type,
     /// or two texts of one kind (specification 06 §2, rule 5): a text cut to the destination's
-    /// length, and any other value whole.
-    fn copy_place(
+    /// length, and any other value whole, an instance cell by cell (specification 44 §6.2).
+    pub(super) fn copy_place(
         &mut self,
         destination: &Place,
         source: &Place,
@@ -125,26 +125,23 @@ impl Lowerer<'_, '_> {
             return Ok(());
         }
         if destination.ty != source.ty {
-            return Err(self.unsupported(value, "a copy between references to two types"));
+            return Err(self.unsupported(value, "a copy between variables of two types"));
         }
         if self.model.types.holds_instance(destination.ty) {
             self.copy_instance(destination, source);
             return Ok(());
         }
-        if matches!(
-            self.info(destination.ty).kind,
-            Kind::Array { .. } | Kind::Struct { .. } | Kind::Overlap { .. }
-        ) {
-            self.line(&format!(
-                "Assign::assign({}, {});",
-                destination.reference(),
-                source.reference()
-            ));
-            self.after_write(destination);
+        if super::is_scalar(&self.info(destination.ty).kind) {
+            let scalar = self.load(source);
+            self.store_scalar(destination, &scalar);
             return Ok(());
         }
-        let scalar = self.load(source);
-        self.store_scalar(destination, &scalar);
+        self.line(&format!(
+            "Assign::assign({}, {});",
+            destination.reference(),
+            source.reference()
+        ));
+        self.after_write(destination);
         Ok(())
     }
 }

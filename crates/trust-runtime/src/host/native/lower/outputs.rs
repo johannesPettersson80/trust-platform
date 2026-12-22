@@ -4,12 +4,11 @@
 use trust_syntax::syntax::SyntaxNode;
 
 use super::{Lowerer, Place};
-use crate::native::types::Kind;
 use crate::native::NativeError;
 
-/// The outputs to copy when the call returns, in the order of the parameters, and the in-outs that
-/// a pointer to bytes gave, whose string's length follows what the call wrote into them
-/// (`after_write`; docs/IEC_DEVIATIONS.md DEV-039).
+/// The outputs to copy when the call returns, and the in-outs that a pointer to bytes gave, whose
+/// string's length follows what the call wrote into them (`after_write`; docs/IEC_DEVIATIONS.md
+/// DEV-039).
 #[derive(Default)]
 pub(super) struct Outputs {
     pub(super) copies: Vec<OutputCopy>,
@@ -18,6 +17,8 @@ pub(super) struct Outputs {
 
 /// The copy of one output.
 pub(super) struct OutputCopy {
+    /// The output's position among the callee's parameters, in whose order the outputs are copied.
+    position: usize,
     /// The output's place: in the caller, or in the instance called.
     output: Place,
     /// The variable that takes it.
@@ -32,11 +33,20 @@ impl Lowerer<'_, '_> {
     /// call writes changes no index of it.
     pub(super) fn output_copy(
         &mut self,
+        position: usize,
         output: Place,
         target: SyntaxNode,
     ) -> Result<OutputCopy, NativeError> {
+        // The value would go to the `GET`'s result, and the property's `SET` would not run.
+        if self.property_name(&target).is_some() {
+            return Err(self.unsupported(
+                &target,
+                "an output connected to a property; assign it to the property after the call",
+            ));
+        }
         let variable = self.place(&target)?;
         Ok(OutputCopy {
+            position,
             output,
             variable,
             target,
@@ -44,59 +54,28 @@ impl Lowerer<'_, '_> {
     }
 
     /// After the call: sets the length of each string whose bytes an in-out names (`after_write`),
-    /// then copies each output's place to its variable (IEC §6.6.1.4).
-    pub(super) fn copy_outputs(&mut self, outputs: Outputs) -> Result<(), NativeError> {
+    /// then copies each output's place to its variable, in the order of the callee's parameters
+    /// (IEC §6.6.1.4).
+    pub(super) fn copy_outputs(&mut self, mut outputs: Outputs) -> Result<(), NativeError> {
         for place in &outputs.written {
             self.after_write(place);
         }
+        outputs.copies.sort_by_key(|copy| copy.position);
         for OutputCopy {
             output,
             variable,
             target,
+            ..
         } in outputs.copies
         {
-            let kind = self.info(output.ty).kind.clone();
-            match kind {
-                kind if super::is_scalar(&kind) => {
-                    let value = self.load(&output);
-                    let value = self.convert(&target, &value, output.ty, variable.ty)?;
-                    let value = self.narrowed_output(&target, &variable, value);
-                    self.store_scalar(&variable, &value);
-                }
-                Kind::Str(_) => self.line(&format!(
-                    "lib::assign(({}).view(), ({}).view());",
-                    variable.reference(),
-                    output.reference()
-                )),
-                Kind::WStr(_) => self.line(&format!(
-                    "lib::assign_wide(({}).view(), ({}).view());",
-                    variable.reference(),
-                    output.reference()
-                )),
-                // An instance, or a value that holds one, copies every variable of it, cell by
-                // cell, into a variable of its type (specification 44 §6.2; docs/IEC_DECISIONS.md).
-                _ if self.model.types.holds_instance(output.ty) => {
-                    if output.ty != variable.ty {
-                        return Err(self.unsupported(
-                            &target,
-                            "an output that holds a function block or class instance, to a \
-                             variable of another type",
-                        ));
-                    }
-                    self.copy_instance(&variable, &output);
-                }
-                _ if output.ty == variable.ty => {
-                    self.line(&format!(
-                        "Assign::assign({}, {});",
-                        variable.reference(),
-                        output.reference()
-                    ));
-                    self.after_write(&variable);
-                }
-                _ => {
-                    return Err(self.unsupported(&target, "an output of another type"));
-                }
+            if !super::is_scalar(&self.info(output.ty).kind) {
+                self.copy_place(&variable, &output, &target)?;
+                continue;
             }
+            let value = self.load(&output);
+            let value = self.convert(&target, &value, output.ty, variable.ty)?;
+            let value = self.narrowed_output(&target, &variable, value);
+            self.store_scalar(&variable, &value);
         }
         Ok(())
     }

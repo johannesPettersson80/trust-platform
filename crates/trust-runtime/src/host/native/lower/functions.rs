@@ -86,8 +86,8 @@ impl Lowerer<'_, '_> {
                     self.unsupported(node, "__QUERYINTERFACE with other than two arguments")
                 );
             };
-            let place = self.place(&target.value)?;
             let source = self.interface_value(&source.value)?;
+            let place = self.place(&target.value)?;
             Need::Cast(place.ty).add_to(&mut self.needs);
             let cast = crate::native::dispatch::cast_function(place.ty);
             let answer = self.bind(&format!("{cast}(cx, w, {source})?"));

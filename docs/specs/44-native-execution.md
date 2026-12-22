@@ -1114,10 +1114,12 @@ names it, is evaluated first, and a call it disables evaluates no other actual, 
 leaves an instance as it was, gives its declared type's default and writes `FALSE` to a connected
 `ENO`; in an enabled call `EN` reads `TRUE` and `ENO` starts `TRUE` in the callee, which may set it
 `FALSE`, and reaches a connected `ENO` as an output does. A statement that calls Structured Text, a
-property's `GET` included, reads every variable that it names before its last such call into a
-temporary where it names it, a text, and a structure or an array given as an input, too: the call
-changes nothing that was evaluated before it (specification 05 §3, rule 3). The variable that takes
-an output is resolved where the call names it (specification 06 §3.1). Direct addresses (IEC §6.5.5) are offsets into the input, output and marker
+property's `GET` and `__QUERYINTERFACE` included, reads every variable that it names before its last
+such call into a temporary where it names it, a text, and a structure or an array given as an input,
+too: the call changes nothing that was evaluated before it (specification 05 §3, rule 3). An input
+of a function block or a program that such a call follows waits in a temporary until every actual
+is evaluated. An `ARRAY[*]` input is the caller's array itself (specification 03 §6). The variable
+that takes an output is resolved where the call names it (specification 06 §3.1). Direct addresses (IEC §6.5.5) are offsets into the input, output and marker
 areas, computed at build; an address outside the configured process image is a build error.
 
 A structure may hold a function block or class instance (IEC Table 11 feature 7a), which its

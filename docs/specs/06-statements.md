@@ -191,7 +191,9 @@ Shared rules:
 - Actuals are evaluated exactly once, left to right in source order. Formal
   names do not reorder evaluation. An input takes the value that its actual has
   at its source position, also when the call of a later actual changes the
-  variable. A writable actual is resolved once at its source position: with
+  variable, or, for a function block's or a program's input, the input itself.
+  An `ARRAY[*]` input takes no value: it is the caller's array (specification 03
+  §6). A writable actual is resolved once at its source position: with
   `k = 0`, `Read(first => k, second => a[k])` writes `second` to `a[0]`,
   whatever it writes to `k`.
 - Formal calls may omit inputs and outputs. A function or method input then

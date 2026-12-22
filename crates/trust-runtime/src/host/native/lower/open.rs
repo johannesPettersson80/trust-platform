@@ -165,6 +165,10 @@ impl Lowerer<'_, '_> {
                         self.unsupported(value, "a value that is no reference to the open array")
                     );
                 }
+                if self.code_follows(value) {
+                    self.line(&format!("{temp}.copy_from({});", place.reference()));
+                    return Ok(format!("&{temp}"));
+                }
                 Ok(place.reference())
             }
         }

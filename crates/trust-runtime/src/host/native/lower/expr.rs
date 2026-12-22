@@ -225,7 +225,7 @@ impl Lowerer<'_, '_> {
             // names (IEC §6.4.4.10.3).
             SyntaxKind::CallExpr => {
                 let result = self.call_reference(node)?;
-                let value = format!("{}.get()", result.expr);
+                let value = self.read_here(node, format!("{}.get()", result.expr));
                 Ok(self.taken_as(value, result.ty, target))
             }
             // `ADR(variable)` with `ADR` as its keyword: a pointer to the variable.

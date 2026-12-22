@@ -282,7 +282,7 @@ impl<'a> Lowerer<'_, 'a> {
             SyntaxKind::Literal if self.is_null(node) => Ok("abi::RefValue::NULL_REF".into()),
             SyntaxKind::CallExpr => {
                 let place = self.call_reference(node)?;
-                Ok(format!("{}.get()", place.expr))
+                Ok(self.read_here(node, format!("{}.get()", place.expr)))
             }
             _ => {
                 self.note_referred(node);

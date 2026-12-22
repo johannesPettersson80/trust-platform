@@ -10,11 +10,21 @@ use super::strings::MAX_TEXT;
 use super::text::Text;
 use super::{call, Lowerer, Place};
 use crate::native::front;
+use crate::native::types::Ty;
+use crate::native::NativeError;
+
+/// An input or in-out of an instance whose actual, `value`, waits in `given`.
+pub(super) struct WaitingInput {
+    input: Place,
+    given: Place,
+    value: SyntaxNode,
+}
 
 impl Lowerer<'_, '_> {
     /// Where the last code of Structured Text that `node` runs itself starts in the source: a call
-    /// of a function, a method or a block, or a property's `GET`. The statements that `node` holds,
-    /// as an `IF` does, are not its own; `None` when it runs no such code.
+    /// of a function, a method or a block, a property's `GET`, or `__QUERYINTERFACE`, which writes
+    /// its target as such code can. The statements that `node` holds, as an `IF` does, are not its
+    /// own; `None` when it runs no such code.
     pub(super) fn last_code_of(&self, node: &SyntaxNode) -> Option<u32> {
         node.children()
             .filter(|child| !front::is_statement(child.kind()))
@@ -35,6 +45,7 @@ impl Lowerer<'_, '_> {
                 callee.kind() != SyntaxKind::NameRef
                     || self.src.symbol_of(&callee).is_some()
                     || self.model.function(&call::ident(&callee)).is_some()
+                    || call::ident(&callee).eq_ignore_ascii_case("__QUERYINTERFACE")
             }),
             SyntaxKind::NameRef | SyntaxKind::FieldExpr => self.property_name(node).is_some(),
             _ => false,
@@ -42,7 +53,7 @@ impl Lowerer<'_, '_> {
     }
 
     /// Whether the statement runs code of Structured Text after it has read `node`.
-    fn code_follows(&self, node: &SyntaxNode) -> bool {
+    pub(super) fn code_follows(&self, node: &SyntaxNode) -> bool {
         self.last_code
             .is_some_and(|start| u32::from(node.text_range().end()) <= start)
     }
@@ -84,19 +95,63 @@ impl Lowerer<'_, '_> {
 
     /// The structure or the array in `place` that `node` names, copied here when code that follows
     /// could change it.
-    pub(super) fn aggregate_here(&mut self, node: &SyntaxNode, place: Place) -> Place {
+    pub(super) fn aggregate_here(
+        &mut self,
+        node: &SyntaxNode,
+        place: Place,
+    ) -> Result<Place, NativeError> {
         if !self.code_follows(node) {
-            return place;
+            return Ok(place);
         }
-        let storage = self.info(place.ty).rust.clone();
+        let copy = self.zeroed(place.ty);
+        self.copy_place(&copy, &place, node)?;
+        Ok(copy)
+    }
+
+    /// The place that takes the actual `value` of the input or in-out `input` of an instance: the
+    /// input itself, or, when code that follows could change it, a temporary that [`Self::set_inputs`]
+    /// copies to the input (specification 10 §7.5, step 4).
+    pub(super) fn input_here(
+        &mut self,
+        value: &SyntaxNode,
+        input: Place,
+        waiting: &mut Vec<WaitingInput>,
+    ) -> Place {
+        if !self.code_follows(value) {
+            return input;
+        }
+        let given = self.zeroed(input.ty);
+        waiting.push(WaitingInput {
+            input,
+            given: given.clone(),
+            value: value.clone(),
+        });
+        given
+    }
+
+    /// Once every actual is evaluated and before the body runs: sets the inputs that waited.
+    pub(super) fn set_inputs(&mut self, waiting: &[WaitingInput]) -> Result<(), NativeError> {
+        for WaitingInput {
+            input,
+            given,
+            value,
+        } in waiting
+        {
+            self.copy_place(input, given, value)?;
+        }
+        Ok(())
+    }
+
+    /// A temporary of type `ty`, all zero.
+    fn zeroed(&mut self, ty: Ty) -> Place {
+        let storage = self.info(ty).rust.clone();
         let temp = self.temp();
         self.line(&format!(
             "let {temp}: {storage} = <{storage} as Plain>::ZEROED;"
         ));
-        self.line(&format!("Assign::assign(&{temp}, {});", place.reference()));
         Place {
             expr: temp,
-            ty: place.ty,
+            ty,
             is_ref: false,
         }
     }

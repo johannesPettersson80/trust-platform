@@ -9,15 +9,21 @@
 use trust_hir::Dialect;
 use trust_runtime::harness::SourceFile;
 use trust_runtime::native::{
-    build_with_language, load, Device, HostCode, NativeProgram, NoHooks, Options, Target, Toolchain,
+    build_with_language, load, Device, HostCode, NativeError, NativeProgram, NoHooks, Options,
+    Target, Toolchain,
 };
 use trust_runtime::value::{Duration, Value};
 
 type Program = NativeProgram<'static, HostCode>;
 
-/// `source` built for this computer under the rules of `dialect`, loaded, started and run for one
-/// scan, which must not fault: a debug image with `hooks`, a release image without.
-fn after_one_scan(source: &str, name: &str, dialect: Dialect, hooks: bool) -> Program {
+/// `source` built for this computer under the rules of `dialect`: a debug image with `hooks`, a
+/// release image without.
+fn image_of(
+    source: &str,
+    name: &str,
+    dialect: Dialect,
+    hooks: bool,
+) -> Result<Vec<u8>, NativeError> {
     let toolchain =
         Toolchain::find().expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
     let target = Target::this_cpu().expect("a computer target");
@@ -29,17 +35,23 @@ fn after_one_scan(source: &str, name: &str, dialect: Dialect, hooks: bool) -> Pr
         dialect,
         &toolchain,
         &work,
-    )
-    .unwrap_or_else(|error| panic!("{name} builds: {error}"));
+    );
     let _ = std::fs::remove_dir_all(&work);
+    built.map(|built| built.image)
+}
+
+/// `source` built, loaded, started and run for one scan, which must not fault.
+fn after_one_scan(source: &str, name: &str, dialect: Dialect, hooks: bool) -> Program {
+    let image = image_of(source, name, dialect, hooks)
+        .unwrap_or_else(|error| panic!("{name} builds: {error}"));
     let device = Device {
-        target,
+        target: Target::this_cpu().expect("a computer target"),
         program_memory: 1 << 20,
         task_stack: 1 << 20,
         max_statements: 10_000,
         trusted_keys: &[],
     };
-    let image: &'static [u8] = Box::leak(built.image.into_boxed_slice());
+    let image: &'static [u8] = Box::leak(image.into_boxed_slice());
     let mut program = load(image, &device).expect("the image loads");
     program.cold_start(Duration::ZERO).expect("the cold start");
     program
@@ -49,18 +61,20 @@ fn after_one_scan(source: &str, name: &str, dialect: Dialect, hooks: bool) -> Pr
 }
 
 /// Runs `source` for one scan in both images and checks the `DINT` variables of `MAIN` against
-/// `expected`.
+/// `expected`, all of them together, so that a failure names every wrong one.
 fn assert_after_one_scan(source: &str, name: &str, dialect: Dialect, expected: &[(&str, i32)]) {
     for (hooks, image) in [(true, "debug image"), (false, "release image")] {
         let program = after_one_scan(source, name, dialect, hooks);
-        for (variable, value) in expected {
-            match program.value(&format!("MAIN.{variable}")) {
-                Some(Value::DInt(found)) => {
-                    assert_eq!(found, *value, "{image}: {variable}");
-                }
-                other => panic!("{image}: {variable} is {other:?}"),
-            }
-        }
+        let found: Vec<(&str, i32)> = expected
+            .iter()
+            .map(
+                |(variable, _)| match program.value(&format!("MAIN.{variable}")) {
+                    Some(Value::DInt(value)) => (*variable, value),
+                    other => panic!("{image}: {variable} is {other:?}"),
+                },
+            )
+            .collect();
+        assert_eq!(found, expected, "{image}");
     }
 }
 
@@ -594,5 +608,287 @@ END_PROGRAM
         "codesys",
         Dialect::Codesys,
         &[("OF_TEMP", 3), ("OF_REFERENCE", 3), ("A0", 7), ("A1", 0)],
+    );
+}
+
+/// A block's inputs keep the values of their place in the call (specification 10 §7.5, step 4),
+/// though a later input's or output's function clears the instance's input: 7 * 10, or 4 * 10 for
+/// the array, with 0 from the later input. Catches 0, the input that the function cleared.
+#[test]
+fn a_blocks_inputs_are_those_that_the_call_gave() {
+    let source = "
+FUNCTION Clear : DINT
+VAR_IN_OUT
+    v : DINT;
+END_VAR
+v := 0;
+Clear := 0;
+END_FUNCTION
+
+FUNCTION ClearRow : DINT
+VAR_IN_OUT
+    row : ARRAY[0..1] OF DINT;
+END_VAR
+row[1] := 0;
+ClearRow := 0;
+END_FUNCTION
+
+FUNCTION_BLOCK Scale
+VAR_INPUT
+    x : DINT;
+    row : ARRAY[0..1] OF DINT;
+    offset : DINT;
+END_VAR
+VAR_OUTPUT
+    y : DINT;
+END_VAR
+y := (x + row[1]) * 10 + offset;
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    scale : Scale;
+    values : ARRAY[0..1] OF DINT := [1, 4];
+    a : ARRAY[0..1] OF DINT;
+    of_input : DINT;
+    of_output : DINT;
+    of_row : DINT;
+END_VAR
+scale(x := 7, offset := Clear(scale.x), y => of_input);
+scale(x := 7, offset := 0, y => a[Clear(scale.x)]);
+of_output := a[0];
+scale(x := 0, row := values, offset := ClearRow(scale.row), y => of_row);
+END_PROGRAM
+";
+    assert_after_one_scan(
+        source,
+        "block-inputs",
+        Dialect::Iec,
+        &[("OF_INPUT", 70), ("OF_OUTPUT", 70), ("OF_ROW", 40)],
+    );
+}
+
+/// The same for a program called by its name under the CODESYS profile: 7 * 10. Catches 0, the
+/// input that the later input's function cleared.
+#[test]
+fn a_programs_inputs_are_those_that_the_call_gave() {
+    let source = "
+FUNCTION Clear : DINT
+VAR_IN_OUT
+    v : DINT;
+END_VAR
+v := 0;
+Clear := 0;
+END_FUNCTION
+
+PROGRAM Scale
+VAR_INPUT
+    x : DINT;
+    offset : DINT;
+END_VAR
+VAR_OUTPUT
+    y : DINT;
+END_VAR
+y := x * 10 + offset;
+END_PROGRAM
+
+PROGRAM Main
+VAR
+    of_input : DINT;
+END_VAR
+Scale(x := 7, offset := Clear(Scale.x), y => of_input);
+END_PROGRAM
+";
+    assert_after_one_scan(
+        source,
+        "program-inputs",
+        Dialect::Codesys,
+        &[("OF_INPUT", 70)],
+    );
+}
+
+/// The outputs of a call reach their variables in the order of the callee's declaration
+/// (specification 10 §7.5, step 6). `a[0]` and `a[i]` are one element while `i` is 0, so it keeps
+/// `second`, which is declared last: 7. Catches 0, the order of the call, and element 1, which `i`
+/// names after the call.
+#[test]
+fn outputs_that_name_one_element_are_copied_in_their_declarations_order() {
+    let source = "
+FUNCTION_BLOCK Give
+VAR_OUTPUT
+    k : DINT;
+    first : DINT;
+    second : DINT;
+END_VAR
+k := 1;
+first := 0;
+second := 7;
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    give : Give;
+    i : DINT;
+    a : ARRAY[0..1] OF DINT := [5, 5];
+    a0 : DINT;
+    a1 : DINT;
+END_VAR
+i := 0;
+give(k => i, second => a[0], first => a[i]);
+a0 := a[0];
+a1 := a[1];
+END_PROGRAM
+";
+    assert_after_one_scan(
+        source,
+        "output-order",
+        Dialect::Iec,
+        &[("A0", 7), ("A1", 5)],
+    );
+}
+
+/// `MOVE` of a reference is the reference it was, `__QUERYINTERFACE` writes its target after the
+/// operand before it was read, and it reads its source before its target's index is worked out:
+/// `a[0]` keeps its part and `a[1]` takes it. A pointer to an open array is the one that the call
+/// gave, 3 of the first array, though a later input's call sets the variable to the second array.
+/// Catches each value read after the call: a comparison that fails, an `a[0]` set to `NULL`, 8.
+#[test]
+fn built_in_functions_and_open_arrays_follow_the_order() {
+    let source = "
+INTERFACE IPart
+END_INTERFACE
+
+FUNCTION_BLOCK Part IMPLEMENTS IPart
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Holder
+VAR_OUTPUT
+    moved : DINT;
+END_VAR
+VAR
+    x : DINT;
+    r : REF_TO DINT;
+END_VAR
+METHOD Detach : REF_TO DINT
+Detach := r;
+r := NULL;
+END_METHOD
+r := REF(x);
+moved := BOOL_TO_DINT(MOVE(r) = THIS.Detach());
+END_FUNCTION_BLOCK
+
+FUNCTION One : DINT
+VAR_IN_OUT
+    k : DINT;
+END_VAR
+k := 1;
+One := 1;
+END_FUNCTION
+
+FUNCTION First : DINT
+VAR_INPUT
+    p : POINTER TO ARRAY[*] OF DINT;
+    n : DINT;
+END_VAR
+VAR_OUTPUT
+    q : POINTER TO ARRAY[*] OF DINT;
+END_VAR
+q := p;
+First := p^[0];
+END_FUNCTION
+
+FUNCTION Probe : DINT
+VAR_INPUT
+    a : POINTER TO ARRAY[*] OF DINT;
+    b : POINTER TO ARRAY[*] OF DINT;
+END_VAR
+VAR_OUTPUT
+    r : POINTER TO ARRAY[*] OF DINT;
+END_VAR
+r := a;
+Probe := First(p := r, n := First(p := b, q => r));
+END_FUNCTION
+
+PROGRAM Main
+VAR
+    holder : Holder;
+    part : Part;
+    source : IPart;
+    target : IPart;
+    a : ARRAY[0..1] OF IPart;
+    k : DINT;
+    x : ARRAY[0..1] OF DINT := [3, 0];
+    y : ARRAY[0..1] OF DINT := [8, 0];
+    moved : DINT;
+    queried : DINT;
+    kept : DINT;
+    given : DINT;
+    of_first : DINT;
+END_VAR
+holder(moved => moved);
+source := part;
+target := NULL;
+queried := BOOL_TO_DINT(NOT ((target = NULL) XOR __QUERYINTERFACE(source, target)));
+k := 0;
+a[0] := part;
+a[1] := NULL;
+given := BOOL_TO_DINT(__QUERYINTERFACE(a[k], a[One(k)]));
+kept := BOOL_TO_DINT(a[0] <> NULL AND a[1] <> NULL);
+of_first := Probe(a := ADR(x), b := ADR(y));
+END_PROGRAM
+";
+    assert_after_one_scan(
+        source,
+        "built-in",
+        Dialect::Iec,
+        &[
+            ("MOVED", 1),
+            ("QUERIED", 1),
+            ("GIVEN", 1),
+            ("KEPT", 1),
+            ("OF_FIRST", 3),
+        ],
+    );
+}
+
+/// An output cannot be connected to a property yet: the build says so and what to write instead.
+/// Catches a build that drops the output's value, since the value then went to what the property's
+/// `GET` had returned.
+#[test]
+fn an_output_connected_to_a_property_is_refused() {
+    let source = "
+FUNCTION_BLOCK Give
+VAR_OUTPUT
+    y : DINT;
+END_VAR
+VAR
+    kept : DINT;
+END_VAR
+PUBLIC PROPERTY Level : DINT
+GET
+Level := kept;
+END_GET
+SET
+kept := Level;
+END_SET
+END_PROPERTY
+y := 7;
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    give : Give;
+END_VAR
+give(y => give.Level);
+END_PROGRAM
+";
+    let error = image_of(source, "property-output", Dialect::Iec, false)
+        .expect_err("the build refuses the output")
+        .to_string();
+    assert!(
+        error.contains(
+            "an output connected to a property; assign it to the property after the call"
+        ),
+        "{error}"
     );
 }

@@ -10,3 +10,10 @@
 - The variable that takes an output is chosen where the call names it: `Read(first => k,
   second => a[k])` writes `second` to the element that `k` names before the call. Before, it wrote
   to the element that the new `k` names.
+- The outputs of a function block or a program are copied in the order in which it declares them,
+  as those of a function are. This matters when a call gives two outputs to one variable, such as
+  `a[0]` and `a[i]` with `i = 0`: the variable keeps the output that is declared last.
+- An input of a function block or a program keeps the value that the call gives it. Before, a later
+  input whose function wrote to that input of the instance changed it.
+- An output connected to a property is refused by the build, which says what to write instead.
+  Before, the output's value was lost: the property's `SET` never ran.
