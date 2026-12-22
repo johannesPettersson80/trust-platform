@@ -251,6 +251,7 @@ fn two_names_for_one_bit_are_reported_even_when_the_inventory_agrees() {
     let mut target = synthetic_readback();
     app.bindings.push(trust_tia::Binding {
         path: "P2.Lamp".into(),
+        origin: None,
         area: trust_tia::Area::Output,
         address: "%QX0.0".into(),
         byte: 0,

@@ -76,6 +76,7 @@ for task-oriented programming docs.
 - [23 Connector Status](23-connector-status.md)
 - [24 Release Evidence](24-release-evidence.md)
 - [32 MQTT I/O](32-mqtt-io.md)
+- [53 Siemens SCL and TIA Portal](53-siemens-scl-target.md)
 
 ## Published Source Index
 

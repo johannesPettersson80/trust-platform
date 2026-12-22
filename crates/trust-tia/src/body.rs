@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Half-open UTF-8 byte range in the enclosing block's file.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
     pub start: u32,
     pub end: u32,

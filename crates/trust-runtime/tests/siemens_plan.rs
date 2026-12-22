@@ -11,6 +11,8 @@ const CONFIG: &str = include_str!("../../../examples/siemens_scl_v1/src/Configur
 
 #[path = "siemens_plan/blocks.rs"]
 mod blocks;
+#[path = "siemens_plan/configuration.rs"]
+mod configuration;
 #[path = "siemens_plan/shared.rs"]
 mod shared;
 
@@ -34,6 +36,14 @@ impl Demo {
         )
         .unwrap();
         Self(root)
+    }
+
+    fn install_runtime_settings(&self) {
+        fs::write(
+            self.0.join("runtime.toml"),
+            include_str!("../../../examples/siemens_scl_v1/runtime.toml"),
+        )
+        .unwrap();
     }
 
     fn text_command(&self) -> Command {
@@ -174,6 +184,11 @@ fn host_projection_matches_target_fixture() {
         "../../trust-tia/tests/fixtures/counter_program.json"
     ))
     .unwrap();
+    expected["bindings"][0]["origin"] =
+        json!({"file":"src/Configuration.st", "span":{"start":159,"end":184}});
+    expected["bindings"][1]["origin"] =
+        json!({"file":"src/Configuration.st", "span":{"start":190,"end":222}});
+    expected["configuration_effects"] = json!([]);
     assert_eq!(report["application"], expected);
     assert_eq!(
         report["bit_mappings"],
