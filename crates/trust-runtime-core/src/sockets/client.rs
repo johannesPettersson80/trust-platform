@@ -11,6 +11,10 @@
 //! A `Comm.UdpSocket` follows them too (§6), so [`Client::udp`] gives its rules: it opens a socket
 //! where a client connects, its sends are datagrams of at most 65,507 bytes, a `TxLength` of 0
 //! among them, and its socket's end makes it `Failed` until the socket opens again.
+//!
+//! A block of the SysSocket layer, one of the three with the layer's own members, sends, shows a
+//! failed send and closes as a CODESYS program expects of a socket (§14 item 2):
+//! [`Client::of_sys_socket`].
 
 use alloc::string::{String, ToString};
 use core::net::SocketAddrV4;
@@ -22,6 +26,14 @@ use super::udp::DATAGRAM_MAX;
 /// A difference between the requests the block counted and those taken that only counters started
 /// again give: the block's instance was started anew, and its count with it.
 const RESTARTED: u32 = 1 << 20;
+
+/// How many requests of a block of the SysSocket layer are on their way when `Busy` keeps the next
+/// one back (§14 item 2). A block of the Comm library has one (§4 item 4).
+const SYS_SOCKET_SENDS: u32 = 64;
+
+/// How long the close of a block of the SysSocket layer waits for its sends, in milliseconds (§14
+/// item 2).
+const SYS_SOCKET_CLOSE: u64 = 5_000;
 
 /// Which of the Comm library's socket blocks a block is (§2), which its link's name gives (§9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,8 +233,8 @@ pub struct Client {
     target: Option<(String, u16)>,
     /// The send requests taken.
     taken: u32,
-    /// The send in progress.
-    sending: Option<u32>,
+    /// How many sends are in progress, the last ones that took a number.
+    sending: u32,
     /// The number the next send takes.
     next_send: u32,
     /// Whether a send was done since the last write.
@@ -246,6 +258,10 @@ pub struct Client {
     kind: BlockKind,
     /// A server's client while its connection is open.
     peer: Option<SocketAddrV4>,
+    /// The block is one of the SysSocket layer (§14 item 2).
+    sys_socket: bool,
+    /// Since when the close of a block of the SysSocket layer waits for its sends.
+    close_from: Option<u64>,
 }
 
 impl Default for Client {
@@ -255,7 +271,7 @@ impl Default for Client {
             started: false,
             target: None,
             taken: 0,
-            sending: None,
+            sending: 0,
             next_send: 0,
             done: false,
             state: LinkState::Disabled,
@@ -267,6 +283,8 @@ impl Default for Client {
             changed: false,
             kind: BlockKind::TcpClient,
             peer: None,
+            sys_socket: false,
+            close_from: None,
         }
     }
 }
@@ -290,6 +308,26 @@ impl Client {
         }
     }
 
+    /// These rules for a block of the SysSocket layer when `layer` is TRUE (§14 item 2): it takes a
+    /// request while earlier ones are on their way, shows a failed send at one write, and closes
+    /// after its sends; otherwise for one of the Comm library.
+    #[must_use]
+    pub fn of_sys_socket(self, layer: bool) -> Self {
+        Self {
+            sys_socket: layer,
+            ..self
+        }
+    }
+
+    /// How many sends the block has in progress when it is busy.
+    fn most_sends(&self) -> u32 {
+        if self.sys_socket {
+            SYS_SOCKET_SENDS
+        } else {
+            1
+        }
+    }
+
     /// Which block's rules these are.
     #[must_use]
     pub const fn kind(&self) -> BlockKind {
@@ -308,6 +346,19 @@ impl Client {
         self.started
     }
 
+    /// Whether the block's close waits at `now`, in milliseconds, so that [`Client::order`] is not
+    /// asked yet: a block of the SysSocket layer whose `Enable` is FALSE stays open while its sends
+    /// are on their way, the one that the last scan asked for among them, for 5 s at most (§14 item
+    /// 2). A block of the Comm library closes at once (§4 item 1).
+    pub fn close_waits(&mut self, inputs: &Inputs, now: u64) -> bool {
+        let sends = self.sending > 0 || inputs.requests != self.taken;
+        if !self.sys_socket || inputs.enable || !self.connected || !sends {
+            self.close_from = None;
+            return false;
+        }
+        now.saturating_sub(*self.close_from.get_or_insert(now)) < SYS_SOCKET_CLOSE
+    }
+
     /// What the connection is to do after the inputs (§4 item 1): connect while `Enable` is TRUE,
     /// to the new address when `Host` or `Port` changed, and close when `Enable` is FALSE. A change
     /// ends a send in progress with `Aborted`. A server listens instead, `Host` being its
@@ -318,7 +369,7 @@ impl Client {
         if wanted == self.target {
             return Order::Keep;
         }
-        if self.sending.take().is_some() {
+        if core::mem::take(&mut self.sending) > 0 {
             self.fail(match (inputs.enable, self.kind) {
                 (false, _) => Failure::aborted_by_enable(),
                 (true, BlockKind::TcpClient) => Failure::aborted_by_address(),
@@ -387,17 +438,31 @@ impl Client {
                 self.state = LinkState::Connecting;
                 self.error = None;
             }
-            Event::Sent(id) if self.sending == Some(id) => {
-                self.sending = None;
+            Event::Sent(id) if self.in_progress(id) => {
+                self.sending = self.sends_after(id);
                 self.done = true;
-                self.error = None;
+                // The failure of an earlier send of the SysSocket layer waits for its write.
+                if !self.sys_socket {
+                    self.error = None;
+                }
             }
-            Event::SendFailed(id, failure) if self.sending == Some(id) => {
-                self.sending = None;
+            Event::SendFailed(id, failure) if self.in_progress(id) => {
+                self.sending = self.sends_after(id);
                 self.fail(failure);
             }
             _ => {}
         }
+    }
+
+    /// How many sends took their number after send `id`: those in progress once it ends, as sends
+    /// end in their order.
+    const fn sends_after(&self, id: u32) -> u32 {
+        self.next_send.wrapping_sub(id).wrapping_sub(1)
+    }
+
+    /// Whether send `id` is in progress.
+    const fn in_progress(&self, id: u32) -> bool {
+        self.sends_after(id) < self.sending
     }
 
     /// Takes the block's next send request, if it noted one, and checks it in the order of §4
@@ -407,7 +472,8 @@ impl Client {
     /// the next write. A request that finds the connection ended since a write
     /// that showed it open ends with the end's cause instead of `NotConnected`. After an online
     /// change, the requests wait until the program calls the block again, which binds its buffers
-    /// (§4 items 5 and 6).
+    /// (§4 items 5 and 6). What a scan asked of a block of the SysSocket layer is one request, of
+    /// the last `TxLength` (§14 item 2).
     pub fn take_request(
         &mut self,
         inputs: &Inputs,
@@ -422,9 +488,13 @@ impl Client {
         if inputs.requests == self.taken {
             return None;
         }
-        self.taken = self.taken.wrapping_add(1);
+        self.taken = if self.sys_socket {
+            inputs.requests
+        } else {
+            self.taken.wrapping_add(1)
+        };
         let length = usize::try_from(inputs.tx_length).unwrap_or(usize::MAX);
-        let refusal = if self.sending.is_some() {
+        let refusal = if self.sending >= self.most_sends() {
             Some(Failure::send_busy())
         } else if !self.connected {
             Some(
@@ -456,7 +526,7 @@ impl Client {
         }
         let id = self.next_send;
         self.next_send = self.next_send.wrapping_add(1);
-        self.sending = Some(id);
+        self.sending += 1;
         Some(Request::Send { id, len: length })
     }
 
@@ -481,19 +551,24 @@ impl Client {
     }
 
     /// The outputs a write puts into the block, `received` bytes having been written into its
-    /// `RxBuffer`: `Done` shows a send done since the last write for this write only.
+    /// `RxBuffer`: `Done` shows a send done since the last write for this write only, and a block
+    /// of the SysSocket layer so a send that failed while it stayed open (§14 item 2).
     pub fn write(&mut self, inputs: &Inputs, received: u32) -> Outputs {
         self.written = Some(inputs.calls);
         self.changed = false;
         self.shown_connected = self.connected;
         self.unseen_end = None;
+        let error = self.error.as_ref().map(Failure::cause);
+        if self.sys_socket && self.connected {
+            self.error = None;
+        }
         Outputs {
             connected: self.connected,
             received,
-            busy: self.sending.is_some(),
+            busy: self.sending >= self.most_sends(),
             done: core::mem::take(&mut self.done),
-            error: self.error.is_some(),
-            error_id: self.error.as_ref().map_or(Cause::None, Failure::cause),
+            error: error.is_some(),
+            error_id: error.unwrap_or(Cause::None),
             last_error: self.last_error().to_string(),
             state: self.state,
             client: self.peer,
@@ -519,9 +594,9 @@ impl Client {
         self.latest.as_ref().map_or(Cause::None, Failure::cause)
     }
 
-    /// The send in progress, which the connection's events name.
+    /// How many sends are in progress.
     #[must_use]
-    pub const fn sending(&self) -> Option<u32> {
+    pub const fn sending(&self) -> u32 {
         self.sending
     }
 
@@ -531,7 +606,7 @@ impl Client {
         self.connected = false;
         self.peer = None;
         self.state = state;
-        self.sending = None;
+        self.sending = 0;
         self.fail(failure);
     }
 
@@ -543,6 +618,8 @@ impl Client {
 
 #[cfg(test)]
 mod server_tests;
+#[cfg(test)]
+mod sys_socket_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

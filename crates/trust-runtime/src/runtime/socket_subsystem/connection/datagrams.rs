@@ -117,9 +117,9 @@ impl Connection {
         connection
     }
 
-    /// Hands `bytes` to the open socket as send `id`, to `host` and `port`. A socket that closed
-    /// before the send reached it takes nothing: its block notes the end, which ends the send with
-    /// its cause (§4 item 4).
+    /// Hands `bytes` to the open socket as send `id`, to `host` and `port`, behind the sends it has.
+    /// A socket that closed before the send reached it takes nothing: its block notes the end, which
+    /// ends the send with its cause (§4 item 4).
     pub(in crate::runtime::socket_subsystem) fn send_to(
         &self,
         id: u32,
@@ -129,7 +129,7 @@ impl Connection {
     ) {
         let mut state = self.shared.lock();
         if state.open {
-            state.outgoing_datagram = Some(Outgoing {
+            state.outgoing_datagrams.push_back(Outgoing {
                 id,
                 bytes,
                 host,
@@ -252,7 +252,7 @@ async fn exchange(
                 None
             } else {
                 if sending.is_none()
-                    && let Some(outgoing) = state.outgoing_datagram.take()
+                    && let Some(outgoing) = state.outgoing_datagrams.pop_front()
                 {
                     let answers =
                         state
@@ -319,7 +319,7 @@ async fn exchange(
     };
     let mut state = shared.lock();
     state.open = false;
-    state.outgoing_datagram = None;
+    state.outgoing_datagrams.clear();
     // A closed socket answers no one, and its next opening only the senders that it takes (§6
     // item 3). A socket that the scan closes goes with its connection.
     state.sources.clear();

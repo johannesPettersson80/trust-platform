@@ -35,7 +35,7 @@ END_FUNCTION
 (* Reads the four numbers of a dotted address into the bytes of addr. FALSE for any other text. *)
 FUNCTION ParseAddress : BOOL
 VAR_INPUT
-    text : STRING[80];
+    text : STRING[255];
 END_VAR
 VAR_IN_OUT
     addr : INADDR;
@@ -98,6 +98,27 @@ END_VAR
     HostPort := WORD_TO_UINT(SysSockNtohs(UINT_TO_WORD(port)));
 END_FUNCTION
 
+(* Writes an address and a port into the program's SOCKADDRESS and its size. *)
+FUNCTION FillNumber : BOOL
+VAR_INPUT
+    addr : INADDR;
+    port : UINT;
+    pSockAddr : POINTER TO SOCKADDRESS;
+    pdiSockAddrSize : POINTER TO DINT;
+END_VAR
+    FillNumber := FALSE;
+    IF pSockAddr = 0 THEN
+        RETURN;
+    END_IF;
+    pSockAddr^.sin_family := SOCKET_AF_INET;
+    pSockAddr^.sin_port := NetPort(port);
+    pSockAddr^.sin_addr := addr;
+    IF pdiSockAddrSize <> 0 THEN
+        pdiSockAddrSize^ := AddressSize;
+    END_IF;
+    FillNumber := TRUE;
+END_FUNCTION
+
 (* Writes the address a block gives, host and port, into the program's SOCKADDRESS and its size. *)
 FUNCTION FillAddress : BOOL
 VAR_INPUT
@@ -109,18 +130,8 @@ END_VAR
 VAR
     addr : INADDR;
 END_VAR
-    FillAddress := FALSE;
-    IF pSockAddr = 0 THEN
-        RETURN;
-    END_IF;
     ParseAddress(host, addr);
-    pSockAddr^.sin_family := SOCKET_AF_INET;
-    pSockAddr^.sin_port := NetPort(port);
-    pSockAddr^.sin_addr := addr;
-    IF pdiSockAddrSize <> 0 THEN
-        pdiSockAddrSize^ := AddressSize;
-    END_IF;
-    FillAddress := TRUE;
+    FillAddress := FillNumber(addr, port, pSockAddr, pdiSockAddrSize);
 END_FUNCTION
 
 END_NAMESPACE

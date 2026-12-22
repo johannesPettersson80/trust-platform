@@ -4,7 +4,7 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use trust_runtime::value::Value;
 use trust_runtime_core::sockets::cause::Cause;
@@ -15,7 +15,7 @@ use super::{entry, err, free_port, pattern_bytes, Call, Plc, LOOPBACK};
 /// A client of the test's server that has connected as a CODESYS program does it: `SysSockCreate`,
 /// `SysSockIoctl` with `SOCKET_FIONBIO`, then `SysSockConnect` once a scan until it answers. It is
 /// handle 0 of the program. Gives the server's side of the connection.
-fn connected(plc: &mut Plc, server: &TcpListener, port: u16) -> TcpStream {
+pub(super) fn connected(plc: &mut Plc, server: &TcpListener, port: u16) -> TcpStream {
     assert_eq!(plc.create(0, 1), (err::OK, 0));
     assert!(plc.bool("valid"), "a handle that is not RTS_INVALID_HANDLE");
     plc.non_blocking(0);
@@ -93,6 +93,32 @@ fn bytes_that_came_before_the_peer_closed_are_answered_first_and_then_the_end() 
     );
     assert_eq!(plc.call(Call::Recv), (err::CLOSED, 0), "and again");
     assert_eq!(plc.call(Call::Close).0, err::OK);
+}
+
+/// Catches a read that answers `ERR_SOCK_NOTCONNECTED`, as if the program had never connected, while
+/// bytes of the ended connection may still come (item 7): the server sends 10 bytes and closes
+/// while the program stands still for 200 ms, so that one write brings the bytes and the end. Two
+/// reads of the next scan answer the 10 bytes and then `ERR_SOCK_WOULDBLOCK` with none; later ones
+/// answer the end, `ERR_SOCK_CLOSED` (16#211).
+#[test]
+fn a_second_read_in_the_scan_of_the_end_answers_would_block_and_not_unconnected() {
+    let server = TcpListener::bind(("127.0.0.1", 0)).expect("the test's server");
+    let port = server.local_addr().expect("its address").port();
+    let mut plc = Plc::new(&[entry(port)], &[]);
+    let mut peer = connected(&mut plc, &server, port);
+    peer.write_all(&pattern_bytes(10)).expect("ten bytes");
+    drop(peer);
+    std::thread::sleep(Duration::from_millis(200));
+    plc.set("size", Value::DInt(100));
+    let mut answers = plc.twice(Call::RecvTwice);
+    let until = Instant::now() + Duration::from_secs(10);
+    while answers[0] == (err::WOULDBLOCK, 0) {
+        assert!(Instant::now() < until, "the bytes within 10 s");
+        std::thread::sleep(Duration::from_millis(5));
+        answers = plc.twice(Call::RecvTwice);
+    }
+    assert_eq!(answers, [(err::OK, 10), (err::WOULDBLOCK, 0)]);
+    assert_eq!(plc.receive(0, 100), (err::CLOSED, 0), "then the end");
 }
 
 /// Catches a refused connection that answers success, keeps answering `ERR_SOCK_WOULDBLOCK`, or
@@ -173,73 +199,6 @@ fn a_connect_that_the_list_does_not_allow_is_refused_with_the_text_of_the_list()
         matches!(server.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock),
         "no connection reached the server"
     );
-}
-
-/// Catches a send of more than 4,096 bytes that is refused, or sent whole or in two parts without
-/// the call saying so, and a second send that is lost or delayed for ever (§14 items 3 and 7): a
-/// send of 5,000 bytes answers 4,096 (the most a call takes), and once the first send is over the
-/// next call is accepted: its 904 bytes follow the first 4,096 on the server, the first 4,096
-/// being the pattern's first 4,096 bytes and the 904 the pattern's first 904.
-#[test]
-fn a_send_of_more_than_a_batch_is_accepted_in_part_and_the_next_call_follows() {
-    let server = TcpListener::bind(("127.0.0.1", 0)).expect("the test's server");
-    let port = server.local_addr().expect("its address").port();
-    let mut plc = Plc::new(&[entry(port)], &[]);
-    let mut peer = connected(&mut plc, &server, port);
-
-    plc.load_pattern(5000);
-    plc.set("size", Value::DInt(5000));
-    assert_eq!(plc.call(Call::Send), (err::OK, 4096));
-    plc.set("size", Value::DInt(904));
-    assert_eq!(plc.call_until_ready(Call::Send), (err::OK, 904));
-    plc.idle(2);
-    let mut received = vec![0u8; 5000];
-    peer.read_exact(&mut received).expect("5,000 bytes");
-    let expected: Vec<u8> = pattern_bytes(4096)
-        .into_iter()
-        .chain(pattern_bytes(904))
-        .collect();
-    assert_eq!(received, expected);
-}
-
-/// Catches a hold that loses, repeats or reorders bytes when more arrive than it holds, a send that
-/// goes on while more than 4,096 received bytes wait unread, and a hold that never frees (§14
-/// item 7, D5): the server sends 9,000 bytes of the pattern; the hold takes two writes of 4,096
-/// bytes and no more, so 8,192 are held and the rest waits in the runtime; then a send of 5 bytes
-/// answers 0 with `ERR_SOCK_WOULDBLOCK`; reading in parts of 3,000 gives all 9,000 bytes in
-/// order, and the send is accepted afterwards.
-#[test]
-fn a_hold_that_is_full_stops_sends_until_the_program_reads_and_loses_no_byte() {
-    let server = TcpListener::bind(("127.0.0.1", 0)).expect("the test's server");
-    let port = server.local_addr().expect("its address").port();
-    let mut plc = Plc::new(&[entry(port)], &[]);
-    let mut peer = connected(&mut plc, &server, port);
-
-    let data = pattern_bytes(9000);
-    peer.write_all(&data).expect("9,000 bytes");
-    // The runtime has all of them queued before it writes the block first, so that it writes
-    // them in batches of 4,096, 4,096 and 808 bytes.
-    std::thread::sleep(Duration::from_millis(300));
-    plc.wait_for_held(0, 8192);
-    plc.load_pattern(5);
-    plc.set("size", Value::DInt(5));
-    assert_eq!(plc.call(Call::Send), (err::WOULDBLOCK, 0));
-
-    let mut received = Vec::new();
-    while received.len() < data.len() {
-        let (code, count) = plc.receive(0, 3000);
-        assert_eq!(code, err::OK);
-        let count = usize::try_from(count).expect("a count");
-        received.extend(plc.bytes("Main.rxbuf", count));
-    }
-    assert_eq!(received, data, "all 9,000 bytes, in order");
-    // The reads left their own size in the driver.
-    plc.set("size", Value::DInt(5));
-    assert_eq!(plc.call(Call::Send), (err::OK, 5));
-    plc.idle(2);
-    let mut sent = [0u8; 5];
-    peer.read_exact(&mut sent).expect("the 5 bytes");
-    assert_eq!(sent.to_vec(), pattern_bytes(5));
 }
 
 /// The connection of handle 0 works both ways: a send of the 5 bytes of the pattern reaches `peer`,

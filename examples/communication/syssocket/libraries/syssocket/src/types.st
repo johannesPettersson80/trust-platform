@@ -1,12 +1,22 @@
 (* CODESYS's SysSocket library on truST's socket blocks (specification 49 §14): the types and
-   constants that CODESYS code names without a library's name in front, with CODESYS's members,
-   types and values (SysSocket Interfaces, SysTypes2 Interfaces, CmpErrors2 Interfaces). *)
+   constants of CODESYS's libraries with CODESYS's members, types and values (SysSocket Interfaces,
+   SysTypes2 Interfaces, CmpErrors2 Interfaces), each in the namespace that its library has there.
+   short_names.st gives them, and the calls, the names without a namespace. *)
+NAMESPACE SysTypes
 
 (* A socket. CODESYS declares the handle as a pointer, and RTS_INVALID_HANDLE as -1, which a pointer
    of truST's cannot hold; here it is NULL (§14 item 3). *)
 TYPE RTS_IEC_HANDLE : POINTER TO BYTE; END_TYPE
 
 TYPE RTS_IEC_RESULT : UDINT; END_TYPE
+
+VAR_GLOBAL CONSTANT
+    RTS_INVALID_HANDLE : RTS_IEC_HANDLE := 0;
+END_VAR
+
+END_NAMESPACE
+
+NAMESPACE SysSocket
 
 (* The four bytes of an IPv4 address, first byte of the dotted text first. *)
 TYPE UDINT_IN_BYTES :
@@ -44,6 +54,19 @@ STRUCT
 END_STRUCT
 END_TYPE
 
+(* What SysSockGetHostByName gives of a host: pAddrList points at a list of pointers to its addresses,
+   each a number in network byte order, that a NULL ends (§14 item 11, D17): host.pAddrList[0]^ is the
+   address. *)
+TYPE SOCK_HOSTENT :
+STRUCT
+    szHostname : REFERENCE TO STRING[80];
+    pAliasList : POINTER TO POINTER TO STRING;
+    iHostAddrType : INT;
+    iLengthAddr : INT;
+    pAddrList : POINTER TO POINTER TO UDINT;
+END_STRUCT
+END_TYPE
+
 (* The handles of the sockets that SysSockSelect watches. *)
 TYPE SOCKET_FD_SET :
 STRUCT
@@ -60,8 +83,6 @@ END_STRUCT
 END_TYPE
 
 VAR_GLOBAL CONSTANT
-    RTS_INVALID_HANDLE : RTS_IEC_HANDLE := 0;
-
     SOCKET_AF_INET : INT := 2;
 
     SOCKET_STREAM : DINT := 1;
@@ -107,7 +128,10 @@ VAR_GLOBAL CONSTANT
     SOCKET_FD_SETSIZE : DINT := 64;
 END_VAR
 
+END_NAMESPACE
+
 (* The result codes of CmpErrors2's list Errors, named as CODESYS names them, Errors.ERR_OK. *)
+NAMESPACE CmpErrors
 NAMESPACE Errors
 {attribute 'qualified_only'}
 VAR_GLOBAL CONSTANT
@@ -138,4 +162,5 @@ VAR_GLOBAL CONSTANT
     ERR_SOCK_MSGSIZE : UDINT := 16#210;
     ERR_SOCK_CLOSED : UDINT := 16#211;
 END_VAR
+END_NAMESPACE
 END_NAMESPACE

@@ -8,7 +8,7 @@ NAMESPACE SysSocket
 VAR_GLOBAL CONSTANT
     (* How many sockets exist at once; a listener also holds up to MaxWaiting of them. *)
     SlotCount : INT := 16;
-    (* The most bytes a call sends, a write receives, or a datagram holds. *)
+    (* The most bytes a stream sends in a scan, a write receives, or a datagram holds. *)
     BatchSize : DINT := 4096;
     (* What a stream holds that the program has not taken: two batches. A datagram socket holds its
        datagrams in the same place. *)
@@ -19,6 +19,8 @@ VAR_GLOBAL CONSTANT
     MaxWaiting : INT := 4;
     (* SIZEOF(SOCKADDRESS): CODESYS's size of a socket address. *)
     AddressSize : DINT := 16;
+    (* How many hosts' names the layer keeps, each with the address that stands for it. *)
+    NameCount : INT := 16;
 END_VAR
 
 TYPE SlotKind :
@@ -62,11 +64,14 @@ STRUCT
     (* The connection or the open failed: FailCode says how. *)
     Failed : BOOL;
     FailCode : UDINT;
-    (* The connection ended after it was open: EndCode says how. *)
+    (* The connection ended after it was open: EndCode says how. It has Ended for a read once every
+       byte that arrived before is in the hold. *)
+    Gone : BOOL;
     Ended : BOOL;
     EndCode : UDINT;
-    (* A send was accepted and the block has not shown its end. *)
-    SendPending : BOOL;
+    (* The bytes of Tx that this scan's sends have filled: none again once the runtime has written the
+       block, as it took them then. *)
+    Placed : DINT;
     SendFailed : BOOL;
     SendFailCode : UDINT;
     (* The failure that no call has reported yet: SOCKET_SO_ERROR. *)
@@ -76,6 +81,8 @@ STRUCT
     BindPort : UINT;
     PeerHost : STRING[80];
     PeerPort : UINT;
+    (* The address that the program gave for PeerHost, which may stand for a name (§14 item 4). *)
+    PeerAddr : INADDR;
     (* For a slot waiting for a client, the listener's slot. *)
     Owner : INT;
     Backlog : INT;
@@ -86,6 +93,8 @@ STRUCT
     Busy : BOOL;
     Failing : BOOL;
     Result : UDINT;
+    (* The block's SockHold: its next write brings no bytes and no datagram. *)
+    Held : BOOL;
     (* A stream's bytes, or the bytes of a datagram socket's datagrams, that arrived and the program
        has not taken: Hold from HoldPos to HoldLen. *)
     HoldPos : DINT;
@@ -104,8 +113,12 @@ END_STRUCT
 END_TYPE
 
 (* The three blocks of a slot: truST's own, each with the two outputs that the runtime writes with
-   every write of the block (§14 item 2). Their bodies are the Comm library's. *)
+   every write of the block, and the input that keeps received bytes in the runtime (§14 item 2).
+   Their bodies are the Comm library's. *)
 FUNCTION_BLOCK TcpBlock EXTENDS Comm.TcpClient
+VAR_INPUT
+    SockHold : BOOL;
+END_VAR
 VAR_OUTPUT
     SockResult : UDINT;
     SockWrites : UDINT;
@@ -114,6 +127,9 @@ END_VAR
 END_FUNCTION_BLOCK
 
 FUNCTION_BLOCK ServerBlock EXTENDS Comm.TcpServer
+VAR_INPUT
+    SockHold : BOOL;
+END_VAR
 VAR_OUTPUT
     SockResult : UDINT;
     SockWrites : UDINT;
@@ -122,6 +138,9 @@ END_VAR
 END_FUNCTION_BLOCK
 
 FUNCTION_BLOCK UdpBlock EXTENDS Comm.UdpSocket
+VAR_INPUT
+    SockHold : BOOL;
+END_VAR
 VAR_OUTPUT
     SockResult : UDINT;
     SockWrites : UDINT;

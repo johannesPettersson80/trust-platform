@@ -73,13 +73,13 @@ fn a_block_asks_the_name_servers_one_query_at_a_time() {
         let (answer, unanswered) = oneshot::channel();
         let first = query(&asked, Some(unanswered), "192.0.2.7:2000");
         assert_eq!(
-            took(lookup.answer(within(20), first).await),
+            took(lookup.answer("pump.example", within(20), first).await),
             None,
             "attempt 1"
         );
         let again = query(&asked, None, "192.0.2.8:2000");
         assert_eq!(
-            took(lookup.answer(within(20), again).await),
+            took(lookup.answer("pump.example", within(20), again).await),
             None,
             "attempt 2"
         );
@@ -92,7 +92,7 @@ fn a_block_asks_the_name_servers_one_query_at_a_time() {
         let again = query(&asked, None, "192.0.2.8:2000");
         let first_answer = vec!["192.0.2.7:2000".parse().expect("an address")];
         assert_eq!(
-            took(lookup.answer(within(2_000), again).await),
+            took(lookup.answer("pump.example", within(2_000), again).await),
             Some(first_answer)
         );
         assert_eq!(asked.load(Ordering::SeqCst), 1, "queries after attempt 3");
@@ -100,7 +100,7 @@ fn a_block_asks_the_name_servers_one_query_at_a_time() {
         let next = query(&asked, None, "192.0.2.9:2000");
         let next_answer = vec!["192.0.2.9:2000".parse().expect("an address")];
         assert_eq!(
-            took(lookup.answer(within(2_000), next).await),
+            took(lookup.answer("pump.example", within(2_000), next).await),
             Some(next_answer)
         );
         assert_eq!(asked.load(Ordering::SeqCst), 2, "queries after attempt 4");
@@ -108,7 +108,7 @@ fn a_block_asks_the_name_servers_one_query_at_a_time() {
         let (answer, unanswered) = oneshot::channel();
         let late = query(&asked, Some(unanswered), "192.0.2.10:2000");
         assert_eq!(
-            took(lookup.answer(within(20), late).await),
+            took(lookup.answer("pump.example", within(20), late).await),
             None,
             "attempt 5"
         );
@@ -117,10 +117,57 @@ fn a_block_asks_the_name_servers_one_query_at_a_time() {
         let fresh = query(&asked, None, "192.0.2.11:2000");
         let fresh_answer = vec!["192.0.2.11:2000".parse().expect("an address")];
         assert_eq!(
-            took(lookup.answer(within(2_000), fresh).await),
+            took(lookup.answer("pump.example", within(2_000), fresh).await),
             Some(fresh_answer)
         );
         assert_eq!(asked.load(Ordering::SeqCst), 4, "queries after attempt 6");
+    });
+}
+
+/// Specification 49 §6 item 3, worked by hand: a UDP socket sends to `pump.example`, whose query
+/// goes unanswered, and then to `valve.example`. The second send asks nothing while the first
+/// query is unanswered, so its 20 ms pass with 1 query. The third, to `valve.example` again, sees
+/// that query's answer 192.0.2.7 come after 20 ms, does not take it, asks its own, the 2nd, and
+/// takes 192.0.2.9.
+///
+/// Catches a send that takes the answer for the host of an earlier one, so that its bytes go to
+/// another machine, and one that asks beside an unanswered query.
+#[test]
+fn a_name_never_takes_the_answer_for_another_name() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(async {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let mut lookup = Lookup::default();
+
+        let (answer, unanswered) = oneshot::channel();
+        let pump = query(&asked, Some(unanswered), "192.0.2.7:2000");
+        assert_eq!(
+            took(lookup.answer("pump.example", within(20), pump).await),
+            None,
+            "the first name"
+        );
+        let valve = query(&asked, None, "192.0.2.9:2000");
+        assert_eq!(
+            took(lookup.answer("valve.example", within(20), valve).await),
+            None,
+            "the second name, behind the first one's query"
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "queries at a time");
+
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let _ = answer.send(());
+        });
+        let valve = query(&asked, None, "192.0.2.9:2000");
+        let own_answer = vec!["192.0.2.9:2000".parse().expect("an address")];
+        assert_eq!(
+            took(lookup.answer("valve.example", within(2_000), valve).await),
+            Some(own_answer)
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "queries in all");
     });
 }
 

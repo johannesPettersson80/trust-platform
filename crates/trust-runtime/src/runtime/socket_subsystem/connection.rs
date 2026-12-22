@@ -175,16 +175,17 @@ struct State {
     closing: bool,
     /// A connection is open, which a send can reach.
     open: bool,
-    /// The send the scan handed over, with its number, until the connection takes it.
-    outgoing: Option<(u32, Vec<u8>)>,
+    /// The sends the scan handed over, each with its number, in order, until the connection takes
+    /// them.
+    outgoing: VecDeque<(u32, Vec<u8>)>,
     /// What the connection did since the scan last took it, its events and its bytes, and for a
     /// server's first block the clients its port turned away, in order (§5 item 1, §8 items 2 and
     /// 3).
     happened: Vec<Happened>,
     /// The bytes that arrived, in order, which the block has not taken.
     incoming: VecDeque<u8>,
-    /// A UDP socket: the send the scan handed over, until the socket takes it.
-    outgoing_datagram: Option<Outgoing>,
+    /// A UDP socket: the sends the scan handed over, in order, until the socket takes them.
+    outgoing_datagrams: VecDeque<Outgoing>,
     /// A UDP socket: the datagrams that arrived, in order, which the block has not taken, and the
     /// bytes they hold (§6 item 2).
     datagrams: VecDeque<Datagram>,
@@ -261,10 +262,10 @@ impl Shared {
                 timing,
                 closing: false,
                 open: false,
-                outgoing: None,
+                outgoing: VecDeque::new(),
                 happened: Vec::new(),
                 incoming: VecDeque::new(),
-                outgoing_datagram: None,
+                outgoing_datagrams: VecDeque::new(),
                 datagrams: VecDeque::new(),
                 datagram_bytes: 0,
                 sources: Sources::default(),
@@ -407,13 +408,14 @@ impl Connection {
         self.shared.lock().timing = timing;
     }
 
-    /// Hands `bytes` to the open connection as send `id`. A connection that ended before the send
+    /// Hands `bytes` to the open connection as send `id`, behind the sends it has. A connection that
+    /// ended before the send
     /// reached it takes nothing: its block notes the end, which ends the send with its cause (§4
     /// item 4), and the next connection never sends it.
     pub(super) fn send(&self, id: u32, bytes: Vec<u8>) {
         let mut state = self.shared.lock();
         if state.open {
-            state.outgoing = Some((id, bytes));
+            state.outgoing.push_back((id, bytes));
             drop(state);
             self.shared.wake.notify_one();
         }
@@ -615,25 +617,30 @@ async fn within<T>(deadline: Option<Instant>, future: impl Future<Output = T>) -
 /// The addresses a name resolves to, or why it does not.
 type Answer = io::Result<Vec<SocketAddr>>;
 
-/// A block's query to the name servers, which may outlast the attempt that asked it (§4 item 1):
-/// while it is unanswered, the next attempt waits for it rather than asking again, so that name
-/// servers that do not answer hold one query of each block, and one thread, at a time.
+/// A block's query to the name servers for a host, which may outlast the attempt that asked it (§4
+/// item 1): while it is unanswered, the next attempt waits for it rather than asking again, so that
+/// name servers that do not answer hold one query of each block, and one thread, at a time.
 #[derive(Default)]
-struct Lookup(Option<JoinHandle<Answer>>);
+struct Lookup(Option<(String, JoinHandle<Answer>)>);
 
 impl Lookup {
-    /// The answer to the block's query, unless `deadline` passes first: to the query an earlier
-    /// attempt asked, while it is unanswered, or else to the one `ask` asks now. An answer that came
-    /// after its attempt failed is not used.
+    /// The answer to the block's query for `host`, unless `deadline` passes first: to the query an
+    /// earlier attempt asked for it, while it is unanswered, or else to the one `ask` asks now. An
+    /// answer that came after its attempt failed is not used, nor is the one for another host, which
+    /// a UDP socket's earlier send asked for: `host` is asked for after it (§6 item 3).
     async fn answer(
         &mut self,
+        host: &str,
         deadline: Option<Instant>,
         ask: impl FnOnce() -> JoinHandle<Answer>,
     ) -> Option<Answer> {
-        if self.0.as_ref().is_some_and(JoinHandle::is_finished) {
+        if let Some((asked, query)) = &mut self.0
+            && (query.is_finished() || asked != host)
+        {
+            let _unused = within(deadline, query).await?;
             self.0 = None;
         }
-        let query = self.0.get_or_insert_with(ask);
+        let (_, query) = self.0.get_or_insert_with(|| (host.to_string(), ask()));
         let answer = within(deadline, query).await?;
         self.0 = None;
         Some(answer.unwrap_or_else(|error| Err(io::Error::other(error))))
@@ -670,7 +677,7 @@ async fn addresses(
             Ok((name.as_str(), port).to_socket_addrs()?.collect())
         })
     };
-    let resolved: Vec<Ipv4Addr> = match lookup.answer(deadline, ask).await {
+    let resolved: Vec<Ipv4Addr> = match lookup.answer(host, deadline, ask).await {
         None => return Err(Failure::cannot_resolve_within(host, &timing.timeout_text)),
         Some(Err(_)) => return Err(Failure::cannot_resolve(host)),
         Some(Ok(found)) => found
@@ -775,11 +782,11 @@ async fn exchange(
                 None
             } else {
                 if sending.is_none() {
-                    sending =
-                        state
-                            .outgoing
-                            .take()
-                            .map(|(id, bytes)| Sending { id, bytes, sent: 0 });
+                    sending = state.outgoing.pop_front().map(|(id, bytes)| Sending {
+                        id,
+                        bytes,
+                        sent: 0,
+                    });
                 }
                 Some(
                     RECEIVE_LIMIT
@@ -841,10 +848,9 @@ async fn exchange(
     };
     let mut state = shared.lock();
     state.open = false;
-    let unsent = sending
-        .map(|send| send.id)
-        .or_else(|| state.outgoing.take().map(|(id, _)| id));
-    if let Some(id) = unsent {
+    let waiting = std::mem::take(&mut state.outgoing);
+    let unsent = sending.map(|send| send.id).into_iter();
+    for id in unsent.chain(waiting.into_iter().map(|(id, _)| id)) {
         state.event(Event::SendFailed(id, ended.clone()));
     }
     let carried = state.carried;

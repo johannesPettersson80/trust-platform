@@ -3,10 +3,11 @@
    that sends or receives opens one that was not bound, on a port the network chooses (§6 item 1). A
    send goes through the block's send, so that the runtime checks its destination with the rule
    of §3 item 1 and §6 item 3, the one rule that every UDP send has. *)
+NAMESPACE SysSocket
 
-(* Sends one datagram of up to BatchSize bytes to an address. One send is in progress at a time. *)
+(* Sends one datagram of up to BatchSize bytes to an address, one in a scan. An address that
+   SysSockGetHostByName gave for a name sends to the name. *)
 FUNCTION SysSockSendTo : __XINT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     pbyBuffer : POINTER TO BYTE;
@@ -21,6 +22,7 @@ VAR
     size : DINT;
     i : DINT;
     code : UDINT;
+    host : STRING[80];
 END_VAR
     SysSockSendTo := 0;
     n := Prepare(hSocket, pbyBuffer, diBufferSize, diFlags, pResult, 'SysSockSendTo', SlotKind#Datagram);
@@ -39,6 +41,10 @@ END_VAR
         Answer(pResult, Errors.ERR_SOCK_AFUNSUPPORTED);
         RETURN;
     END_IF;
+    IF NOT HostText(pSockAddr^.sin_addr, host) THEN
+        Answer(pResult, Errors.ERR_SOCK_HOSTNOTFOUND);
+        RETURN;
+    END_IF;
     Intake(n);
     IF Info[n].Failed THEN
         code := Info[n].FailCode;
@@ -52,7 +58,7 @@ END_VAR
         Info[n].Bound := TRUE;
         Info[n].Enabled := TRUE;
         code := Errors.ERR_SOCK_WOULDBLOCK;
-    ELSIF NOT Info[n].Connected OR Info[n].SendPending THEN
+    ELSIF NOT SendRoom(n) THEN
         code := Errors.ERR_SOCK_WOULDBLOCK;
     ELSE
         code := Errors.ERR_OK;
@@ -66,9 +72,9 @@ END_VAR
     FOR i := 0 TO size - 1 DO
         Tx[n][i] := pbyBuffer[i];
     END_FOR;
-    Info[n].PeerHost := AddrText(pSockAddr^.sin_addr);
+    Info[n].PeerHost := host;
     Info[n].PeerPort := HostPort(pSockAddr^.sin_port);
-    Info[n].SendPending := TRUE;
+    Info[n].Placed := size;
     Drive(n, TRUE, DINT_TO_UDINT(size));
     Answer(pResult, Errors.ERR_OK);
     SysSockSendTo := diBufferSize;
@@ -78,7 +84,6 @@ END_FUNCTION
    buffer: the rest of a longer datagram is dropped. A datagram of no bytes answers 0 with ERR_OK and
    its sender. *)
 FUNCTION SysSockRecvFrom : __XINT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     pbyBuffer : POINTER TO BYTE;
@@ -137,3 +142,5 @@ END_VAR
     Answer(pResult, Errors.ERR_OK);
     SysSockRecvFrom := DINT_TO___XINT(size);
 END_FUNCTION
+
+END_NAMESPACE

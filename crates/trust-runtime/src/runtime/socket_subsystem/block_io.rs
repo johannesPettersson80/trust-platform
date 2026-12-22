@@ -100,13 +100,16 @@ impl Block {
     /// how many (§4 item 3); a UDP socket writes the oldest datagram, cut to the buffer, and says
     /// where it came from (§6 item 2). A buffer out of reach receives nothing, and its bytes
     /// wait (§4 item 5). `written`, when given, takes the bytes, by the variable the buffer names
-    /// (§11).
+    /// (§11). A block of the SysSocket layer whose `SockHold` is TRUE receives nothing either (§14
+    /// item 2).
     pub(super) fn receive(
         &mut self,
         program: &mut dyn ProgramWrite,
         written: Option<&mut Vec<Written>>,
     ) -> (u32, Delivery) {
-        let Some(connection) = &self.connection else {
+        let held = self.members.sys_socket()
+            && read(&*program, self.members.sock_hold) == Some(Value::Bool(true));
+        let Some(connection) = self.connection.as_ref().filter(|_| !held) else {
             return (0, Delivery::default());
         };
         let buffer = match buffer_at(&*program, self.members.rx_buffer) {

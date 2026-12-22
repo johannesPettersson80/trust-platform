@@ -106,19 +106,21 @@ The program is the end-to-end test
 
 A project under the CODESYS profile keeps the socket code it has. The `SysSocket` library of this
 repository (`libraries/syssocket`) gives `SysSockCreate`, `SysSockConnect`, `SysSockSend`,
-`SysSockRecv`, `SysSockSendTo`, `SysSockRecvFrom`, `SysSockAccept` and the other calls of CODESYS's
-library of that name, with CODESYS's types, constants and result codes. Each socket that a program
-creates with them is one of truST's socket blocks, a `TcpClient`, a `TcpServer` or a `UdpSocket`, so
-`[runtime.sockets]` in `runtime.toml` lists what it may reach, and its link shows its events and its
-traffic like any other.
+`SysSockRecv`, `SysSockSendTo`, `SysSockRecvFrom`, `SysSockAccept`, `SysSockGetHostByName` and the
+other calls of CODESYS's library of that name, with CODESYS's types, constants and result codes, and
+each with its namespace or without it, `SysSocket.SysSockSend` or `SysSockSend`. Each socket that a
+program creates with them is one of truST's socket blocks, a `TcpClient`, a `TcpServer` or a
+`UdpSocket`, so `[runtime.sockets]` in `runtime.toml` lists what it may reach, and its link shows its
+events and its traffic like any other.
 
 Sockets never wait. A program makes a socket non-blocking with `SysSockIoctl` and `SOCKET_FIONBIO`,
 makes each call once a scan, and acts on `ERR_SOCK_WOULDBLOCK`, "not yet". A call that would wait on
 a blocking socket does nothing on the network and answers `ERR_NOT_SUPPORTED`, with the reason in the
-socket's `SysSocket.Info[n].LastError`. The chapter *SysSocket (CODESYS)* of the Comm library guide,
-`docs/guides/COMM_LIBRARY_GUIDE.md`, shows the code of a TCP client, a TCP server and a UDP socket
-that builds unchanged, with the limits, and `examples/communication/syssocket` runs a CODESYS
-weighing station against a simulated scale.
+socket's `SysSocket.Info[n].LastError`. So code that keeps its sockets blocking, in a task of its
+own for example, has to be changed. The chapter
+[SysSocket (CODESYS)](../develop/libraries/comm.md#syssocket-codesys) of the Comm library's manual
+shows the code of a TCP client, a TCP server and a UDP socket that builds unchanged, with the limits,
+and `examples/communication/syssocket` runs a CODESYS weighing station against a simulated scale.
 
 ## Limits
 

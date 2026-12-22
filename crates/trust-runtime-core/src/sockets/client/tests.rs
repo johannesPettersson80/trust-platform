@@ -384,7 +384,7 @@ fn a_connections_end_alone_ends_the_send_in_progress() {
         (shown.busy, shown.done, shown.error_id),
         (false, false, Cause::ClosedByPeer)
     );
-    assert_eq!(client.sending(), None);
+    assert_eq!(client.sending(), 0);
     client.note(Event::Connected(ENDS));
     client.note(Event::Sent(0));
     let shown = client.write(&inputs(3, true, 1, 4), 0);

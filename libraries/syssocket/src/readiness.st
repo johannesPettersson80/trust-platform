@@ -47,8 +47,7 @@ END_VAR
     END_CASE;
 END_FUNCTION
 
-(* A send would be accepted: the connection stands, or a connect has ended whether it connected or
-   not. *)
+(* A send finds room, or a connect has ended whether it connected or not. *)
 FUNCTION WriteReady : BOOL
 VAR_INPUT
     n : INT;
@@ -56,9 +55,9 @@ END_VAR
     WriteReady := FALSE;
     CASE Info[n].Kind OF
         SlotKind#Stream:
-            WriteReady := (Info[n].Connected AND NOT Info[n].SendPending) OR Info[n].Failed OR Info[n].Ended;
+            WriteReady := SendRoom(n) OR Info[n].Failed OR Info[n].Gone;
         SlotKind#Datagram:
-            WriteReady := Info[n].Connected AND NOT Info[n].SendPending;
+            WriteReady := SendRoom(n);
         SlotKind#Listener:
             (* A listener takes no send: it is never ready for one. *)
             WriteReady := FALSE;
