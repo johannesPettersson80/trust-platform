@@ -301,7 +301,7 @@ impl<'a> Owner<'a> {
     }
 
     /// The name of the base it extends.
-    fn base_name(self) -> Option<&'a SmolStr> {
+    pub(in crate::native) fn base_name(self) -> Option<&'a SmolStr> {
         match self {
             Self::Fb(def) => def.base.as_ref().map(|base| match base {
                 FunctionBlockBase::FunctionBlock(name) | FunctionBlockBase::Class(name) => name,

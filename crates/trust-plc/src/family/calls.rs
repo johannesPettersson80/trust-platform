@@ -389,6 +389,18 @@ pub mod entries {
         })
     }
 
+    /// The bytes of the family's shared record and of its record of one instance, and the alignment of
+    /// both, which the build writes into the image (specification 48 RU-94).
+    #[must_use]
+    pub const fn records<F: Family>() -> [u64; 3] {
+        let (shared, instance) = (align_of::<F::Shared>(), align_of::<F::Instance>());
+        [
+            size_of::<F::Shared>() as u64,
+            size_of::<F::Instance>() as u64,
+            if shared > instance { shared } else { instance } as u64,
+        ]
+    }
+
     /// The family's operation.
     pub fn operation<F: Family, const KINDS: u64>(cx: *mut LibCx) -> u32 {
         run(cx, |mut call: Call<'_, F::Shared, F::Instance>| {

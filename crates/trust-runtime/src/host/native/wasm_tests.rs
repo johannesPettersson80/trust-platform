@@ -63,8 +63,9 @@ fn exporting(own_memory: bool, names: bool, entries: &[&str]) -> Vec<u8> {
 fn a_module_the_hosts_runtime_takes_builds_without_its_linker_names() {
     // Catches a build that refuses a module the runtime would bind, or that keeps the linker's
     // names in the image's code.
-    let (module, _) = linked(program(false, true), &["MAIN".to_owned()], "", None, None)
-        .expect("the module keeps every rule of NX-18");
+    let module = linked(program(false, true), &["MAIN".to_owned()], "", None, None)
+        .expect("the module keeps every rule of NX-18")
+        .module;
     assert_eq!(module.code.code, program(false, false));
     assert_eq!(module.entries.len(), 1);
     assert_eq!(module.entries.get("MAIN"), Some(&0));
@@ -80,9 +81,10 @@ fn a_frame_counts_under_each_name_of_its_function() {
     let module = exporting(false, true, &["trust_entry_0", "trust_entry_p0"]);
     let remark = "note: <unknown file>:0:0 prolog-epilog (analysis): 4000 stack bytes in function \
                   'trust_entry_p0'\n";
-    let (_, figure) = linked(module, &["MAIN".to_owned()], remark, None, None)
+    let module = linked(module, &["MAIN".to_owned()], remark, None, None)
         .expect("the module keeps every rule of NX-18");
-    assert_eq!(figure.bound, 10_120);
+    let bound = module.chains.bound(["MAIN"]).expect("the entry");
+    assert_eq!(bound, 10_120);
 }
 
 #[test]

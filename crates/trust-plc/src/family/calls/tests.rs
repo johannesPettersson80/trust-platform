@@ -493,3 +493,52 @@ fn a_staged_record_takes_its_length_and_eight_bytes() {
     let bytes = [8, 16, 16, 16, 24, 208, 0x1_0000_0008];
     assert_eq!(lengths.map(queued), bytes);
 }
+
+/// RU-94: the image says the bytes of the shared record, those of one instance's record and the alignment
+/// of both, the larger of the two. Catches the two sizes exchanged, and an alignment of the instance's
+/// record alone, at which the shared one could not lie.
+#[test]
+fn the_build_learns_the_sizes_of_a_family_s_records() {
+    assert_eq!(entries::records::<Told>(), [4, 4, 4]);
+    assert_eq!(entries::records::<Wide>(), [8, 14, 8]);
+}
+
+/// A family whose record of one instance is longer than the shared one, which is aligned to more.
+struct Wide;
+
+impl Family for Wide {
+    type Shared = u64;
+    type Instance = [u16; 7];
+
+    fn exchange<const KINDS: u64>(
+        _: &mut RecordsMut<'_, Self>,
+        _: &mut Exchange<'_, Self>,
+    ) -> Result<(), Fault> {
+        Ok(())
+    }
+
+    fn renumber<const KINDS: u64>(
+        _: &mut RecordsMut<'_, Self>,
+        _: &mut Renumber<'_, Self>,
+    ) -> Result<(), Fault> {
+        Ok(())
+    }
+
+    fn operation<const KINDS: u64>(
+        _: &mut RecordsMut<'_, Self>,
+        _: &mut Operation<'_, Self>,
+    ) -> Result<(), Fault> {
+        Ok(())
+    }
+
+    fn stop<const KINDS: u64>(_: &Records<'_, Self>, _: &mut Stop<'_, Self>) -> Result<(), Fault> {
+        Ok(())
+    }
+
+    fn retire<const KINDS: u64>(
+        _: &Records<'_, Self>,
+        _: &mut Retire<'_, Self>,
+    ) -> Result<(), Fault> {
+        Ok(())
+    }
+}

@@ -8,8 +8,44 @@
 use object::{Object, ObjectSection, ObjectSymbol};
 
 use super::call_graph::{demangled, CallGraph, Function};
+use super::library_crates::LibraryCrate;
+use super::library_families::ProgramFamily;
+use super::library_layer;
 use super::pointer_calls::PointerCalls;
+use super::rust_pous::{self, RustCrate};
 use super::NativeError;
+
+/// The Rust code that a module holds beside the generated code and the program library.
+#[derive(Clone, Copy)]
+pub(super) struct RustCode<'c> {
+    /// The project's crate, when it declares Rust POUs.
+    pub(super) project: Option<&'c RustCrate>,
+    /// The libraries' crates.
+    pub(super) libraries: &'c [LibraryCrate],
+    /// Their block families that the program has instances of.
+    pub(super) families: &'c [ProgramFamily<'c>],
+}
+
+impl RustCode<'_> {
+    /// The function or `static` `name` as a message names it: with its library, when it is of a
+    /// library's crate.
+    fn named(&self, name: &str) -> String {
+        match self.libraries.iter().find(|krate| is_of(name, &krate.name)) {
+            Some(krate) => format!("{name} of the library {}", krate.library),
+            None => name.to_string(),
+        }
+    }
+}
+
+/// Whether the path `name` of a function or a `static` begins in the crate `krate`, or in a type of it
+/// (`<krate::Type as …>::function`).
+fn is_of(name: &str, krate: &str) -> bool {
+    name.match_indices(krate).any(|(start, _)| {
+        name[start + krate.len()..].starts_with("::")
+            && !name[..start]
+                .ends_with(|before: char| before.is_alphanumeric() || "_:".contains(before))
+    })
+}
 
 /// The writable data sections, where only a `static` that changes lies: the generated code keeps
 /// every value in the program's areas (specification 44 §7.1).
@@ -41,18 +77,29 @@ pub(super) fn is_generated(function: &Function) -> bool {
 
 /// What a linked module whose changing statics are `statics` (each its name and section) and
 /// whose call graph is `graph` breaks of RU-13, RU-17 and RU-18, each a line that names the
-/// `static` or the functions; none for a module that keeps them.
-pub(super) fn refusals(statics: Vec<(String, String)>, graph: &CallGraph) -> Vec<String> {
+/// `static` or the functions as `named` does; none for a module that keeps them.
+fn refusals(
+    statics: Vec<(String, String)>,
+    graph: &CallGraph,
+    named: impl Fn(&str) -> String,
+) -> Vec<String> {
     let mut lines = statics
         .into_iter()
         .map(|(name, section)| {
+            let name = named(&name);
             format!(
                 "the `static` {name} changes (it lies in {section}): a Rust POU keeps its state in \
-                 the program's areas, its instance's variables (specification 48 RU-13)"
+                 its instance's variables and a block family in its records, in the program's areas \
+                 (specification 48 RU-13, RU-94)"
             )
         })
         .collect::<Vec<_>>();
+    let all = |functions: &[String]| -> Vec<String> {
+        let functions = functions.iter();
+        functions.map(|function| named(function)).collect()
+    };
     for (cycle, by_pointer) in rust_cycles(graph) {
+        let (cycle, by_pointer) = (all(&cycle), all(&by_pointer));
         let calls = match cycle.as_slice() {
             [one] => format!("{one} calls itself"),
             many => format!("{} call each other", many.join(", ")),
@@ -68,11 +115,12 @@ pub(super) fn refusals(statics: Vec<(String, String)>, graph: &CallGraph) -> Vec
             )
         };
         lines.push(format!(
-            "{calls}: a Rust POU's code calls nothing that calls it again (specification 48 \
+            "{calls}: a program's Rust code calls nothing that calls it again (specification 48 \
              RU-18){pointers}"
         ));
     }
     for (caller, callee) in target_math(graph) {
+        let caller = named(&caller);
         lines.push(format!(
             "{caller} calls the target's `{callee}`, whose results differ from device to device: \
              use `trust_plc::math`, which gives one result everywhere (specification 48 RU-17)"
@@ -86,10 +134,10 @@ pub(super) fn check_elf(
     elf: &[u8],
     target: super::Target,
     pointer_calls: Option<&PointerCalls>,
-    krate: &super::rust_pous::RustCrate,
+    rust: RustCode<'_>,
 ) -> Result<(), NativeError> {
     let graph = super::call_graph::read(elf, target, pointer_calls)?;
-    check(changing_statics(elf)?, &graph, krate)
+    check(changing_statics(elf)?, &graph, rust)
 }
 
 /// Refuses a linked module, with the statics `statics` that change and the call graph `graph`,
@@ -98,15 +146,19 @@ pub(super) fn check_elf(
 pub(super) fn check(
     statics: Vec<(String, String)>,
     graph: &CallGraph,
-    krate: &super::rust_pous::RustCrate,
+    rust: RustCode<'_>,
 ) -> Result<(), NativeError> {
     let calls = super::panics::panic_calls(graph);
     if !calls.is_empty() {
-        return Err(NativeError::Module(super::rust_pous::panic_refusal(
-            krate, &calls,
-        )));
+        let pou = |function: &str| rust_pous::pou_named(rust.project?, function);
+        let who = |function: &str| {
+            library_layer::part_named(function, rust.families)
+                .or_else(|| pou(function))
+                .unwrap_or_else(|| format!("the function {}", rust.named(function)))
+        };
+        return Err(NativeError::Module(super::panics::refusal(&calls, who)));
     }
-    let broken = refusals(statics, graph);
+    let broken = refusals(statics, graph, |name| rust.named(name));
     if !broken.is_empty() {
         return Err(NativeError::Module(format!(
             "the module breaks the rules of Rust in the scan (specification 48 §9.4):\n  - {}",

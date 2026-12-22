@@ -1,6 +1,6 @@
 //! The WebAssembly program in a compiled image (specification 44 §4.4).
 //! Only the link and extraction of the call graph differ from the CPU build.
-use std::{collections::HashMap, fmt::Write as _};
+use std::{collections::HashMap, fmt::Write as _, ops::Range};
 
 use trust_runtime_core::native::{
     image::{CodeImage, Target},
@@ -9,12 +9,15 @@ use trust_runtime_core::native::{
 use wasmparser::{ExternalKind, KnownCustom, Name, Operator, Parser, Payload, TypeRef};
 
 use super::{
+    assembly::Linked,
     call_graph::{demangled, CallGraph, Function},
+    library_layer::RECORDS_SECTION,
     module::Module,
-    module_rules, panics,
+    module_rules::{self, RustCode},
+    panics,
     pointer_calls::PointerCalls,
-    rust_pous::RustCrate,
-    stack, stack_frames, NativeError,
+    stack::Chains,
+    stack_frames, NativeError,
 };
 
 /// An entry name is independent of the program's spelling and the linker's function order.
@@ -22,27 +25,28 @@ pub(super) fn export_entries(source: &mut String, entries: &[String]) {
     for (i, entry) in entries.iter().enumerate() {
         let _ = writeln!(
             source,
-            "#[allow(unsafe_code)] #[unsafe(no_mangle)] pub extern \"C\" fn trust_entry_{i}(cx: *mut Cx) -> u32 {{ {entry}(cx) }}"
+            "#[allow(unsafe_code)] #[unsafe(no_mangle)] pub extern \"C\" fn trust_entry_{i}(cx: *mut Cx) -> u32 {{ {entry}(cx.cast()) }}"
         );
     }
 }
 
-/// The linked module of a program as the image's code, and its stack bound. A module that holds the
-/// project's crate, `rust` with the linker's map of the module, keeps the rules of Rust in the
-/// scan, checked as on a CPU (specification 48 §9.4).
+/// The linked module of a program as the image's code, with what the image says of it. A module that
+/// holds the Rust code `rust`, given with the linker's map of the module, keeps the rules of Rust in
+/// the scan, checked as on a CPU (specification 48 §9.4).
 pub(super) fn linked(
     mut bytes: Vec<u8>,
     symbols: &[String],
     remarks: &str,
     pointer_calls: Option<&PointerCalls>,
-    rust: Option<(&RustCrate, &str)>,
-) -> Result<(Module, stack::StackFigure), NativeError> {
-    let Linked {
+    rust: Option<(RustCode<'_>, &str)>,
+) -> Result<Linked, NativeError> {
+    let Read {
         mut graph,
         exports,
         names,
+        records,
         data,
-    } = calls(&bytes)?;
+    } = read(&bytes)?;
     // A function's position is its index, by its own name and by those it is exported under: of two
     // entries with one body, the name section has one name.
     let named = graph
@@ -59,12 +63,12 @@ pub(super) fn linked(
         graph.add_calls(calls)?;
     }
     match rust {
-        Some((krate, map)) => {
+        Some((rust, map)) => {
             let statics = data_pieces(map, data)?
                 .into_iter()
                 .filter_map(module_rules::wasm_changing_static)
                 .collect();
-            module_rules::check(statics, &graph, krate)?;
+            module_rules::check(statics, &graph, rust)?;
         }
         None if !panics::panic_calls(&graph).is_empty() => {
             return Err(NativeError::Module(
@@ -74,19 +78,31 @@ pub(super) fn linked(
         None => {}
     }
 
-    let entries: Vec<_> = (0..symbols.len())
-        .map(|i| format!("trust_entry_{i}"))
-        .collect();
-    if let Some(missing) = entries.iter().find(|entry| !exports.contains_key(*entry)) {
-        return Err(NativeError::Module(format!(
-            "missing WebAssembly export {missing}"
-        )));
+    let mut entered = Vec::new();
+    for (i, symbol) in symbols.iter().enumerate() {
+        let entry = format!("trust_entry_{i}");
+        let index = exports
+            .get(&entry)
+            .ok_or_else(|| NativeError::Module(format!("missing WebAssembly export {entry}")))?;
+        entered.push((symbol, *index as usize));
     }
-    let frames = stack_frames(remarks);
-    let figure = stack::graph_bound(&graph, Target::Wasm, &frames, &entries)?;
-    // The program carries the image's symbol tables. Remove the linker's names only after
-    // the same panic, recursion and budget checks as on a computer.
-    bytes.drain(names);
+    let mut chains = Chains::of_graph(graph, Target::Wasm, &stack_frames(remarks))?;
+    // The kernel calls the exported function, which calls the entry.
+    for (symbol, function) in entered {
+        chains.name(symbol, function);
+    }
+    let (section, content) = records.unwrap_or_default();
+    let records = bytes[content].to_vec();
+    // The program carries the image's symbol tables, and its tables the sizes of the records. Remove the
+    // linker's sections only after the same panic, recursion and budget checks as on a computer, the
+    // later one first.
+    let (first, second) = if section.start < names.start {
+        (section, names)
+    } else {
+        (names, section)
+    };
+    bytes.drain(second);
+    bytes.drain(first);
     // A WebAssembly host's runtime checks the module by these rules before it binds it
     // (specification 44 NX-18): the same code here, so that it never refuses an image this build
     // accepted.
@@ -107,7 +123,11 @@ pub(super) fn linked(
         rodata_distance: size,
     };
     let entries = symbols.iter().cloned().zip(0u32..).collect();
-    Ok((Module { code, entries }, figure))
+    Ok(Linked {
+        module: Module { code, entries },
+        chains,
+        records,
+    })
 }
 
 /// The pieces of a WebAssembly module's data as the linker's map `map` lists them, each named after
@@ -135,22 +155,26 @@ fn malformed(error: wasmparser::BinaryReaderError) -> NativeError {
 }
 
 /// What the build reads of a linked module.
-struct Linked {
+struct Read {
     /// Its direct calls between its functions, named by its name section.
     graph: CallGraph,
     /// Its exported functions by name.
     exports: HashMap<String, u32>,
     /// The bytes of its name section, which the image leaves out.
-    names: std::ops::Range<usize>,
+    names: Range<usize>,
+    /// The bytes of its section [`RECORDS_SECTION`], which the image leaves out too, and those of the
+    /// section's content; none for a module without library code.
+    records: Option<(Range<usize>, Range<usize>)>,
     /// Whether it has data.
     data: bool,
 }
 
-fn calls(bytes: &[u8]) -> Result<Linked, NativeError> {
+fn read(bytes: &[u8]) -> Result<Read, NativeError> {
     let mut graph = CallGraph::default();
     let mut exports = HashMap::new();
     let mut previous_end = 8;
     let mut symbols = None;
+    let mut records = None;
     let mut count = 0;
     let mut data = false;
     for payload in Parser::new(0).parse_all(bytes) {
@@ -187,6 +211,9 @@ fn calls(bytes: &[u8]) -> Result<Linked, NativeError> {
                     }
                 }
                 count += 1;
+            }
+            Payload::CustomSection(custom) if custom.name() == RECORDS_SECTION => {
+                records = Some((start..previous_end, custom.data_offset()..previous_end));
             }
             Payload::CustomSection(custom) if custom.name() == "name" => {
                 symbols = Some(start..previous_end);
@@ -226,10 +253,11 @@ fn calls(bytes: &[u8]) -> Result<Linked, NativeError> {
             "incomplete WebAssembly function table".into(),
         ));
     }
-    Ok(Linked {
+    Ok(Read {
         graph,
         exports,
         names: symbols,
+        records,
         data,
     })
 }

@@ -6,8 +6,9 @@ use std::path::Path;
 
 use crate::harness::SourceFile;
 
+use super::assembly::{front_of, generated_as};
 use super::emit::layer_one_library;
-use super::{cargo_build, front_of, generated_as, rust_pous, NativeError, Target};
+use super::{cargo_build, rust_pous, NativeError, Target};
 
 /// Writes the bindings of the project in `project` from its Structured Text `sources`, with the
 /// language rules `language`, into its `build/trust_st`, the text every build writes; a project

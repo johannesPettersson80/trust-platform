@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.100 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.101 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -1794,8 +1794,9 @@ compiler's `prolog-epilog` remarks (§4.5) give every function's frame, to which
 adds the 8 bytes of the return address it pushes; the call graph of the linked module (its call
 relocations, kept by `--emit-relocs`) gives the deepest chain of each task's programs, in which the
 functions of a cycle, the calls of a recursion (§6.4), count once, all their frames together; the
-bound is the deepest chain's sum over every entry point, plus 4 KiB for the kernel functions a
-statement may call on the same stack (§8.2), plus 25%. A call is a call relocation of the target
+bound is the deepest chain's sum over every entry point of the program's own code, plus 4 KiB for the
+kernel functions a statement may call on the same stack (§8.2), plus 25%; the entries of library code
+have bounds of their own, computed the same way (§8.11 NX-33). A call is a call relocation of the target
 (`R_X86_64_PLT32`, `R_RISCV_CALL`, `R_ARM_THM_CALL`, `R_ARM_CALL`, `R_AARCH64_CALL26` and their
 tail-call forms), or a function's direct call of itself, which the assembler resolves inside the
 function's own section without a relocation and the build reads from the call instruction
@@ -3588,6 +3589,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.98 | 22 December 2026 | §8.11 NX-29, as online changes carry library code now: of several instances with one path the first continues the first; Retire comes first for every instance whose path the new program holds and that nothing continues, not only for one of another kind; a program that no exchange point has reached, and one that has stopped, has no run to end, so an online change calls neither Retire nor Stop for it, and the new program's operations wait for the first exchange; and an operation's fault in a program that has faulted already is an event and does not refuse the change that recovers the resource. |
 | 0.99 | 22 December 2026 | §8.11 NX-25: the build finds the numbers of the members that library code names and writes them into generated layer 3 (specification 48 RU-93), so `LibApi` has no function `member` that searched for a name in every scan, and the functions' places move up by one. Interface version 11, which brings library code, is not released yet. |
 | 0.100 | 22 December 2026 | §4.4: a WebAssembly module's data is one segment, and the build reads a changing `static` from the linker's map, which names each piece of it. The linker joins the data of a position-independent module whatever `--no-merge-data-segments` says, so the build took the segment of two constant tables for a `static` that changes and refused the project |
+| 0.101 | 22 December 2026 | §8.5: the stack bound of `MEMFIG` counts the entries of the program's own code; those of library code have the bounds of their own that `FAMILIES` gives (NX-33), so that a program's figure does not grow by code that the kernel admits on its own. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

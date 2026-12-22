@@ -29,6 +29,7 @@ use crate::program_model::{FunctionBlockBase, FunctionDef, MethodDef, Param};
 use bodies::{body, BodyContext};
 pub(super) use bodies::{find_pou, method_body};
 use smol_str::SmolStr;
+pub(super) use st_bindings::elementary;
 
 use super::prepare::Generation;
 

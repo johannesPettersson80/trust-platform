@@ -1,11 +1,12 @@
 //! The rules of the scan crate graph (specification 48 RU-09, RU-20): no crate of it but the SDK's
 //! and those the SDK is built from has a build script or is a procedural macro, none of them holds
-//! `unsafe` code, none depends on a crate of the SDK that RU-12 does not publish for projects, and
-//! none has the library name of a crate that the checks on the linked module know by its name. The
-//! build looks for `unsafe` code in the crates' sources (`unsafe_code`) and names each place. The
-//! graph is cargo's own, from its metadata of the build's package for the module's target. The crates
-//! of the graph are also listed, with their sources and the checksums `Cargo.lock` pins, in the program
-//! image's crate table (specification 44 §5.12, RU-79).
+//! `unsafe` code or names what the SDK keeps for generated code, none depends on a crate of the SDK
+//! that RU-12 does not publish for projects, and none has the library name of a crate that the checks
+//! on the linked module know by its name. Since no procedural macro of the graph writes code, every
+//! crate's code comes from its source text: the build looks there (`unsafe_code`) and names each place.
+//! The graph is cargo's own, from its metadata of the build's package for the module's target. The
+//! crates of the graph are also listed, with their sources and the checksums `Cargo.lock` pins, in the
+//! program image's crate table (specification 44 §5.12, RU-79).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -64,23 +65,27 @@ struct Package {
 
 /// The rules the graph of the build's `metadata` breaks, each as a message: `sdk` is the folder of
 /// the SDK's crates, `vendor` that of the toolchain's copies of the crates that they are built from,
-/// `project` the folder of the project's crate, `bindings` the folder of layer 1 when the project's crate
-/// calls Structured Text, a package the build generates as it generates its own (specification 48 RU-39).
+/// `crates` those of the project's crate and of its libraries' (RU-90), `bindings` the folder of layer 1
+/// when the project's crate calls Structured Text, a package the build generates as it generates its own
+/// (specification 48 RU-39).
 pub(super) fn check(
     metadata: &Value,
     sdk: &Path,
     vendor: Option<&Path>,
-    project: &Path,
+    crates: &[&Path],
     bindings: Option<&Path>,
 ) -> Vec<String> {
     let (packages, dependencies) = graph(metadata);
-    let project = canonical(project);
+    let crates: Vec<PathBuf> = crates.iter().map(|folder| canonical(folder)).collect();
     let spared = Spared::of(metadata, &packages, &dependencies, sdk, bindings);
-    // The project's crate and every crate it is built with. The build's own package lies inside a
-    // Rust-first project's crate folder, the project's own (RU-65), and is none of the project's crates.
+    // The project's crate and its libraries' with every crate they are built with. The build's own
+    // package lies inside a Rust-first project's crate folder, the project's own (RU-65), and is none of
+    // these crates.
     let roots: Vec<&str> = packages
         .iter()
-        .filter(|(id, package)| !spared.generated.contains(*id) && package.lies_below(&project))
+        .filter(|(id, package)| {
+            !spared.generated.contains(*id) && crates.iter().any(|krate| package.lies_below(krate))
+        })
         .map(|(id, _)| *id)
         .collect();
     let mut errors = spared.replaced(&packages, vendor);
@@ -132,15 +137,19 @@ pub(super) fn check(
             }
         }
         if let Some(sources) = &package.sources {
-            let places = unsafe_code::keyword_below(sources);
-            errors.extend(places.iter().map(|place| refused(&named, place)));
+            let places = unsafe_code::words_below(sources);
+            errors.extend(refusals(
+                &named,
+                &places,
+                spared.sdk_serves(id, &dependencies),
+            ));
         }
     }
     errors
 }
 
-/// The `unsafe` code that the compiler read for the crates `compiled` of the graph of the build's
-/// `metadata`, each place as a message (RU-20, RU-43): `sdk` and `bindings` as [`check`] takes them. A
+/// What the compiler read for the crates `compiled` of the graph of the build's `metadata` and a crate
+/// may not hold (RU-20, RU-43), each place as a message: `sdk` and `bindings` as [`check`] takes them. A
 /// crate of which the build cannot tell what it holds is refused too.
 pub(super) fn check_compiled(
     metadata: &Value,
@@ -155,6 +164,7 @@ pub(super) fn check_compiled(
         if spared.has(&krate.package) {
             continue;
         }
+        let served = spared.sdk_serves(&krate.package, &dependencies);
         let package = packages.get(krate.package.as_str());
         let named = package.map_or_else(
             || krate.package.clone(),
@@ -183,7 +193,7 @@ pub(super) fn check_compiled(
                 None => file,
             };
             match unsafe_code::in_compiled(&file) {
-                Ok(places) => errors.extend(places.iter().map(|place| refused(&named, place))),
+                Ok(places) => errors.extend(refusals(&named, &places, served)),
                 Err(error) => errors.push(unknown(format!("{}: {error}", file.display()))),
             }
         }
@@ -191,12 +201,29 @@ pub(super) fn check_compiled(
     errors
 }
 
-/// The message that refuses the crate `named` for the `unsafe` code at `place`.
-fn refused(named: &str, place: &Place) -> String {
-    format!(
-        "{named} holds {place}: no crate of the scan crate graph but the SDK's interface crate does \
-         (specification 48 RU-20)"
-    )
+/// The messages that refuse the crate `named` for what stands at `places`. A crate that the SDK does not
+/// serve, `served`, can have a name of its own that the SDK keeps.
+fn refusals(named: &str, places: &[Place], served: bool) -> Vec<String> {
+    let places = places
+        .iter()
+        .filter(|place| served || !place.is_a_kept_name());
+    places
+        .map(|place| {
+            if place.is_a_kept_name() {
+                format!(
+                    "{named} names at {}:{} what the SDK keeps for the code that its macros and the \
+                     build write: no other crate of the scan crate graph uses it (specification 48 RU-20)",
+                    place.file.display(),
+                    place.line
+                )
+            } else {
+                format!(
+                    "{named} holds {place}: no crate of the scan crate graph but the SDK's interface \
+                     crate does (specification 48 RU-20)"
+                )
+            }
+        })
+        .collect()
 }
 
 /// The packages of a graph that its rules spare, by their ids.
@@ -267,6 +294,12 @@ impl<'a> Spared<'a> {
         errors.sort_unstable();
         errors
     }
+
+    /// Whether a crate of the SDK is among those that the package `id` is built with.
+    fn sdk_serves(&self, id: &str, dependencies: &Dependencies<'_>) -> bool {
+        let built_with = closure(&[id], dependencies);
+        self.sdk.iter().any(|krate| built_with.contains(krate))
+    }
 }
 
 /// `path` as the file system names it. Cargo names each package so, while a folder may be named through a
@@ -322,9 +355,13 @@ pub(super) struct Listed {
 /// name and that the program image lists (specification 48 RU-79), each with its name, version and
 /// source, once, in order: every package the build's package is built with but itself, layer 1
 /// (the packages in `bindings`) and the project's crate, the package in the folder `project`.
-pub(super) fn audited(metadata: &Value, project: &Path, bindings: Option<&Path>) -> Vec<Listed> {
+pub(super) fn audited(
+    metadata: &Value,
+    project: Option<&Path>,
+    bindings: Option<&Path>,
+) -> Vec<Listed> {
     let (packages, dependencies) = graph(metadata);
-    let project = canonical(project);
+    let project = project.map(canonical);
     let bindings = bindings.map(canonical);
     let Some(generated) = metadata["resolve"]["root"].as_str() else {
         return Vec::new();
@@ -339,7 +376,7 @@ pub(super) fn audited(metadata: &Value, project: &Path, bindings: Option<&Path>)
                 (Some(bindings), Some(folder)) => folder.starts_with(bindings),
                 _ => false,
             };
-            folder.as_deref() != Some(project.as_path()) && !in_layer_one
+            (project.is_none() || folder != project) && !in_layer_one
         })
         .map(|package| Listed {
             name: package.name.clone(),

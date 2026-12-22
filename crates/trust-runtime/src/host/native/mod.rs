@@ -9,6 +9,7 @@
 //! module is checked (`module`) and the image is written (`tables`).
 
 mod application;
+mod assembly;
 mod bindings;
 mod build_lock;
 pub mod bundle;
@@ -30,6 +31,9 @@ mod frame_init;
 mod front;
 mod init;
 mod layers;
+mod library_crates;
+mod library_families;
+mod library_layer;
 mod located;
 mod lower;
 mod model;
@@ -64,6 +68,7 @@ use trust_hir::Dialect;
 
 use crate::harness::SourceFile;
 pub use application::{project_application, project_schedule};
+use assembly::{build_sources, ProjectParts};
 pub use bindings::write_bindings_with_language;
 pub use build_lock::{lock_project_build, BUILD_LOCK_FILE};
 pub use check::check_project_with_language;
@@ -83,7 +88,7 @@ pub use signing::{
 };
 pub use toolchain::{stack_frames, triple, Toolchain, ToolchainSource};
 pub use trust_runtime_core::native::image::Target;
-use trust_runtime_core::native::image::{Image, ImageWriter, MemoryFigure, SectionId};
+use trust_runtime_core::native::image::{Image, MemoryFigure};
 pub use trust_runtime_core::native::program::{Device, NativeProgram, NoHooks, ScanHooks};
 pub use trust_runtime_core::native::signature::TrustedKey;
 pub use trust_runtime_services::cycle_step::assertion_json;
@@ -305,7 +310,7 @@ impl std::fmt::Display for NativeError {
             }
             Self::Toolchain(message) => write!(f, "the Rust toolchain: {message}"),
             Self::ToolchainNotInstalled(advice) => f.write_str(advice),
-            Self::Rust(failure) => write!(f, "the project's Rust crate: {}", failure.report),
+            Self::Rust(failure) => write!(f, "the program's Rust code: {}", failure.report),
             Self::Module(message) => write!(f, "the compiled module: {message}"),
             Self::Image(message) => write!(f, "the program image: {message}"),
             Self::Settings(message) => write!(f, "the project's settings: {message}"),
@@ -390,8 +395,9 @@ pub struct Build {
     /// The name of the `RESOURCE` the program declares; `None` for a program without a
     /// `CONFIGURATION`, which runs under the name its project gives it (specification 11 §6.7.1).
     pub resource: Option<smol_str::SmolStr>,
-    /// What the build warns of: a task whose Rust POUs may take longer than its interval, or that
-    /// calls one in a loop without a bound (specification 48 RU-47).
+    /// What the build warns of: a task whose Rust code may take longer than its interval, or that
+    /// calls a Rust POU in a loop without a bound (specification 48 RU-47), and a member of the
+    /// program's own that has the name of one that library code uses (RU-93).
     pub warnings: Vec<String>,
     /// What the build warns of at a place in the sources: a socket block's literal address that
     /// the project's `runtime.toml` does not allow (specification 49 §8 item 5); none for a
@@ -403,6 +409,44 @@ pub struct Build {
     /// The crates of the image's crate table (specification 44 §5.12, specification 48 RU-79);
     /// none for a project without a crate.
     pub crates: Vec<trust_runtime_core::deployment::RustCrate>,
+    /// The bytes of the library area, which a device keeps beside the memory of the figure
+    /// (specification 44 §10.4); 0 without library code.
+    pub library_area: u32,
+    /// The block families that the image holds, in the order in which the kernel runs them
+    /// (specification 44 §8.11).
+    pub families: Vec<BuiltFamily>,
+}
+
+/// A block family of a library that a built image holds (specification 44 NX-23).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuiltFamily {
+    /// The library's name.
+    pub library: String,
+    /// The family's name.
+    pub name: String,
+    /// How many of its blocks the program has.
+    pub instances: usize,
+    /// The longest that one call of its exchange may take, in nanoseconds, which counts in the work
+    /// of every task (specification 48 RU-96).
+    pub exchange_ns: u64,
+    /// The longest that one call of its operation may take, beside the tasks.
+    pub operation_ns: u64,
+    /// The longest that one call of its lifecycle may take, at a stop, a restart or an online change.
+    pub lifecycle_ns: u64,
+}
+
+impl BuiltFamily {
+    fn of(family: &library_families::ProgramFamily<'_>) -> Self {
+        let declared = &family.declared.family;
+        Self {
+            library: family.library.to_string(),
+            name: declared.name.clone(),
+            instances: family.instances.len(),
+            exchange_ns: declared.budget.exchange_ns,
+            operation_ns: declared.budget.operation_ns,
+            lifecycle_ns: declared.budget.lifecycle_ns,
+        }
+    }
 }
 
 /// The generated crate of `sources`, without compiling it.
@@ -502,15 +546,8 @@ pub fn build_with_language(
     toolchain: &Toolchain,
     work: &Path,
 ) -> Result<Build, NativeError> {
-    build_sources(
-        sources,
-        tests,
-        options,
-        language,
-        toolchain,
-        work,
-        ProjectParts::default(),
-    )
+    let parts = ProjectParts::default();
+    build_sources(sources, tests, options, language, toolchain, work, parts)
 }
 
 /// The module targets whose scan crate graphs the audit reads (specification 44 §4.4).
@@ -528,8 +565,8 @@ const AUDITED_TARGETS: [Target; 6] = [
 /// order: for every module target, from cargo's metadata of the build's package as the build reads
 /// it, every crate but the project's crate and the packages the build generates. The build's
 /// package for each target is written into `work`, in a folder named after the target's triple.
-/// `None` when the project's build compiles no crate: it has none, or the crate declares no Rust
-/// POU (§9.1).
+/// `None` when the project's build compiles no crate: none of its libraries has one, and it has none
+/// itself, or one that declares no Rust POU (§9.1).
 ///
 /// # Errors
 ///
@@ -545,11 +582,11 @@ pub fn scan_crate_graph(
         let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
         NativeError::Compile(lines.join("\n"))
     })?;
-    let Some(krate) = krate.filter(|krate| !krate.pous.is_empty()) else {
-        return Ok(None);
-    };
-    let bindings =
-        (!krate.structured_text.is_empty()).then(|| project.join(rust_pous::BINDINGS_FOLDER));
+    let krate = krate.filter(|krate| !krate.pous.is_empty());
+    let bindings = krate
+        .as_ref()
+        .filter(|krate| !krate.structured_text.is_empty())
+        .map(|_| project.join(rust_pous::BINDINGS_FOLDER));
     if bindings
         .as_ref()
         .is_some_and(|folder| !folder.join("Cargo.toml").is_file())
@@ -560,54 +597,33 @@ pub fn scan_crate_graph(
             rust_pous::BINDINGS_FOLDER
         )));
     }
-    let crate_folder = cargo_build::ProjectCrate {
-        root: project.to_path_buf(),
-        folder: project.join(&krate.layout.crate_folder),
-        label: krate.layout.crate_folder.replace('\\', "/"),
-        package: krate.package.clone(),
-        bindings,
-        debug: false,
+    let project_crate =
+        krate.map(|krate| cargo_build::ProjectCrate::of(project, &krate, bindings, false));
+    let libraries = library_crates::read(project)?;
+    let linked = cargo_build::Crates {
+        project: project_crate.as_ref(),
+        libraries: &libraries,
     };
+    if linked.is_empty() {
+        return Ok(None);
+    }
     let mut crates = std::collections::BTreeSet::new();
     for target in AUDITED_TARGETS {
         crates.extend(cargo_build::graph_crates(
             toolchain,
             target,
             &work.join(triple(target)),
-            &crate_folder,
+            linked,
         )?);
     }
     Ok(Some(crates.into_iter().collect()))
 }
 
-/// What a build takes from the project beyond its Structured Text: its Rust crate, when it declares
-/// Rust POUs, the variables its services may write (specification 48 §9, RU-63), its `[build]
-/// embed_source`, none for its target's default (specification 44 §5.3), and the lists of its
-/// `runtime.toml`, none without one (specification 49 §3).
-#[derive(Default)]
-struct ProjectParts {
-    crate_build: Option<CrateBuild>,
-    services: Vec<rust_pous::ServiceWrites>,
-    embed_source: Option<bool>,
-    sockets: Option<trust_runtime_core::sockets::SocketAllowList>,
-}
-
-/// The Rust crate a build compiles with the program, and the crate cargo links (specification 48
-/// §9).
-struct CrateBuild {
-    /// The project's folder, whose `trust.toml` holds the measured times (specification 48 RU-48).
-    root: std::path::PathBuf,
-    project: cargo_build::ProjectCrate,
-    krate: rust_pous::RustCrate,
-    /// The Rust POUs' budgets for the build's target (RU-46) and whether the deployment's profile
-    /// is `production`, which makes RU-47's findings errors.
-    timing: rust_pous::Timing,
-}
-
 /// Builds the program image of the project in folder `project` from `sources`, its Structured
 /// Text, as [`build_with_language`] does, with the project's Rust crate when it declares Rust
-/// POUs (specification 48 §9.1): the committed declarations must be what the crate's sources
-/// declare (RU-24), and the toolchain's cargo builds the program's module with the crate (§9.3).
+/// POUs and those of its libraries (specification 48 §9.1): the committed declarations must be what
+/// the project's crate declares (RU-24), and the toolchain's cargo builds the program's module with
+/// the crates (§9.3).
 /// Every project's committed heartbeats of its services must be what its `trust.toml` declares
 /// (RU-63), whether it has a crate or not.
 ///
@@ -624,376 +640,8 @@ pub fn build_project_with_language(
     toolchain: &Toolchain,
     work: &Path,
 ) -> Result<Build, NativeError> {
-    let crate_build = crate_build(project, options)?;
-    let services = rust_pous::service_writes(project)
-        .map_err(|message| NativeError::Compile(format!("trust.toml: {message}")))?;
-    build_sources(
-        sources,
-        tests,
-        options,
-        language,
-        toolchain,
-        work,
-        ProjectParts {
-            crate_build,
-            services,
-            embed_source: settings::embed_source(project)?,
-            sockets: crate::socket_literals::allow_list(project),
-        },
-    )
-}
-
-/// The project's Rust crate in folder `project` as a build for `options` takes it, when it declares
-/// Rust POUs (specification 48 §9.1): its services' heartbeats are what `trust.toml` declares
-/// (RU-63), its committed declarations what its sources declare (RU-24), its own rules hold
-/// (RU-08), and its POUs' budgets for the target are read (RU-46). None for a project without a
-/// crate or whose crate declares no Rust POU.
-///
-/// # Errors
-///
-/// [`NativeError::Compile`] with each finding.
-fn crate_build(project: &Path, options: &Options) -> Result<Option<CrateBuild>, NativeError> {
-    let layout = rust_pous::layout(project)
-        .map_err(|message| NativeError::Compile(format!("trust.toml: {message}")))?;
-    rust_pous::check_services(project, &layout).map_err(NativeError::Compile)?;
-    let krate = rust_pous::read(project).map_err(|errors| {
-        let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
-        NativeError::Compile(lines.join("\n"))
-    })?;
-    let Some(krate) = krate else {
-        return Ok(None);
-    };
-    rust_pous::check_declarations(project, &krate).map_err(NativeError::Compile)?;
-    if krate.pous.is_empty() {
-        return Ok(None);
-    }
-    // The crate's own rules hold before anything compiles (specification 48 RU-08).
-    rust_pous::check_crate(project, &krate.layout, &krate.root).map_err(|errors| {
-        let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
-        NativeError::Compile(lines.join("\n"))
-    })?;
-    let timing =
-        rust_pous::timing(project, triple(options.target), &krate).map_err(NativeError::Compile)?;
-    Ok(Some(CrateBuild {
-        root: project.to_path_buf(),
-        project: cargo_build::ProjectCrate {
-            root: project.to_path_buf(),
-            folder: project.join(&krate.layout.crate_folder),
-            label: krate.layout.crate_folder.replace('\\', "/"),
-            package: krate.package.clone(),
-            bindings: (!krate.structured_text.is_empty())
-                .then(|| project.join(rust_pous::BINDINGS_FOLDER)),
-            debug: options.hooks,
-        },
-        krate,
-        timing,
-    }))
-}
-
-/// Writes layer 1, the Structured Text that the project's crate `project` calls, where the crate's
-/// manifest names it, when `generated` has one: one text for every target and image (specification
-/// 48 RU-39), so the other image's module too.
-///
-/// # Errors
-///
-/// [`NativeError`] of the other image's generation or of the write.
-fn write_layer_one(
-    front: &front::Front,
-    tests: &[smol_str::SmolStr],
-    options: &Options,
-    generated: &emit::Generated,
-    project: Option<&cargo_build::ProjectCrate>,
-) -> Result<(), NativeError> {
-    let (
-        Some(layer_one),
-        Some(cargo_build::ProjectCrate {
-            bindings: Some(folder),
-            ..
-        }),
-    ) = (&generated.layer_one, project)
-    else {
-        return Ok(());
-    };
-    let other = generated_as(front, tests, options.target, !options.hooks)?;
-    let other = other
-        .layer_one
-        .map(|other| other.module)
-        .unwrap_or_default();
-    let (release, debug) = if options.hooks {
-        (&other, &layer_one.module)
-    } else {
-        (&layer_one.module, &other)
-    };
-    let library = emit::layer_one_library(release, debug, &layer_one.bindings);
-    cargo_build::write_layer_one(folder, &library)
-}
-
-/// The `sources` checked and lowered under the language rules `language`, with the project's crate
-/// `krate`, when there is one: how the generated code calls its Rust POUs, builds its structures
-/// and which Structured Text it calls (specification 48 §9).
-fn front_of(
-    sources: &[SourceFile],
-    tests: &[smol_str::SmolStr],
-    language: Dialect,
-    krate: Option<&rust_pous::RustCrate>,
-) -> Result<front::Front, NativeError> {
-    // The OpenOT authoring of annotated variables is compiled with the program, and a build whose
-    // authoring does not validate fails (specification 27 §10.3, §10.4); the header's hash is of
-    // the sources as written.
-    let instrumented = crate::openot_authoring::try_instrument_source_files(sources)
-        .map_err(|error| NativeError::Compile(format!("OpenOT authoring: {error}")))?;
-    let links = krate.map(rust_pous::links).unwrap_or_default();
-    let mut front = front::Front::analyze_with_rust(&instrumented, tests, language, links)?;
-    if let Some(krate) = krate {
-        front.rust_structures = rust_pous::structure_paths(krate);
-        front.structured_text.clone_from(&krate.structured_text);
-    }
-    init::check_declared_conversions(&front)?;
-    Ok(front)
-}
-
-/// The generated crate of the checked `front` for `target`, with the debugger's hooks when `hooks`,
-/// generated on a model of its own, so that what one generation records stays the build's.
-fn generated_as(
-    front: &front::Front,
-    tests: &[smol_str::SmolStr],
-    target: Target,
-    hooks: bool,
-) -> Result<emit::Generated, NativeError> {
-    let generation = prepare::Generation::for_target(target);
-    Ok(prepare::generate(front, tests, generation, hooks)?.generated)
-}
-
-/// Builds the program image of `sources` under the language rules `language`, with the Rust crate
-/// `crate_build` when there is one.
-fn build_sources(
-    sources: &[SourceFile],
-    tests: &[smol_str::SmolStr],
-    options: &Options,
-    language: Dialect,
-    toolchain: &Toolchain,
-    work: &Path,
-    parts: ProjectParts,
-) -> Result<Build, NativeError> {
-    let ProjectParts {
-        crate_build,
-        services,
-        embed_source,
-        sockets,
-    } = parts;
-    let (project, krate, timing) = match crate_build {
-        Some(CrateBuild {
-            root,
-            project,
-            krate,
-            timing,
-        }) => (Some(project), Some(krate), Some((timing, root))),
-        None => (None, None, None),
-    };
-    let front = front_of(sources, tests, language, krate.as_ref())?;
-    let mut prepared = prepare::generate(
-        &front,
-        tests,
-        prepare::Generation::for_target(options.target),
-        options.hooks,
-    )?;
-    write_layer_one(
-        &front,
-        tests,
-        options,
-        &prepared.generated,
-        project.as_ref(),
-    )?;
-    // The Rust work of each task against its interval (specification 48 RU-47): warnings, or errors
-    // in a `production` profile, whose image, one without test programs, which `trust-dev test` and
-    // `trust-dev rust bench` build, needs a current measurement of each Rust POU its tasks run and
-    // sums the larger of its budget and its measured time (RU-48).
-    let warnings = match &timing {
-        Some((timing, root)) => {
-            let (budgets, unmeasured) = if timing.production && tests.is_empty() {
-                let reached = rust_budget::reached(&front, &prepared.model, &timing.budgets);
-                rust_pous::measured::production_budgets(
-                    root,
-                    triple(options.target),
-                    Target::this_cpu() == Some(options.target),
-                    &reached,
-                    &timing.budgets,
-                )
-                .map_err(NativeError::Compile)?
-            } else {
-                (timing.budgets.clone(), None)
-            };
-            let findings = rust_budget::findings(&front, &prepared.model, &budgets);
-            // What refuses a production image is named at once: the measurements it lacks and the
-            // tasks its Rust work overruns.
-            let refused: Vec<String> = unmeasured.into_iter().chain(findings.clone()).collect();
-            if timing.production && !refused.is_empty() {
-                return Err(NativeError::Compile(refused.join("\n")));
-            }
-            findings
-        }
-        _ => Vec::new(),
-    };
-    // A debug image's Rust POUs with their budgets for the build's target, in the order of the
-    // Rust POU table, by which its generated code names their records (specification 44 §5.13).
-    let rust_pous = match (&krate, &timing) {
-        (Some(krate), Some((timing, _))) if options.hooks => rust_pous::table(krate, timing)?,
-        _ => Vec::new(),
-    };
-    let memory = prepared.starting_memory()?;
-    let symbols: Vec<String> = prepared
-        .generated
-        .entries
-        .iter()
-        .map(|entry| entry.symbol.clone())
-        .collect();
-    if options.target == Target::Wasm {
-        wasm::export_entries(&mut prepared.generated.source, &symbols);
-    }
-    let cargo_build::Compiled {
-        elf,
-        remarks,
-        pointer_calls,
-        map,
-        warnings: crate_warnings,
-        crates,
-    } = match &project {
-        Some(project) => cargo_build::compile(
-            toolchain,
-            &prepared.generated.source,
-            options.target,
-            &symbols,
-            work,
-            project,
-        )?,
-        None => {
-            let (elf, remarks) =
-                toolchain.compile(&prepared.generated.source, options.target, &symbols, work)?;
-            cargo_build::Compiled {
-                elf,
-                remarks,
-                pointer_calls: None,
-                map: String::new(),
-                warnings: Vec::new(),
-                crates: Vec::new(),
-            }
-        }
-    };
-    let calls = pointer_calls.as_ref();
-    let (module, stack) = if options.target == Target::Wasm {
-        let rust = krate.as_ref().map(|krate| (krate, map.as_str()));
-        wasm::linked(elf, &symbols, &remarks, calls, rust)?
-    } else {
-        if let Some(krate) = &krate {
-            module_rules::check_elf(&elf, options.target, calls, krate)?;
-        }
-        let module = module::extract(&elf, options.target, &symbols)?;
-        let frames = stack_frames(&remarks);
-        let stack = stack::bound(&elf, options.target, calls, &frames, &symbols)?;
-        (module, stack)
-    };
-    let mut writer = image_writer(options, toolchain, sources, &prepared.model)?;
-    writer.module(module.code.clone());
-    // `SIGN` reserved unsigned, so that a tool that deploys the image signs it in place (§5.11).
-    writer.section(
-        SectionId::Sign,
-        vec![0; trust_runtime_core::native::signature::SIGN_BYTES],
-    );
-    let figure = tables::write(
-        &mut writer,
-        &mut prepared.model,
-        &tables::Inputs {
-            front: prepared.front,
-            ids: &prepared.ids,
-            generated: &prepared.generated,
-            module: &module,
-            memory: &memory,
-            stack,
-            crates: &crates,
-            rust_pous: &rust_pous,
-            services: &services,
-            // The sources as written, as the header's hash takes them (§5.2, §5.3).
-            embedded: embed_source
-                .unwrap_or_else(|| options.target.is_computer())
-                .then_some(sources),
-        },
-    )?;
-    let image = writer
-        .finish()
-        .map_err(|error| NativeError::Image(format!("{error:?}")))?;
-    let parsed = Image::parse(&image).map_err(|error| NativeError::Image(error.to_string()))?;
-    // Each service's paths against the program, naming the service and the path, before the
-    // image's own check refuses them with the table's record (specification 48 RU-63).
-    service_table::check(&parsed, &services)?;
-    parsed
-        .check_tables()
-        .map_err(|error| NativeError::Image(error.to_string()))?;
-    let instances = prepared
-        .model
-        .instances
-        .iter()
-        .map(|instance| instance.name.to_string())
-        .collect();
-    let instance_types = prepared
-        .model
-        .instances
-        .iter()
-        .map(|instance| {
-            prepared.model.program_types[instance.program]
-                .def
-                .name
-                .to_string()
-        })
-        .collect();
-    Ok(Build {
-        image,
-        instances,
-        instance_types,
-        source: prepared.generated.source,
-        figure,
-        resource: front
-            .lowered
-            .configuration
-            .as_ref()
-            .and_then(|configuration| configuration.resource_name.clone()),
-        warnings,
-        source_warnings: front.socket_warnings(sockets.as_ref()),
-        crate_warnings,
-        crates,
-    })
-}
-
-/// A writer of the image for `options.target` with its header (specification 44 §5.2): the
-/// compiler, the program library the module links, the hash of the sources as written, whether it
-/// is a release image (§13.2), whether the program reads the wall clock, the conversion rules it
-/// was built with and the time of the build.
-fn image_writer(
-    options: &Options,
-    toolchain: &Toolchain,
-    sources: &[SourceFile],
-    model: &model::Model<'_>,
-) -> Result<ImageWriter, NativeError> {
-    let mut writer = ImageWriter::new(
-        options.target,
-        u16::try_from(trust_plc_abi::INTERFACE_VERSION).unwrap_or(u16::MAX),
-    );
-    writer.rustc.clone_from(&toolchain.version);
-    // The program library the module links and the sources it was built from (§5.2).
-    writer.library = trust_runtime_core::native::library::library_hash(
-        &toolchain.program_library(options.target)?,
-        options.target,
-    );
-    writer.source_hash = sources_hash(sources);
-    // An image without statement hooks is a release image, and its header says so (§13.2).
-    writer.release = !options.hooks;
-    // A program that reads the wall clock needs a device that has one (§5.2).
-    writer.wall_clock = model.wall_clock;
-    // The conversion rules the program was built with, which a running program keeps (§5.2).
-    writer.conversion_profile = model.conversions();
-    writer.build_time = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    Ok(writer)
+    let parts = ProjectParts::read(project, options)?;
+    build_sources(sources, tests, options, language, toolchain, work, parts)
 }
 
 #[cfg(test)]

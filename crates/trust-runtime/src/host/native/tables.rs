@@ -8,6 +8,8 @@ use smol_str::SmolStr;
 use super::emit::{Generated, PouFrame, PouInstance};
 use super::front::{Front, StatementIds};
 use super::init::StartingMemory;
+use super::library_families::ProgramFamily;
+use super::library_layer::FamilyFigures;
 use super::model::Model;
 use super::module::Module;
 use super::stack::StackFigure;
@@ -25,6 +27,7 @@ use trust_runtime_core::native::image::{
 use trust_runtime_core::native::retain::payload_bound;
 use trust_runtime_core::native::tool::TOOL_SYMBOL_PREFIX;
 
+mod library_tables;
 mod run_tables;
 
 use run_tables::{bindings, entries, statements, tasks};
@@ -406,6 +409,8 @@ pub(super) struct Inputs<'g> {
     pub(super) rust_pous: &'g [(String, u64)],
     /// The services that may write variables, with their paths (specification 44 §5.14).
     pub(super) services: &'g [super::rust_pous::ServiceWrites],
+    /// The block families of the libraries' code that the program has instances of (§8.11).
+    pub(super) families: &'g [(ProgramFamily<'g>, FamilyFigures)],
     /// The sources' texts as written, in the front's order, which `SOURCE` holds (§5.3).
     pub(super) embedded: Option<&'g [crate::harness::SourceFile]>,
 }
@@ -870,6 +875,7 @@ pub(super) fn write(
     crate_table(writer, &mut pool, inputs.crates);
     rust_pou_table(writer, &mut pool, inputs.rust_pous);
     super::service_table::write(writer, &mut pool, inputs.services);
+    library_tables::write(writer, &mut pool, &sorted, inputs.families)?;
     // The `RESOURCE` the program's `CONFIGURATION` declares, which a computer compares with the
     // name its `runtime.toml` gives (§5.2, specification 10 §4.7).
     if let Some(resource) = inputs
@@ -969,25 +975,5 @@ fn retain_capture(writer: &ImageWriter) -> Result<u64, NativeError> {
 }
 
 #[cfg(test)]
-mod bookkeeping_tests {
-    use super::bookkeeping;
-
-    /// The kernel's per-program memory of specification 44 §10.4, worked out by hand for 2 tasks, 168
-    /// statements, 10 bindings at hierarchical addresses and process images of 16 input, 8 output and
-    /// 32 marker bytes: 128 + 21 + 80 + 256 = 485 for the record, the tasks and the breakpoint bits
-    /// (the reference workload's figure), 16 + 2 * 8 + 32 = 64 for the cycle's copies of the images,
-    /// and for a debug image with the files `src/main.st` (11 bytes) and
-    /// `src/vat/pasteurizer_control.st` (30 bytes) the line table: 28 * 168 = 4,704 and
-    /// (24 + 32) + (24 + 48) = 128 for the labels. Catches a figure that leaves out the copies a
-    /// cycle keeps or a debug image's line table, which a chip then lacks the memory for at the load.
-    #[test]
-    fn the_bookkeeping_counts_the_image_copies_and_a_debug_images_line_table() {
-        let images = [16, 8, 32];
-        assert_eq!(bookkeeping(2, 168, 10, images, None), 485 + 64);
-        let labels = ["src/main.st", "src/vat/pasteurizer_control.st"];
-        assert_eq!(
-            bookkeeping(2, 168, 10, images, Some(&labels)),
-            485 + 64 + 4_704 + 128
-        );
-    }
-}
+#[path = "bookkeeping_tests.rs"]
+mod bookkeeping_tests;

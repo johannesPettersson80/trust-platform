@@ -57,6 +57,7 @@ pub(super) const LINKER_SCRIPT: &str = "SECTIONS
   .hash : { *(.hash) }
   .dynstr : { *(.dynstr) }
   .dynamic : { *(.dynamic) }
+  .trust.records 0 (INFO) : { KEEP(*(.trust.records)) }
   /DISCARD/ : {
     *(.eh_frame .eh_frame_hdr .comment .note .note.*)
     *(.ARM.exidx .ARM.exidx.* .ARM.extab .ARM.extab.*)

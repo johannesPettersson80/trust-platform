@@ -36,6 +36,8 @@ trust-plc-lib = { workspace = true, optional = true }
 trust-plc-decl = { workspace = true, optional = true }
 syn = { version = "3.0.7", features = ["full"], optional = true }
 proc-macro2 = { version = "1.0.107", features = ["span-locations"], optional = true }
+# The version of the SDK that a library's crate asks for, read as cargo reads it (specification 48 RU-90).
+semver = { version = "1.0.28", optional = true }
 # A Rust POU's panic named as Rust writes it (specification 48 RU-45).
 rustc-demangle = { version = "0.1.28", optional = true }
 object = { version = "0.37.3", default-features = false, features = ["read_core", "elf", "std"], optional = true }
@@ -228,6 +230,7 @@ full = [
     "dep:socket2",
     "dep:syn",
     "dep:proc-macro2",
+    "dep:semver",
     "dep:rustc-demangle",
     "dep:object",
     "dep:wasmparser",

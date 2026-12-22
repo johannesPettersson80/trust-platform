@@ -76,6 +76,16 @@ pub struct ProjectInspectionReport {
     pub resolved_dependencies: Vec<String>,
 }
 
+/// A library that a project's program is built with: one that its `[dependencies]` name, or that
+/// another library depends on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Library {
+    /// Its name, the key in `[dependencies]`.
+    pub name: String,
+    /// Its folder.
+    pub folder: PathBuf,
+}
+
 #[derive(Debug, Clone)]
 struct DependencySpec {
     name: String,

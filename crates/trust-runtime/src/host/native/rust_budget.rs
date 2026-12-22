@@ -5,7 +5,9 @@
 //! programs, function blocks and functions, and their methods, actions and properties. A call that
 //! can run one of several bodies (a method that a derived type overrides, a method of an interface,
 //! the body of a function block that another extends) counts the most Rust work among them, as the
-//! build knows every type of the program. A task whose Rust work so counted exceeds its interval,
+//! build knows every type of the program. The exchange of each block family runs in every cycle before
+//! the tasks, so its budget is part of every task's work (RU-96). A task whose Rust work so counted
+//! exceeds its interval,
 //! or that calls a Rust POU in a loop without a bound, gets a finding, which the deployment's
 //! profile makes a warning or an error.
 
@@ -16,6 +18,7 @@ use trust_syntax::syntax::{SyntaxKind as K, SyntaxNode};
 
 use super::classes::Owner;
 use super::front::Front;
+use super::library_families::ProgramFamily;
 use super::lower::{is_expression, qualified};
 use super::model::{BlockTask, Model, Task};
 use super::types::Kind;
@@ -138,14 +141,37 @@ struct Admission<'f, 'a> {
     walking: Vec<String>,
 }
 
-/// The findings of RU-47 for the tasks of `model`, the Rust POUs' budgets `budgets` applied.
-pub(super) fn findings(front: &Front, model: &Model<'_>, budgets: &Budgets) -> Vec<String> {
+/// The findings of RU-47 for the tasks of `model`, the Rust POUs' budgets `budgets` and those of the
+/// exchanges of `families` applied.
+pub(super) fn findings(
+    front: &Front,
+    model: &Model<'_>,
+    budgets: &Budgets,
+    families: &[ProgramFamily<'_>],
+) -> Vec<String> {
     let mut admission = Admission {
         front,
         model,
         budgets,
         walked: HashMap::new(),
         walking: Vec::new(),
+    };
+    let mut exchanges = Vec::new();
+    let mut exchange_total: u128 = 0;
+    for family in families {
+        let budget = u128::from(family.declared.family.budget.exchange_ns);
+        exchange_total += budget;
+        exchanges.push(format!(
+            "the exchange of {} of {} {}",
+            family.declared.family.name,
+            family.library,
+            duration(budget)
+        ));
+    }
+    let code = if families.is_empty() {
+        "Rust POUs"
+    } else {
+        "Rust code"
     };
     let mut findings = Vec::new();
     for task in &model.tasks {
@@ -155,8 +181,8 @@ pub(super) fn findings(front: &Front, model: &Model<'_>, budgets: &Budgets) -> V
         } else {
             format!("the task {}", task.name)
         };
-        let mut total: u128 = 0;
-        let mut breakdown = Vec::new();
+        let mut total = exchange_total;
+        let mut breakdown = exchanges.clone();
         for (name, times) in &work.calls {
             let budget = u128::from(
                 budgets
@@ -178,7 +204,7 @@ pub(super) fn findings(front: &Front, model: &Model<'_>, budgets: &Budgets) -> V
         }
         if task.interval_ns > 0 && total > u128::from(task.interval_ns) {
             findings.push(format!(
-                "{task_name} may spend {} per scan in Rust POUs ({}), more than its interval {} \
+                "{task_name} may spend {} per scan in {code} ({}), more than its interval {} \
                  (specification 48 RU-47)",
                 duration(total),
                 breakdown.join(", "),

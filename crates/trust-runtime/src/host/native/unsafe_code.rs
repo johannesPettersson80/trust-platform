@@ -1,7 +1,7 @@
-//! The `unsafe` code in the sources of a crate (specification 48 RU-20, RU-43). The compiler's lint
-//! `unsafe_code` names it, but not what a macro of one crate writes into another, so the build looks for it
-//! in the text of the crate's files, a macro's among them. A crate has no other code, since no procedural
-//! macro of the scan crate graph writes any.
+//! The `unsafe` code in the sources of a crate, and the names that the SDK keeps for generated code
+//! (specification 48 RU-20, RU-43). The compiler's lint `unsafe_code` names the former, but not what a macro
+//! of one crate writes into another, so the build looks for both in the text of the crate's files, a macro's
+//! among them. A crate has no other code, since no procedural macro of the scan crate graph writes any.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -18,14 +18,33 @@ const ASSEMBLY: &str = "global_asm";
 /// only since edition 2024.
 const ATTRIBUTES: [&str; 3] = ["no_mangle", "export_name", "link_section"];
 
-/// A place of `unsafe` code.
+/// The names of `trust-plc` that only the code of its macros and of the build uses, which trusts what
+/// these are given: with one of them a crate could do what `unsafe` code does.
+pub(super) const GENERATED_ONLY: [&str; 7] = [
+    "__private",
+    "__numbered",
+    "__at",
+    "__from_bytes",
+    "__from_units",
+    "__call_structured_text",
+    "__state",
+];
+
+/// A place of `unsafe` code, or of a name that the SDK keeps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Place {
     pub(super) file: PathBuf,
     /// The line, from 1.
     pub(super) line: usize,
-    /// The word that makes the code `unsafe`.
+    /// The word that makes the code `unsafe`, or the name.
     pub(super) word: &'static str,
+}
+
+impl Place {
+    /// Whether it is a place of a name that the SDK keeps for generated code.
+    pub(super) fn is_a_kept_name(&self) -> bool {
+        GENERATED_ONLY.contains(&self.word)
+    }
 }
 
 impl fmt::Display for Place {
@@ -39,10 +58,10 @@ impl fmt::Display for Place {
     }
 }
 
-/// The places of the keyword `unsafe` in the Rust files below `folder`, in the order of their paths. A
-/// file that does not read as Rust, such as a template, is passed over: [`in_compiled`] reads each file
-/// that the compiler read.
-pub(super) fn keyword_below(folder: &Path) -> Vec<Place> {
+/// The places of the keyword `unsafe` and of the names that the SDK keeps in the Rust files below
+/// `folder`, in the order of their paths. A file that does not read as Rust, such as a template, is
+/// passed over: [`in_compiled`] reads each file that the compiler read.
+pub(super) fn words_below(folder: &Path) -> Vec<Place> {
     let mut files = Vec::new();
     let mut folders = vec![folder.to_path_buf()];
     while let Some(current) = folders.pop() {
@@ -62,13 +81,14 @@ pub(super) fn keyword_below(folder: &Path) -> Vec<Place> {
     let places = files.iter().filter_map(|file| in_compiled(file).ok());
     places
         .flatten()
-        .filter(|place| place.word == KEYWORD)
+        .filter(|place| place.word == KEYWORD || place.is_a_kept_name())
         .collect()
 }
 
-/// The places of `unsafe` code in `file`, which the compiler read for a crate. The compiler does not say how
-/// the crate takes a file, so the text of one whose name does not end in `.rs` tells whether it is code
-/// ([`is_code`]): a README that is the crate's documentation is none, nor is a table of bytes.
+/// The places of `unsafe` code and of the names that the SDK keeps in `file`, which the compiler read for a
+/// crate. The compiler does not say how the crate takes a file, so the text of one whose name does not end in
+/// `.rs` tells whether it is code ([`is_code`]): a README that is the crate's documentation is none, nor is a
+/// table of bytes.
 ///
 /// # Errors
 ///
@@ -81,7 +101,7 @@ pub(super) fn in_compiled(file: &Path) -> Result<Vec<Place>, String> {
         .and_then(|text| {
             let tokens = text.parse::<TokenStream>();
             let tokens = tokens.map_err(|error| error.to_string())?;
-            Ok((unsafe_lines(tokens), text))
+            Ok((lines_with(tokens), text))
         });
     let lines = match read {
         Ok((lines, text)) if rust || lines.is_empty() || is_code(&text) => lines,
@@ -107,9 +127,9 @@ fn is_rust(file: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("rs"))
 }
 
-/// The lines of `text` with `unsafe` code, in their order, each with the word that makes it so. The name of an
-/// attribute counts in the brackets of an attribute, and in a macro's, whose tokens can become one.
-fn unsafe_lines(text: TokenStream) -> Vec<(usize, &'static str)> {
+/// The lines of `text` with `unsafe` code or a name that the SDK keeps, in their order, each with its word. The
+/// name of an attribute counts in the brackets of an attribute, and in a macro's, whose tokens can become one.
+fn lines_with(text: TokenStream) -> Vec<(usize, &'static str)> {
     let mut found = Vec::new();
     // The texts still to read, each with whether its names can be an attribute's.
     let mut texts = vec![(text, false)];
@@ -121,7 +141,7 @@ fn unsafe_lines(text: TokenStream) -> Vec<(usize, &'static str)> {
             let opened = std::mem::take(&mut opens);
             match token {
                 TokenTree::Ident(ident) => {
-                    if let Some(word) = unsafe_word(&ident.to_string(), attribute) {
+                    if let Some(word) = searched(&ident.to_string(), attribute) {
                         found.push((ident.span().start().line, word));
                     }
                 }
@@ -131,22 +151,23 @@ fn unsafe_lines(text: TokenStream) -> Vec<(usize, &'static str)> {
             }
         }
     }
-    // One word for a line, the keyword first: `#[unsafe(no_mangle)]` is one place.
-    found.sort_by_key(|(line, word)| (*line, *word != KEYWORD));
+    // One word for a line, the keyword first: `#[unsafe(no_mangle)]` is one place. A kept name comes last:
+    // in a crate that the SDK does not serve it counts for nothing.
+    found.sort_by_key(|(line, word)| (*line, GENERATED_ONLY.contains(word), *word != KEYWORD));
     found.dedup_by_key(|(line, _)| *line);
     found
 }
 
-/// The word of `unsafe` code that the name `written` is: the keyword, the macro of machine code, and the name of
-/// an attribute where it can be one's, `attribute`.
-fn unsafe_word(written: &str, attribute: bool) -> Option<&'static str> {
+/// The word that the build looks for and the name `written` is: the keyword, the macro of machine code, the
+/// name of an attribute where it can be one's, `attribute`, and a name that the SDK keeps.
+fn searched(written: &str, attribute: bool) -> Option<&'static str> {
     if written == KEYWORD {
         return Some(KEYWORD);
     }
     // `r#no_mangle` is the same name.
     let name = written.strip_prefix("r#").unwrap_or(written);
     let attributes = ATTRIBUTES.into_iter().filter(|_| attribute);
-    let mut words = attributes.chain([ASSEMBLY]);
+    let mut words = attributes.chain([ASSEMBLY]).chain(GENERATED_ONLY);
     words.find(|word| *word == name)
 }
 

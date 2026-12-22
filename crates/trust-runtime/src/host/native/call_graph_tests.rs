@@ -9,7 +9,7 @@
 use trust_runtime_core::native::image::Target;
 
 use super::super::pointer_calls;
-use super::super::stack::bound;
+use super::super::stack::Chains;
 use super::{read, CallGraph, Function};
 
 /// The little-endian bytes of `words`.
@@ -353,10 +353,9 @@ define i32 @caller() {
     let calls = pointer_calls::read(code, Target::Armv7).expect("the code reads");
     let frames = [("caller", 16), ("body", 40_000), ("callee", 8)]
         .map(|(name, bytes)| (name.to_owned(), bytes));
-    let entries = ["caller".to_owned()];
-    let figure = bound(&module(10), Target::Armv7, Some(&calls), &frames, &entries)
+    let chains = Chains::of_elf(&module(10), Target::Armv7, Some(&calls), &frames)
         .expect("the module reads");
-    assert_eq!(figure.bound, 55_140);
+    assert_eq!(chains.bound(["caller"]).expect("the entry"), 55_140);
 }
 
 /// Specification 44 §8.5: the build knows what each function of the module calls, or refuses the

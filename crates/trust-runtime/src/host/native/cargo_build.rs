@@ -1,23 +1,25 @@
-//! The build of a program whose project has a Rust crate (specification 48 §9.3): the generated
-//! crate becomes a cargo package that depends on the project's crate, the SDK's crates are taken
+//! The build of a program with Rust crates, the project's or its libraries' (specification 48 §9.3): the
+//! generated crate becomes a cargo package that depends on them, the SDK's crates are taken
 //! from the toolchain's sources, and the toolchain's cargo and compiler build the whole crate graph
 //! into one module with the flags of specification 44 §4.5, which the build without a crate passes
 //! to the compiler itself (`Toolchain::compile`).
 //!
 //! Every crate of the graph is compiled from source with the module's code generation flags, so
-//! the project's crate and the generated code share one interface crate, and one link with
+//! these crates and the generated code share one interface crate, and one link with
 //! link-time optimization makes the module. The build runs offline, its cargo in the toolchain's
 //! own home and with no configuration from outside the project (`cargo_config`, RU-75): the SDK and
 //! the crates.io crates it is built from come from the toolchain's copies, the project's other
 //! dependencies from the project's vendored sources (RU-10, RU-12).
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use super::cargo_config;
+use super::library_crates::LibraryCrate;
 use super::pointer_calls::{self, PointerCalls};
-use super::rust_messages::{self, RustDiagnostic, RustSeverity, REMAPPED_CRATE};
+use super::rust_messages::{self, RustDiagnostic, RustSeverity};
+use super::rust_pous::RustCrate as RustPous;
 use super::toolchain::{cpu, link_module, triple, LINKER_SCRIPT};
 use super::{NativeError, RustFailure, Toolchain};
 use trust_runtime_core::deployment::RustCrate;
@@ -25,6 +27,11 @@ use trust_runtime_core::native::image::Target;
 
 /// The name the generated code gives the project's crate.
 pub(super) const PROJECT_CRATE: &str = "trust_project";
+
+/// The name the generated code gives the crate of the library at `index` of the build's libraries.
+pub(super) fn library_crate(index: usize) -> String {
+    format!("trust_library_{index}")
+}
 
 /// The file in the build's folder that the compiler writes the module's LLVM code into.
 const LLVM_CODE: &str = "module.ll";
@@ -57,6 +64,82 @@ const SDK_CRATES: [&str; 5] = [
     "trust-plc-lib",
 ];
 
+/// The crates beside the SDK's that a build compiles with the program.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Crates<'c> {
+    /// The project's, when it declares Rust POUs.
+    pub(super) project: Option<&'c ProjectCrate>,
+    /// Those of the libraries that the project selects (specification 48 RU-90).
+    pub(super) libraries: &'c [LibraryCrate],
+}
+
+/// One of a build's [`Crates`], as cargo and the compiler know it.
+#[derive(Debug)]
+pub(super) struct LinkedCrate {
+    /// The name the generated code gives it.
+    pub(super) name: String,
+    /// Its package's name.
+    pub(super) package: String,
+    /// Its folder, an absolute path as cargo names it.
+    pub(super) folder: PathBuf,
+    /// The name the build gives the compiler for the folder (`--remap-path-prefix`).
+    pub(super) remapped: String,
+    /// Its folder as the project names it, with `/` (`rust`).
+    pub(super) label: String,
+    /// The library whose crate it is; none for the project's.
+    pub(super) library: Option<String>,
+}
+
+impl Crates<'_> {
+    /// Whether there is none, so that the compiler alone builds the program.
+    pub(super) fn is_empty(&self) -> bool {
+        self.project.is_none() && self.libraries.is_empty()
+    }
+
+    /// These crates as cargo knows them. It runs in the computer's root folder, so every path it is
+    /// given is absolute: a project named `.` would otherwise be looked for there.
+    fn linked(&self) -> Result<Vec<LinkedCrate>, NativeError> {
+        let mut linked = Vec::new();
+        if let Some(project) = self.project {
+            linked.push(LinkedCrate {
+                name: PROJECT_CRATE.into(),
+                package: project.package.clone(),
+                folder: absolute(&project.folder)?,
+                remapped: "project".into(),
+                label: project.label.clone(),
+                library: None,
+            });
+        }
+        for (index, library) in self.libraries.iter().enumerate() {
+            linked.push(LinkedCrate {
+                name: library_crate(index),
+                package: library.package.clone(),
+                folder: absolute(&library.folder)?,
+                remapped: format!("library-{index}"),
+                label: library.label.clone(),
+                library: Some(library.library.clone()),
+            });
+        }
+        Ok(linked)
+    }
+}
+
+/// `path` absolute, as cargo and the compiler name it: in plain form ([`plain_path`]), and with each
+/// `..` taken out of its text.
+fn absolute(path: &Path) -> Result<PathBuf, NativeError> {
+    let path = std::path::absolute(path)
+        .map_err(|error| NativeError::Toolchain(format!("{}: {error}", path.display())))?;
+    let mut named = PathBuf::new();
+    for part in Path::new(&plain_path(&path)).components() {
+        if part == Component::ParentDir {
+            named.pop();
+        } else {
+            named.push(part);
+        }
+    }
+    Ok(named)
+}
+
 /// The project's crate a build links.
 #[derive(Debug, Clone)]
 pub(super) struct ProjectCrate {
@@ -75,6 +158,27 @@ pub(super) struct ProjectCrate {
     /// Whether the image is a debug image, whose layer 1 holds the debugger's statement hooks, its
     /// cargo feature `hooks` (specification 44 §13).
     pub(super) debug: bool,
+}
+
+impl ProjectCrate {
+    /// The crate `krate` of the project in the folder `project`, with layer 1 in the folder `bindings`,
+    /// for a debug image when `debug`.
+    pub(super) fn of(
+        project: &Path,
+        krate: &RustPous,
+        bindings: Option<PathBuf>,
+        debug: bool,
+    ) -> Self {
+        let folder = &krate.layout.crate_folder;
+        Self {
+            root: project.to_path_buf(),
+            folder: project.join(folder),
+            label: folder.replace('\\', "/"),
+            package: krate.package.clone(),
+            bindings,
+            debug,
+        }
+    }
 }
 
 /// The manifest of layer 1, the crate `trust_st` whose library `st` holds the Structured Text that
@@ -139,20 +243,24 @@ fn vendored_crates(vendor: &Path) -> Result<Vec<(String, PathBuf)>, NativeError>
     Ok(crates)
 }
 
-/// `path` as cargo reads a path in a manifest: with `/` between its parts, and without the verbatim
-/// prefix that a canonical path carries on Windows (`\\?\D:\…`, `\\?\UNC\server\…`), which cargo
-/// refuses as an "invalid path url". trust-sim opens a machine test's project at its canonical
-/// folder, so the build of a project with Rust POUs meets such a path there (specification 48
-/// RU-58).
+/// `path` as cargo reads a path in a manifest: in plain form ([`plain_path`]), with `/` between its
+/// parts.
 pub(super) fn cargo_path(path: &Path) -> String {
+    plain_path(path).replace('\\', "/")
+}
+
+/// `path` without the verbatim prefix that a canonical path carries on Windows (`\\?\D:\…`,
+/// `\\?\UNC\server\…`), which cargo refuses as an "invalid path url". trust-sim opens a machine test's
+/// project at its canonical folder, and a project's libraries are found at theirs, so the build of a
+/// project with Rust code meets such a path there (specification 48 RU-58).
+fn plain_path(path: &Path) -> String {
     let text = path.display().to_string();
-    let plain = match text.strip_prefix(r"\\?\") {
+    match text.strip_prefix(r"\\?\") {
         Some(rest) => rest
             .strip_prefix(r"UNC\")
             .map_or_else(|| rest.to_owned(), |unc| format!(r"\\{unc}")),
-        None => text.clone(),
-    };
-    plain.replace('\\', "/")
+        None => text,
+    }
 }
 
 /// The target of the generated crate's package that cargo builds: the program's module, which a
@@ -176,14 +284,15 @@ fn module_selection(target: Target) -> &'static [&'static str] {
     }
 }
 
-/// The manifest of the generated crate's package in `work`, for `target`, depending on `project`
-/// and on the SDK's crates in `sdk`, with the crates of `vendored` (`vendored_crates`) in place of
-/// crates.io's.
+/// The manifest of the generated crate's package in `work`, for `target`, depending on `crates`, on
+/// layer 1 in the folder `layer_one` with its cargo features, and on the SDK's crates in `sdk`, with
+/// the crates of `vendored` (`vendored_crates`) in place of crates.io's.
 fn manifest(
     target: Target,
     sdk: &Path,
     vendored: &[(String, PathBuf)],
-    project: &ProjectCrate,
+    crates: &[LinkedCrate],
+    layer_one: Option<(&Path, &str)>,
 ) -> String {
     let path = |crate_name: &str| cargo_path(&sdk.join(crate_name));
     let mut text = format!(
@@ -204,23 +313,21 @@ fn manifest(
             path("trust-plc-mem")
         );
     }
-    let _ = writeln!(
-        text,
-        "{PROJECT_CRATE} = {{ path = \"{}\", package = \"{}\" }}",
-        cargo_path(&project.folder),
-        project.package
-    );
+    for krate in crates {
+        let _ = writeln!(
+            text,
+            "{} = {{ path = \"{}\", package = \"{}\" }}",
+            krate.name,
+            cargo_path(&krate.folder),
+            krate.package
+        );
+    }
     // Layer 1, whose types and functions the generated code takes (specification 48 §9.2).
-    if let Some(bindings) = &project.bindings {
-        let features = if project.debug {
-            ", features = [\"hooks\"]"
-        } else {
-            ""
-        };
+    if let Some((folder, features)) = layer_one {
         let _ = writeln!(
             text,
             "trust_st = {{ path = \"{}\"{features} }}",
-            cargo_path(bindings)
+            cargo_path(folder)
         );
     }
     text.push_str("\n[patch.crates-io]\n");
@@ -250,16 +357,27 @@ struct Package {
     cargo: PathBuf,
     sdk: PathBuf,
     work: PathBuf,
-    project: ProjectCrate,
+    crates: Vec<LinkedCrate>,
+    /// The folder of layer 1, when the project's crate calls Structured Text.
+    bindings: Option<PathBuf>,
     /// The folder that cargo runs in, which has no configuration in or above it (RU-75).
     runs_in: PathBuf,
     /// The files with what the project's own cargo configurations say about where crates come from.
     sources: Vec<PathBuf>,
 }
 
+impl Package {
+    /// The folder of the project's crate, when it is one of the package's.
+    fn project(&self) -> Option<&Path> {
+        let mut crates = self.crates.iter();
+        let project = crates.find(|krate| krate.library.is_none())?;
+        Some(&project.folder)
+    }
+}
+
 /// Writes the build's package into `work`: the generated crate `source` as `module.rs`, the
-/// linker script, the manifest for `target` (`manifest`) and the project's `Cargo.lock`, whose
-/// versions the build keeps (RU-10).
+/// linker script, the manifest for `target` (`manifest`) and the `Cargo.lock` of the project's crate,
+/// whose versions the build keeps (RU-10).
 ///
 /// # Errors
 ///
@@ -270,7 +388,7 @@ fn write_package(
     source: &str,
     target: Target,
     work: &Path,
-    project: &ProjectCrate,
+    crates: Crates<'_>,
 ) -> Result<Package, NativeError> {
     let (Some(cargo), Some(sdk)) = (&toolchain.cargo, &toolchain.sdk) else {
         return Err(NativeError::Toolchain(
@@ -280,21 +398,20 @@ fn write_package(
                 .into(),
         ));
     };
-    // Cargo runs in the computer's root folder, so every path it is given is absolute: a project named
-    // `.` would otherwise be looked for there.
-    let absolute = |path: &Path| {
-        std::path::absolute(path)
-            .map_err(|error| NativeError::Toolchain(format!("{}: {error}", path.display())))
-    };
     let work = absolute(work)?;
-    let project = ProjectCrate {
-        root: absolute(&project.root)?,
-        folder: absolute(&project.folder)?,
-        label: project.label.clone(),
-        package: project.package.clone(),
-        bindings: project.bindings.as_deref().map(absolute).transpose()?,
-        debug: project.debug,
+    let linked = crates.linked()?;
+    let bindings = crates
+        .project
+        .and_then(|project| project.bindings.as_deref())
+        .map(absolute)
+        .transpose()?;
+    let hooks = crates.project.is_some_and(|project| project.debug);
+    let features = if hooks {
+        ", features = [\"hooks\"]"
+    } else {
+        ""
     };
+    let layer_one = bindings.as_deref().map(|folder| (folder, features));
     let failed =
         |error: std::io::Error| NativeError::Toolchain(format!("{}: {error}", work.display()));
     std::fs::create_dir_all(&work).map_err(failed)?;
@@ -307,18 +424,24 @@ fn write_package(
         .and_then(|()| {
             std::fs::write(
                 work.join("Cargo.toml"),
-                manifest(target, sdk, &vendored, &project),
+                manifest(target, sdk, &vendored, &linked, layer_one),
             )
         })
         .map_err(failed)?;
     // The versions the project's lock pins are kept: the build starts from it (RU-10).
-    let lock = project.folder.join("Cargo.lock");
-    if lock.is_file() {
+    let lock = crates
+        .project
+        .map(|project| project.folder.join("Cargo.lock"));
+    if let Some(lock) = lock.filter(|lock| lock.is_file()) {
         std::fs::copy(&lock, work.join("Cargo.lock")).map_err(failed)?;
     }
     // A Rust-first project's crate is the project's folder, which has one configuration (RU-65).
-    let mut folders = vec![project.root.as_path(), project.folder.as_path()];
+    let mut folders = match crates.project {
+        Some(project) => vec![absolute(&project.root)?, absolute(&project.folder)?],
+        None => Vec::new(),
+    };
     folders.dedup();
+    let folders: Vec<&Path> = folders.iter().map(PathBuf::as_path).collect();
     // What the manifest above patches.
     let vendored = vendored.iter().map(|(name, _)| name.as_str());
     let own: Vec<&str> = SDK_CRATES.into_iter().chain(vendored).collect();
@@ -328,7 +451,8 @@ fn write_package(
         runs_in: cargo_config::root_folder(&work, &toolchain.cargo_home)?,
         sources: cargo_config::write_sources(&folders, &own, &work)?,
         work,
-        project,
+        crates: linked,
+        bindings,
     })
 }
 
@@ -345,17 +469,17 @@ pub(super) struct Compiled {
     /// The linker's map of a WebAssembly module, which names each `static` with its section
     /// (specification 48 RU-13); a CPU's module names them itself, and has none here.
     pub(super) map: String,
-    /// The warnings of the project's crate (specification 48 RU-44).
+    /// The warnings of the project's crate; a library's are not reported (specification 48 RU-44).
     pub(super) warnings: Vec<RustDiagnostic>,
     /// The crates of the scan crate graph that the image lists (specification 44 §5.12).
     pub(super) crates: Vec<RustCrate>,
 }
 
-/// Compiles the crate `source` for `target` in folder `work` with the project's crate `project`.
+/// Compiles the crate `source` for `target` in folder `work` with `crates`.
 ///
 /// # Errors
 ///
-/// [`NativeError::Rust`] when the project's crate does not compile, with the compiler's report and
+/// [`NativeError::Rust`] when one of `crates` does not compile, with the compiler's report and
 /// the crate's diagnostics, and [`NativeError::Toolchain`] when the toolchain has no cargo or SDK
 /// sources or the build fails otherwise, with cargo's and the compiler's report.
 pub(super) fn compile(
@@ -364,9 +488,9 @@ pub(super) fn compile(
     target: Target,
     entries: &[String],
     work: &Path,
-    project: &ProjectCrate,
+    crates: Crates<'_>,
 ) -> Result<Compiled, NativeError> {
-    let package = write_package(toolchain, source, target, work, project)?;
+    let package = write_package(toolchain, source, target, work, crates)?;
     let graph = check_graph(&package, toolchain, target)?;
     let (cargo, work) = (&package.cargo, &package.work);
     let script = work.join("module.x");
@@ -408,7 +532,7 @@ pub(super) fn compile(
     let result = command
         .output()
         .map_err(|error| NativeError::Toolchain(format!("{}: {error}", cargo.display())))?;
-    let messages = rust_messages::read(&result.stdout, &package.project.label);
+    let messages = rust_messages::read(&result.stdout, &package.crates);
     if !result.status.success() {
         return Err(failure(messages, &result.stderr));
     }
@@ -461,12 +585,14 @@ fn rust_flags(package: &Package, toolchain: &Toolchain, target: Target) -> Vec<S
         "-C".into(),
         format!("target-feature={features}"),
         format!("--remap-path-prefix={}=.", package.work.display()),
-        format!(
-            "--remap-path-prefix={}={REMAPPED_CRATE}",
-            package.project.folder.display()
-        ),
-        format!("--remap-path-prefix={}=sdk", package.sdk.display()),
     ];
+    // Of several folders that hold a file, the compiler takes the last one's name: a library's crate may
+    // lie inside the project's.
+    flags.extend(package.crates.iter().map(|krate| {
+        let (folder, name) = (krate.folder.display(), &krate.remapped);
+        format!("--remap-path-prefix={folder}={name}")
+    }));
+    flags.push(format!("--remap-path-prefix={}=sdk", package.sdk.display()));
     flags.push(format!(
         "--remap-path-prefix={}=registry",
         toolchain.cargo_home.join("registry").display()
@@ -517,23 +643,23 @@ fn failure(messages: rust_messages::Messages, stderr: &[u8]) -> NativeError {
     })
 }
 
-/// Checks the crate `source` for `target` in folder `work` with the project's crate `project` as
+/// Checks the crate `source` for `target` in folder `work` with `crates` as
 /// [`compile`] builds them, without code or a link: the toolchain's `cargo check`, offline, on the
 /// same package with the same flags, after the same checks of the scan crate graph (specification
 /// 11 §6.8.1c). Cargo keeps what it checked in `work`, beside what a build compiled.
 ///
 /// # Errors
 ///
-/// As [`compile`]: [`NativeError::Rust`] when the project's crate does not compile, with its
+/// As [`compile`]: [`NativeError::Rust`] when one of `crates` does not compile, with its
 /// diagnostics, and [`NativeError::Toolchain`] otherwise.
 pub(super) fn check(
     toolchain: &Toolchain,
     source: &str,
     target: Target,
     work: &Path,
-    project: &ProjectCrate,
+    crates: Crates<'_>,
 ) -> Result<Vec<RustDiagnostic>, NativeError> {
-    let package = write_package(toolchain, source, target, work, project)?;
+    let package = write_package(toolchain, source, target, work, crates)?;
     let graph = check_graph(&package, toolchain, target)?;
     let cargo = &package.cargo;
     let flags = rust_flags(&package, toolchain, target);
@@ -555,7 +681,7 @@ pub(super) fn check(
     let result = command
         .output()
         .map_err(|error| NativeError::Toolchain(format!("{}: {error}", cargo.display())))?;
-    let messages = rust_messages::read(&result.stdout, &package.project.label);
+    let messages = rust_messages::read(&result.stdout, &package.crates);
     if !result.status.success() {
         return Err(failure(messages, &result.stderr));
     }
@@ -615,21 +741,14 @@ fn check_graph(
     target: Target,
 ) -> Result<Graph, NativeError> {
     let metadata = metadata(package, toolchain, target)?;
-    let project = &package.project;
-    // The metadata names every manifest by the file system's own path.
-    let crate_folder =
-        std::fs::canonicalize(&project.folder).unwrap_or_else(|_| project.folder.clone());
-    let errors = super::crate_graph::check(
-        &metadata,
-        &package.sdk,
-        toolchain.vendor.as_deref(),
-        &crate_folder,
-        project.bindings.as_deref(),
-    );
+    let folders: Vec<&Path> = package.crates.iter().map(|krate| &*krate.folder).collect();
+    let bindings = package.bindings.as_deref();
+    let vendor = toolchain.vendor.as_deref();
+    let errors = super::crate_graph::check(&metadata, &package.sdk, vendor, &folders, bindings);
     if !errors.is_empty() {
         return Err(NativeError::Compile(errors.join("\n")));
     }
-    let listed = super::crate_graph::audited(&metadata, &crate_folder, project.bindings.as_deref());
+    let listed = super::crate_graph::audited(&metadata, package.project(), bindings);
     let lock_path = package.work.join("Cargo.lock");
     let lock = std::fs::read_to_string(&lock_path)
         .map_err(|error| NativeError::Toolchain(format!("{}: {error}", lock_path.display())))?;
@@ -647,7 +766,7 @@ fn check_compiled(
     let errors = super::crate_graph::check_compiled(
         &graph.metadata,
         &package.sdk,
-        package.project.bindings.as_deref(),
+        package.bindings.as_deref(),
         &messages.compiled,
     );
     if errors.is_empty() {
@@ -656,7 +775,7 @@ fn check_compiled(
     Err(NativeError::Compile(errors.join("\n")))
 }
 
-/// The crates of the scan crate graph of `project` for `target` that an advisory of the RustSec
+/// The crates of the scan crate graph of `crates` for `target` that an advisory of the RustSec
 /// database can name (specification 48 RU-79), each with its name and version: from cargo's
 /// metadata of the build's package, which is written into `work` as the build writes it, with an
 /// empty generated crate.
@@ -669,15 +788,12 @@ pub(super) fn graph_crates(
     toolchain: &Toolchain,
     target: Target,
     work: &Path,
-    project: &ProjectCrate,
+    crates: Crates<'_>,
 ) -> Result<Vec<(String, String)>, NativeError> {
-    let package = write_package(toolchain, "", target, work, project)?;
+    let package = write_package(toolchain, "", target, work, crates)?;
     let metadata = metadata(&package, toolchain, target)?;
-    let project = &package.project;
-    let crate_folder =
-        std::fs::canonicalize(&project.folder).unwrap_or_else(|_| project.folder.clone());
     let mut crates: Vec<(String, String)> =
-        super::crate_graph::audited(&metadata, &crate_folder, project.bindings.as_deref())
+        super::crate_graph::audited(&metadata, package.project(), package.bindings.as_deref())
             .into_iter()
             .map(|entry| (entry.name, entry.version))
             .collect();
@@ -699,9 +815,9 @@ fn metadata(
         .map_err(|error| NativeError::Toolchain(format!("{}: {error}", package.cargo.display())))?;
     if !output.status.success() {
         let report = String::from_utf8_lossy(&output.stderr);
+        let folder = package.crates.first().map_or(".", |krate| &krate.label);
         return Err(NativeError::Toolchain(cargo_config::missing_crate(
-            &report,
-            &package.project.label,
+            &report, folder,
         )));
     }
     serde_json::from_slice(&output.stdout)

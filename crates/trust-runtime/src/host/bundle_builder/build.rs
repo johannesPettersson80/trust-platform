@@ -120,6 +120,8 @@ pub fn build_program_image(
             "init": figure.init,
         },
         "crates": crates_json(&built.crates),
+        "library_area": built.library_area,
+        "block_families": families_json(&built.families),
     });
     fs::write(
         build_folder.join("build.json"),
@@ -166,6 +168,27 @@ fn crates_json(crates: &[trust_runtime_core::deployment::RustCrate]) -> serde_js
                 "version": entry.version.as_str(),
                 "source": entry.source.name(),
                 "checksum": (!filled.is_empty()).then(|| hex::encode(filled)),
+            })
+        })
+        .collect()
+}
+
+/// The block families of the image as `build.json` lists them (specification 11 §6.8.1d): each with
+/// its library, its name, how many of its blocks the program has, and the longest that one call of each
+/// of its parts may take, in nanoseconds.
+fn families_json(families: &[crate::native::BuiltFamily]) -> serde_json::Value {
+    families
+        .iter()
+        .map(|family| {
+            serde_json::json!({
+                "library": family.library,
+                "name": family.name,
+                "instances": family.instances,
+                "budget_ns": {
+                    "exchange": family.exchange_ns,
+                    "operation": family.operation_ns,
+                    "lifecycle": family.lifecycle_ns,
+                },
             })
         })
         .collect()
@@ -306,6 +329,17 @@ pub fn dependency_roots(bundle_root: &Path) -> anyhow::Result<Vec<PathBuf>> {
         .into_iter()
         .map(|dependency| dependency.path)
         .collect())
+}
+
+/// The libraries of the project in `bundle_root`, each once, as a build resolves them; none without a
+/// manifest.
+pub fn libraries(bundle_root: &Path) -> anyhow::Result<Vec<Library>> {
+    let resolved = resolve_local_dependencies(bundle_root)?;
+    let libraries = resolved.into_iter().map(|dependency| Library {
+        name: dependency.name,
+        folder: dependency.path,
+    });
+    Ok(libraries.collect())
 }
 
 /// The project's source files as [`collect_project_source_files`] finds them, each labelled by its

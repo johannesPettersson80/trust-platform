@@ -3,7 +3,10 @@
 //! `tests/native_rust_module_rules.rs`'s.
 
 use super::super::call_graph::{CallGraph, Function};
-use super::{is_inexact_math, refusals, rust_cycles, target_math, wasm_changing_static};
+use super::super::library_crates::LibraryCrate;
+use super::{
+    check, is_inexact_math, refusals, rust_cycles, target_math, wasm_changing_static, RustCode,
+};
 
 /// A graph of the functions `names`, at consecutive addresses, with the calls `edges`.
 fn graph(names: &[(&str, &str)], edges: &[(usize, usize)]) -> CallGraph {
@@ -93,8 +96,8 @@ fn a_recursion_through_a_pointer_is_named_with_its_calls() {
     // RU-18: `rule` calls `apply`, which calls through a pointer what may be `rule`; `apply` also
     // reaches `leaf` that way, which is no part of the cycle, as `rule` and `other` do. The refusal names
     // the cycle's functions and `apply`, whose call it is, and says what a call through a pointer
-    // counts as. Catches a refusal that leaves the user to look for a call that names no function,
-    // or that blames a function outside the cycle.
+    // counts as. Every function is named with its library (RU-45). Catches a refusal that leaves the user
+    // to look for a call that names no function, or that blames a function outside the cycle.
     let mut graph = graph(
         &[
             ("a", "rules::apply"),
@@ -106,12 +109,13 @@ fn a_recursion_through_a_pointer_is_named_with_its_calls() {
     );
     graph.through_pointers = vec![(0, 1), (0, 2), (1, 2), (3, 2)];
     assert_eq!(
-        refusals(Vec::new(), &graph),
+        refusals(Vec::new(), &graph, |name| format!("{name} of the library Press")),
         [
-            "rules::apply, rules::rule call each other: a Rust POU's code calls nothing that calls \
-             it again (specification 48 RU-18). A call through a function pointer, here in \
-             rules::apply, counts as a call of every function of its types: name the function that \
-             is meant by a `match` or a generic parameter"
+            "rules::apply of the library Press, rules::rule of the library Press call each other: a \
+             program's Rust code calls nothing that calls it again (specification 48 RU-18). A call \
+             through a function pointer, here in rules::apply of the library Press, counts as a call of \
+             every function of its types: name the function that is meant by a `match` or a generic \
+             parameter"
         ]
     );
 }
@@ -167,5 +171,63 @@ fn a_webassembly_modules_writable_segments_name_their_statics() {
         ".rodata..Lanon.1".to_string(),
     ] {
         assert_eq!(wasm_changing_static(&segment), None, "{segment}");
+    }
+}
+
+#[test]
+fn a_refusal_names_the_library_whose_code_breaks_a_rule() {
+    // RU-13, RU-17, RU-18 and RU-45: a function or a `static` of a library's crate, whose name in
+    // Rust is `tally_native`, is named with the library, also when its path begins in a type of the
+    // crate; one of the project's crate `rules` is not, whatever its own names are. Catches a refusal
+    // that leaves the user to guess whose code it is, and one that blames the library for the
+    // project's code.
+    let libraries = [LibraryCrate {
+        library: "Tally".into(),
+        folder: "libraries/tally/native".into(),
+        label: "libraries/tally/native".into(),
+        project: "".into(),
+        sources: "libraries/tally/src".into(),
+        package: "tally-native".into(),
+        name: "tally_native".into(),
+        families: Vec::new(),
+    }];
+    let rust = RustCode {
+        project: None,
+        libraries: &libraries,
+        families: &[],
+    };
+    let statics = [
+        "<tally_native::Counters as trust_plc::family::Family>::exchange::CALLS",
+        "rules::tally_native::CALLS",
+        "rules_tally_native::CALLS",
+        "tally_native_rules::CALLS",
+    ];
+    let statics = statics.map(|name| (name.to_string(), ".bss".to_string()));
+    let calls = graph(
+        &[
+            ("fib", "tally_native::fib"),
+            ("own", "rules::own"),
+            ("sin", "sin"),
+        ],
+        &[(0, 0), (1, 1), (0, 2), (1, 2)],
+    );
+    let refused = check(statics.to_vec(), &calls, rust)
+        .expect_err("the module breaks the rules")
+        .to_string();
+    let lines: Vec<&str> = refused.lines().skip(1).collect();
+    let begins = [
+        "  - the `static` <tally_native::Counters as trust_plc::family::Family>::exchange::CALLS of \
+         the library Tally changes (it lies in .bss)",
+        "  - the `static` rules::tally_native::CALLS changes",
+        "  - the `static` rules_tally_native::CALLS changes",
+        "  - the `static` tally_native_rules::CALLS changes",
+        "  - tally_native::fib of the library Tally calls itself",
+        "  - rules::own calls itself",
+        "  - tally_native::fib of the library Tally calls the target's `sin`",
+        "  - rules::own calls the target's `sin`",
+    ];
+    assert_eq!(lines.len(), begins.len(), "{refused}");
+    for (line, begin) in lines.iter().zip(begins) {
+        assert!(line.starts_with(begin), "{line}\n{begin}");
     }
 }

@@ -7428,13 +7428,14 @@ The command validates required `runtime.toml` and `io.toml` files plus optional
 `simulation.toml`, `ads.toml` and `opcua_client.toml` files, inspects the complete source and local
 dependency layout, and checks valid layouts with the build's front end and its
 generator for this computer's CPU (specification 44 §4.1), without the toolchain
-for a project without a Rust crate. A project whose Rust crate declares Rust
-POUs (specification 48 §9.1) is checked as the build checks it: the crate's own
-rules, its committed declarations (RU-24) and its scan crate graph; its
-Structured Text generated with the crate; and the crate with the generated
+for a project without Rust code. A project whose Rust crate declares Rust
+POUs (specification 48 §9.1), or that selects a library with a crate (specification 48
+RU-90), is checked as the build checks it: the crates' own
+rules, the project's committed declarations (RU-24) and the scan crate graph; the
+Structured Text generated with the crates; and the crates with the generated
 module by the toolchain's `cargo check`, offline, in the build's work folder
 (`build/native/<triple>/`), where cargo keeps what it checked as the build keeps
-what it compiled. The crate's errors and warnings are issues as the build
+what it compiled. The errors of the crates and the warnings of the project's own are issues as the build
 reports them (section 6.8.1d; specification 48 RU-44), and a warning leaves the
 check passed. A `simulation.toml` is read as the bundle's load reads it when the runtime starts, in
 any mode and whatever its `enabled` says (specification 46): a plant whose command source or
@@ -7446,7 +7447,7 @@ each path checked as the build checks it: the check writes the program's areas, 
 as the image's tables, without a module and without the toolchain, and resolves each path against
 them, so that a path no write may reach fails the check with the build's words (specification 44
 §5.14) instead of the project's start. Without the toolchain, or with one that has no cargo and SDK
-sources, a project with a crate fails the check with one issue that says so,
+sources, a project with a crate of its own or of a library fails the check with one issue that says so,
 with the code `toolchain`, as it fails the build (checklist G208, 18 November
 2026: before, the check generated the program without the crate and refused
 every Rust POU). Independent configuration and compile findings are accumulated
@@ -7530,8 +7531,14 @@ names, the `target` triple, `debug`, the `image` path and `image_bytes`, the
 image's crate table (specification 44 §5.12; specification 48 RU-79) in its
 order, each with its `name`, `version`, `source` (`registry`, `path` or `git`)
 and `checksum` (the registry archive's SHA-256 or the git commit in lowercase
-hexadecimal, null for a path crate), an empty list for a project without a
-Rust crate; `source_count` equals the number of reported source paths. `--ci` and `--json` print the same object with
+hexadecimal, null for a path crate), an empty list for a program without Rust
+code; then `library_area`, the bytes of the library area (specification 44
+§10.4), 0 without library code; and `block_families`, the block families that
+the image holds in the order in which the kernel runs them (specification 44
+§8.11), each with its `library`, its `name`, its number of `instances` and its
+budgets in nanoseconds, `budget_ns` with `exchange`, `operation` and `lifecycle`
+(specification 48 RU-96), an empty list without library code;
+`source_count` equals the number of reported source paths. `--ci` and `--json` print the same object with
 the `warnings` count and the `issues`: first one per call of a socket block whose literal address
 the project's `runtime.toml` does not allow (specification 49 §8 item 5), with the code `sockets`,
 the `severity` `warning`, the cause as its `message`, the source's `file`, and the call's `line`,

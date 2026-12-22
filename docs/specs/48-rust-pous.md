@@ -57,7 +57,10 @@
   0.25, 22 December 2026: what the attributes of a block family take and refuse, exactly (RU-93 to
   RU-95), under the same delegation. 0.26, 22 December 2026: a changing `static` of a WebAssembly
   module is read from the linker's map, so that a project with several constant tables in Rust
-  builds for that target too (RU-45).
+  builds for that target too (RU-45). 0.27, 22 December 2026: what the build refuses in a library's
+  crate and in how its families belong together (RU-90, RU-93), that no crate uses what the SDK
+  keeps for generated code (RU-20), that a refusal of library code names the library (RU-45), and
+  where the build lists the budgets of library code (RU-96), under the same delegation.
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -296,7 +299,8 @@ example that needs a running runtime or service is compiled and not run (`no_run
 **RU-90. A library's crate.** A library carries its code as a Cargo crate in its own folder, which
 its `trust-lsp.toml` names, relative to the library's root, as `[native] crate = "<folder>"`
 (specification 52 RC-20). The crate is part of the library: it is versioned, copied and pinned with
-the library's Structured Text (specification 14, "Dependency graph, trust, and lock integrity").
+the library's Structured Text (specification 14, "Dependency graph, trust, and lock integrity"). So
+the build refuses a folder outside the library's, and one without a `Cargo.toml`.
 - **Which crates the build compiles:** the crate of every library the project selects, the libraries
   its `[dependencies]` name and the libraries they depend on, whether or not the project has a crate
   of its own. A library without `[native]` has no Rust.
@@ -307,11 +311,13 @@ the library's Structured Text (specification 14, "Dependency graph, trust, and l
   The build refuses a crate that breaks one of these, naming the library, the crate and the rule,
   and for `trust-plc` the version it has.
 - **What it holds:** the block families of the library (specification 44 §8.11), declared as §4.5
-  says, which generated layer 3 calls (RU-42). It calls no Structured Text, and it is no Rust POU. RU-09 holds for its
-  dependencies.
+  says, which generated layer 3 calls (RU-42). It calls no Structured Text, and it is no Rust POU:
+  the build refuses a Rust POU, or a type declared for Structured Text, in a library's crate, and a
+  block family in a project's. RU-09 holds for its dependencies.
 - **The order:** the project's dependencies list the libraries (specification 44 NX-23) in the order
   of their names in lower case, compared byte by byte, each library once, whether the project names
-  it or another library depends on it.
+  it or another library depends on it. Two libraries with crates whose names differ in case alone
+  have no order, and the build refuses them.
 
 **RU-91. Sources.** A build needs no network for a library's crate (RU-75). Its folder holds,
 beside the crate's `Cargo.toml`, the crate's `Cargo.lock` and, in `vendor/`, the sources of every
@@ -428,7 +434,8 @@ impl Family for Sockets {
   - `max_instances`: the most instances it serves, when it has a limit, such as Comm's 1,000; the
     build refuses a program with more, naming the family, the count and the limit (NX-24);
   - `#[kinds]`: 1 to 64 distinct kinds, each the qualified name of a function block type that the
-    library's Structured Text declares. A kind's number is its place in this list (NX-24), whether
+    library's own Structured Text declares; the build refuses one that the project or another library
+    declares, and names its file. A kind's number is its place in this list (NX-24), whether
     the program has an instance of it or not. No kind derives from another kind of any family, and
     no two families claim one kind (NX-34);
   - `#[needs]`: each system family its code calls and the oldest version of it that the code
@@ -441,7 +448,9 @@ impl Family for Sockets {
   for a member it reads, `Out<F, T>`
   for an output or an internal variable it also writes (NX-26), with `F` the family and `T` the Rust
   type of the member's IEC type (§6.2), and `Buf<F>` for an in-out member `ARRAY[*] OF BYTE`, such as
-  Comm's buffers (specification 49 §2 item 5). `Optional<...>` around one of them names a member that
+  Comm's buffers (specification 49 §2 item 5). For a member of an enumeration or a subrange, `T` is
+  the Rust type of its base type, and for an array of several dimensions an array of arrays, the
+  first dimension outermost. `Optional<...>` around one of them names a member that
   only a type derived from the kind has, as SysSocket's blocks have `SockResult` beside Comm's
   members (specification 52 RC-23): the compiler refuses its use before the code has asked whether
   the instance has it (RU-95). The build
@@ -449,20 +458,35 @@ impl Family for Sockets {
   them against the library's Structured Text and the program's types. It refuses, naming the
   family, the kind and the member:
   - a member that the kind does not have, unless it is optional;
-  - an optional member that the kind or a type of the program derived from it has with another
-    type or section;
   - a `T` that is not the member's type;
   - an `Out` that names an input, an in-out member or a constant, or a `Buf` that names anything
     but an in-out `ARRAY[*] OF BYTE`.
 
-  So a library whose code and declarations disagree fails its build, not its run. These constants
+  It checks every kind that a family declares, also one that the program has no instance of. So a
+  library whose code and declarations disagree fails its build, not its run. An optional
+  member that a block has with another type or section is not the library's but the program's own,
+  such as a variable `SockResult : BOOL` in a block that a program derives from Comm's
+  (specification 49 §14 item 2): library code meets that block as one without the member, and the
+  build warns, naming the block and the member. These constants
   are the only way library code names a member. The build finds the number of each of them in every
   type that the program's instances have (specification 44 NX-25) and writes these numbers into
-  generated layer 3, so that no scan searches for a name.
+  generated layer 3, so that no scan searches for a name. A constant that the build has not read
+  would take another member's number, so the compiler proves that there is none: `#[members]` leaves
+  the text of its declaration in the compiled crate, and generated layer 3 compares it with the text
+  of what the build has read. An attribute that is imported under another name, or an `impl` that a
+  macro writes, therefore fails the build.
 - **Its methods:** `exchange`, `renumber`, `operation`, `stop` and `retire`, which the compiler asks
   of every family. `convert` is the one method of a trait of its own, `Converts`, which a family
   implements exactly when it declares `converts_from`: the compiler refuses the one without the
-  other. The build refuses a type with `#[trust_family]` that `families!` does not list.
+  other.
+- **How they belong together:** the generated code names a family's type by its path from the crate's
+  root, which is `pub` as a Rust POU's is (RU-22), and a crate gives a type's name to one family. The
+  build refuses a type with `#[trust_family]` that `families!` does not list or that this path does
+  not reach; a name in the list that no such type has, or that stands there twice; two families of
+  one type name or one `name`; an `impl` with `#[members]` of a family or a kind that the crate
+  does not have, or of a kind whose members another `impl` names; and a kind without such an `impl`.
+  The list is the macro by its path `trust_plc::families!`: a crate, also a project's, may have a
+  macro `families!` of its own.
 
 **RU-94. Its records.** `Family::Shared` and `Family::Instance` derive `State` of `trust-plc`, a
 trait that library code implements only through its derive; `()` is the shared record of a family
@@ -536,7 +560,8 @@ gives the instance back, or none for a number that no instance has.
   call may take on the slowest of the project's targets, as RU-46 asks of a Rust POU; a family
   without them is refused. The build adds the exchange's budget of each family that the program
   instantiates to the Rust work of every task (RU-47), since the exchange point runs in every cycle
-  before the tasks; it reports the others, whose calls run outside the tasks.
+  before the tasks; `build.json` lists them all, also those of the operation and the lifecycle,
+  whose calls run outside the tasks (specification 11 §6.8.1d).
 - **Staging bounds:** `#[stages]` names `largest`, the most bytes of one record the family stages,
   before any rounding (the field of `FAMILIES`), at least 1, and at least 4 when the renumbering
   call stages. The other bounds are in bytes of the queue, each record's length rounded up to 8 and
@@ -578,7 +603,8 @@ program's variables in its instance (`P`, and `R` for its retained ones), a func
 task's stack, exactly as for Structured Text (specification 44 §7.1). A Rust POU keeps no `static`
 that changes (a `static` with interior mutability, a `static mut`), allocates nothing and keeps no
 reference beyond its call. The build refuses a changing `static` in the scan crate graph, naming it
-(§9.4); the heap does not exist (§5.7).
+(§9.4); the heap does not exist (§5.7). The code of a library's block families keeps this rule too:
+its state lies in its records alone (RU-94), in the library area (specification 44 NX-23).
 
 ### 5.2 Faults, never panics
 
@@ -593,7 +619,8 @@ specification 44 §8.6 refuses a module whose code references the panic machiner
 names the Rust function that does (§9.4). Indexing, `unwrap`, `expect`, `/` and `%` on integers,
 `<<` past the width and slicing out of range can panic in Rust; the SDK gives each a form that
 returns the fault instead (`get`, `ok_or(Fault::...)`, §5.3), and the build's message names the
-form to use.
+form to use. Nor does the code of a library, whose faults RU-95 describes: the build refuses its
+panics as a POU's, naming the function and the library.
 
 ### 5.3 Arithmetic
 
@@ -670,7 +697,10 @@ projects (`trust-plc`, `trust-plc-macros`, `trust-service`, `trust-sim`), never 
 are built from (`trust-plc-abi`, `trust-plc-lib`, `trust-plc-mem`, `trust-plc-decl`): their
 functions serve the generated code and trust what it gives them, as the interface crate's `run`
 trusts the kernel's context it is handed. The build refuses such a dependency, naming both crates
-(§9.3).
+(§9.3). For the same reason no crate outside the SDK names what `trust-plc` keeps for the code that
+its macros and the build write, whose names begin with two underscores, such as `__private`: the
+build refuses a crate that is built with the SDK and whose sources hold one of these names, naming
+the place.
 
 A function's name in the linked module begins with the name of its crate's library, by which the
 checks on the module know whose it is (§9.4, specification 44 §8.5). So no crate of the graph outside
@@ -1251,7 +1281,8 @@ are, naming the library too; its warnings are not reported, as a dependency's ar
 ### 9.4 Checks on the linked module
 
 **RU-45.** After the link and before the image, the build checks the module and fails with a message
-that names the Rust function or item when one breaks a rule:
+that names the Rust function or item when one breaks a rule, and the library when it is one of a
+library's crate:
 
 | Check | How | Message names |
 |---|---|---|

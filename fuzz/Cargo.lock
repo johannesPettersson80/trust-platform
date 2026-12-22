@@ -7039,6 +7039,7 @@ dependencies = [
  "rustls-native-certs",
  "rustls-webpki",
  "schemars 1.2.2",
+ "semver",
  "serde",
  "serde_json",
  "serialport",

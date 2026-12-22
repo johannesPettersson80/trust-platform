@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{files_read, in_compiled, keyword_below};
+use super::{files_read, in_compiled, words_below};
 
 /// A new folder with the file `name`, which holds `text`.
 fn file(name: &str, text: &[u8]) -> PathBuf {
@@ -41,6 +41,8 @@ fn each_construct_that_the_compiler_calls_unsafe_is_found() {
         // An attribute that a macro writes from the name that it is given.
         ("name!(no_mangle);\nname! { export_name }\n", vec![(1, "no_mangle"), (2, "export_name")]),
         ("macro_rules! name {\n    ($f:ident) => {\n        #[no_mangle]\n        fn $f() {}\n    };\n}\n", vec![(3, "no_mangle")]),
+        // A crate that the SDK does not serve may have a function `__at`; the machine code beside it counts.
+        ("fn __at() {} core::arch::global_asm!(\"nop\");\n", vec![(1, "global_asm")]),
         // Edition 2024 writes the attribute with the keyword: one place.
         ("#[unsafe(no_mangle)]\npub fn f() {}\n", vec![(1, "unsafe")]),
     ] {
@@ -120,7 +122,7 @@ fn the_folder_is_searched_for_the_keyword_in_the_order_of_the_files() {
     .expect("a.rs");
     std::fs::write(folder.join("template.rs"), "{{ \"unsafe\n").expect("template.rs");
     std::fs::write(folder.join("notes.txt"), "unsafe fn f() {}").expect("notes.txt");
-    let places = keyword_below(folder);
+    let places = words_below(folder);
     let named: Vec<(&Path, usize)> = places
         .iter()
         .map(|place| (place.file.as_path(), place.line))
