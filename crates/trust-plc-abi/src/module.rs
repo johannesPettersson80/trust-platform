@@ -1,15 +1,20 @@
 //! What a module's generated code calls: the start of an entry point, the typed views of its areas,
 //! the statement hook and the faults (specification 44 §6.5, §8.3, §8.4, §13.2).
 
+mod calls;
+
 use core::marker::PhantomData;
 
+pub use calls::{call, call_with_own, lend};
+
 use crate::{
-    Area, Cx, Fault, FaultCode, FaultRecord, Plain, RefValue, StrView, WStrView, AREA_COUNT,
-    INTERFACE_VERSION,
+    Area, Cx, Fault, FaultCode, FaultRecord, Plain, RefValue, StrView, WStrView, AREA_CALL,
+    AREA_COUNT, INTERFACE_VERSION,
 };
 
-/// The generation of every reference a compiled program takes: 1, until an online change gives an
-/// installation a generation of its own (specification 44 §7.3, §12, milestone M3).
+/// The generation of every reference a compiled program takes to a variable in an area: 1, until an
+/// online change gives an installation a generation of its own (specification 44 §7.3, §12,
+/// milestone M3).
 pub const GENERATION: u16 = 1;
 
 /// The areas of one entry call. Their views live as long as the call: the kernel keeps the areas
@@ -53,17 +58,26 @@ impl<'s> Areas<'s> {
         Ok(unsafe { &*area.base.cast::<T>() })
     }
 
-    /// A reference of `kind` to `target`, a variable that lies in one of the areas: the target's
-    /// area, its offset there and its extent, in this program's generation (specification 44
-    /// §7.3).
+    /// A reference of `kind` to `target` (specification 44 §7.3): for a variable that lies in one
+    /// of the areas its area, its offset there and its extent, in this program's generation; for a
+    /// variable of a call that runs, [`AREA_CALL`] and the number of its first byte.
     ///
     /// # Errors
     ///
-    /// [`FaultCode::ReferenceLifetime`] when `target` lies in no area, as a frame variable does, to
-    /// which IEC 61131-3 allows no reference (§6.4.4.10.2).
+    /// [`FaultCode::ReferenceLifetime`] when `target` is neither.
     pub fn refer<T: Plain>(&self, cx: &mut Cx, target: &T, kind: u8) -> Result<RefValue, Fault> {
         let address = core::ptr::from_ref(target).addr();
-        let extent = core::mem::size_of::<T>();
+        self.refer_bytes(cx, address, core::mem::size_of::<T>(), kind)
+    }
+
+    /// A reference of `kind` to the `extent` bytes at `address`, as [`Areas::refer`] takes one.
+    fn refer_bytes(
+        &self,
+        cx: &mut Cx,
+        address: usize,
+        extent: usize,
+        kind: u8,
+    ) -> Result<RefValue, Fault> {
         for (index, area) in self.areas.iter().enumerate() {
             let base = area.base.addr();
             let end = usize::try_from(area.len)
@@ -85,11 +99,12 @@ impl<'s> Areas<'s> {
                 });
             }
         }
-        Err(fault(cx, FaultCode::ReferenceLifetime, 0, 0, 0))
+        calls::refer(cx, address, extent, kind)
+            .ok_or_else(|| fault(cx, FaultCode::ReferenceLifetime, 0, 0, 0))
     }
 
-    /// A reference of kind [`RefValue::TEXT_BYTES`] to the bytes of `text`, a `STRING` that lies in
-    /// one of the areas, from its byte `first`, counted from 0 (specification 44 §7.3;
+    /// A reference of kind [`RefValue::TEXT_BYTES`] to the bytes of `text`, a `STRING` that lies
+    /// where [`Areas::refer`] finds it, from its byte `first`, counted from 0 (specification 44 §7.3;
     /// `docs/IEC_DEVIATIONS.md` DEV-039, DEV-046): it names the whole string, its length and its
     /// bytes, so that a write through it can set the length the bytes give the text
     /// ([`Areas::bytes_written`]).
@@ -97,7 +112,7 @@ impl<'s> Areas<'s> {
     /// # Errors
     ///
     /// [`FaultCode::IndexOutOfBounds`] with `first` and the bounds 0 to the capacity - 1 for a byte
-    /// the string does not hold, [`FaultCode::ReferenceLifetime`] when `text` lies in no area, and
+    /// the string does not hold, [`FaultCode::ReferenceLifetime`] as for [`Areas::refer`], and
     /// [`FaultCode::TypeMismatch`] when its bytes do not follow its length there.
     pub fn refer_text_bytes(
         &self,
@@ -109,7 +124,7 @@ impl<'s> Areas<'s> {
     }
 
     /// A reference of kind [`RefValue::TEXT_UNITS`] to the code units of `text`, a `WSTRING` that
-    /// lies in one of the areas, from its unit `first`, counted from 0 (specification 44 §7.3;
+    /// lies where [`Areas::refer`] finds it, from its unit `first`, counted from 0 (specification 44 §7.3;
     /// `docs/IEC_DEVIATIONS.md` DEV-046), as [`Areas::refer_text_bytes`] takes one to a string's
     /// bytes: it names the whole string, so that a write through it can set the length the units
     /// give the text ([`Areas::bytes_written`]).
@@ -207,7 +222,8 @@ impl<'s> Areas<'s> {
     /// The variable `reference` names, viewed as `T` (specification 44 §7.3): the reference is not
     /// `NULL`, it was taken in this program's generation, it spans exactly a `T` (a pointer, of kind
     /// [`RefValue::POINTER`], spans from its target to the end of its object, a `T` at least), and
-    /// its area holds it, aligned for `T`. A reference of kind
+    /// its area holds it, aligned for `T`; the call that owns a call's variable still runs. A
+    /// reference of kind
     /// [`RefValue::TEXT_BYTES`] names a string's bytes from its byte `position`, as a byte or an
     /// array of bytes the string holds, and one of kind [`RefValue::TEXT_UNITS`] a `WSTRING`'s code
     /// units from its unit `position`, as a `WORD`.
@@ -215,8 +231,8 @@ impl<'s> Areas<'s> {
     /// # Errors
     ///
     /// [`FaultCode::NullReference`] for `NULL`, [`FaultCode::ReferenceLifetime`] for a reference of
-    /// another generation or outside its area, and [`FaultCode::TypeMismatch`] for a target that is
-    /// no `T`.
+    /// another generation, outside its area or to a variable of a call that has ended, and
+    /// [`FaultCode::TypeMismatch`] for a target that is no `T`.
     pub fn deref<T: Plain>(&self, cx: &mut Cx, reference: &RefValue) -> Result<&'s T, Fault> {
         current(cx, reference)?;
         if let Some(unit) = text_unit(reference.kind) {
@@ -244,13 +260,12 @@ impl<'s> Areas<'s> {
         self.at(cx, reference)
     }
 
-    /// A reference of `kind` to `elements`, the elements of an array that lie in one of the areas,
-    /// as [`Areas::refer`] takes one to a variable: their area, the offset of the first and the
-    /// bytes of them all.
+    /// A reference of `kind` to `elements`, the elements of an array, as [`Areas::refer`] takes one
+    /// to a variable: from the first of them, spanning the bytes of them all.
     ///
     /// # Errors
     ///
-    /// [`FaultCode::ReferenceLifetime`] when the elements lie in no area.
+    /// As [`Areas::refer`].
     pub fn refer_elements<T: Plain>(
         &self,
         cx: &mut Cx,
@@ -258,29 +273,7 @@ impl<'s> Areas<'s> {
         kind: u8,
     ) -> Result<RefValue, Fault> {
         let address = elements.as_ptr().addr();
-        let extent = core::mem::size_of_val(elements);
-        for (index, area) in self.areas.iter().enumerate() {
-            let base = area.base.addr();
-            let end = usize::try_from(area.len)
-                .ok()
-                .and_then(|len| base.checked_add(len));
-            let inside = address >= base
-                && address
-                    .checked_add(extent)
-                    .zip(end)
-                    .is_some_and(|(target_end, end)| target_end <= end);
-            if inside {
-                return Ok(RefValue {
-                    area: u8::try_from(index + 1).unwrap_or(u8::MAX),
-                    kind,
-                    generation: GENERATION,
-                    offset: u32::try_from(address - base).unwrap_or(u32::MAX),
-                    extent: u32::try_from(extent).unwrap_or(u32::MAX),
-                    position: 0,
-                });
-            }
-        }
-        Err(fault(cx, FaultCode::ReferenceLifetime, 0, 0, 0))
+        self.refer_bytes(cx, address, core::mem::size_of_val(elements), kind)
     }
 
     /// The array `reference` names, its elements viewed as `T` with the bounds the reference holds
@@ -330,9 +323,8 @@ impl<'s> Areas<'s> {
     ///
     /// # Errors
     ///
-    /// [`FaultCode::NullReference`] for `NULL`, [`FaultCode::ReferenceLifetime`] for a reference of
-    /// another generation or outside its area, and [`FaultCode::TypeMismatch`] for a reference that
-    /// names no instance.
+    /// [`FaultCode::NullReference`] for `NULL`, [`FaultCode::ReferenceLifetime`] as for
+    /// [`Areas::deref`], and [`FaultCode::TypeMismatch`] for a reference that names no instance.
     pub fn class_of(&self, cx: &mut Cx, reference: &RefValue) -> Result<u32, Fault> {
         current(cx, reference)?;
         if reference.kind != RefValue::INSTANCE {
@@ -375,8 +367,8 @@ impl<'s> Areas<'s> {
         self.at(cx, reference)
     }
 
-    /// The `count` values of type `T` from the area and offset of `reference`, which [`current`]
-    /// has checked: inside the area and aligned for `T`.
+    /// The `count` values of type `T` from the place that `reference` names, which [`current`] has
+    /// checked: inside its area or its call's variables, and aligned for `T`.
     #[allow(unsafe_code)]
     fn elements<T: Plain>(
         &self,
@@ -386,15 +378,17 @@ impl<'s> Areas<'s> {
     ) -> Result<&'s [T], Fault> {
         let size = core::mem::size_of::<T>().saturating_mul(count);
         let target = self.target::<T>(cx, reference, size)?;
-        // SAFETY: `target` and the `count` values' bytes after it lie inside an area the kernel
-        // owns and keeps in place for the whole entry call (`'s` cannot outlive it), the pointer is
-        // aligned for `T`, and `T: Plain` makes every bit pattern a value of `T` that changes only
-        // through cells, as for `view`.
+        // SAFETY: `target` is aligned for `T`, and `T: Plain` makes every bit pattern a value of
+        // `T` that changes only through cells, as for `view`. The `count` values from it lie
+        // inside an area, which the kernel owns and keeps in place for the whole entry call (`'s`
+        // cannot outlive it), or inside the variables of a call that runs, or a value that a Rust
+        // POU lends to one: those are cells of a `Plain` value on the stack of a function that
+        // waits for the code running now. That code uses the view in the statement that reached
+        // it, and no function of a module gives a view back to its caller.
         Ok(unsafe { core::slice::from_raw_parts(target.cast::<T>(), count) })
     }
 
-    /// The `T` at the area and offset of `reference`, which [`current`] has checked: inside the
-    /// area and aligned for `T`.
+    /// The `T` at the place that `reference` names, as [`Areas::elements`] finds it.
     #[allow(unsafe_code)]
     fn at<T: Plain>(&self, cx: &mut Cx, reference: &RefValue) -> Result<&'s T, Fault> {
         let target = self.target::<T>(cx, reference, core::mem::size_of::<T>())?;
@@ -402,18 +396,23 @@ impl<'s> Areas<'s> {
         Ok(unsafe { &*target.cast::<T>() })
     }
 
-    /// The address of the area and offset of `reference`, with `size` bytes from there inside the
-    /// area, aligned for `T`.
+    /// The address that `reference` names, by its area and offset or by its number among the calls
+    /// that run, with `size` bytes from there inside the area or the call's variables, aligned for
+    /// `T`.
     fn target<T>(&self, cx: &mut Cx, reference: &RefValue, size: usize) -> Result<*mut u8, Fault> {
-        let area = usize::from(reference.area)
-            .checked_sub(1)
-            .and_then(|index| self.areas.get(index));
-        let offset = usize::try_from(reference.offset).ok();
-        let target = area.zip(offset).and_then(|(area, offset)| {
-            let len = usize::try_from(area.len).ok()?;
-            (!area.base.is_null() && offset.checked_add(size)? <= len)
-                .then(|| area.base.wrapping_add(offset))
-        });
+        let target = if reference.area == AREA_CALL {
+            calls::target(cx, reference, size)
+        } else {
+            let area = usize::from(reference.area)
+                .checked_sub(1)
+                .and_then(|index| self.areas.get(index));
+            let offset = usize::try_from(reference.offset).ok();
+            area.zip(offset).and_then(|(area, offset)| {
+                let len = usize::try_from(area.len).ok()?;
+                (!area.base.is_null() && offset.checked_add(size)? <= len)
+                    .then(|| area.base.wrapping_add(offset))
+            })
+        };
         let Some(target) = target else {
             return Err(fault(
                 cx,
@@ -480,12 +479,13 @@ fn text_elements<T>(cx: &mut Cx, reference: &RefValue, unit: u8) -> Result<RefVa
 }
 
 /// Checks that `reference` names something of this program's generation: it is not `NULL`, and it
-/// was taken in [`GENERATION`] (specification 44 §7.3).
+/// was taken in [`GENERATION`], unless it names a call's own variable, whose number the generation
+/// is a part of (specification 44 §7.3).
 fn current(cx: &mut Cx, reference: &RefValue) -> Result<(), Fault> {
     if reference.kind == RefValue::NULL {
         return Err(fault(cx, FaultCode::NullReference, 0, 0, 0));
     }
-    if reference.generation != GENERATION {
+    if reference.area != AREA_CALL && reference.generation != GENERATION {
         return Err(fault(
             cx,
             FaultCode::ReferenceLifetime,

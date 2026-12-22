@@ -63,6 +63,20 @@ fn an_area_whose_variables_keep_no_value_is_out_of_reach() {
     }
 }
 
+/// A reference to a call's own variable, area 8, holds a number in place of its generation and
+/// offset (specification 44 §7.3), and the variable keeps no value between the scans whatever that
+/// number is. Catches such a buffer reported as one that another program's reference names.
+#[test]
+fn a_calls_own_variable_keeps_no_value_whatever_its_number() {
+    for upper in [0, 1, 2, u16::MAX] {
+        assert_eq!(
+            buffer(&member(8, 1, 40, 10, upper), |_| true),
+            Err(OutOfReach::AreaKeepsNothing),
+            "the number's upper 16 bits are {upper}"
+        );
+    }
+}
+
 /// Catches a reference that another installation of the program took, which may name another
 /// variable now (specification 44 §7.3).
 #[test]

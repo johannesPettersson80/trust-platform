@@ -113,14 +113,18 @@ pub fn enter(raw: &trust_plc_abi::Cx) -> Cx {
     Cx::of(raw.clone())
 }
 
-/// Ends the call's context `cx`: takes back into `kernel` the record of the fault the call returns
-/// and the statement budget the Structured Text it called spent (RU-38), the only parts of the
-/// kernel's context its call changes, and gives the POU's `ENO` (RU-30).
+/// Ends the call's context `cx`: takes back into `kernel` the record of the fault the call returns,
+/// the statement budget the Structured Text it called spent (RU-38) and the numbers that the calls of
+/// that Structured Text gave their variables (specification 44 §7.3), the only parts of the kernel's
+/// context its call changes, and gives the POU's `ENO` (RU-30). A POU can put another context in the
+/// place of its own, such as one that its unit tests use; so the budget never grows and the count of
+/// the numbers never goes back.
 #[inline]
 #[must_use]
 pub fn leave(cx: Cx, kernel: &mut trust_plc_abi::Cx) -> bool {
     let Cx { raw: called, eno } = cx;
     kernel.fault = called.fault;
     kernel.budget = kernel.budget.min(called.budget);
+    kernel.next_number = kernel.next_number.max(called.next_number);
     eno
 }

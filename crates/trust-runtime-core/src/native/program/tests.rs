@@ -5,10 +5,11 @@
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::Cell;
+use core::ptr::null;
 
 use trust_plc_abi::kernel::{Entry, WITHOUT_DEBUGGER};
-use trust_plc_abi::module::{enter, fault, leave, run};
-use trust_plc_abi::{Cx, Fault, FaultCode, AREA_INSTANCES};
+use trust_plc_abi::module::{call_with_own, enter, fault, leave, run};
+use trust_plc_abi::{Cx, Fault, FaultCode, RefValue, AREA_INSTANCES};
 
 use super::*;
 use crate::native::image::{
@@ -422,6 +423,67 @@ fn a_scan_runs_the_due_tasks_and_publishes_the_bound_outputs() {
     assert_eq!(scan(&mut program, 20), (7, 0b10));
     assert_eq!(scan(&mut program, 25), (7, 0b10));
     assert_eq!(scan(&mut program, 30), (8, 0));
+}
+
+// A call with one `DINT` of its own that something refers to: byte 2 is the number of its first byte.
+entry!(numbering, |cx, areas| {
+    let view: &[Cell<u8>; 8] = areas.view(cx, AREA_INSTANCES)?;
+    let own = Cell::new(0i32);
+    call_with_own(cx, 0, null(), &own, |cx| {
+        let reference = areas.refer(cx, &own, RefValue::VARIABLE)?;
+        view[2].set(u8::try_from(reference.offset).unwrap_or(u8::MAX));
+        Ok(())
+    })
+});
+
+/// A module whose entries, its cold-start initialization too, are all [`numbering`].
+struct Numbering;
+
+impl ModuleCode for Numbering {
+    fn entry(&self, _offset: u32) -> Option<Entry> {
+        Some(Entry::from_fn(numbering))
+    }
+}
+
+/// The numbers of the calls' own variables go on through a program's restarts and into the program
+/// of an online change, whose initialization takes numbers before its first scan (specification 44
+/// §7.3): each call has 4 bytes, so it takes 5 numbers and the calls start at 0, 5, 10 and so on.
+/// Catches a count that starts again at a restart or in the new program, or that the new program
+/// gets after its initialization: a pointer that a variable marked `noinit`, or an instance's
+/// `FB_init`, kept from an ended call would then name a variable of a later one.
+#[test]
+fn the_numbers_of_calls_go_on_over_restarts_and_an_online_change() {
+    let device = device();
+    let bytes = image(0, 100, 50, device.target);
+    let program = || {
+        let image = admit(&bytes, &device).unwrap();
+        NativeProgram::new(image, Numbering, &device, &WITHOUT_DEBUGGER).unwrap()
+    };
+    let number = |program: &NativeProgram<'_, Numbering>| {
+        let mut byte = [0u8; 1];
+        program.read(AREA_INSTANCES, 2, &mut byte);
+        byte[0]
+    };
+    let at = |ms: i64| Duration::from_nanos(ms * MS);
+    let mut running = program();
+    running.cold_start(at(0)).unwrap();
+    assert_eq!(number(&running), 0, "the initialization");
+    running.scan(at(10), &mut NoHooks).unwrap();
+    assert_eq!(number(&running), 5, "the first scan");
+    running.cold_start(at(10)).unwrap();
+    assert_eq!(number(&running), 10, "the initialization of a cold restart");
+    // The image has no warm-start initialization.
+    running.warm_start(at(10)).unwrap();
+    running.scan(at(20), &mut NoHooks).unwrap();
+    assert_eq!(number(&running), 15, "the scan after a warm restart");
+    let mut changed = program();
+    changed.change_from(&mut running, at(20)).unwrap();
+    changed.scan(at(30), &mut NoHooks).unwrap();
+    assert_eq!(
+        number(&changed),
+        25,
+        "20 was the changed program's initialization"
+    );
 }
 
 /// A safe-state write of an address past the program's one output byte grows the output image

@@ -41,8 +41,10 @@ pub use strings::{Str, StrView, WStr, WStrView};
 /// interval, [`Cx::interval_ns`] (specification 48 RU-16); version 8 the kernel's monotonic clock,
 /// [`KernelApi::clock`], and the records of a debug image's Rust POU calls, [`Cx::rust_times`]
 /// (specification 48 RU-49); version 9 the layout of a reference, whose position says where a
-/// pointer's target lies in its object ([`RefValue::position`], specification 44 §7.3).
-pub const INTERFACE_VERSION: u32 = 9;
+/// pointer's target lies in its object ([`RefValue::position`], specification 44 §7.3); version 10
+/// the numbers of a call's own variables, by which a reference names one ([`Cx::next_number`],
+/// [`AREA_CALL`], specification 44 §7.3).
+pub const INTERFACE_VERSION: u32 = 10;
 
 /// The id of the input area, `%I` (specification 44 §7.1).
 pub const AREA_INPUTS: u8 = 1;
@@ -60,6 +62,9 @@ pub const AREA_INSTANCES: u8 = 6;
 pub const AREA_STACK: u8 = 7;
 /// The number of areas.
 pub const AREA_COUNT: usize = 7;
+/// What a reference to a call's own variable holds in place of an area's id (specification 44
+/// §7.1, §7.3): the id of no area, as the variable lies on the task's stack.
+pub const AREA_CALL: u8 = 8;
 
 /// One area of a program's memory: its first byte and its length (specification 44 §7.1).
 ///
@@ -175,8 +180,10 @@ pub struct Cx {
     pub api: *const KernelApi,
     /// The kernel's own pointer, which only its functions read.
     pub kernel: *mut core::ffi::c_void,
-    /// The innermost call frame of a debug image, which each POU links on entry and unlinks on
-    /// return; null in a release image and outside any POU (specification 44 §13.2).
+    /// The innermost linked call frame, which a call links as it starts and unlinks as it returns:
+    /// every call of a POU in a debug image (specification 44 §13.2), in a release image only a
+    /// call whose own variables something refers to (§7.3); null when none is linked. In a module
+    /// only [`module::call`], [`module::call_with_own`] and [`module::lend`] write it.
     pub frame: *const Frame,
     /// The fault that ended the call, which the module writes before it returns the fault's code.
     pub fault: FaultRecord,
@@ -186,6 +193,12 @@ pub struct Cx {
     pub rust_times: *mut RustTime,
     /// The records at [`Cx::rust_times`].
     pub rust_pous: u32,
+    /// The number that the first byte of the next call's own variables takes, when something refers
+    /// to them (specification 44 §7.3), of which a reference holds the lower 48 bits. The module
+    /// counts it on and never back. The kernel starts it at 0 with the program and keeps it through
+    /// every restart, and the program of an online change goes on from it, so that no reference that
+    /// outlives its call meets its number again before all the others were given.
+    pub next_number: u64,
 }
 
 /// The record of one Rust POU's calls in a debug image (specification 44 §8.2; specification 48
@@ -225,9 +238,10 @@ impl RustTime {
     }
 }
 
-/// One call of a POU in a debug image, linked into [`Cx::frame`] for the length of the call
-/// (specification 44 §8.2, §13.2): the kernel's `stop` reads the chain for the call depth of a
-/// step, the call stack and where each frame's variables lie.
+/// One call of a POU, linked into [`Cx::frame`] for the length of the call (specification 44 §8.2,
+/// §13.2): in a debug image the kernel's `stop` reads the chain for the call depth of a step, the
+/// call stack and where each frame's variables lie. The module links it at the start of a longer
+/// record, whose rest only the module reads (§7.3).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct Frame {
@@ -242,6 +256,9 @@ pub struct Frame {
     /// The instance the POU runs on; null for a function.
     pub instance: *const u8,
 }
+
+#[cfg(test)]
+mod calls_tests;
 
 #[cfg(test)]
 mod tests;
