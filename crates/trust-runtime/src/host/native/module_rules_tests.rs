@@ -135,11 +135,12 @@ fn target_math_is_named_outside_the_program_library() {
 
 #[test]
 fn a_webassembly_modules_writable_segments_name_their_statics() {
-    // RU-13 on the WebAssembly target (specification 44 §4.4): the link keeps each `static` in a
-    // data segment of its own, named after its section and its symbol, so a segment of `.data`,
-    // `.bss`, `.tdata` or `.tbss`, and `.data.rel.ro`, which a CPU's module places in `.data`, is a
-    // `static` that changes, named without its hash; read-only data is none. Catches a check that
-    // lets a zero-initialized `static` (`.bss`) through, or refuses a constant table (`.rodata`).
+    // RU-13 on the WebAssembly target (specification 44 §4.4): the linker's map names each piece of
+    // the module's data after its section and its symbol, so a piece of `.data`, `.bss`, `.tdata` or
+    // `.tbss`, and `.data.rel.ro`, which a CPU's module places in `.data`, is a `static` that
+    // changes, named without its hash; read-only data is none. Catches a check that lets a
+    // zero-initialized `static` (`.bss`) or one in a section of its own name through, or refuses a
+    // constant table (`.rodata`).
     let calls = "_ZN5rules5CALLS17h0123456789abcdefE";
     for (segment, section) in [
         (format!(".bss.{calls}"), ".bss"),
@@ -154,10 +155,12 @@ fn a_webassembly_modules_writable_segments_name_their_statics() {
             "{segment}"
         );
     }
-    assert_eq!(
-        wasm_changing_static(".tdata"),
-        Some((".tdata".to_string(), ".tdata".to_string()))
-    );
+    for whole in [".tdata", ".counters"] {
+        assert_eq!(
+            wasm_changing_static(whole),
+            Some((whole.to_string(), whole.to_string()))
+        );
+    }
     for segment in [
         format!(".rodata.{calls}"),
         ".rodata".to_string(),

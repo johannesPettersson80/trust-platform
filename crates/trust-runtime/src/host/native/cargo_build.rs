@@ -342,6 +342,9 @@ pub(super) struct Compiled {
     /// The module's calls through pointers, for a project with a crate: the generated code of
     /// Structured Text makes none (specification 44 §8.5).
     pub(super) pointer_calls: Option<PointerCalls>,
+    /// The linker's map of a WebAssembly module, which names each `static` with its section
+    /// (specification 48 RU-13); a CPU's module names them itself, and has none here.
+    pub(super) map: String,
     /// The warnings of the project's crate (specification 48 RU-44).
     pub(super) warnings: Vec<RustDiagnostic>,
     /// The crates of the scan crate graph that the image lists (specification 44 §5.12).
@@ -395,6 +398,12 @@ pub(super) fn compile(
         .arg(format!("linker={}", toolchain.linker.display()));
     // The module's link, the same as a project's without a crate (specification 44 §4.4, §4.5).
     link_module(&mut command, target, entries, &script);
+    let map = work.join("module.map");
+    if target == Target::Wasm {
+        command
+            .arg("-C")
+            .arg(format!("link-arg=--Map={}", map.display()));
+    }
     command.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"));
     let result = command
         .output()
@@ -413,14 +422,21 @@ pub(super) fn compile(
         } else {
             "trust_module"
         });
-    let module = std::fs::read(&output)
-        .map_err(|error| NativeError::Toolchain(format!("{}: {error}", output.display())))?;
-    let code = std::fs::read_to_string(&llvm)
-        .map_err(|error| NativeError::Toolchain(format!("{}: {error}", llvm.display())))?;
+    let read = |file: &Path| {
+        std::fs::read(file)
+            .map_err(|error| NativeError::Toolchain(format!("{}: {error}", file.display())))
+    };
+    let text = |file: &Path| read(file).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let map = if target == Target::Wasm {
+        text(&map)?
+    } else {
+        String::new()
+    };
     Ok(Compiled {
-        elf: module,
+        elf: read(&output)?,
         remarks: messages.text,
-        pointer_calls: Some(pointer_calls::read(&code, target)?),
+        pointer_calls: Some(pointer_calls::read(&text(&llvm)?, target)?),
+        map,
         warnings: messages.diagnostics,
         crates: graph.crates,
     })

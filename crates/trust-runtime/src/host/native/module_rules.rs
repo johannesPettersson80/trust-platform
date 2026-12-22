@@ -3,7 +3,7 @@
 //! function of the target's library whose results differ from device to device (RU-17). Each
 //! refusal names the `static` or the functions; the panic machinery has its own check
 //! (`panics`). A CPU's module is an ELF file, whose symbols name the statics; a WebAssembly
-//! module names them by its data segments (`wasm`), and the call graph is read from either.
+//! module's are named by the linker's map (`wasm`), and the call graph is read from either.
 
 use object::{Object, ObjectSection, ObjectSymbol};
 
@@ -116,10 +116,13 @@ pub(super) fn check(
     Ok(())
 }
 
-/// The `static` and the section of a WebAssembly data segment named `segment`, when it is a
-/// writable one: the build links each `static` into a segment of its own, named after its section
-/// and its symbol (`.bss._ZN…E`), and places `.data.rel.ro` in `.data` as a CPU's module does.
-pub(super) fn wasm_changing_static(segment: &str) -> Option<(String, String)> {
+/// The `static` and the section of the piece `piece` of a WebAssembly module's data, named after
+/// its section and its symbol (`.bss._ZN…E`), unless it is read-only. `.data.rel.ro` lies in
+/// `.data`, as in a CPU's module.
+pub(super) fn wasm_changing_static(piece: &str) -> Option<(String, String)> {
+    if piece == ".rodata" || piece.starts_with(".rodata.") {
+        return None;
+    }
     let (section, symbol) = [
         (".data.rel.ro.", ".data"),
         (".data.", ".data"),
@@ -128,8 +131,8 @@ pub(super) fn wasm_changing_static(segment: &str) -> Option<(String, String)> {
         (".tbss.", ".tbss"),
     ]
     .into_iter()
-    .find_map(|(prefix, section)| Some((section, segment.strip_prefix(prefix)?)))
-    .or_else(|| WRITABLE.contains(&segment).then_some((segment, segment)))?;
+    .find_map(|(prefix, section)| Some((section, piece.strip_prefix(prefix)?)))
+    .unwrap_or((piece, piece));
     Some((demangled(symbol), section.to_string()))
 }
 

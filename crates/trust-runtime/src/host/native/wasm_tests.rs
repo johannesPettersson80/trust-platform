@@ -2,7 +2,7 @@
 //! WebAssembly host's runtime checks it by before the host binds it. The modules are assembled
 //! here from the WebAssembly binary format, independent of the toolchain.
 
-use super::linked;
+use super::{data_pieces, linked};
 
 fn section(id: u8, payload: &[u8]) -> Vec<u8> {
     let mut section = vec![id, u8::try_from(payload.len()).unwrap()];
@@ -97,5 +97,41 @@ fn a_module_the_hosts_runtime_would_refuse_does_not_build() {
         refused,
         "the compiled module: a WebAssembly host would refuse the program: the module has a start \
          function, or a memory or table of its own"
+    );
+}
+
+#[test]
+fn the_linkers_map_names_each_piece_of_the_modules_data() {
+    // Specification 44 §4.4 and 48 RU-13: a module of a function, a constant table and a `static`,
+    // as rust-lld's map lists it, whose data is one segment, `.data`. Catches a build that takes the
+    // segment for a `static` that changes, a function for data, a symbol's own line for a second
+    // piece, or a folder's `:(` for the start of a name, and one that accepts a map that does not
+    // name the data.
+    let map = "\
+    Addr      Off     Size Out     In      Symbol
+       -       86       c7 CODE
+       -       b5       95         rules.o:(_ZN5rules7countedE)
+       -       b5       95                 _ZN5rules7countedE
+       -      14d       2d DATA
+       0      14e       28 .data
+       0      153       24         rules.o:(.rodata._ZN5rules6SPEEDSE)
+       0      153       24                 _ZN5rules6SPEEDSE
+      24      177        4         /line:(2)/rules.o:(.bss._ZN5rules5CALLSE)
+      24      177        4                 _ZN5rules5CALLSE
+       -      17b       6d CUSTOM(name)
+";
+    assert_eq!(
+        data_pieces(map, true).expect("the map names the data"),
+        [".rodata._ZN5rules6SPEEDSE", ".bss._ZN5rules5CALLSE"]
+    );
+    let functions = map.split_inclusive('\n').take(4).collect::<String>();
+    assert!(data_pieces(&functions, false)
+        .expect("a module without data")
+        .is_empty());
+    assert_eq!(
+        data_pieces(&functions, true)
+            .expect_err("the module has data that the map does not name")
+            .to_string(),
+        "the compiled module: the linker's map names nothing of the WebAssembly module's data"
     );
 }

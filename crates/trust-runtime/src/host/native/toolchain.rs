@@ -133,7 +133,6 @@ pub(super) fn link_module(
             "-Clink-arg=--shared",
             "-Clink-arg=--import-table",
             "-Clink-arg=--import-memory",
-            "-Clink-arg=--no-merge-data-segments",
         ]);
         return;
     }

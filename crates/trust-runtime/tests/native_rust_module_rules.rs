@@ -119,8 +119,8 @@ fn a_rust_pou_that_can_panic_is_named_with_the_form_to_use() {
     }
 }
 
-/// A function that counts its calls in a `static`, and one that recurses, neither of which can
-/// panic.
+/// A function that counts its calls in a `static` beside two constant tables, and one that recurses,
+/// neither of which can panic.
 const RULE_BREAKING: &str = "#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -129,11 +129,16 @@ use trust_plc::prelude::*;
 
 static CALLS: AtomicU32 = AtomicU32::new(0);
 
+const SPEEDS: [i32; 9] = [5, 17, 3, 99, 41, 7, 12, 63, 8];
+const LETTERS: [u8; 11] = *b\"conveyor-01\";
+
 #[trust_function(name = \"COUNTED\")]
 #[budget(\"1us\")]
-pub fn counted(_cx: &mut Cx, a: i32) -> Result<i32, Fault> {
+pub fn counted(_cx: &mut Cx, a: u32) -> Result<i32, Fault> {
     CALLS.fetch_add(1, Ordering::Relaxed);
-    Ok(a)
+    let speed = SPEEDS.get(a as usize).copied().unwrap_or(0);
+    let letter = LETTERS.get(a as usize).copied().unwrap_or(0);
+    Ok(speed.wrapping_add(i32::from(letter)))
 }
 
 #[inline(never)]
@@ -173,9 +178,10 @@ fn a_changing_static_and_a_recursion_through_rust_are_named() {
     // RU-13, RU-18, RU-45: the build refuses a module with a `static` that changes, which keeps
     // state outside the program's areas, and with a recursion through Rust, which the stack bound
     // and the call levels do not cover, naming the `static` and the function; for each computer's
-    // CPU and the WebAssembly target (specification 44 §4.4), whatever this computer's is. A
-    // WebAssembly module names the `static` by its data segment, which catches a check that reads
-    // a CPU's symbols only. Catches a check that lets them
+    // CPU and the WebAssembly target (specification 44 §4.4), whatever this computer's is. The
+    // linker's map names the `static` of a WebAssembly module, whose data, the constant tables beside
+    // it included, is one segment: catches a check that reads a CPU's symbols only, or names that
+    // segment, `.data`, instead of the `static`. Catches a check that lets them
     // through, a refusal that names neither, an AArch64 module whose atomics call the C library's
     // `getauxval` (the compiler's outline atomics), which failed its link before the rules (macOS,
     // 15 November 2026), and a call graph that does not read a target's calls from one function to
@@ -185,7 +191,7 @@ fn a_changing_static_and_a_recursion_through_rust_are_named() {
         "rust-pous-module-rules",
         &[("Cargo.toml", &manifest("")), ("src/lib.rs", RULE_BREAKING)],
         "PROGRAM Line\nVAR\n    a : DINT;\n    n : UDINT;\n    p : UDINT;\nEND_VAR\n\
-         a := COUNTED(a := 1);\nn := FIBONACCI(n := 10);\np := PARITY(n := 10);\nEND_PROGRAM\n",
+         a := COUNTED(a := n);\nn := FIBONACCI(n := 10);\np := PARITY(n := 10);\nEND_PROGRAM\n",
     );
     let (error, toolchain) = build_error(&root);
     if toolchain.cargo.is_none() || toolchain.sdk.is_none() {

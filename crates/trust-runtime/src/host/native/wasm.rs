@@ -27,21 +27,20 @@ pub(super) fn export_entries(source: &mut String, entries: &[String]) {
     }
 }
 
-/// The linked module of a program as the image's code, and its stack bound. A module that holds
-/// the project's crate `krate` keeps the rules of Rust in the scan, checked as on a CPU
-/// (specification 48 §9.4).
+/// The linked module of a program as the image's code, and its stack bound. A module that holds the
+/// project's crate, `rust` with the linker's map of the module, keeps the rules of Rust in the
+/// scan, checked as on a CPU (specification 48 §9.4).
 pub(super) fn linked(
     mut bytes: Vec<u8>,
     symbols: &[String],
     remarks: &str,
     pointer_calls: Option<&PointerCalls>,
-    krate: Option<&RustCrate>,
+    rust: Option<(&RustCrate, &str)>,
 ) -> Result<(Module, stack::StackFigure), NativeError> {
     let Linked {
         mut graph,
         exports,
         names,
-        segments,
         data,
     } = calls(&bytes)?;
     // A function's position is its index, by its own name and by those it is exported under: of two
@@ -59,19 +58,11 @@ pub(super) fn linked(
     if let Some(calls) = pointer_calls {
         graph.add_calls(calls)?;
     }
-    match krate {
-        Some(krate) => {
-            // Each data segment is named, so that a `static` that changes is found by its name
-            // (specification 48 RU-13).
-            if segments.len() != usize::try_from(data).unwrap_or(usize::MAX) {
-                return Err(NativeError::Module(format!(
-                    "the WebAssembly module names {} of its {data} data segments",
-                    segments.len()
-                )));
-            }
-            let statics = segments
-                .iter()
-                .filter_map(|segment| module_rules::wasm_changing_static(segment))
+    match rust {
+        Some((krate, map)) => {
+            let statics = data_pieces(map, data)?
+                .into_iter()
+                .filter_map(module_rules::wasm_changing_static)
                 .collect();
             module_rules::check(statics, &graph, krate)?;
         }
@@ -119,6 +110,26 @@ pub(super) fn linked(
     Ok((Module { code, entries }, figure))
 }
 
+/// The pieces of a WebAssembly module's data as the linker's map `map` lists them, each named after
+/// its section and its `static` (`.bss._ZN…E`): the linker joins the data of a
+/// position-independent module into one segment, so the module itself does not name them
+/// (specification 44 §4.4). A piece's line begins with its address and ends with
+/// `<file>:(<name>)`; what is no data has the address `-`. A map that names nothing of a module that
+/// has data, `data`, is refused, since a `static` that changes would go unseen.
+fn data_pieces(map: &str, data: bool) -> Result<Vec<&str>, NativeError> {
+    let pieces: Vec<&str> = map
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('-'))
+        .filter_map(|line| Some(line.strip_suffix(')')?.rsplit_once(":(")?.1))
+        .collect();
+    if data && pieces.is_empty() {
+        return Err(NativeError::Module(
+            "the linker's map names nothing of the WebAssembly module's data".into(),
+        ));
+    }
+    Ok(pieces)
+}
+
 fn malformed(error: wasmparser::BinaryReaderError) -> NativeError {
     NativeError::Module(error.to_string())
 }
@@ -131,10 +142,8 @@ struct Linked {
     exports: HashMap<String, u32>,
     /// The bytes of its name section, which the image leaves out.
     names: std::ops::Range<usize>,
-    /// The names of its data segments, in their order.
-    segments: Vec<String>,
-    /// How many data segments it has.
-    data: u32,
+    /// Whether it has data.
+    data: bool,
 }
 
 fn calls(bytes: &[u8]) -> Result<Linked, NativeError> {
@@ -143,8 +152,7 @@ fn calls(bytes: &[u8]) -> Result<Linked, NativeError> {
     let mut previous_end = 8;
     let mut symbols = None;
     let mut count = 0;
-    let mut data = 0;
-    let mut segments = Vec::new();
+    let mut data = false;
     for payload in Parser::new(0).parse_all(bytes) {
         let payload = payload.map_err(malformed)?;
         let start = previous_end;
@@ -171,7 +179,7 @@ fn calls(bytes: &[u8]) -> Result<Linked, NativeError> {
                     }
                 }
             }
-            Payload::DataSection(section) => data = section.count(),
+            Payload::DataSection(section) => data = section.count() > 0,
             Payload::CodeSectionEntry(body) => {
                 for op in body.get_operators_reader().map_err(malformed)? {
                     if let Operator::Call { function_index } = op.map_err(malformed)? {
@@ -186,26 +194,18 @@ fn calls(bytes: &[u8]) -> Result<Linked, NativeError> {
                     return Err(NativeError::Module("invalid WebAssembly names".into()));
                 };
                 for names in names {
-                    match names.map_err(malformed)? {
-                        Name::Function(map) => {
-                            for symbol in map {
-                                let symbol = symbol.map_err(malformed)?;
-                                let address = u64::from(symbol.index);
-                                graph.functions.push(Function {
-                                    start: address,
-                                    end: address + 1,
-                                    raw: symbol.name.into(),
-                                    name: demangled(symbol.name),
-                                    thumb: false,
-                                });
-                            }
+                    if let Name::Function(map) = names.map_err(malformed)? {
+                        for symbol in map {
+                            let symbol = symbol.map_err(malformed)?;
+                            let address = u64::from(symbol.index);
+                            graph.functions.push(Function {
+                                start: address,
+                                end: address + 1,
+                                raw: symbol.name.into(),
+                                name: demangled(symbol.name),
+                                thumb: false,
+                            });
                         }
-                        Name::Data(map) => {
-                            for segment in map {
-                                segments.push(segment.map_err(malformed)?.name.to_string());
-                            }
-                        }
-                        _ => {}
                     }
                 }
             }
@@ -230,7 +230,6 @@ fn calls(bytes: &[u8]) -> Result<Linked, NativeError> {
         graph,
         exports,
         names: symbols,
-        segments,
         data,
     })
 }

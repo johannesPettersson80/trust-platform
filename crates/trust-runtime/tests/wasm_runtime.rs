@@ -75,7 +75,7 @@ END_CONFIGURATION
 ";
 
 /// A crate of Rust POUs (specification 48 §6): a function block that counts its calls in its
-/// instance, and a function that triples its input.
+/// instance, a function that triples its input, and one that reads two constant tables.
 const RUST_POUS: &str = r#"#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -101,12 +101,25 @@ impl Body for CallCounter {
 pub fn tripled(_cx: &mut Cx, a: i32) -> Result<i32, Fault> {
     Ok(a.wrapping_mul(3))
 }
+
+const SPEEDS: [i32; 5] = [700, 1900, 400, 8800, 2300];
+const LETTERS: [u8; 7] = *b"trustPL";
+
+/// The sum of an entry of each of two constant tables.
+#[trust_function(name = "TABLED")]
+#[budget("1us")]
+pub fn tabled(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {
+    let speed = SPEEDS.get((n % 5) as usize).copied().unwrap_or(0);
+    let letter = LETTERS.get((n % 7) as usize).copied().unwrap_or(0);
+    Ok(speed.wrapping_add(i32::from(letter)))
+}
 "#;
 
 /// A program that calls the Rust POUs of [`RUST_POUS`] at each scan and writes what they give to
-/// the output image: `scans` bytes 0 to 3, the counter's count bytes 4 to 7 and `TRIPLED` of the
-/// count, `times_three`, bytes 8 to 11. A variable never takes a POU's name: Structured Text's
-/// names ignore case, and `tripled` would hide the function `TRIPLED`.
+/// the output image: `scans` bytes 0 to 3, the counter's count bytes 4 to 7, `TRIPLED` of the
+/// count, `times_three`, bytes 8 to 11, and `TABLED` of `scans`, `entries`, bytes 12 to 15. A
+/// variable never takes a POU's name: Structured Text's names ignore case, and `tripled` would hide
+/// the function `TRIPLED`.
 const RUST_PROGRAM: &str = "\
 PROGRAM Main
 VAR
@@ -114,11 +127,13 @@ VAR
     scans AT %QD0 : DINT;
     calls AT %QD4 : DINT;
     times_three AT %QD8 : DINT;
+    entries AT %QD12 : DINT;
 END_VAR
 scans := scans + 1;
 counter();
 calls := counter.count;
 times_three := TRIPLED(a := calls);
+entries := TABLED(n := DINT_TO_UDINT(scans));
 END_PROGRAM
 
 CONFIGURATION Plant
@@ -791,5 +806,15 @@ fn a_program_with_rust_pous_runs_in_the_instance() {
         double(&image, 8),
         3 * scans,
         "TRIPLED returns three times the count"
+    );
+    // The build takes the two tables, which the linker joins into one segment of data, for no
+    // `static` that changes (specification 48 RU-13), and the instance reads them where its host
+    // placed them.
+    let speed = [700, 1900, 400, 8800, 2300][(scans % 5) as usize];
+    let letter = [116, 114, 117, 115, 116, 80, 76][(scans % 7) as usize];
+    assert_eq!(
+        double(&image, 12),
+        speed + letter,
+        "TABLED adds an entry of each table"
     );
 }

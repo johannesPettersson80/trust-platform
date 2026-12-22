@@ -55,7 +55,9 @@
   misuse (RU-93, RU-95, RU-97); a member's type names its family and whether it is optional, and a
   method receives its records and its context apart (RU-93 to RU-95), under the same delegation.
   0.25, 22 December 2026: what the attributes of a block family take and refuse, exactly (RU-93 to
-  RU-95), under the same delegation.
+  RU-95), under the same delegation. 0.26, 22 December 2026: a changing `static` of a WebAssembly
+  module is read from the linker's map, so that a project with several constant tables in Rust
+  builds for that target too (RU-45).
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -1254,7 +1256,7 @@ that names the Rust function or item when one breaks a rule:
 | Check | How | Message names |
 |---|---|---|
 | No panic (RU-14) | specification 44 §8.6's check of the panic machinery, then the call graph back from it, through the functions of `core` and `alloc` that call it, to the first function outside them; the generated function of a Rust POU is never inlined, so code of the POU inlined into it is named by the POU | each Rust POU (its file and line) or other function that can panic, what panics, and the form that returns a fault instead (`trust_plc::checked::div`, `get`, `ok_or(...)?`) |
-| No changing `static` (RU-13) | the module's writable data sections outside the areas, by symbol; in a WebAssembly module (specification 44 §4.4) its writable data segments, each named after its section and its `static` (`.data.`, `.bss.`, `.tdata.`, `.tbss.` and `.data.rel.ro.` names) | the `static` |
+| No changing `static` (RU-13) | the module's writable data sections outside the areas, by symbol; in a WebAssembly module (specification 44 §4.4) every piece of its data outside `.rodata`, by the section and the symbol that the linker's map names | the `static` |
 | No recursion through Rust (RU-18) | the call graph's cycles (specification 44 §8.5), with each function's direct call of itself read from its call instruction, and with the calls through function pointers | the cycle's functions, and those that call through a pointer in it |
 | No target library math (RU-17) | calls of the target library's inexact functions (`sin`, `exp`, …) outside `trust-plc-lib` | the function and `trust_plc::math` |
 | The stack bound (specification 44 §8.5) | the frames of the Rust functions count as the generated ones do, also of those called through a pointer | as today |

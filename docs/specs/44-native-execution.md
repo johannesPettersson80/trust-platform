@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.99 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.100 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -298,8 +298,8 @@ program image is §5's with three differences. The header's target field holds t
 `WASM` in file order, outside the CPU numbers of the table above, and its addresses take 4 bytes.
 `CODE` holds one position-independent WebAssembly module: rust-lld links it as a shared module
 (`--experimental-pic`, `--shared`) that imports its linear memory and its function table
-(`--import-memory`, `--import-table`) and keeps its data segments apart
-(`--no-merge-data-segments`), so that the host places it in memory the host chooses. The entry at
+(`--import-memory`, `--import-table`), so that the host places it in memory the host chooses. All
+its data is one segment, placed at the address that the host gives. The entry at
 index `i` of `ENTRY` is the module's exported function `trust_entry_<i>`, of type `(i32) -> i32`,
 which takes the address of the kernel context (§8.3); its `code_offset` is `i`, never an address,
 and the image check refuses any other. The build takes the stack bound (§8.5) from the linked
@@ -310,8 +310,9 @@ that breaks a rule with `a WebAssembly host would refuse the program: <reason>`:
 accepts is never refused for its module at install. A project with Rust POUs builds for this
 target as for every other (specification 48 RU-82): the project's crate compiles into the module as
 a library a host instantiates, with the same flags, and the build checks the linked module by
-specification 48 §9.4, reading a `static` that changes from the module's named data segments. No
-computer or chip of the table above loads such an image.
+specification 48 §9.4, reading a `static` that changes from the linker's map (`--Map`), which names
+each piece of the module's one data segment. No computer or chip of the table above loads such an
+image.
 
 ### 4.5 Compiler flags
 
@@ -3586,6 +3587,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.97 | 22 December 2026 | §8.11 NX-26: a stepped scan (`cycle.step`) has no exchange point, so no library code runs in it. NX-29: at a stop the outputs take their safe state before the kernel waits for an operation, where the text quiesced first, so that a slow call cannot delay the safe outputs; at a restart the kernel decides the faults that it holds before the restart changes anything; a run ends once, so a program that never exchanged and one that has stopped get no Stop, and the library area is zeroed at its end, also at a stop; a removal, which always follows a stop, needs none of its own. NX-32: a held fault at a restart is applied by the fault policy and the restart is its recovery; a Stop's fault at a restart is an event. NX-33: what the watchdog's action does when a Stop of a restart returns after the supervisor declared it hung, and when a restart is abandoned beside a hung operation. |
 | 0.98 | 22 December 2026 | §8.11 NX-29, as online changes carry library code now: of several instances with one path the first continues the first; Retire comes first for every instance whose path the new program holds and that nothing continues, not only for one of another kind; a program that no exchange point has reached, and one that has stopped, has no run to end, so an online change calls neither Retire nor Stop for it, and the new program's operations wait for the first exchange; and an operation's fault in a program that has faulted already is an event and does not refuse the change that recovers the resource. |
 | 0.99 | 22 December 2026 | §8.11 NX-25: the build finds the numbers of the members that library code names and writes them into generated layer 3 (specification 48 RU-93), so `LibApi` has no function `member` that searched for a name in every scan, and the functions' places move up by one. Interface version 11, which brings library code, is not released yet. |
+| 0.100 | 22 December 2026 | §4.4: a WebAssembly module's data is one segment, and the build reads a changing `static` from the linker's map, which names each piece of it. The linker joins the data of a position-independent module whatever `--no-merge-data-segments` says, so the build took the segment of two constant tables for a `static` that changes and refused the project |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

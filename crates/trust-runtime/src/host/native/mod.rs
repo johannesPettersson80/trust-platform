@@ -854,6 +854,7 @@ fn build_sources(
         elf,
         remarks,
         pointer_calls,
+        map,
         warnings: crate_warnings,
         crates,
     } = match &project {
@@ -872,6 +873,7 @@ fn build_sources(
                 elf,
                 remarks,
                 pointer_calls: None,
+                map: String::new(),
                 warnings: Vec::new(),
                 crates: Vec::new(),
             }
@@ -879,7 +881,8 @@ fn build_sources(
     };
     let calls = pointer_calls.as_ref();
     let (module, stack) = if options.target == Target::Wasm {
-        wasm::linked(elf, &symbols, &remarks, calls, krate.as_ref())?
+        let rust = krate.as_ref().map(|krate| (krate, map.as_str()));
+        wasm::linked(elf, &symbols, &remarks, calls, rust)?
     } else {
         if let Some(krate) = &krate {
             module_rules::check_elf(&elf, options.target, calls, krate)?;
