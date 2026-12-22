@@ -374,10 +374,11 @@ impl Checked {
 
 /// The checks that read the container alone, before any write, in the order of specification 34
 /// §11.2: the container and its record, their admission against `device` (specification 34
-/// §5.1.1, DEPLOY-04), the retained values, and the kernel's checks of the program image
-/// (specification 44 §10.2), whose memory figure must fit the memory `device` has for programs.
-/// Every runtime runs these checks in this order with the same texts; the platform supplies `retain_check`, the check of specification 11 §6.7.1
-/// (decision G13), which is given the admitted program.
+/// §5.1.1, DEPLOY-04), the kernel's checks of the program image (specification 44 §10.2, steps 2 to
+/// 6), whose memory figure must fit the memory `device` has for programs, and the retained values
+/// (step 7). Every runtime runs these checks in this order with the same texts; the platform supplies
+/// `retain_check`, the check of specification 11 §6.7.1 (decision G13), which is given the admitted
+/// program.
 ///
 /// An error of `retain_check` that is a retained-value error (the checkpoint or the retain file is
 /// damaged, or the warm start refuses a value) is [`InstallError::Retain`]; any other error means
@@ -410,13 +411,11 @@ pub fn check_bytes(
 ) -> Result<Checked, InstallError> {
     let SequencedAdmitted { admitted, .. } =
         installation::admit_sequenced_bytes(container, device).map_err(InstallError::Admission)?;
-    retain_check(&admitted).map_err(retain_refusal)?;
-    let program_bytes = admitted.program.len();
-    let program_sha256 = admitted.record.application.program_sha256;
     check_image(admitted.program, device, &admitted.record.configuration)?;
+    retain_check(&admitted).map_err(retain_refusal)?;
     Ok(Checked {
-        program_bytes,
-        program_sha256,
+        program_bytes: admitted.program.len(),
+        program_sha256: admitted.record.application.program_sha256,
     })
 }
 

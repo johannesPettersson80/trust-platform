@@ -12,6 +12,7 @@
 //! ([`Runner::with_program_store`](crate::runner::Runner::with_program_store)). The checkpoint slots
 //! are read through `ReadOnly`, so that the check can never write them.
 
+use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use trust_runtime_core::error::RuntimeError;
@@ -48,12 +49,13 @@ impl<F: CheckpointFlash + ?Sized> CheckpointFlash for ReadOnly<'_, F> {
 /// Checks that the retained values of the newest checkpoint in `checkpoints` restore into the
 /// compiled program image `admitted`, as its warm start after a power-on restores them, by name and
 /// against its type table (specification 44 §11; specification 11 §6.7.1). The checkpoint slots
-/// are only read. An image whose tables do not read is left to the kernel's checks that follow in
-/// the install, which refuse it with their own reason (specification 44 §10.2).
+/// are only read. The kernel's checks of the image come before this one in the install, as its step
+/// 7 (specification 44 §10.2).
 ///
 /// # Errors
 ///
-/// A retained-value error when the newest checkpoint is damaged or its flash cannot be read, and the
+/// [`RuntimeError::InvalidBundle`] for an image that cannot be read; a retained-value error when the
+/// newest checkpoint is damaged or its flash cannot be read; and the
 /// restore's own error, which names the retained value and its reason, when the image refuses a
 /// value.
 pub fn check_image_retained_values<F: CheckpointFlash + ?Sized>(
@@ -65,15 +67,11 @@ pub fn check_image_retained_values<F: CheckpointFlash + ?Sized>(
     if admitted.record.configuration.retain_mode == RetainMode::None {
         return Ok(());
     }
-    let Some(image) = Image::parse(admitted.program)
-        .ok()
-        .filter(|image| image.check_tables().is_ok())
-    else {
-        return Ok(());
-    };
     let Some(snapshot) = newest_checkpoint(checkpoints)? else {
         return Ok(());
     };
+    let image = Image::parse(admitted.program)
+        .map_err(|error| RuntimeError::InvalidBundle(error.to_string().into()))?;
     trust_runtime_core::native::retain::check(&image, &snapshot).map(drop)
 }
 

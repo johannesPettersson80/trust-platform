@@ -320,8 +320,9 @@ fn a_device_refuses_what_it_cannot_run() {
 /// first failure names its reason. A later toolchain's image, of the next interface version and
 /// with a section that this kernel does not know (id 99 here), is refused for its interface, with
 /// step 2's message; one for another CPU is refused for its target, and one that links another
-/// program library for its library. Catches an admission that reads the section table before the
-/// header's numbers, which answered each with "image has unknown section 99".
+/// program library for its library. A path that reads an image before it admits it gives the same
+/// reasons. Catches an admission or a reader that takes the section table before the header's
+/// numbers, which answered each with "image has unknown section 99".
 #[test]
 fn a_device_names_the_header_before_the_sections() {
     let device = device();
@@ -342,7 +343,13 @@ fn a_device_names_the_header_before_the_sections() {
     let mut later = image(0, 100, 50, device.target);
     let next = u16::try_from(trust_plc_abi::INTERFACE_VERSION + 1).unwrap();
     later[18..20].copy_from_slice(&next.to_le_bytes());
-    let refusal = admit(&unknown_section(later), &device).err();
+    // Both steps' reasons, of the admission and of `read` alone, which must be the same.
+    let refusal_of = |bytes: &[u8]| {
+        let refusal = admit(bytes, &device).err();
+        assert_eq!(read(bytes, &device).err(), refusal);
+        refusal
+    };
+    let refusal = refusal_of(&unknown_section(later));
     assert_eq!(refusal, Some(Refusal::Interface { image: next }));
     assert_eq!(
         alloc::format!("{}", refusal.unwrap()),
@@ -352,19 +359,16 @@ fn a_device_names_the_header_before_the_sections() {
         )
     );
     let foreign = unknown_section(image(0, 100, 50, other));
-    assert!(matches!(
-        admit(&foreign, &device),
-        Err(Refusal::Target { .. })
-    ));
+    assert!(matches!(refusal_of(&foreign), Some(Refusal::Target { .. })));
     let mut library = image(0, 100, 50, device.target);
     library[96] ^= 0xFF;
     assert!(matches!(
-        admit(&unknown_section(library), &device),
-        Err(Refusal::Library { .. })
+        refusal_of(&unknown_section(library)),
+        Some(Refusal::Library { .. })
     ));
     // With the header right, the unknown section is the reason (step 3).
     assert_eq!(
-        admit(&unknown_section(image(0, 100, 50, device.target)), &device).err(),
+        refusal_of(&unknown_section(image(0, 100, 50, device.target))),
         Some(Refusal::Image(ImageError::UnknownSection(99)))
     );
 }

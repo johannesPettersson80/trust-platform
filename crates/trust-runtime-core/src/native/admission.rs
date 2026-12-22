@@ -172,28 +172,7 @@ fn admit_with<'i>(
     device: &Device,
     prehash: Option<Prehash>,
 ) -> Result<Image<'i>, Refusal> {
-    // Step 2 in full before step 3: an image of another target, interface or program library is
-    // refused for that, also when its section table holds a section that this kernel does not know.
-    let header = Header::parse(bytes).map_err(Refusal::Image)?;
-    if Target::from_raw(header.target) != Some(device.target) {
-        return Err(Refusal::Target {
-            image: header.target,
-            device: device.target,
-        });
-    }
-    if u32::from(header.interface_version) != INTERFACE_VERSION {
-        return Err(Refusal::Interface {
-            image: header.interface_version,
-        });
-    }
-    let kernel = library_hash(PROGRAM_LIBRARY, device.target);
-    if header.library != kernel {
-        return Err(Refusal::Library {
-            image: header.library,
-            kernel,
-        });
-    }
-    let image = Image::parse(bytes).map_err(Refusal::Image)?;
+    let image = read(bytes, device)?;
     match prehash {
         Some(prehash) => signature::check_prehashed(&image, device.trusted_keys, prehash),
         None => signature::check(&image, device.trusted_keys),
@@ -220,6 +199,37 @@ fn admit_with<'i>(
         });
     }
     Ok(image)
+}
+
+/// The image in `bytes` after steps 2 and 3 of specification 44 §10.2: its header against `device`,
+/// in full, and then its section table. So an image of another target, interface or program library
+/// is refused for that, also when it holds a section that this kernel does not know. For a path that
+/// reads an image before it admits it.
+///
+/// # Errors
+///
+/// The first [`Refusal`].
+pub fn read<'i>(bytes: &'i [u8], device: &Device) -> Result<Image<'i>, Refusal> {
+    let header = Header::parse(bytes).map_err(Refusal::Image)?;
+    if Target::from_raw(header.target) != Some(device.target) {
+        return Err(Refusal::Target {
+            image: header.target,
+            device: device.target,
+        });
+    }
+    if u32::from(header.interface_version) != INTERFACE_VERSION {
+        return Err(Refusal::Interface {
+            image: header.interface_version,
+        });
+    }
+    let kernel = library_hash(PROGRAM_LIBRARY, device.target);
+    if header.library != kernel {
+        return Err(Refusal::Library {
+            image: header.library,
+            kernel,
+        });
+    }
+    Image::parse(bytes).map_err(Refusal::Image)
 }
 
 /// Every I/O binding at a flat address inside its process image, the inputs, the outputs or the

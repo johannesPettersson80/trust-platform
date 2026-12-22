@@ -49,7 +49,7 @@ impl ModuleCode for InPlace {
     }
 }
 
-pub use super::admission::{admit, admit_prehashed, Device, Refusal};
+pub use super::admission::{admit, admit_prehashed, read, Device, Refusal};
 pub use rust_times::RustPouReport;
 
 /// One area's memory: 8-byte words, so that the module's views are aligned.

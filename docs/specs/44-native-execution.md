@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.91 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.92 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -2742,9 +2742,12 @@ Before an image runs, on every device, in this order, and the first failure name
 The checks read the image where it lies and allocate nothing beyond a few records; on the C6 they
 take the mapped slot. An image that passes is "admitted"; nothing of it is copied to RAM except
 `INIT` into the areas at start and, on a device that runs its module from RAM, the module (§10.3).
-The program store's check of an install runs steps 2 to 6 in place of the dry-run preparation of
-STBC, against the device's descriptor (`DeviceDescriptor::native`) and its trusted keys; step 7 comes
-with the retain map (milestone M2).
+The program store's check of an install runs steps 2 to 7 in this order, against the device's
+descriptor (`DeviceDescriptor::native`) and its trusted keys. A path that reads an image before it
+admits it refuses one that it cannot read with the reason of steps 2 and 3, the header's first: a
+start, which compares the resource that the program declares with the computer's (specification 10
+§4.7), and the deployment through the web interface, which reads the program's variables for the HMI
+(specification 39 §16.4 item 6).
 
 ### 10.3 Mapping the code
 
@@ -3470,6 +3473,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.89 | 22 December 2026 | §5.15 `NEEDS` (section 23): the system families that the module's library code calls, signed with it; §10.2 step 5 checks them on every image against the device's components and the deployment record's section 11, and the wall clock against the header's flag (specification 52 RC-42, step 2, decided under the owner's delegation of 18 December). |
 | 0.90 | 22 December 2026 | §5.8, §10.2 step 5: the type table is checked whole, each record once and without allocating: its kind, its names and types, its members and elements inside its bytes, an open array only behind a reference, at most 64 aliases, and what a block extends before it in the table. The check had read only names, the start of a detail and array bounds, so that a tool could meet a record that it could not read. The build refuses an array of 2^32 or more elements without bytes. |
 | 0.91 | 22 December 2026 | §8.11 NX-24, NX-34: an instance's record names the variable that holds it, and step 5 follows its path from there to its area, offset and type, instead of a walk of all the program's values, whose work a few bytes of an image could make endless. The build lists the instances in the same order as before, and refuses one deeper than 32 levels. §5.8: a type takes the bytes of its kind, and an open array is the type of no variable; an online change had checked the bytes for itself. |
+| 0.92 | 22 December 2026 | §10.2: a path that reads an image before it admits it refuses one that it cannot read with the reason of steps 2 and 3, the header's first, so that a program of another release says to rebuild the project, and not that this runtime does not know a section; an install runs steps 2 to 7 in this order on every runtime, and so compares the retained values last. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |
