@@ -182,6 +182,8 @@ PROGRAM Main
 END_PROGRAM
 ";
 
+/// A runtime whose last scan left `%QX0.0` TRUE, with a safe state that switches it off and a watchdog
+/// with `action`.
 fn runtime_with_watchdog_safe_state(action: WatchdogAction) -> CompiledRuntime {
     let address = IoAddress::parse("%QX0.0").expect("safe-state output address");
     let mut runtime = TestHarness::from_source(ONE_OUTPUT)
@@ -190,6 +192,8 @@ fn runtime_with_watchdog_safe_state(action: WatchdogAction) -> CompiledRuntime {
     runtime
         .write_io(&address, Value::Bool(true))
         .expect("write initial output state");
+    // A fault keeps the outputs of the last scan that completed (specification 11, §6.6).
+    runtime.execute_cycle().expect("the scan runs");
 
     let mut safe_state = IoSafeState::default();
     safe_state.outputs.push((address, Value::Bool(false)));
