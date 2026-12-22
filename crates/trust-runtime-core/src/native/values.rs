@@ -22,7 +22,7 @@ use trust_plc_abi::RefValue;
 
 use super::image::{
     type_kind as kind, Image, MemberDetail, SectionId, Table, TypeRecord, MEMBER_ALIAS,
-    MEMBER_BYTES,
+    MEMBER_BYTES, NONE,
 };
 use crate::collections::OrderedMap;
 use crate::error::RuntimeError;
@@ -90,7 +90,40 @@ impl<'i> Types<'i> {
     }
 
     pub(crate) fn get(&self, index: u32) -> Result<TypeRecord, RuntimeError> {
-        self.records.get(index).ok_or_else(|| damaged("type table"))
+        self.find(index).ok_or_else(|| damaged("type table"))
+    }
+
+    /// Type `index`; `None` outside the table. It makes no message, as [`Self::find_string`],
+    /// [`Self::find_detail`] and [`Self::resolved`] make none: step 5 of §10.2 reads the table with
+    /// them and allocates nothing.
+    pub(crate) fn find(&self, index: u32) -> Option<TypeRecord> {
+        self.records.get(index)
+    }
+
+    /// Type `index` through its aliases, with its record; `None` for a type outside the table and
+    /// for more than [`MAX_TYPE_NESTING`] aliases, which only a cycle or a damaged table has
+    /// (specification 44 §5.8).
+    pub(crate) fn resolved(&self, index: u32) -> Option<(u32, TypeRecord)> {
+        let mut index = index;
+        for _ in 0..=MAX_TYPE_NESTING {
+            let ty = self.find(index)?;
+            if ty.kind != kind::ALIAS {
+                return Some((index, ty));
+            }
+            index = u32_at(self.find_detail(&ty, 0, 1, 4)?, 0);
+        }
+        None
+    }
+
+    /// The type that the function block or class `ty` extends, which may be an alias of one; `None`
+    /// without one and for any other type.
+    pub(crate) fn find_base(&self, ty: &TypeRecord) -> Option<u32> {
+        if !matches!(ty.kind, kind::FUNCTION_BLOCK | kind::CLASS) {
+            return None;
+        }
+        let members = usize::try_from(ty.count).ok()?.checked_mul(MEMBER_BYTES)?;
+        let base = u32_at(self.find_detail(ty, members, 1, 4)?, 0);
+        (base != NONE).then_some(base)
     }
 
     /// The number of types in the table.
@@ -99,33 +132,43 @@ impl<'i> Types<'i> {
     }
 
     pub(crate) fn string(&self, offset: u32) -> Result<&'i str, RuntimeError> {
-        self.image
-            .string(offset)
+        self.find_string(offset)
             .ok_or_else(|| damaged("string pool"))
+    }
+
+    pub(crate) fn find_string(&self, offset: u32) -> Option<&'i str> {
+        self.image.string(offset)
     }
 
     /// `bytes` bytes of the detail of `ty`.
     pub(crate) fn detail(&self, ty: &TypeRecord, bytes: usize) -> Result<&'i [u8], RuntimeError> {
-        let start = usize::try_from(ty.detail).map_err(|_| RuntimeError::Overflow)?;
-        start
-            .checked_add(bytes)
-            .and_then(|end| self.section.get(start..end))
+        self.find_detail(ty, 0, 1, bytes)
             .ok_or_else(|| damaged("type table"))
     }
 
-    /// `count` records of `width` bytes in the detail of `ty`.
+    /// `count` records of `width` bytes, `prefix` bytes into the detail of `ty`; `None` when they
+    /// are not all in the table.
+    pub(crate) fn find_detail(
+        &self,
+        ty: &TypeRecord,
+        prefix: usize,
+        count: u32,
+        width: usize,
+    ) -> Option<&'i [u8]> {
+        let start = usize::try_from(ty.detail).ok()?.checked_add(prefix)?;
+        let bytes = usize::try_from(count).ok()?.checked_mul(width)?;
+        self.section.get(start..start.checked_add(bytes)?)
+    }
+
+    /// The records of `width` bytes that `ty` counts, `prefix` bytes into its detail.
     fn records_of(
         &self,
         ty: &TypeRecord,
         prefix: usize,
         width: usize,
     ) -> Result<&'i [u8], RuntimeError> {
-        let count = usize::try_from(ty.count).map_err(|_| RuntimeError::Overflow)?;
-        let bytes = count
-            .checked_mul(width)
-            .and_then(|bytes| bytes.checked_add(prefix))
-            .ok_or(RuntimeError::Overflow)?;
-        self.detail(ty, bytes).map(|detail| &detail[prefix..])
+        self.find_detail(ty, prefix, ty.count, width)
+            .ok_or_else(|| damaged("type table"))
     }
 
     /// The members of a structure, in their declared order, without the aliases of properties, which
@@ -177,14 +220,21 @@ impl<'i> Types<'i> {
         &self,
         ty: &TypeRecord,
     ) -> Result<(u32, impl ExactSizeIterator<Item = (i64, i64)> + Clone + 'i), RuntimeError> {
-        let element = u32_at(self.detail(ty, 8)?, 0);
+        self.find_array(ty).ok_or_else(|| damaged("type table"))
+    }
+
+    pub(crate) fn find_array(
+        &self,
+        ty: &TypeRecord,
+    ) -> Option<(u32, impl ExactSizeIterator<Item = (i64, i64)> + Clone + 'i)> {
+        let element = u32_at(self.find_detail(ty, 0, 1, 8)?, 0);
         let dimensions = self
-            .records_of(ty, 8, 16)?
+            .find_detail(ty, 8, ty.count, 16)?
             .as_chunks::<16>()
             .0
             .iter()
             .map(|bounds| (i64_at(bounds, 0), i64_at(bounds, 8)));
-        Ok((element, dimensions))
+        Some((element, dimensions))
     }
 
     /// The bit of its byte that a `BOOL` of type `ty` takes: a member of a `STRUCT OVERLAP` at

@@ -277,3 +277,23 @@ fn the_variable_walk_visits_every_elementary_variable_once() {
         assert_eq!(resolve_path(&image, path).as_ref(), Ok(located), "{path}");
     }
 }
+
+/// An array has fewer than 2^32 elements (specification 44 §5.8), also when they take no bytes, as
+/// blocks without variables do: the build refuses 65,536 times 65,536 of them. Catches a program that
+/// is built and then refused by every device that checks its image.
+#[test]
+fn the_build_refuses_an_array_of_2_to_the_32_blocks_without_variables() {
+    let program = |last: u32| {
+        format!(
+            "FUNCTION_BLOCK Marker\nEND_FUNCTION_BLOCK\n\
+             PROGRAM Main\nVAR\n Marks : ARRAY[0..{last}, 0..{last}] OF Marker;\n \
+             Count : INT;\nEND_VAR\n Count := Count + 1;\nEND_PROGRAM\n"
+        )
+    };
+    let error = TestHarness::from_source(&program(65_535))
+        .err()
+        .expect("the build refuses 2^32 elements")
+        .to_string();
+    assert!(error.contains("an array of 4294967296 elements"), "{error}");
+    assert!(TestHarness::from_source(&program(31)).is_ok());
+}

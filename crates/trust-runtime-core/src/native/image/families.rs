@@ -5,11 +5,9 @@
 
 use super::records::u32_at;
 use super::{
-    record, type_kind, EntryKind, EntryRecord, Image, ImageError, Record, SectionId, Table,
-    TypeRecord, NONE,
+    record, type_kind, EntryKind, EntryRecord, Image, ImageError, Record, SectionId, Table, NONE,
 };
-use crate::native::reflect::class_base;
-use crate::native::values::{Types, MAX_TYPE_NESTING};
+use crate::native::values::Types;
 
 /// One block family: 64 bytes (specification 44 NX-23).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -182,13 +180,6 @@ const LIBRARY_ENTRIES: [EntryKind; 3] = [
     EntryKind::LibraryOperation,
     EntryKind::LibraryLifecycle,
 ];
-
-/// The reason for a type that its aliases do not lead to a type of `TYPES` within
-/// [`MAX_TYPE_NESTING`] of them (§5.8).
-const UNRESOLVED: &str = "type outside TYPES, or its aliases do not end";
-
-/// The reason for a block or class whose base or interfaces do not read (§5.8).
-const UNREADABLE: &str = "type's base or interfaces do not read";
 
 impl<'a> Image<'a> {
     /// Whether the image holds library code: its family table (specification 44 NX-22).
@@ -375,8 +366,10 @@ impl<'a> Image<'a> {
         if self.named(instance.path).is_none() {
             return Err(fail("path not a string of STRINGS"));
         }
-        let (own, ty) = resolved(types, instance.type_index).ok_or_else(|| fail(UNRESOLVED))?;
-        if own != kind.type_index && !derives(types, own, |base| base == kind.type_index, &fail)? {
+        let (own, ty) = types
+            .resolved(instance.type_index)
+            .ok_or_else(|| fail("type outside TYPES"))?;
+        if own != kind.type_index && !derives(types, own, |base| base == kind.type_index) {
             return Err(fail("type neither its kind's nor derived from it"));
         }
         let area = u8::try_from(instance.area)
@@ -425,64 +418,21 @@ fn check_kind(
     if of_another(kind.type_index) {
         return Err(fail("type of another kind"));
     }
-    if derives(types, kind.type_index, of_another, &fail)? {
+    if derives(types, kind.type_index, of_another) {
         return Err(fail("type derives from another kind's type"));
     }
     Ok(())
 }
 
-/// Type `index` through its aliases, with its record; `None` for a type outside `TYPES` and for more
-/// than [`MAX_TYPE_NESTING`] aliases, which only a cycle or a damaged table has (§5.8). Read in place.
-fn resolved(types: &Types<'_>, index: u32) -> Option<(u32, TypeRecord)> {
-    let mut index = index;
-    for _ in 0..=MAX_TYPE_NESTING {
-        let record = types.get(index).ok()?;
-        if record.kind != type_kind::ALIAS {
-            return Some((index, record));
-        }
-        index = u32_at(types.detail(&record, 4).ok()?, 0);
-    }
-    None
-}
-
-/// Whether a type of kind `from` may extend one of kind `to`: a function block a function block or a
-/// class, a class a class (specification 04 §5; IEC 61131-3 Tables 40 and 48).
-fn may_extend(from: u32, to: u32) -> bool {
-    matches!(
-        (from, to),
-        (
-            type_kind::FUNCTION_BLOCK,
-            type_kind::FUNCTION_BLOCK | type_kind::CLASS
-        ) | (type_kind::CLASS, type_kind::CLASS)
-    )
-}
-
-/// Whether type `index` derives from a type that `is` accepts, each base's aliases resolved and each
-/// base one that its type may extend; read in place. The walk goes on to the root past a match, so
-/// that more than [`MAX_TYPE_NESTING`] bases in all, which only a cycle or a damaged table has
-/// (§5.8), are refused through `fail`.
-fn derives(
-    types: &Types<'_>,
-    index: u32,
-    is: impl Fn(u32) -> bool,
-    fail: &impl Fn(&'static str) -> ImageError,
-) -> Result<bool, ImageError> {
-    let (_, mut current) = resolved(types, index).ok_or_else(|| fail(UNRESOLVED))?;
-    let mut bases = 0;
-    let mut found = false;
-    while let Some(base) = class_base(types, &current).map_err(|_| fail(UNREADABLE))? {
-        bases += 1;
-        if bases > MAX_TYPE_NESTING {
-            return Err(fail("type's bases form a cycle or nest too deep"));
-        }
-        let (base, record) = resolved(types, base).ok_or_else(|| fail(UNRESOLVED))?;
-        if !may_extend(current.kind, record.kind) {
-            return Err(fail("type extends a type that it may not"));
-        }
-        found |= is(base);
-        current = record;
-    }
-    Ok(found)
+/// Whether type `index` derives from a type that `is` accepts, each base's aliases resolved. The walk
+/// ends, as each base comes before the type that extends it, which the check of `TYPES` before this
+/// one has made sure of (§5.8).
+fn derives(types: &Types<'_>, index: u32, is: impl Fn(u32) -> bool) -> bool {
+    let base_of = |index| {
+        let (_, ty) = types.resolved(index)?;
+        types.resolved(types.find_base(&ty)?).map(|(base, _)| base)
+    };
+    core::iter::successors(base_of(index), |&base| base_of(base)).any(is)
 }
 
 #[cfg(test)]

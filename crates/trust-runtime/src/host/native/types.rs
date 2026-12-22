@@ -471,7 +471,11 @@ impl<'a> Types<'a> {
             name: SmolStr::new(fb.name()),
             rust: fb.rust(),
         };
-        self.intern(info)
+        let ty = self.intern(info);
+        // The type table lists the block's members, whose types the program may name nowhere else:
+        // a method that takes a `TON`, in a program without one (specification 44 §5.8).
+        self.std_fb_members(fb);
+        ty
     }
 
     /// The members of a standard function block, with their types.
@@ -578,6 +582,12 @@ impl<'a> Types<'a> {
                 let size = u64::from(info.size).saturating_mul(count);
                 let size = u32::try_from(size)
                     .map_err(|_| NativeError::unsupported(format!("an array of {size} bytes")))?;
+                // Elements without bytes too: the image counts them in 32 bits (specification 44
+                // §5.8).
+                if u32::try_from(count).is_err() {
+                    let array = format!("an array of {count} elements");
+                    return Err(NativeError::unsupported(array));
+                }
                 Ok(self.intern(TypeInfo {
                     kind: Kind::Array {
                         elem,
@@ -905,77 +915,5 @@ pub(super) fn method_static_name(owner: &SmolStr, method: &SmolStr, local: &Smol
 }
 
 #[cfg(test)]
-mod tests {
-    use indexmap::IndexMap;
-
-    use super::*;
-
-    /// The layout rules of specification 44 §7.2: each member at its natural alignment, the whole
-    /// padded to its largest alignment. A `STRING[16]` (18 bytes, aligned 2) then a `REAL` (4) then
-    /// a `TIME` (8): 0, 20, 24, size 32, alignment 8.
-    #[test]
-    fn members_lie_at_their_natural_alignment() {
-        let registry = TypeRegistry::new();
-        let (blocks, classes, interfaces, edges) = (
-            IndexMap::new(),
-            IndexMap::new(),
-            IndexMap::new(),
-            IndexMap::new(),
-        );
-        let mut types = Types::new(registry, Defs::new(&blocks, &classes, &interfaces, &edges));
-        let name = types.string(16);
-        let level = types.elem(Elem::Real);
-        let hold = types.elem(Elem::Time);
-        let (members, size, align) = lay_out(
-            vec![
-                ("Name".into(), name, 0),
-                ("FillLevel".into(), level, 0),
-                ("HoldTime".into(), hold, 0),
-            ],
-            &types,
-        );
-        let offsets: Vec<u32> = members.iter().map(|member| member.offset).collect();
-        assert_eq!(offsets, [0, 20, 24]);
-        assert_eq!((size, align), (32, 8));
-    }
-
-    /// A `STRING[n]` is 2 + n bytes rounded up to an even number, as `Str<n>` is in the interface.
-    #[test]
-    fn strings_take_their_length_and_capacity() {
-        let registry = TypeRegistry::new();
-        let (blocks, classes, interfaces, edges) = (
-            IndexMap::new(),
-            IndexMap::new(),
-            IndexMap::new(),
-            IndexMap::new(),
-        );
-        let mut types = Types::new(registry, Defs::new(&blocks, &classes, &interfaces, &edges));
-        let five = types.string(5);
-        assert_eq!(types.info(five).size, 8);
-        assert_eq!(
-            types.info(five).size as usize,
-            size_of::<trust_plc_abi::Str<5>>()
-        );
-        let eighty = types.string(80);
-        assert_eq!(types.info(eighty).size, 82);
-    }
-
-    /// The timers' members are the library's own: `TON`'s `ET` at 24, its size 48.
-    #[test]
-    fn standard_function_blocks_take_the_library_layout() {
-        let registry = TypeRegistry::new();
-        let (blocks, classes, interfaces, edges) = (
-            IndexMap::new(),
-            IndexMap::new(),
-            IndexMap::new(),
-            IndexMap::new(),
-        );
-        let mut types = Types::new(registry, Defs::new(&blocks, &classes, &interfaces, &edges));
-        let ton = StdFb::Ton(Span::Time);
-        let members = types.std_fb_members(ton);
-        let ton = types.std_fb(ton);
-        assert_eq!(types.info(ton).size, 48);
-        let et = members.iter().find(|member| member.name == "ET").unwrap();
-        assert_eq!(et.offset, 24);
-    }
-}
+#[path = "types_tests.rs"]
+mod tests;

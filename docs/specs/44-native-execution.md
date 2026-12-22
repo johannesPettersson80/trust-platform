@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.89 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.90 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -776,6 +776,28 @@ base's record under its own name (specification 02 §3.2); an open array (`ARRAY
 sentinel bounds `(0, i64::MAX)` in each dimension, and a reference or a pointer to one takes 16 + 16
 × rank bytes, the bounds of the array it names after the reference (§7.3). The table carries
 enough for a tool to format and write any variable without the sources.
+
+Step 5 of §10.2 checks the table once, record by record and without allocating, so that what reads
+an admitted image's types afterwards meets no record that it cannot read. A refusal names the record
+(`image TYPES record <n>: <reason>`). It checks that:
+
+- the kind is one of those above, the name 0 or a string of the pool, and the detail lies whole
+  inside the section;
+- the name of each member, value and interface is a string of the pool, and the type of each member
+  and element, the base of each alias and the target of each reference and pointer is a type of the
+  table;
+- a member, and an alias of a property, lies with its type's bytes inside the bytes of the type that
+  holds it;
+- an array has fewer than 2^32 elements, and they lie inside its bytes. An open array has the
+  sentinel in every dimension and takes no bytes, and only a reference, a pointer or an alias names
+  one: it is the type of no member and of no element;
+- an alias takes the bytes of its base, and at most 64 aliases lead from one to a type that is none;
+- the type that a function block or class extends, its aliases resolved, is one that it may extend
+  (specification 04 §5; IEC 61131-3 Tables 40 and 48), a function block or a class for a function
+  block and a class for a class, and comes before it in the table, so that no type extends itself.
+
+How deep values nest, which 64 levels bound, is not checked here: it takes a walk of the values, not
+of the table.
 
 ### 5.9 Statement table
 
@@ -2663,9 +2685,9 @@ Before an image runs, on every device, in this order, and the first failure name
    alignment, `SIGN` last.
 4. The signature (§5.11) against the device's trusted keys.
 5. Every offset in every table inside its section or area; every entry offset inside `CODE`; every
-   array type's dimensions inside `TYPES`, each lower bound at most its upper bound and at most
-   `i64::MAX` below it, as an open array's sentinel is (`image TYPES record <n>: array bounds out of
-   order or too wide`); every symbol's offset + size inside its area; every task's programs existing; every I/O binding inside
+   type as §5.8 has it, an array's bounds among them, each lower bound at most its upper bound and at
+   most `i64::MAX` below it, as an open array's sentinel is (`image TYPES record <n>: array bounds out
+   of order or too wide`); every symbol's offset + size inside its area; every task's programs existing; every I/O binding inside
    its process image, its byte and width inside the input, output or marker area the area table
    sizes (`I/O binding <n> lies outside its process image`); every retain record inside `R`; every
    crate's name and version a string of the pool that is not empty, its source 1, 2 or 3, the last
@@ -3427,6 +3449,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.87 | 22 December 2026 | §13.3: the forces are applied once more after the runtime's links have written what they received into the program, before its tasks run, so that a force holds over a link as it holds over a physical input (specification 10 §4.7, step 2: the runtime's inputs, then the forces). Before, the links wrote after the forces: every tool showed the forced value of an MQTT tag, of an ADS, OPC UA, S7 or EtherNet/IP point or of an output of a block of the Comm library, while the program ran on the link's. |
 | 0.88 | 22 December 2026 | §5.12: the crate table lists the crates of the selected libraries too, and an image has one whenever the project or a library it selects has a crate; the checksums come from the build's lock of specification 48 RU-92. |
 | 0.89 | 22 December 2026 | §5.15 `NEEDS` (section 23): the system families that the module's library code calls, signed with it; §10.2 step 5 checks them on every image against the device's components and the deployment record's section 11, and the wall clock against the header's flag (specification 52 RC-42, step 2, decided under the owner's delegation of 18 December). |
+| 0.90 | 22 December 2026 | §5.8, §10.2 step 5: the type table is checked whole, each record once and without allocating: its kind, its names and types, its members and elements inside its bytes, an open array only behind a reference, at most 64 aliases, and what a block extends before it in the table. The check had read only names, the start of a detail and array bounds, so that a tool could meet a record that it could not read. The build refuses an array of 2^32 or more elements without bytes. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

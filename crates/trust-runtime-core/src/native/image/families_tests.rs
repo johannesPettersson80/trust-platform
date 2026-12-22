@@ -9,21 +9,18 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::super::tests::sample_with_library;
-use super::super::{ImageWriter, StringPool, TypeRecord, TABLE_PREFIX_BYTES};
+use super::super::tests::{sample_with_library, AddedType};
+use super::super::{ImageWriter, StringPool};
 use super::*;
 
 /// A type that the sample adds for library code: a function block or a class with its base,
-/// [`NONE`] for none, its number of interfaces and their names' string offsets, or an alias with the
-/// type it names.
+/// [`NONE`] for none, or an alias with the type it names.
 #[derive(Clone)]
 pub(in crate::native::image) struct LibraryType {
     pub name: &'static str,
     pub kind: u32,
     pub base: u32,
     pub size: u32,
-    pub interfaces: u32,
-    pub names: Vec<u32>,
 }
 
 /// The library tables, entries and types that the sample writes, for a test to change.
@@ -61,35 +58,23 @@ impl Library {
         }
     }
 
-    /// Adds the library's types to the sample's, after its other records, which move the details on
-    /// by their 24 bytes each. A block's or class's detail is its base, its number of interfaces and
-    /// their names, without members, and an alias's the type it names (§5.8).
-    pub(in crate::native::image) fn add_types(
-        &self,
-        types: &mut Vec<TypeRecord>,
-        details: &mut Vec<u8>,
-        strings: &mut StringPool,
-    ) {
-        let added = u32::try_from(self.types.len() * TypeRecord::BYTES).unwrap();
-        for ty in types.iter_mut().filter(|ty| ty.detail != 0) {
-            ty.detail += added;
-        }
-        let start = TABLE_PREFIX_BYTES + (types.len() + self.types.len()) * TypeRecord::BYTES;
-        for ty in &self.types {
-            types.push(TypeRecord {
+    /// The library's types for the sample's table. A block's or class's detail is its base and its
+    /// number of interfaces, none, without members, and an alias's the type it names (§5.8).
+    pub(in crate::native::image) fn added_types(&self, strings: &mut StringPool) -> Vec<AddedType> {
+        let added = self.types.iter().map(|ty| {
+            let mut detail = ty.base.to_le_bytes().to_vec();
+            if ty.kind != type_kind::ALIAS {
+                detail.extend_from_slice(&[0; 4]);
+            }
+            AddedType {
                 kind: ty.kind,
                 name: strings.add(ty.name),
                 size: ty.size,
-                alignment: 4,
-                detail: u32::try_from(start + details.len()).unwrap(),
                 count: 0,
-            });
-            details.extend_from_slice(&ty.base.to_le_bytes());
-            if ty.kind != type_kind::ALIAS {
-                details.extend_from_slice(&ty.interfaces.to_le_bytes());
-                details.extend(ty.names.iter().flat_map(|name| name.to_le_bytes()));
+                detail,
             }
-        }
+        });
+        added.collect()
     }
 
     /// The sample's tables, valid: `names` are the string offsets of `Comm`, `sockets`,
@@ -108,8 +93,6 @@ impl Library {
             kind,
             base,
             size,
-            interfaces: 0,
-            names: Vec::new(),
         };
         Self {
             families: vec![FamilyRecord {
@@ -565,11 +548,10 @@ fn library_entries_need_the_tables_and_no_task_runs_one() {
 
 /// NX-34 compares types, not the names that aliases give them: `LogClient` may extend
 /// `TcpAlias`, and an instance may be declared as `TcpAlias`, both of the kind `TcpClient`; a
-/// second kind `LogClient` that extends `TcpAlias` derives from the first kind's type. An alias that
-/// names itself, and bases that lead back to a type, directly or through an alias, are refused.
-/// Catches a check that compares a base's index unresolved, and a walk that never ends.
+/// second kind `LogClient` that extends `TcpAlias` derives from the first kind's type. Catches a check
+/// that compares a base's index unresolved.
 #[test]
-fn aliases_are_resolved_and_cycles_refused() {
+fn aliases_are_resolved() {
     assert_eq!(
         verdict(|library| library.types[1].base = library.kinds[0].type_index + 2),
         Ok(())
@@ -590,137 +572,27 @@ fn aliases_are_resolved_and_cycles_refused() {
         }),
         refused(SectionId::Kinds, 1, "type derives from another kind's type")
     );
-    assert_eq!(
-        verdict(|library| {
-            let alias = library.kinds[0].type_index + 2;
-            (library.types[1].base, library.types[2].base) = (alias, alias);
-        }),
-        refused(SectionId::Instances, 1, UNRESOLVED)
-    );
-    assert_eq!(
-        verdict(|library| library.types[0].base = library.kinds[0].type_index + 1),
-        refused(
-            SectionId::Kinds,
-            0,
-            "type's bases form a cycle or nest too deep"
-        )
-    );
-    assert_eq!(
-        verdict(|library| library.types[0].base = library.kinds[0].type_index + 2),
-        refused(
-            SectionId::Kinds,
-            0,
-            "type's bases form a cycle or nest too deep"
-        )
-    );
 }
 
-/// NX-34 follows only the bases that IEC 61131-3 allows: a function block extends a function block
-/// or a class, a class only a class (specification 04 §5). A class `LogClient` that extends
-/// `TcpClient`, directly or through `TcpAlias`, and a block that extends `INT` are refused. Catches a
-/// check that takes an inheritance that no program can declare for a derivation.
+/// A type is of its kind however many types lie between the two: `Main.Logger` of a block that
+/// extends `LogClient` through 99 others, 101 bases below `TcpClient`. Catches a walk that ends after
+/// a fixed number of bases, which the language does not bound.
 #[test]
-fn only_the_bases_that_iec_allows_are_followed() {
-    let reason = "type extends a type that it may not";
-    assert_eq!(
-        verdict(|library| library.types[1].kind = type_kind::CLASS),
-        refused(SectionId::Instances, 1, reason)
-    );
+fn a_type_is_of_its_kind_through_any_number_of_bases() {
     assert_eq!(
         verdict(|library| {
-            library.types[1].kind = type_kind::CLASS;
-            library.types[1].base = library.kinds[0].type_index + 2;
-        }),
-        refused(SectionId::Instances, 1, reason)
-    );
-    assert_eq!(
-        verdict(|library| library.types[1].base = 0),
-        refused(SectionId::Instances, 1, reason)
-    );
-}
-
-/// A base is read with its block's whole detail, as the debugger reads it: the list of interfaces
-/// lies inside `TYPES` and names strings of the pool (§5.8). 256 interfaces without their names run
-/// past the table, and a name outside the pool is refused; the family's library name is a string.
-/// Catches a walk that reads a base from a detail cut short.
-#[test]
-fn a_base_is_read_with_its_whole_detail() {
-    assert_eq!(
-        verdict(|library| library.types[1].interfaces = 256),
-        refused(SectionId::Instances, 1, UNREADABLE)
-    );
-    assert_eq!(
-        verdict(|library| {
-            library.types[1].interfaces = 1;
-            library.types[1].names = vec![0xFFFF_FF00];
-        }),
-        refused(SectionId::Instances, 1, UNREADABLE)
-    );
-    assert_eq!(
-        verdict(|library| {
-            library.types[1].interfaces = 1;
-            library.types[1].names = vec![library.families[0].library];
+            let block = library.kinds[0].type_index;
+            // `LogClient` is `block + 1`, and the types after `TcpAlias` start at `block + 3`.
+            for at in 0..100 {
+                library.types.push(LibraryType {
+                    name: "LogClient",
+                    kind: type_kind::FUNCTION_BLOCK,
+                    base: if at == 0 { block + 1 } else { block + 2 + at },
+                    size: 12,
+                });
+            }
+            library.instances[1].type_index = block + 102;
         }),
         Ok(())
-    );
-}
-
-/// A type resolves through at most 64 aliases (§5.8: a type nests 64 edges deep, 65 types):
-/// `Main.Client` declared as the last of a chain of 64 aliases of `TcpClient` is of its kind, and as
-/// the last of 65 it is refused. Catches a bound that refuses a table that the specification allows,
-/// and one that never ends.
-#[test]
-fn aliases_resolve_to_the_nesting_bound() {
-    fn chain(library: &mut Library, aliases: u32) {
-        let block = library.kinds[0].type_index;
-        // `TcpAlias`, at `block + 2`, names `TcpClient`; each further alias names the one before it.
-        for at in 3..=aliases + 1 {
-            library.types.push(LibraryType {
-                name: "TcpAlias",
-                kind: type_kind::ALIAS,
-                base: block + at - 1,
-                size: 8,
-                interfaces: 0,
-                names: Vec::new(),
-            });
-        }
-        library.instances[0].type_index = block + aliases + 1;
-    }
-    assert_eq!(verdict(|library| chain(library, 64)), Ok(()));
-    assert_eq!(
-        verdict(|library| chain(library, 65)),
-        refused(SectionId::Instances, 0, UNRESOLVED)
-    );
-}
-
-/// A type nests at most 64 bases deep (§5.8), counted to its root, past its kind's type too:
-/// `LogClient`, which extends `TcpClient`, is of its kind when `TcpClient` has 63 bases above it, 64
-/// in all, and refused when `TcpClient` has 64, which `TcpClient` itself may have. Catches a walk that
-/// stops at the kind and admits a type deeper than the bound.
-#[test]
-fn bases_count_to_the_root() {
-    fn above(library: &mut Library, bases: u32) {
-        let block = library.kinds[0].type_index;
-        // `TcpClient`'s bases follow `TcpAlias`, from `block + 3` on, each extending the next.
-        library.types[0].base = block + 3;
-        for at in 0..bases {
-            library.types.push(LibraryType {
-                name: "Base",
-                kind: type_kind::FUNCTION_BLOCK,
-                base: if at + 1 < bases { block + 4 + at } else { NONE },
-                size: 8,
-                interfaces: 0,
-                names: Vec::new(),
-            });
-        }
-    }
-    assert_eq!(verdict(|library| above(library, 63)), Ok(()));
-    assert_eq!(
-        verdict(|library| above(library, 64)),
-        refused(
-            SectionId::Instances,
-            1,
-            "type's bases form a cycle or nest too deep"
-        )
     );
 }

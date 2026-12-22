@@ -29,6 +29,8 @@ struct Sample {
     services: &'static [(&'static str, &'static [&'static str])],
     /// With a fourth type, an `ARRAY` of `INT` of one dimension with these bounds.
     array: Option<(i64, i64)>,
+    /// With these types after the others.
+    types: Vec<AddedType>,
     /// With library code: the sample's family, kinds, instances and entries (specification 44
     /// §8.11), as the function changes them.
     library: Option<fn(&mut Library)>,
@@ -42,6 +44,46 @@ pub(super) fn sample_with_library(change: fn(&mut Library), without: Option<Sect
         without,
         ..Sample::default()
     })
+}
+
+/// A type that a test adds to the sample's, with the bytes of its detail (specification 44 §5.8).
+#[derive(Clone)]
+pub(super) struct AddedType {
+    pub kind: u32,
+    pub name: u32,
+    pub size: u32,
+    pub count: u32,
+    pub detail: Vec<u8>,
+}
+
+/// The sample with `types` after its own three: `INT` (0), of 2 bytes, the program's (1), of 4, and
+/// `UDINT` (2), of 4.
+pub(super) fn sample_with_types(types: Vec<AddedType>) -> Vec<u8> {
+    sample(&Sample {
+        types,
+        ..Sample::default()
+    })
+}
+
+/// Adds the types `added` after the records `types`, whose details they move on by their 24 bytes
+/// each, and their details after `details`.
+pub(super) fn add_types(types: &mut Vec<TypeRecord>, details: &mut Vec<u8>, added: &[AddedType]) {
+    let moved = u32::try_from(added.len() * TypeRecord::BYTES).unwrap();
+    for ty in types.iter_mut().filter(|ty| ty.detail != 0) {
+        ty.detail += moved;
+    }
+    let start = TABLE_PREFIX_BYTES + (types.len() + added.len()) * TypeRecord::BYTES;
+    for ty in added {
+        types.push(TypeRecord {
+            kind: ty.kind,
+            name: ty.name,
+            size: ty.size,
+            alignment: 4,
+            detail: u32::try_from(start + details.len()).unwrap(),
+            count: ty.count,
+        });
+        details.extend_from_slice(&ty.detail);
+    }
 }
 
 /// The sample with a service table of `services`, each with the paths it may write, for the service
@@ -68,6 +110,7 @@ impl Default for Sample {
             rust_pous: false,
             services: &[],
             array: None,
+            types: Vec::new(),
             library: None,
         }
     }
@@ -205,9 +248,11 @@ fn sample(spec: &Sample) -> Vec<u8> {
         flags: 0,
     };
     let (mut types, mut details) = sample_types(int, program, &member.bytes(), spec.array);
+    let mut added = spec.types.clone();
     if let Some(library) = &library {
-        library.add_types(&mut types, &mut details, &mut strings);
+        added.extend(library.added_types(&mut strings));
     }
+    add_types(&mut types, &mut details, &added);
     writer.table(&types, &details);
     let symbols = sample_symbols(
         [vat, batches, state],
@@ -342,7 +387,12 @@ fn sample_types(
         records.push(TypeRecord {
             kind: type_kind::ARRAY,
             name: 0,
-            size: 6,
+            // Three elements, or none of its own for an open array.
+            size: if (lower, upper) == (0, i64::MAX) {
+                0
+            } else {
+                6
+            },
             alignment: 2,
             detail: detail_offset + u32::try_from(details.len()).unwrap(),
             count: 1,
