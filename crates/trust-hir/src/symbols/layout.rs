@@ -7,8 +7,8 @@
 
 use super::table::SymbolTable;
 use crate::types::{
-    pack_alignment, packed_layout, relative_address_bit_interval, Type, TypeId, NATURAL_PACK_MODE,
-    POINTER_REFERENCE_HANDLE_SIZE_BYTES,
+    overlap_alignment, pack_alignment, packed_layout, relative_address_bit_interval, Type, TypeId,
+    NATURAL_PACK_MODE, POINTER_REFERENCE_HANDLE_SIZE_BYTES,
 };
 
 impl SymbolTable {
@@ -74,6 +74,62 @@ impl SymbolTable {
         }
         let offset = *packed_layout(&members, mode)?.offsets.get(index)?;
         u128::from(offset).checked_mul(8)
+    }
+
+    /// Whether a running program holds a value of type `ty` in the bytes that `SIZEOF` counts, each
+    /// where `SIZEOF` counts it, so that a pointer to bytes reaches the value's own (specification
+    /// 02 §4.4). A text has its length beside it, a union each of its variants, and a structure its
+    /// fields at their alignments in the storage, whatever its pack mode or their relative addresses
+    /// say (specification 34 MEM-12); a reference and an instance are no value of bytes.
+    pub fn held_as_counted(&self, ty: TypeId) -> bool {
+        self.counted_storage(ty).is_some()
+    }
+
+    /// The bytes of a value of type `ty` and their alignment in a running program's storage, when
+    /// the program holds them as [`Self::held_as_counted`] says.
+    fn counted_storage(&self, ty: TypeId) -> Option<(u64, u64)> {
+        let ty = self.resolve_alias_type(ty);
+        let size = self.size_in_bytes(ty)?;
+        let align = match self.type_by_id(ty)? {
+            Type::Subrange { base, .. } | Type::Enum { base, .. } => self.counted_storage(*base)?.1,
+            Type::Array { element, .. } => self.counted_storage(*element)?.1,
+            Type::Struct { .. } if self.is_overlapping_struct_type(ty) => {
+                if self.holds_union(ty) {
+                    return None;
+                }
+                overlap_alignment(size)
+            }
+            Type::Struct { fields, .. } => {
+                let members = fields
+                    .iter()
+                    .map(|field| self.counted_storage(field.type_id))
+                    .collect::<Option<Vec<_>>>()?;
+                let held = packed_layout(&members, NATURAL_PACK_MODE)?;
+                let counted = held.offsets.iter().enumerate().all(|(index, offset)| {
+                    self.field_bit_offset(ty, index) == Some(u128::from(*offset) * 8)
+                });
+                if !counted || held.size != size {
+                    return None;
+                }
+                held.align
+            }
+            Type::String { .. } | Type::WString { .. } => return None,
+            elementary if elementary.is_elementary() => size,
+            _ => return None,
+        };
+        Some((size, align))
+    }
+
+    /// Whether a value of type `ty`, a type of a fixed size, holds a union, at any depth.
+    fn holds_union(&self, ty: TypeId) -> bool {
+        match self.type_by_id(self.resolve_alias_type(ty)) {
+            Some(Type::Union { .. }) => true,
+            Some(Type::Array { element, .. }) => self.holds_union(*element),
+            Some(Type::Struct { fields, .. }) => {
+                fields.iter().any(|field| self.holds_union(field.type_id))
+            }
+            _ => false,
+        }
     }
 
     /// The bytes of `type_id`, as `SIZEOF` gives them, or as a running program holds them where

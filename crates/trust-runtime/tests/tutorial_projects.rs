@@ -13,7 +13,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use runtime_process::project_copy::copy_example;
-use runtime_process::{describe, repo_root, trust_runtime_command, ExampleRuntime, Runtime};
+use runtime_process::{
+    describe, repo_root, stderr_text, trust_runtime_command, ExampleRuntime, Runtime,
+};
 
 /// How long a step waits for the runtime to show its expected result: a write is applied at a
 /// cycle's start, and the tutorial's task runs every 100 ms.
@@ -101,9 +103,17 @@ fn holds(runtime: &Runtime, expected: &[(&str, bool)], what: &str) {
     }
 }
 
-/// The value of the program variable `path` as `ctl read` prints it: the text after ` = `.
+/// The value of the program variable `path` as `ctl read` prints it: the text after ` = `. The read
+/// answers `no completed scan` until the program's first scan is done, and is then asked again.
 fn variable(runtime: &Runtime, path: &str) -> String {
-    let printed = runtime.ctl_ok(&["read", path]);
+    let mut printed = String::new();
+    runtime.wait_until(STEP, "the first completed scan", || {
+        let output = runtime.ctl(&["read", path]);
+        printed = String::from_utf8_lossy(&output.stdout).into_owned();
+        let waits = stderr_text(&output).contains("no completed scan");
+        assert!(waits || output.status.success(), "{}", describe(&output));
+        !waits
+    });
     printed
         .lines()
         .find_map(|line| {

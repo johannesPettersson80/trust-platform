@@ -11,7 +11,7 @@
 use trust_hir::{ReferenceSpelling, Type};
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
-use super::{Lowerer, Place};
+use super::{unparenthesized, Lowerer, Place};
 use crate::native::types::{Kind, Ty};
 use crate::native::NativeError;
 
@@ -75,13 +75,7 @@ impl Lowerer<'_, '_> {
         value: &SyntaxNode,
         referenced: Ty,
     ) -> Result<Option<Place>, NativeError> {
-        let mut value = value.clone();
-        while value.kind() == SyntaxKind::ParenExpr {
-            let Some(inner) = value.children().next() else {
-                break;
-            };
-            value = inner;
-        }
+        let value = unparenthesized(value);
         if self.info(referenced).kind.is_instance() {
             if let Some(place) = self.object_place(&value) {
                 return place.map(Some);
@@ -110,8 +104,8 @@ impl Lowerer<'_, '_> {
 
     /// Copies the variable `source` into `destination`, which trust-hir checked are of one type,
     /// or two texts of one kind (specification 06 §2, rule 5): a text cut to the destination's
-    /// length, and any other value whole.
-    fn copy_place(
+    /// length, and any other value whole, an instance cell by cell (specification 44 §6.2).
+    pub(super) fn copy_place(
         &mut self,
         destination: &Place,
         source: &Place,
@@ -130,27 +124,33 @@ impl Lowerer<'_, '_> {
             ));
             return Ok(());
         }
+        // A structure or an array in an overlap's backing takes a value of its own type (`overlap`).
+        if destination.is_overlap_region()
+            && self
+                .model
+                .types
+                .natural(destination.ty)
+                .unwrap_or(destination.ty)
+                == source.ty
+        {
+            self.copy_into_region(destination, source);
+            return Ok(());
+        }
         if destination.ty != source.ty {
-            return Err(self.unsupported(value, "a copy between references to two types"));
+            return Err(self.unsupported(value, "a copy between variables of two types"));
         }
-        if self.model.types.holds_instance(destination.ty) {
-            self.copy_instance(destination, source);
+        if super::is_scalar(&self.info(destination.ty).kind) {
+            let scalar = self.load(source);
+            self.store_scalar(destination, &scalar);
             return Ok(());
         }
-        if matches!(
-            self.info(destination.ty).kind,
-            Kind::Array { .. } | Kind::Struct { .. } | Kind::Overlap { .. }
-        ) {
-            self.line(&format!(
-                "Assign::assign({}, {});",
-                destination.reference(),
-                source.reference()
-            ));
-            self.after_write(destination);
-            return Ok(());
-        }
-        let scalar = self.load(source);
-        self.store_scalar(destination, &scalar);
+        let copy = self.whole_copy(
+            destination.ty,
+            &destination.reference(),
+            &source.reference(),
+        );
+        self.line(&copy);
+        self.after_write(destination);
         Ok(())
     }
 }

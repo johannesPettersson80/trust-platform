@@ -17,12 +17,14 @@ use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 mod abstract_copies;
 mod bit_literals;
+mod bit_operators;
 mod calls;
 mod compatibility;
 mod const_eval;
 mod expr;
 mod fb_init_args;
 mod helpers;
+mod integer_bits;
 mod literal_range;
 mod literals;
 mod ops;
@@ -35,6 +37,7 @@ mod symbol_resolve;
 mod validation;
 
 pub(crate) use fb_init_args::check_fb_init_arguments;
+pub(crate) use integer_bits::constant_bits;
 pub(crate) use literal_range::untyped_literal_out_of_range_message;
 pub(crate) use literals::{exact_int_literal_value, integer_type_range_fits, string_literal_info};
 pub use ops::{BinaryOp, UnaryOp};
@@ -189,6 +192,14 @@ impl<'a> TypeChecker<'a> {
         self.expression_types
             .insert((u32::from(range.start()), u32::from(range.end())), type_id);
         type_id
+    }
+
+    /// The type that this check recorded for the expression `node`.
+    fn recorded_type(&self, node: &SyntaxNode) -> Option<TypeId> {
+        let range = node.text_range();
+        self.expression_types
+            .get(&(u32::from(range.start()), u32::from(range.end())))
+            .copied()
     }
 
     fn legacy_type_from_outcome(&self, outcome: SemanticOutcome<TypeId>) -> TypeId {

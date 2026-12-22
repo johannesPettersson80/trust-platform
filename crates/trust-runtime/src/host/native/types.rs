@@ -10,14 +10,14 @@ use std::collections::HashMap;
 
 use smol_str::SmolStr;
 use trust_hir::symbols::ParamDirection;
-use trust_hir::types::TypeRegistry;
+use trust_hir::types::{overlap_alignment, TypeRegistry};
 use trust_hir::{Type, TypeId};
 use trust_runtime_core::native::image::{
     SYMBOL_CONSTANT, SYMBOL_INPUT, SYMBOL_INSTANCE, SYMBOL_IN_OUT, SYMBOL_OUTPUT,
 };
 
 pub(super) use super::classes::{Defs, Owner};
-pub(super) use super::std_blocks::StdFb;
+pub(super) use super::std_blocks::{Span, StdFb};
 use super::NativeError;
 
 mod elem;
@@ -339,8 +339,8 @@ impl<'a> Types<'a> {
         self.by_rust.get(rust).copied()
     }
 
-    /// The type that holds `info`, added once per Rust type; an enumeration or a subrange once
-    /// per its own name or bounds, since its storage is its base's.
+    /// The type that holds `info`, added once per Rust type; an enumeration, a subrange or a
+    /// standard function block once per its own name or bounds, since its storage is another's too.
     pub(super) fn intern(&mut self, info: TypeInfo) -> Ty {
         let key = match &info.kind {
             // Elementary types of one Rust type are different types: LINT, TIME and DATE are all
@@ -357,6 +357,8 @@ impl<'a> Types<'a> {
             // enumerations of one base hold different values.
             Kind::Array { elem, dims } => format!("array {} {dims:?}", elem.0),
             Kind::Open { elem, rank } => format!("open {} {rank}", elem.0),
+            // `TON` and `TON_LTIME` are one type of the library, whose bodies take other task times.
+            Kind::StdFb(_) => format!("block {}", info.name),
             _ => info.rust.clone(),
         };
         if let Some(ty) = self.by_rust.get(&key) {
@@ -654,9 +656,9 @@ impl<'a> Types<'a> {
 
     /// A `STRUCT OVERLAP`: each member at the bits its relative address names, a `BOOL` one bit
     /// and every other value whole bytes from a byte on, over a backing of the bytes up to the end
-    /// of the last member, aligned to 1 (specification 02 §3.6; specification 34 MEM-12). A
-    /// structure, an overlap or an array is the bytes of its own layout ([`Self::region`]); a
-    /// string is refused (IEC §6.4.4.7.1).
+    /// of the last member, aligned so that its members have addresses (`overlap_alignment`;
+    /// specification 02 §3.6; specification 34 MEM-12). A structure, an overlap or an array is the
+    /// bytes of its own layout ([`Self::region`]); a string is refused (IEC §6.4.4.7.1).
     fn overlap(
         &mut self,
         reserved: Ty,
@@ -722,7 +724,7 @@ impl<'a> Types<'a> {
             TypeInfo {
                 kind: Kind::Overlap { members, bits },
                 size,
-                align: 1,
+                align: u32::try_from(overlap_alignment(size.into())).unwrap_or(1),
                 name: name.clone(),
                 rust: format!("S_{}", mangle(name)),
             },
@@ -969,9 +971,10 @@ mod tests {
             IndexMap::new(),
         );
         let mut types = Types::new(registry, Defs::new(&blocks, &classes, &interfaces, &edges));
-        let ton = types.std_fb(StdFb::Ton);
+        let ton = StdFb::Ton(Span::Time);
+        let members = types.std_fb_members(ton);
+        let ton = types.std_fb(ton);
         assert_eq!(types.info(ton).size, 48);
-        let members = types.std_fb_members(StdFb::Ton);
         let et = members.iter().find(|member| member.name == "ET").unwrap();
         assert_eq!(et.offset, 24);
     }

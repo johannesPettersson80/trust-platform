@@ -47,7 +47,9 @@ OVERLAP` whose one member is a `DINT` at `%B0` take 5 bytes, the overlap at byte
 1, where a `DINT` member would lie at byte 4 of 8. A structure whose members are
 elementary values, enumerations, subranges, or arrays and structures of those
 keeps this layout in a running program's storage too (specification 34 MEM-12),
-which stores a text's length and a reference's target besides.
+which stores a text's length and a reference's target besides and holds an
+overlap at a multiple of up to 8 bytes, so that its fields have addresses
+(specification 02 §3.6).
 
 A union's size is its largest variant's. A structure whose members have relative
 addresses spans to the end of its last member, its gaps included (specification

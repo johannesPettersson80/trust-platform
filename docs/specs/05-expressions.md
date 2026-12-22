@@ -74,6 +74,19 @@ SIN(A) * COS(B)
 // 3. Multiply results
 ```
 
+An operand keeps the value that it has when it is evaluated. A function, a
+method or a property that the right operand calls may change a variable that the
+left operand names; the operator still takes the value that the left operand had
+before the call:
+
+```
+x := 2;
+sum := x + SetToFive(v := x);  // SetToFive writes 5 to its in-out v and gives 1
+// sum is 2 + 1 = 3, and x is 5
+```
+
+The inputs of a standard function follow the same rule from left to right.
+
 ### Rule 4: Short-Circuit Evaluation (closed truST choice)
 
 IEC 61131-3 Ed.3 section 7.3.2 makes the extent of Boolean evaluation
@@ -129,16 +142,18 @@ IntVar := REAL_TO_INT(RealVar);
 Typed operands do not promote by a total “widest type” ordering. They must be
 identical or have one accuracy-preserving widening direction defined by the
 matrix in `docs/IEC_DECISIONS.md`. Arithmetic and comparisons add two
-CODESYS-parity exceptions (`docs/IEC_DEVIATIONS.md` 2026-10-28): signed/unsigned
-integer pairs and integer/bit-string pairs compare through a common
+CODESYS-parity exceptions (`docs/IEC_DEVIATIONS.md` 2026-10-28): integer pairs
+without a common type (`INT` with `UINT`) and integer/bit-string pairs compare through a common
 magnitude, and two bit-string operands participate in `+ - * /` as unsigned
 magnitudes whose result carries the wider operand's width (wrapping like the
 vendor toolchain). Integer/real combinations that can lose accuracy, mixed
 integer/bit-string *arithmetic* (`INT + UINT`, `WORD + INT`), and MOD on
 bit-strings still require explicit conversion. A store of an integer as a bit string of its width,
 or of a bit string as an integer of its width (`UINT := WORD`, `WORD := INT`), in an assignment or as
-a call's argument, keeps the bits, as the explicit conversion does (DEV-037); a store between other
-widths is a warning that the build does not compile yet (specification 44, NX-09). Representable untyped numeric
+a call's argument, keeps the bits, as the explicit conversion does (DEV-037). A store into a wider
+type extends the value first, a signed integer by its sign and any other by zeros (`UINT := BYTE`,
+`DWORD := INT`); a store into a narrower type is a warning that the build does not compile yet
+(specification 44, NX-09). Representable untyped numeric
 literals are contextualized to the other typed operand.
 
 ## 4. Operator Categories
@@ -196,6 +211,19 @@ Other integer forms require separate specification behavior and proof.
 - `AND`, `&`, `OR`, and `XOR` operate on bit strings and produce the wider operand type when widths differ.
 - `NOT` preserves the operand bit-string type.
 - BOOL short-circuit and eager bit-string evaluation follow section 3.
+- Under a CODESYS `vendor_profile` the operators take integers too, and work on their
+  two's-complement bits (`docs/IEC_DEVIATIONS.md` DEV-065): `len := SHL(BYTE_TO_UINT(hi), 8) OR
+  BYTE_TO_UINT(lo)`. `NOT` of an integer has the integer's type. Two integers give their common
+  type (Rule 6), so `INT OR UINT`, which have none, is an error. An integer and a bit string give
+  the wider of the two types, and the bit string's when both have one width. An operand of a
+  narrower type is extended first, a signed integer by its sign and any other by zeros. An untyped
+  literal takes the other operand's type (section 5.2.1); one that this type does not hold counts
+  as the smallest bit string that holds it, so `i AND 16#FFFF` of an `INT` `i` is a `WORD`. In a
+  constant expression, such as an initial value, the operators give what they give in a statement:
+  `INT#-1 AND INT#6` is 6, `NOT INT#1` is -2, and `NOT 1` is 254 for a `UINT` and 16#FFFE for a
+  `WORD`; operands that a statement refuses are refused there too. A string's length, a subrange's bound and an
+  array's repetition count take no `NOT` and no negative operand of these operators, whose value
+  depends on the operand's type. Under every other profile an integer operand is an error.
 
 ```
 // BYTE operations
@@ -309,7 +337,12 @@ specification 02 §3.1, as CODESYS names an enumeration value.
   `16#FF00`. A typed input keeps its own type whatever the result is stored in (IEC 61131-3 Ed.3
   §6.6.1.7.2): `w := SHL(BYTE#16#01, 8)` shifts a `BYTE` and stores `0`. A negative literal is no
   bit string literal and stays refused (`SHL(-1, n)`); see `docs/IEC_DECISIONS.md`,
-  2026-11-19.
+  2026-11-19. Among the operands of a function of several inputs the expression counts with that
+  smallest type, so `AND(SHL(16#01, n), w)` works in the `WORD` of `w`.
+- An integer is no bit string, so under a CODESYS `vendor_profile`, where one stands beside such an
+  expression or receives it, the expression keeps its smallest type: `u := SHL(1, 8)` for a `UINT`
+  `u` shifts a `BYTE` and stores 0, and `u := SHL(UINT#1, 8)` stores 256. A negative literal beside
+  an integer takes the integer's type (`i AND -2`).
 - In the same places an untyped real literal takes the expected `REAL` or `LREAL` type, and
   the input of a typed conversion function is a call argument like any other:
   `REAL_TO_INT(2.5)` passes `2.5` as a `REAL`, and `SINT_TO_INT(5)` passes `5` as a `SINT`.
@@ -454,6 +487,7 @@ never wraps.
 | AND, OR, XOR | ANY_BIT | Wider of operands |
 | NOT | BOOL | BOOL |
 | NOT | ANY_BIT | Same bit width |
+| AND, OR, XOR, NOT | an integer, under a CODESYS `vendor_profile` | section 4.3 |
 
 ## 7. Error Conditions
 

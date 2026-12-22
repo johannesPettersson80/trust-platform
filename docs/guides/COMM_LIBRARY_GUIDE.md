@@ -218,14 +218,19 @@ How the block works:
 - `Received` counts the bytes of the latest write only, so a program that keeps them copies them
   before the next scan. A message longer than `RxBuffer` arrives over several scans.
 - One send at a time: a rising edge of `Send` while `Busy` fails with `SendBusy`.
+- The end of a connection shows before the next one, even when the block has connected again by the
+  next scan: `Connected` is FALSE for at least one scan, with the cause in `ErrorID`. So a program
+  starts its protocol anew at each rising edge of `Connected`. A send that it asked for on the old
+  connection ends with that cause and never goes to the new one.
 - A dead connection shows within `KeepAlive` plus 15 s, 45 s by default. A connection that has
   carried nothing for `KeepAlive` is probed every 5 s; when the peer has answered nothing three
   times, or has acknowledged no sent byte for that long, the connection is lost with
   `PeerSilent`, and the block connects again after `RetryTime`. `KeepAlive` counts in whole
   seconds, rounded up, and a changed `KeepAlive` applies from the next connection.
 - `RxBuffer` and `TxBuffer` are variables that keep their values between the scans: variables of
-  a program, of a function block instance or of a global list. A `VAR_TEMP` given as a buffer
-  faults the program at the call.
+  a program, of a function block instance or of a global list. A block given a `VAR_TEMP` or a
+  method's variable as a buffer reports `NoBuffer`, because the variable no longer exists when the
+  bytes arrive.
 
 `SocketError`, the causes in `ErrorID`:
 
@@ -475,7 +480,9 @@ How the block works:
 - A client that closes its connection, or whose connection is lost, frees the block for the
   next. `Error` then says how the connection ended, `ClosedByPeer`, `ConnectionLost` or
   `PeerSilent`, with the client's address and port, until the next client connects or a send is
-  done. `Enable` FALSE closes the client's connection without an error, and a changed
+  done. `Connected` is FALSE for at least one scan between two clients, also when the next one
+  connects at once, and a send that the program meant for one client never goes to the next.
+  `Enable` FALSE closes the client's connection without an error, and a changed
   `LocalHost` or `Port` closes it and listens on the new address.
 - A port listens while an enabled block gives it. It stops listening when the last such block is
   switched off or moves to another address, and when the program stops or restarts.
@@ -756,11 +763,11 @@ Comm = { path = "../../libraries/comm", version = "0.1.0" }
 SysSocket = { path = "../../libraries/syssocket", version = "0.1.0" }
 ```
 
-The calls, the types and the constants are global names, as they are in a CODESYS project, so a
-program writes `SysSockCreate` and `RTS_IEC_HANDLE` without `USING`. The result codes are in the
-namespace `Errors`, as CODESYS has them: `Errors.ERR_OK`. A name that a program writes with the
-library's name in front, such as `SysSocket_Implementation.SysSockBind`, is not declared; drop the
-prefix.
+A program writes the calls, the types and the constants with their library's namespace or without
+it, as in a CODESYS project: `SysSocket.SysSockCreate` or `SysSockCreate`,
+`SysTypes.RTS_IEC_HANDLE` or `RTS_IEC_HANDLE`. The result codes are `CmpErrors.Errors.ERR_OK` or
+`Errors.ERR_OK`. `SysSocket_Implementation` and `SysSocket_Interfaces`, the two libraries that
+CODESYS's `SysSocket` is made of, are not declared: write `SysSocket` in front instead, or nothing.
 
 ### Sockets never wait
 
@@ -789,6 +796,7 @@ The answers that a program tests:
 | `ERR_SOCK_WOULDBLOCK` | 16#206 | not yet: call again in the next scan |
 | `ERR_SECURITY_CHECKS_FAILED` | 16#39 | `[runtime.sockets]` does not allow the address or the port |
 | `ERR_SOCK_CONNREFUSED` | 16#209 | nothing listens at the address |
+| `ERR_SOCK_HOSTNOTFOUND` | 16#20B | no name server knows the host's name |
 | `ERR_SOCK_TIMEDOUT` | 16#20A | the host does not answer; also `SysSockSelect` with nothing ready |
 | `ERR_SOCK_CLOSED` | 16#211 | the peer ended the connection, after the bytes that it sent |
 | `ERR_SOCK_ADDRINUSE` | 16#207 | another socket holds the port |
@@ -812,7 +820,6 @@ VAR
     Socket : RTS_IEC_HANDLE;
     Device : SOCKADDRESS;
     DeviceAddress : STRING := '10.0.1.7';
-    DeviceNumber : UDINT;
     NonBlocking : DINT := 1;
     Result : RTS_IEC_RESULT;
     Request : ARRAY[0..0] OF BYTE := [16#54];
@@ -827,8 +834,7 @@ END_VAR
             SysSockIoctl(Socket, SOCKET_FIONBIO, ADR(NonBlocking));
             Device.sin_family := SOCKET_AF_INET;
             Device.sin_port := SysSockHtons(4001);
-            SysSockInetAddr(DeviceAddress, ADR(DeviceNumber));
-            Device.sin_addr.ulAddr := DeviceNumber;
+            SysSockInetAddr(DeviceAddress, ADR(Device.sin_addr.ulAddr));
             State := 1;
         1: (* Each call asks how the connection is going: ERR_SOCK_WOULDBLOCK means not yet. *)
             Result := SysSockConnect(Socket, ADR(Device), SIZEOF(Device));
@@ -857,15 +863,73 @@ END_PROGRAM
 The first call of `SysSockConnect` starts the connection and answers `ERR_SOCK_WOULDBLOCK`, and the
 calls after it keep answering that while the runtime connects. Once the device has accepted,
 `SysSockConnect` answers `ERR_OK`. A device that answers with the bytes 16#00 and 16#D7 gives
-`Tenths` the value 215, 21.5 degrees. `SysSockSend` takes up to 4,096 bytes a call, answers how many,
-and takes no new send while the runtime still hands the bytes to the network (`0` with
-`ERR_SOCK_WOULDBLOCK`). `SysSockRecv` answers the bytes that came, in order and at most as many as
-the call asks for, and `0` with `ERR_SOCK_WOULDBLOCK` when none came. After the device has closed the
-connection and the program has taken its bytes, it answers `0` with `ERR_SOCK_CLOSED`.
+`Tenths` the value 215, 21.5 degrees.
+
+`SysSockSend` answers how many bytes it took. A program may send several times in a scan and in
+every scan: the layer takes 4,096 bytes a scan, and the runtime hands them to the network behind
+those of the scans before. A send answers `0` with `ERR_SOCK_WOULDBLOCK` when the scan has sent its
+4,096 bytes, or when the peer takes nothing and the sends of 64 scans wait. `SysSockRecv` answers the
+bytes that came, in order and at most as many as the call asks for, and `0` with
+`ERR_SOCK_WOULDBLOCK` when none came. After the device has closed the connection and the program has
+taken its bytes, it answers `0` with `ERR_SOCK_CLOSED`. A `SysSockClose` right after a send loses
+nothing: the runtime sends the bytes first, for at most 5 s, and then closes the connection.
 
 With `connect` of `runtime.toml` leaving out `10.0.1.7:4001`, the call that follows `SysSockConnect`'s
 first answers `ERR_SECURITY_CHECKS_FAILED` and the socket's link, `tcp:SysSocket.Tcp[1]`, shows
 `NotAllowed` and the entry to add, as a `TcpClient` does.
+
+### A host by its name
+
+`SysSockGetHostByName` gives the address of a host by its name, the first of the list in the
+`SOCK_HOSTENT` that it fills. The program copies it where `SysSockInetAddr` would write one:
+
+```codesys
+PROGRAM ByName
+VAR
+    State : INT;
+    Socket : RTS_IEC_HANDLE;
+    Device : SOCKADDRESS;
+    DeviceName : STRING := 'thermometer.plant.local';
+    Host : SOCK_HOSTENT;
+    Address : POINTER TO DWORD;
+    NonBlocking : DINT := 1;
+    Result : RTS_IEC_RESULT;
+    Connected : BOOL;
+END_VAR
+    CASE State OF
+        0: (* The address of the host is the first of its list. *)
+            Result := SysSockGetHostByName(DeviceName, ADR(Host));
+            IF Result = Errors.ERR_OK THEN
+                Address := Host.pAddrList[0];
+                Socket := SysSockCreate(SOCKET_AF_INET, SOCKET_STREAM, SOCKET_IPPROTO_TCP, ADR(Result));
+                SysSockIoctl(Socket, SOCKET_FIONBIO, ADR(NonBlocking));
+                Device.sin_family := SOCKET_AF_INET;
+                Device.sin_port := SysSockHtons(4001);
+                Device.sin_addr.ulAddr := Address^;
+                State := 1;
+            END_IF;
+        1: (* The runtime resolves the name and connects, between the scans. *)
+            Result := SysSockConnect(Socket, ADR(Device), SIZEOF(Device));
+            Connected := Result = Errors.ERR_OK;
+            IF NOT Connected AND Result <> Errors.ERR_SOCK_WOULDBLOCK THEN
+                SysSockClose(Socket);
+                State := 0;
+            END_IF;
+    ELSE
+        State := 0;
+    END_CASE;
+END_PROGRAM
+```
+
+The call never waits for a name server. It answers at once with an address that stands for the name,
+one of 240.0.0.0/8, which no network uses, and the runtime resolves the name when the program
+connects or sends to that address. So `connect` of `runtime.toml` lists the name,
+`"thermometer.plant.local:4001"`, or the address that it resolves to, and the socket's block shows
+the name as its `Host`. Two things differ from CODESYS. A program that shows the address sees the one
+that stands for the name. And a name that no name server knows shows at the connect,
+`ERR_SOCK_HOSTNOTFOUND`; the name's next lookup answers it too, once. The layer keeps the 16 names
+that were looked up last, each of at most 80 characters. An address given as a name, `'10.0.1.7'`,
+gives itself.
 
 ### A TCP server
 
@@ -952,7 +1016,6 @@ VAR
     Local : SOCKADDRESS;
     Transmitter : SOCKADDRESS;
     TransmitterAddress : STRING := '10.0.1.7';
-    TransmitterNumber : UDINT;
     Sender : SOCKADDRESS;
     NonBlocking : DINT := 1;
     Result : RTS_IEC_RESULT;
@@ -972,8 +1035,7 @@ END_VAR
             SysSockBind(Socket, ADR(Local), SIZEOF(Local));
             Transmitter.sin_family := SOCKET_AF_INET;
             Transmitter.sin_port := SysSockHtons(4002);
-            SysSockInetAddr(TransmitterAddress, ADR(TransmitterNumber));
-            Transmitter.sin_addr.ulAddr := TransmitterNumber;
+            SysSockInetAddr(TransmitterAddress, ADR(Transmitter.sin_addr.ulAddr));
             State := 1;
         1: (* The socket opens between two scans, so the first sends may answer ERR_SOCK_WOULDBLOCK. *)
             Taken := SysSockSendTo(Socket, ADR(Request), SIZEOF(Request), SOCKET_MSG_NONE,
@@ -1002,14 +1064,13 @@ END_PROGRAM
 `UdpSocket` of its socket, so the runtime checks the destination with the rule of that block:
 `connect` must allow `10.0.1.7:4002`, and a broadcast address needs an address entry. A refused send
 is answered by the next call of `SysSockSendTo` or `SysSockRecvFrom` as
-`ERR_SECURITY_CHECKS_FAILED`. `SysSockRecvFrom` gives one datagram a call, with its sender in
-`Sender` and its length as the answer, the oldest datagram first; a datagram that is longer than the
-buffer is cut. A datagram waits until `SysSockRecvFrom` takes it, as it waits in an operating
-system's socket, whatever else the program calls meanwhile, such as `SysSockSelect` or
-`SysSockSendTo`. The layer keeps up to 8 datagrams, within 8,192 bytes, and the runtime keeps the
-ones that come while it is full (specification 49 §6 item 2). Only a datagram that a
-`SysSockSendTo` finds no place for is dropped, the newest, as an operating system drops a datagram
-when its receive buffer is full.
+`ERR_SECURITY_CHECKS_FAILED`. One datagram goes a scan: a second `SysSockSendTo` in a scan answers
+`0` with `ERR_SOCK_WOULDBLOCK`, and the program sends it in the next one. `SysSockRecvFrom` gives one
+datagram a call, with its sender in `Sender` and its length as the answer, the oldest datagram
+first; a datagram that is longer than the buffer is cut. A datagram waits until `SysSockRecvFrom`
+takes it, as it waits in an operating system's socket, whatever else the program calls meanwhile,
+such as `SysSockSelect` or `SysSockSendTo`. The layer keeps up to 8 datagrams, within 8,192 bytes,
+and the runtime keeps the ones that come while it is full (specification 49 §6 item 2).
 
 ### What the runtime shows
 
@@ -1028,24 +1089,19 @@ it has no rule for.
 
 - 16 sockets at once; a listener also holds up to 4 of them to wait for clients, and each accepted
   client takes one.
-- A send or a datagram of at most 4,096 bytes a call, one send in progress at a time, and 8,192
-  received bytes held until the program takes them. A program that sends and never reads stops
-  sending once the peer has sent it 4,096 bytes more than it took.
-- The library's tables, `SlotCount`, `BatchSize` and `HoldSize` at the top of
-  `libraries/syssocket/src/slots.st`, keep the sizes. A chip with less memory takes a project with
-  smaller values.
-- `SysSockInetAddr` writes the address where its second argument points. Give it the address of a
-  `UDINT` variable, `ADR(DeviceNumber)`, and store that number in `sin_addr.ulAddr`, as the two
-  programs above do. The build does not take the address of `sin_addr.ulAddr` itself, a member of a
-  `STRUCT OVERLAP`, yet, and refuses `ADR(Device.sin_addr.ulAddr)` with `a member of a STRUCT
-  OVERLAP as a VAR_IN_OUT or a reference` (specification 44, NX-09).
+- 4,096 bytes sent a scan on a stream socket, in as many calls as the program makes; one datagram a
+  scan, of at most 4,096 bytes, on a datagram socket; and 8,192 received bytes held until the
+  program takes them, behind which the runtime keeps the rest.
+- The library's constants `SlotCount`, `BatchSize`, `HoldSize`, `QueueDepth` and `NameCount`, at the
+  top of `libraries/syssocket/src/slots.st`, set the sizes. A chip with less memory takes a project
+  with smaller values.
 - The three `SysSockFd*` calls take their `SOCKET_FD_SET` as `VAR_IN_OUT`, where CODESYS has a
   `REFERENCE TO` input, since a function does not write a field through an input (specification 02,
   section 4.4). A call `SysSockFdZero(fds)` is written as in CODESYS.
 - Not declared, so that a program that uses one does not build: `SysSockRecvMsg`, the second
-  interface for UDP (`SysSockCreateUdp`, `SysSockSendToUdp` and the others), `SysSockGetHostByName`,
-  `SysSockGetHostName`, `SysSockPing` and the calls that read or change the computer's network
-  settings. The reasons are in specification 49, section 14 item 10.
+  interface for UDP (`SysSockCreateUdp`, `SysSockSendToUdp` and the others), `SysSockGetHostName`,
+  `SysSockPing` and the calls that read or change the computer's network settings. The reasons are in
+  specification 49, section 14 item 10.
 
 The tests of the layer, `cargo test -p trust-runtime --test syssocket`, run each of these examples
 against sockets on this computer. The project `examples/communication/syssocket` runs a CODESYS

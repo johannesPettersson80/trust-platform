@@ -920,3 +920,41 @@ fn safe_state_write_failure_is_reported_without_losing_root_fault() {
     );
     assert_eq!(runtime.last_fault(), Some(RuntimeError::WatchdogTimeout));
 }
+
+/// Specification 11 §6.6: the safe state changes only the outputs that it names, and every other one
+/// keeps its last committed value, also when the fault comes in the first scan after an online change
+/// (specification 44 §12.2: the output image goes on). The running program's scan gives the driver
+/// 2#10; the changed program divides by zero before it writes its lamp; the safe state names `%QX0.0`
+/// alone, so the driver gets 2#10 again. Catches a changed program that goes back to an output image
+/// of zeros, which switches the lamp off.
+#[test]
+fn a_fault_in_the_first_scan_after_an_online_change_keeps_the_outputs_without_a_safe_value() {
+    let lamp_on = |before: &str| {
+        format!(
+            "PROGRAM Main VAR lamp AT %QX0.1 : BOOL; none : INT; share : INT; END_VAR \
+             {before} lamp := TRUE; END_PROGRAM"
+        )
+    };
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let mut harness = TestHarness::from_source(&lamp_on("")).expect("the program compiles");
+    let runtime = harness.runtime_mut();
+    let driver = RecordingDriver::new(Arc::clone(&writes));
+    runtime.add_io_driver("recorder", Box::new(driver));
+    let mut safe_state = IoSafeState::default();
+    let named = IoAddress::parse("%QX0.0").expect("safe-state output address");
+    safe_state.outputs.push((named, Value::Bool(false)));
+    runtime.set_io_safe_state(safe_state);
+    runtime.set_fault_policy(FaultPolicy::SafeHalt);
+    runtime.execute_cycle().expect("the scan runs");
+    assert_eq!(*writes.lock().expect("driver writes lock"), [vec![0b10]]);
+
+    harness
+        .reload_source(&lamp_on("share := 100 / none;"))
+        .expect("the change applies");
+    let fault = harness.runtime_mut().execute_cycle();
+    assert_eq!(fault, Err(RuntimeError::DivisionByZero));
+    assert_eq!(
+        *writes.lock().expect("driver writes lock"),
+        [vec![0b10], vec![0b10]]
+    );
+}

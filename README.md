@@ -141,8 +141,11 @@ checks the program as you type and knows every symbol of the project and its lib
   instance ownership and I/O before migration. Trace counter calls, conditional writes and shared
   DINT values to their source. The preview flags overlapping bit addresses. Supply an inventory
   with `--target` to compare scheduling with the single-task 50 ms reference. The preview is read-only.
-- CODESYS socket code that calls `SysSockCreate`, `SysSockConnect`, `SysSockSend` and the other
-  `SysSocket` functions runs unchanged under the CODESYS profile.
+- CODESYS socket code with non-blocking sockets builds and runs unchanged under the CODESYS
+  profile: `SysSockCreate`, `SysSockConnect`, `SysSockSend`, `SysSockGetHostByName` and the other
+  `SysSocket` calls, with or without their namespace. The
+  [Comm library's manual](https://johannespettersson80.github.io/trust-platform/develop/libraries/comm/#syssocket-codesys)
+  lists the limits.
 
 [Migrate](https://johannespettersson80.github.io/trust-platform/migrate/) ·
 [Vendor profiles](https://johannespettersson80.github.io/trust-platform/develop/vendor-profiles/)

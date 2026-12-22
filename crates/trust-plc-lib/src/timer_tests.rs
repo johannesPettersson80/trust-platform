@@ -136,3 +136,12 @@ fn tof_takes_a_changed_pt_until_it_expires() {
         "ET holds the PT that ended the delay"
     );
 }
+
+/// Specification 02 §1: the task time of a CODESYS program's timers and of its `TIME()` is cut to whole
+/// milliseconds. Catches one rounded to the nearest, which would run ahead of the task.
+#[test]
+fn a_task_time_is_cut_to_whole_milliseconds() {
+    assert_eq!(whole_milliseconds(0), 0);
+    assert_eq!(whole_milliseconds(4_999_999_999), 4_999 * MS);
+    assert_eq!(whole_milliseconds(5_000 * MS), 5_000 * MS);
+}

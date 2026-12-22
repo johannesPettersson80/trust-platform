@@ -14,9 +14,18 @@ struct Member<B> {
     retry: Duration,
     /// Whether the block serves a client.
     serving: bool,
-    /// Whether the block serves one client only: it is not free again when its client is gone
-    /// (specification 49 §14 item 8).
+    /// Whether the block has had a client since it was enabled on the port.
+    served: bool,
+    /// Whether the block serves one client only (specification 49 §14 item 8).
     once: bool,
+}
+
+impl<B> Member<B> {
+    /// Whether the block still follows its port, for a client and for what the port does. A block
+    /// that serves one client only is that client's from it on, also once it is gone (§14 item 2).
+    const fn follows(&self) -> bool {
+        !(self.once && self.served)
+    }
 }
 
 /// The blocks enabled on one address and port, in the order of the walk (§5 item 1), each named
@@ -43,49 +52,60 @@ impl<B: PartialEq> Port<B> {
         self.members = blocks
             .into_iter()
             .map(|(block, retry, once)| {
-                let serving = before
+                let (serving, served) = before
                     .iter()
-                    .any(|member| member.block == block && member.serving);
+                    .find(|member| member.block == block)
+                    .map_or((false, false), |member| (member.serving, member.served));
                 Member {
                     block,
                     retry,
                     serving,
+                    served,
                     once,
                 }
             })
             .collect();
     }
 
-    /// Gives a new client to the first block, in the order of the walk, that has no client, which
-    /// serves it from now on: none when every block serves one, so that the client is closed at
-    /// once and turned away.
+    /// Gives a new client to the first block, in the order of the walk, that waits for one, which
+    /// serves it from now on: none when no block does, so that the client is closed at once and
+    /// turned away.
     pub fn hand_over(&mut self) -> Option<&B> {
-        let member = self.members.iter_mut().find(|member| !member.serving)?;
+        let member = self
+            .members
+            .iter_mut()
+            .find(|member| !member.serving && member.follows())?;
         member.serving = true;
+        member.served = true;
         Some(&member.block)
     }
 
-    /// The block's client is gone: the block is free for the next (§5 item 2), unless it serves
-    /// one client only, which stays its own until the block leaves the port, so that the next
-    /// client goes to another block (§14 item 8).
-    pub fn free(&mut self, block: &B) {
-        for member in &mut self.members {
-            if member.block == *block && !member.once {
+    /// The block's client is gone: whether the block follows the port again and is free for the
+    /// next client (§5 item 2). A block that serves one client only does not, until it leaves the
+    /// port and comes back, so that the next client goes to another block (§14 item 8).
+    pub fn free(&mut self, block: &B) -> bool {
+        self.members
+            .iter_mut()
+            .find(|member| member.block == *block)
+            .is_some_and(|member| {
                 member.serving = false;
-            }
-        }
+                member.follows()
+            })
     }
 
-    /// Whether `block` is enabled on the port.
-    #[must_use]
-    pub fn contains(&self, block: &B) -> bool {
-        self.members.iter().any(|member| member.block == *block)
-    }
-
-    /// The blocks enabled on the port, in the order of the walk: each shows the port's failure to
-    /// listen unless it serves a client, and its listening again (§5 item 1).
+    /// The blocks enabled on the port, in the order of the walk.
     pub fn blocks(&self) -> impl Iterator<Item = &B> {
         self.members.iter().map(|member| &member.block)
+    }
+
+    /// The blocks that follow the port, in the order of the walk: each shows the port's failure to
+    /// listen unless it serves a client, and its listening again (§5 item 1). A block that serves
+    /// one client only follows it until it has had that client (§14 item 2).
+    pub fn followers(&self) -> impl Iterator<Item = &B> {
+        self.members
+            .iter()
+            .filter(|member| member.follows())
+            .map(|member| &member.block)
     }
 
     /// The block whose link records the clients the port turns away: the first, in the order of

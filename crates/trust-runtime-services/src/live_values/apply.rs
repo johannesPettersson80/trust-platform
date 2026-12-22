@@ -222,10 +222,10 @@ fn report_force_changes<S>(
 }
 
 /// The active variable forces of a compiled program, in the order the targets were first forced,
-/// through the program's symbol table: at the cycle start, after the queued writes, and again after
-/// the scan's last task, before the outputs are sampled, so that a forced variable holds its value
-/// between scans and a forced output variable reaches its output whatever the program wrote
-/// (specification 10 §4.7, steps 2 and 6). A target the program does not hold, or an instance
+/// through the program's symbol table: at the cycle start, after the queued writes, after the inputs
+/// and after the links, and again after the scan's last task, before the outputs are sampled, so that
+/// a forced variable holds its value between scans and a forced output variable reaches its output
+/// whatever the program wrote (specification 10 §4.7, steps 2 and 6). A target the program does not hold, or an instance
 /// identity of another generation than `generation`, is refused, and the refused force is withdrawn.
 ///
 /// # Errors
@@ -360,6 +360,44 @@ where
     if areas.contains(&IoArea::Input) {
         compiled_forces(queues, generation, variables, time, sink)?;
     }
+    image_forces(queues, areas, variables, time, sink)
+}
+
+/// The active forces of a compiled program once more, before its tasks run, when the runtime's links
+/// have written what they received into it (specification 10 §4.7, step 2; specification 44 §13.3):
+/// every variable force, then the forces of the input and marker images, so that the program reads a
+/// forced value and not the link's.
+///
+/// # Errors
+///
+/// The deadline or resource error of a request that must fault the enclosing cycle.
+pub fn compiled_after_links<S>(
+    queues: &mut LiveValueQueues,
+    generation: Generation,
+    variables: &mut dyn CompiledVariables,
+    time: Duration,
+    sink: &mut S,
+) -> Result<(), RuntimeError>
+where
+    S: WriteSink,
+{
+    compiled_forces(queues, generation, variables, time, sink)?;
+    let areas = [IoArea::Input, IoArea::Memory];
+    image_forces(queues, &areas, variables, time, sink)
+}
+
+/// The active forces of the images `areas`, in the order the addresses were first forced. A refused
+/// force is withdrawn.
+fn image_forces<S>(
+    queues: &mut LiveValueQueues,
+    areas: &[IoArea],
+    variables: &mut dyn CompiledVariables,
+    time: Duration,
+    sink: &mut S,
+) -> Result<(), RuntimeError>
+where
+    S: WriteSink,
+{
     let mut index = 0;
     while index < queues.forced_io.len() {
         if !areas.contains(&queues.forced_io[index].0.area) {

@@ -8,9 +8,10 @@ use trust_hir::SymbolKind;
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 use super::object::Receiver;
+use super::outputs::Outputs;
 use super::text::Text;
 use super::{Frame, Lowerer, Need, Place};
-use crate::native::types::{mangle, nearest_member, rust_field, Kind, Ty};
+use crate::native::types::{mangle, nearest_member, rust_field, Kind, StdFb, Ty};
 use crate::native::NativeError;
 use crate::program_model::{FunctionDef, Param};
 
@@ -43,15 +44,6 @@ enum Callee<'a> {
         name: String,
     },
     Standard(String),
-}
-
-/// What a call leaves to do when it returns: each output's place in the caller and the variable it
-/// is copied to, and the in-outs that a pointer to bytes gave, whose string's length follows what
-/// the call wrote into them (`after_write`; docs/IEC_DEVIATIONS.md DEV-039).
-#[derive(Default)]
-pub(super) struct Outputs {
-    copies: Vec<(Place, SyntaxNode)>,
-    written: Vec<Place>,
 }
 
 /// What a call's value is wanted as.
@@ -175,6 +167,10 @@ impl<'a> Lowerer<'_, 'a> {
         match self.callee(&target)? {
             Callee::Function(def) => self.function_call(node, def, args, want),
             Callee::FunctionBlock(instance) => {
+                // A library block's body refers to nothing.
+                if matches!(self.info(instance.ty).kind, Kind::Fb { .. }) {
+                    self.note_referred(&target);
+                }
                 self.function_block_call(node, &instance, args, false)?;
                 Ok(Called::Nothing)
             }
@@ -359,8 +355,7 @@ impl<'a> Lowerer<'_, 'a> {
                 .map_or(u32::MAX, |arg| u32::from(arg.value.text_range().start()))
         });
         let mut values: Vec<Option<String>> = vec![None; bound.len()];
-        let mut outputs: Vec<(usize, Place, SyntaxNode)> = Vec::new();
-        let mut written = Vec::new();
+        let mut outputs = Outputs::default();
         for slot in order {
             let (param, arg) = &bound[slot];
             let ty = self.model.ty(param.type_id)?;
@@ -374,6 +369,9 @@ impl<'a> Lowerer<'_, 'a> {
                         format!("the open array {} without its array", param.name),
                     ));
                 };
+                if param.direction == ParamDirection::Out {
+                    self.refuse_property_output(&arg.value)?;
+                }
                 values[slot] = Some(self.open_view(&arg.value, ty)?);
                 continue;
             }
@@ -388,14 +386,8 @@ impl<'a> Lowerer<'_, 'a> {
                         format!("the parameter {} without its variable", param.name),
                     ));
                 };
+                self.note_referred(&arg.value);
                 let place = self.place(&arg.value)?;
-                if place.is_overlap_member() {
-                    return Err(self.unsupported(
-                        &arg.value,
-                        "a member of a STRUCT OVERLAP as a VAR_IN_OUT or a reference, which no \
-                         reference can name apart from the members that share its bits",
-                    ));
-                }
                 if !self.same_text_family(place.ty, ty) {
                     return Err(self.unsupported(&arg.value, "a variable of another type"));
                 }
@@ -415,10 +407,11 @@ impl<'a> Lowerer<'_, 'a> {
                         format!("the parameter {} without its variable", param.name),
                     ));
                 };
+                self.note_referred(&arg.value);
                 let place = self.place(&arg.value)?;
                 values[slot] = Some(self.as_type(&arg.value, &place, ty)?);
                 if self.bytes_reference(&place).is_some() {
-                    written.push(place);
+                    outputs.written.push(place);
                 }
                 continue;
             }
@@ -439,15 +432,13 @@ impl<'a> Lowerer<'_, 'a> {
                             format!("the output {} given with :=", param.name),
                         ));
                     }
-                    outputs.push((
-                        slot,
-                        Place {
-                            expr: temp,
-                            ty,
-                            is_ref: false,
-                        },
-                        arg.value.clone(),
-                    ));
+                    let output = Place {
+                        expr: temp,
+                        ty,
+                        is_ref: false,
+                    };
+                    let copy = self.output_copy(slot, output, arg.value.clone())?;
+                    outputs.copies.push(copy);
                 }
                 continue;
             }
@@ -477,7 +468,10 @@ impl<'a> Lowerer<'_, 'a> {
                     let value = self.scalar_to_input(&arg.value, ty, param.type_id)?;
                     self.bind(&value)
                 }
-                (_, Some(arg)) => self.aggregate(&arg.value, ty)?.reference(),
+                (_, Some(arg)) => {
+                    let place = self.aggregate(&arg.value, ty)?;
+                    self.aggregate_here(&arg.value, place)?.reference()
+                }
                 // An input the call leaves out takes its default (IEC §6.6.1.2.2).
                 (kind, None) if super::is_scalar(kind) => super::super::frame_init::omitted_scalar(
                     self.model,
@@ -511,69 +505,7 @@ impl<'a> Lowerer<'_, 'a> {
             };
             values[slot] = Some(value);
         }
-        outputs.sort_by_key(|(slot, _, _)| *slot);
-        let copies = outputs
-            .into_iter()
-            .map(|(_, place, target)| (place, target))
-            .collect();
-        Ok((
-            values.into_iter().flatten().collect(),
-            Outputs { copies, written },
-        ))
-    }
-
-    /// After the call: sets the length of each string whose bytes an in-out names (`after_write`),
-    /// then copies each output's place to its variable (IEC §6.6.1.4).
-    pub(super) fn copy_outputs(&mut self, outputs: Outputs) -> Result<(), NativeError> {
-        for place in &outputs.written {
-            self.after_write(place);
-        }
-        for (place, target) in outputs.copies {
-            let destination = self.place(&target)?;
-            let kind = self.info(place.ty).kind.clone();
-            match kind {
-                kind if super::is_scalar(&kind) => {
-                    let value = self.load(&place);
-                    let value = self.convert(&target, &value, place.ty, destination.ty)?;
-                    let value = self.narrowed_output(&target, &destination, value);
-                    self.store_scalar(&destination, &value);
-                }
-                Kind::Str(_) => self.line(&format!(
-                    "lib::assign(({}).view(), ({}).view());",
-                    destination.reference(),
-                    place.reference()
-                )),
-                Kind::WStr(_) => self.line(&format!(
-                    "lib::assign_wide(({}).view(), ({}).view());",
-                    destination.reference(),
-                    place.reference()
-                )),
-                // An instance, or a value that holds one, copies every variable of it, cell by
-                // cell, into a variable of its type (specification 44 §6.2; docs/IEC_DECISIONS.md).
-                _ if self.model.types.holds_instance(place.ty) => {
-                    if place.ty != destination.ty {
-                        return Err(self.unsupported(
-                            &target,
-                            "an output that holds a function block or class instance, to a \
-                             variable of another type",
-                        ));
-                    }
-                    self.copy_instance(&destination, &place);
-                }
-                _ if place.ty == destination.ty => {
-                    self.line(&format!(
-                        "Assign::assign({}, {});",
-                        destination.reference(),
-                        place.reference()
-                    ));
-                    self.after_write(&destination);
-                }
-                _ => {
-                    return Err(self.unsupported(&target, "an output of another type"));
-                }
-            }
-        }
-        Ok(())
+        Ok((values.into_iter().flatten().collect(), outputs))
     }
 
     /// The call of a function, or of a method on `receiver`, returning `ret`: its value as `want`
@@ -704,10 +636,7 @@ impl<'a> Lowerer<'_, 'a> {
                 };
                 (members.clone(), Body::User(body))
             }
-            Kind::StdFb(fb) => (
-                self.model.types.std_fb_members(*fb),
-                Body::Library(fb.body()),
-            ),
+            Kind::StdFb(fb) => (self.model.types.std_fb_members(*fb), Body::Library(*fb)),
             _ => {
                 return Err(
                     self.unsupported(node, "a call of an instance that is no function block")
@@ -741,11 +670,9 @@ impl<'a> Lowerer<'_, 'a> {
             let enabled = self.condition(&en.value)?;
             self.line(&format!("if {enabled} {{"));
             self.indent += 1;
-            if let Some(member) = &en_member {
-                self.store_scalar(member, "true");
-            }
         }
         let mut outputs = Outputs::default();
+        let mut waiting = Vec::new();
         // A positional actual takes the next input, output or in-out in declaration order, `EN`
         // and `ENO` left out (specification 06, "A complete non-formal call"). Under the CODESYS
         // profile a function block invocation binds positionally to its inputs and in-outs only;
@@ -782,7 +709,19 @@ impl<'a> Lowerer<'_, 'a> {
                 ty: member.ty,
                 is_ref: false,
             };
-            if member.flags & SYMBOL_IN_OUT != 0 {
+            let in_out = member.flags & SYMBOL_IN_OUT != 0;
+            if !in_out && (arg.output || member.flags & SYMBOL_OUTPUT != 0) {
+                let position = members
+                    .iter()
+                    .position(|declared| std::ptr::eq(declared, member))
+                    .unwrap_or_default();
+                outputs
+                    .copies
+                    .push(self.output_copy(position, place, arg.value)?);
+                continue;
+            }
+            if in_out {
+                let place = self.input_here(&arg.value, place, &mut waiting);
                 // The instance keeps a reference to the variable it was called with (§6.4), an
                 // instance of a derived type as its base (IEC §6.6.8.3).
                 let Kind::Ref { target, .. } = self.info(member.ty).kind else {
@@ -798,6 +737,7 @@ impl<'a> Lowerer<'_, 'a> {
                     ));
                     continue;
                 }
+                self.note_referred(&arg.value);
                 let variable = self.place(&arg.value)?;
                 // A string in-out given on names the caller's string (specification 44 §7.3).
                 if variable.is_text_view() {
@@ -815,11 +755,14 @@ impl<'a> Lowerer<'_, 'a> {
                 let fresh = format!("w.areas.refer(cx, {named}, abi::RefValue::VARIABLE)?");
                 let reference = self.keep_text_bytes(&variable, fresh);
                 self.line(&format!("{}.set({reference});", place.expr));
-            } else if arg.output || member.flags & SYMBOL_OUTPUT != 0 {
-                outputs.copies.push((place, arg.value));
             } else {
-                self.block_input(instance.ty, &place, &member.name, &arg.value)?;
+                self.block_input(instance.ty, &place, &member.name, &arg.value, &mut waiting)?;
             }
+        }
+        self.set_inputs(&waiting)?;
+        // `EN` reads TRUE in the body of a call it enables, whatever an actual wrote to it.
+        if let (Some(_), Some(member)) = (&en, &en_member) {
+            self.store_scalar(member, "true");
         }
         // `ENO` starts TRUE, and the body may set it FALSE (specification 10 §7.5).
         if let Some(member) = &eno_member {
@@ -829,9 +772,9 @@ impl<'a> Lowerer<'_, 'a> {
             Body::User(function) => {
                 self.call_line(&function, &format!("cx, w, {}", instance.reference()));
             }
-            Body::Library((function, timed)) => {
-                let time = if timed { ", cx.now_ns" } else { "" };
-                self.line(&format!("{function}({}{time});", instance.reference()));
+            Body::Library(fb) => {
+                let call = self.model.library_call(fb, &instance.reference());
+                self.line(&format!("{call};"));
             }
         }
         // The outputs reach their variables as a function's do: a scalar converted, a text cut at
@@ -915,6 +858,7 @@ impl Lowerer<'_, '_> {
             })
             .collect();
         let mut outputs = Outputs::default();
+        let mut waiting = Vec::new();
         for (position, arg) in args.into_iter().enumerate() {
             let parameter = match &arg.name {
                 Some(name) => parameters
@@ -933,11 +877,23 @@ impl Lowerer<'_, '_> {
                 ty: member.ty,
                 is_ref: false,
             };
+            if direction == ParamDirection::Out || (direction == ParamDirection::In && arg.output) {
+                let position = parameters
+                    .iter()
+                    .position(|(declared, _, _)| declared.name == member.name)
+                    .unwrap_or_default();
+                outputs
+                    .copies
+                    .push(self.output_copy(position, place, arg.value)?);
+                continue;
+            }
             match direction {
                 ParamDirection::InOut => {
+                    let place = self.input_here(&arg.value, place, &mut waiting);
                     let Kind::Ref { target, .. } = self.info(member.ty).kind else {
                         return Err(self.unsupported(&arg.value, "a VAR_IN_OUT without its type"));
                     };
+                    self.note_referred(&arg.value);
                     let variable = self.place(&arg.value)?;
                     // A string in-out given on names the caller's string (§7.3).
                     if variable.is_text_view() {
@@ -956,22 +912,22 @@ impl Lowerer<'_, '_> {
                     let reference = self.keep_text_bytes(&variable, fresh);
                     self.line(&format!("{}.set({reference});", place.expr));
                 }
-                ParamDirection::Out => outputs.copies.push((place, arg.value)),
-                ParamDirection::In if arg.output => outputs.copies.push((place, arg.value)),
                 ParamDirection::In => {
-                    self.program_input(instance, &place, &member.name, &arg.value)?
+                    self.program_input(instance, &place, &member.name, &arg.value, &mut waiting)?
                 }
+                ParamDirection::Out => {}
             }
         }
+        self.set_inputs(&waiting)?;
         self.call_line(&body, &format!("cx, w, &w.p.{field}, &w.r.{field}"));
         self.copy_outputs(outputs)
     }
 }
 
-/// The body of a function block: generated, or the library's with whether it takes the time.
+/// The body of a function block: generated, or the library's.
 enum Body {
     User(String),
-    Library((String, bool)),
+    Library(StdFb),
 }
 
 /// Whether `param` is `EN` or `ENO`, which positional arguments skip.

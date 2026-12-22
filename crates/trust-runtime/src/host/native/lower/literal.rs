@@ -98,6 +98,48 @@ impl Lowerer<'_, '_> {
         })
     }
 
+    /// The type of the literal `node` when `target`, another integer or bit string, does not hold
+    /// its number and one of the two is a bit string: `WORD#16#FFFE` given to an `INT`, `INT#-1`
+    /// beside a `DWORD`. Such a literal goes there by its bits, as any value of its type does
+    /// (specification 05 §4.3; docs/IEC_DEVIATIONS.md DEV-037). Between two integers its number is
+    /// what counts, and the build refuses one that the target does not hold.
+    pub(super) fn literal_beyond(
+        &mut self,
+        node: &SyntaxNode,
+        target: Ty,
+    ) -> Result<Option<Ty>, NativeError> {
+        let whole = |elem: &Elem| elem.is_integer() || elem.is_bits();
+        let Ok(own) = self.type_of(node) else {
+            return Ok(None);
+        };
+        let (Some(from), Some(to)) = (
+            self.info(own).scalar().filter(whole),
+            self.info(target).scalar().filter(whole),
+        ) else {
+            return Ok(None);
+        };
+        let Literal::Int(value) = self.literal_value(node, own)? else {
+            return Ok(None);
+        };
+        let values = 1_i128 << (8 * to.size());
+        let held = if to.is_signed() {
+            -values / 2..values / 2
+        } else {
+            0..values
+        };
+        if from == to || held.contains(&value) {
+            return Ok(None);
+        }
+        if from.is_integer() && to.is_integer() {
+            return Err(NativeError::Compile(format!(
+                "{}: integer literal {value} is outside the range of {}",
+                self.src.at(node),
+                to.name()
+            )));
+        }
+        Ok(Some(own))
+    }
+
     /// The value a literal's tokens spell, for type `ty` (its enumeration values).
     pub(super) fn literal_value(&self, node: &SyntaxNode, ty: Ty) -> Result<Literal, NativeError> {
         let mut negative = false;

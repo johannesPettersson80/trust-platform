@@ -617,6 +617,7 @@ impl SymbolCollector<'_> {
                     Ok(value) => {
                         self.check_integer_default_range(type_id, i128::from(value), expr);
                     }
+                    Err(ConstEvalError::TypedBits) => {}
                     Err(err) => self.report_default_const_eval_error(err, expr.text_range()),
                 }
             }
@@ -743,7 +744,7 @@ impl SymbolCollector<'_> {
                 self.diagnostics
                     .error(DiagnosticCode::InvalidOperation, range, refusal);
             }
-            ConstEvalError::NotConstant => self.diagnostics.error(
+            ConstEvalError::NotConstant | ConstEvalError::TypedBits => self.diagnostics.error(
                 DiagnosticCode::InvalidOperation,
                 range,
                 "type/member default initializer must be a constant expression",

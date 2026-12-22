@@ -189,16 +189,24 @@ Shared rules:
 - Formal calls assign inputs/in-outs with `:=` and outputs with `=>`; ordering
   is not significant for binding. (IEC 61131-3 Ed.3, 6.6.1.4.2)
 - Actuals are evaluated exactly once, left to right in source order. Formal
-  names do not reorder evaluation. A writable actual is resolved once at its
-  source position.
+  names do not reorder evaluation. An input takes the value that its actual has
+  at its source position, also when the call of a later actual changes the
+  variable, or, for a function block's or a program's input, the input itself.
+  An `ARRAY[*]` input takes no value: it is the caller's array (specification 03
+  §6). A writable actual is resolved once at its source position: with
+  `k = 0`, `Read(first => k, second => a[k])` writes `second` to `a[0]`,
+  whatever it writes to `k`.
 - Formal calls may omit inputs and outputs. A function or method input then
   uses its declaration initializer or type default for that call. An omitted
   function-block input uses the instance's stored input, initialized from its
   declaration initializer or type default when the instance is created. An
   omitted output has no caller copy target. (IEC 61131-3 Ed.3, 6.6.1.4.2)
 - `VAR_IN_OUT` is never optional. Its actual must be a writable, non-constant
-  variable of the exact compatible type; no implicit conversion or temporary
-  is permitted. (IEC 61131-3 Ed.3, 6.6.1.4.1 and 6.6.1.6)
+  variable of the exact compatible type; no implicit conversion and no value of
+  an expression is permitted. The variable may be one of a call: a `VAR_TEMP`,
+  or a `VAR`, an output, an in-out or the result of a function or a method.
+  Its inputs are no such variable, as the list of 6.6.1.4.1 has no `VAR_INPUT`.
+  (IEC 61131-3 Ed.3, 6.6.1.4.1 and 6.6.1.6)
 - Under a CODESYS `vendor_profile` (specification 14) an actual for a
   `REFERENCE TO` input that is a value binds the input to the variable the
   actual names, as `input REF= variable` binds it: CODESYS's
@@ -516,21 +524,27 @@ END_CASE;
 ### Rules
 
 1. Selector must be an elementary data type. (IEC 61131-3 Ed.3, 7.3.3.3.3)
-2. Case labels are literals, enumerated values, or subranges; label types must
-   match the selector. Unqualified enum members, typed enum literals
+2. Case labels are literals, enumerated values, constants, or subranges; label types must
+   match the selector. A constant is named alone or with its namespaces in front
+   (`Errors.ERR_OK`; IEC 61131-3 Annex A, `Case_List_Elem : Subrange | Constant_Expr`); one
+   without an initial value has its type's, such as 0.
+   Unqualified enum members, typed enum literals
    (`Type#Value`), and the reviewed truST qualified enum-member spelling
    (`Type.Member`) are accepted. Parsing the qualified spelling does not bypass
    semantic enum resolution or selector compatibility. (IEC 61131-3 Ed.3,
    7.3.3.3.3; Table 72)
 3. Ranges use `..` syntax (e.g., `1..10`); multiple values are comma-separated.
    Integer range bounds are inclusive constant expressions of the selector
-   type. The lower bound must not exceed the upper bound.
+   type. The lower bound must not exceed the upper bound; a range whose bounds the check
+   does not work out (rule 6) and whose lower one is the greater matches no value.
 4. ELSE executes when the selector matches no label; otherwise no statements execute (ELSE optional). (IEC 61131-3 Ed.3, 7.3.3.3.3)
 5. trust-hir warns when ELSE is omitted unless the selector is an enum and the labels cover all enum values.
 6. Duplicate scalar labels, scalar/range collisions, and overlapping ranges are
    compile-time errors after constant evaluation. The closed truST policy is
-   recorded in `docs/IEC_DECISIONS.md`.
-7. The selector is evaluated exactly once. Accepted source has disjoint labels;
+   recorded in `docs/IEC_DECISIONS.md`. A constant whose number the check does not
+   work out, such as one whose initial value is a conversion or one without an initial
+   value, is compared with no other label; rule 7 says which branch runs when two match.
+7. The selector is evaluated exactly once. Accepted source has disjoint labels, except as rule 6 says;
    the selected branch is the first matching branch in source order.
 
 ## 7. FOR Statement (Section 7.3.3.4.2)

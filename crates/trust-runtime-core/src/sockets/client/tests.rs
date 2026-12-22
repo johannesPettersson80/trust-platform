@@ -384,7 +384,7 @@ fn a_connections_end_alone_ends_the_send_in_progress() {
         (shown.busy, shown.done, shown.error_id),
         (false, false, Cause::ClosedByPeer)
     );
-    assert_eq!(client.sending(), None);
+    assert_eq!(client.sending(), 0);
     client.note(Event::Connected(ENDS));
     client.note(Event::Sent(0));
     let shown = client.write(&inputs(3, true, 1, 4), 0);
@@ -452,6 +452,80 @@ fn a_request_made_while_connected_showed_ends_with_the_cause_of_the_end_that_fol
     assert_eq!(
         late.write(&inputs(2, true, 1, 3), 0).error_id,
         Cause::NotConnected
+    );
+}
+
+/// §4 item 2: a client block whose connection was lost connected again before the next write, as a
+/// block with a short `RetryTime` does in a long scan. The write shows the lost connection,
+/// `Failed`, and the next one the new connection. Catches a program that asks a device on a new
+/// connection without its protocol's opening, since it never saw `Connected` go FALSE.
+#[test]
+fn a_lost_connection_shows_before_the_one_that_replaced_it() {
+    let mut client = connected();
+    assert!(client.write(&inputs(1, true, 0, 0), 0).connected);
+    client.note(Event::Ended(
+        Failure::connection_lost("10.0.0.5", 2000, "Connection reset by peer"),
+        Carried::default(),
+    ));
+    client.note(Event::Connected(ENDS));
+    let shown = client.write(&inputs(2, true, 0, 0), 0);
+    assert_eq!(
+        (shown.connected, shown.error_id, shown.state),
+        (false, Cause::ConnectionLost, LinkState::Failed)
+    );
+    let shown = client.write(&inputs(3, true, 0, 0), 0);
+    assert_eq!(
+        (shown.connected, shown.error_id, shown.state),
+        (true, Cause::None, LinkState::Connected)
+    );
+}
+
+/// §4 items 2 and 4: a connection was lost, and the attempt after it was refused before the next
+/// write. That write shows the lost connection with its last 3 bytes, and the program's request ends
+/// with it; the write after it shows the refused attempt. Catches a program that is told of a refused
+/// connection when the one it used was lost, or that loses the last bytes of the one it used.
+#[test]
+fn a_lost_connection_shows_before_the_attempt_that_failed_after_it() {
+    let mut client = connected();
+    assert!(client.write(&inputs(1, true, 0, 0), 0).connected);
+    client.note(Event::Ended(
+        Failure::connection_lost("10.0.0.5", 2000, "Connection reset by peer"),
+        Carried::default(),
+    ));
+    client.note(Event::Failed(Failure::refused("10.0.0.5", 2000)));
+    let asked = inputs(2, true, 1, 4);
+    let request = client.take_request(&asked, || Ok(10));
+    assert_eq!(request, Some(Request::Settled));
+    assert!(!client.holds_bytes(), "they are the lost connection's");
+    let shown = client.write(&asked, 3);
+    assert_eq!(
+        (shown.connected, shown.received, shown.error_id, shown.state),
+        (false, 3, Cause::ConnectionLost, LinkState::Failed)
+    );
+    let shown = client.write(&inputs(3, true, 1, 4), 0);
+    assert_eq!(
+        (shown.connected, shown.error_id, shown.state),
+        (false, Cause::Refused, LinkState::Failed)
+    );
+}
+
+/// §4 item 2, §9: a connection ended while the program did not call the block, and its next call
+/// switches the block off. The write shows why the connection ended, and the block as `Disabled`.
+/// Catches a block that shows `Failed` although the program has switched it off.
+#[test]
+fn a_connections_end_shows_in_a_block_that_was_switched_off_since() {
+    let mut client = connected();
+    assert!(client.write(&inputs(1, true, 0, 0), 0).connected);
+    client.note(Event::Ended(
+        Failure::closed_by_peer("10.0.0.5", 2000),
+        Carried::default(),
+    ));
+    let off = inputs(2, false, 0, 0);
+    assert_eq!(client.order(&off), Order::Close);
+    let shown = client.write(&off, 0);
+    assert_eq!(
+        (shown.connected, shown.error_id, shown.state),
+        (false, Cause::ClosedByPeer, LinkState::Disabled)
     );
 }
 

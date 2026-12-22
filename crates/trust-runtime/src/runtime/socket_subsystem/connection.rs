@@ -95,8 +95,17 @@ impl AllowList {
 #[derive(Default)]
 pub(super) struct Network {
     runtime: Option<Runtime>,
+    counts: Arc<Counts>,
+}
+
+/// What the scans and the tasks of the network thread count for each other.
+#[derive(Default)]
+struct Counts {
     /// The cycle the scans are at, which each piece of a connection's traffic takes (§8 item 3).
-    cycle: Arc<AtomicU64>,
+    cycle: AtomicU64,
+    /// How many connections and UDP sockets of the program's blocks have opened, which gives each
+    /// its number (§14 item 2).
+    opened: AtomicU64,
 }
 
 impl Network {
@@ -117,7 +126,13 @@ impl Network {
     /// Notes that the scans are at `cycle`: the scan that runs, or between two scans the next one
     /// (§8 item 3).
     pub(super) fn set_cycle(&self, cycle: u64) {
-        self.cycle.store(cycle, Ordering::Relaxed);
+        self.counts.cycle.store(cycle, Ordering::Relaxed);
+    }
+
+    /// How many connections and UDP sockets of the program's blocks have opened. The blocks written
+    /// before a scan show those that had when the first write began (§4 item 3, §5 item 1).
+    pub(super) fn opened(&self) -> u64 {
+        self.counts.opened.load(Ordering::Acquire)
     }
 }
 
@@ -165,8 +180,7 @@ struct Shared {
     state: Mutex<State>,
     /// Wakes the connection's task: the scan closed it, handed it a send or took received bytes.
     wake: Notify,
-    /// The cycle the scans are at (§8 item 3).
-    cycle: Arc<AtomicU64>,
+    counts: Arc<Counts>,
 }
 
 struct State {
@@ -175,16 +189,22 @@ struct State {
     closing: bool,
     /// A connection is open, which a send can reach.
     open: bool,
-    /// The send the scan handed over, with its number, until the connection takes it.
-    outgoing: Option<(u32, Vec<u8>)>,
+    /// The number of the open connection or of the last one, 0 before the first (§14 item 2).
+    number: u64,
+    /// The number of the connection that the scan has seen open: it takes the bytes of that one
+    /// only (§4 item 3), and hands its sends to that one only (§4 item 4).
+    seen: u64,
+    /// The sends the scan handed over, each with its number, in order, until the connection takes
+    /// them.
+    outgoing: VecDeque<(u32, Vec<u8>)>,
     /// What the connection did since the scan last took it, its events and its bytes, and for a
     /// server's first block the clients its port turned away, in order (§5 item 1, §8 items 2 and
     /// 3).
     happened: Vec<Happened>,
     /// The bytes that arrived, in order, which the block has not taken.
     incoming: VecDeque<u8>,
-    /// A UDP socket: the send the scan handed over, until the socket takes it.
-    outgoing_datagram: Option<Outgoing>,
+    /// A UDP socket: the sends the scan handed over, in order, until the socket takes them.
+    outgoing_datagrams: VecDeque<Outgoing>,
     /// A UDP socket: the datagrams that arrived, in order, which the block has not taken, and the
     /// bytes they hold (§6 item 2).
     datagrams: VecDeque<Datagram>,
@@ -255,16 +275,18 @@ impl State {
 }
 
 impl Shared {
-    fn new(timing: Timing, cycle: Arc<AtomicU64>) -> Self {
+    fn new(timing: Timing, counts: Arc<Counts>) -> Self {
         Self {
             state: Mutex::new(State {
                 timing,
                 closing: false,
                 open: false,
-                outgoing: None,
+                number: 0,
+                seen: 0,
+                outgoing: VecDeque::new(),
                 happened: Vec::new(),
                 incoming: VecDeque::new(),
-                outgoing_datagram: None,
+                outgoing_datagrams: VecDeque::new(),
                 datagrams: VecDeque::new(),
                 datagram_bytes: 0,
                 sources: Sources::default(),
@@ -273,7 +295,7 @@ impl Shared {
                 port_wake: None,
             }),
             wake: Notify::new(),
-            cycle,
+            counts,
         }
     }
 
@@ -287,7 +309,14 @@ impl Shared {
 
     /// The cycle the scans are at now (§8 item 3).
     fn cycle(&self) -> u64 {
-        self.cycle.load(Ordering::Relaxed)
+        self.counts.cycle.load(Ordering::Relaxed)
+    }
+
+    /// Notes in `state` `event`, that a connection or a UDP socket opened, with the next number of
+    /// all those of the blocks (§14 item 2).
+    fn opened(&self, state: &mut State, event: Event) {
+        state.number = self.counts.opened.fetch_add(1, Ordering::AcqRel) + 1;
+        state.event(event);
     }
 
     fn closing(&self) -> bool {
@@ -338,7 +367,7 @@ impl Connection {
         turn: &Arc<Turn>,
     ) -> Self {
         let mut connection = Self {
-            shared: Arc::new(Shared::new(timing, Arc::clone(&network.cycle))),
+            shared: Arc::new(Shared::new(timing, Arc::clone(&network.counts))),
             waiting: Some(Waiting {
                 host: host.to_string(),
                 port,
@@ -355,7 +384,7 @@ impl Connection {
     /// each client (§5 item 1), so it has no task of its own until then.
     pub(super) fn serving(network: &Network, timing: Timing) -> Self {
         Self {
-            shared: Arc::new(Shared::new(timing, Arc::clone(&network.cycle))),
+            shared: Arc::new(Shared::new(timing, Arc::clone(&network.counts))),
             waiting: None,
         }
     }
@@ -407,13 +436,13 @@ impl Connection {
         self.shared.lock().timing = timing;
     }
 
-    /// Hands `bytes` to the open connection as send `id`. A connection that ended before the send
-    /// reached it takes nothing: its block notes the end, which ends the send with its cause (§4
-    /// item 4), and the next connection never sends it.
+    /// Hands `bytes` to the connection that the scan has seen open as send `id`, behind the sends it
+    /// has. A connection that ended before the send reached it takes nothing, and neither does one
+    /// that opened since: the block notes the end, which ends the send with its cause (§4 item 4).
     pub(super) fn send(&self, id: u32, bytes: Vec<u8>) {
         let mut state = self.shared.lock();
-        if state.open {
-            state.outgoing = Some((id, bytes));
+        if state.open && state.number == state.seen {
+            state.outgoing.push_back((id, bytes));
             drop(state);
             self.shared.wake.notify_one();
         }
@@ -433,10 +462,16 @@ impl Connection {
             .or_else(|| self.shared.lock().next_attempt)
     }
 
-    /// What the connection did since the last call, in order. A connection, or its port, that
-    /// waited for room for more goes on ([`State::waiting_full`]).
-    pub(super) fn take_happened(&self) -> Vec<Happened> {
+    /// What the connection did since the last call, in order, for a scan whose writes began when
+    /// `opened` of the blocks' connections had opened ([`Network::opened`]): nothing while a
+    /// connection that opened later is here, which the next scan shows (§4 item 3, §5 item 1). A
+    /// connection, or its port, that waited for room for more goes on ([`State::waiting_full`]).
+    pub(super) fn take_happened(&self, opened: u64) -> Vec<Happened> {
         let mut state = self.shared.lock();
+        if state.number > opened {
+            return Vec::new();
+        }
+        state.seen = state.number;
         let full = state.waiting_full();
         let happened = std::mem::take(&mut state.happened);
         let port_wake = if full { state.port_wake.clone() } else { None };
@@ -454,7 +489,7 @@ impl Connection {
     /// clients its port turned away are dropped.
     #[cfg(test)]
     pub(super) fn take_events(&self) -> Vec<Event> {
-        self.take_happened()
+        self.take_happened(u64::MAX)
             .into_iter()
             .filter_map(|happened| match happened {
                 Happened::Event(event, _) => Some(event),
@@ -494,10 +529,20 @@ impl Connection {
         last
     }
 
+    /// The number of the connection that the scan has seen open last, one that has ended included; 0
+    /// before the first (§14 item 2).
+    pub(super) fn seen(&self) -> u64 {
+        self.shared.lock().seen
+    }
+
     /// Offers the bytes that arrived, at most `limit`, in order, to `deliver`, and drops those it
-    /// took, all of them when it gives true: how many.
+    /// took, all of them when it gives true: how many. The bytes of a connection that the scan has
+    /// not seen open wait ([`Self::take_happened`]).
     pub(super) fn receive(&self, limit: usize, deliver: impl FnOnce(&[u8]) -> bool) -> usize {
         let mut state = self.shared.lock();
+        if state.number != state.seen {
+            return 0;
+        }
         let count = state.incoming.len().min(limit);
         if count == 0 || !deliver(&state.incoming.make_contiguous()[..count]) {
             return 0;
@@ -615,25 +660,30 @@ async fn within<T>(deadline: Option<Instant>, future: impl Future<Output = T>) -
 /// The addresses a name resolves to, or why it does not.
 type Answer = io::Result<Vec<SocketAddr>>;
 
-/// A block's query to the name servers, which may outlast the attempt that asked it (§4 item 1):
-/// while it is unanswered, the next attempt waits for it rather than asking again, so that name
-/// servers that do not answer hold one query of each block, and one thread, at a time.
+/// A block's query to the name servers for a host, which may outlast the attempt that asked it (§4
+/// item 1): while it is unanswered, the next attempt waits for it rather than asking again, so that
+/// name servers that do not answer hold one query of each block, and one thread, at a time.
 #[derive(Default)]
-struct Lookup(Option<JoinHandle<Answer>>);
+struct Lookup(Option<(String, JoinHandle<Answer>)>);
 
 impl Lookup {
-    /// The answer to the block's query, unless `deadline` passes first: to the query an earlier
-    /// attempt asked, while it is unanswered, or else to the one `ask` asks now. An answer that came
-    /// after its attempt failed is not used.
+    /// The answer to the block's query for `host`, unless `deadline` passes first: to the query an
+    /// earlier attempt asked for it, while it is unanswered, or else to the one `ask` asks now. An
+    /// answer that came after its attempt failed is not used, nor is the one for another host, which
+    /// a UDP socket's earlier send asked for: `host` is asked for after it (§6 item 3).
     async fn answer(
         &mut self,
+        host: &str,
         deadline: Option<Instant>,
         ask: impl FnOnce() -> JoinHandle<Answer>,
     ) -> Option<Answer> {
-        if self.0.as_ref().is_some_and(JoinHandle::is_finished) {
+        if let Some((asked, query)) = &mut self.0
+            && (query.is_finished() || asked != host)
+        {
+            let _unused = within(deadline, query).await?;
             self.0 = None;
         }
-        let query = self.0.get_or_insert_with(ask);
+        let (_, query) = self.0.get_or_insert_with(|| (host.to_string(), ask()));
         let answer = within(deadline, query).await?;
         self.0 = None;
         Some(answer.unwrap_or_else(|error| Err(io::Error::other(error))))
@@ -670,7 +720,7 @@ async fn addresses(
             Ok((name.as_str(), port).to_socket_addrs()?.collect())
         })
     };
-    let resolved: Vec<Ipv4Addr> = match lookup.answer(deadline, ask).await {
+    let resolved: Vec<Ipv4Addr> = match lookup.answer(host, deadline, ask).await {
         None => return Err(Failure::cannot_resolve_within(host, &timing.timeout_text)),
         Some(Err(_)) => return Err(Failure::cannot_resolve(host)),
         Some(Ok(found)) => found
@@ -739,7 +789,7 @@ fn begin<'a>(
     // not taken are dropped (§4 item 3).
     state.incoming.clear();
     state.carried = Carried::default();
-    state.event(Event::Connected(ends));
+    shared.opened(&mut state, Event::Connected(ends));
     drop(state);
     Some(Begun {
         ends,
@@ -775,11 +825,11 @@ async fn exchange(
                 None
             } else {
                 if sending.is_none() {
-                    sending =
-                        state
-                            .outgoing
-                            .take()
-                            .map(|(id, bytes)| Sending { id, bytes, sent: 0 });
+                    sending = state.outgoing.pop_front().map(|(id, bytes)| Sending {
+                        id,
+                        bytes,
+                        sent: 0,
+                    });
                 }
                 Some(
                     RECEIVE_LIMIT
@@ -841,10 +891,9 @@ async fn exchange(
     };
     let mut state = shared.lock();
     state.open = false;
-    let unsent = sending
-        .map(|send| send.id)
-        .or_else(|| state.outgoing.take().map(|(id, _)| id));
-    if let Some(id) = unsent {
+    let waiting = std::mem::take(&mut state.outgoing);
+    let unsent = sending.map(|send| send.id).into_iter();
+    for id in unsent.chain(waiting.into_iter().map(|(id, _)| id)) {
         state.event(Event::SendFailed(id, ended.clone()));
     }
     let carried = state.carried;

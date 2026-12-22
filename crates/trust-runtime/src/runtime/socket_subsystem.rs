@@ -36,7 +36,9 @@ use rustc_hash::FxHashMap;
 use smol_str::SmolStr;
 use trust_runtime_core::native::image::Header;
 use trust_runtime_core::sockets::buffer::Buffer;
-use trust_runtime_core::sockets::client::{BlockKind, Carried, Client, Event, LinkState, Order};
+use trust_runtime_core::sockets::client::{
+    BlockKind, Carried, Client, Event, Inputs, LinkState, Order,
+};
 use trust_runtime_core::sockets::history::{History, Record};
 use trust_runtime_core::sockets::SocketAllowList;
 
@@ -238,12 +240,15 @@ impl SocketSubsystem {
             traffic,
             ..
         } = self;
+        // Read once, before the first write: a connection that opens while the blocks are written
+        // shows in the next scan (§5 item 1).
+        let opened = network.opened();
         for block in blocks.iter_mut() {
             *ports_changed |= block.run(
                 program,
                 allow,
                 network,
-                now,
+                (now, opened),
                 record.then_some(&mut *written),
             );
             // The records whose wait ended now, each at the time of the last event it counts (§8
@@ -414,6 +419,8 @@ impl Block {
                 0,
             ),
         };
+        // An online change may give the block at the path another type (§14 item 2).
+        let client = client.of_sys_socket(members.sys_socket());
         // A block found again after the resource restarted takes the turn its link has, which a
         // diagnosis that still runs holds.
         let turn = turn.unwrap_or_else(|| traffic.turn_or_new(history.link()));
@@ -552,17 +559,18 @@ impl Block {
         }
     }
 
-    /// One scan of the block at `now` (§4, §5): its connection after its inputs, what the
-    /// connection did, its send requests, and the write, when the program called it since the
-    /// last. Its link notes each of them (§8 item 2), and `written`, when given, what it wrote: the
-    /// bytes, then each output whose value changed (§11). Whether the blocks on the servers' ports
-    /// changed: a server was enabled, switched off or moved, or its times changed (§5 item 1).
+    /// One scan of the block at `now` (§4, §5), whose writes began when `opened` of the blocks'
+    /// connections had opened: its connection after its inputs, what the connection did, its send
+    /// requests, and the write, when the program called it since the last. Its link notes each of
+    /// them (§8 item 2), and `written`, when given, what it wrote: the bytes, then each output whose
+    /// value changed (§11). Whether the blocks on the servers' ports changed: a server was enabled,
+    /// switched off or moved, or its times changed (§5 item 1).
     fn run(
         &mut self,
         program: &mut dyn ProgramWrite,
         allow: &Arc<AllowList>,
         network: &mut Network,
-        now: u64,
+        (now, opened): (u64, u64),
         mut written: Option<&mut Vec<Written>>,
     ) -> bool {
         let inputs = self.inputs(&*program);
@@ -571,7 +579,7 @@ impl Block {
         }
         let times = self.times(&*program);
         self.remote = self.remote_of(&*program);
-        let order = self.client.order(&inputs);
+        let order = self.order(&inputs, now, opened);
         // The link notes what the connection did before the order, which may close or replace it,
         // so that it records each connection with its own end and bytes, and the clients a
         // server's port turned away with that port (§5 item 1, §8 item 2). A connection that the
@@ -581,7 +589,7 @@ impl Block {
         let last = match self.connection.take() {
             Some(connection) if kept => {
                 let last = Last {
-                    happened: connection.take_happened(),
+                    happened: connection.take_happened(opened),
                     carried: connection.carried(),
                 };
                 self.connection = Some(connection);
@@ -631,7 +639,7 @@ impl Block {
                 self.times = Some(times);
                 ports_changed |= self.kind == BlockKind::TcpServer;
             }
-            let happened = connection.take_happened();
+            let happened = connection.take_happened(opened);
             let later = self.note_happened(happened, now);
             let earlier = if kept { earlier } else { Vec::new() };
             for event in earlier.into_iter().chain(later) {
@@ -659,6 +667,25 @@ impl Block {
         ports_changed
     }
 
+    /// What the connection is to do after the inputs (§4 item 1). A block of the SysSocket layer closes
+    /// behind its sends (§14 item 2), so what became of them since the last scan comes first.
+    fn order(&mut self, inputs: &Inputs, now: u64, opened: u64) -> Order {
+        if self.members.sys_socket()
+            && !inputs.enable
+            && let Some(connection) = &self.connection
+        {
+            let happened = connection.take_happened(opened);
+            for event in self.note_happened(happened, now) {
+                self.client.note(event);
+            }
+        }
+        if self.client.close_waits(inputs, now) {
+            Order::Keep
+        } else {
+            self.client.order(inputs)
+        }
+    }
+
     /// A server's port while it is enabled on it, with its connection, its `RetryTime` (§5 item 1)
     /// and whether it serves one client only, as a block of the SysSocket layer does: its slot is
     /// that client's socket (§14 item 8).
@@ -666,7 +693,7 @@ impl Block {
         let (host, port) = self.listens_on.as_ref()?;
         let connection = self.connection.as_ref()?;
         let retry = timing(self.times?).retry;
-        let once = self.members.sock_result.is_some();
+        let once = self.members.sys_socket();
         Some((host.as_str(), *port, connection, retry, once))
     }
 }

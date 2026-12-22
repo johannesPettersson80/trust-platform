@@ -78,6 +78,7 @@ fn the_chapters_table_of_answers_has_the_codes_the_library_declares() {
         ("ERR_SOCK_ADDRINUSE", code::SOCK_ADDRINUSE),
         ("ERR_SOCK_CONNREFUSED", code::SOCK_CONNREFUSED),
         ("ERR_SOCK_TIMEDOUT", code::SOCK_TIMEDOUT),
+        ("ERR_SOCK_HOSTNOTFOUND", code::SOCK_HOSTNOTFOUND),
         ("ERR_SOCK_NOTCONNECTED", code::SOCK_NOTCONNECTED),
         ("ERR_SOCK_CLOSED", code::SOCK_CLOSED),
     ];
@@ -191,6 +192,24 @@ fn the_guides_client_is_refused_as_a_tcp_client_is_when_connect_leaves_the_devic
         plc.text("SysSocket.Tcp[1].LastError"),
         format!("not allowed: 127.0.0.1:{port} is not in [runtime.sockets] connect")
     );
+}
+
+/// Catches an example that does not reach the host whose name it gives, or that a list with the
+/// host's name does not let through (§3 item 1, §14 item 4): `connect` lists `localhost` at the
+/// device's port, the program connects, the device has its connection, and the block's `Host` is the
+/// name.
+#[test]
+fn the_guides_client_reaches_a_host_by_its_name() {
+    let device = TcpListener::bind(("127.0.0.1", 0)).expect("the test's device");
+    let port = device.local_addr().expect("its address").port();
+    let text = program("ByName")
+        .replace("'thermometer.plant.local'", "'localhost'")
+        .replace("SysSockHtons(4001)", &format!("SysSockHtons({port})"));
+    let mut plc = Plc::with_program(&text, &[format!("localhost:{port}")], &[]);
+    plc.scan_until("connected", |plc| plc.bool("ByName.Connected"));
+    assert_eq!(plc.number("ByName.Result"), i64::from(err::OK));
+    let _peer = device.accept().expect("the program's connection");
+    assert_eq!(plc.text("SysSocket.Tcp[1].Host"), "localhost");
 }
 
 /// Catches an example that accepts a client twice or never, answers with another count than the

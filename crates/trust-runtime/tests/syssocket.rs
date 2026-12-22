@@ -9,14 +9,22 @@
 
 #[path = "syssocket/calls.rs"]
 mod calls;
+#[path = "syssocket/codesys_client.rs"]
+mod codesys_client;
 #[path = "syssocket/datagram.rs"]
 mod datagram;
 #[path = "syssocket/guide.rs"]
 mod guide;
 #[path = "syssocket/internal.rs"]
 mod internal;
+#[path = "syssocket/lookup.rs"]
+mod lookup;
+#[path = "syssocket/names.rs"]
+mod names;
 #[path = "syssocket/result.rs"]
 mod result;
+#[path = "syssocket/sends.rs"]
+mod sends;
 #[path = "syssocket/server.rs"]
 mod server;
 #[path = "syssocket/stream.rs"]
@@ -45,6 +53,8 @@ const READINESS: &str = include_str!("../../../libraries/syssocket/src/readiness
 const STREAM_CALLS: &str = include_str!("../../../libraries/syssocket/src/stream_calls.st");
 const DATAGRAM_CALLS: &str = include_str!("../../../libraries/syssocket/src/datagram_calls.st");
 const MISC_CALLS: &str = include_str!("../../../libraries/syssocket/src/misc_calls.st");
+const LOOKUP: &str = include_str!("../../../libraries/syssocket/src/lookup.st");
+const SHORT_NAMES: &str = include_str!("../../../libraries/syssocket/src/short_names.st");
 const DRIVER: &str = include_str!("syssocket/driver.st");
 
 /// The calls of `driver.st`, by the number the test gives `cmd`.
@@ -77,6 +87,13 @@ enum Call {
     InetAddr = 25,
     InetNtoa = 26,
     ByteOrder = 27,
+    SendParts = 28,
+    SendAndClose = 29,
+    HostByName = 30,
+    HostByDoubleName = 31,
+    HostByNameToNowhere = 32,
+    RecvTwice = 33,
+    SendToTwice = 34,
 }
 
 /// CODESYS's result codes, as `CmpErrors2 Interfaces` gives them.
@@ -93,6 +110,7 @@ mod err {
     pub const ADDRINUSE: u32 = 0x207;
     pub const CONNREFUSED: u32 = 0x209;
     pub const TIMEDOUT: u32 = 0x20A;
+    pub const HOSTNOTFOUND: u32 = 0x20B;
     pub const ISCONNECTED: u32 = 0x20D;
     pub const CLOSED: u32 = 0x211;
 }
@@ -139,6 +157,8 @@ impl Plc {
             STREAM_CALLS,
             DATAGRAM_CALLS,
             MISC_CALLS,
+            LOOKUP,
+            SHORT_NAMES,
             program,
         ]
         .into_iter()
@@ -194,7 +214,7 @@ impl Plc {
         }
     }
 
-    /// The whole number at `name`, of any integer or bit-string type.
+    /// The whole number at `name`, of any integer, bit-string or enumerated type.
     fn number(&self, name: &str) -> i64 {
         match self.get(name) {
             Value::SInt(value) => value.into(),
@@ -204,6 +224,7 @@ impl Plc {
             Value::USInt(value) | Value::Byte(value) => value.into(),
             Value::UInt(value) | Value::Word(value) => value.into(),
             Value::UDInt(value) | Value::DWord(value) => value.into(),
+            Value::Enum(value) => value.numeric_value(),
             other => panic!("{name} is {other:?}"),
         }
     }
@@ -379,6 +400,18 @@ impl Plc {
         self.set("port", Value::UInt(port));
     }
 
+    /// Makes `call`, one that calls a function twice in one scan, and gives what each answered: its
+    /// code and its count.
+    fn twice(&mut self, call: Call) -> [(u32, i32); 2] {
+        self.call(call);
+        std::array::from_fn(|index| {
+            (
+                self.udint(&format!("Main.codes[{index}]")),
+                self.dint(&format!("Main.gots[{index}]")),
+            )
+        })
+    }
+
     /// Calls `SysSockRecv` of up to `size` bytes on handle `slot`, once a scan, until it answers
     /// something other than `ERR_SOCK_WOULDBLOCK`, and gives the answer.
     fn receive(&mut self, slot: i16, size: i32) -> (u32, i32) {
@@ -461,6 +494,18 @@ fn free_port() -> u16 {
         .and_then(|socket| socket.local_addr())
         .expect("a free loopback port")
         .port()
+}
+
+/// Waits until nothing listens on `port`. A test connects to a port that its program closed and
+/// opens again only after this: Linux drops a connection without telling its client when the port
+/// closes just before the last step of the connection's handshake, so a client that came at that
+/// moment would wait for a server for ever.
+fn until_closed(port: u16) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        assert!(Instant::now() < until, "the port closes within 10 s");
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// A free UDP port.
@@ -651,17 +696,15 @@ fn datagrams_arriving_while_select_polls_wait_for_their_reads_in_order() {
     });
 }
 
-/// Catches a layer that calls the block while it holds as many datagrams as it keeps, so that the
-/// datagrams that come meanwhile are lost, and a send that drops a datagram it holds instead of the
-/// one that its write brings (§14 item 7, D8, §6 item 2): the test's socket sends the twelve
-/// datagrams `d01` to `d12` (3 bytes each) at once, and 20 `SysSockSelect` polls take 8 into the
-/// layer, `d01` to `d08`, which is all it keeps (the runtime keeps `d09` to `d12`, since the layer
-/// does not call the block while it has no room). `SysSockSendTo` of `ack` calls the block, and its
-/// write brings `d09`, which the layer has no place for and drops. The program then reads `d01` to
-/// `d08` in order, and `d10`, `d11` and `d12`, which come as the reads make room, and the next call
-/// answers `ERR_SOCK_WOULDBLOCK`: only `d09` is lost. The test's socket receives `ack`.
+/// Catches a datagram lost while the layer has no room for it, whether the program only polls or
+/// sends in every scan, and a send that waits for such a program to read (§14 items 2 and 7, D8):
+/// the test's socket sends the twelve datagrams `d01` to `d12` (3 bytes each) at once, and 20
+/// `SysSockSelect` polls take 8 into the layer, which is all it keeps; the runtime keeps the other 4.
+/// `SysSockSendTo` of `ack1`, `ack2` and `ack3` (4 bytes each) in three scans running answers
+/// `ERR_OK` and 4 each time. The program then reads `d01` to `d12` in their order, none lost, and the
+/// next call answers `ERR_SOCK_WOULDBLOCK`. The test's socket receives the three from the bound port.
 #[test]
-fn a_full_queue_keeps_its_datagrams_and_a_send_drops_only_the_newest() {
+fn a_full_queue_loses_no_datagram_and_stops_no_send() {
     on_free_ports(|| {
         let (peer, peer_port) = new_peer();
         let port = free_udp_port();
@@ -678,31 +721,28 @@ fn a_full_queue_keeps_its_datagrams_and_a_send_drops_only_the_newest() {
             (err::OK, 2, 3),
             "readable and writable"
         );
-        plc.load("ack");
+        assert_eq!(plc.number("SysSocket.Info[1].DgCount"), 8, "8 are kept");
         plc.address(LOOPBACK, peer_port);
-        assert_eq!(
-            plc.call_until_ready(Call::SendTo),
-            (err::OK, 3),
-            "a send is taken while the layer is full"
-        );
+        for text in ["ack1", "ack2", "ack3"] {
+            // The scan that puts the text into the buffer sends nothing: the send is the next one's.
+            plc.load(text);
+            assert_eq!(plc.call(Call::SendTo), (err::OK, 4), "{text} is taken");
+        }
+        plc.idle(2);
 
         plc.set("size", Value::DInt(100));
-        let expected = [
-            "d01", "d02", "d03", "d04", "d05", "d06", "d07", "d08", "d10", "d11", "d12",
-        ];
-        for message in expected {
-            assert_datagram(&mut plc, message, peer_port, message);
+        for number in 1..=12 {
+            let message = format!("d{number:02}");
+            assert_datagram(&mut plc, &message, peer_port, &message);
         }
-        assert_eq!(
-            plc.call(Call::RecvFrom).0,
-            err::WOULDBLOCK,
-            "d09 was dropped, nothing else is left"
-        );
+        assert_eq!(plc.call(Call::RecvFrom).0, err::WOULDBLOCK, "no 13th one");
 
         let mut buffer = [0u8; 64];
-        let (count, from) = peer.recv_from(&mut buffer).expect("the program's datagram");
-        assert_eq!(&buffer[..count], b"ack");
-        assert_eq!(from.port(), port, "it leaves from the bound port");
+        for text in ["ack1", "ack2", "ack3"] {
+            let (count, from) = peer.recv_from(&mut buffer).expect("the program's datagram");
+            assert_eq!(&buffer[..count], text.as_bytes());
+            assert_eq!(from.port(), port, "it leaves from the bound port");
+        }
         Ok(())
     });
 }
@@ -713,30 +753,29 @@ fn filled_with(bytes: &[u8], value: u8) -> bool {
 }
 
 /// Catches datagrams of a size that fills the hold whose bytes are lost, mixed up or cut where the
-/// layer makes room for a new one, and a datagram that does not fit that is kept in part (§14 item
-/// 7, D8): the test's socket sends four datagrams at once, `A` of 3,000 bytes of 16#A1, `B` of
-/// 3,000 of 16#B2, `C` of 3,000 of 16#C3 and `D` of 2,500 of 16#D4. Polling takes `A` (3,000 bytes
-/// held, room for one more datagram of 4,096) and `B` (6,000 held, no room), and the runtime keeps
-/// `C` and `D`. `SysSockSendTo` calls the block and its write brings `C`: 6,000 + 3,000 = 9,000
-/// bytes do not fit the 8,192 of the hold, so it is dropped. The program reads `A`, 3,000 bytes of
-/// 16#A1, which leaves 3,000 held and makes room, so that `D` comes: 3,000 + 2,500 = 5,500 bytes
-/// fit, though they end at 6,000 + 2,500 = 8,500, beyond the hold, so the bytes held move to its
-/// front. The program then reads `B`, 3,000 bytes of 16#B2, and `D`, 2,500 bytes of 16#D4, and the
-/// next call answers `ERR_SOCK_WOULDBLOCK`.
+/// layer makes room for a new one, or while the program sends (§14 items 2 and 7, D8): the test's
+/// socket sends four datagrams at once, `A` of 3,000 bytes of 16#A1, `B` of 3,000 of 16#B2, `C` of
+/// 3,000 of 16#C3 and `D` of 2,500 of 16#D4. Polling takes `A` (3,000 bytes held, room for one more
+/// datagram of 4,096) and `B` (6,000 held, no room), and the runtime keeps `C` and `D` while the
+/// program sends. The program reads `A`, which leaves 3,000 held and makes room for `C`: 3,000 +
+/// 3,000 = 6,000 bytes fit the 8,192 of the hold, though they would end at 9,000, so the bytes held
+/// move to its front. The program reads `B`, `C` and `D`, each whole, and the next call answers
+/// `ERR_SOCK_WOULDBLOCK`.
 #[test]
-fn datagrams_that_fill_the_hold_keep_their_bytes_and_the_one_that_does_not_fit_is_dropped() {
+fn datagrams_that_fill_the_hold_keep_their_bytes_and_those_behind_them_follow() {
     on_free_ports(|| {
         let (peer, peer_port) = new_peer();
         let port = free_udp_port();
         let mut plc = Plc::new(&[entry(peer_port)], &[port.to_string()]);
         open_datagram_socket(&mut plc, port)?;
 
-        for (value, length) in [
-            (0xA1u8, 3000usize),
-            (0xB2, 3000),
-            (0xC3, 3000),
-            (0xD4, 2500),
-        ] {
+        let datagrams = [
+            ("A", 0xA1u8, 3000usize),
+            ("B", 0xB2, 3000),
+            ("C", 0xC3, 3000),
+            ("D", 0xD4, 2500),
+        ];
+        for (_, value, length) in datagrams {
             peer.send_to(&vec![value; length], ("127.0.0.1", port))
                 .expect("a datagram");
         }
@@ -746,21 +785,18 @@ fn datagrams_that_fill_the_hold_keep_their_bytes_and_the_one_that_does_not_fit_i
             (err::OK, 2, 3),
             "readable and writable"
         );
+        assert_eq!(plc.dint("SysSocket.Info[1].HoldLen"), 6000, "A and B");
         plc.load("ack");
         plc.address(LOOPBACK, peer_port);
         assert_eq!(
-            plc.call_until_ready(Call::SendTo),
+            plc.call(Call::SendTo),
             (err::OK, 3),
             "a send is taken while the hold is full"
         );
 
         plc.set("size", Value::DInt(4096));
-        for (name, value, length) in [
-            ("A", 0xA1u8, 3000usize),
-            ("B", 0xB2, 3000),
-            ("D", 0xD4, 2500),
-        ] {
-            let (code, count) = plc.call(Call::RecvFrom);
+        for (name, value, length) in datagrams {
+            let (code, count) = plc.call_until_ready(Call::RecvFrom);
             assert_eq!(
                 (code, usize::try_from(count).expect("a length")),
                 (err::OK, length),
@@ -771,80 +807,7 @@ fn datagrams_that_fill_the_hold_keep_their_bytes_and_the_one_that_does_not_fit_i
                 "datagram {name} is {length} bytes of {value:#X}"
             );
         }
-        assert_eq!(
-            plc.call(Call::RecvFrom).0,
-            err::WOULDBLOCK,
-            "C was dropped, nothing else is left"
-        );
-        Ok(())
-    });
-}
-
-/// Catches a send that never completes while the layer holds as many datagrams as it keeps, so
-/// that a program that sends and does not read cannot send again (§14 item 7, D8): the write that
-/// follows a `SysSockSendTo` takes the send's request and shows it still busy, and only a later
-/// write shows it over, so the layer calls the block for that write although it has no room, and
-/// drops the datagram that write brings. The test's socket sends `d01` to `d12` and the polls fill
-/// the layer with `d01` to `d08`; `SysSockSendTo` of `ack1` (4 bytes) is taken; after three polls
-/// and no read, `SysSockSendTo` of `ack2` is taken as well, answering `ERR_OK` and 4 within 20
-/// calls, not `ERR_SOCK_WOULDBLOCK` for as long as the program reads nothing; the test's socket
-/// receives `ack1` and `ack2` from the bound port, and the first 8 reads of the program are `d01`
-/// to `d08`, none of them lost to the sends.
-#[test]
-fn a_send_completes_while_the_layer_is_full_so_a_program_that_does_not_read_can_send_again() {
-    on_free_ports(|| {
-        let (peer, peer_port) = new_peer();
-        let port = free_udp_port();
-        let mut plc = Plc::new(&[entry(peer_port)], &[port.to_string()]);
-        open_datagram_socket(&mut plc, port)?;
-
-        for number in 1..=12 {
-            peer.send_to(format!("d{number:02}").as_bytes(), ("127.0.0.1", port))
-                .expect("a datagram");
-        }
-        thread::sleep(Duration::from_millis(300));
-        assert_eq!(
-            poll_with_select(&mut plc, 20),
-            (err::OK, 2, 3),
-            "readable and writable"
-        );
-        plc.address(LOOPBACK, peer_port);
-        plc.load("ack1");
-        assert_eq!(
-            plc.call_until_ready(Call::SendTo),
-            (err::OK, 4),
-            "the first send is taken"
-        );
-        let polled = poll_with_select(&mut plc, 3);
-        assert_eq!(polled.2 & 1, 1, "still readable");
-
-        plc.load("ack2");
-        let mut second = plc.call(Call::SendTo);
-        for _ in 0..20 {
-            if second.0 != err::WOULDBLOCK {
-                break;
-            }
-            thread::sleep(Duration::from_millis(5));
-            second = plc.call(Call::SendTo);
-        }
-        assert_eq!(
-            second,
-            (err::OK, 4),
-            "the second send is taken though the program read nothing"
-        );
-        // The runtime takes the request of the second send at the next write.
-        plc.idle(2);
-
-        let mut buffer = [0u8; 64];
-        for text in ["ack1", "ack2"] {
-            let (count, from) = peer.recv_from(&mut buffer).expect("the program's datagram");
-            assert_eq!(&buffer[..count], text.as_bytes());
-            assert_eq!(from.port(), port, "it leaves from the bound port");
-        }
-        plc.set("size", Value::DInt(100));
-        for message in ["d01", "d02", "d03", "d04", "d05", "d06", "d07", "d08"] {
-            assert_datagram(&mut plc, message, peer_port, message);
-        }
+        assert_eq!(plc.call(Call::RecvFrom).0, err::WOULDBLOCK, "no fifth one");
         Ok(())
     });
 }
@@ -888,8 +851,9 @@ fn open_listener(plc: &mut Plc, port: u16, backlog: i32) -> Result<(), Taken> {
 /// `SysSockAccept` never takes the client or reads its bytes, though `SysSockAccept` takes such a
 /// client (§14 items 8 and 9): on a listener of backlog 1 a client sends `quick` (5 bytes) and
 /// closes while the program makes no call; `SysSockSelect` over the listener answers `ERR_OK` with 1
-/// ready handle, in the set for reading only (mask 1), as a listener is never ready for a send;
-/// `SysSockAccept` then answers a handle, and a read of it gives the 5 bytes `quick`.
+/// ready handle, in the set for reading only (mask 1), as a listener is never ready for a send, and
+/// answers the same in each of the next three calls, as the client still waits; `SysSockAccept` then
+/// answers a handle, and a read of it gives the 5 bytes `quick`.
 #[test]
 fn select_reports_listener_readable_for_departed_pending_client() {
     on_free_ports(|| {
@@ -903,19 +867,15 @@ fn select_reports_listener_readable_for_departed_pending_client() {
         // write.
         thread::sleep(Duration::from_millis(300));
 
-        let mut answer = calls::select(&mut plc, 0, 0);
-        for _ in 0..20 {
-            if answer.0 == err::OK {
-                break;
-            }
-            thread::sleep(Duration::from_millis(5));
-            answer = calls::select(&mut plc, 0, 0);
-        }
         assert_eq!(
-            answer,
+            calls::select_until_ready(&mut plc, 0),
             (err::OK, 1, 1),
             "the listener is readable for the client that has left"
         );
+        for _ in 0..3 {
+            let answer = calls::select(&mut plc, 0, 0);
+            assert_eq!(answer, (err::OK, 1, 1), "the client still waits");
+        }
 
         plc.set("slot", Value::Int(0));
         plc.set("target", Value::Int(1));

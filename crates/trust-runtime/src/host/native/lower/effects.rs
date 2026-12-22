@@ -94,7 +94,7 @@ impl Lowerer<'_, '_> {
     /// Whether `node` names a variable read where it lies: not a property, whose `GET` is a call,
     /// not through a dereference, and indexed by constants inside the bounds only.
     fn pure_place(&mut self, node: &SyntaxNode) -> bool {
-        if self.property_name(node).is_some() {
+        if self.property_name(node).is_some() || self.holds_reference(node) {
             return false;
         }
         match node.kind() {
@@ -166,7 +166,7 @@ impl Lowerer<'_, '_> {
     /// in a loop whose body calls nothing, dereferences nothing, reaches no property and no
     /// `VAR_IN_OUT`, and has no `FOR` over the same variable; trust-hir refuses an assignment to it
     /// in the body.
-    pub(super) fn holds_control(&self, node: &SyntaxNode, name: &str) -> bool {
+    pub(super) fn holds_control(&mut self, node: &SyntaxNode, name: &str) -> bool {
         self.own_variable(name)
             && node
                 .children()
@@ -199,21 +199,34 @@ impl Lowerer<'_, '_> {
     }
 
     /// Whether `node`, a part of a loop's body, can write the loop's control variable `name`
-    /// other than by the loop: a call, a dereference, a property, a `VAR_IN_OUT`, which can name
-    /// any variable, or a `FOR` over `name`.
-    fn may_write_control(&self, node: &SyntaxNode, name: &str) -> bool {
+    /// other than by the loop: a call, a dereference, with `^` or without it, a property, a
+    /// `VAR_IN_OUT`, which can name any variable, or a `FOR` over `name`.
+    fn may_write_control(&mut self, node: &SyntaxNode, name: &str) -> bool {
         match node.kind() {
             SyntaxKind::CallExpr | SyntaxKind::DerefExpr => true,
             SyntaxKind::ForStmt => node
                 .children()
                 .find(|child| child.kind() == SyntaxKind::Name)
                 .is_some_and(|control| call::ident(&control).eq_ignore_ascii_case(name)),
-            SyntaxKind::FieldExpr => self.property_name(node).is_some(),
+            SyntaxKind::FieldExpr => {
+                self.property_name(node).is_some() || self.holds_reference(node)
+            }
+            SyntaxKind::IndexExpr => self.holds_reference(node),
             SyntaxKind::NameRef => {
-                self.property_name(node).is_some() || self.through_reference(&call::ident(node))
+                self.property_name(node).is_some()
+                    || self.through_reference(&call::ident(node))
+                    || self.holds_reference(node)
             }
             _ => false,
         }
+    }
+
+    /// Whether `node` holds a reference or a pointer, which reaches the variable it names without a
+    /// `^` too: `p[i]` of a pointer (specification 02 §4.2) and, under the CODESYS profile, a
+    /// reference where its value is wanted or written (docs/IEC_DEVIATIONS.md DEV-031).
+    fn holds_reference(&mut self, node: &SyntaxNode) -> bool {
+        self.type_of(node)
+            .is_ok_and(|ty| matches!(self.info(ty).kind, Kind::Ref { .. }))
     }
 
     /// Whether the variable `name` is reached through a reference: a `VAR_IN_OUT` of the frame or

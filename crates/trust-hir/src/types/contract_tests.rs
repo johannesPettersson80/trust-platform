@@ -568,8 +568,13 @@ fn assignment_compatibility_accepts_only_accuracy_preserving_scalar_widening() {
         (TypeId::UINT, TypeId::USINT),
         (TypeId::UDINT, TypeId::UINT),
         (TypeId::ULINT, TypeId::UDINT),
+        (TypeId::INT, TypeId::USINT),
+        (TypeId::DINT, TypeId::UINT),
+        (TypeId::LINT, TypeId::UDINT),
         (TypeId::REAL, TypeId::INT),
+        (TypeId::REAL, TypeId::UINT),
         (TypeId::LREAL, TypeId::DINT),
+        (TypeId::LREAL, TypeId::UDINT),
         (TypeId::LREAL, TypeId::REAL),
         (TypeId::WORD, TypeId::BYTE),
         (TypeId::DWORD, TypeId::WORD),
@@ -585,9 +590,14 @@ fn assignment_compatibility_accepts_only_accuracy_preserving_scalar_widening() {
     let rejected = [
         (TypeId::SINT, TypeId::INT),
         (TypeId::INT, TypeId::UINT),
+        (TypeId::DINT, TypeId::UDINT),
+        (TypeId::LINT, TypeId::ULINT),
         (TypeId::UDINT, TypeId::DINT),
+        (TypeId::UINT, TypeId::SINT),
         (TypeId::REAL, TypeId::DINT),
+        (TypeId::REAL, TypeId::UDINT),
         (TypeId::LREAL, TypeId::LINT),
+        (TypeId::LREAL, TypeId::ULINT),
         (TypeId::BYTE, TypeId::WORD),
         (TypeId::WORD, TypeId::UINT),
         (TypeId::STRING, TypeId::WSTRING),
@@ -600,30 +610,69 @@ fn assignment_compatibility_accepts_only_accuracy_preserving_scalar_widening() {
     }
 }
 
+/// The numeric and bit-string part of IEC 61131-3 Ed.3 Figure 11, each source type with the targets
+/// that the figure marks "i" (specification 02 §5). Every other pair of these types needs a
+/// conversion function. Catches a pair left out, as `USINT` to `INT` and `UDINT` to `LINT` were
+/// until 22 December 2026, and one let in that changes a value.
 #[test]
-fn scalar_widening_primitive_matches_registry_conversion_policy() {
-    let accepted = [
-        (Type::Int, Type::SInt),
-        (Type::LInt, Type::DInt),
-        (Type::ULInt, Type::UDInt),
-        (Type::Real, Type::Int),
-        (Type::LReal, Type::Real),
-        (Type::DWord, Type::Word),
+fn scalar_widening_primitive_is_the_matrix_of_figure_11() {
+    let implicit: [(Type, &[Type]); 14] = [
+        (
+            Type::SInt,
+            &[Type::Int, Type::DInt, Type::LInt, Type::Real, Type::LReal],
+        ),
+        (
+            Type::Int,
+            &[Type::DInt, Type::LInt, Type::Real, Type::LReal],
+        ),
+        (Type::DInt, &[Type::LInt, Type::LReal]),
+        (Type::LInt, &[]),
+        (
+            Type::USInt,
+            &[
+                Type::UInt,
+                Type::UDInt,
+                Type::ULInt,
+                Type::Int,
+                Type::DInt,
+                Type::LInt,
+                Type::Real,
+                Type::LReal,
+            ],
+        ),
+        (
+            Type::UInt,
+            &[
+                Type::UDInt,
+                Type::ULInt,
+                Type::DInt,
+                Type::LInt,
+                Type::Real,
+                Type::LReal,
+            ],
+        ),
+        (Type::UDInt, &[Type::ULInt, Type::LInt, Type::LReal]),
+        (Type::ULInt, &[]),
+        (Type::Real, &[Type::LReal]),
+        (Type::LReal, &[]),
+        (Type::Byte, &[Type::Word, Type::DWord, Type::LWord]),
+        (Type::Word, &[Type::DWord, Type::LWord]),
+        (Type::DWord, &[Type::LWord]),
+        (Type::LWord, &[]),
     ];
-    assert!(accepted
-        .iter()
-        .all(|(target, source)| { is_accuracy_preserving_implicit_conversion(target, source) }));
-
-    let rejected = [
-        (Type::Int, Type::UInt),
-        (Type::Real, Type::DInt),
-        (Type::LReal, Type::LInt),
-        (Type::Word, Type::UInt),
-        (Type::Time, Type::DInt),
-    ];
-    assert!(rejected
-        .iter()
-        .all(|(target, source)| { !is_accuracy_preserving_implicit_conversion(target, source) }));
+    for (source, targets) in &implicit {
+        for (target, _) in &implicit {
+            assert_eq!(
+                is_accuracy_preserving_implicit_conversion(target, source),
+                targets.contains(target),
+                "{target:?} := {source:?}"
+            );
+        }
+    }
+    assert!(!is_accuracy_preserving_implicit_conversion(
+        &Type::Time,
+        &Type::DInt
+    ));
 }
 
 #[test]
@@ -728,7 +777,8 @@ fn array_compatibility_checks_rank_bounds_wildcards_and_element_types() {
     assert!(registry.is_assignable(wildcard, exact));
     assert!(!registry.is_assignable(exact, other_bounds));
     assert!(!registry.is_assignable(exact, other_rank));
-    assert!(registry.is_assignable(wider_elements, exact));
+    // Nothing converts an array's elements (specification 02 §5; 09 §2.2, "Different arrays").
+    assert!(!registry.is_assignable(wider_elements, exact));
     assert!(!registry.is_assignable(exact, wider_elements));
 }
 

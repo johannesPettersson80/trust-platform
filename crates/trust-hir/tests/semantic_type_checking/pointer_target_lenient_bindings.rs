@@ -279,13 +279,14 @@ END_PROGRAM
     );
 }
 
+/// The address of an element binds a `POINTER TO BYTE` formal when the element is held in the bytes
+/// that `SIZEOF` counts, as the whole array's address does (specification 02 §4.4; DEV-039 round 5),
+/// and stays an error for an element that is a pointer, whose bytes a program must not forge.
 #[test]
-fn int_array_element_adr_to_byte_pointer_parameter_stays_error() {
-    // The byte-buffer forms are string-scoped: `ADR` of a wider element
-    // (ARRAY OF INT) does not bind a POINTER TO BYTE formal
-    // (IEC_DEVIATIONS, DEV-039 — form-scoped, not blanket).
-    assert_single_strict_error(
-        r#"
+fn an_element_adr_binds_a_byte_pointer_parameter_only_as_sizeof_counts_it() {
+    let source = |element: &str| {
+        format!(
+            r#"
 FUNCTION ByteSink : DINT
 VAR_INPUT
     pSource : POINTER TO BYTE;
@@ -295,11 +296,16 @@ END_FUNCTION
 
 PROGRAM Test
 VAR
-    aInt : ARRAY[0..7] OF INT;
+    aValues : ARRAY[0..7] OF {element};
 END_VAR
-ByteSink(pSource := ADR(aInt[0]));
+ByteSink(pSource := ADR(aValues[0]));
 END_PROGRAM
-"#,
+"#
+        )
+    };
+    assert_silent(&source("INT"));
+    assert_single_strict_error(
+        &source("POINTER TO INT"),
         DiagnosticCode::InvalidArgumentType,
     );
 }

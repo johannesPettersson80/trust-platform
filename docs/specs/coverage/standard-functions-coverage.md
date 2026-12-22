@@ -22,13 +22,22 @@ signature boxes below do not by themselves claim runtime execution. Bounded
 receiving-storage behavior remains a separate assignment-capacity contract.
 truST product clock sources `TIME()` and `CURRENT_DT()` are outside the IEC
 standard-function tables and are specified and tested as product runtime
-helpers.
+helpers. Under a CODESYS `vendor_profile` `TIME()` counts whole milliseconds, as
+the timers of Table 46 below do.
 
 A formal call of a function of fixed inputs may be incomplete, each omitted
 input taking the default value of its type (IEC 61131-3 Ed.3 §6.6.1.4.2;
 specification 07 §1, "Calls"). The type rules are asserted in
 `crates/trust-hir/tests/semantic_type_checking/incomplete_standard_calls.rs`
 and the values in `crates/trust-runtime/tests/stdlib_incomplete_formal_calls.rs`.
+
+An unsigned integer beside a wider signed one, or beside a real that holds its
+values, needs no conversion function (IEC 61131-3 Ed.3 Figures 11 and 12;
+specification 02 §5; `docs/IEC_DECISIONS.md`, 22 December 2026), so the
+overloaded functions of Tables 29, 32 and 33 take such a pair and work in the
+wider type. `unsigned_integers_widen_to_signed_integers_and_reals`
+(`crates/trust-runtime/tests/coercion_proof.rs`) asserts it for the operators and
+for `MAX`, under the IEC and the CODESYS rules.
 
 The private runtime registration lists use fixed named arrays for firmware placement.
 Their 89 entries, parameter lists and implementations remain unchanged; existing
@@ -165,6 +174,13 @@ compared them with the registration, went with that engine. No row below changes
 - [x] USINT_TO_WORD
 - [x] USINT_TO_BYTE
 
+A conversion of an integer into a wider bit string fills the other bytes with zeros ("rest = 0"),
+also those of a negative integer: `INT_TO_DWORD(-1)` is `16#0000_FFFF`. The CODESYS conversion
+profile extends the sign, `16#FFFF_FFFF` (DEV-066; specification 07 §2.3 and §2.10).
+`a_negative_integer_fills_a_wider_bit_string_with_zeros`
+(`crates/trust-runtime/tests/coercion_proof.rs`) asserts both, by the typed and by the overloaded
+name (22 December 2026).
+
 ## Vendor Extension Conversions (docs/specs/07-standard-functions.md 2.9)
 - [x] REAL_TO_BYTE, REAL_TO_WORD, REAL_TO_LWORD, LREAL_TO_BYTE, LREAL_TO_WORD, LREAL_TO_DWORD
 - [x] <ANY_INT>_TO_BOOL, <ANY_REAL>_TO_BOOL, TO_BOOL of a number
@@ -246,11 +262,31 @@ Runtime text-conversion behavior:
 - [x] ROL
 - [x] ROR
 
+`IN` is a bit string, as the table requires. Under a CODESYS `vendor_profile` it may also be an
+integer, whose bits move within its width; `SHR` of a signed one shifts its sign in (DEV-065;
+specification 07 §4; 22 December 2026):
+
+- the types: `the_codesys_profile_takes_integers_in_the_bit_operators` and
+  `the_iec_rules_refuse_integers_in_the_bit_operators`
+  (`crates/trust-hir/tests/semantic_type_checking/integer_bit_operands.rs`);
+- the values: `shifts_and_rotations_move_an_integers_bits_within_its_width`
+  (`crates/trust-runtime/tests/codesys_language_profile/integer_bits.rs`),
+  `the_bits_of_an_address_width_integer_move_within_the_address_width`
+  (`crates/trust-runtime/tests/address_width_integers.rs`) and
+  `shr_of_a_signed_integer_fills_with_its_sign` (trust-plc-lib).
+
 ## Table 31 - Bitwise Boolean Functions
 - [x] AND (extensible; by name `AND(B, C, D)` and as the operator)
 - [x] OR (extensible; by name and as the operator)
 - [x] XOR (extensible; by name and as the operator)
 - [x] NOT (as the operator, on a parenthesized operand for `NOT(B)`)
+
+Under a CODESYS `vendor_profile` all four take integers too, by name and as the operators (DEV-065;
+specification 05 §4.3; specification 07 §5; 22 December 2026).
+`the_bit_operators_work_on_an_integers_bits` and
+`the_bit_functions_join_their_inputs_as_the_operators_do`
+(`crates/trust-runtime/tests/codesys_language_profile/integer_bits.rs`) assert the values, and
+the tests in `crates/trust-hir` named under Table 30 the types. The IEC rules refuse an integer there.
 
 ## Table 32 - Selection Functions
 - [x] SEL
@@ -395,6 +431,14 @@ all three explicit TIME variants through real Structured Text. The three
 regressions assert overflow-safe elapsed accumulation for TON, TOF, and TP.
 Restart, PT-change, skipped-call, nonmonotonic-clock, and TP short-input/retrigger
 branches remain explicit test debt and are not implied by these checked rows.
+
+Under a CODESYS `vendor_profile` every timer but the `*_LTIME` forms counts whole
+milliseconds, as CODESYS's `TIME` does (specification 02 §1; specification 08 §5;
+22 December 2026). `an_et_lies_on_one_side_of_two_neighbouring_milliseconds`,
+`the_timers_and_time_read_whole_milliseconds`, with `TIME()` and `SERVICE_FRESH`, and
+`a_timer_that_a_task_runs_reads_whole_milliseconds`
+(`crates/trust-runtime/tests/codesys_language_profile/time_milliseconds.rs`) assert it, and
+that the IEC rules and the `*_LTIME` forms keep nanoseconds.
 
 SPLIT_DATE/TOD/LTOD/DT/LDT VM output handling retains exact binding and transaction semantics; output slice shapes are checked before writes. The native short-arity case asserts that destinations remain unchanged.
 Ties-to-even parity uses exact integer parity only on representable half-integers; exponent-boundary and randomized native equivalence assertions preserve the original remainder-based result.

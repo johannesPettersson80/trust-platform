@@ -57,6 +57,10 @@ where
             .program
             .change_from(&mut running.program, running.now)?;
         self.program.copy_images(&mut self.images);
+        // The drivers hold what the running program committed last, which a fault before the
+        // candidate's first commit goes back to (specification 11 §6.6).
+        let shared = self.committed.len().min(running.committed.len());
+        self.committed[..shared].copy_from_slice(&running.committed[..shared]);
         self.generation = generation;
         Ok(report)
     }

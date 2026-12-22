@@ -166,7 +166,7 @@ is a table of functions with a version (RC-41):
 The kernel gives the tables only to the operation, the lifecycle and a library's diagnosis
 (RC-21, RC-26). A scan, an initialization, a tool's entry and the exchange receive none. A scan
 still calls only the five kernel functions, so its results stay determined by its inputs and its
-time (NX-04). This is interface version 10 of specification 44 §8.2. Step 2 writes its binary
+time (NX-04). This is interface version 11 of specification 44 §8.2. Step 2 writes its binary
 contract into specification 44 §5.4 and §8.2 before its code:
 - the entry kinds and the meaning of their indexes;
 - the tables' identifiers, layouts, versions and signatures;
@@ -556,7 +556,7 @@ scans' times measured on the chip.
 Each step is its own pull requests. Each starts with its specification text, which Codex reviews
 before the code, and each has its tests and its size report.
 1. **This specification,** with the notes in the specifications it changes (§11).
-2. **The kernel's interface, version 10,** proven with a test library. Its binary contract goes into
+2. **The kernel's interface, version 11,** proven with a test library. Its binary contract goes into
    specification 44 first (RC-10). It brings:
    - the operation, the exchange and the lifecycle entries;
    - the communication scheduler;
@@ -589,7 +589,7 @@ and that step, so that no specification contradicts this one until the step land
   - ARCH-14's and Appendix H.3's components follow RC-41, with Bluetooth under `discovery`;
   - §5.1.1's requirements section follows RC-42 (step 2).
 - **42 §4:** `Comm.Link` stays the core's, and its commands reach the drivers (step 5).
-- **44:** §5, §5.4 and §8.2, interface version 10 (step 2).
+- **44:** §5, §5.4 and §8.2, interface version 11 (step 2).
 - **48:** RU-06, RU-43 and RU-79, the libraries' crates and their locks (step 2).
 - **49:**
   - the status's "The runtime" bullet, §2 item 2 and §10 items 1 and 2 (steps 3 and 4);
@@ -647,7 +647,7 @@ Codex reviewed the first text on 18 December 2026 and reported 15 findings, 7 of
 | 5 | Replacing the capability bits loses the wall-clock check | RC-42: the bits stay, and the requirements are added beside them. |
 | 6 | A module cannot be split between RAM and flash | RC-62: whole-module placement stays. A split is a separate decision. |
 | 7 | Recording external results alone does not give an exact replay | RC-23 and RC-50: the kernel records the exchange's writes, as today. |
-| 8 | Interface version 10 lacks a binary contract | RC-10: step 2 writes it into specification 44 first. |
+| 8 | Interface version 11 lacks a binary contract | RC-10: step 2 writes it into specification 44 first. |
 | 9 | No build path for library code in a project without a crate | RC-20 |
 | 10 | The instance table needs checked access and a fixed order | RC-23 |
 | 11 | A socket handle cannot move like a variable at an online change | RC-24 |

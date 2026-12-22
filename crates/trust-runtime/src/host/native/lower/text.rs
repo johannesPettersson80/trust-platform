@@ -144,7 +144,8 @@ impl Lowerer<'_, '_> {
                 // A reference where its text is wanted is the string it names (DEV-031).
                 let place = self.place(node)?;
                 let place = self.referenced_place(place);
-                self.text_of(node, &place)
+                let parts = self.text_of(node, &place)?;
+                Ok(self.text_here(node, parts))
             }
             SyntaxKind::CallExpr => self.call_text(node),
             other => Err(self.unsupported(node, format!("the text expression {other:?}"))),

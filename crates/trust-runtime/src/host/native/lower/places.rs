@@ -7,7 +7,7 @@ use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 use super::super::types::{nearest_member, rust_field, Elem, Kind, Member, Ty};
 use super::super::NativeError;
-use super::{call, Frame, Lowerer, Place};
+use super::{call, unparenthesized, Frame, Lowerer, Place};
 
 impl Lowerer<'_, '_> {
     /// The place `node` names: a variable, a member, an element, `THIS`; a property's value read
@@ -57,20 +57,14 @@ impl Lowerer<'_, '_> {
         if let Some(place) = self.object_place(value) {
             return place.map(Some);
         }
-        let mut inner = value.clone();
-        while inner.kind() == SyntaxKind::ParenExpr {
-            let Some(next) = inner.children().next() else {
-                break;
-            };
-            inner = next;
-        }
-        if inner.kind() == SyntaxKind::CallExpr {
+        if unparenthesized(value).kind() == SyntaxKind::CallExpr {
             return Ok(None);
         }
         if self
             .type_of(value)
             .is_ok_and(|ty| self.info(ty).kind.is_instance())
         {
+            self.note_referred(value);
             return self.place(value).map(Some);
         }
         Ok(None)
@@ -201,14 +195,18 @@ impl Lowerer<'_, '_> {
             }
             Frame::Function => {}
         }
-        // A global by its name, or by the qualified name of the global of a namespace that
-        // trust-hir resolved the name to (IEC §6.9).
-        let qualified = self.qualified_name(node);
-        let global = self.model.global(name).or_else(|| {
-            qualified
-                .as_deref()
-                .and_then(|name| self.model.global(name))
-        });
+        self.outer_place(node, name)
+    }
+
+    /// The global variable `node` names, or the access path of the name `name`: first the global of
+    /// a namespace that trust-hir resolved `node` to (IEC §6.9), then the one named `name`. The
+    /// body's own variables do not count: a name with its namespace in front is never one of them
+    /// (specification 09 §1.3).
+    fn outer_place(&mut self, node: &SyntaxNode, name: &str) -> Result<Place, NativeError> {
+        let global = self
+            .qualified_name(node)
+            .and_then(|qualified| self.model.global(&qualified))
+            .or_else(|| self.model.global(name));
         if let Some(global) = global {
             let area = if global.retained { "w.r" } else { "w.g" };
             return Ok(Place {
@@ -423,7 +421,7 @@ impl Lowerer<'_, '_> {
         };
         let name = call::ident(&member);
         if self.namespace_qualified(node) {
-            return self.name_place(node, &name);
+            return self.outer_place(node, &name);
         }
         if let Some(instance) = self.named_program_instance(&base)? {
             return self.program_member_place(node, instance, &name);
@@ -582,8 +580,9 @@ impl Lowerer<'_, '_> {
         self.indexed_place(node).map(|(element, _)| element)
     }
 
-    /// The element `node` indexes and, when it lies in a plain array, that array: the end of which a
-    /// pointer to the element reaches (`ADR(a[k])`, specification 44 §7.3).
+    /// The element `node` indexes and, when it lies in a plain array, an array in an overlap's
+    /// backing or an array of variable length, that array: the end of which a pointer to the element
+    /// reaches (`ADR(a[k])`, specification 44 §7.3).
     pub(super) fn indexed_place(
         &mut self,
         node: &SyntaxNode,
@@ -613,7 +612,9 @@ impl Lowerer<'_, '_> {
                 .map(|e| (e, None));
         }
         if matches!(self.info(array.ty).kind, Kind::Open { .. }) {
-            return self.open_element(node, &array, &indices).map(|e| (e, None));
+            return self
+                .open_element(node, &array, &indices)
+                .map(|e| (e, Some(array)));
         }
         // Under the CODESYS profile `s[i]` of a `STRING` is its byte at offset i, and of a `WSTRING`
         // its code unit there (docs/IEC_DEVIATIONS.md DEV-046).
@@ -625,7 +626,7 @@ impl Lowerer<'_, '_> {
         if array.is_overlap_region() {
             return self
                 .region_element(node, &array, &indices)
-                .map(|e| (e, None));
+                .map(|e| (e, Some(array)));
         }
         let info = self.info(array.ty).clone();
         let Kind::Array { elem, dims } = &info.kind else {

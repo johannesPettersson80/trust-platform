@@ -408,6 +408,65 @@ fn an_xword_works_in_the_address_width() {
     }
 }
 
+/// The CODESYS rules let the bit functions take integers (specification 07 §4 and §5; DEV-065), and
+/// those of an `__XINT` and a `__UXINT` move within the address width. Worked by hand with `edge =
+/// 16#8000_0001`: `SHL(edge, 1)` is 2 in 32 bits and `16#1_0000_0002` in 64, `ROL(edge, 1)` 3 and
+/// `16#1_0000_0002`, `ROR(edge, 1)` `16#C000_0000` and `16#8000_0000_4000_0000`, `NOT edge`
+/// `16#7FFF_FFFE` and `16#FFFF_FFFF_7FFF_FFFE`. With `low = -2147483647`, whose 32 bits are `edge`'s,
+/// `SHL(low, 1)` is 2 in 32 bits and -4294967294 in 64, `ROL(low, 1)` 3 and -4294967293, as the sign
+/// comes round to the bottom; `ROR(low, 1)` is -1073741824 in both, `SHR(low, 4)`, which fills with
+/// the sign, -134217728 and `NOT low` 2147483646. Catches a shift of a 32-bit target that keeps the
+/// bits above 32 or leaves them out of the sign, and a `SHR` that fills with zeros.
+#[test]
+fn the_bits_of_an_address_width_integer_move_within_the_address_width() {
+    let source = r#"
+        PROGRAM Main
+        VAR
+            edge : __UXINT := 16#8000_0001;
+            low : __XINT := -2147483647;
+            u_left : __UXINT;
+            u_rolled : __UXINT;
+            u_rotated : __UXINT;
+            u_right : __UXINT;
+            u_flipped : __UXINT;
+            left : __XINT;
+            rolled : __XINT;
+            rotated : __XINT;
+            right : __XINT;
+            flipped : __XINT;
+        END_VAR
+        u_left := SHL(edge, 1);
+        u_rolled := ROL(edge, 1);
+        u_rotated := ROR(edge, 1);
+        u_right := SHR(edge, 4);
+        u_flipped := NOT edge;
+        left := SHL(low, 1);
+        rolled := ROL(low, 1);
+        rotated := ROR(low, 1);
+        right := SHR(low, 4);
+        flipped := NOT low;
+        END_PROGRAM
+    "#;
+    let (harness, errors) = first_cycle(source, ConversionProfile::Codesys);
+    assert!(errors.is_empty(), "{errors:?}");
+    harness.assert_eq("u_left", Value::ULInt(by_target(4_294_967_298, 2)));
+    harness.assert_eq("u_rolled", Value::ULInt(by_target(4_294_967_298, 3)));
+    harness.assert_eq(
+        "u_rotated",
+        Value::ULInt(by_target(9_223_372_037_928_517_632, 3_221_225_472)),
+    );
+    harness.assert_eq("u_right", Value::ULInt(134_217_728));
+    harness.assert_eq(
+        "u_flipped",
+        Value::ULInt(by_target(18_446_744_071_562_067_966, 2_147_483_646)),
+    );
+    harness.assert_eq("left", Value::LInt(by_target(-4_294_967_294, 2)));
+    harness.assert_eq("rolled", Value::LInt(by_target(-4_294_967_293, 3)));
+    harness.assert_eq("rotated", Value::LInt(-1_073_741_824));
+    harness.assert_eq("right", Value::LInt(-134_217_728));
+    harness.assert_eq("flipped", Value::LInt(2_147_483_646));
+}
+
 /// The CODESYS rules admit `+` of two bit strings, as unsigned magnitudes that wrap (specification
 /// 05, DEV-038), so that a `__XWORD` sum keeps the low-order bits of the address width:
 /// `16#FFFF_FFFF + 1` is `16#1_0000_0000` in 64 bits and 0 in 32. Catches a sum that stores the

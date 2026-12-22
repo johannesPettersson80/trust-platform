@@ -2625,9 +2625,12 @@ transaction:
    inputs/outputs.
 5. Initialize `ENO` to `TRUE`, execute the body, and allow the body to set it
    `FALSE`.
-6. On normal return, copy the result and every connected output and `ENO` to
-   its target, in formal declaration order. `ENO = FALSE` set by a normally
-   returning body does not cancel its other transfers.
+6. On normal return, take the result and every connected output and `ENO`,
+   each converted to its target's type, and then write the targets in formal
+   declaration order: a value that does not fit its target leaves every target
+   as it was, and a target that is itself an output of the callee changes no
+   later transfer. `ENO = FALSE` set by a normally returning body does not
+   cancel its other transfers.
 7. On a runtime execution error, report the error; the call transfers no
    result, output or `ENO`. What the body wrote before the error, to an
    in-out, to its own instance or receiver, or to a global, remains, as the

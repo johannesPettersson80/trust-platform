@@ -2,6 +2,7 @@
 //! §8 item 6), a replay, which has no network (§11), and the turn a block's diagnosis takes (§8
 //! item 4).
 
+mod arrivals;
 mod recording;
 mod recording_udp;
 mod topology;

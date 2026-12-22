@@ -1,11 +1,11 @@
 (* The other SysSock calls (specification 49 §14 items 4 and 9): the socket's mode and options, select
    and its sets, the socket's names, and the conversions of addresses and byte order. Those that
    wait for the network are refused (item 5); none of them waits. *)
+NAMESPACE SysSocket
 
 (* Sets a socket's mode: SOCKET_FIONBIO with a value other than 0 makes it non-blocking, and
    SOCKET_FIONREAD gives the bytes, or the datagram's length, that a read could take now. *)
 FUNCTION SysSockIoctl : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     diCommand : DINT;
@@ -43,7 +43,6 @@ END_FUNCTION
 (* Sets an option. SOCKET_SO_KEEPALIVE switches the block's keep-alive probes on (T#30s) or off; the
    options that no block needs are accepted and change nothing. *)
 FUNCTION SysSockSetOption : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     diLevel : DINT;
@@ -85,7 +84,6 @@ END_FUNCTION
 (* Gives an option: SOCKET_SO_ERROR, the failure that no call has answered yet (0 for none), and
    SOCKET_SO_TYPE. *)
 FUNCTION SysSockGetOption : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     diLevel : DINT;
@@ -127,7 +125,6 @@ END_FUNCTION
 (* Shuts a socket down. Both directions are accepted, and the close that follows ends the socket; no
    block closes one direction only. *)
 FUNCTION SysSockShutdown : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     diHow : DINT;
@@ -143,9 +140,9 @@ END_VAR
     END_IF;
 END_FUNCTION
 
-(* The address and port of the peer of a connected stream socket. *)
+(* The address and port of the peer of a connected stream socket; of a client, those that the program
+   connected to. *)
 FUNCTION SysSockGetPeerName : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     pSockAddr : POINTER TO SOCKADDRESS;
@@ -170,7 +167,7 @@ END_VAR
         FillAddress(Info[n].ClientHost, Info[n].ClientPort, pSockAddr, pdiSockAddrSize);
         SysSockGetPeerName := Errors.ERR_OK;
     ELSE
-        FillAddress(Info[n].PeerHost, Info[n].PeerPort, pSockAddr, pdiSockAddrSize);
+        FillNumber(Info[n].PeerAddr, Info[n].PeerPort, pSockAddr, pdiSockAddrSize);
         SysSockGetPeerName := Errors.ERR_OK;
     END_IF;
 END_FUNCTION
@@ -178,7 +175,6 @@ END_FUNCTION
 (* The local address and port that a socket was bound to. A connection that no bind named has a port
    that the network chose, which no block gives. *)
 FUNCTION SysSockGetSockName : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
     hSocket : RTS_IEC_HANDLE;
     pSockAddr : POINTER TO SOCKADDRESS;
@@ -203,7 +199,6 @@ END_FUNCTION
 (* Says which of the sockets in the sets are ready, and leaves only those in each set, without waiting
    (§14 item 9): a timeout is taken as 0, and one that waits without end is refused. *)
 FUNCTION SysSockSelect : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
     diWidth : DINT;
     pfdRead : POINTER TO SOCKET_FD_SET;
@@ -306,9 +301,8 @@ END_FUNCTION
 
 (* Reads a dotted address into the number, in network byte order, that SOCKADDRESS holds. *)
 FUNCTION SysSockInetAddr : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
-    szIPAddress : REFERENCE TO STRING;
+    szIPAddress : STRING[255];
     pInAddr : POINTER TO UDINT;
 END_VAR
 VAR
@@ -322,12 +316,15 @@ END_VAR
     SysSockInetAddr := Errors.ERR_OK;
 END_FUNCTION
 
-(* Writes an address as dotted text. *)
+(* Writes an address as dotted text into a variable of at least 16 bytes, its final 0 among them. *)
 FUNCTION SysSockInetNtoa : RTS_IEC_RESULT
-USING SysSocket;
 VAR_INPUT
     pInAddr : POINTER TO INADDR;
-    szIPADDR : REFERENCE TO STRING;
+END_VAR
+VAR_IN_OUT
+    szIPADDR : STRING;
+END_VAR
+VAR_INPUT
     diIPAddrSize : DINT;
 END_VAR
     IF pInAddr = 0 OR diIPAddrSize < 16 THEN
@@ -347,6 +344,7 @@ END_VAR
     SysSockHtons := SHL(usHost, 8) OR SHR(usHost, 8);
 END_FUNCTION
 
+(* A 16-bit number that arrived in network byte order, in the byte order of this device. *)
 FUNCTION SysSockNtohs : WORD
 VAR_INPUT
     usNet : WORD;
@@ -354,6 +352,7 @@ END_VAR
     SysSockNtohs := SHL(usNet, 8) OR SHR(usNet, 8);
 END_FUNCTION
 
+(* A 32-bit number of this device in network byte order. *)
 FUNCTION SysSockHtonl : UDINT
 VAR_INPUT
     ulHost : UDINT;
@@ -366,6 +365,7 @@ END_VAR
         OR SHR(d AND DWORD#16#00FF0000, 8) OR SHR(d, 24));
 END_FUNCTION
 
+(* A 32-bit number that arrived in network byte order, in the byte order of this device. *)
 FUNCTION SysSockNtohl : UDINT
 VAR_INPUT
     ulNet : UDINT;
@@ -377,3 +377,5 @@ END_VAR
     SysSockNtohl := DWORD_TO_UDINT(SHL(d AND DWORD#16#000000FF, 24) OR SHL(d AND DWORD#16#0000FF00, 8)
         OR SHR(d AND DWORD#16#00FF0000, 8) OR SHR(d, 24));
 END_FUNCTION
+
+END_NAMESPACE

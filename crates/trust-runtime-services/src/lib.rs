@@ -24,6 +24,8 @@
 #![allow(clippy::module_name_repetitions)]
 
 extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 pub mod access;
 pub mod capabilities;

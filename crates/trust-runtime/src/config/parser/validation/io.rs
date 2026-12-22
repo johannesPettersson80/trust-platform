@@ -82,14 +82,19 @@ impl IoToml {
 }
 
 /// Refuses the safe-state entry `index` whose address `text`, parsed as `address`, names no one
-/// output (specification 11, §6.6): an input or a memory address, which no driver drives as an
-/// output, or a wildcard (IEC 61131-3 Ed.3 §6.5.5.1, Table 16).
+/// output of the output image (specification 11, §6.6): an input or a memory address, which no driver
+/// drives as an output, a wildcard (IEC 61131-3 Ed.3 §6.5.5.1, Table 16), or an address that no output
+/// image holds, whose write would fail the whole safe state at the next stop or fault.
 fn safe_state_output(index: usize, text: &str, address: &IoAddress) -> Result<(), RuntimeError> {
     let text = text.trim();
     let refusal = if !matches!(address.area, crate::memory::IoArea::Output) {
         "is not an output: a safe-state entry names an output (%Q)"
     } else if address.wildcard {
         "is a wildcard: a safe-state entry names one output (%Q)"
+    } else if address.path.len() > 1 {
+        "is a hierarchical address: a safe-state entry names an output that a driver takes, such as %QX1.2"
+    } else if crate::io::validate_process_image_address(address).is_err() {
+        "is past the end of the largest output image"
     } else {
         return Ok(());
     };

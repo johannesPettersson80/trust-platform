@@ -44,6 +44,53 @@ fn is_truncation(name: &str) -> bool {
     name == "TRUNC" || name.starts_with("TRUNC_") || name.contains("_TRUNC_")
 }
 
+/// The integer type that the conversion `name` declares for its input: `INT` of `INT_TO_DWORD`.
+fn declared_integer(name: &str) -> Option<Elem> {
+    let (source, _) = name.split_once("_TO_")?;
+    [
+        Elem::SInt,
+        Elem::Int,
+        Elem::DInt,
+        Elem::LInt,
+        Elem::USInt,
+        Elem::UInt,
+        Elem::UDInt,
+        Elem::ULInt,
+    ]
+    .into_iter()
+    .find(|elem| elem.name().eq_ignore_ascii_case(source))
+}
+
+/// `source`, a value of `src`, as the input of the conversion `name`: a narrower integer is the
+/// input's declared type first, as any argument is, so that the literal of `INT_TO_DWORD(-1)` is an
+/// `INT`, whose 16 bits the `DWORD` takes.
+fn as_declared(name: &str, source: String, src: Elem) -> (String, Elem) {
+    match declared_integer(name) {
+        Some(declared) if src.is_integer() && declared.size() > src.size() => {
+            (format!("({source} as {})", declared.rust()), declared)
+        }
+        _ => (source, src),
+    }
+}
+
+/// The conversion of `source` between a bit string and an integer or another bit string: by its
+/// bits, cut to the destination's width or extended with zeros, read with the destination's sign
+/// (specification 07 §2). So does an integer into a wider bit string, a signed one too, whose sign
+/// only the CODESYS rules extend (§2.3 and §2.10).
+fn by_its_bits(source: &str, src: Elem, dst: Elem, codesys: bool) -> String {
+    let rust = dst.rust();
+    let own_bits = match src {
+        Elem::SInt => Some("u8"),
+        Elem::Int => Some("u16"),
+        Elem::DInt => Some("u32"),
+        _ => None,
+    };
+    match own_bits {
+        Some(own) if dst.is_bits() && !codesys => format!("({source} as {own} as {rust})"),
+        _ => format!("({source} as {rust})"),
+    }
+}
+
 impl Lowerer<'_, '_> {
     /// `SRC_TO_DST(value)` of the result type `ty`, the truncations `TRUNC(value)`,
     /// `TRUNC_DST(value)` and `SRC_TRUNC_DST(value)`, and the BCD conversions `SRC_BCD_TO_DST` and
@@ -70,6 +117,7 @@ impl Lowerer<'_, '_> {
         let Some(src) = self.info(from).scalar() else {
             return Err(self.unsupported(node, format!("{name} of a value that is no scalar")));
         };
+        let (source, src) = as_declared(name, source, src);
         let codesys = self.model.conversions() == ConversionProfile::Codesys;
         // Under the CODESYS rules `TO_STRING` and `TO_WSTRING` write an enumerated value as its
         // value's name when its enumeration is declared `{attribute 'to_string'}`, and as its
@@ -195,9 +243,7 @@ impl Lowerer<'_, '_> {
         } else if src == Elem::LReal && dst == Elem::Real {
             self.bind(&format!("lib::real64_to_real32::<f32>(cx, {source})?"))
         } else if (src.is_bits() || src.is_integer()) && (dst.is_bits() || dst.is_integer()) {
-            // A bit string converts by its bits: cut to the destination's width or extended with
-            // zeros, read with the destination's sign (specification 07 §2).
-            format!("({source} as {rust})")
+            by_its_bits(&source, src, dst, codesys)
         } else if src == Elem::DWord && dst == Elem::Real {
             if codesys {
                 // The number of the bit string (§2.10).

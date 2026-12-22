@@ -42,6 +42,17 @@ VAR
     txbuf : ARRAY[0..8191] OF BYTE;
     text : POINTER TO BYTE;
     i : DINT;
+    sizes : ARRAY[0..3] OF DINT;
+    gots : ARRAY[0..3] OF DINT;
+    codes : ARRAY[0..3] OF UDINT;
+    offset : DINT;
+    closed : RTS_IEC_RESULT;
+    host : SOCK_HOSTENT;
+    address : POINTER TO UDINT;
+    hostName : STRING[80];
+    hostFamily : INT;
+    hostLength : INT;
+    listsEnd : BOOL;
     u : Comm.UdpSocket;
     u_enable : BOOL;
     u_host : STRING[80];
@@ -136,6 +147,44 @@ END_VAR
         27: (* SysSockHtons and SysSockHtonl of `port` and `ip`, into `fromPort` and `fromIp` *)
             fromPort := WORD_TO_UINT(SysSockHtons(UINT_TO_WORD(port)));
             fromIp := SysSockHtonl(ip);
+        28: (* up to four SysSockSend in one scan, of sizes[i] bytes, one behind the other in txbuf *)
+            offset := 0;
+            FOR i := 0 TO 3 DO
+                gots[i] := 0;
+                codes[i] := 0;
+                IF sizes[i] > 0 THEN
+                    gots[i] := __XINT_TO_DINT(SysSockSend(h[slot], ADR(txbuf[offset]), sizes[i], flags, ADR(res)));
+                    codes[i] := res;
+                    offset := offset + gots[i];
+                END_IF;
+            END_FOR;
+        29: (* SysSockSend of txbuf and SysSockClose in one scan *)
+            got := SysSockSend(h[slot], ADR(txbuf), size, flags, ADR(res));
+            closed := SysSockClose(h[slot]);
+        30: (* SysSockGetHostByName of `msg`, the address it gives into `ip` in host order *)
+            res := SysSockGetHostByName(msg, ADR(host));
+            IF res = Errors.ERR_OK THEN
+                hostName := host.szHostname;
+                hostFamily := host.iHostAddrType;
+                hostLength := host.iLengthAddr;
+                listsEnd := host.pAddrList[1] = 0 AND host.pAliasList[0] = 0;
+                address := host.pAddrList[0];
+                ip := SysSockNtohl(address^);
+            END_IF;
+        31: (* SysSockGetHostByName of `msg` twice, one behind the other *)
+            res := SysSockGetHostByName(CONCAT(msg, msg), ADR(host));
+        32: (* SysSockGetHostByName of `msg` that is to fill nothing *)
+            res := SysSockGetHostByName(msg, 0);
+        33: (* SysSockRecv into rxbuf twice in one scan *)
+            FOR i := 0 TO 1 DO
+                gots[i] := __XINT_TO_DINT(SysSockRecv(h[slot], ADR(rxbuf), size, flags, ADR(res)));
+                codes[i] := res;
+            END_FOR;
+        34: (* SysSockSendTo of txbuf twice in one scan *)
+            FOR i := 0 TO 1 DO
+                gots[i] := __XINT_TO_DINT(SysSockSendTo(h[slot], ADR(txbuf), size, flags, ADR(addr), SIZEOF(addr), ADR(res)));
+                codes[i] := res;
+            END_FOR;
     END_CASE;
     code := res;
     count := __XINT_TO_DINT(got);

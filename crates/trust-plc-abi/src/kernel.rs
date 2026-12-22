@@ -73,6 +73,7 @@ impl Cx {
             fault: FaultRecord::default(),
             rust_times: core::ptr::null_mut(),
             rust_pous: 0,
+            next_number: 0,
         }
     }
 

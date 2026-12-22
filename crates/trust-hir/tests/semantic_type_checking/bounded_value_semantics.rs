@@ -161,18 +161,18 @@ END_PROGRAM
 "#,
     );
 
-    assert!(
-        errors
-            .iter()
-            .filter(|code| {
-                matches!(
-                    code,
-                    DiagnosticCode::TypeMismatch | DiagnosticCode::InvalidArgumentType
-                )
-            })
-            .count()
-            >= 4,
-        "every out-of-range or explicitly typed cross-family operand must be rejected: {errors:?}"
+    // 256 keeps its own type INT beside a USINT, and the INT that the sum then gives does not go
+    // into a USINT (specification 02 §5); an overloaded function takes a literal only in the type
+    // of its typed inputs (specification 05 §5.2.1); a SINT and a UINT have no common type.
+    assert_eq!(
+        errors,
+        [
+            DiagnosticCode::IncompatibleAssignment,
+            DiagnosticCode::InvalidArgumentType,
+            DiagnosticCode::TypeMismatch,
+            DiagnosticCode::InvalidArgumentType,
+        ],
+        "every out-of-range or explicitly typed cross-family operand must be rejected"
     );
 }
 

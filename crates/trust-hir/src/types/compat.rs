@@ -2,19 +2,36 @@ use super::defs::{Type, TypeId};
 use super::registry::TypeRegistry;
 use rustc_hash::FxHashSet;
 
+/// The implicit conversions of numbers and bit strings: every value of `source` is a value of
+/// `target` (specification 02 §5; IEC 61131-3 Ed.3 §6.6.1.6, Figures 11 and 12).
 pub(crate) fn is_accuracy_preserving_implicit_conversion(target: &Type, source: &Type) -> bool {
     matches!(
         (target, source),
-        (Type::Int, Type::SInt)
-            | (Type::DInt, Type::SInt | Type::Int)
-            | (Type::LInt, Type::SInt | Type::Int | Type::DInt)
+        (Type::Int, Type::SInt | Type::USInt)
+            | (
+                Type::DInt,
+                Type::SInt | Type::Int | Type::USInt | Type::UInt
+            )
+            | (
+                Type::LInt,
+                Type::SInt | Type::Int | Type::DInt | Type::USInt | Type::UInt | Type::UDInt
+            )
             | (Type::UInt, Type::USInt)
             | (Type::UDInt, Type::USInt | Type::UInt)
             | (Type::ULInt, Type::USInt | Type::UInt | Type::UDInt)
-            | (Type::Real, Type::SInt | Type::Int)
+            | (
+                Type::Real,
+                Type::SInt | Type::Int | Type::USInt | Type::UInt
+            )
             | (
                 Type::LReal,
-                Type::SInt | Type::Int | Type::DInt | Type::Real
+                Type::SInt
+                    | Type::Int
+                    | Type::DInt
+                    | Type::USInt
+                    | Type::UInt
+                    | Type::UDInt
+                    | Type::Real
             )
             | (Type::Word, Type::Byte)
             | (Type::DWord, Type::Byte | Type::Word)
@@ -93,6 +110,15 @@ impl TypeRegistry {
         None
     }
 
+    /// Whether an array element of type `source` is one of type `target` as it lies in memory: an
+    /// assignment converts no elements (specification 09 §2.2).
+    fn stored_alike(&self, target: &Type, source: &Type) -> bool {
+        !is_accuracy_preserving_implicit_conversion(
+            self.normalize_subrange(target),
+            self.normalize_subrange(source),
+        ) && self.types_compatible(target, source)
+    }
+
     fn types_compatible(&self, target: &Type, source: &Type) -> bool {
         let target = self.normalize_subrange(target);
         let source = self.normalize_subrange(source);
@@ -133,7 +159,7 @@ impl TypeRegistry {
                 let Some(source_element) = self.get(*se) else {
                     return false;
                 };
-                self.types_compatible(target_element, source_element)
+                self.stored_alike(target_element, source_element)
             }
 
             // NULL assignment to references/pointers

@@ -105,6 +105,7 @@ impl<'a> Lowerer<'_, 'a> {
                 interface,
             });
         }
+        self.note_referred(base);
         let place = self.place(base)?;
         if !matches!(self.info(place.ty).kind, Kind::Fb { .. }) {
             return Err(self.unsupported(base, "a method of a value that is no function block"));
@@ -115,20 +116,18 @@ impl<'a> Lowerer<'_, 'a> {
         })
     }
 
-    /// The reference to `place` as a variable of type `ty`: itself, or its part of a base type
-    /// that lies first in it (IEC §6.6.8.3).
+    /// The reference to `place`, which `node` names, as a variable of type `ty`: itself, its part of
+    /// a base type that lies first in it (IEC §6.6.8.3), or the variable at the bytes of a member of
+    /// a `STRUCT OVERLAP` (`overlap`).
     pub(super) fn as_type(
-        &self,
+        &mut self,
         node: &SyntaxNode,
         place: &Place,
         ty: Ty,
     ) -> Result<String, NativeError> {
         if place.is_overlap_member() {
-            return Err(self.unsupported(
-                node,
-                "a member of a STRUCT OVERLAP as a VAR_IN_OUT or a reference, which no reference \
-                 can name apart from the members that share its bits",
-            ));
+            let variable = self.member_variable(node, place)?;
+            return self.as_type(node, &variable, ty);
         }
         if place.is_text_view() {
             return Err(self.unsupported(node, "a string in-out where its variable is wanted"));
@@ -155,6 +154,18 @@ impl<'a> Lowerer<'_, 'a> {
     /// Whether `ty` is a `BYTE` or a `CHAR`.
     pub(super) fn is_byte(&self, ty: Ty) -> bool {
         matches!(self.info(ty).scalar(), Some(Elem::Byte | Elem::Char))
+    }
+
+    /// Whether a pointer to `target` names the bytes of a value of type `held` as they are, where
+    /// trust-hir binds the one to the address of the other (specification 02 §4.4;
+    /// docs/IEC_DEVIATIONS.md DEV-039): a pointer to a byte, and a pointer to an integer or a bit
+    /// string of another type. A subrange is neither: a write through a pointer to its base type
+    /// would leave its range. A text's bytes lie behind its length and are named apart
+    /// (`text_bytes`).
+    pub(super) fn names_the_bytes_of(&self, target: Ty, held: Ty) -> bool {
+        let whole = |ty: Ty| matches!(self.info(ty).kind, Kind::Elem(elem) if elem.is_integer() || elem.is_bits());
+        let text = matches!(self.info(held).kind, Kind::Str(_) | Kind::WStr(_));
+        target != held && !text && (self.is_byte(target) || whole(target) && whole(held))
     }
 
     /// Whether `a` and `b` are strings of one family, `STRING` or `WSTRING`, whatever their
@@ -281,15 +292,16 @@ impl<'a> Lowerer<'_, 'a> {
             SyntaxKind::Literal if self.is_null(node) => Ok("abi::RefValue::NULL_REF".into()),
             SyntaxKind::CallExpr => {
                 let place = self.call_reference(node)?;
-                Ok(format!("{}.get()", place.expr))
+                Ok(self.read_here(node, format!("{}.get()", place.expr)))
             }
             _ => {
+                self.note_referred(node);
                 let place = match self.object_place(node) {
                     Some(place) => place?,
                     None => self.place(node)?,
                 };
                 match self.info(place.ty).kind {
-                    Kind::Interface => Ok(format!("{}.get()", place.expr)),
+                    Kind::Interface => Ok(self.read_here(node, format!("{}.get()", place.expr))),
                     Kind::Fb { .. } => Ok(self.bind(&format!(
                         "w.areas.refer(cx, {}, abi::RefValue::INSTANCE)?",
                         place.reference()

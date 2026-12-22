@@ -437,3 +437,22 @@ END_FUNCTION
 "#,
     );
 }
+
+/// `Codes.count` is a variable, which a label cannot be (specification 06 §6 rule 2), though its name
+/// is written as a constant's of the namespace is. Catches a check that takes any name of a
+/// namespace for a label.
+#[test]
+fn control_flow_rejects_a_variable_of_a_namespace_as_a_case_label() {
+    check_has_error(
+        r#"
+NAMESPACE Codes
+VAR_GLOBAL count : INT; END_VAR
+END_NAMESPACE
+PROGRAM Main
+VAR selector : INT; END_VAR
+CASE selector OF Codes.count: ; END_CASE;
+END_PROGRAM
+"#,
+        DiagnosticCode::InvalidOperation,
+    );
+}

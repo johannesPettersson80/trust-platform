@@ -66,9 +66,15 @@ impl DebugControl {
         self.lock().io_delivery = None;
     }
 
-    /// Stream runtime events to a sender.
+    /// Stream runtime events to `sender`: first those that were buffered while there was none, in
+    /// their order, then each one as it comes. What a program's start records before the launcher's
+    /// event store listens reaches the store in this way (specification 11, event store).
     pub fn set_runtime_sender(&self, sender: Sender<RuntimeEvent>) {
-        self.lock().runtime_tx = Some(sender);
+        let mut state = self.lock();
+        state.runtime_tx = Some(sender);
+        for event in std::mem::take(&mut state.runtime_events) {
+            deliver_runtime_event(&mut state, event);
+        }
     }
 
     /// Stop streaming runtime events.
@@ -189,16 +195,21 @@ impl DebugControl {
     /// buffered for `drain_runtime_events`; that buffer is bounded, and `runtime_events_dropped`
     /// counts the events it has dropped.
     pub fn push_runtime_event(&self, event: RuntimeEvent) {
-        let mut state = self.lock();
-        if let Some(sender) = &state.runtime_tx {
-            if sender.send(event.clone()).is_err() {
-                state.runtime_tx = None;
-                buffer_runtime_event(&mut state, event);
-            }
-        } else {
-            buffer_runtime_event(&mut state, event);
-        }
+        deliver_runtime_event(&mut self.lock(), event);
     }
+}
+
+/// Sends a runtime event to the sender, or buffers it when there is none or its receiver has gone.
+fn deliver_runtime_event(state: &mut DebugState, event: RuntimeEvent) {
+    let event = match &state.runtime_tx {
+        Some(sender) => match sender.send(event) {
+            Ok(()) => return,
+            Err(SendError(event)) => event,
+        },
+        None => event,
+    };
+    state.runtime_tx = None;
+    buffer_runtime_event(state, event);
 }
 
 /// Buffer a runtime event for direct draining. At the shared bound the oldest buffered event is

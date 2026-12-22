@@ -88,6 +88,96 @@ END_CONFIGURATION
     assert_eq!(program.value("MAIN.RESULT"), Some(Value::LReal(17.5)));
 }
 
+/// A crate whose function passes both its in-outs to Structured Text.
+const REFERRED_IN_OUTS: &str = "#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+use trust_plc::prelude::*;
+
+#[trust_function(name = \"ADD_BOTH\")]
+#[budget(\"1us\")]
+pub fn add_both(
+    cx: &mut Cx,
+    first: InOut<'_, f64>,
+    second: InOut<'_, f64>,
+) -> Result<f64, Fault> {
+    st::ADD_EACH(cx, first, second)
+}
+";
+
+#[test]
+fn structured_text_refers_to_the_in_outs_a_rust_pou_gives_it() {
+    // RU-29, RU-39 and specification 44 §7.3: ADD_EACH gives its in-outs to a function block's
+    // in-out and takes the address of one. first is 1.0 + 2.0 = 3.0, second 2.0 + 3.0 = 5.0, and
+    // first through its address 3.0 x 10.0 = 30.0, so the result is 35.0, and the program's
+    // variables hold 30.0 and 5.0. Catches a scan that ends with `ReferenceLifetime`, as it did to
+    // 0.47.1, and two in-outs whose references name one another's variable.
+    let root = custom_project(
+        "rust-pous-structured-text-referred-in-outs",
+        &[
+            (
+                "Cargo.toml",
+                &manifest("trust_st = { path = \"../build/trust_st\" }\n"),
+            ),
+            ("src/lib.rs", REFERRED_IN_OUTS),
+        ],
+        "FUNCTION_BLOCK Adder
+VAR_IN_OUT
+    sum : LREAL;
+END_VAR
+VAR_INPUT
+    amount : LREAL;
+END_VAR
+sum := sum + amount;
+END_FUNCTION_BLOCK
+
+FUNCTION ADD_EACH : LREAL
+VAR_IN_OUT
+    first : LREAL;
+    second : LREAL;
+END_VAR
+VAR
+    plus : Adder;
+    place : POINTER TO LREAL;
+END_VAR
+plus(sum := first, amount := second);
+plus(sum := second, amount := first);
+place := ADR(first);
+place^ := place^ * 10.0;
+ADD_EACH := first + second;
+END_FUNCTION
+
+PROGRAM Line
+VAR
+    a : LREAL := 1.0;
+    b : LREAL := 2.0;
+    result : LREAL;
+END_VAR
+result := ADD_BOTH(first := a, second := b);
+END_PROGRAM
+
+CONFIGURATION Probe
+RESOURCE Probe ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM Main WITH Fast : Line;
+END_RESOURCE
+END_CONFIGURATION
+",
+    );
+    let Some((built, device)) = built(&root) else {
+        return;
+    };
+    let mut program = load(&built.image, &device).expect("the image loads");
+    program.cold_start(Duration::ZERO).expect("the cold start");
+    // The task is due at its start (specification 10 §4.3): the first scan runs it.
+    program
+        .scan(Duration::ZERO, &mut NoHooks)
+        .expect("the scan runs");
+    for (name, expected) in [("MAIN.A", 30.0), ("MAIN.B", 5.0), ("MAIN.RESULT", 35.0)] {
+        assert_eq!(program.value(name), Some(Value::LReal(expected)), "{name}");
+    }
+}
+
 /// A crate whose function passes its in-out to a Structured Text function that faults after
 /// writing it.
 const FAULTING_IN_OUT: &str = "#![cfg_attr(not(test), no_std)]

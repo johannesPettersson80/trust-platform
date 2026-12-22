@@ -18,10 +18,11 @@
 //! edge at ET 0, end the `TOF`'s delay at once (Q FALSE), count a second CU edge (CV 2) and pulse
 //! `Edge.Q`.
 
+use trust_runtime::error::RuntimeError;
 use trust_runtime::harness::TestHarness;
-use trust_runtime::retain::FileRetainStore;
+use trust_runtime::retain::{FileRetainStore, RetainStore};
 use trust_runtime::value::{Duration, Value};
-use trust_runtime::RestartMode;
+use trust_runtime::{RestartMode, RetainSnapshot};
 
 const SOURCE: &str = r#"
 PROGRAM Main
@@ -189,4 +190,70 @@ fn retained_library_blocks_keep_their_state_over_a_power_loss() {
     // The scans began writes; the harness's end waits for them before the file goes.
     drop(after);
     let _ = std::fs::remove_file(&path);
+}
+
+/// A retain file that holds `0`.
+struct Saved(RetainSnapshot);
+
+impl RetainStore for Saved {
+    fn load(&self) -> Result<RetainSnapshot, RuntimeError> {
+        Ok(self.0.clone())
+    }
+
+    fn store(&self, _snapshot: &RetainSnapshot) -> Result<(), RuntimeError> {
+        Ok(())
+    }
+
+    fn store_payload(&self, _payload: &[u8]) -> Result<(), RuntimeError> {
+        Ok(())
+    }
+}
+
+/// The releases to 0.47.1 save the `PT` and `ET` of a retained `TON_LTIME` as `TIME`s, and a restore
+/// takes a value only into its own type and refuses the whole file for one that it cannot take
+/// (specification 11 §6.7). The timer continues at the 20 ms saved: the first scan counts no time, the
+/// second 10 ms. `Batch` keeps its 41. Catches the two members given another type without a
+/// migration, by which a plant would lose every retained value when its runtime is updated.
+#[test]
+fn a_retain_file_of_an_earlier_release_restores_a_long_timer() {
+    let source = "
+PROGRAM Main
+VAR RETAIN
+    Batch : INT;
+    Long : TON_LTIME;
+END_VAR
+Long(IN := TRUE, PT := LTIME#100ms);
+END_PROGRAM
+
+CONFIGURATION Config
+RESOURCE Res ON PLC
+    TASK Fast(INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM P1 WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+";
+    let mut saved = RetainSnapshot::default();
+    for (key, value) in [
+        ("@program/P1/Batch", Value::Int(41)),
+        ("@program-instance/P1/Long/IN", Value::Bool(true)),
+        ("@program-instance/P1/Long/PT", ms(100)),
+        ("@program-instance/P1/Long/Q", Value::Bool(false)),
+        ("@program-instance/P1/Long/ET", ms(20)),
+        ("@program-instance/P1/Long/__PREV_IN", Value::Bool(true)),
+    ] {
+        saved.insert(key, value);
+    }
+    let mut harness = TestHarness::from_source(source).expect("compile and initialize");
+    harness
+        .runtime_mut()
+        .set_retain_store(Some(Box::new(Saved(saved))), None)
+        .expect("set the retain store");
+    harness
+        .restart_with_retain(RestartMode::Warm)
+        .expect("the file restores");
+    for elapsed in [20, 30] {
+        scan(&mut harness);
+        assert_eq!(value(&harness, "P1.Long.ET"), ms(elapsed));
+    }
+    assert_eq!(value(&harness, "P1.Batch"), Value::Int(41));
 }

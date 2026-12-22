@@ -189,10 +189,11 @@ pub(super) fn generate<'a>(
             hooks,
             recursion,
             pou,
+            referred: BTreeSet::new(),
         };
         let of = body_pou(front, model, &item);
-        let (text, statements, needs, name, called, frame) = match body(&context, model, &item) {
-            Ok(generated) => generated,
+        let body = match body(context, model, &item) {
+            Ok(body) => body,
             // A body that holds a construct not compiled yet outside its statements is left out,
             // and the others are still lowered to find theirs (specification 11 §6.8.1c).
             Err(error) if error.is_unsupported() => {
@@ -201,20 +202,18 @@ pub(super) fn generate<'a>(
             }
             Err(error) => return Err(error),
         };
-        if let Some((pou_frame, layout)) = frame {
-            frame_types.push_str(&layout);
-            pou_frames.push(pou_frame);
-        }
-        graph.body(&name, called);
-        bodies.insert(name.clone(), of);
+        frame_types.push_str(&body.structure);
+        pou_frames.extend(body.frame);
+        graph.body(&body.name, body.called);
+        bodies.insert(body.name.clone(), of);
         pous += 1;
-        for statement in statements {
+        for statement in body.statements {
             if let Some(slot) = statement_pous.get_mut(statement as usize) {
                 *slot = pou;
             }
         }
-        texts.push((name, text));
-        for need in needs {
+        texts.push((body.name, body.text));
+        for need in body.needs {
             match need {
                 Need::Virtual(..) | Need::Interface(..) | Need::Body(_) | Need::Cast(_) => {
                     need.add_to(&mut dispatchers);
@@ -895,9 +894,18 @@ fn types(source: &mut String, model: &Model<'_>) {
                 structure(source, &info.rust, &fields, info.size, assign);
             }
             // A `STRUCT OVERLAP` is its byte backing, which the views of its members read and write
-            // (specification 44 §6.2).
+            // (specification 44 §6.2), after an array of no elements that gives it its alignment.
             Kind::Overlap { .. } => {
-                let fields = [("B".to_string(), format!("[Cell<u8>; {}]", info.size), 0)];
+                let aligned = match info.align {
+                    1 => "u8",
+                    2 => "u16",
+                    4 => "u32",
+                    _ => "u64",
+                };
+                let fields = [
+                    ("ALIGNED".to_string(), format!("[Cell<{aligned}>; 0]"), 0),
+                    ("B".to_string(), format!("[Cell<u8>; {}]", info.size), 0),
+                ];
                 structure(source, &info.rust, &fields, info.size, true);
             }
             Kind::StdFb(_) => {

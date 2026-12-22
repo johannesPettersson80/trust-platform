@@ -17,6 +17,11 @@ pub(super) fn convert_to_bit_string(
         Value::LWord(v) => bit_string_from_u64(*v, dst),
         Value::Char(v) => bit_string_from_u64(*v as u64, dst),
         Value::WChar(v) => bit_string_from_u64(*v as u64, dst),
+        // Table 25 rows 49, 53, 54 and 57 to 59: the rightmost bytes of the target, "rest = 0".
+        // The CODESYS rules extend the sign (docs/specs/07-standard-functions.md 2.10).
+        Value::SInt(v) if iec => unsigned_to_bit_string(u64::from(*v as u8), dst),
+        Value::Int(v) if iec => unsigned_to_bit_string(u64::from(*v as u16), dst),
+        Value::DInt(v) if iec => unsigned_to_bit_string(u64::from(*v as u32), dst),
         Value::SInt(v) => integer_to_bit_string(*v as i64, dst),
         Value::Int(v) => integer_to_bit_string(*v as i64, dst),
         Value::DInt(v) => integer_to_bit_string(*v as i64, dst),

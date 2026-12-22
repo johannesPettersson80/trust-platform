@@ -43,14 +43,24 @@ pub fn wider_numeric(left: NumericKind, right: NumericKind) -> Option<NumericKin
     None
 }
 
+/// Every value of `source` is a value of `target` (specification 02 §5; IEC 61131-3 Ed.3
+/// §6.6.1.6, Figures 11 and 12).
 pub(super) fn is_accuracy_preserving_widening(target: NumericKind, source: NumericKind) -> bool {
     matches!(
         (target, source),
-        (NumericKind::Int, NumericKind::SInt)
-            | (NumericKind::DInt, NumericKind::SInt | NumericKind::Int)
+        (NumericKind::Int, NumericKind::SInt | NumericKind::USInt)
+            | (
+                NumericKind::DInt,
+                NumericKind::SInt | NumericKind::Int | NumericKind::USInt | NumericKind::UInt
+            )
             | (
                 NumericKind::LInt,
-                NumericKind::SInt | NumericKind::Int | NumericKind::DInt
+                NumericKind::SInt
+                    | NumericKind::Int
+                    | NumericKind::DInt
+                    | NumericKind::USInt
+                    | NumericKind::UInt
+                    | NumericKind::UDInt
             )
             | (NumericKind::UInt, NumericKind::USInt)
             | (NumericKind::UDInt, NumericKind::USInt | NumericKind::UInt)
@@ -58,10 +68,19 @@ pub(super) fn is_accuracy_preserving_widening(target: NumericKind, source: Numer
                 NumericKind::ULInt,
                 NumericKind::USInt | NumericKind::UInt | NumericKind::UDInt
             )
-            | (NumericKind::Real, NumericKind::SInt | NumericKind::Int)
+            | (
+                NumericKind::Real,
+                NumericKind::SInt | NumericKind::Int | NumericKind::USInt | NumericKind::UInt
+            )
             | (
                 NumericKind::LReal,
-                NumericKind::SInt | NumericKind::Int | NumericKind::DInt | NumericKind::Real
+                NumericKind::SInt
+                    | NumericKind::Int
+                    | NumericKind::DInt
+                    | NumericKind::USInt
+                    | NumericKind::UInt
+                    | NumericKind::UDInt
+                    | NumericKind::Real
             )
     )
 }

@@ -5,6 +5,7 @@
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 use super::{Lowerer, Place};
+use crate::native::types::Ty;
 use crate::native::NativeError;
 
 impl Lowerer<'_, '_> {
@@ -25,6 +26,11 @@ impl Lowerer<'_, '_> {
                 let source = self.place(value)?;
                 self.referenced_place(source)
             }
+            // The result of a function or a method that is a structure or an array: the caller's
+            // copy of it.
+            SyntaxKind::CallExpr if !self.info(place.ty).kind.is_instance() => {
+                self.call_aggregate(value, place.ty)?
+            }
             _ => {
                 return Err(self.unsupported(
                     value,
@@ -40,17 +46,18 @@ impl Lowerer<'_, '_> {
                  variable of another type",
             ));
         }
-        self.copy_instance(place, &source);
-        Ok(())
+        self.copy_place(place, &source, value)
     }
 
-    /// Copies `source` into `destination`, two places of one type that holds an instance, cell by
-    /// cell (`Plain::copy_cells`): an assignment's or an output's copy.
-    pub(super) fn copy_instance(&mut self, destination: &Place, source: &Place) {
-        self.line(&format!(
-            "Plain::copy_cells({}, {});",
-            destination.reference(),
-            source.reference()
-        ));
+    /// The statement that copies the value `source` names to `destination`, two references to
+    /// values of type `ty`: every variable as an assignment gives it, or, when the value holds an
+    /// instance, every cell of it.
+    pub(in crate::native) fn whole_copy(&self, ty: Ty, destination: &str, source: &str) -> String {
+        let copy = if self.model.types.holds_instance(ty) {
+            "Plain::copy_cells"
+        } else {
+            "Assign::assign"
+        };
+        format!("{copy}({destination}, {source});")
     }
 }

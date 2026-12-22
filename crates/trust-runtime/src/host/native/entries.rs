@@ -415,10 +415,9 @@ fn block_body(model: &Model<'_>, block: &super::model::BlockTask) -> Result<Stri
             super::types::mangle(def)
         )),
         Kind::StdFb(fb) => {
-            let (function, timed) = fb.body();
-            let time = if timed { ", cx.now_ns" } else { "" };
+            let call = model.library_call(*fb, &format!("&{place}"));
             Ok(format!(
-                "{{\n            {function}(&{place}{time});\n            Ok(())\n        }}"
+                "{{\n            {call};\n            Ok(())\n        }}"
             ))
         }
         _ => Err(unknown()),

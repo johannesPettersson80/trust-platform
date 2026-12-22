@@ -13,8 +13,23 @@ fn logical_or_bitwise(op: BinaryOp, left: Value, right: Value) -> Result<Value, 
         (Value::Word(a), Value::Word(b)) => Ok(Value::Word(bit_op(op, a, b)?)),
         (Value::DWord(a), Value::DWord(b)) => Ok(Value::DWord(bit_op(op, a, b)?)),
         (Value::LWord(a), Value::LWord(b)) => Ok(Value::LWord(bit_op(op, a, b)?)),
-        _ => Err(RuntimeError::TypeMismatch),
+        (left, right) => mixed_width_bits(op, &left, &right),
     }
+}
+
+/// The operator `op` of two bit strings of different widths: the narrower one is extended by zeros
+/// to the wider, whose type the result has (specification 05 §4.3).
+fn mixed_width_bits(op: BinaryOp, left: &Value, right: &Value) -> Result<Value, RuntimeError> {
+    let (Some(a), Some(b)) = (bit_string_magnitude(left), bit_string_magnitude(right)) else {
+        return Err(RuntimeError::TypeMismatch);
+    };
+    let bits = bit_op(op, a, b)?;
+    // Both values fit the wider type, and so does every bit of the result.
+    Ok(match (left, right) {
+        (Value::LWord(_), _) | (_, Value::LWord(_)) => Value::LWord(bits),
+        (Value::DWord(_), _) | (_, Value::DWord(_)) => Value::DWord(bits as u32),
+        _ => Value::Word(bits as u16),
+    })
 }
 
 fn bit_op<T>(op: BinaryOp, left: T, right: T) -> Result<T, RuntimeError>

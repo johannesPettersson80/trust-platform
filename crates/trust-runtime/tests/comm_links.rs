@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use trust_runtime::debug::DebugControl;
 use trust_runtime::error::RuntimeError;
 use trust_runtime::harness::TestHarness;
 use trust_runtime::hmi::member_paths::{member_value, MemberPath};
@@ -55,7 +56,11 @@ struct Plant {
 
 impl Plant {
     fn new() -> Self {
-        let mut harness = TestHarness::from_sources(&[ALARM, COMM, PROGRAM]).expect("compiles");
+        Self::with_program(PROGRAM)
+    }
+
+    fn with_program(program: &str) -> Self {
+        let mut harness = TestHarness::from_sources(&[ALARM, COMM, program]).expect("compiles");
         let health = Arc::new(Mutex::new(IoDriverHealth::Ok));
         harness.runtime_mut().add_io_driver_with_link(
             "modbus-tcp",
@@ -235,4 +240,72 @@ fn a_link_without_data_raises_its_alarm_unless_it_is_switched_off() {
         !plant.flag("Field.LinkFailed.Active"),
         "a connected link raises none"
     );
+}
+
+/// A program that shows what it reads of a link block and of a socket block. The socket's host is
+/// not allowed, since the runtime has no `[runtime.sockets]`, so the socket is never connected.
+const READS_BLOCKS: &str = r#"
+USING Comm;
+
+PROGRAM Main
+VAR
+    Field : Link;
+    Station : TcpClient;
+    Rx : ARRAY[0..3] OF BYTE;
+    Tx : ARRAY[0..3] OF BYTE;
+    FieldUp : BOOL;
+    StationUp : BOOL;
+END_VAR
+    Field(Name := 'modbus_tcp:0');
+    Station(Enable := TRUE, Host := '127.0.0.1', Port := 45000, RxBuffer := Rx, TxBuffer := Tx);
+    FieldUp := Field.Connected;
+    StationUp := Station.Connected;
+END_PROGRAM
+
+CONFIGURATION Config
+RESOURCE Res ON PLC
+TASK Fast(INTERVAL := T#100ms, PRIORITY := 1);
+PROGRAM Main WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+"#;
+
+/// Specification 11 §6.9.2 and specification 44 §13.3: a force holds over a link, so the program
+/// reads the forced value of a block's output, whatever the runtime wrote there from the link. The
+/// driver is healthy, so the link gives `Connected` TRUE, and the socket is refused, so its block
+/// gives FALSE. Forced the other way, the program reads FALSE and TRUE; released, it reads the
+/// links again. Catches a runtime that writes the links after the forces: every tool then shows the
+/// forced value while the program acts on the link's.
+#[test]
+fn a_force_holds_over_what_the_links_write_into_the_blocks() {
+    let mut plant = Plant::with_program(READS_BLOCKS);
+    let debug = DebugControl::new();
+    plant.harness.runtime_mut().set_debug_control(debug.clone());
+    let read = |plant: &Plant| (plant.flag("FieldUp"), plant.flag("StationUp"));
+    plant.scans(2);
+    assert_eq!(read(&plant), (true, false), "the links' values");
+
+    for (output, value) in [("Field.Connected", false), ("Station.Connected", true)] {
+        debug
+            .try_force_global(format!("Main.{output}"), Value::Bool(value))
+            .expect("the force is accepted");
+    }
+    plant.scans(1);
+    assert_eq!(read(&plant), (false, true), "the forced values");
+    plant.scans(3);
+    assert_eq!(read(&plant), (false, true), "the forces hold");
+    assert_eq!(
+        (
+            plant.flag("Field.Connected"),
+            plant.flag("Station.Connected")
+        ),
+        (false, true),
+        "what the tools show between the scans"
+    );
+
+    for output in ["Field.Connected", "Station.Connected"] {
+        debug.release_global(&format!("Main.{output}"));
+    }
+    plant.scans(1);
+    assert_eq!(read(&plant), (true, false), "the links' values again");
 }

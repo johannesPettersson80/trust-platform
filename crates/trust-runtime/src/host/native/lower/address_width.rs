@@ -13,7 +13,7 @@
 //! - An explicit conversion into the type converts as the 64-bit type does and then goes into 32
 //!   bits as a conversion into `DINT`, `UDINT` or `DWORD` does (`address_conversion`).
 //! - `NOT`, `SHL`, `SHR`, `ROL` and `ROR` of a `__XWORD` work in the address width
-//!   (`complement`, `shift_function`).
+//!   (`complement`, `shifted`).
 //!
 //! trust-hir types the result of an operator as the 64-bit type, so which of the three a value is
 //! comes from its operands (`address_width_of`). A value that is no more than 32 bits wide, or a
@@ -494,24 +494,44 @@ impl Lowerer<'_, '_> {
     }
 }
 
-/// `NOT value` in Rust, `value` a Rust value of the bit string that the operand of `NOT` is, of the
-/// type `class`: the complement within the address width for a `__XWORD`.
+/// `NOT value` in Rust, `value` a Rust value of the bit string or the integer that the operand of
+/// `NOT` is, of the type `class`: the complement within the address width for a `__XWORD` and a
+/// `__UXINT`. That of an `__XINT`, `-1 - value`, lies in its range.
 pub(super) fn complement(class: Option<AddressWidth>, value: &str) -> String {
-    if class == Some(AddressWidth::Bits) {
-        format!("lib::address_not({value})")
-    } else {
-        format!("(!{value})")
+    match class {
+        Some(AddressWidth::Bits | AddressWidth::UInt) => format!("lib::address_not({value})"),
+        Some(AddressWidth::Int) | None => format!("(!{value})"),
     }
 }
 
-/// The library function of the bit shift `name`, in capitals, of a value of the type `class`:
-/// `shl`, `shr`, `rol` and `ror` of the bit string, and for a `__XWORD` the one of the address
-/// width.
-pub(super) fn shift_function(name: &str, class: Option<AddressWidth>) -> String {
+/// `SHL`, `SHR`, `ROL` or `ROR`, `name` in capitals, in Rust: of `value`, a Rust value of `elem`
+/// of the type `class`, by the `u64` `count`. An integer's bits move within its width, and within
+/// the address width for an address-width type; `SHR` of a signed integer fills with its sign
+/// (specification 07 §4).
+pub(super) fn shifted(
+    name: &str,
+    elem: Elem,
+    class: Option<AddressWidth>,
+    value: &str,
+    count: &str,
+) -> String {
     let function = name.to_ascii_lowercase();
-    if class == Some(AddressWidth::Bits) {
-        format!("address_{function}")
-    } else {
-        function
+    if elem.is_signed() && name == "SHR" {
+        return format!("lib::shr_signed({value}, {count})");
+    }
+    match class {
+        Some(AddressWidth::Int) => {
+            format!("lib::address_int_cut(lib::address_{function}(({value}) as u64, {count}))")
+        }
+        Some(AddressWidth::UInt | AddressWidth::Bits) => {
+            format!("lib::address_{function}({value}, {count})")
+        }
+        None => match elem {
+            Elem::SInt => format!("(lib::{function}(({value}) as u8, {count}) as i8)"),
+            Elem::Int => format!("(lib::{function}(({value}) as u16, {count}) as i16)"),
+            Elem::DInt => format!("(lib::{function}(({value}) as u32, {count}) as i32)"),
+            Elem::LInt => format!("(lib::{function}(({value}) as u64, {count}) as i64)"),
+            _ => format!("lib::{function}({value}, {count})"),
+        },
     }
 }

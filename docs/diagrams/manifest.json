@@ -25,7 +25,7 @@
   "docs/diagrams/architecture/runtime-enip.puml": "cc0a232db3272fb4ae2192deca29fb029fa4ffd43d60308c62a6bb130faaf9de",
   "docs/diagrams/architecture/runtime-native-execution.puml": "4b420ac208c9c41dcb43f07c0fc2f4b9a9c18896cdc6242ea5b029e0739f7871",
   "docs/diagrams/architecture/runtime-s7-client.puml": "3a7ca37419c0b0e7fa137adf737099fb6746a5e373bbd1692624550e90d04cc4",
-  "docs/diagrams/architecture/runtime-syssocket.puml": "2c8bc7d8f08e979d26df1897073d7d33506210f600caad9207a0f34c66400e12",
+  "docs/diagrams/architecture/runtime-syssocket.puml": "32a224e8b839e23bdca29afa9cc36b0fc6195698311742009780d1d921dfe5cd",
   "docs/diagrams/architecture/runtime-tcp-client.puml": "e97d28c837123430f103d94ee9729c2002482885f8677b435982806418a25d32",
   "docs/diagrams/architecture/runtime-tcp-server.puml": "ddd463cba4d0a86dc1157d7999dc7cd284f3b2fb347d98f5a537506f87794756",
   "docs/diagrams/architecture/runtime-udp-socket.puml": "5d21de8a45bc2a7f8a83756737e44eb306acee66359d09b00319369018bda010",

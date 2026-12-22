@@ -390,14 +390,13 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                                 arg.range,
                                 message,
                             );
-                        } else if self
-                            .checker
-                            .is_pointer_target_lenient_binding(param.type_id, arg_type)
-                        {
-                            // CODESYS binds vendor-idiom pointer targets
-                            // (CHAR↔BYTE, STRING vs byte buffers): silently
-                            // from an explicit ADR(...), with a warning from
-                            // any other pointer source (DEV-039).
+                        } else if self.checker.is_pointer_target_lenient_binding(
+                            param.type_id,
+                            arg_type,
+                            &arg.expr,
+                        ) {
+                            // CODESYS binds these pointers: silently from an explicit
+                            // ADR(...), with a warning from any other (DEV-039).
                             if !is_explicit_adr(&arg.expr) {
                                 self.checker.diagnostics.warning(
                                     DiagnosticCode::InvalidArgumentType,
@@ -405,6 +404,17 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                                     message,
                                 );
                             }
+                        } else if self.checker.gives_the_pointer_behind(
+                            param.type_id,
+                            arg_type,
+                            &arg.expr,
+                        ) {
+                            self.checker.diagnostics.warning(
+                                DiagnosticCode::InvalidArgumentType,
+                                arg.range,
+                                self.checker
+                                    .pointer_behind_message(param.type_id, &arg.expr),
+                            );
                         } else {
                             self.checker.diagnostics.error(
                                 DiagnosticCode::InvalidArgumentType,
@@ -559,14 +569,13 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                                 arg.range,
                                 message,
                             );
-                        } else if self
-                            .checker
-                            .is_pointer_target_lenient_binding(param.type_id, arg_type)
-                        {
-                            // CODESYS binds vendor-idiom pointer targets
-                            // (CHAR↔BYTE, STRING vs byte buffers): silently
-                            // from an explicit ADR(...), with a warning from
-                            // any other pointer source (DEV-039).
+                        } else if self.checker.is_pointer_target_lenient_binding(
+                            param.type_id,
+                            arg_type,
+                            &arg.expr,
+                        ) {
+                            // CODESYS binds these pointers: silently from an explicit
+                            // ADR(...), with a warning from any other (DEV-039).
                             if !is_explicit_adr(&arg.expr) {
                                 self.checker.diagnostics.warning(
                                     DiagnosticCode::InvalidArgumentType,
@@ -574,6 +583,17 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                                     message,
                                 );
                             }
+                        } else if self.checker.gives_the_pointer_behind(
+                            param.type_id,
+                            arg_type,
+                            &arg.expr,
+                        ) {
+                            self.checker.diagnostics.warning(
+                                DiagnosticCode::InvalidArgumentType,
+                                arg.range,
+                                self.checker
+                                    .pointer_behind_message(param.type_id, &arg.expr),
+                            );
                         } else {
                             self.checker.diagnostics.error(
                                 DiagnosticCode::InvalidArgumentType,

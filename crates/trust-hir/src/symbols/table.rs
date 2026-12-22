@@ -954,6 +954,14 @@ impl SymbolTable {
         self.const_values.get(&key).copied()
     }
 
+    /// The value of the integer constant `symbol`, a global one or one of a namespace.
+    pub(crate) fn const_symbol_value(&self, symbol: SymbolId) -> Option<i64> {
+        let name = self.qualified_name_for_symbol(symbol)?;
+        let (name, namespaces) = name.parts().split_last()?;
+        let scope = (!namespaces.is_empty()).then(|| SmolStr::new(namespaces.join(".")));
+        self.const_value(&scope, name)
+    }
+
     /// Returns an iterator over all symbols, in ID order.
     pub fn iter(&self) -> impl Iterator<Item = &Symbol> {
         self.symbols.iter()

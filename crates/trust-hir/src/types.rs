@@ -20,7 +20,10 @@ pub use defs::{
     ArrayDimensionExt, InitializerCatalog, InitializerId, InitializerRecord, ReferenceSpelling,
     StructField, Type, TypeId, UnionVariant,
 };
-pub use pack::{pack_alignment, packed_layout, parse_pack_mode, PackedLayout, NATURAL_PACK_MODE};
+pub use pack::{
+    overlap_alignment, pack_alignment, packed_layout, parse_pack_mode, PackedLayout,
+    NATURAL_PACK_MODE,
+};
 pub use registry::TypeRegistry;
 pub use relative_address::relative_address_bit_interval;
 pub use strings::{

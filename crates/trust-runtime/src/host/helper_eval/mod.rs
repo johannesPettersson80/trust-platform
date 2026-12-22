@@ -3,6 +3,7 @@
 #![allow(missing_docs)]
 
 mod const_expr;
+mod integer_operands;
 mod storage_api;
 mod storage_context;
 mod storage_expr;

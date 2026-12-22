@@ -26,6 +26,8 @@ mod literal;
 mod object;
 mod omitted;
 mod open;
+mod order;
+mod outputs;
 mod overlap;
 mod partial;
 mod places;
@@ -38,11 +40,14 @@ mod strings;
 mod text;
 mod text_bytes;
 mod text_selection;
+mod variables;
 
 pub(super) use call::{ident as ident_of, parameter, qualified};
 pub(super) use effects::operator;
 pub(super) use prelude::{PRELUDE_IMPORTS, PRELUDE_ITEMS};
 pub(super) use text::{byte_string, unit_string};
+pub(super) use variables::FrameVar;
+use variables::{root_name, Local};
 
 use std::collections::BTreeSet;
 
@@ -51,7 +56,7 @@ use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 use super::front::{Source, StatementIds};
 use super::model::Model;
-use super::types::{rust_field, Elem, Kind, Member, Ty};
+use super::types::{Elem, Kind, Member, Ty};
 use super::NativeError;
 
 /// The POU whose body is lowered.
@@ -67,17 +72,6 @@ pub(super) enum Frame {
     Function,
 }
 
-/// A variable of the body's own frame: a parameter, a local, a temporary or the return value.
-#[derive(Clone)]
-pub(super) struct Local {
-    pub(super) name: SmolStr,
-    /// The Rust name.
-    pub(super) rust: String,
-    pub(super) ty: Ty,
-    /// Whether the Rust name is a reference to the storage, as a `VAR_IN_OUT` parameter is.
-    pub(super) is_ref: bool,
-}
-
 /// Where a value lies: a Rust expression naming the storage, or a reference to it.
 #[derive(Clone)]
 pub(super) struct Place {
@@ -88,10 +82,15 @@ pub(super) struct Place {
 }
 
 impl Place {
-    /// Whether the place is a member of a `STRUCT OVERLAP`, a view of the structure's bytes that
-    /// no Rust reference names (the prelude's `ov`).
+    /// Whether the place is a member of a `STRUCT OVERLAP`, a view of the structure's bytes (the
+    /// prelude's `ov`), which `Lowerer::member_variable` makes the variable that lies there.
     pub(super) fn is_overlap_member(&self) -> bool {
         self.expr.starts_with("ov::")
+    }
+
+    /// Whether the place is a `BOOL` member of a `STRUCT OVERLAP`, an `ov::Bit` of a byte.
+    pub(super) fn is_overlap_bit(&self) -> bool {
+        self.expr.starts_with("ov::Bit")
     }
 
     /// Whether the place is a structure or an array that lies in a `STRUCT OVERLAP`'s backing, an
@@ -167,22 +166,19 @@ pub(super) struct Lowerer<'m, 'a> {
     /// The places that dereferences of pointers to bytes gave, each with its reference, through
     /// which a write sets the length of the string whose bytes it names (`text_bytes`).
     text_bytes: Vec<(String, String)>,
+    /// Where the last code of Structured Text that the statement runs starts: a variable named
+    /// before it is read where it is named (`order`).
+    last_code: Option<u32>,
     /// The POU's id, which its statements and its frame carry (specification 44 §5.7, §5.9).
     pub(super) pou: u16,
-    /// A debug image's frame variables, which lie in one structure `fr` at the offsets their
-    /// symbols name (specification 44 §5.7, §13.2); `None` in a release image, whose frame
-    /// variables are Rust locals.
-    pub(super) frame_vars: Option<Vec<FrameVar>>,
-}
-
-/// A variable of a debug image's frame structure: its declared name, its field, its type and
-/// whether the lists a reader browses leave it out (`{attribute 'hide'}`).
-#[derive(Clone, Debug)]
-pub(super) struct FrameVar {
-    pub(super) name: SmolStr,
-    pub(super) field: String,
-    pub(super) ty: Ty,
-    pub(super) hidden: bool,
+    /// The frame variables that lie in one structure `fr`: in a debug image all of them, at the
+    /// offsets their symbols name (specification 44 §5.7, §13.2), in a release image those that
+    /// something refers to (§7.3), the others being Rust locals.
+    pub(super) frame_vars: Vec<FrameVar>,
+    /// The body's own variables that something refers to, as its first lowering found them.
+    pub(super) referred: BTreeSet<SmolStr>,
+    /// Those that this lowering finds.
+    pub(super) refers: BTreeSet<SmolStr>,
 }
 
 /// A POU a body calls.
@@ -250,13 +246,16 @@ impl<'m, 'a> Lowerer<'m, 'a> {
             recursive: BTreeSet::new(),
             held: Vec::new(),
             text_bytes: Vec::new(),
+            last_code: None,
             pou: u16::MAX,
-            frame_vars: hooks.then(Vec::new),
+            frame_vars: Vec::new(),
+            referred: BTreeSet::new(),
+            refers: BTreeSet::new(),
         }
     }
 
-    /// The Rust written so far, the body's statements and a debug image's frame variables.
-    pub(super) fn finish(self) -> (String, Vec<u32>, Option<Vec<FrameVar>>) {
+    /// The Rust written so far, the body's statements and the variables of its frame's structure.
+    pub(super) fn finish(self) -> (String, Vec<u32>, Vec<FrameVar>) {
         (self.out, self.statements, self.frame_vars)
     }
 
@@ -334,58 +333,6 @@ impl<'m, 'a> Lowerer<'m, 'a> {
         self.model.types.of_hir(&symbols, hir)
     }
 
-    /// Declares a local of the frame at its type's zero value; `frame_init` gives it its starting
-    /// value. A `hidden` one is left out of the debugger's list of the frame's variables.
-    pub(super) fn declare(&mut self, name: &SmolStr, ty: Ty, hidden: bool) -> String {
-        let field = rust_field(name);
-        let rust = if let Some(vars) = self.frame_vars.as_mut() {
-            // A debug image lays its frame variables out in one structure, which the kernel reads
-            // at a stop (specification 44 §13.2).
-            vars.push(FrameVar {
-                name: name.clone(),
-                field: field.clone(),
-                ty,
-                hidden,
-            });
-            format!("fr.{field}")
-        } else {
-            let storage = self.info(ty).rust.clone();
-            self.line(&format!(
-                "let {field}: {storage} = <{storage} as Plain>::ZEROED;"
-            ));
-            field
-        };
-        self.locals.push(Local {
-            name: name.clone(),
-            rust: rust.clone(),
-            ty,
-            is_ref: false,
-        });
-        rust
-    }
-
-    /// Names the parameter `argument`, a reference to the caller's variable, `name` in the frame:
-    /// a function's or a method's `VAR_IN_OUT` (IEC §6.6.1.2.2).
-    /// Names `rust`, a variable that lies outside the frame, `name` in the body: a `VAR_STAT`
-    /// variable (specification 01 §3).
-    pub(super) fn bind_static(&mut self, name: &SmolStr, rust: String, ty: Ty) {
-        self.locals.push(Local {
-            name: name.clone(),
-            rust,
-            ty,
-            is_ref: false,
-        });
-    }
-
-    pub(super) fn declare_reference(&mut self, name: &SmolStr, ty: Ty, argument: &str) {
-        self.locals.push(Local {
-            name: name.clone(),
-            rust: argument.to_string(),
-            ty,
-            is_ref: true,
-        });
-    }
-
     /// Lowers the statements among `nodes`, the children of a statement list or a branch.
     pub(super) fn statements(
         &mut self,
@@ -407,6 +354,14 @@ impl<'m, 'a> Lowerer<'m, 'a> {
         if self.hooks {
             self.line(&format!("st(cx, {id})?;"));
         }
+        let last_code = self.last_code_of(node);
+        let outer = std::mem::replace(&mut self.last_code, last_code);
+        let lowered = self.statement_of_its_kind(node);
+        self.last_code = outer;
+        lowered
+    }
+
+    fn statement_of_its_kind(&mut self, node: &SyntaxNode) -> Result<(), NativeError> {
         match node.kind() {
             SyntaxKind::AssignStmt => self.assignment(node),
             SyntaxKind::ExprStmt => {
@@ -502,33 +457,23 @@ impl<'m, 'a> Lowerer<'m, 'a> {
     /// Refuses a write to an element of an open-array input, which is the caller's array: an input
     /// is the caller's value, which the callee does not change (specification 03 §6).
     fn refuse_read_only(&self, target: &SyntaxNode) -> Result<(), NativeError> {
-        let mut root = target.clone();
-        while matches!(
-            root.kind(),
-            SyntaxKind::IndexExpr | SyntaxKind::FieldExpr | SyntaxKind::ParenExpr
-        ) {
-            let Some(base) = root.children().next() else {
-                break;
-            };
-            root = base;
-        }
-        if root.kind() == SyntaxKind::NameRef {
-            let name = call::ident(&root);
-            if self
-                .read_only
-                .iter()
-                .any(|input| input.eq_ignore_ascii_case(&name))
+        match root_name(target) {
+            Some(name)
+                if self
+                    .read_only
+                    .iter()
+                    .any(|input| input.eq_ignore_ascii_case(&name)) =>
             {
-                return Err(self.unsupported(
+                Err(self.unsupported(
                     target,
                     format!(
                         "a write to the open-array input {name}, which is the caller's array; \
                          declare it VAR_IN_OUT"
                     ),
-                ));
+                ))
             }
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// `target ?= value` (IEC §6.6.6.7, Table 52; specification 02 §4.1, §4.2): an interface, or a
@@ -630,7 +575,7 @@ impl<'m, 'a> Lowerer<'m, 'a> {
 
     /// Whether `value`, assigned to a reference to `target`, is a value of the referenced type
     /// rather than a reference, `NULL` or an instance whose reference the assignment takes.
-    fn writes_through_reference(&mut self, value: &SyntaxNode, target: Ty) -> bool {
+    pub(super) fn writes_through_reference(&mut self, value: &SyntaxNode, target: Ty) -> bool {
         if self.is_null(value) || self.info(target).kind.is_instance() {
             return false;
         }
@@ -965,6 +910,18 @@ impl<'m, 'a> Lowerer<'m, 'a> {
         self.line(&exit);
         Ok(())
     }
+}
+
+/// `node` without the parentheses around it.
+pub(super) fn unparenthesized(node: &SyntaxNode) -> SyntaxNode {
+    let mut inner = node.clone();
+    while inner.kind() == SyntaxKind::ParenExpr {
+        let Some(next) = inner.children().next() else {
+            break;
+        };
+        inner = next;
+    }
+    inner
 }
 
 /// Whether `kind` is an expression's node.

@@ -1,10 +1,7 @@
+use super::bit_literals::without_parentheses;
 use super::*;
 use crate::semantic::SemanticOutcome;
 use crate::types::{is_accuracy_preserving_implicit_conversion, ArrayDimensionExt};
-
-/// How many levels of arrays and structures a check for plain data walks into: a recursive type is
-/// refused elsewhere, and one this deep holds none.
-const MAX_PLAIN_DATA_NESTING: u32 = 32;
 
 impl<'a> TypeChecker<'a> {
     pub(super) fn resolve_alias_type(&self, type_id: TypeId) -> TypeId {
@@ -183,27 +180,17 @@ impl<'a> TypeChecker<'a> {
         if !self.symbols.dialect().is_codesys() {
             return false;
         }
-        let integer_or_bit_string = |type_id: TypeId| {
-            let resolved = self.resolve_alias_type(type_id);
-            matches!(
-                self.symbols.type_by_id(resolved),
-                Some(
-                    Type::SInt
-                        | Type::Int
-                        | Type::DInt
-                        | Type::LInt
-                        | Type::USInt
-                        | Type::UInt
-                        | Type::UDInt
-                        | Type::ULInt
-                        | Type::Byte
-                        | Type::Word
-                        | Type::DWord
-                        | Type::LWord
-                )
-            )
-        };
-        integer_or_bit_string(target) && integer_or_bit_string(source)
+        self.is_whole_number(target) && self.is_whole_number(source)
+    }
+
+    /// Whether a type is an integer or a bit string of several bits: no `BOOL`, and no subrange or
+    /// enumeration, which hold only some of the values.
+    fn is_whole_number(&self, type_id: TypeId) -> bool {
+        self.symbols
+            .type_by_id(self.resolve_alias_type(type_id))
+            .is_some_and(|ty| {
+                ty.is_signed() || ty.is_unsigned() || ty.is_bit_string() && *ty != Type::Bool
+            })
     }
 
     /// CODESYS pointer-compatibility parity (IEC_DEVIATIONS 2026-10-29 (DEV-039)): the
@@ -214,27 +201,32 @@ impl<'a> TypeChecker<'a> {
     /// plain `POINTER TO BYTE` at the string's base address (the vendor
     /// `MemCopy` copy-loop idiom) — diagnosing the implicit conversion
     /// with a warning. A `POINTER TO BYTE` also takes the address of an
-    /// array of plain data, which reaches the array's bytes from the first
-    /// (the vendor buffer idiom, specification 02 §4.4). Element/record-
-    /// boundary mismatches outside these forms keep the error.
-    pub(crate) fn is_pointer_target_lenient_binding(&self, target: TypeId, source: TypeId) -> bool {
+    /// array, a structure or any other value, and reaches its bytes from
+    /// the first (the vendor buffer idiom, specification 02 §4.4), when a
+    /// running program holds it in the bytes that `SIZEOF` counts; and a
+    /// pointer to an integer or a bit string takes one of the same size.
+    /// Every other mismatch keeps the error, and so does the address of a
+    /// `WSTRING`'s element as `value`: such a pointer names the text, whose
+    /// length a write through it sets (DEV-046), and no bytes.
+    pub(crate) fn is_pointer_target_lenient_binding(
+        &self,
+        target: TypeId,
+        source: TypeId,
+        value: &SyntaxNode,
+    ) -> bool {
         // Only the CODESYS profile lenient-binds these vendor pointer
         // idioms; other profiles keep the rejection, so this demotion
         // decision itself is the profile gate.
         if !self.symbols.dialect().is_codesys() {
             return false;
         }
-        let pointee = |type_id: TypeId| {
-            self.symbols
-                .type_by_id(self.resolve_alias_type(type_id))
-                .and_then(|ty| match ty {
-                    Type::Pointer { target } => {
-                        self.symbols.type_by_id(self.resolve_alias_type(*target))
-                    }
-                    _ => None,
-                })
+        let (Some(target), Some(source)) = (self.pointee(target), self.pointee(source)) else {
+            return false;
         };
-        let (Some(formal), Some(actual)) = (pointee(target), pointee(source)) else {
+        let (Some(formal), Some(actual)) = (
+            self.symbols.type_by_id(target),
+            self.symbols.type_by_id(source),
+        ) else {
             return false;
         };
         match (formal, actual) {
@@ -247,36 +239,90 @@ impl<'a> TypeChecker<'a> {
                     Some(Type::Byte)
                 )
             }
-            (Type::Byte, Type::Array { element, .. }) => {
-                self.holds_plain_data(*element, MAX_PLAIN_DATA_NESTING)
+            // An unresolved element type is reported where it is declared.
+            (Type::Byte, Type::Array { element, .. })
+                if matches!(self.symbols.type_by_id(*element), Some(Type::Unknown)) =>
+            {
+                true
             }
-            _ => false,
+            (Type::Byte, _) => {
+                self.symbols.held_as_counted(source) && !self.is_address_of_code_unit(value)
+            }
+            _ => {
+                self.is_whole_number(target)
+                    && self.is_whole_number(source)
+                    && self.symbols.size_in_bytes(target) == self.symbols.size_in_bytes(source)
+            }
         }
     }
 
-    /// Whether a value of `type_id` holds plain data only: no reference, pointer, interface or
-    /// function block or class instance at any depth. A program may write the bytes of such a value
-    /// through a pointer to bytes (specification 02 §4.4); the bytes of a reference or an instance
-    /// name variables and classes, which no program may forge. `depth` bounds the walk through
-    /// nested types.
-    fn holds_plain_data(&self, type_id: TypeId, depth: u32) -> bool {
-        let Some(depth) = depth.checked_sub(1) else {
+    /// Whether `value` is the address of an element of a `WSTRING`, a code unit.
+    fn is_address_of_code_unit(&self, value: &SyntaxNode) -> bool {
+        let value = without_parentheses(value);
+        if value.kind() != SyntaxKind::AddrExpr {
             return false;
-        };
-        match self.symbols.type_by_id(self.resolve_alias_type(type_id)) {
-            Some(Type::Array { element, .. }) => self.holds_plain_data(*element, depth),
-            Some(Type::Struct { fields, .. }) => fields
-                .iter()
-                .all(|field| self.holds_plain_data(field.type_id, depth)),
-            Some(Type::Union { variants, .. }) => variants
-                .iter()
-                .all(|variant| self.holds_plain_data(variant.type_id, depth)),
-            // An enumeration and a subrange are integers, and an unresolved type is reported
-            // where it is declared.
-            Some(Type::Enum { .. } | Type::Subrange { .. } | Type::Unknown) => true,
-            Some(ty) => ty.is_elementary(),
-            None => false,
         }
+        let element = value
+            .children()
+            .next()
+            .map(|node| without_parentheses(&node));
+        element
+            .filter(|element| element.kind() == SyntaxKind::IndexExpr)
+            .and_then(|element| self.recorded_type(&element.children().next()?))
+            .map(|text| self.deref_reference_type(text))
+            .is_some_and(|text| matches!(self.resolved_type(text), Some(Type::WString { .. })))
+    }
+
+    /// The type a `POINTER TO` type points to, through its aliases; `None` for any other type.
+    fn pointee(&self, pointer: TypeId) -> Option<TypeId> {
+        match self.symbols.type_by_id(self.resolve_alias_type(pointer))? {
+            Type::Pointer { target } => Some(self.resolve_alias_type(*target)),
+            _ => None,
+        }
+    }
+
+    /// Whether `value`, of type `source`, is a pointer to a pointer that gives a `target` the
+    /// pointer it points at, as `value^` does (specification 02 §4.4; docs/IEC_DEVIATIONS.md
+    /// DEV-039): under the CODESYS profile, and never from an `ADR`, which names the address of a
+    /// pointer on purpose.
+    pub(crate) fn gives_the_pointer_behind(
+        &self,
+        target: TypeId,
+        source: TypeId,
+        value: &SyntaxNode,
+    ) -> bool {
+        if !self.symbols.dialect().is_codesys() || is_explicit_adr(value) {
+            return false;
+        }
+        self.pointee(source).is_some_and(|inner| {
+            self.pointee(inner).is_some()
+                && (self.is_assignable(target, inner)
+                    || self.is_pointer_target_lenient_binding(target, inner, value))
+        })
+    }
+
+    /// The warning for `value` where [`Self::gives_the_pointer_behind`] it.
+    pub(crate) fn pointer_behind_message(&self, target: TypeId, value: &SyntaxNode) -> String {
+        let value = value.text().to_string();
+        let value = value.trim();
+        format!(
+            "'{value}' points at a pointer: '{value}^', the pointer behind it, is taken as '{}'",
+            self.type_name(target)
+        )
+    }
+
+    /// Whether a variable of type `source` holds a value of type `target` as it lies in memory, as
+    /// an array's elements and what a pointer points at must: nothing converts those (specification
+    /// 09 §2.2 and §4.4).
+    fn stored_alike(&self, target: &Type, source: &Type) -> bool {
+        let is_reference = |ty: &Type| matches!(ty, Type::Reference { .. });
+        // A reference is not the value that it names where nothing reads it.
+        is_reference(target) == is_reference(source)
+            && !is_accuracy_preserving_implicit_conversion(
+                self.normalize_subrange(target),
+                self.normalize_subrange(source),
+            )
+            && self.types_compatible(target, source)
     }
 
     pub(super) fn types_compatible(&self, target: &Type, source: &Type) -> bool {
@@ -316,7 +362,7 @@ impl<'a> TypeChecker<'a> {
                 let Some(source_element) = self.symbols.type_by_id(*se) else {
                     return false;
                 };
-                self.types_compatible(target_element, source_element)
+                self.stored_alike(target_element, source_element)
             }
 
             (Type::Pointer { target: tt }, Type::Pointer { target: ts }) => {
@@ -326,7 +372,7 @@ impl<'a> TypeChecker<'a> {
                 let Some(source) = self.symbols.type_by_id(self.resolve_alias_type(*ts)) else {
                     return false;
                 };
-                self.types_compatible(target, source)
+                self.stored_alike(target, source)
             }
 
             (Type::Reference { target: tt, .. }, Type::Reference { target: ts, .. }) => {

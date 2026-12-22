@@ -819,8 +819,14 @@ re-check them against this rule when touched.
 - Compiled programs: the native generator compiles the store of an
   integer as a bit string of its width and of a bit string as an integer
   of its width (`UINT := WORD`, `WORD := INT`), keeping the bits as the
-  explicit conversion does; the stores between other widths still stop
-  the build (specification 44, NX-09).
+  explicit conversion does, and the store into a wider type, extending a
+  signed integer by its sign and any other value by zeros (`UINT := BYTE`,
+  `DWORD := INT`). An input and a declaration's initial value take their
+  values so too, and so does a literal (`INT := WORD#16#FFFE` is -2). An
+  output into a variable of the other family is refused (`E205`). The store
+  into a narrower type still stops the build (specification 44, NX-09), and
+  so does an integer literal whose number the target, another integer type,
+  does not hold (`UINT := INT#-1`).
 
 ## 2026-10-28 - Mixed-family comparisons and bit-string arithmetic
 
@@ -958,6 +964,34 @@ re-check them against this rule when touched.
   bytes of a reference must not be forged; any other array keeps the error.
   The conflict is the one above: §6.6.1.6 admits no implicit conversion
   between pointer targets, here an array and a `BYTE`.
+- Round 4 (22 December 2026): an array binds only when a running program holds
+  its elements in the bytes that `SIZEOF` counts (specification 02 §4.4). An
+  array of texts, of unions or of structures whose pack mode or relative
+  addresses put a field elsewhere bound before, and the pointer reached the
+  program's storage: a text's length before its characters, and the padding
+  that `{attribute 'pack_mode' := '1'}` leaves out. So `p[0]` of an
+  `ARRAY[0..1] OF STRING(4)` that holds `'AB'` was 2, and a packed structure
+  went to a socket with its padding. Such an array keeps the error now, where
+  CODESYS binds it. An array of `BYTE` over a packed structure in a
+  `STRUCT OVERLAP` has the bytes CODESYS sends (specification 02 §3.6).
+- Round 5 (22 December 2026): three more forms in which CODESYS code passes an
+  address (specification 02 §4.4), so that the "every other pointee mismatch"
+  above no longer includes them. `ADR` of any value held in the bytes that
+  `SIZEOF` counts binds a `POINTER TO BYTE`, a structure as an array does, which
+  is how a program sends a telegram (`SysSockSend(h, ADR(stTelegram),
+  SIZEOF(stTelegram), ...)`). A pointer to an integer or a bit string binds one
+  of the same size (`POINTER TO DWORD` from `POINTER TO UDINT`). And a
+  `POINTER TO POINTER TO T` given to a `POINTER TO T` gives the pointer it points
+  at, always with a warning. The conflict is the one above: §6.6.1.6 admits no
+  implicit conversion between pointer targets. In the last form truST differs
+  from CODESYS too: CODESYS reads the inner pointer's own bytes as the `T`, a
+  number without a meaning, and only SA0019 reports it. A program that means those
+  bytes does not get them, which the warning tells its author. A `POINTER TO BYTE`
+  given a pointer variable to a `STRING` names the string's bytes, as one given
+  `ADR(s)` does: truST had given it the length that it keeps in front of them, so
+  `p[0]` of `'AB'` was 2. A pointer to a `USINT` or a `SINT` that names a
+  `STRING`'s byte, and one to a `UINT` or an `INT` that names a `WSTRING`'s word,
+  set the text's length at a write as those to a `BYTE` and a `WORD` do.
 
 - ID: DEV-040
 - Area: call-argument bindings between a concrete array and a
@@ -1214,6 +1248,8 @@ re-check them against this rule when touched.
   is of type WORD"). It is read and written as that byte or word, and
   `ADR(s[i])` is a `POINTER TO BYTE` or a `POINTER TO WORD` that names it
   (contributor issue #453, `MemCopySecure(pDest := ADR(sJson[1]), ...)`). A
+  `POINTER TO BYTE` does not bind the address of a `WSTRING`'s element, where
+  CODESYS gives the word's low byte (specification 02 §4.4). A
   read gives the element whatever the text's length, as CODESYS reads the
   string's memory. A write sets the length that the elements give the text,
   as a write through a pointer to them does (DEV-039; specification 44
@@ -1355,3 +1391,47 @@ re-check them against this rule when touched.
   of a `FINAL` method. `FB_init` and `FB_exit` override nothing under the profile, since each part
   of an instance runs its own (specification 10 section 4.8). A class keeps the `OVERRIDE` rule
   under every profile, and trust-hir's tests pin both profiles.
+
+## 2026-12-22 - CODESYS language profile: integers as operands of the bit operators
+
+- ID: DEV-065
+- Area: `AND`, `&`, `OR`, `XOR` and `NOT`, as operators and as functions, and `SHL`, `SHR`, `ROL`
+  and `ROR`, under a CODESYS `vendor_profile`
+- Normative IEC requirement: IEC 61131-3 Ed.3 Tables 30 and 31 define the bit shift functions and
+  the bitwise Boolean functions for operands of `ANY_BIT`, and Table 71 the operators as these
+  functions. An integer is no `ANY_BIT` (§6.4.3, Figure 5).
+- truST behavior and conflict: under a CODESYS `vendor_profile` an integer is an operand too, by its
+  two's-complement bits (specification 05 §4.3; specification 07 §4 and §5). A shift, a rotation
+  and `NOT` give the operand's type. Two integers give their common type, and an integer with a bit
+  string the wider of the two types, the bit string's when both have one width. CODESYS's compiler
+  accepts integers there: its static analysis says that "the CODESYS compiler also permits bit
+  shift operations with unsigned data types" (rule SA0147) and "permits shift operations on signed
+  data types" (rule SA0052).
+- Impact: CODESYS code that puts a number together from bytes, `SHL(BYTE_TO_UINT(hi), 8) OR
+  BYTE_TO_UINT(lo)`, builds and gives the number it gives there. `SHR` of a signed integer shifts
+  the sign in on every target; CODESYS's help says of a negative value that the result "will depend
+  on the processor used", so a program that must give one number on both converts the value to a bit
+  string first.
+- Mitigation: the other profiles keep the error. An operator with two integers that have no common
+  type (`INT OR UINT`) stays an error under CODESYS as well, because the bits of the result could be
+  read as either: the message asks for the conversion.
+
+## 2026-12-22 - CODESYS conversion profile: a signed integer to a wider bit string
+
+- ID: DEV-066
+- Area: `SINT_TO_WORD`, `SINT_TO_DWORD`, `SINT_TO_LWORD`, `INT_TO_DWORD`, `INT_TO_LWORD` and
+  `DINT_TO_LWORD`, and their overloaded forms, under the CODESYS conversion profile
+  (`vendor_profile` `codesys`, `beckhoff` or `twincat`)
+- Normative IEC requirement: IEC 61131-3 Ed.3 section 6.6.2.5.5 and Table 25, whose rows for these
+  functions transfer the source into "the rightmost bytes" of the target, "rest = 0".
+- truST behavior and conflict: the default conversion rules fill the other bytes with zeros, as
+  required: `INT_TO_DWORD(-1)` is `16#0000_FFFF`. Under the CODESYS conversion profile they hold the
+  extended sign, `16#FFFF_FFFF`: the value taken modulo the target's width, which is the profile's
+  rule for every integer conversion (specification 07 section 2.10). The CODESYS help says that "the more high-order bytes" are "filled with zeros"
+  and gives positive examples only ("Integer Conversion", `_cds_operator_convert_integer.html`, read
+  on 22 December 2026), so the value of a negative integer is not settled by it.
+- Impact: a mask of the upper bytes of a converted negative integer sees ones under the CODESYS
+  profile and zeros under the default rules.
+- Mitigation: a program that must give one value under both converts within the width first,
+  `WORD_TO_DWORD(INT_TO_WORD(i))` for zeros and `DINT_TO_DWORD(INT_TO_DINT(i))` for the sign.
+  Specified in `docs/specs/07-standard-functions.md` sections 2.3 and 2.10.

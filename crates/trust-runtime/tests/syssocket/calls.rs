@@ -144,6 +144,22 @@ pub(super) fn select(plc: &mut Plc, slot: i16, seconds: i32) -> (u32, i32, i32) 
     (code, ready, plc.dint("value"))
 }
 
+/// What [`select`] answers for the listener at handle `slot`, without a timeout, once it is ready:
+/// the runtime writes the layer's servers only after a scan with a call of the layer, so that the
+/// first answer after scans without one does not know of a client. The last answer when the listener
+/// is not ready after twenty.
+pub(super) fn select_until_ready(plc: &mut Plc, slot: i16) -> (u32, i32, i32) {
+    let mut answer = select(plc, slot, 0);
+    for _ in 0..20 {
+        if answer.0 == err::OK {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        answer = select(plc, slot, 0);
+    }
+    answer
+}
+
 /// Catches a select that waits, reports a socket ready that is not, never reports one, or lets a
 /// wait without end through (§14 items 5 and 9): a connected socket with nothing held is ready for
 /// writing only (code `ERR_OK`, 1 handle, mask 2); once the server's 2 bytes are held it is ready for

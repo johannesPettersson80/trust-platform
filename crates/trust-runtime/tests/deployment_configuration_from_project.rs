@@ -318,8 +318,8 @@ fn a_setting_the_section_cannot_hold_is_refused_with_its_key() {
 
 #[test]
 fn a_hierarchical_safe_state_address_is_refused_with_its_key() {
-    // An output, so that io.toml loads it (specification 11, §6.6) and the deployment record's
-    // section 7, which holds only flat addresses, refuses it.
+    // An output that no driver takes: loading io.toml refuses it (specification 11, §6.6), so that no
+    // deployment record holds a safe state that would fail as a whole at the next stop or fault.
     let io = r#"
 [io]
 drivers = [{ name = "loopback", enabled = true }]
@@ -334,9 +334,10 @@ value = "TRUE"
     assert!(message.contains("io.toml"), "{message}");
     assert!(message.contains("io.safe_state[0].address"), "{message}");
     assert!(message.contains("%QX0.1.2"), "{message}");
+    assert!(message.contains("is a hierarchical address"), "{message}");
     assert!(
-        message.contains("is not a flat process-image address"),
-        "{message}"
+        !root.join(DEPLOYMENT_RECORD_FILE).exists(),
+        "no record is written for a safe state that no output takes"
     );
     let _ = std::fs::remove_dir_all(root);
 }

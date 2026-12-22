@@ -7,7 +7,8 @@ use crate::db::queries::collector::const_utils::{
 use crate::symbols::{EnumValueResolution, UsingResolution};
 use crate::type_check::{
     exact_int_literal_value, integer_type_range_fits, is_conversion_function_name,
-    is_standard_function_name, untyped_literal_out_of_range_message, TypeChecker,
+    is_standard_function_name, untyped_literal_out_of_range_message, BinaryOp, TypeChecker,
+    UnaryOp,
 };
 
 impl SymbolCollector<'_> {
@@ -53,9 +54,13 @@ impl SymbolCollector<'_> {
                 else {
                     continue;
                 };
+                let errors = self.diagnostics.error_count();
                 self.check_variable_initializer_constant_expression(
                     type_id, &expr, scope, constancy,
                 );
+                if self.diagnostics.error_count() == errors {
+                    self.check_initializer_bit_operators(&expr, scope);
+                }
             }
         }
     }
@@ -146,17 +151,15 @@ impl SymbolCollector<'_> {
         let scopes = scope_chain_for_node(expr);
         let mut guard = FxHashSet::default();
         match self.try_eval_int_expr(expr, &scopes, &mut guard, false) {
-            Ok(_) => {}
+            Ok(_) | Err(ConstEvalError::TypedBits) => {}
+            // The name of a variable, or of a constant whose number this check does not know and the
+            // build works out, such as one that a conversion makes.
             Err(ConstEvalError::UndefinedName(name))
                 if self.table.resolve(name.as_str(), scope).is_some() =>
             {
-                self.diagnostics.error(
-                    DiagnosticCode::InvalidOperation,
-                    expr.text_range(),
-                    format!(
-                        "variable initializer must be a literal or constant expression: mutable dependency '{name}'"
-                    ),
-                );
+                if let Some(violation) = self.initializer_const_violation(expr, scope) {
+                    self.report_initializer_violation(expr, violation);
+                }
             }
             Err(ConstEvalError::NotConstant) => {
                 self.diagnostics.error(
@@ -258,6 +261,36 @@ impl SymbolCollector<'_> {
                 expr.text_range(),
                 "reference initializer type is incompatible with the declared reference type",
             );
+        }
+    }
+
+    /// Checks the bit operators of the CODESYS initial value `expr` as those of a statement, whose
+    /// value they give (specification 05 §4.3): operands that have no common type are refused where
+    /// they stand. A value that is no constant is refused as such, by the caller or with the
+    /// constants.
+    fn check_initializer_bit_operators(&mut self, expr: &SyntaxNode, scope: ScopeId) {
+        let is_bit_operator = |node: &SyntaxNode| match node.kind() {
+            SyntaxKind::UnaryExpr => UnaryOp::from_node(node) == UnaryOp::Not,
+            SyntaxKind::BinaryExpr => BinaryOp::from_node(node).is_logical(),
+            _ => false,
+        };
+        if !self.table.dialect().is_codesys()
+            || !expr.descendants().any(|node| is_bit_operator(&node))
+            || self.initializer_const_violation(expr, scope).is_some()
+        {
+            return;
+        }
+        let current_pou = self.table.get_scope(scope).and_then(|data| data.owner);
+        let mut checked: Option<TextRange> = None;
+        for operator in expr.descendants().filter(is_bit_operator) {
+            // An operator inside one that is checked is checked with it.
+            if checked.is_some_and(|range| range.contains_range(operator.text_range())) {
+                continue;
+            }
+            checked = Some(operator.text_range());
+            let mut checker = TypeChecker::new(&mut self.table, &mut self.diagnostics, scope);
+            checker.set_current_pou(current_pou);
+            checker.check_expression(&operator);
         }
     }
 

@@ -2618,12 +2618,19 @@ Overrun policy (default): if a periodic task misses its deadline, the missed act
   location prefix `Q`). Loading `io.toml` refuses any other entry, naming its
   index and its address (`io.safe_state[1].address '%IX0.0' is not an output:
   a safe-state entry names an output (%Q)`; a wildcard such as `%Q*` `is a
-  wildcard: a safe-state entry names one output (%Q)`), so that
+  wildcard: a safe-state entry names one output (%Q)`; a hierarchical address
+  such as `%QX1.2.3`, whose value no driver takes (specification 44 §5.6), `is a
+  hierarchical address: a safe-state entry names an output that a driver takes,
+  such as %QX1.2`; an address that reaches past the 16,777,216 bytes that an
+  output image can have `is past the end of the largest output image`), so that
   `trust-runtime validate`, the start, a deployment and every save of
   `io.toml` refuse it. An input or memory address is no output that a driver
   drives, so its safe value would leave the intended output at its last
   value. (16 December 2026, checklist G592: `%IX0.0`, a typo for `%QX0.0`,
-  loaded and deployed, and a safe halt wrote the input image instead.)
+  loaded and deployed, and a safe halt wrote the input image instead. 22 December
+  2026, checklist G892: an address that no output image holds loaded too, and the
+  next stop or fault then failed to write the safe state as a whole, so that no
+  output took its safe value.)
 
 **Debug and resource pause interaction:**
 - The watchdog measures active cycle execution, not operator dwell time at a
@@ -3164,7 +3171,11 @@ meet the variables again at the next scan:
 - a variable located at `%Q` shows its initial or retained value in the output
   image when the first scan after the restart completes (end-of-cycle output
   synchronization, section 6.4). Until then the image, and the outputs that the
-  drivers hold, keep the values of the last completed scan, as after a fault;
+  drivers hold, keep the values of the last completed scan, as after a fault, or
+  of a safe state that was driven since. An output that no variable of the
+  program is located at, such as one that only a tool has written, goes on from
+  that image: it does not take what a cycle wrote that then failed, nor what it
+  was before the safe state;
 - a variable located at `%I` takes the sampled input image at the start of every
   scan (section 6.4), so its initial value is visible only until the first scan
   starts. IEC 61131-3 Ed.3 §6.5.6.2 and the note to §6.5.5.3 leave the
@@ -4719,7 +4730,11 @@ every other event, to the callers that drain it or listen to it. A debug control
 attached buffers events for callers that drain them directly, such as embedders
 and the debugger. That buffer keeps the newest 1,024 events, drops the oldest
 beyond that bound and counts every dropped event, so the caller can tell that it
-missed events (specification 34 §11.1).
+missed events (specification 34 §11.1). An event sender that is attached later
+first receives the buffered events, in their order. The launcher attaches its
+event store once the program has started, so the store and the log also hold
+what the start recorded: the retained values that a warm start dropped or
+migrated, and the `connected` of a link that opened before the first scan.
 
 Historian query parameters are strict objects. `historian.query` permits only
 `variable`, `since_ms`, and `limit`; `historian.alerts` permits only `limit`.
@@ -9048,9 +9063,12 @@ program wrote to it during the scan. A forced variable that the program binds
 to an input or a marker address (`AT %IW0`) is written at that address as well
 once the drivers have read the inputs, so that the program reads its forced
 value, not the physical input, until the force is released; a force of the
-address itself holds over it (specification 44 §13.3). Release
-removes the force without writing a replacement value; normal program and I/O
-evaluation determine the value at the next scan.
+address itself holds over it (specification 44 §13.3). A force holds over a
+link in the same way: a variable that the runtime writes from another device or
+program, such as a tag, a cyclic point or an output of a block of the Comm
+library, has its forced value when the program reads it, whatever the link
+gave. Release removes the force without writing a replacement value; normal
+program and I/O evaluation determine the value at the next scan.
 
 A write to a variable that reaches the queue while another write to the same
 target is still queued replaces it in place: the earlier value is never applied,
