@@ -10,7 +10,7 @@ use trust_syntax::syntax::SyntaxNode;
 use super::address_width::{complement, shifted};
 use super::call::{Arg, Called, Want};
 use super::{is_scalar, Lowerer, Need};
-use crate::native::types::{Elem, Kind, Ty};
+use crate::native::types::{Elem, Kind, Span, Ty};
 use crate::native::NativeError;
 
 /// The formal parameters of a standard function of fixed inputs, in their order
@@ -124,7 +124,7 @@ impl Lowerer<'_, '_> {
             return Ok(Called::Text(parts));
         }
         if name == "TIME" && values.is_empty() {
-            return Ok(Called::Scalar("cx.now_ns".into()));
+            return Ok(Called::Scalar(self.model.task_time(Span::Time).into()));
         }
         // `LOWER_BOUND` and `UPPER_BOUND` of a fixed array are constants, of an open array its
         // view's (specification 07, "Array bound").

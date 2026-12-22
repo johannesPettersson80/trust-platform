@@ -62,6 +62,13 @@ the implementer-specific choice permitted by IEC 61131-3 Ed.3 §6.4.2, Table 10,
 footnote b. `SIZEOF`, array strides and relative field extents agree on every
 platform; explicit external I/O codecs retain their separately checked encoding.
 
+**`TIME` under a CODESYS `vendor_profile`:** CODESYS's `TIME` counts whole
+milliseconds, so the `TIME`s that such a program measures do too: `TIME()`
+(specification 07 §9) and the timers but the `*_LTIME` forms (specification 08
+§5) read the task time cut to whole milliseconds. Their sums and differences
+with each other and with literals in `ms` stay whole. A product, a quotient and
+the conversion of an `LTIME` keep the part below a millisecond.
+
 ### Strings
 
 | No. | Keyword | Description | Default Value | Bits/Char | Notes |

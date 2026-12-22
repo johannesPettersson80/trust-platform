@@ -865,7 +865,8 @@ product contract:
 ### Runtime Clock Sources (`TIME`, `CURRENT_DT`)
 
 `TIME()` is a zero-argument truST product function that returns the supplied
-logical elapsed duration exactly. Supplying any actual argument is a
+logical elapsed duration exactly, or under a CODESYS `vendor_profile` cut to
+whole milliseconds (specification 02 §1). Supplying any actual argument is a
 compile-time wrong-argument-count error and is also rejected at the runtime
 dispatch boundary.
 

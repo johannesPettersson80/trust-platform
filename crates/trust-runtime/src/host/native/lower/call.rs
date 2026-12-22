@@ -11,7 +11,7 @@ use super::object::Receiver;
 use super::outputs::Outputs;
 use super::text::Text;
 use super::{Frame, Lowerer, Need, Place};
-use crate::native::types::{mangle, nearest_member, rust_field, Kind, Ty};
+use crate::native::types::{mangle, nearest_member, rust_field, Kind, StdFb, Ty};
 use crate::native::NativeError;
 use crate::program_model::{FunctionDef, Param};
 
@@ -636,10 +636,7 @@ impl<'a> Lowerer<'_, 'a> {
                 };
                 (members.clone(), Body::User(body))
             }
-            Kind::StdFb(fb) => (
-                self.model.types.std_fb_members(*fb),
-                Body::Library(fb.body()),
-            ),
+            Kind::StdFb(fb) => (self.model.types.std_fb_members(*fb), Body::Library(*fb)),
             _ => {
                 return Err(
                     self.unsupported(node, "a call of an instance that is no function block")
@@ -775,9 +772,9 @@ impl<'a> Lowerer<'_, 'a> {
             Body::User(function) => {
                 self.call_line(&function, &format!("cx, w, {}", instance.reference()));
             }
-            Body::Library((function, timed)) => {
-                let time = if timed { ", cx.now_ns" } else { "" };
-                self.line(&format!("{function}({}{time});", instance.reference()));
+            Body::Library(fb) => {
+                let call = self.model.library_call(fb, &instance.reference());
+                self.line(&format!("{call};"));
             }
         }
         // The outputs reach their variables as a function's do: a scalar converted, a text cut at
@@ -927,10 +924,10 @@ impl Lowerer<'_, '_> {
     }
 }
 
-/// The body of a function block: generated, or the library's with whether it takes the time.
+/// The body of a function block: generated, or the library's.
 enum Body {
     User(String),
-    Library((String, bool)),
+    Library(StdFb),
 }
 
 /// Whether `param` is `EN` or `ENO`, which positional arguments skip.

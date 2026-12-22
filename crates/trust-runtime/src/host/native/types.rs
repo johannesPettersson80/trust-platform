@@ -17,7 +17,7 @@ use trust_runtime_core::native::image::{
 };
 
 pub(super) use super::classes::{Defs, Owner};
-pub(super) use super::std_blocks::StdFb;
+pub(super) use super::std_blocks::{Span, StdFb};
 use super::NativeError;
 
 mod elem;
@@ -339,8 +339,8 @@ impl<'a> Types<'a> {
         self.by_rust.get(rust).copied()
     }
 
-    /// The type that holds `info`, added once per Rust type; an enumeration or a subrange once
-    /// per its own name or bounds, since its storage is its base's.
+    /// The type that holds `info`, added once per Rust type; an enumeration, a subrange or a
+    /// standard function block once per its own name or bounds, since its storage is another's too.
     pub(super) fn intern(&mut self, info: TypeInfo) -> Ty {
         let key = match &info.kind {
             // Elementary types of one Rust type are different types: LINT, TIME and DATE are all
@@ -357,6 +357,8 @@ impl<'a> Types<'a> {
             // enumerations of one base hold different values.
             Kind::Array { elem, dims } => format!("array {} {dims:?}", elem.0),
             Kind::Open { elem, rank } => format!("open {} {rank}", elem.0),
+            // `TON` and `TON_LTIME` are one type of the library, whose bodies take other task times.
+            Kind::StdFb(_) => format!("block {}", info.name),
             _ => info.rust.clone(),
         };
         if let Some(ty) = self.by_rust.get(&key) {
@@ -969,9 +971,10 @@ mod tests {
             IndexMap::new(),
         );
         let mut types = Types::new(registry, Defs::new(&blocks, &classes, &interfaces, &edges));
-        let ton = types.std_fb(StdFb::Ton);
+        let ton = StdFb::Ton(Span::Time);
+        let members = types.std_fb_members(ton);
+        let ton = types.std_fb(ton);
         assert_eq!(types.info(ton).size, 48);
-        let members = types.std_fb_members(StdFb::Ton);
         let et = members.iter().find(|member| member.name == "ET").unwrap();
         assert_eq!(et.offset, 24);
     }

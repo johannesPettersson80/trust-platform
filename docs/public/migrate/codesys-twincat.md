@@ -102,6 +102,9 @@ The program is the end-to-end test
 `a_program_that_uses_all_five_forms_runs_and_stops_at_the_end_of_its_buffer` in
 `crates/trust-runtime/tests/codesys_forms.rs`.
 
+Under the CODESYS profile a timer's `ET` and `TIME()` count whole milliseconds, as CODESYS's `TIME` does (specification 02
+§1): one of `ET <= T#4999ms` and `ET >= T#5000ms` holds in every scan. Under the other profiles both count nanoseconds.
+
 ## CODESYS socket code
 
 A project under the CODESYS profile keeps the socket code it has. The `SysSocket` library of this

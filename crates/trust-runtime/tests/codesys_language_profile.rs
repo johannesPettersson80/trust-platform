@@ -37,6 +37,8 @@ mod string_byte_writes;
 mod string_bytes_by_offset;
 #[path = "codesys_language_profile/string_in_out.rs"]
 mod string_in_out;
+#[path = "codesys_language_profile/time_milliseconds.rs"]
+mod time_milliseconds;
 #[path = "codesys_language_profile/wide_string_units_by_offset.rs"]
 mod wide_string_units_by_offset;
 

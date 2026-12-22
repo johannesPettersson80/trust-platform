@@ -111,6 +111,13 @@ fn accumulate(et: i64, delta: i64, pt: i64) -> i64 {
     et.saturating_add(delta.max(0)).min(pt)
 }
 
+/// The task time `now` cut to whole milliseconds, as the timers and `TIME()` of a CODESYS program take
+/// it: its `TIME` counts no less (specification 02 §1).
+#[must_use]
+pub fn whole_milliseconds(now: i64) -> i64 {
+    now - now % 1_000_000
+}
+
 /// Runs `TON` at task time `now`.
 pub fn ton(timer: &Ton, now: i64) {
     let delta = elapsed(&timer.LAST, &timer.CALLED, now);

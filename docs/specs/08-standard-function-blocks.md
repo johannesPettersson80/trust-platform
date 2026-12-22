@@ -432,6 +432,13 @@ requires TIME for both `PT` and `ET`; an explicit `*_LTIME` instance requires
 LTIME. The TIME and LTIME forms use the same state machine and differ only in
 duration type and range.
 
+Under a CODESYS `vendor_profile` every timer but the `*_LTIME` forms, and
+`SERVICE_FRESH` (section 5A), reads the task time cut to whole milliseconds, as
+CODESYS's `TIME` counts (specification 02 §1). With a `PT` of whole milliseconds
+`ET` is then a whole number of them too, so that one of `ET <= T#4999ms` and
+`ET >= T#5000ms` holds in every scan, and `Q` may change up to a millisecond
+before the exact task time would reach `PT`.
+
 | Input | Type | Description |
 |-------|------|-------------|
 | IN | BOOL | Timer input |

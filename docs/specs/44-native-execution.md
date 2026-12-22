@@ -1251,8 +1251,10 @@ is a Rust function of the program library (§6.9), called directly by generated 
 (`#[repr(C)]`, laid out by §7.2 and listed in the type table as an FB). The library's behaviour is
 the one specification 07, 08 and `docs/IEC_DECISIONS.md` describe today, with the same tests (the
 stdlib oracle corpus, the timer trace cases, the counter decisions). Overloaded timers (`TON` on
-`TIME` or `LTIME`) are two monomorphic library functions. Text results (`CONCAT`, `MID`) are
-written into the destination's capacity by the library; no text is built on a heap.
+`TIME` or `LTIME`) are one library function, as both count nanoseconds; under a CODESYS
+`vendor_profile` a timer that counts in `TIME` is given the task time cut to whole milliseconds
+(specification 08 §5). Text results (`CONCAT`, `MID`) are written into the destination's capacity by
+the library; no text is built on a heap.
 
 How the library carries the runtime's rules over, function by function:
 
