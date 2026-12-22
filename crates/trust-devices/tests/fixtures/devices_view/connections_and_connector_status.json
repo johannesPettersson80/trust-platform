@@ -2464,6 +2464,24 @@
                 }
               }
             }
+          },
+          {
+            "protocol": "own_protocol",
+            "title": "Your own protocol",
+            "badge": "TCP",
+            "purpose": "Scales, scanners and all else that talks TCP or UDP. Opens the examples.",
+            "action": {
+              "id": "own_protocol",
+              "label": "Your own protocol",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "open_example"
+                }
+              }
+            }
           }
         ]
       },

@@ -8,6 +8,13 @@ use super::graph::PANEL;
 
 /// The group of the protocols that the catalog's groups do not hold (specification 25 §5.9).
 pub const OTHER_CHOICES: &str = "Other choices";
+/// The entry for a device that truST has no connection for.
+pub const OWN_PROTOCOL: &str = "Your own protocol";
+/// Its badge.
+pub const OWN_PROTOCOL_BADGE: &str = "TCP";
+/// What it is for, and what a click does.
+pub const OWN_PROTOCOL_PURPOSE: &str =
+    "Scales, scanners and all else that talks TCP or UDP. Opens the examples.";
 /// The toggle that shows the advanced groups.
 pub const SHOW_ADVANCED: &str = "Show advanced integrations";
 /// The toggle that hides them.

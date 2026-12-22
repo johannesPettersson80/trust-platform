@@ -13,11 +13,11 @@ use crate::view::tests::fixtures::{
     answered, endpoint, gathered, host, managed, open_project, report, request, runtime, status,
     with_simulator, NOW_MS, SIMULATOR,
 };
-use crate::view::types::{AddDialog, AddEntry, FieldKind, Form, Op, QuickStart};
+use crate::view::types::{AddDialog, AddEntry, FieldKind, Form, HostEffect, Op, QuickStart};
 
 /// The picker's entries of the tool's own catalog in their order: protocol, title, badge and
 /// purpose (the preservation table of 16 October 2026, §3 P4).
-const ENTRIES: [(&str, &str, &str, &str); 21] = [
+const ENTRIES: [(&str, &str, &str, &str); 22] = [
     (
         "modbus_tcp",
         "Modbus",
@@ -83,6 +83,12 @@ const ENTRIES: [(&str, &str, &str, &str); 21] = [
         "ADS client",
         "ADS IN",
         "Read and write tags of a TwinCAT PLC.",
+    ),
+    (
+        "own_protocol",
+        "Your own protocol",
+        "TCP",
+        "Scales, scanners and all else that talks TCP or UDP. Opens the examples.",
     ),
     (
         "s7",
@@ -346,7 +352,7 @@ fn picker_groups_in_canonical_order_runtimes_first() {
         protocols,
         [
             vec!["modbus_tcp", "gpio"],
-            vec!["opcua_client", "ads"],
+            vec!["opcua_client", "ads", "own_protocol"],
             vec!["opcua", "ads_server"],
             vec!["mqtt"],
             vec!["plant"],
@@ -375,6 +381,11 @@ fn picker_entries_word_for_word() {
     // Each entry opens its protocol's form for the runtime that the dialog adds to.
     let target = dialog.target.as_ref().expect("the simulator is the target");
     assert_eq!(target.name, "Simulator");
+    assert_eq!(
+        entry(&dialog, "own_protocol").action.op,
+        Op::Host { effect: HostEffect::OpenExample },
+        "a protocol that truST has no form for leads to the examples of the program's own blocks"
+    );
     let modbus = entry(&dialog, "modbus_tcp");
     assert!(modbus.action.enabled);
     assert_eq!(

@@ -59,6 +59,13 @@ pub const LET_TRUST_IN: &str = "Accept truST's certificate in the server's setti
 pub const DRAFT: &str = "DRAFT";
 /// The role word of a client.
 pub const ROLE_CLIENT: &str = "CLIENT";
+/// An ADS server that is on and names no client, so that it answers nobody.
+pub const NOBODY_MAY_CONNECT: &str = "Nobody may connect yet";
+/// What lets clients in.
+pub const NAME_A_CLIENT: &str = "It answers only the clients that its settings name. Add one there.";
+/// What finds the clients among its settings.
+pub const FIND_CLIENTS: &str = "clients";
+
 /// The role word of a server.
 pub const ROLE_SERVER: &str = "SERVER";
 /// The role word of a fieldbus master.

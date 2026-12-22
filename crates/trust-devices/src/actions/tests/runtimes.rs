@@ -309,10 +309,8 @@ fn a_runtime_that_wants_its_token_says_so_in_the_form() {
 /// typing error that becomes a dead card, and a machine that cannot be added before it is on.
 #[test]
 fn an_address_where_nothing_answers_can_be_added_anyway() {
-    let closed = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        format!("tcp://{}", listener.local_addr().expect("its address"))
-    };
+    // Port 1 belongs to a service that no computer runs any more, so that nothing listens there.
+    let closed = "tcp://127.0.0.1:1".to_owned();
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
     let input = connect_request(&closed, None);

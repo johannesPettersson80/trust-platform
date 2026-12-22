@@ -46,6 +46,36 @@ fn field_by_id<'a>(protocol: &'a serde_json::Value, id: &str) -> &'a serde_json:
         .unwrap_or_else(|| panic!("missing field {id}"))
 }
 
+/// The protocols of the static catalog.
+fn catalog() -> Vec<serde_json::Value> {
+    static_comm_schema_value(None)
+        .expect("schema")
+        .get("protocols")
+        .and_then(serde_json::Value::as_array)
+        .expect("protocols")
+        .clone()
+}
+
+fn by_id<'a>(protocols: &'a [serde_json::Value], id: &str) -> &'a serde_json::Value {
+    protocols
+        .iter()
+        .find(|protocol| text(protocol, "id") == Some(id))
+        .unwrap_or_else(|| panic!("missing protocol {id}"))
+}
+
+fn text<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(serde_json::Value::as_str)
+}
+
+fn holds(protocol: &serde_json::Value, key: &str, word: &str) -> bool {
+    protocol
+        .get(key)
+        .and_then(serde_json::Value::as_array)
+        .unwrap_or_else(|| panic!("{key} of {protocol}"))
+        .iter()
+        .any(|value| value.as_str() == Some(word))
+}
+
 #[test]
 fn schema_v4_exposes_categories_config_homes_and_ads_protocols_without_profiles() {
     let value = static_comm_schema_value(None).expect("schema");
@@ -56,16 +86,7 @@ fn schema_v4_exposes_categories_config_homes_and_ads_protocols_without_profiles(
         Some(4)
     );
     assert!(value.get("family").is_none());
-    let protocols = value
-        .get("protocols")
-        .and_then(serde_json::Value::as_array)
-        .expect("protocols");
-    let by_id = |id: &str| {
-        protocols
-            .iter()
-            .find(|protocol| protocol.get("id").and_then(serde_json::Value::as_str) == Some(id))
-            .unwrap_or_else(|| panic!("missing protocol {id}"))
-    };
+    let protocols = catalog();
     assert!(
         protocols
             .iter()
@@ -73,265 +94,119 @@ fn schema_v4_exposes_categories_config_homes_and_ads_protocols_without_profiles(
         "comm.schema must not expose rejected device archetype profiles: {protocols:?}"
     );
     assert!(
-        protocols.iter().all(|protocol| protocol
-            .get("availability")
-            .and_then(serde_json::Value::as_str)
-            == Some("default")),
+        protocols
+            .iter()
+            .all(|protocol| text(protocol, "availability") == Some("default")),
         "normal comm.schema protocols must be default-built unless explicitly marked optional_build: {protocols:?}"
     );
+    for (id, title, category, config_home) in [
+        ("modbus_tcp", None, "field_device", "io.toml"),
+        (
+            "opcua",
+            Some("OPC UA server"),
+            "supervisory_service",
+            "runtime.toml",
+        ),
+        (
+            "opcua_client",
+            Some("OPC UA client"),
+            "peer_link",
+            "opcua_client.toml",
+        ),
+        ("ads", None, "peer_link", "ads.toml"),
+        ("ads_server", None, "supervisory_service", "runtime.toml"),
+    ] {
+        let protocol = by_id(&protocols, id);
+        assert_eq!(text(protocol, "category"), Some(category), "{id}");
+        assert_eq!(text(protocol, "config_home"), Some(config_home), "{id}");
+        if let Some(title) = title {
+            assert_eq!(text(protocol, "title"), Some(title), "{id}");
+        }
+    }
+    for id in ["modbus_tcp", "opcua", "opcua_client"] {
+        assert_eq!(
+            text(by_id(&protocols, id), "apply_mode"),
+            Some("file"),
+            "{id}"
+        );
+    }
+    for category in ["field_device", "supervisory_service"] {
+        assert!(holds(by_id(&protocols, "mqtt"), "categories", category));
+    }
+    assert_eq!(
+        by_id(&protocols, "opcua_client")
+            .get("supports_test")
+            .and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+}
 
-    let modbus = by_id("modbus_tcp");
-    assert_eq!(
-        modbus.get("category").and_then(serde_json::Value::as_str),
-        Some("field_device")
-    );
-    assert_eq!(
-        modbus
-            .get("config_home")
-            .and_then(serde_json::Value::as_str),
-        Some("io.toml")
-    );
-    assert_eq!(
-        modbus.get("apply_mode").and_then(serde_json::Value::as_str),
-        Some("file")
-    );
-
-    let mqtt = by_id("mqtt");
-    let categories = mqtt
-        .get("categories")
-        .and_then(serde_json::Value::as_array)
-        .expect("mqtt categories");
-    assert!(categories
-        .iter()
-        .any(|value| value.as_str() == Some("field_device")));
-    assert!(categories
-        .iter()
-        .any(|value| value.as_str() == Some("supervisory_service")));
-
-    let opcua = by_id("opcua");
-    assert_eq!(
-        opcua.get("title").and_then(serde_json::Value::as_str),
-        Some("OPC UA server")
-    );
-    assert_eq!(
-        opcua.get("category").and_then(serde_json::Value::as_str),
-        Some("supervisory_service")
-    );
-    assert_eq!(
-        opcua.get("config_home").and_then(serde_json::Value::as_str),
-        Some("runtime.toml")
-    );
-    assert_eq!(
-        opcua.get("apply_mode").and_then(serde_json::Value::as_str),
-        Some("file")
-    );
-    let opcua_actions = opcua
-        .get("actions")
-        .and_then(serde_json::Value::as_array)
-        .expect("opcua actions");
+#[test]
+fn schema_names_the_actions_that_each_protocol_has() {
+    let protocols = catalog();
+    for (id, actions) in [
+        ("opcua", &["browse_symbols"][..]),
+        ("opcua_client", &["discover", "browse_symbols", "test"]),
+        ("ethercat", &["discover", "browse_symbols"]),
+        ("gpio", &["discover"]),
+        (
+            "ads",
+            &["discover", "browse_symbols", "doctor", "route_script"],
+        ),
+        ("ads_server", &["browse_symbols"]),
+    ] {
+        for action in actions {
+            assert!(
+                holds(by_id(&protocols, id), "actions", action),
+                "missing {id} action {action}"
+            );
+        }
+    }
     assert!(
-        !opcua_actions
-            .iter()
-            .any(|value| value.as_str() == Some("discover")),
+        !holds(by_id(&protocols, "opcua"), "actions", "discover"),
         "OPC UA server must not advertise client-side discovery"
     );
-    assert!(opcua_actions
-        .iter()
-        .any(|value| value.as_str() == Some("browse_symbols")));
-    let opcua_expose = field_by_id(opcua, "expose");
+}
+
+#[test]
+fn schema_fields_are_called_by_what_they_set() {
+    let protocols = catalog();
+    for (id, field, label) in [
+        // The patterns match globals and program variables, so the field is no list of globals.
+        ("opcua", "expose", "Published variables"),
+        ("ads", "worker_tick_interval_ms", "Works every (ms)"),
+        ("runtime_cloud", "wan_allow_write", "Allowed WAN writes"),
+        ("openot", "path", "Evidence file"),
+        ("openot", "capacity", "Ring size (bytes)"),
+        (
+            "realtime_t0",
+            "require_preempt_rt_kernel",
+            "Require real-time kernel",
+        ),
+    ] {
+        let field = field_by_id(by_id(&protocols, id), field);
+        assert_eq!(text(field, "label"), Some(label), "{id}");
+    }
     assert_eq!(
-        opcua_expose
-            .get("label")
-            .and_then(serde_json::Value::as_str),
-        Some("Published variables"),
-        "the patterns match globals and program variables, so the field is no list of globals"
-    );
-    assert_eq!(
-        opcua_expose.get("help").and_then(serde_json::Value::as_str),
+        text(field_by_id(by_id(&protocols, "opcua"), "expose"), "help"),
         Some(
             "Names such as TankLevel or Main.Speed, or a pattern such as Main.*. With none, \
              every variable is published."
         )
     );
-
-    let opcua_client = by_id("opcua_client");
-    assert_eq!(
-        opcua_client
-            .get("title")
-            .and_then(serde_json::Value::as_str),
-        Some("OPC UA client")
-    );
-    assert_eq!(
-        opcua_client
-            .get("category")
-            .and_then(serde_json::Value::as_str),
-        Some("peer_link")
-    );
-    assert_eq!(
-        opcua_client
-            .get("config_home")
-            .and_then(serde_json::Value::as_str),
-        Some("opcua_client.toml")
-    );
-    assert_eq!(
-        opcua_client
-            .get("apply_mode")
-            .and_then(serde_json::Value::as_str),
-        Some("file")
-    );
-
-    let gpio = by_id("gpio");
-    assert_eq!(
-        field_by_id(gpio, "chip").pointer("/visible_when/field"),
-        Some(&serde_json::Value::String("backend".to_string()))
-    );
-    assert_eq!(
-        field_by_id(gpio, "chip").pointer("/visible_when/equals"),
-        Some(&serde_json::Value::String("libgpiod".to_string()))
-    );
-    assert_eq!(
-        field_by_id(gpio, "sysfs_base").pointer("/visible_when/field"),
-        Some(&serde_json::Value::String("backend".to_string()))
-    );
-    assert_eq!(
-        field_by_id(gpio, "sysfs_base").pointer("/visible_when/equals"),
-        Some(&serde_json::Value::String("sysfs".to_string()))
-    );
-    assert_eq!(
-        opcua_client
-            .get("supports_test")
-            .and_then(serde_json::Value::as_bool),
-        Some(true)
-    );
-    let opcua_client_actions = opcua_client
-        .get("actions")
-        .and_then(serde_json::Value::as_array)
-        .expect("opcua_client actions");
-    for action in ["discover", "browse_symbols", "test"] {
-        assert!(
-            opcua_client_actions
-                .iter()
-                .any(|value| value.as_str() == Some(action)),
-            "missing OPC UA client action {action}"
+    let interval = field_by_id(by_id(&protocols, "ads"), "worker_tick_interval_ms");
+    let help = text(interval, "help").expect("ads update interval help");
+    assert!(help.contains("reads, writes and reconnects"));
+    assert!(!help.contains("worker tick"));
+    let gpio = by_id(&protocols, "gpio");
+    for (field, backend) in [("chip", "libgpiod"), ("sysfs_base", "sysfs")] {
+        let field = field_by_id(gpio, field);
+        assert_eq!(
+            field.pointer("/visible_when/field"),
+            Some(&"backend".into())
         );
+        assert_eq!(field.pointer("/visible_when/equals"), Some(&backend.into()));
     }
-
-    let ethercat_actions = by_id("ethercat")
-        .get("actions")
-        .and_then(serde_json::Value::as_array)
-        .expect("ethercat actions");
-    for action in ["discover", "browse_symbols"] {
-        assert!(
-            ethercat_actions
-                .iter()
-                .any(|value| value.as_str() == Some(action)),
-            "missing EtherCAT action {action}"
-        );
-    }
-
-    let gpio_actions = by_id("gpio")
-        .get("actions")
-        .and_then(serde_json::Value::as_array)
-        .expect("gpio actions");
-    assert!(gpio_actions
-        .iter()
-        .any(|value| value.as_str() == Some("discover")));
-
-    let ads = by_id("ads");
-    assert_eq!(
-        ads.get("category").and_then(serde_json::Value::as_str),
-        Some("peer_link")
-    );
-    assert_eq!(
-        ads.get("config_home").and_then(serde_json::Value::as_str),
-        Some("ads.toml")
-    );
-    let ads_actions = ads
-        .get("actions")
-        .and_then(serde_json::Value::as_array)
-        .expect("ads actions");
-    for action in ["discover", "browse_symbols", "doctor", "route_script"] {
-        assert!(
-            ads_actions
-                .iter()
-                .any(|value| value.as_str() == Some(action)),
-            "missing ADS action {action}"
-        );
-    }
-    let ads_fields = ads
-        .get("fields")
-        .and_then(serde_json::Value::as_array)
-        .expect("ads fields");
-    let update_interval = ads_fields
-        .iter()
-        .find(|field| {
-            field.get("id").and_then(serde_json::Value::as_str)
-                == Some("worker_tick_interval_ms")
-        })
-        .expect("ads update interval field");
-    assert_eq!(
-        update_interval
-            .get("label")
-            .and_then(serde_json::Value::as_str),
-        Some("Works every (ms)")
-    );
-    let update_help = update_interval
-        .get("help")
-        .and_then(serde_json::Value::as_str)
-        .expect("ads update interval help");
-    assert!(update_help.contains("reads, writes and reconnects"));
-    assert!(!update_help.contains("worker tick"));
-
-    let ads_server = by_id("ads_server");
-    assert_eq!(
-        ads_server
-            .get("category")
-            .and_then(serde_json::Value::as_str),
-        Some("supervisory_service")
-    );
-    assert_eq!(
-        ads_server
-            .get("config_home")
-            .and_then(serde_json::Value::as_str),
-        Some("runtime.toml")
-    );
-    let ads_server_actions = ads_server
-        .get("actions")
-        .and_then(serde_json::Value::as_array)
-        .expect("ads_server actions");
-    assert!(ads_server_actions
-        .iter()
-        .any(|value| value.as_str() == Some("browse_symbols")));
-
-    let runtime_cloud = by_id("runtime_cloud");
-    assert_eq!(
-        field_by_id(runtime_cloud, "wan_allow_write")
-            .get("label")
-            .and_then(serde_json::Value::as_str),
-        Some("Allowed WAN writes")
-    );
-
-    let openot = by_id("openot");
-    assert_eq!(
-        field_by_id(openot, "path")
-            .get("label")
-            .and_then(serde_json::Value::as_str),
-        Some("Evidence file")
-    );
-    assert_eq!(
-        field_by_id(openot, "capacity")
-            .get("label")
-            .and_then(serde_json::Value::as_str),
-        Some("Ring size (bytes)")
-    );
-
-    let realtime = by_id("realtime_t0");
-    assert_eq!(
-        field_by_id(realtime, "require_preempt_rt_kernel")
-            .get("label")
-            .and_then(serde_json::Value::as_str),
-        Some("Require real-time kernel")
-    );
 }
 
 #[test]

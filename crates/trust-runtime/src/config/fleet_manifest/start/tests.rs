@@ -4,8 +4,7 @@ use super::*;
 
 /// The fleet's runtime `Press` at the ports `control` and `web`, with comments in both files.
 fn fleet(label: &str, control: u16, web: u16) -> (std::path::PathBuf, FleetManifestRuntime) {
-    let root = std::env::temp_dir().join(format!("trust-fleet-{label}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+    let root = trust_test_support::unique_temp_path(&format!("fleet-{label}"));
     fs::create_dir_all(root.join("Press")).expect("the runtime's folder");
     fs::write(root.join("fleet.toml"), manifest(control, web)).expect("fleet.toml");
     fs::write(root.join("Press/runtime.toml"), settings(control, web)).expect("runtime.toml");

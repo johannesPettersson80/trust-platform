@@ -1140,6 +1140,8 @@ several (owner, 17 October 2026).
   layout have defaults and stand under `More settings`. The kinds, groups, fields, defaults, help and rules come
   from the communication catalog of the runtime (specification 11, `comm.schema`), so that a form can only offer
   what that runtime has. A field that depends on another shows only when it applies.
+- What truST has no connection for stands there as `Your own protocol`: the program talks to it itself, with a TCP or UDP
+  block (specification 42 §2). It opens the examples, and the canvas draws the block's connection (§5.13).
 - A form names where it goes: `on the Simulator`, `on Filling line`. With several runtimes, `Runs on` changes it.
 - **`Test`** tries the connection from where the program will run and answers in the form. It proves the protocol,
   or says exactly what it proved: an open port is not a working device.

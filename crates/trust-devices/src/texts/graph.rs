@@ -124,30 +124,29 @@ pub const UNREACHABLE: &str = "Unreachable";
 // ---- the details and issues of the topology (specification 25 §5.6) ----
 
 /// The detail of a configured runtime where nothing answers.
-pub const UNREACHABLE_PEER_DETAIL: &str =
-    "Configured endpoint not reachable — open it in Devices & Connections to connect or diagnose.";
+pub const UNREACHABLE_PEER_DETAIL: &str = "Nothing answers at its address.";
 /// The detail of a runtime that requires a token the request did not carry.
-pub const AUTH_MISSING_DETAIL: &str = "No auth token provided — this runtime requires one.";
+pub const AUTH_MISSING_DETAIL: &str = "It asks for its access token.";
 /// The detail of a runtime that rejected the token.
-pub const AUTH_REJECTED_DETAIL: &str = "Auth token rejected — check it and try again.";
+pub const AUTH_REJECTED_DETAIL: &str = "It did not take this access token.";
 /// The detail of the simulator while it runs.
-pub const SIMULATOR_RUNNING_DETAIL: &str = "● Running";
+pub const SIMULATOR_RUNNING_DETAIL: &str = "Running.";
 /// The detail of the simulator while it starts.
-pub const SIMULATOR_STARTING_DETAIL: &str = "Starting Simulator…";
+pub const SIMULATOR_STARTING_DETAIL: &str = "Starting…";
 /// The detail of the simulator before the user starts it.
-pub const SIMULATOR_STOPPED_DETAIL: &str = "Stopped — start the simulator to run it.";
+pub const SIMULATOR_STOPPED_DETAIL: &str = "Stopped.";
 /// The detail of a local connection with live evidence.
 pub const CONNECTED: &str = "Connected";
 /// The detail of a local connection without live evidence yet.
-pub const PENDING_PROOF: &str = "Pending proof";
+pub const PENDING_PROOF: &str = "No values yet.";
 /// The detail of a managed runtime that runs.
-pub const MANAGED_RUNNING_DETAIL: &str = "Running (managed local runtime).";
+pub const MANAGED_RUNNING_DETAIL: &str = "Running.";
 /// The detail of a managed runtime that is stopped.
-pub const MANAGED_STOPPED_DETAIL: &str = "Stopped — Start it from this node.";
+pub const MANAGED_STOPPED_DETAIL: &str = "Stopped.";
 /// The detail of a managed runtime that starts.
-pub const MANAGED_STARTING_DETAIL: &str = "Starting managed local runtime…";
+pub const MANAGED_STARTING_DETAIL: &str = "Starting…";
 /// The detail of a managed runtime that stops.
-pub const MANAGED_STOPPING_DETAIL: &str = "Stopping managed local runtime…";
+pub const MANAGED_STOPPING_DETAIL: &str = "Stopping…";
 /// The detail of a configured connection that a running runtime does not run yet.
 pub const RESTART_TO_APPLY: &str =
     "Configured in project files; restart the runtime to apply this change.";

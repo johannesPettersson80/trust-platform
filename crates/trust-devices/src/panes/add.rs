@@ -28,8 +28,8 @@ use crate::view::lifecycle::Owner;
 use crate::view::runtimes;
 use crate::view::states;
 use crate::view::types::{
-    Action, AddDialog, AddEntry, AddGroup, AdvancedToggle, Emphasis, ItemId, Op,
-    Pane, QuickStart, RuntimeRef, UiOp,
+    Action, AddDialog, AddEntry, AddGroup, AdvancedToggle, Emphasis, HostEffect, ItemId, Op, Pane,
+    QuickStart, RuntimeRef, UiOp,
 };
 
 /// A runtime that the dialog can add to.
@@ -77,6 +77,12 @@ pub(crate) fn add_dialog(
     dialog.groups = groups(&catalog, reference, serving);
     if dialog.groups.is_empty() {
         dialog.catalog_state = Some(texts::NO_TYPES.to_owned());
+    }
+    if let Some(tags) = dialog.groups.iter_mut().find(|group| {
+        let clients = |entry: &AddEntry| topology::is_client(&entry.protocol);
+        !group.advanced && group.entries.iter().any(clients)
+    }) {
+        tags.entries.push(own_protocol());
     }
     if let Some(target) = target {
         let simulation = simulation(target, facts);
@@ -310,6 +316,21 @@ fn protocol_entry(protocol: &CatalogProtocol, target: Option<&RuntimeRef>) -> Ad
         badge,
         purpose,
     }
+}
+
+/// What truST has no connection for: the program talks to it itself, with a TCP or UDP block
+/// (specification 42 §2). The examples show how, and the canvas draws the block's connection.
+fn own_protocol() -> AddEntry {
+    let open = Op::Host {
+        effect: HostEffect::OpenExample,
+    };
+    entry(
+        "own_protocol",
+        texts::OWN_PROTOCOL,
+        texts::OWN_PROTOCOL_BADGE,
+        texts::OWN_PROTOCOL_PURPOSE,
+        enabled("own_protocol", texts::OWN_PROTOCOL, open),
+    )
 }
 
 /// What takes the place of the hardware that the program controls (specification 47 §3).

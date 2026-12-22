@@ -7,7 +7,7 @@ use super::peers::{
 };
 use crate::texts::connections::protocol_name;
 use crate::topology::tests::fixtures::fleet_topology;
-use crate::view::types::{DevicesView, Tone};
+use crate::view::types::{DevicesView, Op, Tone, UiOp};
 
 /// An endpoint of a server that `Line runtime` serves.
 fn server(id: &str, protocol: &str, name: &str, params: Value, live: Option<Value>) -> Value {
@@ -213,6 +213,63 @@ fn an_opcua_server_without_patterns_publishes_every_variable() {
         ),
         Some("Every variable, at most 500 nodes")
     );
+}
+
+/// Specification 25 §5.8: an ADS server answers only the clients that its settings name. One that is on
+/// and names nobody says so and leads to its clients, on a running and on a stopped runtime. Catches a
+/// green server that refuses everybody, and a hint on a server that is off or names a client.
+#[test]
+fn an_ads_server_that_lets_nobody_in_says_so() {
+    let view_of = |enabled: bool, clients: Value, health: &str, runtime_health: &str| {
+        let mut ads = server(
+            "endpoint:runtime-a:ads_server",
+            "ads_server",
+            "ADS server",
+            json!({ "enabled": enabled, "listen": "127.0.0.1:48898", "clients_summary": clients }),
+            None,
+        );
+        ads["health"] = json!(health);
+        let mut topology = topology_of(vec![ads], Vec::new(), Vec::new());
+        topology["hosts"][0]["runtimes"][0]["health"] = json!(runtime_health);
+        peer_view(topology, None, plain())
+    };
+    let nobody = view_of(true, json!([]), "connected", "connected");
+    let shown = connection(&nobody, "ADS server");
+    assert_eq!(
+        (shown.state.word.as_str(), shown.state.tone, shown.live),
+        ("Nobody may connect yet", Tone::Warning, false)
+    );
+    let problem = shown.inspector.problem.as_ref().expect("what is wrong");
+    assert_eq!(problem.title, "Nobody may connect yet");
+    assert_eq!(
+        problem.text.as_deref(),
+        Some("It answers only the clients that its settings name. Add one there.")
+    );
+    let Op::Ui {
+        ui: UiOp::Settings { item, find },
+    } = &problem.fix[0].op
+    else {
+        panic!("it leads to its settings: {:?}", problem.fix);
+    };
+    assert_eq!(
+        (item.as_str(), find.as_deref()),
+        ("endpoint:runtime-a:ads_server", Some("clients"))
+    );
+
+    let stopped = view_of(true, json!([]), "configured_policy", "stopped");
+    let shown = connection(&stopped, "ADS server");
+    assert_eq!(shown.state.word, "Off");
+    assert!(shown.inspector.problem.is_some(), "also before it starts");
+
+    let named = json!(["127.0.0.1.1.100 (from 127.0.0.1)"]);
+    for (enabled, clients, health) in [
+        (true, named, "connected"),
+        (false, json!([]), "not_configured"),
+    ] {
+        let view = view_of(enabled, clients, health, "connected");
+        let shown = connection(&view, "ADS server");
+        assert_eq!(shown.inspector.problem, None, "{health}");
+    }
 }
 
 #[test]

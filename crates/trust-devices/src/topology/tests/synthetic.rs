@@ -78,8 +78,7 @@ fn unreachable_peer_is_unknown_never_green_or_stopped() {
     assert_eq!(cell.control_endpoint.as_deref(), Some("10.0.0.9:5510"));
     assert_eq!(
         cell.detail,
-        "Configured endpoint not reachable — open it in Devices & Connections to connect or \
-         diagnose."
+        "Nothing answers at its address."
     );
 
     // The added peer appears beside the stopped local simulator, which stays.
@@ -115,11 +114,11 @@ fn auth_failed_peer_is_an_error_with_missing_or_rejected_text() {
     for (failure, text) in [
         (
             AuthFailure::Missing,
-            "No auth token provided — this runtime requires one.",
+            "It asks for its access token.",
         ),
         (
             AuthFailure::Rejected,
-            "Auth token rejected — check it and try again.",
+            "It did not take this access token.",
         ),
     ] {
         let peer = unanswered(endpoint, "discoveredcell", TargetProbe::AuthFailed(failure));
@@ -260,22 +259,22 @@ fn managed_status_overrides_reported_health() {
         (
             ManagedState::Running,
             "connected",
-            "Running (managed local runtime).",
+            "Running.",
         ),
         (
             ManagedState::Stopped,
             "stopped",
-            "Stopped — Start it from this node.",
+            "Stopped.",
         ),
         (
             ManagedState::Starting,
             "pending",
-            "Starting managed local runtime…",
+            "Starting…",
         ),
         (
             ManagedState::Stopping,
             "pending",
-            "Stopping managed local runtime…",
+            "Stopping…",
         ),
         (
             ManagedState::Unavailable,
@@ -376,7 +375,7 @@ fn live_managed_runtime_keeps_the_stopped_project_runtime() {
     };
     let live = host(json!({
         "runtime_id": "runtime:cell1", "name": "cell1", "control_endpoint": CELL1, "mode": "online",
-        "cycle_ms": 10, "health": "connected", "detail": "Running (managed local runtime).",
+        "cycle_ms": 10, "health": "connected", "detail": "Running.",
         "endpoints": [simulated("endpoint:cell1:simulated", "connected", "Driver is healthy.")],
     }));
     let configured = host(json!({
@@ -555,7 +554,7 @@ fn new_project_without_runtime_shows_one_simulator() {
         "honest: not green until proven"
     );
     assert_eq!(simulator.health, "stopped");
-    assert_eq!(simulator.detail, "Stopped — start the simulator to run it.");
+    assert_eq!(simulator.detail, "Stopped.");
     assert_eq!(
         simulator.control_endpoint, None,
         "no local socket path leaks into the graph"
@@ -578,7 +577,7 @@ fn new_project_without_runtime_shows_one_simulator() {
 fn simulator_follows_its_lifecycle() {
     let port = "The runtime port is already in use.";
     for (state, failure, health, detail) in [
-        (SimulatorState::Running, None, "connected", "● Running"),
+        (SimulatorState::Running, None, "connected", "Running."),
         (
             SimulatorState::Starting,
             None,
@@ -622,7 +621,7 @@ fn local_connections_need_live_evidence() {
         device("OPC UA client", "opcua_client", "connected"),
     ];
     for (io_values, health, detail) in [
-        (false, "pending", "Pending proof"),
+        (false, "pending", "No values yet."),
         (true, "connected", "Connected"),
     ] {
         let simulator = drawn_simulator(&TopologyInputs {

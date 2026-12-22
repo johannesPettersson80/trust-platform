@@ -32,6 +32,19 @@ pub(super) fn rows(protocol: &str, params: Option<&Value>, live: Option<&Value>)
     }
 }
 
+/// Whether a server is on and lets nobody in: an ADS server answers only the clients that its settings
+/// name (specification 25 §5.8).
+pub(super) fn lets_nobody_in(protocol: &str, params: Option<&Value>) -> bool {
+    let Some(params) = params.filter(|_| protocol == "ads_server") else {
+        return false;
+    };
+    params.get("enabled").and_then(Value::as_bool) == Some(true)
+        && params
+            .get("clients_summary")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+}
+
 fn param(params: Option<&Value>, key: &str) -> String {
     scalar(params.and_then(|params| params.get(key)))
 }

@@ -16,6 +16,7 @@ use trust_devices::words;
 
 /// Readers without hover and completion of their own in an open document take part all the same.
 /// The list names files only: every key and every rule comes from the reader.
+#[cfg(test)]
 const EXTRA: [&str; 7] = [
     ".trust-runtime/devices.toml",
     "registry.toml",
@@ -30,6 +31,7 @@ const EXTRA: [&str; 7] = [
 pub(super) const REGISTRY: &str = "registry.toml";
 
 /// Every file, by the name that `docs/public/reference/config` documents.
+#[cfg(test)]
 pub(super) fn files() -> impl Iterator<Item = &'static str> {
     FILES.iter().map(|file| file.names[0]).chain(EXTRA)
 }

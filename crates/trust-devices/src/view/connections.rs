@@ -287,7 +287,14 @@ fn connection(
         simulator: owning.simulator,
         lost: lost.is_some(),
     };
-    let state = states::connection(reported);
+    let mut state = states::connection(reported);
+    if state.tone == Tone::Ok && servers::lets_nobody_in(protocol, endpoint.params.as_ref()) {
+        state = Pill {
+            word: texts::NOBODY_MAY_CONNECT.to_owned(),
+            tone: Tone::Warning,
+            live: false,
+        };
+    }
     let shown = shown(endpoint, &state);
     let schema = catalog.and_then(|catalog| catalog.protocol(protocol));
     let io_values: &[IoValue] =
@@ -562,6 +569,9 @@ fn inspector(
             owning.runs,
         ))
     });
+    let barred =
+        !states::left_out(reported) && servers::lets_nobody_in(protocol, endpoint.params.as_ref());
+    let problem = problem.or_else(|| barred.then(|| refused::nobody_in(&shown.id)));
     // What the problem offers is not offered a second time below it.
     if let Some(problem) = &problem {
         primary.retain(|action| !problem.fix.iter().any(|fix| fix.id == action.id));

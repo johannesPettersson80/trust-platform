@@ -29,7 +29,7 @@ mod tests {
     /// which would leave the chip without a boot loader or a program to boot.
     #[test]
     fn the_firmware_of_a_chip_lies_beside_the_program() {
-        let root = std::env::temp_dir().join(format!("trust-chips-folder-{}", std::process::id()));
+        let root = trust_test_support::unique_temp_path("chips-folder");
         let folder = root.join("release/firmware/esp32c6");
         std::fs::create_dir_all(&folder).expect("a folder");
         let program = root.join("release/trust-runtime");

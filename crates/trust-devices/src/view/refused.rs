@@ -39,6 +39,23 @@ pub(crate) fn connection(
     }
 }
 
+/// The problem of the server `item`, whose settings name nobody who may connect.
+pub(crate) fn nobody_in(item: &ItemId) -> Problem {
+    let mut settings = settings(item);
+    settings.op = Op::Ui {
+        ui: UiOp::Settings {
+            item: item.clone(),
+            find: Some(connections::FIND_CLIENTS.to_owned()),
+        },
+    };
+    Problem {
+        tone: Tone::Warning,
+        title: connections::NOBODY_MAY_CONNECT.to_owned(),
+        text: Some(connections::NAME_A_CLIENT.to_owned()),
+        fix: vec![settings],
+    }
+}
+
 /// The problem of a runtime with a mistake in a file that belongs to none of its devices.
 pub(crate) fn runtime(runtime: &Runtime) -> Option<Problem> {
     let FleetProblem {

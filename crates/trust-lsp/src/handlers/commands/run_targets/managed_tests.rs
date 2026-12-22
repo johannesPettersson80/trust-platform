@@ -315,9 +315,8 @@ fn the_logs_are_readable_event_summaries() {
 {"ts":1,"data":{"level":"warn","event":"io.retry","zeta":2,"alpha":"x","nested":{"b":1,"a":[1,2]}}}
 {"level":"error","event":"scan.fault","code":"IndexOutOfBounds","ts":"t"}
 {"data":{"value":null,"ok":true}}
-plain text line  
-
-END"#,
+END
+printf 'plain text line  \n\n'"#,
     );
     assert_eq!(
         tool.logs().expect("the logs")["text"],

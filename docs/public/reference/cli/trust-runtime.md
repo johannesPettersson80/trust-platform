@@ -480,11 +480,10 @@ trust-runtime registry publish --registry ./registry --project ./my-lib --versio
 Usage: trust-runtime plant serve --project <PROJECT>
 ```
 
-`plant serve` is the stopped-project plant session of the VS Code extension
-(specification 47 §20.7): it reads one control request a line on the standard
-input and answers each on the standard output, on the plants of the project's
-`simulation.toml`, without starting the program or a listener. It is for trusted
-local tools; the extension's plant editor runs it.
+`plant serve` is a plant session for a stopped project (specification 47 §20.7):
+it reads one control request a line on the standard input and answers each on the
+standard output, on the plants of the project's `simulation.toml`, without
+starting the program or a listener. It is for trusted local tools and tests.
 
 ### Bench
 

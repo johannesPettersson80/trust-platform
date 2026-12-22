@@ -9,9 +9,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let folder =
-            std::env::temp_dir().join(format!("trust-choices-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
+        let folder = trust_test_support::unique_temp_path(&format!("choices-{name}"));
         fs::create_dir_all(folder.join(".trust-runtime")).expect("a project folder");
         Self(folder)
     }
